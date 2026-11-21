@@ -17,6 +17,8 @@ from conjuration_observation_fixtures import (
 from conjuration_vision import ConjurationVision, VisionProfile, decode_image
 from game_data import decode, read_bytes
 
+MAX_REPLAY_FRAMES = 128
+
 
 def replay_images(path):
     path = Path(path)
@@ -68,7 +70,12 @@ def replay_images(path):
         if source["image"] is None:
             raise ValueError("Image replay requires actual saved pixels")
         _image_source(
-            source, manifest["synthetic"], path.parent, images, image_payloads
+            source,
+            manifest["synthetic"],
+            path.parent,
+            images,
+            image_payloads,
+            maximum_images=MAX_REPLAY_FRAMES + len(references),
         )
         return source
 
@@ -98,8 +105,10 @@ def replay_images(path):
         kind = event.get("kind")
         if kind == "frame":
             _object(event, ("kind", "time_ms", "revision", "phase", "image", "sha256"))
-            if len(perception) >= 128:
-                raise ValueError("A focused replay supports at most 128 frames")
+            if len(perception) >= MAX_REPLAY_FRAMES:
+                raise ValueError(
+                    f"A focused replay supports at most {MAX_REPLAY_FRAMES} frames"
+                )
             source = checked_source(
                 {"image": event["image"], "sha256": event["sha256"]}
             )
@@ -143,7 +152,10 @@ def replay_images(path):
         "events": translated,
     }
     decision_report = replay_fixture(
-        derived_fixture, path.parent, image_payloads=image_payloads
+        derived_fixture,
+        path.parent,
+        image_payloads=image_payloads,
+        maximum_images=MAX_REPLAY_FRAMES,
     )
     return {
         "schema_version": 1,

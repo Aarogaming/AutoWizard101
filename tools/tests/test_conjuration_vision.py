@@ -126,6 +126,51 @@ class ConjurationVisionTests(unittest.TestCase):
         self.assertEqual(encoded["board"]["board_id"], "board-1")
         self.assertEqual(len(encoded["reference_hashes"]), 4)
 
+    def test_exact_region_reuse_ignores_background_and_rechecks_small_slot_changes(
+        self,
+    ):
+        with patch.object(
+            self.player, "_classify", wraps=self.player._classify
+        ) as compare:
+            frame = self.frame()
+            self.observe(frame)
+            self.assertEqual(compare.call_count, 4)
+
+            frame.putpixel((0, 0), (255, 0, 0))
+            stable = self.observe(frame, 2, 60)
+            self.assertEqual(compare.call_count, 4)
+            self.assertEqual(stable.board.cards[1].identity, "synthetic-a")
+
+            card = stable.board.cards[1]
+            point = (round(card.x), round(card.y))
+            r, g, b = frame.getpixel(point)
+            frame.putpixel(point, (r ^ 1, g, b))
+            self.observe(frame, 3, 120)
+            self.assertEqual(compare.call_count, 5)
+
+            changed = self.observe(
+                self.frame(("back", "face-b", "face-b", "inactive")), 4, 180
+            )
+            self.assertEqual(compare.call_count, 6)
+            self.assertEqual(changed.board.cards[1].state, "unknown")
+            self.assertEqual(changed.slots[1].candidate_identity, "synthetic-b")
+
+    def test_gap_and_new_board_clear_cached_comparisons(self):
+        with patch.object(
+            self.player, "_classify", wraps=self.player._classify
+        ) as compare:
+            frame = self.frame()
+            self.observe(frame)
+            self.observe(frame, 2, 60)
+            self.assertEqual(compare.call_count, 4)
+            after_gap = self.observe(frame, 3, 500)
+            self.assertEqual(compare.call_count, 8)
+            self.assertTrue(
+                all(card.state == "unknown" for card in after_gap.board.cards)
+            )
+            self.observe(frame, 1, 560, board_id="board-2")
+            self.assertEqual(compare.call_count, 12)
+
     def test_whole_frame_scaling_preserves_labels_and_native_positions(self):
         for scale in (0.5, 0.75, 1, 1.6, 2, 3):
             with self.subTest(scale=scale):

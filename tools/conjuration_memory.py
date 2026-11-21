@@ -89,6 +89,27 @@ class MemoryMatch:
     def memory(self) -> dict[str, str]:
         return dict(self._memory)
 
+    def preview_candidates(self) -> tuple[tuple[str, tuple[str, ...]], ...]:
+        """Report complete-looking groups in preview memory for review only."""
+        if (
+            self._board is None
+            or self._board.phase != "preview"
+            or self._blocked
+            or self._proposal
+            or self._pending_slot
+            or self._awaiting
+        ):
+            return ()
+        groups: dict[str, list[str]] = {}
+        for slot, identity in self._memory.items():
+            if slot not in self._removed:
+                groups.setdefault(identity, []).append(slot)
+        return tuple(
+            (identity, tuple(sorted(slots)))
+            for identity, slots in sorted(groups.items())
+            if len(slots) == self.group_size
+        )
+
     def observe(self, board: Board) -> ObservedOutcome | None:
         self._validate(board)
         if self._board and board.revision <= self._board.revision:

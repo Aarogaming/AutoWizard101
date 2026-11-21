@@ -1,6 +1,6 @@
 # Conjuration recognition from saved images
 
-Status: **offline candidate, synthetic positive fixtures only**. The recognizer
+Status: **offline candidate with synthetic fixtures and one recorded preview**. The recognizer
 feeds the existing [memory decision helper](CONJURATION_OFFLINE.md); it has no
 capture, input, network, model or runtime-enabling code. It is not a live player
 and is not included as an enabled installed-game routine.
@@ -13,7 +13,7 @@ ambiguity and crop patterns. Its detector searches exact-size subject templates,
 so reusing that implementation directly would neither provide fixed card slots
 nor preserve Conjuration's separate hidden, revealed and inactive states.
 
-The [saved-evidence audit](coordination/results/PARALLEL-TRANSITIONS-RECOGNITION-20261109.md)
+The initial [saved-evidence audit](coordination/results/PARALLEL-TRANSITIONS-RECOGNITION-20261109.md)
 found 17 Conjuration PNGs representing one byte-identical instructions screen.
 The decorative card strip is not a playable board. There are **no qualified
 current-client card identities, slot coordinates, hidden/inactive references or
@@ -28,6 +28,46 @@ Its original alpha ranges from 7 to 255, so the ordinary strict loader rejects i
 as partially transparent. A separately hashed, in-memory RGB diagnostic view
 produces four unknown slots. No source image is overwritten and this does not
 qualify recognition of an actual board.
+
+The first Bastion preview later supplied 12 live frames of nine slots. The
+same-session recognition results and provenance are recorded separately.
+See [Conjuration card collection](CONJURATION_CARD_COLLECTION.md).
+
+## Reusing unchanged regions
+
+Only exact pixel equality inside a card region reuses its previous gallery
+comparison. A changed pixel in a card causes that card to be compared again.
+A change outside every card region does not trigger any gallery work. The
+new frame still supplies its own timestamp and revision to the temporal
+stability check. New boards and gaps over the configured limit clear both
+the cached comparisons and the stability history.
+
+On the saved 12-frame Bastion preview, the cache cut gallery searches from
+108 to 96. Three cached and three uncached replays produced identical complete
+reports, including zero action proposals. Median replay including PNG decode
+was 443.5 ms uncached and 427.4 ms cached. This is a small offline comparison,
+with no measurement of current-client capture or reaction latency. The
+ignored receipt is
+`.local/conjuration-live-20261120-185126/board-preview-region-cache-benchmark.json`.
+
+## Full-preview replay and native integration
+
+Image replay now keeps up to 128 frame events in one chronology alongside the
+frozen gallery. The 64 MiB total evidence cap and the label-only replay's
+64-image limit still apply. The single 44-frame Bastion replay used 71 unique
+images including gallery references. It retained one two-slot candidate and
+produced zero click proposals, matches or desktop inputs. A conflicting
+identity clears preview candidates.
+
+Python supplies the offline reference and fixture tooling. The existing
+C# scheduler owns live capture and input. Implement the production match
+and phase decisions against the [Rust runtime direction](ADR_MAELSTROM_INDEPENDENT.md)
+and check parity with the recorded replay. Keep the Python recognizer out of
+the frame-to-action path. The existing Wizard101 UI-tree observer used for
+Idle is a separate Python dependency.
+
+The receipt is
+`.local/w101-live-games-20261120-193130/conjuration-full-preview-report.json`.
 
 ## API and data boundaries
 

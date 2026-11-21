@@ -13,6 +13,7 @@ from game_data import decode, read_bytes
 MAX_EVENTS = 2000
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_TOTAL_IMAGE_BYTES = 64 * 1024 * 1024
+MAX_FIXTURE_IMAGES = 64
 
 
 def _object(value, required, optional=()):
@@ -56,7 +57,15 @@ def board_from_dict(value):
     return Board(value["board_id"], value["revision"], value["phase"], tuple(cards))
 
 
-def _image_source(source, synthetic, directory, image_cache, image_payloads=None):
+def _image_source(
+    source,
+    synthetic,
+    directory,
+    image_cache,
+    image_payloads=None,
+    *,
+    maximum_images=MAX_FIXTURE_IMAGES,
+):
     _object(source, ("annotation_origin", "image", "sha256"))
     if synthetic:
         if source["annotation_origin"] != "synthetic":
@@ -85,8 +94,10 @@ def _image_source(source, synthetic, directory, image_cache, image_payloads=None
     if not resolved.is_relative_to(directory.resolve()) or not resolved.is_file():
         raise ValueError("Image escapes its fixture directory")
     if name not in image_cache:
-        if len(image_cache) >= 64:
-            raise ValueError("A focused fixture may reference at most 64 images")
+        if len(image_cache) >= maximum_images:
+            raise ValueError(
+                f"A focused fixture may reference at most {maximum_images} images"
+            )
         raw = image_payloads.get(name) if image_payloads is not None else None
         if raw is None:
             raw = read_bytes(resolved, MAX_IMAGE_BYTES)
@@ -104,7 +115,13 @@ def _image_source(source, synthetic, directory, image_cache, image_payloads=None
         raise ValueError("Image evidence hash does not match")
 
 
-def replay_fixture(fixture, directory=Path("."), *, image_payloads=None):
+def replay_fixture(
+    fixture,
+    directory=Path("."),
+    *,
+    image_payloads=None,
+    maximum_images=MAX_FIXTURE_IMAGES,
+):
     """Validate the complete stream before returning a report. Receipts are supplied,
     never invented; recorded recognizer labels remain candidates, not ground truth.
     Image bytes are hashed, not interpreted by this label-only replay adapter.
@@ -156,6 +173,7 @@ def replay_fixture(fixture, directory=Path("."), *, image_payloads=None):
                 Path(directory),
                 images,
                 image_payloads,
+                maximum_images=maximum_images,
             )
             board = board_from_dict(event["board"])
             outcome = solver.observe(board)
@@ -222,6 +240,10 @@ def replay_fixture(fixture, directory=Path("."), *, image_payloads=None):
         "matched_groups_observed": matched_groups,
         "last_board_cleared": board_cleared,
         "game_win_verified": False,
+        "preview_candidates": [
+            {"identity": identity, "slots": list(slots)}
+            for identity, slots in solver.preview_candidates()
+        ],
         "final_reason": solver.reason,
         "images": {name: digest for name, (digest, _) in images.items()},
         "trace": trace,

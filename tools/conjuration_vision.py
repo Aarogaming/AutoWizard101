@@ -348,6 +348,7 @@ class ConjurationVision:
         self._revision = -1
         self._time = None
         self._stable = {}
+        self._slot_matches = {}
 
     def _descriptor(self, image):
         return (
@@ -411,11 +412,13 @@ class ConjurationVision:
                 raise ValueError("Recognition session exceeds 128 distinct boards")
             self._seen_boards.add(board_id)
             self._stable.clear()
+            self._slot_matches.clear()
         if (
             self._time is not None
             and time_ms - self._time > self.profile.maximum_gap_ms
         ):
             self._stable.clear()
+            self._slot_matches.clear()
         self._board_id, self._revision, self._time, self._size = (
             board_id,
             revision,
@@ -439,10 +442,15 @@ class ConjurationVision:
             reason = "source-aspect-mismatch"
             descriptor = None
             if aspect_ok and min(right - left, bottom - top) >= 12:
-                descriptor = self._descriptor(
-                    self._Image.fromarray(rgb[top:bottom, left:right])
-                )
-                label, score, margin, patch, reason = self._classify(descriptor)
+                pixels = rgb[top:bottom, left:right]
+                cached = self._slot_matches.get(slot.slot)
+                if cached is not None and self._np.array_equal(pixels, cached[0]):
+                    _, descriptor, match = cached
+                else:
+                    descriptor = self._descriptor(self._Image.fromarray(pixels))
+                    match = self._classify(descriptor)
+                    self._slot_matches[slot.slot] = (pixels.copy(), descriptor, match)
+                label, score, margin, patch, reason = match
             elif aspect_ok:
                 reason = "card-resolution-too-small"
             if phase not in {"preview", "active"}:
@@ -454,7 +462,10 @@ class ConjurationVision:
                 if (
                     previous
                     and previous[0] == label
-                    and float(self._np.abs(descriptor - previous[4]).mean()) <= 0.02
+                    and (
+                        descriptor is previous[4]
+                        or float(self._np.abs(descriptor - previous[4]).mean()) <= 0.02
+                    )
                 ):
                     samples, first = min(previous[1] + 1, 1_000_000), previous[2]
                 else:

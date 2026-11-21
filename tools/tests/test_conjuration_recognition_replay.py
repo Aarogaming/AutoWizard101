@@ -104,6 +104,74 @@ def make_image_episode(directory, scale=1):
     Image is None or np is None, "Existing offline Pillow/NumPy environment required"
 )
 class ConjurationRecognitionReplayTests(unittest.TestCase):
+    def test_full_preview_burst_preserves_memory_without_a_click_proposal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, data = make_image_episode(directory)
+            start = data["events"][0]
+            source = Path(directory) / start["image"]
+            data["events"] = []
+            with Image.open(source) as frame:
+                for revision in range(1, 66):
+                    name = f"preview-{revision:03}.png"
+                    candidate = Path(directory) / name
+                    frame.putpixel((0, 0), (revision, 0, 0))
+                    frame.save(candidate)
+                    data["events"].append(
+                        {
+                            **start,
+                            "time_ms": 60 * revision,
+                            "revision": revision,
+                            "image": name,
+                            "sha256": hashlib.sha256(
+                                candidate.read_bytes()
+                            ).hexdigest(),
+                        }
+                    )
+            path.write_text(json.dumps(data), encoding="utf-8")
+            report = replay_images(path)
+            decisions = report["decision_report"]
+            self.assertEqual(report["recognition_frame_count"], 65)
+            self.assertEqual(
+                decisions["preview_candidates"],
+                [
+                    {"identity": "synthetic-a", "slots": ["s0", "s2"]},
+                    {"identity": "synthetic-b", "slots": ["s1", "s3"]},
+                ],
+            )
+            self.assertEqual(decisions["proposal_count"], 0)
+            self.assertEqual(decisions["matched_groups_observed"], 0)
+            self.assertFalse(report["live_qualified"])
+
+    def test_preview_conflict_invalidates_candidate_groups(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, data = make_image_episode(directory)
+            data["events"] = data["events"][:2]
+            profile, gallery = (
+                VisionProfile.from_dict(data["profile"]),
+                synthetic_gallery(),
+            )
+            conflict = Path(directory) / "conflict.png"
+            try:
+                with synthetic_board(profile, gallery, ["face-b"] * 4) as frame:
+                    frame.save(conflict)
+            finally:
+                for frame in gallery.values():
+                    frame.close()
+            for revision in (3, 4):
+                data["events"].append(
+                    {
+                        **data["events"][0],
+                        "time_ms": 60 * revision,
+                        "revision": revision,
+                        "image": conflict.name,
+                        "sha256": hashlib.sha256(conflict.read_bytes()).hexdigest(),
+                    }
+                )
+            path.write_text(json.dumps(data), encoding="utf-8")
+            decisions = replay_images(path)["decision_report"]
+            self.assertEqual(decisions["final_reason"], "conflicting-card-identity")
+            self.assertEqual(decisions["preview_candidates"], [])
+
     def test_hashes_bind_the_immutable_bytes_actually_decoded(self):
         with tempfile.TemporaryDirectory() as directory:
             path, data = make_image_episode(directory)
