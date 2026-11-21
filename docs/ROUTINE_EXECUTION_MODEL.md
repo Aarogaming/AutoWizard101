@@ -82,6 +82,20 @@ showing an unchanged prompt does not prove a transition. `navigation.arrived` is
 no qualified observer produces it and the host never supplies it, so a card gated on it stays blocked with
 "Unknown". Offline simulation only; no live chain has run, and the wait does not change stop or takeover.
 
+**Mission conductor (offline, Rust).** `crates/maelstrom-core/src/mission.rs` adds a pure state machine that proposes
+one verified step at a time; the end goal is autonomous play, and this is its first decision layer. A step counts as
+done only when a frame observed strictly after its receipt released, inside the step's window and for the same game
+and target, satisfies every expectation (a write step must declare them). A finished receipt, a cached frame and a
+fresh frame of an unchanged world each prove nothing. A failed, cancelled, timed-out or interrupted step, a halted
+host, a different target, an expired window or budget, or a receipt from the future ends the mission with a sticky
+pause; only a person starting a new conductor continues. The conductor sends no input and owns no lease: the C#
+host stays the only path to input and re-checks identity, freshness, the lease and cancellation before any dispatch.
+`mission::admission` mirrors the host's `JobDeckRules.FactBlock`, and both are held to the shared corpus
+`TestData/RustParity/mission-admission-v1.tsv` (`RustMissionParityTests`). The conductor has no fact registry, so a
+value of the wrong kind is `Unmet` where the host says `Unknown`; both block. **Not built:** nothing calls the
+conductor yet. It has no pipe client, no way to start a card, no goal planner (the GOAP planner and quest repertoire
+still have no caller) and no qualified `navigation.arrived` producer. Everything is simulated; nothing is live.
+
 ## A common card contract
 
 Every card exposes the same user-facing information:

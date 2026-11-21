@@ -24,6 +24,7 @@ pub mod fishing_domain;
 pub mod goap;
 pub mod kinematics;
 pub mod minigame_domain;
+pub mod mission;
 pub mod ontology;
 pub mod predictive_rollout;
 pub mod quest_domain;
