@@ -98,12 +98,19 @@ internal static class JobDeckRules
         number = 0;
         return value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out number) && double.IsFinite(number);
     }
-    internal static string? FactBlock(JobCardSpec card, string game, JobFacts? facts, DateTime now, bool needsTarget, IReadOnlyList<JobFactDefinition>? definitions = null)
+    /// <summary>Why this card cannot run on these facts, or null. <paramref name="observedAfter"/> is the instant the
+    /// previous write-capable card finished: a write is admitted only on a frame observed strictly after it, because a
+    /// cached frame can still show the world as it was before that card acted. A newer timestamp lifts that wait and
+    /// nothing more; it is not evidence that any transition happened, so every condition must still hold.</summary>
+    internal static string? FactBlock(JobCardSpec card, string game, JobFacts? facts, DateTime now, bool needsTarget,
+        IReadOnlyList<JobFactDefinition>? definitions = null, DateTime? observedAfter = null)
     {
         if (!needsTarget && (card.Conditions?.Length ?? 0) == 0 && (card.Filters?.Length ?? 0) == 0) return null;
         if (facts is null || facts.GameId != game || string.IsNullOrWhiteSpace(facts.TargetId) ||
             now - facts.ObservedUtc > TimeSpan.FromSeconds(2) || facts.ObservedUtc > now || facts.Values is null)
             return "Waiting for fresh observations of the selected game.";
+        if (needsTarget && observedAfter is { } floor && facts.ObservedUtc <= floor)
+            return "Waiting for a fresh observation taken after the previous game action.";
         foreach (var condition in card.Conditions ?? [])
         {
             if (game == "wizard101" && JobFactCatalog.Find(condition.Fact, definitions)?.Id is "gold.current" or "wizard.level" &&
@@ -150,6 +157,9 @@ internal sealed class JobDeckService : IAsyncDisposable
     private bool _continuous;
     private bool _closed;
     private bool _storageFailed;
+    // Instant the latest write-capable card finished, whatever its outcome. In memory only: a restart interrupts runs
+    // and never resumes them, so the first write after a restart is gated by ordinary freshness.
+    private DateTime? _writeReleasedUtc;
     internal JobDeckService(string dataRoot, OperationScheduler scheduler, IEnumerable<JobRoutine> registry,
         JobDeckDocument initial, Func<JobFacts?>? observe = null, Func<DateTime>? now = null)
     {
@@ -201,7 +211,8 @@ internal sealed class JobDeckService : IAsyncDisposable
             string? reason = !card.InDeck ? "In collection; not dealt." : !info.Available ? info.Qualification :
                 progress.Completed >= card.Runs ? "All copies completed." : progress.Attempts >= card.AttemptLimit ? "Attempt limit reached." :
                 progress.LastAttemptUtc is { } last && _now() - last < TimeSpan.FromSeconds(card.CooldownSeconds) ? "Cooling down." :
-                JobDeckRules.FactBlock(card, _state.Deck.GameId, facts, _now(), info.WritesGame, _registry[card.RoutineId].Facts) ?? _registry[card.RoutineId].Eligibility?.Invoke(card, facts);
+                JobDeckRules.FactBlock(card, _state.Deck.GameId, facts, _now(), info.WritesGame, _registry[card.RoutineId].Facts,
+                    info.WritesGame ? _writeReleasedUtc : null) ?? _registry[card.RoutineId].Eligibility?.Invoke(card, facts);
             yield return new(card.Id, reason is null, reason ?? "Ready");
         }
     }
@@ -306,6 +317,7 @@ internal sealed class JobDeckService : IAsyncDisposable
             var secondsLeft = Math.Max(1, (int)Math.Ceiling((_state.StartedUtc!.Value.AddSeconds(_state.Deck.DurationSeconds) - _now()).TotalSeconds));
             var admittedRevision = _state.Revision;
             var admittedAt = _state.Progress[card.Id].LastAttemptUtc;
+            var writeFloor = routine.Info.WritesGame ? _writeReleasedUtc : null;
             _active = _scheduler.Submit(prepared.Request with { TimeoutSeconds = Math.Min(prepared.Request.TimeoutSeconds, secondsLeft) }, async (context, token) =>
             {
                 token.ThrowIfCancellationRequested();
@@ -316,7 +328,8 @@ internal sealed class JobDeckService : IAsyncDisposable
                 if (_now() >= _state.StartedUtc!.Value.AddSeconds(_state.Deck.DurationSeconds))
                     return new(OperationState.TimedOut, "The deck's absolute deadline elapsed while queued.", [admission]);
                 var latest = _observe();
-                var blocked = JobDeckRules.FactBlock(card, _state.Deck.GameId, latest, _now(), routine.Info.WritesGame, routine.Facts) ?? routine.Eligibility?.Invoke(card, latest);
+                var blocked = JobDeckRules.FactBlock(card, _state.Deck.GameId, latest, _now(), routine.Info.WritesGame, routine.Facts,
+                    writeFloor) ?? routine.Eligibility?.Invoke(card, latest);
                 if (blocked != null || routine.Info.WritesGame && (latest?.TargetId != facts?.TargetId ||
                     (latest?.WizardSubject is not null || facts?.WizardSubject is not null) &&
                     !W101WizardFacts.SameSubject(latest?.WizardSubject, facts?.WizardSubject)))
@@ -345,6 +358,7 @@ internal sealed class JobDeckService : IAsyncDisposable
             lock (_gate)
             {
                 _active = null; _continuous = false; _storageFailed = true;
+                if (ticket.Request.WritesGame) _writeReleasedUtc = _now();
                 var message = "Operation receipt could not be confirmed. Inspect saved evidence before recovery: " + ex.Message;
                 _state.Progress[card.Id] = _state.Progress[card.Id] with { Status = "Unknown", Reason = message };
                 _state = _state with { Status = "OutcomeUnknown", ActiveCard = null, ActiveOperation = null, Error = message };
@@ -354,6 +368,7 @@ internal sealed class JobDeckService : IAsyncDisposable
         }
         lock (_gate)
         {
+            if (ticket.Request.WritesGame) _writeReleasedUtc = _now();
             var progress = _state.Progress[card.Id];
             _state.Progress[card.Id] = progress with { Status = receipt.State.ToString(), Reason = receipt.Message,
                 Completed = progress.Completed + (receipt.State == OperationState.Completed ? 1 : 0) };

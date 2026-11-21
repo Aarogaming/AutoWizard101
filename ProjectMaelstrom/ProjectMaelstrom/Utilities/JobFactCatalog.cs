@@ -35,7 +35,8 @@ internal static class JobFactCatalog
         new JobFactDefinition("inventory", "number", "items", "unavailable", false, "Inventory count; not capacity."),
         new JobFactDefinition("area", "string", "", "unavailable", false, "Current area; not objective destination."),
         new JobFactDefinition("quest.type", "string", "", "unavailable", false, "Qualified quest classification."),
-        new JobFactDefinition("quest.id", "string", "", "unavailable", false, "Stable quest identity.")
+        new JobFactDefinition("quest.id", "string", "", "unavailable", false, "Stable quest identity."),
+        new JobFactDefinition("navigation.arrived", "string", "", "unavailable", false, "Destination ID whose arrival a qualified navigation observer verified; absent otherwise. Never inferred from coordinates, the quest arrow or a completed move card.")
     });
     internal static JobFactDefinition? Find(string id, IReadOnlyList<JobFactDefinition>? extensions = null) =>
         All.Concat(extensions ?? []).FirstOrDefault(f => f.Id == id || JobAliasRegister.Names(f).Contains(id, StringComparer.Ordinal));

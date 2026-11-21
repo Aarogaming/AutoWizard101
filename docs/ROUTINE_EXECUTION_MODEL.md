@@ -72,6 +72,16 @@ blind Idle menu actions.
 The deck can run once, for a set number of tasks or until a chosen time/resource
 limit. Long sessions are a later qualification target, not an unlimited default.
 
+**Today (2026-11-20):** cards chain only through observed facts. There are no card-to-card calls or result
+passing, and `JobDeckService` runs one card at a time through one scheduler. After a write-capable card finishes,
+whatever its outcome, the deck admits no further write until it has a frame observed strictly after that finish:
+the cached frame can still show the world as it was before the card acted. `JobDeckChainTests` reproduced the
+old behaviour (a cached prompt admitted Interact after Travel; a cached dialogue admitted a second conversation
+copy). A newer timestamp only lifts that wait. The next card's own conditions must still hold, so a fresh frame
+showing an unchanged prompt does not prove a transition. `navigation.arrived` is registered but **unavailable**:
+no qualified observer produces it and the host never supplies it, so a card gated on it stays blocked with
+"Unknown". Offline simulation only; no live chain has run, and the wait does not change stop or takeover.
+
 ## A common card contract
 
 Every card exposes the same user-facing information:
