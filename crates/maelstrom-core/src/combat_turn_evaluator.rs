@@ -5,6 +5,23 @@
 //! combat action within the 30-second decision window.
 //!
 //! Adheres strictly to `Facts ≠ Authority ≠ Actions`.
+//!
+//! ## Resolution-order facts corroborated against the installed client
+//!
+//! A 2026-11-21 offline, read-only decompilation of the reviewed client binary (see
+//! `docs/W101_CLIENT_DECOMPILATION_20261121.md`; no code was copied, only method names
+//! and their declared order) confirmed this evaluator's damage pipeline was missing two
+//! real mechanics, both named as distinct steps in `CombatResolver`/`CombatSpellEffects`
+//! ahead of where a final hit lands: `ProcessEquipmentEffectWards`/`ProcessWards`/
+//! `ProcessMultiroundWards` (a depleting damage-absorption shield, mechanically distinct
+//! from the flat `school_resistance` stat already modeled here) and
+//! `ProcessCriticalHitEffect` (a chance-based damage bonus). Both are now modeled below
+//! as `estimate_damage` inputs — wards on the target, critical hit on the evaluator
+//! (gear-based, same as `gear_damage_multiplier`) — as an *expected-value* estimate, not
+//! a guaranteed roll. No exact formula, percentage, or threshold was recovered from the
+//! decompile; only that these are real, separate resolution steps. Treat the numbers a
+//! caller supplies for wards/crit as its own estimate, the same way `gear_damage_multiplier`
+//! already is.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -221,6 +238,7 @@ pub struct CombatantState {
     pub is_alive: bool,
     pub blades: Vec<f64>,
     pub traps: Vec<f64>,
+    pub wards: Vec<f64>,
     pub school_resistance: f64,
     pub cheats: Vec<BossCheatRule>,
 }
@@ -241,6 +259,7 @@ impl CombatantState {
             is_alive: health > 0.0,
             blades: Vec::new(),
             traps: Vec::new(),
+            wards: Vec::new(),
             school_resistance: 0.0,
             cheats: Vec::new(),
         }
@@ -253,6 +272,15 @@ impl CombatantState {
 
     pub fn with_traps(mut self, traps: Vec<f64>) -> Self {
         self.traps = traps;
+        self
+    }
+
+    /// Depleting damage-absorption shields (e.g. a "-50% Ward"), mechanically distinct
+    /// from `school_resistance`: a ward is consumed by use in the real game, a permanent
+    /// resistance stat is not. This estimator does not track ward depletion across turns;
+    /// each call to `estimate_damage` treats every listed ward as still active.
+    pub fn with_wards(mut self, wards: Vec<f64>) -> Self {
+        self.wards = wards;
         self
     }
 
@@ -306,6 +334,8 @@ pub enum CombatDecision {
 pub struct CombatTurnEvaluator {
     pub player_school: MagicSchool,
     pub gear_damage_multiplier: f64,
+    pub critical_chance: f64,
+    pub critical_damage_bonus: f64,
 }
 
 impl CombatTurnEvaluator {
@@ -313,7 +343,20 @@ impl CombatTurnEvaluator {
         Self {
             player_school,
             gear_damage_multiplier: gear_damage_multiplier.max(0.0),
+            critical_chance: 0.0,
+            critical_damage_bonus: 0.0,
         }
+    }
+
+    /// Gear-derived critical hit chance (`0.0..=1.0`) and bonus damage percentage applied
+    /// on a critical. `estimate_damage` folds these into an expected-value estimate
+    /// (`raw_damage * (1 + chance * bonus)`); it never rolls or guarantees a crit. Absent
+    /// a call to this, both default to zero and `estimate_damage` is unchanged from
+    /// before critical hits were modeled.
+    pub fn with_critical_hit(mut self, chance: f64, bonus: f64) -> Self {
+        self.critical_chance = chance.clamp(0.0, 1.0);
+        self.critical_damage_bonus = bonus.max(0.0);
+        self
     }
 
     /// Estimates damage of a candidate spell against a target enemy.
@@ -343,10 +386,23 @@ impl CombatTurnEvaluator {
         let resist_factor = (1.0 - target.school_resistance).max(0.0);
         multiplier *= resist_factor;
 
+        // Apply target wards (depleting absorption shields; see the module-level note).
+        // Modeled the same way as traps/blades: each ward reduces the surviving fraction
+        // of damage, so stacked wards compound rather than simply summing their percentages.
+        for ward in &target.wards {
+            multiplier *= (1.0 - ward).max(0.0);
+        }
+
         let raw_damage = card.base_damage * multiplier;
 
+        // Fold in critical hit as an expected value (chance * bonus), not a roll. Applied
+        // before the boss damage cap below, since a capped cheat caps whatever the hit
+        // actually does, crit included.
+        let crit_adjusted_damage =
+            raw_damage * (1.0 + self.critical_chance * self.critical_damage_bonus);
+
         // Apply boss damage cap cheat if present
-        let mut final_damage = raw_damage;
+        let mut final_damage = crit_adjusted_damage;
         for cheat in &target.cheats {
             if let Some(CounterConstraint::CapDamagePerHit(cap)) = cheat.counter_constraint {
                 if cap > 0.0 && final_damage > cap {

@@ -696,3 +696,161 @@ fn test_evaluator_selects_highest_buff_trap_in_either_hand_order() {
         }
     }
 }
+
+// --- Ward and critical-hit modeling, informed by the installed client's resolver
+// pipeline naming distinct ProcessWards/ProcessCriticalHitEffect steps (see the
+// module-level doc comment on combat_turn_evaluator.rs). No formula was recovered from
+// that decompile, only that the mechanics exist and are distinct from resistance/blades.
+
+#[test]
+fn test_ward_absorbs_damage_distinctly_from_resistance() {
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let card = CombatCardCandidate::new(
+        0,
+        "Fire Cat",
+        MagicSchool::Fire,
+        1,
+        SpellCardType::DamageSingle,
+    )
+    .with_damage(100.0);
+
+    let unwarded = CombatantState::new(0, "Target", MagicSchool::Death, 1000.0);
+    let warded = CombatantState::new(0, "Target", MagicSchool::Death, 1000.0).with_wards(vec![0.5]);
+
+    assert_eq!(evaluator.estimate_damage(&card, &[], &unwarded), 100.0);
+    // A single -50% ward halves the hit.
+    assert_eq!(evaluator.estimate_damage(&card, &[], &warded), 50.0);
+
+    // Stacked wards compound (multiply the surviving fraction), matching how traps/blades
+    // already stack in this estimator, rather than summing their percentages to 100%+.
+    let double_warded =
+        CombatantState::new(0, "Target", MagicSchool::Death, 1000.0).with_wards(vec![0.5, 0.5]);
+    assert_eq!(evaluator.estimate_damage(&card, &[], &double_warded), 25.0);
+
+    // A ward and school resistance both apply; neither substitutes for the other.
+    let warded_and_resistant = CombatantState::new(0, "Target", MagicSchool::Death, 1000.0)
+        .with_resistance(0.2)
+        .with_wards(vec![0.5]);
+    assert_eq!(
+        evaluator.estimate_damage(&card, &[], &warded_and_resistant),
+        40.0 // 100 * (1 - 0.2) * (1 - 0.5)
+    );
+}
+
+#[test]
+fn test_ward_still_withholds_lethal_when_unwarded_hit_would_have_killed() {
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let pips = CombatPips::new(1, 0, 0);
+    let player = CombatantState::new(4, "Player", MagicSchool::Fire, 500.0);
+    let hand = vec![CombatCardCandidate::new(
+        0,
+        "Firecat",
+        MagicSchool::Fire,
+        1,
+        SpellCardType::DamageSingle,
+    )
+    .with_damage(100.0)];
+
+    // Without a ward, 100 damage is lethal to a 90-health enemy.
+    let unwarded = vec![CombatantState::new(0, "Weak", MagicSchool::Death, 90.0)];
+    match evaluator.evaluate_turn(&pips, &hand, &player, &unwarded) {
+        CombatDecision::PlayCard { is_lethal, .. } => assert!(is_lethal),
+        other => panic!("expected a lethal PlayCard, got {other:?}"),
+    }
+
+    // The same hit, warded, survives -- the evaluator must not still call it lethal.
+    let warded =
+        vec![CombatantState::new(0, "Warded", MagicSchool::Death, 90.0).with_wards(vec![0.5])];
+    match evaluator.evaluate_turn(&pips, &hand, &player, &warded) {
+        CombatDecision::PlayCard {
+            is_lethal,
+            estimated_damage,
+            ..
+        } => {
+            assert_eq!(estimated_damage, 50.0);
+            assert!(!is_lethal);
+        }
+        other => panic!("expected a non-lethal PlayCard, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_critical_hit_is_an_expected_value_not_a_guaranteed_roll() {
+    let base = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let crit = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0).with_critical_hit(0.4, 0.5);
+    let card = CombatCardCandidate::new(
+        0,
+        "Fire Cat",
+        MagicSchool::Fire,
+        1,
+        SpellCardType::DamageSingle,
+    )
+    .with_damage(100.0);
+    let target = CombatantState::new(0, "Target", MagicSchool::Death, 1000.0);
+
+    assert_eq!(base.estimate_damage(&card, &[], &target), 100.0);
+    // Expected value: 100 * (1 + 0.4*0.5) = 120, never the full 150 a landed crit would do.
+    assert_eq!(crit.estimate_damage(&card, &[], &target), 120.0);
+
+    // Zero chance or zero bonus must be a no-op, same as before critical hits existed.
+    assert_eq!(
+        CombatTurnEvaluator::new(MagicSchool::Fire, 0.0)
+            .with_critical_hit(0.0, 0.5)
+            .estimate_damage(&card, &[], &target),
+        100.0
+    );
+    assert_eq!(
+        CombatTurnEvaluator::new(MagicSchool::Fire, 0.0)
+            .with_critical_hit(0.4, 0.0)
+            .estimate_damage(&card, &[], &target),
+        100.0
+    );
+}
+
+#[test]
+fn test_critical_hit_expectation_can_tip_a_close_hit_into_lethal() {
+    let pips = CombatPips::new(1, 0, 0);
+    let player = CombatantState::new(4, "Player", MagicSchool::Fire, 500.0);
+    let hand = vec![CombatCardCandidate::new(
+        0,
+        "Firecat",
+        MagicSchool::Fire,
+        1,
+        SpellCardType::DamageSingle,
+    )
+    .with_damage(100.0)];
+    // 100 damage does not kill 110 health without a crit chance factored in.
+    let enemies = vec![CombatantState::new(0, "Tough", MagicSchool::Death, 110.0)];
+
+    let without_crit = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    match without_crit.evaluate_turn(&pips, &hand, &player, &enemies) {
+        CombatDecision::PlayCard { is_lethal, .. } => assert!(!is_lethal),
+        other => panic!("expected a non-lethal PlayCard, got {other:?}"),
+    }
+
+    // 50% crit chance for +50% damage: expected 125 >= 110, now lethal in expectation.
+    let with_crit = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0).with_critical_hit(0.5, 0.5);
+    match with_crit.evaluate_turn(&pips, &hand, &player, &enemies) {
+        CombatDecision::PlayCard {
+            is_lethal,
+            estimated_damage,
+            ..
+        } => {
+            assert_eq!(estimated_damage, 125.0);
+            assert!(is_lethal);
+        }
+        other => panic!("expected a lethal PlayCard, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_existing_twelve_tests_unaffected_by_default_ward_and_crit_fields() {
+    // Guards the backward-compatible defaults: a freshly-built CombatantState has no
+    // wards, and CombatTurnEvaluator::new leaves critical hit at zero, so every call
+    // site written before this change keeps behaving exactly as it did before.
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.25);
+    assert_eq!(evaluator.critical_chance, 0.0);
+    assert_eq!(evaluator.critical_damage_bonus, 0.0);
+    let target = CombatantState::new(0, "Target", MagicSchool::Death, 100.0);
+    assert!(target.wards.is_empty());
+}
