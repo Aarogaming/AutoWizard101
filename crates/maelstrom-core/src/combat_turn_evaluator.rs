@@ -322,6 +322,7 @@ pub enum CombatDecision {
         target_index: usize,
         spell_name: String,
         estimated_damage: f64,
+        /// A landed hit has enough modeled damage without relying on a critical hit.
         is_lethal: bool,
     },
     Pass {
@@ -336,6 +337,18 @@ pub struct CombatTurnEvaluator {
     pub gear_damage_multiplier: f64,
     pub critical_chance: f64,
     pub critical_damage_bonus: f64,
+}
+
+#[derive(Default)]
+struct DamageEstimate {
+    expected: f64,
+    without_crit: f64,
+}
+
+impl DamageEstimate {
+    fn can_finish(&self, target: &CombatantState) -> bool {
+        self.without_crit >= target.current_health
+    }
 }
 
 impl CombatTurnEvaluator {
@@ -366,8 +379,17 @@ impl CombatTurnEvaluator {
         player_blades: &[f64],
         target: &CombatantState,
     ) -> f64 {
+        self.damage_estimate(card, player_blades, target).expected
+    }
+
+    fn damage_estimate(
+        &self,
+        card: &CombatCardCandidate,
+        player_blades: &[f64],
+        target: &CombatantState,
+    ) -> DamageEstimate {
         if card.base_damage <= 0.0 {
-            return 0.0;
+            return DamageEstimate::default();
         }
 
         let mut multiplier = 1.0 + self.gear_damage_multiplier;
@@ -403,15 +425,22 @@ impl CombatTurnEvaluator {
 
         // Apply boss damage cap cheat if present
         let mut final_damage = crit_adjusted_damage;
+        let mut without_crit = raw_damage;
         for cheat in &target.cheats {
             if let Some(CounterConstraint::CapDamagePerHit(cap)) = cheat.counter_constraint {
                 if cap > 0.0 && final_damage > cap {
                     final_damage = cap;
                 }
+                if cap > 0.0 && without_crit > cap {
+                    without_crit = cap;
+                }
             }
         }
 
-        final_damage
+        DamageEstimate {
+            expected: final_damage,
+            without_crit,
+        }
     }
 
     /// Evaluates the turn with a fixed priority list and returns its first applicable decision (not a proven
@@ -512,14 +541,14 @@ impl CombatTurnEvaluator {
                         .unwrap_or(core::cmp::Ordering::Equal)
                 });
                 let target_enemy = sorted_enemies[0];
-                let d_est = self.estimate_damage(dot_card, &player.blades, target_enemy);
+                let damage = self.damage_estimate(dot_card, &player.blades, target_enemy);
                 return CombatDecision::PlayCard {
                     slot_index: dot_card.slot_index,
                     total_cards,
                     target_index: target_enemy.pedestal_index,
                     spell_name: dot_card.name.clone(),
-                    estimated_damage: d_est,
-                    is_lethal: d_est >= target_enemy.current_health,
+                    estimated_damage: damage.expected,
+                    is_lethal: damage.can_finish(target_enemy),
                 };
             }
         }
@@ -530,10 +559,9 @@ impl CombatTurnEvaluator {
                 .iter()
                 .find(|c| c.card_type == SpellCardType::DamageAoE)
             {
-                let any_kill = alive_enemies.iter().any(|e| {
-                    let d = self.estimate_damage(aoe, &player.blades, e);
-                    d >= e.current_health
-                });
+                let any_kill = alive_enemies
+                    .iter()
+                    .any(|e| self.damage_estimate(aoe, &player.blades, e).can_finish(e));
                 let first_est = self.estimate_damage(aoe, &player.blades, alive_enemies[0]);
                 return CombatDecision::PlayCard {
                     slot_index: aoe.slot_index,
@@ -546,7 +574,7 @@ impl CombatTurnEvaluator {
             }
         }
 
-        // 5. Lethal check: can any affordable attack spell kill an enemy right now?
+        // 5. Finisher priority: does any affordable attack have enough non-critical damage?
         for card in &affordable {
             if card.card_type == SpellCardType::DamageSingle
                 || card.card_type == SpellCardType::DamageOverTime
@@ -555,28 +583,29 @@ impl CombatTurnEvaluator {
                     continue;
                 }
                 for enemy in &alive_enemies {
-                    let d_est = self.estimate_damage(card, &player.blades, enemy);
-                    if d_est >= enemy.current_health {
+                    let damage = self.damage_estimate(card, &player.blades, enemy);
+                    if damage.can_finish(enemy) {
                         return CombatDecision::PlayCard {
                             slot_index: card.slot_index,
                             total_cards,
                             target_index: enemy.pedestal_index,
                             spell_name: card.name.clone(),
-                            estimated_damage: d_est,
+                            estimated_damage: damage.expected,
                             is_lethal: true,
                         };
                     }
                 }
             } else if card.card_type == SpellCardType::DamageAoE && !require_dot {
                 // When 1 enemy alive, check if AoE kills it
-                let d_est = self.estimate_damage(card, &player.blades, alive_enemies[0]);
-                if d_est >= alive_enemies[0].current_health {
+                let enemy = alive_enemies[0];
+                let damage = self.damage_estimate(card, &player.blades, enemy);
+                if damage.can_finish(enemy) {
                     return CombatDecision::PlayCard {
                         slot_index: card.slot_index,
                         total_cards,
                         target_index: 0, // AoE always targets pedestal 0
                         spell_name: card.name.clone(),
-                        estimated_damage: d_est,
+                        estimated_damage: damage.expected,
                         is_lethal: true,
                     };
                 }
@@ -665,15 +694,15 @@ impl CombatTurnEvaluator {
                     .unwrap_or(core::cmp::Ordering::Equal)
             });
             let target_enemy = sorted_enemies[0];
-            let d_est = self.estimate_damage(best_card, &player.blades, target_enemy);
+            let damage = self.damage_estimate(best_card, &player.blades, target_enemy);
 
             return CombatDecision::PlayCard {
                 slot_index: best_card.slot_index,
                 total_cards,
                 target_index: target_enemy.pedestal_index,
                 spell_name: best_card.name.clone(),
-                estimated_damage: d_est,
-                is_lethal: d_est >= target_enemy.current_health,
+                estimated_damage: damage.expected,
+                is_lethal: damage.can_finish(target_enemy),
             };
         }
 

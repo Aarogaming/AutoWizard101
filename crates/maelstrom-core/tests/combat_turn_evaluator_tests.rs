@@ -808,7 +808,7 @@ fn test_critical_hit_is_an_expected_value_not_a_guaranteed_roll() {
 }
 
 #[test]
-fn test_critical_hit_expectation_can_tip_a_close_hit_into_lethal() {
+fn test_critical_hit_expectation_does_not_make_a_close_hit_lethal() {
     let pips = CombatPips::new(1, 0, 0);
     let player = CombatantState::new(4, "Player", MagicSchool::Fire, 500.0);
     let hand = vec![CombatCardCandidate::new(
@@ -828,7 +828,7 @@ fn test_critical_hit_expectation_can_tip_a_close_hit_into_lethal() {
         other => panic!("expected a non-lethal PlayCard, got {other:?}"),
     }
 
-    // 50% crit chance for +50% damage: expected 125 >= 110, now lethal in expectation.
+    // The expected 125 can exceed 110 while the non-critical hit still leaves 10 health.
     let with_crit = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0).with_critical_hit(0.5, 0.5);
     match with_crit.evaluate_turn(&pips, &hand, &player, &enemies) {
         CombatDecision::PlayCard {
@@ -837,9 +837,43 @@ fn test_critical_hit_expectation_can_tip_a_close_hit_into_lethal() {
             ..
         } => {
             assert_eq!(estimated_damage, 125.0);
-            assert!(is_lethal);
+            assert!(!is_lethal);
         }
-        other => panic!("expected a lethal PlayCard, got {other:?}"),
+        other => panic!("expected a non-lethal PlayCard, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_possible_critical_kill_does_not_take_finisher_priority_over_a_blade() {
+    let pips = CombatPips::new(1, 0, 0);
+    let player = CombatantState::new(4, "Player", MagicSchool::Fire, 500.0);
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0).with_critical_hit(0.5, 0.5);
+    let hand = vec![
+        CombatCardCandidate::new(
+            0,
+            "Firecat",
+            MagicSchool::Fire,
+            1,
+            SpellCardType::DamageSingle,
+        )
+        .with_damage(100.0),
+        CombatCardCandidate::new(
+            1,
+            "Fire Blade",
+            MagicSchool::Fire,
+            0,
+            SpellCardType::BladeSelf,
+        )
+        .with_buff(0.3),
+    ];
+    for (health, expected_slot, lethal) in [(110.0, 1, false), (100.0, 0, true)] {
+        let enemies = [CombatantState::new(0, "Target", MagicSchool::Death, health)];
+        let decision = evaluator.evaluate_turn(&pips, &hand, &player, &enemies);
+        assert!(
+            matches!(decision, CombatDecision::PlayCard { slot_index, is_lethal, .. }
+                if slot_index == expected_slot && is_lethal == lethal),
+            "unexpected decision for {health} HP: {decision:?}"
+        );
     }
 }
 
