@@ -1,6 +1,6 @@
 # Maelstrom roadmap
 
-Current course: **2026-11-14**. Maelstrom remains a lightweight game-neutral player and experiment workbench. Wizard101 is the first extensive game pack; shared observations, cards, scheduler, ownership and replay remain reusable.
+Maelstrom remains a lightweight game-neutral player and experiment workbench. Wizard101 is the first extensive game pack; shared observations, cards, scheduler, ownership and replay remain reusable. Ordering below reflects dependency and readiness, not a calendar schedule: there is no fixed team or sprint cadence behind this document, only guided, unscheduled work. Reconcile against current evidence rather than treating any entry as "on track for" a date.
 
 ## Execution ownership
 
@@ -43,19 +43,19 @@ all workstreams at once. Task IDs below are backlog identifiers until claimed.
 
 ## Parallel lanes
 
-November 11 W101 binding follow-up: [sigil/menu/native Idle integration](coordination/results/W101-MODULE-INTEGRATION-04.md)
+W101 binding follow-up: [sigil/menu/native Idle integration](coordination/results/W101-MODULE-INTEGRATION-04.md)
 adds semantic bindings, trusted bounded runtime and card-adapter preparation.
 2,127 native tests pass offline. Production transport/current geometry and prompt
 identity still require qualification; live adapters remain disabled. Native Idle
 entry is distinct from wake/resume and automatic between-run scheduling.
 
-November 11 module follow-up: [four-module card integration](coordination/results/CORE-MODULE-INTEGRATION-03.md)
+Module follow-up: [four-module card integration](coordination/results/CORE-MODULE-INTEGRATION-03.md)
 adds configurable offline navigation, sigil, menu and Auto-Idle rehearsal cards,
 prepared jobs under the existing scheduler and an Add card picker for older
 collections. 2,097 native tests pass. Step4 now has an offline integrated slice;
 live game bindings and automatic between-run Idle remain unqualified.
 
-November 11 source follow-up: [catalog/refresh integration](coordination/results/CORE-CATALOG-INTEGRATION-02.md)
+Source follow-up: [catalog/refresh integration](coordination/results/CORE-CATALOG-INTEGRATION-02.md)
 implements typed standard/scoped facts, card validation/discovery and bounded
 waiting-Quest refresh. 2,075 native and15 MCP tests pass offline. Steps1–2 now
 have an integrated first slice; new resource producers, live qualification and
@@ -105,7 +105,7 @@ and [external-agent guide](coordination/EXTERNAL_AGENT_GUIDE.md).
 
 
 
-## November 12 attachment and character scheduling follow-up
+## Attachment and character scheduling follow-up
 
 Auto-attachment must invalidate process-bound observations on restart, inspect the
 client image, select a reviewed compatible adapter profile, and qualify changed
@@ -120,10 +120,10 @@ inventory/snack/spending policy, routine progress and resumable task state per
 wizard. Switch to eligible configured wizards while others regenerate normally;
 no timer manipulation, purchases or automatic character changes are implemented.
 
-### 2026-11-15 navigation checkpoint124
+### Navigation checkpoint124
 Master topology decoded: 3517 zones,10742 directed links; Commons/Pavilion reciprocal. Offline name planner and dynamic connector prototypes exist. Native atlas adds exact-pose dynamic selection with conservative flat-floor and expanded-box checks. Raw BCD conversion, live settling/context validation, and full Commons-to-Dance execution remain unqualified. Gemini125 owns report-only adversarial review; no parallel build/live permission.
 
-### Checkpoint126 — offline, 2026-11-15
+### Checkpoint126 — offline
 Wizard reported in Olde Town native Idle; no live check performed. Exported Commons/Pavilion BCD world-space mesh triangles with member hashes and all unsupported primitives retained. Coverage remains incomplete, roles unclassified: not qualified floor/obstacle evidence. Added native two-observation host-clock settling gate and NavigationAtlas.PlanFromObservations entry point. Full BCD primitive/ramp clearance and production stream binding remain pending. Do not use flat-floor checks to certify Olde Town ramps.
 
 ### Checkpoint127 — ramps, offline
