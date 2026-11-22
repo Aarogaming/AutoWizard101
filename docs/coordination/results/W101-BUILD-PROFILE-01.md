@@ -10,6 +10,9 @@ Workspace: `F:\Modlists\AutoWizard101`
 Branch: `maelstrom/rust-architecture-v1`  
 Committed Tree HEAD: `827030d`  
 
+> [!NOTE]
+> **Reconciliation Note (2026-11-21):** Client image `d410a246...` was the live client image during the Nov 17 observation. On Nov 19, the client updated to `818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114` (`r13-current`). The current decompilation database (`w101-client.rep`), Ghidra tools, and `tools/w101_ui_tree.py` are pinned to `818dbe66...`. See `docs/coordination/results/DECOMPILE-AUDIT-01.md`.  
+
 ---
 
 ## Executive Summary
