@@ -987,3 +987,26 @@ fn test_archmastery_school_pips_and_spellement_costs() {
     .with_school_pip_cost(2);
     assert!(!pips.can_afford(&high_lore_card, MagicSchool::Fire));
 }
+
+#[test]
+fn test_continuous_shadow_pip_gauge_telemetry() {
+    // Grounded in CombatParticipant::CheckShadowPip (combat-quest-decompiled.c L2419)
+    // accumulated_progress = 0.8, threshold = 1.0, count = 1
+    let mut gauge = ShadowPipGauge::new(0.8, 1.0, 1);
+    gauge.base_generation_rate = 0.05;
+    gauge.rating_modifier = 0.10;
+
+    assert_eq!(gauge.progress_ratio(), 0.8);
+    // effective_rate = 0.15; progress 0.8 + 0.15 = 0.95 < 1.0 -> false
+    assert!(!gauge.will_generate_next_round());
+
+    // Advance progress
+    gauge.accumulated_progress = 0.90;
+    // progress 0.90 + 0.15 = 1.05 >= 1.0 -> will generate next round
+    assert!(gauge.will_generate_next_round());
+
+    let pips = CombatPips::new(2, 2, 0).with_shadow_gauge(gauge);
+    assert_eq!(pips.shadow_pips, 1);
+    assert!(pips.shadow_gauge.is_some());
+    assert_eq!(pips.shadow_gauge.unwrap().discrete_shadow_pips, 1);
+}

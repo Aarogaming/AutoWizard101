@@ -499,6 +499,41 @@ impl SilverChestPolicy {
     }
 }
 
+/// Initial canary / score XOR mask grounded across all 6 decompiled minigame DLLs
+/// (`MG_CatchAKey.dll`, `MG_LavaLock.dll`, `MG_PicturePuzzle.dll`, `MG_Shockalock.dll`,
+/// `MG_Dueling_Diego.dll`, `MG_HotShots.dll`).
+pub const MINIGAME_SCORE_XOR_MASK: u32 = 0x54545454;
+
+/// De-obfuscates raw 32-bit score from minigame DLL memory.
+///
+/// Grounded in all 6 decompiled minigame DLLs where scores are obfuscated
+/// with a byte-swapped XOR `0x54` mask and canary initialized to `0x54545454` (which decodes to 0).
+#[inline]
+pub fn decode_minigame_score(raw: u32) -> u32 {
+    let b0 = (raw & 0xff) as u8;
+    let b1 = ((raw >> 8) & 0xff) as u8;
+    let b2 = ((raw >> 16) & 0xff) as u8;
+    let b3 = ((raw >> 24) & 0xff) as u8;
+    (((b1 ^ 0x54) as u32) << 24)
+        | (((b0 ^ 0x54) as u32) << 16)
+        | (((b2 ^ 0x54) as u32) << 8)
+        | ((b3 ^ 0x54) as u32)
+}
+
+/// Obfuscates score into raw 32-bit integer matching minigame memory representation.
+#[inline]
+pub fn encode_minigame_score(score: u32) -> u32 {
+    let s_b3 = ((score >> 24) & 0xff) as u8;
+    let s_b2 = ((score >> 16) & 0xff) as u8;
+    let s_b1 = ((score >> 8) & 0xff) as u8;
+    let s_b0 = (score & 0xff) as u8;
+    let b1 = s_b3 ^ 0x54;
+    let b0 = s_b2 ^ 0x54;
+    let b2 = s_b1 ^ 0x54;
+    let b3 = s_b0 ^ 0x54;
+    (b0 as u32) | ((b1 as u32) << 8) | ((b2 as u32) << 16) | ((b3 as u32) << 24)
+}
+
 /// Cantrip field magic chest types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CantripChestType {

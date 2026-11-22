@@ -55,9 +55,67 @@ _LAYOUTS = {
     ),
 }
 
+# Alternate class names independently observed in a paired run on this image.
+# The base-layout field validations still apply, and output stays candidate-only.
+_TYPED_VARIANT_IMAGE = (
+    "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+)
+_DIAGNOSTIC_TYPES = {
+    "CombatParticipant": {b"ClientCombatParticipant": "ClientCombatParticipant"},
+    "SpellTemplate": {b"TieredSpellTemplate": "TieredSpellTemplate"},
+}
+
+# Grounded in GameClient.cpp (missed-classes-decompiled.c):
+# Explicit lifecycle state at GameClient + 0x215B0. Emote jump, chat, and
+# input dispatch are strictly rejected unless state is 0x6 (in-zone).
+# Receipt of MSG_Disconnect_Afk sets state to 0xc (afk-disconnected).
+GAME_CLIENT_STATE_OFFSET = 0x215B0
+GAME_CLIENT_STATES = {
+    0: "select",
+    1: "login",
+    2: "character-select",
+    3: "loading",
+    4: "reconnecting",
+    5: "zone-transition",
+    6: "in-zone",
+    11: "not-admitted",
+    12: "afk-disconnected",
+}
+
+# Grounded in WizardGraphicalClient::HandleCombatPhase (0x141399d50) and
+# WizardAutobotManager::CombatPhase (0x14227d4b0).
+# Autobot hooks NewPhase == 0x02 to trigger BeginBattle.
+COMBAT_PHASE_STARTING = 0
+COMBAT_PHASE_PRE_PLANNING = 1
+COMBAT_PHASE_PLANNING = 2
+COMBAT_PHASE_PRE_EXECUTION = 3
+COMBAT_PHASE_EXECUTION = 4
+COMBAT_PHASE_RESOLUTION = 5
+COMBAT_PHASE_VICTORY = 6
+COMBAT_PHASE_ENDING = 7
+
+COMBAT_PHASES = {
+    COMBAT_PHASE_STARTING: "starting",
+    COMBAT_PHASE_PRE_PLANNING: "pre-planning",
+    COMBAT_PHASE_PLANNING: "planning",
+    COMBAT_PHASE_PRE_EXECUTION: "pre-execution",
+    COMBAT_PHASE_EXECUTION: "execution",
+    COMBAT_PHASE_RESOLUTION: "resolution",
+    COMBAT_PHASE_VICTORY: "victory",
+    COMBAT_PHASE_ENDING: "ended",
+}
+
+
+def is_planning_phase(phase_code: int) -> bool:
+    """Return True if the phase is active turn planning (kPhase_Planning == 2)."""
+    return phase_code == COMBAT_PHASE_PLANNING
+
 
 class _Rejected(Exception):
     """Fixed reason code only; external exception text may contain addresses."""
+
+    expected_type: str | None = None
+    observed_type: str | None = None
 
 
 def _address(value, alignment=1):
@@ -77,9 +135,10 @@ def _flag(value):
 
 
 class _Reader:
-    def __init__(self, read, layout):
+    def __init__(self, read, layout, reviewed_variants):
         self.read = read
         self.layout = layout
+        self.reviewed_variants = reviewed_variants
         self.bytes = 0
         self.calls = 0
         self.deadline = time.monotonic() + MAX_SECONDS
@@ -116,6 +175,13 @@ class _Reader:
 
     async def typed(self, address, expected):
         """Validate the documented PropertyClass type-name stub, not RTTI guesses."""
+        try:
+            return await self._verify_type(address, expected)
+        except _Rejected as error:
+            error.expected_type = expected
+            raise
+
+    async def _verify_type(self, address, expected):
         vtable = await self.ptr(address)
         function = _address(struct.unpack("<Q", await self.get(vtable, 8))[0])
         prefix = await self.get(function, 5)
@@ -126,8 +192,17 @@ class _Reader:
             raise _Rejected("type-instruction")
         name_address = _address(function + 70 + struct.unpack("<i", lea[3:])[0])
         name = await self.get(name_address, 60)
-        if b"\0" not in name or name.split(b"\0", 1)[0] != expected.encode("ascii"):
-            raise _Rejected("type-mismatch")
+        actual, terminator, _ = name.partition(b"\0")
+        if terminator and actual == expected.encode("ascii"):
+            return expected
+        alternative = (
+            _DIAGNOSTIC_TYPES.get(expected, {}).get(actual) if terminator else None
+        )
+        if alternative and self.reviewed_variants:
+            return alternative
+        error = _Rejected("type-mismatch")
+        error.observed_type = alternative
+        raise error
 
     async def string(self, address):
         header = await self.get(address, 24)
@@ -217,7 +292,7 @@ class _Reader:
         spell = await self.ptr(control + self.layout.spell_pointer)
         await self.typed(spell, "GraphicalSpell")
         template = await self.ptr(spell + 120)
-        await self.typed(template, "SpellTemplate")
+        runtime_type = await self.typed(template, "SpellTemplate")
         identity = await self.get(spell + 128, 12)
         template_id, accuracy, school = (
             struct.unpack_from("<I", identity)[0],
@@ -260,6 +335,7 @@ class _Reader:
             "templateId": template_id,
             "spellId": struct.unpack("<I", spell_id)[0],
             "templateName": name,
+            "runtimeType": runtime_type,
             "spellType": spell_type,
             "schoolId": school,
             "accuracy": accuracy,
@@ -277,14 +353,20 @@ class _Reader:
         await self.typed(control, "CombatantDataControl")
         flags = await self.control_flags(control)
         participant = await self.ptr(control + self.layout.participant_pointer)
-        await self.typed(participant, "CombatParticipant")
+        runtime_type = await self.typed(participant, "CombatParticipant")
         data = await self.get(participant + 112, self.layout.health - 112 + 9)
         owner_id, template_id = struct.unpack_from("<QQ", data)
-        is_player = _flag(data[16])
         team_id, school = struct.unpack_from("<iI", data, 32)
         hp_offset = self.layout.health - 112
         health, max_health = struct.unpack_from("<ii", data, hp_offset)
-        hidden_health = _flag(data[hp_offset + 8])
+        player_flag, hidden_flag = data[16], data[hp_offset + 8]
+        if player_flag not in (0, 1):
+            if hidden_flag not in (0, 1):
+                raise _Rejected("participant-player-and-visibility-flags-invalid")
+            raise _Rejected("participant-player-flag-invalid")
+        if hidden_flag not in (0, 1):
+            raise _Rejected("participant-visibility-flag-invalid")
+        is_player, hidden_health = bool(player_flag), bool(hidden_flag)
         if (
             not owner_id
             or not 0 <= team_id <= 1024
@@ -331,6 +413,7 @@ class _Reader:
         return {
             "controlIndex": binding.index,
             "ownerId": str(owner_id),
+            "runtimeType": runtime_type,
             "templateId": str(template_id),
             "teamId": team_id,
             "isPlayer": is_player,
@@ -344,7 +427,7 @@ class _Reader:
         }
 
 
-async def read_combat_fields(read_bytes, controls, *, layout_id):
+async def read_combat_fields(read_bytes, controls, *, layout_id, client_image=None):
     """Read source-layout candidates only; this is not an executable snapshot.
 
     ``controls`` is a list/tuple of ControlBinding values supplied exclusively by
@@ -384,7 +467,11 @@ async def read_combat_fields(read_bytes, controls, *, layout_id):
         kinds[binding.kind] += 1
     if kinds["card"] > MAX_CARDS or kinds["participant"] > MAX_PARTICIPANTS:
         raise ValueError("Combat control budget exceeded")
-    reader = _Reader(read_bytes, _LAYOUTS[layout_id])
+    reviewed_variants = (
+        client_image == _TYPED_VARIANT_IMAGE
+        and layout_id == "deimos-development-df2283f"
+    )
+    reader = _Reader(read_bytes, _LAYOUTS[layout_id], reviewed_variants)
     result = {
         "schemaVersion": 1,
         "layoutId": layout_id,
@@ -406,13 +493,16 @@ async def read_combat_fields(read_bytes, controls, *, layout_id):
             )
             result["cards" if binding.kind == "card" else "participants"].append(value)
         except _Rejected as error:
-            result["rejected"].append(
-                {
-                    "controlIndex": binding.index,
-                    "kind": binding.kind,
-                    "reason": str(error),
-                }
-            )
+            failure = {
+                "controlIndex": binding.index,
+                "kind": binding.kind,
+                "reason": str(error),
+            }
+            if error.expected_type is not None:
+                failure["expectedType"] = error.expected_type
+            if error.observed_type is not None:
+                failure["observedType"] = error.observed_type
+            result["rejected"].append(failure)
             if str(error) in ("read-budget", "read-timeout"):
                 # No partial-budget observation is suitable even for comparison.
                 result["cards"].clear()
@@ -421,3 +511,109 @@ async def read_combat_fields(read_bytes, controls, *, layout_id):
     result["bytesRead"] = reader.bytes
     result["readCalls"] = reader.calls
     return result
+
+
+async def read_game_client_lifecycle_state(read_bytes, game_client_address):
+    """Read GameClient lifecycle state at offset 0x215B0.
+
+    Grounded in GameClient.cpp (missed-classes-decompiled.c):
+    - 0: Select
+    - 1: Login
+    - 2: CharacterSelect
+    - 3: Loading
+    - 4: Reconnecting
+    - 5: ZoneTransition
+    - 6: InZone (Gameplay active, world loaded)
+    - 11: NotAdmitted
+    - 12: AfkDisconnected (from MSG_Disconnect_Afk / MSG_Disconnect_Login_Afk)
+
+    Jumping, movement, and interaction require state == 6.
+    """
+    _address(game_client_address, 8)
+    reader = _Reader(read_bytes, None, False)
+    await reader.typed(game_client_address, "GameClient")
+    raw = await reader.get(game_client_address + GAME_CLIENT_STATE_OFFSET, 4)
+    state_code = struct.unpack("<i", raw)[0]
+    state_name = GAME_CLIENT_STATES.get(state_code, f"unknown-{state_code}")
+    return {
+        "stateCode": state_code,
+        "stateName": state_name,
+        "isInZone": state_code == 6,
+        "isAfkDisconnected": state_code == 12,
+        "canDispatchGameplay": state_code == 6,
+    }
+
+
+async def read_native_pip_state(read_bytes, participant_address):
+    """Read authoritative pip allocation and shadow gauge directly from CombatParticipant.
+
+    Grounded in:
+    - CombatParticipant::AddPip / AddPowerPip / AddSchoolPip (combat-quest-decompiled.c L2410-2490)
+    - CombatParticipant_PipState at participant + 0x98:
+        +0x48: schoolPips (7-byte uint8 array for Balance, Death, Fire, Ice, Life, Myth, Storm)
+        +0x50: regularPips (uint8_t)
+        +0x51: powerPips (uint8_t)
+    - CombatParticipant::CheckShadowPip (combat-quest-decompiled.c L2419, descriptor at +0x148):
+        +0x3EC: base_generation_rate (float)
+        +0x3F0: rating_modifier (float)
+        +0x3F4: accumulated_progress (float)
+        +0x3F8: threshold (float)
+        +0x3FC: discrete_shadow_pips (int32_t)
+    """
+    _address(participant_address, 8)
+    reader = _Reader(read_bytes, None, False)
+    await reader.typed(participant_address, "CombatParticipant")
+
+    # 1. Read PipState pointer at +0x98
+    pip_state_ptr = await reader.ptr(participant_address + 0x98)
+
+    # 2. Read 7-school array at +0x48 and regular/power pips at +0x50, +0x51
+    pip_raw = await reader.get(pip_state_ptr + 0x48, 10)
+    school_pips_bytes = pip_raw[:7]
+    regular_pips = pip_raw[8]
+    power_pips = pip_raw[9]
+
+    if regular_pips + power_pips > 7 or sum(school_pips_bytes) > 7:
+        raise _Rejected("pip-range")
+
+    school_pips = dict(
+        zip(
+            ("balance", "death", "fire", "ice", "life", "myth", "storm"),
+            school_pips_bytes,
+        )
+    )
+
+    # 3. Read shadow descriptor pointer at +0x148 (if present)
+    shadow_ptr_raw = await reader.get(participant_address + 0x148, 8)
+    shadow_ptr = struct.unpack("<Q", shadow_ptr_raw)[0]
+
+    shadow_gauge = None
+    shadow_pips_count = 0
+    if shadow_ptr != 0:
+        _address(shadow_ptr, 8)
+        shadow_data = await reader.get(shadow_ptr + 0x3EC, 20)
+        base_rate, rating_mod, progress, threshold, discrete_count = struct.unpack(
+            "<ffffi", shadow_data
+        )
+        if 0 <= discrete_count <= 2 and threshold >= 0.0:
+            shadow_pips_count = discrete_count
+            shadow_gauge = {
+                "baseRate": base_rate,
+                "ratingModifier": rating_mod,
+                "accumulatedProgress": progress,
+                "threshold": threshold,
+                "discreteShadowPips": discrete_count,
+                "progressRatio": (
+                    0.0
+                    if threshold <= 0.0
+                    else max(0.0, min(1.0, progress / threshold))
+                ),
+            }
+
+    return {
+        "regularPips": regular_pips,
+        "powerPips": power_pips,
+        "shadowPips": shadow_pips_count,
+        "schoolPips": school_pips,
+        "shadowGauge": shadow_gauge,
+    }

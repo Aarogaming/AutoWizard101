@@ -390,3 +390,39 @@ fn test_world_hub_resolution_and_portal_hop_penalty() {
     assert_eq!(portal.traversal_cost, ZONE_BOUNDARY_HOP_PENALTY);
     assert_eq!(portal.traversal_cost, 50_000.0);
 }
+
+#[test]
+fn test_client_lifecycle_state_and_native_combat_phase() {
+    // 1. Client lifecycle states at GameClient + 0x215B0
+    let state_in_zone = ClientLifecycleState::from_raw(6);
+    assert_eq!(state_in_zone, ClientLifecycleState::InZone);
+    assert!(state_in_zone.is_in_zone());
+    assert!(state_in_zone.can_dispatch_gameplay());
+    assert!(!state_in_zone.is_afk_disconnected());
+    assert_eq!(state_in_zone.code(), 6);
+
+    let state_afk = ClientLifecycleState::from_raw(12);
+    assert_eq!(state_afk, ClientLifecycleState::AfkDisconnected);
+    assert!(!state_afk.is_in_zone());
+    assert!(!state_afk.can_dispatch_gameplay());
+    assert!(state_afk.is_afk_disconnected());
+    assert_eq!(state_afk.code(), 12);
+
+    let state_reconnecting = ClientLifecycleState::from_raw(4);
+    assert_eq!(state_reconnecting, ClientLifecycleState::Reconnecting);
+    assert!(!state_reconnecting.can_dispatch_gameplay());
+
+    // 2. Native combat phases (HandleCombatPhase and Autobot BeginBattle)
+    let phase_planning = NativeCombatPhase::from_raw(2);
+    assert_eq!(phase_planning, NativeCombatPhase::Planning);
+    assert!(phase_planning.is_planning());
+    assert_eq!(phase_planning.code(), 2);
+
+    let phase_pre_planning = NativeCombatPhase::from_raw(1);
+    assert!(!phase_pre_planning.is_planning());
+    assert_eq!(phase_pre_planning.code(), 1);
+
+    let phase_victory = NativeCombatPhase::from_raw(6);
+    assert_eq!(phase_victory, NativeCombatPhase::Victory);
+    assert!(!phase_victory.is_planning());
+}

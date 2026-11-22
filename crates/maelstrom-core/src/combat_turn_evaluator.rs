@@ -215,18 +215,62 @@ impl CombatCardCandidate {
     }
 }
 
+/// Continuous shadow pip accumulation telemetry grounded in `CombatParticipant::CheckShadowPip` (combat-quest-decompiled.c L2419).
+/// Offsets from descriptor at `CombatParticipant + 0x148`:
+/// - `+0x3EC`: Base generation rate (`float`)
+/// - `+0x3F0`: Rating modifier (`float`)
+/// - `+0x3F4`: Accumulated gauge progress (`float`)
+/// - `+0x3F8`: Gauge threshold (`float`)
+/// - `+0x3FC`: Discrete shadow pips count (`int32_t`)
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct ShadowPipGauge {
+    pub base_generation_rate: f32,
+    pub rating_modifier: f32,
+    pub accumulated_progress: f32,
+    pub threshold: f32,
+    pub discrete_shadow_pips: u32,
+}
+
+impl ShadowPipGauge {
+    pub fn new(accumulated_progress: f32, threshold: f32, discrete_shadow_pips: u32) -> Self {
+        Self {
+            base_generation_rate: 0.0,
+            rating_modifier: 0.0,
+            accumulated_progress,
+            threshold,
+            discrete_shadow_pips,
+        }
+    }
+
+    /// Fractional progress towards the next shadow pip (0.0 to 1.0).
+    pub fn progress_ratio(&self) -> f32 {
+        if self.threshold <= 0.0 {
+            0.0
+        } else {
+            (self.accumulated_progress / self.threshold).clamp(0.0, 1.0)
+        }
+    }
+
+    /// Evaluates if a shadow pip is ready or will be awarded on next tick.
+    pub fn will_generate_next_round(&self) -> bool {
+        let effective_rate = (self.rating_modifier + self.base_generation_rate).max(0.0);
+        (self.accumulated_progress + effective_rate) >= self.threshold
+    }
+}
+
 /// Dynamic pip pool available for the current combat turn.
 /// Corresponds to `CombatParticipant_PipState` at `CombatParticipant + 0x98`:
 /// - Regular pips: `uint8_t` at `+0x50`
 /// - Power pips: `uint8_t` at `+0x51`
-/// - Shadow pips: `uint8_t` at `+0x52`
+/// - Shadow pips: `uint8_t` at `+0x52` (or discrete count at `shadow_descriptor + 0x3FC`)
 /// - Archmastery school pips: 7-element array at `PipState + 0x48`
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct CombatPips {
     pub regular_pips: u32,
     pub power_pips: u32,
     pub shadow_pips: u32,
     pub school_pips: [u8; 7],
+    pub shadow_gauge: Option<ShadowPipGauge>,
 }
 
 impl CombatPips {
@@ -236,7 +280,14 @@ impl CombatPips {
             power_pips,
             shadow_pips,
             school_pips: [0; 7],
+            shadow_gauge: None,
         }
+    }
+
+    pub fn with_shadow_gauge(mut self, gauge: ShadowPipGauge) -> Self {
+        self.shadow_pips = gauge.discrete_shadow_pips;
+        self.shadow_gauge = Some(gauge);
+        self
     }
 
     pub fn with_school_pip(mut self, school: MagicSchool, count: u8) -> Self {

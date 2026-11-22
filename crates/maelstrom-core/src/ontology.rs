@@ -916,3 +916,124 @@ impl RealityWorldModel {
         state
     }
 }
+
+/// Native game client lifecycle state at `GameClient + 0x215B0`.
+/// Discovered in `missed-classes-decompiled.c` (GameClient.cpp):
+/// Movement, emote jump (`HandleEmoteJump`), and chat are strictly rejected
+/// unless the client is in state 6 (`InZone`). Receipt of `MSG_Disconnect_Afk`
+/// sets state to 12 (`AfkDisconnected`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ClientLifecycleState {
+    Select,
+    Login,
+    CharacterSelect,
+    Loading,
+    Reconnecting,
+    ZoneTransition,
+    InZone,
+    NotAdmitted,
+    AfkDisconnected,
+    Unknown(i32),
+}
+
+impl ClientLifecycleState {
+    pub fn from_raw(code: i32) -> Self {
+        match code {
+            0 => Self::Select,
+            1 => Self::Login,
+            2 => Self::CharacterSelect,
+            3 => Self::Loading,
+            4 => Self::Reconnecting,
+            5 => Self::ZoneTransition,
+            6 => Self::InZone,
+            11 => Self::NotAdmitted,
+            12 => Self::AfkDisconnected,
+            other => Self::Unknown(other),
+        }
+    }
+
+    pub fn code(&self) -> i32 {
+        match self {
+            Self::Select => 0,
+            Self::Login => 1,
+            Self::CharacterSelect => 2,
+            Self::Loading => 3,
+            Self::Reconnecting => 4,
+            Self::ZoneTransition => 5,
+            Self::InZone => 6,
+            Self::NotAdmitted => 11,
+            Self::AfkDisconnected => 12,
+            Self::Unknown(c) => *c,
+        }
+    }
+
+    /// True if client is in active world gameplay (`kState_InZone == 6`).
+    #[inline]
+    pub fn is_in_zone(&self) -> bool {
+        matches!(self, Self::InZone)
+    }
+
+    /// True if client can safely receive gameplay dispatch (jump, move, interact).
+    #[inline]
+    pub fn can_dispatch_gameplay(&self) -> bool {
+        self.is_in_zone()
+    }
+
+    /// True if client has received `MSG_Disconnect_Afk` (State 12).
+    #[inline]
+    pub fn is_afk_disconnected(&self) -> bool {
+        matches!(self, Self::AfkDisconnected)
+    }
+}
+
+/// Native combat phase codes from `WizardGraphicalClient::HandleCombatPhase` (`0x141399d50`)
+/// and `WizardAutobotManager::CombatPhase` (`0x14227d4b0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum NativeCombatPhase {
+    Starting,
+    PrePlanning,
+    Planning,
+    PreExecution,
+    Execution,
+    Resolution,
+    Victory,
+    Ending,
+    Unknown(i32),
+}
+
+impl NativeCombatPhase {
+    pub fn from_raw(code: i32) -> Self {
+        match code {
+            0 => Self::Starting,
+            1 => Self::PrePlanning,
+            2 => Self::Planning,
+            3 => Self::PreExecution,
+            4 => Self::Execution,
+            5 => Self::Resolution,
+            6 => Self::Victory,
+            7 => Self::Ending,
+            other => Self::Unknown(other),
+        }
+    }
+
+    pub fn code(&self) -> i32 {
+        match self {
+            Self::Starting => 0,
+            Self::PrePlanning => 1,
+            Self::Planning => 2,
+            Self::PreExecution => 3,
+            Self::Execution => 4,
+            Self::Resolution => 5,
+            Self::Victory => 6,
+            Self::Ending => 7,
+            Self::Unknown(c) => *c,
+        }
+    }
+
+    /// True if the phase is active turn planning (`kPhase_Planning == 2`),
+    /// which triggers Autobot `BeginBattle`.
+    #[inline]
+    pub fn is_planning(&self) -> bool {
+        matches!(self, Self::Planning)
+    }
+}

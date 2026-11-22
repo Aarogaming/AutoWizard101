@@ -459,3 +459,17 @@ fn test_pet_kiosk_config_dynamic_cost_resolution() {
     assert_eq!(observed_kiosk.resolve_energy_cost(PetAgeBracket::Adult), 3);
     assert_eq!(observed_kiosk.resolve_energy_cost(PetAgeBracket::Mega), 3);
 }
+
+#[test]
+fn test_minigame_score_xor_deobfuscation_roundtrip() {
+    // 0x54545454 is the initial memory canary across all minigame DLLs (MG_CatchAKey, MG_LavaLock, etc.)
+    assert_eq!(decode_minigame_score(MINIGAME_SCORE_XOR_MASK), 0);
+    assert_eq!(encode_minigame_score(0), MINIGAME_SCORE_XOR_MASK);
+
+    let test_scores = [0, 1, 10, 42, 100, 500, 1337, 25000, 999999, 10_000_000];
+    for &score in &test_scores {
+        let encoded = encode_minigame_score(score);
+        let decoded = decode_minigame_score(encoded);
+        assert_eq!(decoded, score, "Score {} failed XOR roundtrip", score);
+    }
+}

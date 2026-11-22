@@ -123,6 +123,104 @@ class Memory:
 
 
 class CombatReaderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reports_reviewed_runtime_class_without_admitting_its_layout(self):
+        memory = Memory()
+        binding, addresses = memory.participant()
+        other = memory.typed("ClientCombatParticipant")
+        source_vtable = struct.unpack("<Q", await memory.read(other, 8))[0]
+        memory.pack(addresses["participant"], "<Q", source_vtable)
+        result = await reader.read_combat_fields(memory.read, [binding], layout_id=DEV)
+        self.assertEqual([], result["participants"])
+        self.assertEqual(
+            {
+                "controlIndex": binding.index,
+                "kind": "participant",
+                "reason": "type-mismatch",
+                "expectedType": "CombatParticipant",
+                "observedType": "ClientCombatParticipant",
+            },
+            result["rejected"][0],
+        )
+
+    async def test_only_the_paired_client_image_selects_the_observed_variants(self):
+        memory = Memory()
+        participant, participant_addresses = memory.participant()
+        card, card_addresses = memory.card()
+        for address, name in (
+            (participant_addresses["participant"], "ClientCombatParticipant"),
+            (card_addresses["template"], "TieredSpellTemplate"),
+        ):
+            other = memory.typed(name)
+            vtable = struct.unpack("<Q", await memory.read(other, 8))[0]
+            memory.pack(address, "<Q", vtable)
+        stale = await reader.read_combat_fields(
+            memory.read, [participant, card], layout_id=DEV, client_image="0" * 64
+        )
+        self.assertEqual(2, len(stale["rejected"]))
+        supported = await reader.read_combat_fields(
+            memory.read,
+            [participant, card],
+            layout_id=DEV,
+            client_image=reader._TYPED_VARIANT_IMAGE,
+        )
+        self.assertEqual([], supported["rejected"])
+        self.assertFalse(supported["metadataQualified"])
+        self.assertEqual(
+            "ClientCombatParticipant", supported["participants"][0]["runtimeType"]
+        )
+        self.assertEqual("TieredSpellTemplate", supported["cards"][0]["runtimeType"])
+
+    async def test_participant_distinguishes_invalid_flags_without_exporting_bytes(
+        self,
+    ):
+        for player, hidden, expected in (
+            (2, 0, "participant-player-flag-invalid"),
+            (1, 2, "participant-visibility-flag-invalid"),
+            (2, 2, "participant-player-and-visibility-flags-invalid"),
+        ):
+            with self.subTest(expected=expected):
+                memory = Memory()
+                binding, fields = memory.participant()
+                address = fields["participant"]
+                memory.put(address + 128, bytes([player]))
+                memory.put(address + reader._LAYOUTS[DEV].health + 8, bytes([hidden]))
+                result = await reader.read_combat_fields(
+                    memory.read, [binding], layout_id=DEV
+                )
+                self.assertEqual([], result["participants"])
+                self.assertEqual(
+                    [
+                        {
+                            "controlIndex": binding.index,
+                            "kind": "participant",
+                            "reason": expected,
+                        }
+                    ],
+                    result["rejected"],
+                )
+
+    async def test_participant_type_diagnostics_identify_the_rejected_read(self):
+        targets = (
+            ("control", "CombatantDataControl"),
+            ("participant", "CombatParticipant"),
+            ("pips", "PipCount"),
+        )
+        for field, expected in targets:
+            with self.subTest(field=field):
+                memory = Memory()
+                binding, addresses = memory.participant()
+                other = memory.typed("UnexpectedType")
+                source_vtable = struct.unpack("<Q", await memory.read(other, 8))[0]
+                memory.pack(addresses[field], "<Q", source_vtable)
+                result = await reader.read_combat_fields(
+                    memory.read, [binding], layout_id=DEV
+                )
+                self.assertEqual([], result["participants"])
+                failure = result["rejected"][0]
+                self.assertEqual("type-mismatch", failure["reason"])
+                self.assertEqual(expected, failure["expectedType"])
+                self.assertNotIn("UnexpectedType", json.dumps(failure))
+
     async def test_development_card_and_participant_fields_without_qualification(self):
         memory = Memory()
         card, card_addresses = memory.card()
@@ -351,6 +449,66 @@ class CombatReaderTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result["phase"])
         self.assertEqual(0, result["bytesRead"])
         self.assertFalse(memory.calls)
+
+    async def test_read_game_client_lifecycle_state(self):
+        memory = Memory()
+        client = memory.typed("GameClient")
+        # In-zone state 6
+        memory.pack(client + reader.GAME_CLIENT_STATE_OFFSET, "<i", 6)
+        state = await reader.read_game_client_lifecycle_state(memory.read, client)
+        self.assertEqual(6, state["stateCode"])
+        self.assertEqual("in-zone", state["stateName"])
+        self.assertTrue(state["isInZone"])
+        self.assertFalse(state["isAfkDisconnected"])
+        self.assertTrue(state["canDispatchGameplay"])
+
+        # AFK Disconnected state 12
+        memory.pack(client + reader.GAME_CLIENT_STATE_OFFSET, "<i", 12)
+        afk = await reader.read_game_client_lifecycle_state(memory.read, client)
+        self.assertEqual(12, afk["stateCode"])
+        self.assertEqual("afk-disconnected", afk["stateName"])
+        self.assertFalse(afk["isInZone"])
+        self.assertTrue(afk["isAfkDisconnected"])
+        self.assertFalse(afk["canDispatchGameplay"])
+
+    async def test_read_native_pip_state_with_archmastery_and_shadow_gauge(self):
+        memory = Memory()
+        participant = memory.typed("CombatParticipant")
+        pip_state = memory.alloc()
+        memory.pack(participant + 0x98, "<Q", pip_state)
+
+        # 7 school pips at +0x48: balance=1, fire=2, others=0
+        school_bytes = bytes([1, 0, 2, 0, 0, 0, 0])
+        # regular pips at +0x50 = 2, power pips at +0x51 = 2
+        pips_raw = school_bytes + bytes([0, 2, 2])
+        memory.put(pip_state + 0x48, pips_raw)
+
+        # shadow descriptor at +0x148
+        shadow_desc = memory.alloc()
+        memory.pack(participant + 0x148, "<Q", shadow_desc)
+        # base_rate=0.05, rating_mod=0.10, progress=0.75, threshold=1.0, count=1
+        memory.pack(shadow_desc + 0x3EC, "<ffffi", 0.05, 0.10, 0.75, 1.0, 1)
+
+        result = await reader.read_native_pip_state(memory.read, participant)
+        self.assertEqual(2, result["regularPips"])
+        self.assertEqual(2, result["powerPips"])
+        self.assertEqual(1, result["shadowPips"])
+        self.assertEqual(1, result["schoolPips"]["balance"])
+        self.assertEqual(2, result["schoolPips"]["fire"])
+        self.assertEqual(0, result["schoolPips"]["storm"])
+
+        gauge = result["shadowGauge"]
+        self.assertIsNotNone(gauge)
+        self.assertAlmostEqual(0.75, gauge["accumulatedProgress"])
+        self.assertAlmostEqual(1.0, gauge["threshold"])
+        self.assertAlmostEqual(0.75, gauge["progressRatio"])
+        self.assertEqual(1, gauge["discreteShadowPips"])
+
+    def test_planning_phase_validation(self):
+        self.assertTrue(reader.is_planning_phase(reader.COMBAT_PHASE_PLANNING))
+        self.assertFalse(reader.is_planning_phase(reader.COMBAT_PHASE_PRE_PLANNING))
+        self.assertFalse(reader.is_planning_phase(reader.COMBAT_PHASE_VICTORY))
+        self.assertFalse(reader.is_planning_phase(reader.COMBAT_PHASE_ENDING))
 
 
 if __name__ == "__main__":
