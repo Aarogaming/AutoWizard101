@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -94,13 +95,49 @@ public sealed class BackpackFullBazaarCard : IJobCard
 
     public bool ShouldTrigger(JobExecutionContext context)
     {
-        return !context.Snapshot.InCombat &&
-               context.Snapshot.BackpackCount >= context.Snapshot.BackpackCapacity;
+        if (context.Snapshot.InCombat) return false;
+
+        if (context.Facts != null)
+        {
+            if (context.Facts.TryGetValue("inventory.full", out var isFullVal) &&
+                isFullVal.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                return isFullVal.GetBoolean();
+            }
+            if (context.Facts.TryGetValue("inventory", out var countVal) &&
+                context.Facts.TryGetValue("inventory.capacity", out var capVal) &&
+                countVal.TryGetInt32(out var count) &&
+                capVal.TryGetInt32(out var cap) &&
+                cap > 0)
+            {
+                return count >= cap;
+            }
+        }
+
+        return context.Snapshot.BackpackCount >= context.Snapshot.BackpackCapacity;
     }
 
     public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (context.Facts != null)
+        {
+            if (context.Facts.TryGetValue("inventory.full", out var isFullVal) &&
+                isFullVal.ValueKind is JsonValueKind.True or JsonValueKind.False &&
+                !isFullVal.GetBoolean())
+            {
+                return Task.FromResult(JobCardStatus.YieldedToIdle);
+            }
+            if (context.Facts.TryGetValue("inventory", out var countVal) &&
+                context.Facts.TryGetValue("inventory.capacity", out var capVal) &&
+                countVal.TryGetInt32(out var count) &&
+                capVal.TryGetInt32(out var cap) &&
+                cap > 0 &&
+                count < cap)
+            {
+                return Task.FromResult(JobCardStatus.YieldedToIdle);
+            }
+        }
         if (context.Controller is JobDeckService deck)
         {
             var routineCard = deck.State.Deck.Cards.FirstOrDefault(c => c.InDeck && c.RoutineId == MappedRoutineId);

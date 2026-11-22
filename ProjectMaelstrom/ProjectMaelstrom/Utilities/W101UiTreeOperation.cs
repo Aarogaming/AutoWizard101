@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace ProjectMaelstrom.Utilities;
 
@@ -19,7 +20,7 @@ internal sealed record W101PoseCandidate(string LayoutId, string Status, bool Li
 // Structural candidates are deliberately not the actionable turn snapshot.
 // Raw layout rectangles have no qualified conversion to client pixels yet.
 internal sealed record W101CombatUiControl(int Index, int? Parent, string Name, string Kind,
-    int[]? RawRectangle, bool? Visible, bool? Enabled);
+    int[]? RawRectangle, bool? Visible, bool? Enabled, int? CombatantIndex = null, string? DisplayedHealth = null);
 internal sealed record W101CombatUiContext(int SchemaVersion, string Qualification, string GeometrySpace,
     bool? MetadataQualified, bool? CastabilityKnown, bool? PlanningVisible, bool? HandVisible, W101CombatUiControl[] Controls,
     W101CombatFieldCandidates? FieldCandidates = null, W101CombatDuelCandidates? DuelCandidates = null);
@@ -52,10 +53,23 @@ internal static class W101UiTreeOperation
     internal const int StartupAllowanceSeconds = 30;
     internal const int CooperativeStopSeconds = 8;
     internal const int TimeoutAllowanceSeconds = 45;
-    internal const string WorkerSha256 = "c95ce587855186a13bdb23783e7ab2ea37a8cbe022f2802f22f0a552da745d34";
-    internal const string PoseReaderSha256 = "d6463168ad2342747655d06d265a12c67cf2d3bbe9bbf960e75b9e833463e9af";
+    internal const string WorkerSha256 = "7e337db447083f8cb9554fffa86fc1d9299418329c3dac5338e7882628a34a0b";
+    internal const string CommonHelperFileName = "w101_ui_common.py";
+    internal const string CommonHelperSha256 = "9918da2f39835f9ede436aacd2fdfd488c203aa379b03e41a5c7a7fcc53c50cb";
+    internal const string PoseReaderSha256 = "f6b141a0dd695a2c20f66c7e37996bd78a28b863f19c85a1b1f9b3a67d609f52";
     private static readonly string[] StateNames = ["interactionPrompt", "dialogue", "menu", "nativeIdle"];
     private static readonly W101UiTreeRuntime Runtime = new(target => target.IsCurrent(), ExecuteObservedAsync);
+
+    internal static string CommonHelperPath(WizwalkerLaunch launch) =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(launch.Worker)!, CommonHelperFileName));
+
+    internal static string CommonHelperDigest(string path, bool verify)
+    {
+        var digest = GameExperiments.Digest(path);
+        if (verify && !digest.Equals(CommonHelperSha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The reviewed UI observation helper changed.");
+        return digest;
+    }
 
     private static async Task<W101UiTreeResult> ExecuteObservedAsync(WizwalkerLaunch launch, W101UiTreeRequest request,
         OperationContext context, CancellationToken token)
@@ -95,18 +109,17 @@ internal static class W101UiTreeOperation
         if (!uiTreeEnabled) throw new InvalidOperationException("Enable the optional UI-tree reader for this check first.");
         if (durationSeconds is < 1 or > 60) throw new ArgumentOutOfRangeException(nameof(durationSeconds));
         WizwalkerWorker.ValidateLimits(durationSeconds + StartupAllowanceSeconds, MaximumResultBytes, CooperativeStopSeconds);
-        var helper = Path.Combine(Path.GetDirectoryName(launch.Worker)!, "wizwalker_adapter.py");
-        if (runtime is null && !GameExperiments.Digest(helper).Equals(WizwalkerOperation.WorkerSha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("The reviewed UI observation helper changed.");
         var validation = runtime is null ? null : new WizwalkerRuntime(runtime.IsCurrent, (_, _, _, _) => throw new InvalidOperationException("Validation only."));
         var request = WizwalkerOperation.Prepare(session, launch, validation, Id, Version, WorkerSha256);
+        var helper = CommonHelperPath(launch);
+        var helperDigest = CommonHelperDigest(helper, verify: runtime is null);
         var pins = request.Pins.ToDictionary(pair => pair.Key, pair => pair.Value);
-        pins[Path.GetFullPath(helper)] = GameExperiments.Digest(helper);
+        pins[helper] = helperDigest;
         if (includePoseContext)
         {
             foreach (var (name, expected) in new[] { ("w101_pose_reader.py", PoseReaderSha256), ("w101_combat_reader.py", W101CombatRuntime.FieldReaderSha256),
-                ("w101_zone_reader.py", "1e7ddcfae9bd825cfc864b86dfdab9af5a89501eb4c4de577c15883fd2712a42"),
-                ("w101_moving_pose.py", "785c4a62b9934a0c00644d8788fc592fdfee4e3ac63cc1baca2f946a61f1fbe9") })
+                ("w101_zone_reader.py", "2c50619b1f004af7acc2e6c159efe4a787cb75b02ea042db38ecf61bbfb4ff13"),
+                ("w101_moving_pose.py", "59c279dde2a8e97d03e0fc1823d7fbb85528c85803a9bffc73abec4dd45eb4b6") })
             {
                 var path = Path.Combine(Path.GetDirectoryName(launch.Worker)!, name);
                 if (!GameExperiments.Digest(path).Equals(expected, StringComparison.OrdinalIgnoreCase))
@@ -245,7 +258,7 @@ internal static class W101UiTreeOperation
     {
         if (!parent.Request.WritesGame || parent.Request.DelegatedInput)
             throw new InvalidOperationException("Streaming observation requires owned control.");
-        foreach (var path in new[] { launch.Worker, Path.Combine(Path.GetDirectoryName(launch.Worker)!, "wizwalker_adapter.py"), target.ImagePath })
+        foreach (var path in new[] { launch.Worker, CommonHelperPath(launch), target.ImagePath })
             if (!parent.Request.Pins.TryGetValue(Path.GetFullPath(path), out var digest) || GameExperiments.Digest(path) != digest)
                 throw new InvalidDataException("Navigation observer pins changed.");
         return RunAsync(parent, target, launch, 40, false, Runtime, token);
@@ -257,7 +270,7 @@ internal static class W101UiTreeOperation
         if (index is < 0 or > 31) throw new InvalidDataException("Quest observation budget exceeded.");
         if (!parent.Request.WritesGame || parent.Request.DelegatedInput)
             throw new InvalidOperationException("Owned UI reads require the existing exclusive scheduler admission.");
-        foreach (var path in new[] { launch.Worker, Path.Combine(Path.GetDirectoryName(launch.Worker)!, "wizwalker_adapter.py"), target.ImagePath })
+        foreach (var path in new[] { launch.Worker, CommonHelperPath(launch), target.ImagePath })
             if (!parent.Request.Pins.TryGetValue(Path.GetFullPath(path), out var digest) ||
                 !GameExperiments.Digest(path).Equals(digest, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Parent UI observer pins changed or are missing.");
@@ -342,6 +355,13 @@ internal static class W101UiTreeOperation
                     "combatant-label" or "done-container" or "button-candidate")) return false;
             if (control.RawRectangle is { } rect && (rect.Length != 4 || rect.Any(v => v is < -65536 or > 65536) ||
                 rect[0] >= rect[2] || rect[1] >= rect[3])) return false;
+            if (control.CombatantIndex is { } combatantIndex &&
+                (control is not { Name: "Health", Kind: "combatant-label" } ||
+                 !combat.Controls.Any(owner => owner is { Kind: "combatant-container" } && owner.Index == combatantIndex)))
+                return false;
+            if (control.DisplayedHealth is { } health && (control.CombatantIndex is null || health.Length > 32 ||
+                !Regex.IsMatch(health, @"\A(?:[0-9]{1,8}|[0-9]{1,3}(?:,[0-9]{3}){1,2})(?: */ *(?:[0-9]{1,8}|[0-9]{1,3}(?:,[0-9]{3}){1,2}))?\z")))
+                return false;
         }
         return W101CombatRuntime.ValidCandidates(combat) &&
             combat.Controls.Count(c => c.Kind == "planning-container") == (combat.PlanningVisible == true ? 1 : 0) &&

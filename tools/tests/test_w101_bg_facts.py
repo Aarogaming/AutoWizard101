@@ -43,11 +43,16 @@ class BackgroundFactsContractTests(unittest.TestCase):
                     "id": "zone.candidate",
                     "value": "Khrysalis/Interiors/KR_Z10_I05_AlluviumCave",
                 },
+                {"id": "inventory.capacity", "value": "150"},
+                {"id": "inventory.full", "value": "false"},
             ],
             639000000000000000,
             "r15-archived",
         )
-        self.assertEqual(["health", "zone.candidate"], [f["id"] for f in facts])
+        self.assertEqual(
+            ["health", "zone.candidate", "inventory.capacity", "inventory.full"],
+            [f["id"] for f in facts],
+        )
         for fact in facts:
             self.assertEqual("candidate", fact["qualification"])
             self.assertIn("not live-qualified", fact["note"])

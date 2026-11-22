@@ -7,7 +7,9 @@ import json
 from pathlib import Path
 import struct
 import sys
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -178,6 +180,63 @@ def combat_memory(*, hand_flags=1, card_count=1, rectangle=(10, 20, 30, 60)):
 
 
 class CombatTreeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reads_only_visible_backframe_health_when_opted_in(self):
+        memory = Memory()
+        function, vtable, name = memory.allocate(), memory.allocate(), memory.allocate()
+        memory.put(name, b"ControlText\0")
+        memory.put(
+            function + 63,
+            bytes.fromhex("48 8d 0d") + struct.pack("<i", name - function - 70),
+        )
+        memory.put(vtable, struct.pack("<Q", function))
+
+        def make_health(text, *, flags=1):
+            label = memory.node("Health", text=text, text_offset=712, flags=flags)
+            memory.put(label, struct.pack("<Q", vtable))
+            return label
+
+        health = make_health("4,488/5,059")
+        hidden = make_health("999/999", flags=0)
+        invalid = make_health("unknown")
+        unrelated = make_health("33/33")
+        shown = memory.node("CombatantControl", [memory.node("BackFrame", [health])])
+        root = memory.node(
+            "Root",
+            [
+                memory.node(
+                    "WorldView",
+                    [
+                        shown,
+                        memory.node(
+                            "CombatantControl", [memory.node("BackFrame", [hidden])]
+                        ),
+                        memory.node(
+                            "CombatantControl", [memory.node("BackFrame", [invalid])]
+                        ),
+                        memory.node(
+                            "OtherMenu", [memory.node("BackFrame", [unrelated])]
+                        ),
+                    ],
+                )
+            ],
+        )
+        await ui.snapshot(memory.read, root, current_layout=True)
+        self.assertNotIn((health + 712, 24), memory.reads)
+        tree = await ui.snapshot(
+            memory.read, root, current_layout=True, include_combat_context=True
+        )
+        context = ui.combat_context(tree)
+        labels = [
+            control for control in context["controls"] if "displayedHealth" in control
+        ]
+        self.assertEqual(
+            ["4,488/5,059"], [label["displayedHealth"] for label in labels]
+        )
+        owners = {control["index"]: control["kind"] for control in context["controls"]}
+        self.assertEqual("combatant-container", owners[labels[0]["combatantIndex"]])
+        for node in (hidden, unrelated):
+            self.assertNotIn((node + 712, 24), memory.reads)
+
     async def test_rooted_fields_are_opt_in_typed_and_never_expose_bindings(self):
         m, root, _, cards, *_ = combat_memory()
         # Type only the real hand card; lookalikes/private controls have no type.
@@ -191,8 +250,8 @@ class CombatTreeTests(unittest.IsolatedAsyncioTestCase):
         m.put(cards[0], struct.pack("<Q", vtable))
         calls = []
 
-        async def fields(read, bindings, *, layout_id):
-            calls.append((bindings, layout_id))
+        async def fields(read, bindings, *, layout_id, client_image):
+            calls.append((bindings, layout_id, client_image))
             return {"qualification": "source-layout-only", "metadataQualified": False}
 
         fake = SimpleNamespace(
@@ -206,9 +265,11 @@ class CombatTreeTests(unittest.IsolatedAsyncioTestCase):
             current_layout=True,
             include_combat_context=True,
             combat_reader=fake,
+            client_image=ui.REVIEWED_BUILD_20261118_SHA256,
         )
         self.assertEqual(1, len(calls))
         self.assertEqual("deimos-development-df2283f", calls[0][1])
+        self.assertEqual(ui.REVIEWED_BUILD_20261118_SHA256, calls[0][2])
         self.assertEqual(1, len(calls[0][0]))
         self.assertEqual((cards[0], "card"), calls[0][0][0][1:])
         self.assertEqual(
@@ -438,6 +499,73 @@ class QuestTreeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(ui.quest_context(tree)["advanceEnabled"])
         tree["layout"] = "unreviewed"
         self.assertIsNone(ui.quest_context(tree))
+
+    async def test_quest_helper_hud_reads_3d_waypoints_and_goal(self):
+        m = Memory()
+        goal = m.node("txtGoalName", text="Talk to Quinn", text_offset=712)
+        function, vtable, control_type = m.allocate(), m.allocate(), m.allocate()
+        m.put(control_type, b"ControlText\0")
+        m.put(
+            function + 63,
+            bytes.fromhex("48 8d 0d") + struct.pack("<i", control_type - function - 70),
+        )
+        m.put(vtable, struct.pack("<Q", function))
+        m.put(goal, struct.pack("<Q", vtable))
+
+        hud = m.node(
+            "QuestHelperHud",
+            [m.node("ElementWindow", [m.node("", [goal])])],
+        )
+        h_func, h_vtable, h_ctype = m.allocate(), m.allocate(), m.allocate()
+        m.put(h_ctype, b"QuestHelperHud\0")
+        m.put(
+            h_func + 63,
+            bytes.fromhex("48 8d 0d") + struct.pack("<i", h_ctype - h_func - 70),
+        )
+        m.put(h_vtable, struct.pack("<Q", h_func))
+        m.put(hud, struct.pack("<Q", h_vtable))
+        m.put(hud + 0x300, struct.pack("<fff", 123.5, 456.75, 89.0))
+        m.put(hud + 0x330, struct.pack("<fff", 1000.0, 2000.0, 300.0))
+        m.put(hud + 0x340, b"\x01")
+
+        root = m.node(
+            "Root",
+            [
+                m.node(
+                    "WorldView",
+                    [
+                        m.node("windowHUD", [hud]),
+                    ],
+                )
+            ],
+        )
+        default_tree = await ui.snapshot(m.read, root, current_layout=True)
+        self.assertIsNone(ui.quest_spline(default_tree))
+
+        tree = await ui.snapshot(
+            m.read, root, current_layout=True, include_quest_context=True
+        )
+        expected_spline = {
+            "hasGoal": True,
+            "goal": {"x": 1000.0, "y": 2000.0, "z": 300.0},
+            "nextWaypoint": {"x": 123.5, "y": 456.75, "z": 89.0},
+        }
+        self.assertEqual(expected_spline, tree.get("questSpline"))
+        self.assertEqual(expected_spline, ui.quest_spline(tree))
+        q_ctx = ui.quest_context(tree)
+        self.assertEqual(expected_spline, q_ctx.get("spline"))
+
+        m.put(hud + 0x340, b"\x00")
+        tree2 = await ui.snapshot(
+            m.read, root, current_layout=True, include_quest_context=True
+        )
+        no_goal_spline = {
+            "hasGoal": False,
+            "goal": None,
+            "nextWaypoint": None,
+        }
+        self.assertEqual(no_goal_spline, tree2.get("questSpline"))
+        self.assertEqual(no_goal_spline, ui.quest_spline(tree2))
 
 
 def title_tree(text="Dance Game"):
@@ -874,13 +1002,27 @@ class TreeTests(unittest.IsolatedAsyncioTestCase):
             repo / "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs"
         ).read_text()
         self.assertIn(f'WorkerSha256 = "{digest}";', native)
+        self.assertEqual(ui.COMMON_HELPER, review["commonHelper"])
+        self.assertIn(f'CommonHelperFileName = "{ui.COMMON_HELPER}";', native)
         self.assertEqual(ui.COMMON_SHA256, review["commonHelperSha256"])
+        self.assertIn(f'CommonHelperSha256 = "{ui.COMMON_SHA256}";', native)
         self.assertEqual(
             ui.COMMON_SHA256,
-            hashlib.sha256(
-                worker.with_name("wizwalker_adapter.py").read_bytes()
-            ).hexdigest(),
+            hashlib.sha256(worker.with_name(ui.COMMON_HELPER).read_bytes()).hexdigest(),
         )
+
+    def test_ui_common_helper_is_independent_of_standalone_worker(self):
+        reviewed = Path(ui.__file__).with_name(ui.COMMON_HELPER).read_bytes()
+        with TemporaryDirectory() as directory:
+            worker = Path(directory) / "w101_ui_tree.py"
+            helper = worker.with_name(ui.COMMON_HELPER)
+            helper.write_bytes(reviewed)
+            worker.with_name("wizwalker_adapter.py").write_bytes(b"unreviewed")
+            with patch.object(ui, "__file__", str(worker)):
+                self.assertEqual("wizwalker-loading-v1", ui.common_module().VERSION)
+                helper.write_bytes(reviewed + b"\n")
+                with self.assertRaisesRegex(ValueError, "Reviewed UI helper changed"):
+                    ui.common_module()
 
     def test_navigation_helpers_load_from_pinned_modules_without_tools_search_path(
         self,

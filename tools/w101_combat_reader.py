@@ -410,6 +410,51 @@ class _Reader:
             or flags != await self.control_flags(control)
         ):
             raise _Rejected("changed-participant")
+
+        charms = []
+        wards = []
+        try:
+            hanging_raw = await self.get(participant + 0x2B0, 16)
+            head_ptr, effect_count = struct.unpack("<QQ", hanging_raw)
+            if 0 < effect_count <= 64 and head_ptr != 0:
+                curr_node = _address(
+                    struct.unpack("<Q", await self.get(head_ptr, 8))[0], 8
+                )
+                visited = set()
+                for _ in range(min(effect_count, 16)):
+                    if curr_node == 0 or curr_node == head_ptr or curr_node in visited:
+                        break
+                    visited.add(curr_node)
+                    node_data = await self.get(curr_node, 0x40)
+                    next_node = _address(struct.unpack_from("<Q", node_data, 0)[0], 8)
+                    cloak_flag = struct.unpack_from("<I", node_data, 8)[0]
+                    spell_id = struct.unpack_from("<Q", node_data, 0x18)[0]
+                    effect_type, damage_type = struct.unpack_from(
+                        "<II", node_data, 0x20
+                    )
+                    effect_amount = struct.unpack_from("<i", node_data, 0x28)[0]
+                    multiplier = (
+                        round(abs(effect_amount) / 100.0, 4)
+                        if abs(effect_amount) <= 200
+                        else float(abs(effect_amount))
+                    )
+                    effect_record = {
+                        "spellId": spell_id,
+                        "effectType": effect_type,
+                        "damageType": damage_type,
+                        "amount": effect_amount,
+                        "multiplier": multiplier,
+                        "cloaked": bool(cloak_flag != 0),
+                    }
+                    if effect_type in (2, 4):
+                        wards.append(effect_record)
+                    else:
+                        charms.append(effect_record)
+                    curr_node = next_node
+        except (ValueError, OSError, KeyError, struct.error, _Rejected):
+            charms = []
+            wards = []
+
         return {
             "controlIndex": binding.index,
             "ownerId": str(owner_id),
@@ -423,6 +468,8 @@ class _Reader:
             "healthHidden": hidden_health,
             "pips": pips,
             "schoolPipsKnown": self.layout.pip_pointer,
+            "charms": charms,
+            "wards": wards,
             "relation": None,
         }
 

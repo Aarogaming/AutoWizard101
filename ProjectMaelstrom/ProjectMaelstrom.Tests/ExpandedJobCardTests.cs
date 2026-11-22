@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ProjectMaelstrom.Utilities;
@@ -198,5 +200,58 @@ public class ExpandedJobCardTests
             CurrentZoneCode: "COMMONS", EnergyAvailable: 50));
 
         Assert.True(shield.ShouldTrigger(corruptedContext));
+    }
+
+    [Fact]
+    public async Task BackpackFullBazaarCard_YieldsWhenInventoryFactsIndicateNotFull()
+    {
+        var card = new BackpackFullBazaarCard();
+        var snapshot = new WizardSessionSnapshot(
+            HealthRatio: 1.0, ManaRatio: 1.0, PotionsAvailable: 3,
+            BackpackCount: 80, BackpackCapacity: 80, InCombat: false, InDialogue: false,
+            CurrentZoneCode: "COMMONS", EnergyAvailable: 50);
+
+        using var notFullDoc = JsonDocument.Parse("false");
+        var facts = new Dictionary<string, JsonElement>
+        {
+            ["inventory.full"] = notFullDoc.RootElement
+        };
+        var context = new JobExecutionContext(snapshot, Facts: facts);
+
+        Assert.False(card.ShouldTrigger(context));
+        var status = await card.ExecuteAsync(context, CancellationToken.None);
+        Assert.Equal(JobCardStatus.YieldedToIdle, status);
+
+        using var countDoc = JsonDocument.Parse("45");
+        using var capDoc = JsonDocument.Parse("150");
+        var facts2 = new Dictionary<string, JsonElement>
+        {
+            ["inventory"] = countDoc.RootElement,
+            ["inventory.capacity"] = capDoc.RootElement
+        };
+        var context2 = new JobExecutionContext(snapshot, Facts: facts2);
+
+        Assert.False(card.ShouldTrigger(context2));
+        var status2 = await card.ExecuteAsync(context2, CancellationToken.None);
+        Assert.Equal(JobCardStatus.YieldedToIdle, status2);
+    }
+
+    [Fact]
+    public void BackpackFullBazaarCard_TriggersWhenInventoryFactsIndicateFull()
+    {
+        var card = new BackpackFullBazaarCard();
+        var snapshot = new WizardSessionSnapshot(
+            HealthRatio: 1.0, ManaRatio: 1.0, PotionsAvailable: 3,
+            BackpackCount: 20, BackpackCapacity: 80, InCombat: false, InDialogue: false,
+            CurrentZoneCode: "COMMONS", EnergyAvailable: 50);
+
+        using var fullDoc = JsonDocument.Parse("true");
+        var facts = new Dictionary<string, JsonElement>
+        {
+            ["inventory.full"] = fullDoc.RootElement
+        };
+        var context = new JobExecutionContext(snapshot, Facts: facts);
+
+        Assert.True(card.ShouldTrigger(context));
     }
 }

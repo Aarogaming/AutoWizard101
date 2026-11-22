@@ -32,6 +32,8 @@ ALLOWED_FACT_IDS = frozenset(
         "wizard.level",
         "zone.candidate",
         "activity.diego.visible",
+        "inventory.capacity",
+        "inventory.full",
     }
 )
 REQUIRED_TARGET_KEYS = ("handle", "pid", "started_utc_ticks", "image_sha256")

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -24,7 +25,8 @@ public enum JobCardStatus
 public record JobExecutionContext(
     WizardSessionSnapshot Snapshot,
     object? Controller = null,
-    string? ActiveMacroId = null);
+    string? ActiveMacroId = null,
+    IReadOnlyDictionary<string, JsonElement>? Facts = null);
 
 /// <summary>
 /// A modular, bounded "Job Card" in the player's routine deck.

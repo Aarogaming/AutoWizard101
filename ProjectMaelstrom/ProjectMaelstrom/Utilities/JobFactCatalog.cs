@@ -33,6 +33,8 @@ internal static class JobFactCatalog
         new JobFactDefinition("gold.current", "number", "gold", "w101.wizard-verification", true, "Current gold from exact-build stats with verified active-wizard ownership; optional resource scan.", DataType: "DINT", Aliases: ["Gold", "Gold.Current"]),
         new JobFactDefinition("wizard.level", "number", "level", "w101.wizard-verification", true, "Displayed level from owner-qualified stats; mutable metadata, never identity. Optional resource scan.", DataType: "DINT", Aliases: ["Wizard.Level"]),
         new JobFactDefinition("inventory", "number", "items", "unavailable", false, "Inventory count; not capacity."),
+        new JobFactDefinition("inventory.capacity", "number", "items", "w101.inventory", true, "Backpack max capacity.", DataType: "DINT", Aliases: ["Inventory.Capacity"]),
+        new JobFactDefinition("inventory.full", "boolean", "", "w101.inventory", true, "Backpack full status.", Aliases: ["Inventory.Full"]),
         new JobFactDefinition("area", "string", "", "unavailable", false, "Current area; not objective destination."),
         new JobFactDefinition("quest.type", "string", "", "unavailable", false, "Qualified quest classification."),
         new JobFactDefinition("quest.id", "string", "", "unavailable", false, "Stable quest identity."),

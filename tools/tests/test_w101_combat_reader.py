@@ -510,6 +510,49 @@ class CombatReaderTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(reader.is_planning_phase(reader.COMBAT_PHASE_VICTORY))
         self.assertFalse(reader.is_planning_phase(reader.COMBAT_PHASE_ENDING))
 
+    async def test_participant_reads_hanging_wards_and_charms(self):
+        memory = Memory()
+        binding, fields = memory.participant()
+        participant = fields["participant"]
+
+        head_node = memory.alloc()
+        node1 = memory.alloc()
+        node2 = memory.alloc()
+
+        memory.pack(head_node, "<QQ", node1, node2)
+        memory.pack(node1, "<QQ", node2, head_node)
+        memory.pack(node2, "<QQ", head_node, node1)
+
+        memory.pack(node1 + 8, "<I", 0)
+        memory.pack(node1 + 0x18, "<QIIi", 1001, 1, 2, 35)
+
+        memory.pack(node2 + 8, "<I", 1)
+        memory.pack(node2 + 0x18, "<QIIi", 2002, 2, 0, -50)
+
+        memory.pack(participant + 0x2B0, "<QQ", head_node, 2)
+
+        result = await reader.read_combat_fields(memory.read, [binding], layout_id=DEV)
+        self.assertEqual([], result["rejected"])
+        p = result["participants"][0]
+        self.assertEqual(1, len(p["charms"]))
+        self.assertEqual(1, len(p["wards"]))
+
+        charm = p["charms"][0]
+        self.assertEqual(1001, charm["spellId"])
+        self.assertEqual(1, charm["effectType"])
+        self.assertEqual(2, charm["damageType"])
+        self.assertEqual(35, charm["amount"])
+        self.assertEqual(0.35, charm["multiplier"])
+        self.assertFalse(charm["cloaked"])
+
+        ward = p["wards"][0]
+        self.assertEqual(2002, ward["spellId"])
+        self.assertEqual(2, ward["effectType"])
+        self.assertEqual(0, ward["damageType"])
+        self.assertEqual(-50, ward["amount"])
+        self.assertEqual(0.5, ward["multiplier"])
+        self.assertTrue(ward["cloaked"])
+
 
 if __name__ == "__main__":
     unittest.main()

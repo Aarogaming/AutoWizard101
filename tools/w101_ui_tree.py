@@ -15,6 +15,7 @@ import hashlib
 import html
 import importlib.util
 import json
+import math
 from pathlib import Path
 import re
 import struct
@@ -23,15 +24,16 @@ import time
 import uuid
 
 VERSION = "w101-ui-tree-v1"
-COMMON_SHA256 = "70f38c0f875bce43d78f2b94e7933cf27a9051eaadad2a73f7743a3dd23f2d19"
+COMMON_HELPER = "w101_ui_common.py"
+COMMON_SHA256 = "9918da2f39835f9ede436aacd2fdfd488c203aa379b03e41a5c7a7fcc53c50cb"
 COMBAT_READER_SHA256 = (
-    "a405acdadd9b983a512e853155d832e6a1126439dcd783cffe393992b2b97c74"
+    "83ed208a979383af3cb30991cacaaf86dec749b9230056ac585b2495adad9491"
 )
-DUEL_READER_SHA256 = "632a826d1aee0757a01dbe442d61b3045eecc0f274d5a94650d6f0048c060165"
-POSE_READER_SHA256 = "d6463168ad2342747655d06d265a12c67cf2d3bbe9bbf960e75b9e833463e9af"
+DUEL_READER_SHA256 = "8d980593eccefcbe4c5b570c5b71247577efbb947d75101a85050579d2b28038"
+POSE_READER_SHA256 = "f6b141a0dd695a2c20f66c7e37996bd78a28b863f19c85a1b1f9b3a67d609f52"
 NAVIGATION_READERS = {
-    "w101_zone_reader": "1e7ddcfae9bd825cfc864b86dfdab9af5a89501eb4c4de577c15883fd2712a42",
-    "w101_moving_pose": "785c4a62b9934a0c00644d8788fc592fdfee4e3ac63cc1baca2f946a61f1fbe9",
+    "w101_zone_reader": "2c50619b1f004af7acc2e6c159efe4a787cb75b02ea042db38ecf61bbfb4ff13",
+    "w101_moving_pose": "59c279dde2a8e97d03e0fc1823d7fbb85528c85803a9bffc73abec4dd45eb4b6",
 }
 IDENTITY_READER_SHA256 = (
     "6c72c951986eb84713ba3e6b78914e5038f24469ca798a881d7bb9e3cddc2bd8"
@@ -75,7 +77,12 @@ INTERACTION_TITLE = (
     "NPCRangeTxtTitle",
 )
 # Structural candidates only; these names do not identify a castable spell or
-# prove a battle outcome. No combat text/participant/spell memory is read.
+# prove a battle outcome.
+COMBAT_HEALTH_LABEL = ("CombatantControl", "BackFrame", "Health")
+COMBAT_HEALTH_TEXT = re.compile(
+    r"(?:[0-9]{1,8}|[0-9]{1,3}(?:,[0-9]{3}){1,2})"
+    r"(?: */ *(?:[0-9]{1,8}|[0-9]{1,3}(?:,[0-9]{3}){1,2}))?"
+)
 COMBAT_PLANNING = ("Root", "WorldView", "PlanningPhase")
 COMBAT_HAND = COMBAT_PLANNING + (
     "Alignment",
@@ -156,11 +163,11 @@ class UiCompatibilityError(ValueError):
 
 
 def common_module():
-    path = Path(__file__).with_name("wizwalker_adapter.py")
+    path = Path(__file__).with_name(COMMON_HELPER)
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != COMMON_SHA256:
-        raise ValueError("Reviewed loading helper changed")
-    spec = importlib.util.spec_from_file_location("maelstrom_loading_common", path)
+        raise ValueError("Reviewed UI helper changed")
+    spec = importlib.util.spec_from_file_location("maelstrom_ui_common", path)
     module = importlib.util.module_from_spec(spec)
     exec(compile(raw, str(path), "exec"), module.__dict__)
     return module
@@ -502,6 +509,7 @@ class UiClient:
             include_quest_context=self.include_quest_context,
             include_combat_context=self.include_combat_context,
             combat_reader=self.combat_reader,
+            client_image=self.image_sha256,
             include_resource_context=self.include_resource_context,
             include_dance_entry_context=getattr(
                 self, "include_dance_entry_context", False
@@ -1123,6 +1131,7 @@ async def snapshot(
     include_quest_context=False,
     include_combat_context=False,
     combat_reader=None,
+    client_image=None,
     include_resource_context=False,
     include_dance_entry_context=False,
 ):
@@ -1132,6 +1141,7 @@ async def snapshot(
     resource_potions = None
     combat_bindings = []
     dance_entry_count = 0
+    quest_spline = None
     pending = [(pointer(root), None, 0, True, ())]
     total_bytes = 0
 
@@ -1304,6 +1314,29 @@ async def snapshot(
                         )
             except (ValueError, OSError, KeyError):
                 pass
+        if (
+            include_quest_context
+            and current_layout
+            and path == ("Root", "WorldView", "windowHUD", "QuestHelperHud")
+        ):
+            try:
+                if await control_type(address) == b"QuestHelperHud":
+                    raw_goal = await bounded(address + 0x330, 12)
+                    gx, gy, gz = struct.unpack("<fff", raw_goal)
+                    raw_waypoint = await bounded(address + 0x300, 12)
+                    wx, wy, wz = struct.unpack("<fff", raw_waypoint)
+                    has_goal_byte = await bounded(address + 0x340, 1)
+                    has_goal = bool(has_goal_byte[0])
+                    if all(math.isfinite(v) for v in (gx, gy, gz, wx, wy, wz)):
+                        quest_spline = {
+                            "hasGoal": has_goal,
+                            "goal": {"x": gx, "y": gy, "z": gz} if has_goal else None,
+                            "nextWaypoint": (
+                                {"x": wx, "y": wy, "z": wz} if has_goal else None
+                            ),
+                        }
+            except (ValueError, OSError, KeyError):
+                pass
         quest_branch = include_quest_context and any(
             p[: len(path)] == path for p in QUEST_PATHS
         )
@@ -1334,7 +1367,14 @@ async def snapshot(
             # descendants cannot establish any of this observer's four states.
             node["childrenSkipped"] = True
             continue
-        # Only the qualified static Idle path and the known NPC title field.
+        combat_health = (
+            include_combat_context
+            and current_layout
+            and visible
+            and path[:2] == ("Root", "WorldView")
+            and path[-3:] == COMBAT_HEALTH_LABEL
+        )
+        # Only scoped UI labels and the known NPC title field.
         # Quest text requires its own opt-in and exact path. No general text dump.
         if (
             name == "idleText"
@@ -1342,6 +1382,7 @@ async def snapshot(
             or path in selection_paths
             or path == INTERACTION_TITLE
             or resource_text
+            or combat_health
             or include_dance_entry_context
             and current_layout
             and path in DANCE_ENTRY_TEXT
@@ -1364,7 +1405,9 @@ async def snapshot(
                 limit = (
                     2048
                     if path == QUEST_DIALOGUE
-                    else 256 if path == QUEST_OBJECTIVE else 160
+                    else (
+                        256 if path == QUEST_OBJECTIVE else 32 if combat_health else 160
+                    )
                 )
                 if chars <= limit:
                     size = chars * 2
@@ -1375,7 +1418,9 @@ async def snapshot(
                             pointer(struct.unpack_from("<Q", string)[0]), size
                         )
                     )
-                    node["text"] = text_bytes.decode("utf-16-le") if size else ""
+                    text = text_bytes.decode("utf-16-le") if size else ""
+                    if not combat_health or COMBAT_HEALTH_TEXT.fullmatch(text):
+                        node["text"] = text
             except (ValueError, OSError, KeyError):
                 # Text is optional evidence: an unsupported control layout cannot
                 # establish Idle, but need not discard otherwise valid node names.
@@ -1397,7 +1442,10 @@ async def snapshot(
     fields = None
     if include_combat_context and current_layout and combat_reader is not None:
         fields = await combat_reader.read_combat_fields(
-            bounded, combat_bindings, layout_id="deimos-development-df2283f"
+            bounded,
+            combat_bindings,
+            layout_id="deimos-development-df2283f",
+            client_image=client_image,
         )
         for card in fields.get("cards", []):
             ancestor = nodes[card["controlIndex"]]
@@ -1427,6 +1475,7 @@ async def snapshot(
         combatFieldCandidates=fields,
         resourceGlobes=resource_globes,
         resourcePotions=resource_potions,
+        questSpline=quest_spline,
     )
 
 
@@ -1442,6 +1491,8 @@ def combat_kind(path):
         return None
     if path[-1] == "CombatantControl":
         return "combatant-container"
+    if path[-3:] == COMBAT_HEALTH_LABEL:
+        return "combatant-label"
     if (
         len(path) >= 4
         and path[-2] == "CombatantControl"
@@ -1537,6 +1588,15 @@ def combat_context(tree):
                 ),
             )
         )
+        if path[-3:] == COMBAT_HEALTH_LABEL:
+            controls[-1]["combatantIndex"] = chain[2]["index"]
+            text = node.get("text")
+            if (
+                isinstance(text, str)
+                and len(text) <= 32
+                and COMBAT_HEALTH_TEXT.fullmatch(text)
+            ):
+                controls[-1]["displayedHealth"] = text
     if (
         paths.count(("Root", "WorldView")) != 1
         or paths.count(COMBAT_PLANNING) > 1
@@ -1685,11 +1745,25 @@ def quest_context(tree):
         )
 
     advance = matches(QUEST_ADVANCE)
-    return dict(
+    result = dict(
         objectiveText=text(QUEST_OBJECTIVE, 256),
         dialogueText=text(QUEST_DIALOGUE, 2048),
         advanceEnabled=advance[1] if advance else None,
     )
+    if tree.get("questSpline") is not None:
+        result["spline"] = tree.get("questSpline")
+    return result
+
+
+def quest_spline(tree):
+    """Source-backed 3D waypoint navigation telemetry, not path authority."""
+    if (
+        not tree.get("complete")
+        or not tree.get("questContextIncluded")
+        or tree.get("layout") != CURRENT_IMAGE_SHA256
+    ):
+        return None
+    return tree.get("questSpline")
 
 
 def interaction_title(tree):
