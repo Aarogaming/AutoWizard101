@@ -19,7 +19,7 @@ async def read_dimensions(read_bytes, body_address):
     Four bounded reads (64 bytes), with parent equality and repeated values.
     Caller separately owns target/build, actor marker and registry verification.
     """
-    reader = _Reader(read_bytes, None)
+    reader = _Reader(read_bytes, None, False)
     result = dict(status="unknown", collisionQualified=False)
     try:
         body = _address(body_address, 8)
@@ -75,7 +75,7 @@ async def read_pose(read_bytes, body_address, *, layout_id):
     Cancellation propagates. No address or external exception text is returned.
     A moving actor may yield Unknown; callers may reobserve under their budget.
     """
-    reader = _Reader(read_bytes, None)
+    reader = _Reader(read_bytes, None, False)
     result = {
         "layoutId": layout_id,
         "status": "unknown",

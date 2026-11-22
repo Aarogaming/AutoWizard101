@@ -26,7 +26,7 @@ async def read_zone(read_bytes, client_object_address, *, layout_id):
     These offsets are source-derived hypotheses, not current-client facts.
     Cancellation propagates. Failures discard names and sanitize exceptions.
     """
-    reader = _Reader(read_bytes, None)
+    reader = _Reader(read_bytes, None, False)
     result = dict(
         status="unknown",
         layoutId=LAYOUT_ID if layout_id == LAYOUT_ID else None,

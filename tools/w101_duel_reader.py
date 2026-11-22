@@ -30,7 +30,7 @@ PHASES = {
 
 class _DuelReader(_Reader):
     def __init__(self, read):
-        super().__init__(read, None)
+        super().__init__(read, None, False)
         self.stable_reads = []
 
     async def get(self, address, count):

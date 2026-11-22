@@ -258,7 +258,7 @@ async def _read_pose(
             if reader is not None:
                 total_calls += reader.calls
                 total_bytes += reader.bytes
-            reader = _Reader(read_bytes, None)
+            reader = _Reader(read_bytes, None, False)
             reads = []
 
             async def get(offset, count):
