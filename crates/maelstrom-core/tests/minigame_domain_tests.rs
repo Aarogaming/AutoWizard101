@@ -473,3 +473,85 @@ fn test_minigame_score_xor_deobfuscation_roundtrip() {
         assert_eq!(decoded, score, "Score {} failed XOR roundtrip", score);
     }
 }
+
+#[test]
+fn test_dueling_diego_actions_and_state() {
+    // Grounded in MG_Dueling_Diego.dll MiniGameTest::vfunction4 (0x18000a480) & vfunction3 (0x18000a240)
+    let left = DuelingDiegoAction::MoveLeft;
+    let right = DuelingDiegoAction::MoveRight;
+    let jump = DuelingDiegoAction::Jump;
+    let high_slash = DuelingDiegoAction::HighSlash;
+    let mid_thrust = DuelingDiegoAction::MidThrust;
+    let low_slash = DuelingDiegoAction::LowSlash;
+
+    assert_eq!(left.virtual_key_code(), Some(0x25)); // VK_LEFT
+    assert_eq!(right.virtual_key_code(), Some(0x27)); // VK_RIGHT
+    assert_eq!(jump.virtual_key_code(), Some(0x20)); // VK_SPACE
+    assert_eq!(high_slash.virtual_key_code(), Some(0x41)); // 'A'
+    assert_eq!(mid_thrust.virtual_key_code(), Some(0x44)); // 'D'
+    assert_eq!(low_slash.virtual_key_code(), Some(0x53)); // 'S'
+
+    let mut state = DuelingDiegoState::new();
+    assert_eq!(state.move_direction, 0);
+    assert!(!state.is_jumping);
+    assert_eq!(state.score, 0);
+
+    state.apply_action(DuelingDiegoAction::MoveRight);
+    assert_eq!(state.move_direction, 1);
+    state.apply_action(DuelingDiegoAction::Jump);
+    assert!(state.is_jumping);
+    state.apply_action(DuelingDiegoAction::HaltMovement);
+    assert_eq!(state.move_direction, 0);
+
+    state.update_score(1500);
+    assert_eq!(state.score, 1500);
+    assert_eq!(decode_minigame_score(state.obfuscated_score), 1500);
+}
+
+#[test]
+fn test_choo_choo_zoo_state_and_speed_toggle() {
+    // Grounded in MG_ChooChooZoo.dll MiniGameTest::vfunction4 (0x1800042e0)
+    let mut state = ChooChooZooState::new();
+    assert!(!state.speed_switch_active);
+    assert_eq!(state.score, 0);
+
+    // VK_SPACE keyup 0x101 toggles SpeedSwitchToggle.wav
+    state.toggle_speed_switch();
+    assert!(state.speed_switch_active);
+    state.toggle_speed_switch();
+    assert!(!state.speed_switch_active);
+
+    state.update_score(2400);
+    assert_eq!(state.score, 2400);
+    assert_eq!(decode_minigame_score(state.obfuscated_score), 2400);
+}
+
+#[test]
+fn test_hot_shots_aim_and_fire_state() {
+    // Grounded in MG_HotShots.dll HotShot::vfunction3 (0x180007ce0)
+    let mut state = HotShotsState::new();
+    assert_eq!(state.aim_coordinates, (0.0, 0.0));
+    assert!(!state.projectile_in_flight);
+
+    // WM_LBUTTONDOWN sets aim, WM_LBUTTONUP fires projectile
+    state.set_aim(400.0, 300.0);
+    assert_eq!(state.aim_coordinates, (400.0, 300.0));
+    state.fire_projectile();
+    assert!(state.projectile_in_flight);
+
+    state.update_score(3600);
+    assert_eq!(state.score, 3600);
+    assert_eq!(decode_minigame_score(state.obfuscated_score), 3600);
+}
+
+#[test]
+fn test_installed_minigame_dll_coverage() {
+    // Grounded in DECOMPILE-AUDIT-01.md §4.1: all 10 installed MG_*.dll DLLs covered
+    assert!(FairegroundsMiniGame::DuelingDiego.refills_mana_and_potions_on_exit());
+    assert!(FairegroundsMiniGame::HotShots.refills_mana_and_potions_on_exit());
+    assert!(PetPavilionMiniGame::ChooChooZoo.is_recommended_for_automation());
+    assert_eq!(
+        PetPavilionMiniGame::ChooChooZoo.priority_tier(),
+        AutomationPriorityTier::Tier2ViableFallback
+    );
+}

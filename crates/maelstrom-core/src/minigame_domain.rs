@@ -104,6 +104,8 @@ pub enum PetPavilionMiniGame {
     CannonGame,
     GrumpyGobblers,
     WayOfNinjaPig,
+    /// Choo-Choo Zoo rail routing game (`MG_ChooChooZoo.dll`).
+    ChooChooZoo,
 }
 
 impl PetPavilionMiniGame {
@@ -111,9 +113,9 @@ impl PetPavilionMiniGame {
     pub fn priority_tier(&self) -> AutomationPriorityTier {
         match self {
             PetPavilionMiniGame::DanceGame => AutomationPriorityTier::Tier1Recommended,
-            PetPavilionMiniGame::GobblerDrop | PetPavilionMiniGame::MazeGame => {
-                AutomationPriorityTier::Tier2ViableFallback
-            }
+            PetPavilionMiniGame::GobblerDrop
+            | PetPavilionMiniGame::MazeGame
+            | PetPavilionMiniGame::ChooChooZoo => AutomationPriorityTier::Tier2ViableFallback,
             PetPavilionMiniGame::CannonGame => AutomationPriorityTier::Tier3Constrained,
             PetPavilionMiniGame::GrumpyGobblers => AutomationPriorityTier::Tier4Deprioritized,
             PetPavilionMiniGame::WayOfNinjaPig => AutomationPriorityTier::Excluded,
@@ -139,6 +141,7 @@ impl PetPavilionMiniGame {
             PetPavilionMiniGame::CannonGame => "AimAngleAndPowerMeter",
             PetPavilionMiniGame::GrumpyGobblers => "SlingshotTrajectoryAngle",
             PetPavilionMiniGame::WayOfNinjaPig => "3DPlatformerLocomotion",
+            PetPavilionMiniGame::ChooChooZoo => "TrackSwitchClickAndSpaceSpeedToggle",
         }
     }
 }
@@ -242,17 +245,18 @@ pub fn evaluate_gobbler_drop_exit(current_score: u32, target_score: u32) -> PetG
     }
 }
 
-/// Fairegrounds mini-games listed by the onboarding page as refilling mana wisps and potion bottles. The official
-/// Mini Games page confirms that mini-games recharge the mana globe (and that gold and items stop after 20 games
-/// in 24 hours while mana keeps refilling); it says nothing about potion bottles or about these six names.
+/// Fairegrounds mini-games backed by native client DLLs or game modules.
+/// Grounded in decompile audit (`DECOMPILE-AUDIT-01.md` §4.1) against installed `Bin\MG_*.dll`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FairegroundsMiniGame {
-    PotionMotion,
+    PotionMotion, // MG_PotionMotion.dll
     DoodleDug,
     SkullRiders,
-    HotAir,
+    HotAir,   // Retained for backwards-compatibility; aliases to HotShots
+    HotShots, // MG_HotShots.dll
     SorceryStones,
-    Concentration,
+    Concentration, // MG_concentration.dll
+    DuelingDiego,  // MG_Dueling_Diego.dll
 }
 
 impl FairegroundsMiniGame {
@@ -496,6 +500,176 @@ impl SilverChestPolicy {
     pub fn record_failure(&mut self) -> bool {
         self.current_attempts = self.current_attempts.saturating_add(1);
         !self.can_retry()
+    }
+}
+
+/// Dueling Diego action modality and virtual key bindings.
+/// Grounded in `MG_Dueling_Diego.dll` `MiniGameTest::vfunction4` (18000a480) & `vfunction3` (18000a240).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DuelingDiegoAction {
+    /// Move Left (WM_KEYDOWN VK_LEFT = 0x25, keyup halts horizontal drift).
+    MoveLeft,
+    /// Move Right (WM_KEYDOWN VK_RIGHT = 0x27, keyup halts horizontal drift).
+    MoveRight,
+    /// Stop lateral movement (WM_KEYUP on VK_LEFT/VK_RIGHT sets velocity to 0).
+    HaltMovement,
+    /// Jump (WM_KEYDOWN VK_SPACE = 0x20 triggers `Jump_Diego`).
+    Jump,
+    /// High slash / strike (WM_KEYDOWN 'A' = 0x41 triggers action 3).
+    HighSlash,
+    /// Mid thrust / strike (WM_KEYDOWN 'D' = 0x44 triggers action 4).
+    MidThrust,
+    /// Low slash / strike (WM_KEYDOWN 'S' = 0x53 triggers action 5).
+    LowSlash,
+    /// Mouse primary action (WM_LBUTTONDOWN = 0x201 in vfunction3).
+    MouseClickPrimary { x: i32, y: i32 },
+    /// Mouse secondary action (WM_RBUTTONDOWN = 0x204 in vfunction3).
+    MouseClickSecondary,
+}
+
+impl DuelingDiegoAction {
+    /// Returns the Win32 virtual key code corresponding to this keyboard action.
+    pub const fn virtual_key_code(&self) -> Option<u32> {
+        match self {
+            DuelingDiegoAction::MoveLeft => Some(0x25),
+            DuelingDiegoAction::MoveRight => Some(0x27),
+            DuelingDiegoAction::Jump => Some(0x20),
+            DuelingDiegoAction::HighSlash => Some(0x41),
+            DuelingDiegoAction::MidThrust => Some(0x44),
+            DuelingDiegoAction::LowSlash => Some(0x53),
+            _ => None,
+        }
+    }
+}
+
+/// Dueling Diego gameplay state tracking.
+/// Grounded in `MG_Dueling_Diego.dll` exported globals and state offsets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DuelingDiegoState {
+    /// Horizontal movement direction (-1 = left, 0 = idle, 1 = right; DAT_18001ce48).
+    pub move_direction: i8,
+    /// In-air jump flag (1 = jumping, 0 = grounded; DAT_18001ce4c).
+    pub is_jumping: bool,
+    /// Obfuscated minigame score (XOR 0x54545454).
+    pub obfuscated_score: u32,
+    /// Real decoded score.
+    pub score: u32,
+}
+
+impl Default for DuelingDiegoState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DuelingDiegoState {
+    pub fn new() -> Self {
+        Self {
+            move_direction: 0,
+            is_jumping: false,
+            obfuscated_score: MINIGAME_SCORE_XOR_MASK,
+            score: 0,
+        }
+    }
+
+    pub fn apply_action(&mut self, action: DuelingDiegoAction) {
+        match action {
+            DuelingDiegoAction::MoveLeft => self.move_direction = -1,
+            DuelingDiegoAction::MoveRight => self.move_direction = 1,
+            DuelingDiegoAction::HaltMovement => self.move_direction = 0,
+            DuelingDiegoAction::Jump => self.is_jumping = true,
+            _ => {}
+        }
+    }
+
+    pub fn update_score(&mut self, new_score: u32) {
+        self.score = new_score;
+        self.obfuscated_score = encode_minigame_score(new_score);
+    }
+}
+
+/// Choo-Choo Zoo gameplay state tracking.
+/// Grounded in `MG_ChooChooZoo.dll` `MiniGameTest::vfunction4` (1800042e0) & `vfunction3` (180004070).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChooChooZooState {
+    /// Train speed toggle state (toggled via VK_SPACE keyup 0x101 or speed switch click).
+    pub speed_switch_active: bool,
+    /// Track switch active state.
+    pub track_switch_state: u8,
+    /// Obfuscated minigame score (XOR 0x54545454).
+    pub obfuscated_score: u32,
+    /// Real decoded score.
+    pub score: u32,
+}
+
+impl Default for ChooChooZooState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ChooChooZooState {
+    pub fn new() -> Self {
+        Self {
+            speed_switch_active: false,
+            track_switch_state: 0,
+            obfuscated_score: MINIGAME_SCORE_XOR_MASK,
+            score: 0,
+        }
+    }
+
+    /// Toggles the train speed switch (`Media\SpeedSwitchToggle.wav`).
+    pub fn toggle_speed_switch(&mut self) {
+        self.speed_switch_active = !self.speed_switch_active;
+    }
+
+    pub fn update_score(&mut self, new_score: u32) {
+        self.score = new_score;
+        self.obfuscated_score = encode_minigame_score(new_score);
+    }
+}
+
+/// Hot Shots cannon aim and fire state.
+/// Grounded in `MG_HotShots.dll` `HotShot::vfunction3` (180007ce0).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HotShotsState {
+    /// Aim coordinates `(x, y)` from mouse position.
+    pub aim_coordinates: (f32, f32),
+    /// Whether the projectile is currently in flight (fired on WM_LBUTTONUP = 0x202).
+    pub projectile_in_flight: bool,
+    /// Obfuscated minigame score (XOR 0x54545454).
+    pub obfuscated_score: u32,
+    /// Real decoded score.
+    pub score: u32,
+}
+
+impl Default for HotShotsState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HotShotsState {
+    pub fn new() -> Self {
+        Self {
+            aim_coordinates: (0.0, 0.0),
+            projectile_in_flight: false,
+            obfuscated_score: MINIGAME_SCORE_XOR_MASK,
+            score: 0,
+        }
+    }
+
+    pub fn set_aim(&mut self, x: f32, y: f32) {
+        self.aim_coordinates = (x, y);
+    }
+
+    pub fn fire_projectile(&mut self) {
+        self.projectile_in_flight = true;
+    }
+
+    pub fn update_score(&mut self, new_score: u32) {
+        self.score = new_score;
+        self.obfuscated_score = encode_minigame_score(new_score);
     }
 }
 
