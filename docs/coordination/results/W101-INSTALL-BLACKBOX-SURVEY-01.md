@@ -97,6 +97,47 @@ install, and they don't deserve the same kind of effort:
    a concrete correlation need exists (as already done narrowly for two
    minigames' sound cues), not as a blanket pass over 240,000+ media members.
 
+## Targeted follow-up: the two candidates checked first, both negative
+
+Owner direction after this survey was "targeted: only what blocks a current
+automation goal," not a blanket per-folder decode. The two most plausible
+candidates from the phasing list above were checked immediately; neither
+turned out to be a quick win, and both are reported honestly rather than
+forced into a false "connected" claim:
+
+- **`.gui` cross-check against `tools/w101_ui_tree.py`.** Confirmed plain
+  XML (not `BINd`): `<Objects><Class Name="class Window">...`. Searched all
+  934 `.gui` members in `_Shared-WorldData.wad` for the combat control
+  names Maelstrom's own decompile work already found (`DefeatedFleeButton`,
+  `DefeatedPassButton`, `PlanningPhaseSubWindow`, `CompassWindow`,
+  `CombatantControl`, `ElementWindow`, `DoneWindow`) -- none matched except
+  one unrelated `PotionButton` in `PotionShop.gui` (the Pet Pavilion potion
+  shop, not the combat potion row). Dumped the three most combat-sounding
+  files found by name (`GUI-BM-MainBattle.gui`, `GUI-BM-SideBattle.gui`,
+  `GUI-BM-SpiralBattle.gui`, ~5.9 KB each): all three are just a decorative
+  background `ControlSprite`/`WindowStyle` (a texture, a font, a border
+  color) for the battle window frame, not a control layout -- no named
+  child controls at all. **Conclusion: the installed `.gui` corpus defines
+  decorative chrome only. The actual combat HUD's interactive controls are
+  built programmatically in the client's compiled code** (consistent with
+  Maelstrom's own decompile-derived offsets), not from an external layout
+  asset. This line of investigation does not help validate or extend the
+  UI-tree offset work and was dropped rather than pursued further.
+- **`.nav` pathfinding format.** Located (1 member per zone instance WAD,
+  2,002 zone archives total, e.g. `zone.nav` inside
+  `WizardCity-WC_Streets-WC_Triton.wad`, not inside the per-world
+  `*-WorldData.wad` base archives). Not `BINd`, no recognizable text or
+  magic header. The sampled file opens with two little-endian `uint16`
+  values (1147, 1148 in the sample) followed by what looks like a
+  fixed-stride binary record run, but a confident field layout (is it a
+  vertex list, a triangle/portal graph, or something else; what the stride
+  actually is) was not established in the time available -- cracking it
+  properly needs dedicated effort (candidate coordinates plotted against
+  known zone geometry, cross-checked against multiple zone sizes), not a
+  five-minute byte stare. **Left open, not decoded.** Worth a dedicated
+  future pass only if a concrete movement/pathfinding need makes it worth
+  the investment -- flagging it here rather than claiming a false win.
+
 ## Verification
 
 Directory-header parse used the existing, already-tested `directory()`
