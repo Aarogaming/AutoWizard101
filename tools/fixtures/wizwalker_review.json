@@ -33,5 +33,5 @@
     "live packet operations"
   ],
   "scope": "Source-reviewed loading and read-only combat-hand/member observation (root-window and duel memory hooks only; no input dispatch, no writes, no network). No live client compatibility claim.",
-  "workerSha256": "6db350914447f923e0ecb512b86993130128b259a3bcc9892b8cbe8e3e952a47"
+  "workerSha256": "bf7586a6ed67af49956a8e5b319b8b42aa06ef4b3f7648a7b0924efa345c4829"
 }

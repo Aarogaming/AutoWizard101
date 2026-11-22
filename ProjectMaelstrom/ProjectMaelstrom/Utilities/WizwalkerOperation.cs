@@ -30,7 +30,8 @@ internal sealed record WizwalkerLaunch(string Python, string Worker, string Sour
 internal sealed record WizwalkerRequest(int SchemaVersion, string RunId, string Operation, bool Enabled,
     bool NetworkAllowed, WizwalkerTarget Target, string SourceRoot, string SourceSha256, int TimeoutSeconds);
 internal sealed record WizwalkerResult(int SchemaVersion, string RunId, string Operation, string SourceSha256,
-    WizwalkerTarget Target, string Status, string Code, bool? Loading, long ObservedUtcTicks, int DurationMs, bool CleanupConfirmed);
+    WizwalkerTarget Target, string Status, string Code, string? ErrorType, bool? Loading, long ObservedUtcTicks,
+    int DurationMs, bool CleanupConfirmed);
 internal sealed record WizwalkerRuntime(Func<WizwalkerTarget, bool> IsCurrent,
     Func<WizwalkerLaunch, WizwalkerRequest, OperationContext, CancellationToken, Task<WizwalkerResult>> Execute);
 
@@ -42,7 +43,7 @@ internal static class WizwalkerOperation
     internal const string Id = "w101.wizwalker-observe";
     internal const string Version = "wizwalker-loading-v1";
     internal const string SourceSha256 = "99f0eec7e15da862893bcf6aa3d89c3d1538c0a022c04f198d490cf383cdb2d1";
-    internal const string WorkerSha256 = "6db350914447f923e0ecb512b86993130128b259a3bcc9892b8cbe8e3e952a47";
+    internal const string WorkerSha256 = "bf7586a6ed67af49956a8e5b319b8b42aa06ef4b3f7648a7b0924efa345c4829";
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly WizwalkerRuntime Runtime = new(target => target.IsCurrent(), WizwalkerWorker.ExecuteAsync);
 
@@ -110,7 +111,8 @@ internal static class WizwalkerOperation
             // Latch before optional report I/O; a failed evidence save cannot
             // turn an uncertain child disconnect into a clean control guard.
             context.Input.RequireRecovery("Wizwalker disconnect or result identity is unconfirmed.");
-            return new(OperationState.CleanupFailed, "Client disconnect or result identity is unconfirmed. Review recovery before another run.", [evidence]);
+            return new(OperationState.CleanupFailed, "Client disconnect or result identity is unconfirmed. Review recovery before another run." +
+                (result.ErrorType is { Length: > 0 } type ? $" ({type})" : ""), [evidence]);
         }
         var report = Path.Combine(context.Directory, "adapter-result.json");
         GameExperiments.WriteAtomic(report, result);
@@ -120,7 +122,8 @@ internal static class WizwalkerOperation
         if (result.Status != "observed" || result.Loading is null || !services.IsCurrent(target) ||
             result.ObservedUtcTicks > DateTime.UtcNow.Ticks || DateTime.UtcNow.Ticks - result.ObservedUtcTicks > TimeSpan.FromSeconds(5).Ticks ||
             result.DurationMs is < 0 or > 15000)
-            return new(OperationState.Failed, "No current loading observation was verified. Visual observation remains available.", [evidence, report]);
+            return new(OperationState.Failed, "No current loading observation was verified. Visual observation remains available." +
+                (result.ErrorType is { Length: > 0 } type ? $" ({type})" : ""), [evidence, report]);
         return OperationOutcome.Completed(result.Loading.Value ? "Client reports loading. This is a single observation, not a gameplay outcome." :
             "Client reports not loading. This does not prove the wizard is ready to play.", evidence, report);
     }

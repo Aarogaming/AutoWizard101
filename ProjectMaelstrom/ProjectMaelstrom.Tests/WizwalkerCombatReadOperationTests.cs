@@ -24,9 +24,9 @@ public sealed class WizwalkerCombatReadOperationTests : IDisposable
         3, 4, 1, 0, 100, 100, 50, 50, 10);
 
     private WizwalkerCombatReadResult NotInBattle(WizwalkerRequest request) => new(1, request.RunId, request.Operation,
-        request.SourceSha256, request.Target, "observed", "combat-state-observed", false, null, null, null, DateTime.UtcNow.Ticks, 1, true);
+        request.SourceSha256, request.Target, "observed", "combat-state-observed", null, false, null, null, null, DateTime.UtcNow.Ticks, 1, true);
     private WizwalkerCombatReadResult InBattle(WizwalkerRequest request) => new(1, request.RunId, request.Operation,
-        request.SourceSha256, request.Target, "observed", "combat-state-observed", true, 1, [SampleCard], [SampleMember],
+        request.SourceSha256, request.Target, "observed", "combat-state-observed", null, true, 1, [SampleCard], [SampleMember],
         DateTime.UtcNow.Ticks, 1, true);
 
     private WizwalkerCombatReadRuntime Runtime(Func<WizwalkerRequest, WizwalkerCombatReadResult>? result = null) => new(_ => true,
@@ -139,6 +139,16 @@ public sealed class WizwalkerCombatReadOperationTests : IDisposable
         });
         Assert.Equal(OperationState.Failed, (await WizwalkerCombatReadOperation.Submit(scheduler, new(_target, true), _launch, runtime).Completion).State);
         using var next = GameInputLease.Acquire("next", Locks); Assert.True(next.CanDispatch);
+    }
+
+    [Fact]
+    public async Task FailedObservationMessageIncludesTheWorkersErrorType()
+    {
+        await using var scheduler = new OperationScheduler(_root, Locks);
+        var runtime = Runtime(request => NotInBattle(request) with { Status = "unavailable", InBattle = null, ErrorType = "HookNotActive" });
+        var receipt = await WizwalkerCombatReadOperation.Submit(scheduler, new(_target, true), _launch, runtime).Completion;
+        Assert.Equal(OperationState.Failed, receipt.State);
+        Assert.Contains("(HookNotActive)", receipt.Message);
     }
 
     [Theory]

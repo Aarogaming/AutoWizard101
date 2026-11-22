@@ -21,7 +21,7 @@ public sealed class WizwalkerOperationTests : IDisposable
     }
 
     private WizwalkerResult Result(WizwalkerRequest request) => new(1, request.RunId, request.Operation, request.SourceSha256,
-        request.Target, "observed", "loading-state-observed", false, DateTime.UtcNow.Ticks, 1, true);
+        request.Target, "observed", "loading-state-observed", null, false, DateTime.UtcNow.Ticks, 1, true);
     private WizwalkerRuntime Runtime(Func<WizwalkerRequest, WizwalkerResult>? result = null) => new(_ => true,
         (_, request, context, _) =>
         {
@@ -140,6 +140,16 @@ public sealed class WizwalkerOperationTests : IDisposable
         });
         Assert.Equal(OperationState.Failed, (await WizwalkerOperation.Submit(scheduler, new(_target, true), _launch, runtime).Completion).State);
         using var next = GameInputLease.Acquire("next", Locks); Assert.True(next.CanDispatch);
+    }
+
+    [Fact]
+    public async Task FailedObservationMessageIncludesTheWorkersErrorType()
+    {
+        await using var scheduler = new OperationScheduler(_root, Locks);
+        var runtime = Runtime(request => Result(request) with { Status = "unavailable", Loading = null, ErrorType = "HookNotActive" });
+        var receipt = await WizwalkerOperation.Submit(scheduler, new(_target, true), _launch, runtime).Completion;
+        Assert.Equal(OperationState.Failed, receipt.State);
+        Assert.Contains("(HookNotActive)", receipt.Message);
     }
 
     [Theory]

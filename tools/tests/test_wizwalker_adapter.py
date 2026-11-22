@@ -173,16 +173,22 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
                 result = await self.run_client(client)
                 self.assertEqual("observed", result["status"])
                 self.assertIs(value, result["loading"])
+                self.assertIsNone(result["errorType"])
                 self.assertTrue(result["cleanupConfirmed"])
                 self.assertTrue(client.closed)
                 self.assertGreater(result["observedUtcTicks"], adapter.EPOCH_TICKS)
 
     async def test_unknown_value_and_failure_do_not_become_false(self):
-        for client in (Client(None), Client(0), Client(fail=True)):
+        for client, expected_error_type in (
+            (Client(None), "ValueError"),
+            (Client(0), "ValueError"),
+            (Client(fail=True), "OSError"),
+        ):
             with self.subTest(client=client):
                 result = await self.run_client(client)
                 self.assertEqual("unavailable", result["status"])
                 self.assertIsNone(result["loading"])
+                self.assertEqual(expected_error_type, result["errorType"])
                 self.assertTrue(client.closed)
                 self.assertNotIn("private", json.dumps(result))
 
@@ -290,6 +296,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         result = await self.run_client(Client(fail_close=True))
         self.assertFalse(result["cleanupConfirmed"])
         self.assertEqual("cleanup_failed", result["status"])
+        self.assertEqual("OSError", result["errorType"])
         self.assertIsNone(result["loading"])
 
     async def test_tests_use_no_real_backend_imports(self):
@@ -402,6 +409,7 @@ class CombatReadAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, result["roundNumber"])
         self.assertEqual(SAMPLE_HAND, result["hand"])
         self.assertEqual(SAMPLE_MEMBERS, result["members"])
+        self.assertIsNone(result["errorType"])
         self.assertGreater(result["observedUtcTicks"], adapter.EPOCH_TICKS)
 
     async def test_hook_or_read_failure_does_not_escape_as_private_detail(self):
@@ -412,6 +420,7 @@ class CombatReadAdapterTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(client=client):
                 result = await self.run_combat(client)
                 self.assertEqual("unavailable", result["status"])
+                self.assertEqual("OSError", result["errorType"])
                 self.assertIsNone(result["hand"])
                 self.assertTrue(client.closed)
                 self.assertNotIn("private", json.dumps(result))
@@ -445,6 +454,7 @@ class CombatReadAdapterTests(unittest.IsolatedAsyncioTestCase):
         client.close = failing_close
         result = await self.run_combat(client)
         self.assertEqual("cleanup_failed", result["status"])
+        self.assertEqual("OSError", result["errorType"])
         self.assertIsNone(result["hand"])
 
     def test_select_runtime_dispatches_by_operation(self):
@@ -462,6 +472,14 @@ class CombatReadAdapterTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ContractTests(unittest.TestCase):
+    def test_error_type_is_the_class_name_only_never_the_message(self):
+        class Fake(Exception):
+            pass
+
+        error = Fake("contains a raw address 0x7ffcafefeed and a path C:\\private\\x")
+        self.assertEqual("Fake", adapter.error_type(error))
+        self.assertEqual("ValueError", adapter.error_type(ValueError("private detail")))
+
     def test_invalid_identity_and_budgets(self):
         for key, value in [
             ("handle", 0),

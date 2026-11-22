@@ -18,7 +18,7 @@ public sealed class WizwalkerLoadingWatchTests : IDisposable
         _target = new(42, 123, 100, "WizardGraphicalClient", image, GameExperiments.Digest(image));
     }
     private static WizwalkerResult Result(WizwalkerRequest r, bool loading) =>
-        new(1, r.RunId, r.Operation, r.SourceSha256, r.Target, "observed", "loading-state-observed", loading, DateTime.UtcNow.Ticks, 1, true);
+        new(1, r.RunId, r.Operation, r.SourceSha256, r.Target, "observed", "loading-state-observed", null, loading, DateTime.UtcNow.Ticks, 1, true);
 
     [Fact]
     public async Task SequenceUsesOneOwnerAndEveryWorkerDisconnectsBeforeNextRead()

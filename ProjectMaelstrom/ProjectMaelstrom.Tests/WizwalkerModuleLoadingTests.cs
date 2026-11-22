@@ -18,7 +18,7 @@ public sealed class WizwalkerModuleLoadingTests : IDisposable
     }
     private static WizwalkerResult Result(WizwalkerRequest request, bool loading) =>
         new(1, request.RunId, request.Operation, request.SourceSha256, request.Target, "observed", "loading-state-observed",
-            loading, DateTime.UtcNow.Ticks, 1, true);
+            null, loading, DateTime.UtcNow.Ticks, 1, true);
     private OperationRequest Request(WizwalkerRuntime runtime) =>
         WizwalkerOperation.Prepare(new(_target, true), _launch, runtime, "test-module", "v1") with { Target = ModuleOwnedInput.TargetId(_target.Window) };
 

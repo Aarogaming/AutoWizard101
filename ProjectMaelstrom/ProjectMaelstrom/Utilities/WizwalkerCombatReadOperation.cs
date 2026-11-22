@@ -6,9 +6,9 @@ internal sealed record WizwalkerCombatMember(string Name, bool IsPlayer, bool Is
     bool IsStunned, bool IsDead, long TemplateId, int NormalPips, int PowerPips, int ShadowPips, int Health,
     int MaxHealth, int Mana, int MaxMana, int Level);
 internal sealed record WizwalkerCombatReadResult(int SchemaVersion, string RunId, string Operation,
-    string SourceSha256, WizwalkerTarget Target, string Status, string Code, bool? InBattle, int? RoundNumber,
-    List<WizwalkerHandCard>? Hand, List<WizwalkerCombatMember>? Members, long ObservedUtcTicks, int DurationMs,
-    bool CleanupConfirmed);
+    string SourceSha256, WizwalkerTarget Target, string Status, string Code, string? ErrorType, bool? InBattle,
+    int? RoundNumber, List<WizwalkerHandCard>? Hand, List<WizwalkerCombatMember>? Members, long ObservedUtcTicks,
+    int DurationMs, bool CleanupConfirmed);
 internal sealed record WizwalkerCombatReadRuntime(Func<WizwalkerTarget, bool> IsCurrent,
     Func<WizwalkerLaunch, WizwalkerRequest, OperationContext, CancellationToken, Task<WizwalkerCombatReadResult>> Execute);
 
@@ -68,7 +68,8 @@ internal static class WizwalkerCombatReadOperation
             // Latch before optional report I/O; a failed evidence save cannot
             // turn an uncertain child disconnect into a clean control guard.
             context.Input.RequireRecovery("Wizwalker disconnect or result identity is unconfirmed.");
-            return new(OperationState.CleanupFailed, "Client disconnect or result identity is unconfirmed. Review recovery before another run.", [evidence]);
+            return new(OperationState.CleanupFailed, "Client disconnect or result identity is unconfirmed. Review recovery before another run." +
+                (result.ErrorType is { Length: > 0 } type ? $" ({type})" : ""), [evidence]);
         }
         var report = Path.Combine(context.Directory, "adapter-result.json");
         GameExperiments.WriteAtomic(report, result);
@@ -79,7 +80,8 @@ internal static class WizwalkerCombatReadOperation
             (result.InBattle.Value && (result.Hand is null || result.Members is null)) ||
             result.ObservedUtcTicks > DateTime.UtcNow.Ticks || DateTime.UtcNow.Ticks - result.ObservedUtcTicks > TimeSpan.FromSeconds(5).Ticks ||
             result.DurationMs is < 0 or > 15000)
-            return new(OperationState.Failed, "No current combat-read observation was verified. Visual observation remains available.", [evidence, report]);
+            return new(OperationState.Failed, "No current combat-read observation was verified. Visual observation remains available." +
+                (result.ErrorType is { Length: > 0 } type ? $" ({type})" : ""), [evidence, report]);
         return OperationOutcome.Completed(result.InBattle.Value
             ? $"Client reports in battle, round {result.RoundNumber}, {result.Hand!.Count} hand card(s), {result.Members!.Count} member(s). This is a single observation, not a cast or gameplay outcome."
             : "Client reports not in battle. This is a single observation, not a gameplay outcome.", evidence, report);

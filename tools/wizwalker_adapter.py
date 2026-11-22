@@ -29,6 +29,13 @@ class DependencyUnavailable(Exception):
     """The reviewed backend could not import; no client has been created."""
 
 
+def error_type(error):
+    """The exception's class name only (e.g. "HookNotActive", "MemoryReadError").
+    Never the message or traceback: wizwalker's own exceptions can embed a raw
+    memory address or other instance state in their message text."""
+    return type(error).__name__
+
+
 def prepare_backend(request, directory):
     prepare_source(request, directory)
     try:
@@ -287,6 +294,7 @@ async def observe(request, factory, identity, stop, prepare=lambda: None):
         target=request["target"],
         status="unavailable",
         code="not-started",
+        errorType=None,
         loading=None,
         observedUtcTicks=0,
         durationMs=0,
@@ -339,7 +347,8 @@ async def observe(request, factory, identity, stop, prepare=lambda: None):
             except (Exception, asyncio.CancelledError):
                 pass
     except Exception as error:
-        # Fixed codes; no memory bytes, private state, paths or traceback in reports.
+        # Fixed codes plus the exception's class name only; no memory bytes,
+        # private state, paths or traceback in reports.
         result.update(
             status="unavailable",
             code=(
@@ -351,6 +360,7 @@ async def observe(request, factory, identity, stop, prepare=lambda: None):
                     else "observation-unavailable"
                 )
             ),
+            errorType=error_type(error),
             loading=None,
         )
     finally:
@@ -358,9 +368,12 @@ async def observe(request, factory, identity, stop, prepare=lambda: None):
             try:
                 await asyncio.wait_for(client.close(), timeout=2)
                 result["cleanupConfirmed"] = True
-            except Exception:
+            except Exception as error:
                 result.update(
-                    status="cleanup_failed", code="disconnect-unconfirmed", loading=None
+                    status="cleanup_failed",
+                    code="disconnect-unconfirmed",
+                    errorType=error_type(error),
+                    loading=None,
                 )
         result["durationMs"] = int((time.monotonic() - started) * 1000)
     return result
@@ -377,6 +390,7 @@ async def observe_combat(request, factory, identity, stop, prepare=lambda: None)
         target=request["target"],
         status="unavailable",
         code="not-started",
+        errorType=None,
         inBattle=None,
         roundNumber=None,
         hand=None,
@@ -453,7 +467,8 @@ async def observe_combat(request, factory, identity, stop, prepare=lambda: None)
             except (Exception, asyncio.CancelledError):
                 pass
     except Exception as error:
-        # Fixed codes; no memory bytes, private state, paths or traceback in reports.
+        # Fixed codes plus the exception's class name only; no memory bytes,
+        # private state, paths or traceback in reports.
         result.update(
             status="unavailable",
             code=(
@@ -465,6 +480,7 @@ async def observe_combat(request, factory, identity, stop, prepare=lambda: None)
                     else "observation-unavailable"
                 )
             ),
+            errorType=error_type(error),
             inBattle=None,
             roundNumber=None,
             hand=None,
@@ -475,10 +491,11 @@ async def observe_combat(request, factory, identity, stop, prepare=lambda: None)
             try:
                 await asyncio.wait_for(client.close(), timeout=2)
                 result["cleanupConfirmed"] = True
-            except Exception:
+            except Exception as error:
                 result.update(
                     status="cleanup_failed",
                     code="disconnect-unconfirmed",
+                    errorType=error_type(error),
                     inBattle=None,
                     roundNumber=None,
                     hand=None,
