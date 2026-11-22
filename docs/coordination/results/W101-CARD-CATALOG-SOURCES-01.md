@@ -126,15 +126,42 @@ do not have this field) plus a small number of malformed or odd-length
 values left absent by design.
 
 This is the first numeric gameplay field this catalog exposes, build-matched
-to the installed archive rather than sourced from an external wiki. Pip cost
-and spell damage were not found at this top level: the per-effect data
-(target, effect type, magnitude) lives in a separate, recursively nested
-property block (`0x1618D5EB` and siblings) that this pass located and
-partially read (confirmed enum strings like `kDamage`, `kCaster`,
-`kEnemySingle` inside it) but did not fully decode. That nested effect-list
-format is the natural next step for recovering real pip cost and damage
-numbers the same way.
+to the installed archive rather than sourced from an external wiki.
 
-Seven catalog tests now pass, covering the new numeric field, its
-spell-only scope, non-4-byte values left unset, and duplicate-field
-rejection, on top of the four already listed above.
+## The effect list, decoded: real damage numbers, no pip cost yet
+
+Pip cost was not found at the top level despite a dedicated search (every
+1-byte and 4-byte top-level field was checked for a 0-7-shaped distribution,
+and against the `<N>P ` pip-cost naming convention visible in some internal
+names, e.g. `1P Guiding Light - Amulet`; nothing matched). It is not in the
+effect list either, so casting pip cost may not be stored in `Spells/` at
+all, or uses an encoding not yet tried.
+
+Spell damage does live in the nested block flagged above (`0x1618D5EB`),
+which this pass fully decoded. The field is itself a small recursively-framed
+property object: one leading byte (observed as exactly 2x the real effect
+count), then that many back-to-back sub-objects sharing type_id `0x4908BC79`
+and a ~22-field layout. Three of those fields are now decoded, the same
+evidence-identified way as `accuracy` (no recovered KingsIsle name, matched
+by value against known spells): `effect_type` (an enum string --
+`kDamage`, `kDamageOverTime`, `kModifyOutgoingDamage`, `kStun`,
+`kInvalidSpellEffect` for tiered spells whose real values live in a
+separate per-rank template), `magnitude` (a signed int32, `-1` meaning not
+applicable) and `target` (`kEnemySingle`, `kFriendlySingle`, `kEnemyTeam`,
+`kSelf`, `kBoth`). Checked against named spells with publicly known values:
+Fireblade -> `kModifyOutgoingDamage` magnitude 35 (its well-known +35%
+blade), Scald -> `kDamageOverTime` magnitude 525 (its well-known 525 total
+damage over time), Frostbite -> `kDamage` 80 plus `kDamageOverTime` 495
+(its known immediate-plus-DoT split). The remaining ~19 fields per effect
+(duration, chance, a secondary magnitude, conditional-effect strings, ...)
+are not yet identified.
+
+Decoded over the entire installed archive with zero structural failures:
+all 18,611 plain spell and treasure-card records parse their effect list to
+its exact end. `tools/w101_card_catalog.py` now exposes this as an
+`effects` list of `{effect_type, magnitude, target}` dicts on spell records
+(not snacks).
+
+Twelve catalog tests now pass (five new: a multi-effect decode, an empty
+blob, a truncated blob, the template wiring including the snack exclusion,
+and duplicate-field rejection), on top of the seven already listed above.

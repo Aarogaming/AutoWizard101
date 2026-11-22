@@ -27,6 +27,17 @@ def template(type_id, fields, *, compressed=False):
     return b"BINd\x07\0\0\0" + payload
 
 
+def effect_object(type_id, fields):
+    properties = b"".join(
+        struct.pack("<II", (8 + len(value)) * 8, key) + value for key, value in fields
+    )
+    return struct.pack("<II", type_id, 32 + len(properties) * 8) + properties
+
+
+def effect_blob(objects):
+    return bytes([len(objects) * 2]) + b"".join(objects)
+
+
 class CardCatalogTests(unittest.TestCase):
     def test_decodes_and_joins_exact_properties_including_tiered_and_snack(self):
         for snack, type_id, field, key, expected in (
@@ -90,6 +101,107 @@ class CardCatalogTests(unittest.TestCase):
             (0x665CD49C, text("Internal")),
             (accuracy_hash, struct.pack("<i", 70)),
             (accuracy_hash, struct.pack("<i", 80)),
+        ]
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            catalog.decode_template(
+                template(0x6F1DC130, fields, compressed=True), False
+            )
+
+    def test_decodes_a_multi_effect_list_and_ignores_unmapped_effect_fields(self):
+        damage = effect_object(
+            0x4908BC79,
+            [
+                (catalog.EFFECT_TYPE_HASH, text("kDamage")),
+                (catalog.EFFECT_MAGNITUDE_HASH, struct.pack("<i", 80)),
+                (catalog.EFFECT_TARGET_HASH, text("kEnemySingle")),
+                (0xAABBCCDD, b"ignored"),
+            ],
+        )
+        dot = effect_object(
+            0x4908BC79,
+            [
+                (catalog.EFFECT_TYPE_HASH, text("kDamageOverTime")),
+                (catalog.EFFECT_MAGNITUDE_HASH, struct.pack("<i", 495)),
+                (catalog.EFFECT_TARGET_HASH, text("kEnemySingle")),
+            ],
+        )
+        self.assertEqual(
+            [
+                {
+                    "effect_type": "kDamage",
+                    "magnitude": 80,
+                    "target": "kEnemySingle",
+                },
+                {
+                    "effect_type": "kDamageOverTime",
+                    "magnitude": 495,
+                    "target": "kEnemySingle",
+                },
+            ],
+            catalog.decode_effects(effect_blob([damage, dot])),
+        )
+
+    def test_decode_effects_treats_an_empty_blob_as_no_effects(self):
+        self.assertEqual([], catalog.decode_effects(b""))
+        self.assertEqual([], catalog.decode_effects(b"\x00"))
+
+    def test_decode_effects_rejects_truncated_blobs(self):
+        valid = effect_blob(
+            [
+                effect_object(
+                    0x4908BC79, [(catalog.EFFECT_MAGNITUDE_HASH, struct.pack("<i", 1))]
+                )
+            ]
+        )
+        with self.assertRaisesRegex(ValueError, "BINd effect"):
+            catalog.decode_effects(valid[:-1])
+
+    def test_decode_template_includes_effects_for_spells_not_snacks(self):
+        effects_blob = effect_blob(
+            [
+                effect_object(
+                    0x4908BC79,
+                    [
+                        (catalog.EFFECT_TYPE_HASH, text("kModifyOutgoingDamage")),
+                        (catalog.EFFECT_MAGNITUDE_HASH, struct.pack("<i", 35)),
+                        (catalog.EFFECT_TARGET_HASH, text("kFriendlySingle")),
+                    ],
+                )
+            ]
+        )
+        spell_fields = [
+            (0x665CD49C, text("Fireblade")),
+            (catalog.EFFECT_LIST_HASH, effects_blob),
+        ]
+        candidate = catalog.decode_template(
+            template(0x6F1DC130, spell_fields, compressed=True), False
+        )
+        self.assertEqual(
+            [
+                {
+                    "effect_type": "kModifyOutgoingDamage",
+                    "magnitude": 35,
+                    "target": "kFriendlySingle",
+                }
+            ],
+            candidate["effects"],
+        )
+
+        snack_fields = [
+            (0x8071C6F3, text("Internal")),
+            (catalog.EFFECT_LIST_HASH, effects_blob),
+        ]
+        snack_candidate = catalog.decode_template(
+            template(0x44A54A31, snack_fields, compressed=True), True
+        )
+        self.assertNotIn("effects", snack_candidate)
+
+    def test_rejects_duplicate_effect_list_fields(self):
+        effects_blob = effect_blob([])
+        fields = [
+            (0x665CD49C, text("Internal")),
+            (catalog.EFFECT_LIST_HASH, effects_blob),
+            (catalog.EFFECT_LIST_HASH, effects_blob),
         ]
         with self.assertRaisesRegex(ValueError, "duplicate"):
             catalog.decode_template(

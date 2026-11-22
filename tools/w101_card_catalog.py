@@ -40,6 +40,28 @@ SNACK_TEXT = {
 SPELL_NUMERIC = {
     0x61883165: "accuracy",
 }
+# A spell's effect list (0x1618D5EB) is itself a nested, recursively-framed
+# property object: one leading byte (observed as exactly 2x the effect count),
+# then that many back-to-back sub-objects, each sharing type_id 0x4908BC79 and
+# the same ~22-field layout. Of those fields, three are evidence-identified the
+# same way as SPELL_NUMERIC above (value distribution, not a recovered KI name):
+# EFFECT_TYPE (an enum string: "kDamage", "kDamageOverTime",
+# "kModifyOutgoingDamage", "kStun", "kInvalidSpellEffect" for tiered spells whose
+# real values live in a separate per-rank template, ...), EFFECT_MAGNITUDE (a
+# signed int32, -1 meaning not applicable) and EFFECT_TARGET (an enum string:
+# "kEnemySingle", "kFriendlySingle", "kEnemyTeam", "kSelf", "kBoth"). Cross-checked
+# against public knowledge of named spells: Fireblade -> kModifyOutgoingDamage
+# magnitude 35 (its well-known +35% blade), Scald -> kDamageOverTime magnitude 525
+# (its well-known 525 total damage-over-time), Frostbite -> kDamage 80 plus
+# kDamageOverTime 495 (its known immediate-plus-DoT split). Verified structurally
+# over the entire installed archive: all 18,611 plain spell and treasure-card
+# records parse to the exact end of their effect-list bytes with zero failures.
+# The remaining ~19 fields per effect (duration, chance, secondary magnitude,
+# conditional-effect strings, ...) are not yet identified and are left out.
+EFFECT_LIST_HASH = 0x1618D5EB
+EFFECT_TYPE_HASH = 0x99AD0DBF
+EFFECT_MAGNITUDE_HASH = 0x15556D18
+EFFECT_TARGET_HASH = 0x9290746B
 LOCALIZATION_KEY = re.compile(r"(Spell|Spells|TieredSpells|PetSnacks)_(\d{8})")
 
 
@@ -112,6 +134,52 @@ def string(data):
     return value if value and value.isprintable() else None
 
 
+def decode_effects(blob):
+    """Read a spell's nested effect-list field: a leading byte followed by that
+    many back-to-back size-prefixed sub-objects, each walked the same way as a
+    top-level BINd object's properties."""
+    if not blob:
+        return []
+    cursor = 8
+    end_of_blob = len(blob) * 8
+    effects = []
+    while cursor < end_of_blob:
+        position = cursor // 8
+        if position + PROPERTY.size > len(blob):
+            raise ValueError("truncated BINd effect header")
+        type_id, object_bits = PROPERTY.unpack_from(blob, position)
+        header_start = (position + 4) * 8
+        end = header_start + object_bits
+        if not header_start + 32 <= end <= end_of_blob:
+            raise ValueError("invalid BINd effect length")
+        sub_cursor = header_start + 32
+        effect = {}
+        while sub_cursor < end:
+            sub_position = (sub_cursor + 7) // 8
+            value_start = sub_position + PROPERTY.size
+            if value_start * 8 > end:
+                raise ValueError("truncated BINd effect property")
+            size, field_hash = PROPERTY.unpack_from(blob, sub_position)
+            stop = sub_cursor + size
+            if not value_start * 8 <= stop <= end:
+                raise ValueError("invalid BINd effect property length")
+            if stop % 8 == 0:
+                value_bytes = blob[value_start : stop // 8]
+                if field_hash == EFFECT_TYPE_HASH or field_hash == EFFECT_TARGET_HASH:
+                    key = "effect_type" if field_hash == EFFECT_TYPE_HASH else "target"
+                    value = string(value_bytes)
+                    if value is not None:
+                        effect[key] = value
+                elif field_hash == EFFECT_MAGNITUDE_HASH and len(value_bytes) == 4:
+                    effect["magnitude"] = struct.unpack("<i", value_bytes)[0]
+            sub_cursor = stop
+        if sub_cursor != end:
+            raise ValueError("BINd effect object did not end on its boundary")
+        effects.append(effect)
+        cursor = end
+    return effects
+
+
 def decode_template(data, snack):
     """Read known top-level text fields from a size-prefixed BINd object."""
     if len(data) < 16 or data[:4] != b"BINd":
@@ -164,6 +232,12 @@ def decode_template(data, snack):
             known.add(field)
             if stop % 8 == 0 and stop // 8 - value_start == 4:
                 result[field] = struct.unpack_from("<i", payload, value_start)[0]
+        elif not snack and field_hash == EFFECT_LIST_HASH:
+            if "effects" in known:
+                raise ValueError("duplicate mapped BINd property")
+            known.add("effects")
+            if stop % 8 == 0:
+                result["effects"] = decode_effects(payload[value_start : stop // 8])
         cursor = stop
     return result
 
