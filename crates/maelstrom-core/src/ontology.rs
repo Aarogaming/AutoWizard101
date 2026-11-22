@@ -1037,3 +1037,52 @@ impl NativeCombatPhase {
         matches!(self, Self::Planning)
     }
 }
+
+/// Native client reconnect policy grounded in `GameClient::HandleReconnectTimeout` (missed-classes-decompiled.c L14175f5e0).
+/// The client enforces a strict hard cap of 3 reconnect attempts at `GameClient + 0x21dc0`
+/// before halting the reconnect timer and popping the modal disconnect dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientReconnectPolicy {
+    pub max_retries: u8,
+    pub current_attempts: u8,
+}
+
+impl Default for ClientReconnectPolicy {
+    fn default() -> Self {
+        Self {
+            max_retries: 3,
+            current_attempts: 0,
+        }
+    }
+}
+
+impl ClientReconnectPolicy {
+    pub const NATIVE_MAX_RETRIES: u8 = 3;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_attempts(current_attempts: u8) -> Self {
+        Self {
+            max_retries: Self::NATIVE_MAX_RETRIES,
+            current_attempts,
+        }
+    }
+
+    /// True if client has attempts remaining before fatal disconnect dialog.
+    pub fn can_retry(&self) -> bool {
+        self.current_attempts < self.max_retries
+    }
+
+    /// Records a retry attempt. Returns true if client limit (3 retries) is exhausted.
+    pub fn record_attempt(&mut self) -> bool {
+        self.current_attempts = self.current_attempts.saturating_add(1);
+        !self.can_retry()
+    }
+
+    /// Resets reconnect counter upon successful in-zone transition (`State 6`).
+    pub fn reset_on_success(&mut self) {
+        self.current_attempts = 0;
+    }
+}

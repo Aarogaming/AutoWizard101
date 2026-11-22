@@ -170,6 +170,7 @@ pub struct CombatCardCandidate {
     pub base_damage: f64,
     pub buff_percentage: f64,
     pub heal_amount: f64,
+    pub is_pet_will_cast: bool,
 }
 
 impl CombatCardCandidate {
@@ -191,6 +192,7 @@ impl CombatCardCandidate {
             base_damage: 0.0,
             buff_percentage: 0.0,
             heal_amount: 0.0,
+            is_pet_will_cast: false,
         }
     }
 
@@ -211,6 +213,11 @@ impl CombatCardCandidate {
 
     pub fn with_school_pip_cost(mut self, cost: u32) -> Self {
         self.school_pip_cost = cost;
+        self
+    }
+
+    pub fn as_pet_will_cast(mut self) -> Self {
+        self.is_pet_will_cast = true;
         self
     }
 }
@@ -333,6 +340,77 @@ impl CombatPips {
         }
         self.effective_pips(card.school, player_school) >= card.pip_cost
     }
+
+    /// Evaluates pip conversion at capacity grounded in `Duel::UpdateOnePip` (0x1420c5c60).
+    /// "max pips! regular pip to power pip Pip conversion roll: %.2f chance: %.2f"
+    /// If total pips >= 7 and regular_pips > 0, attempts to convert 1 regular pip to 1 power pip.
+    pub fn try_pip_conversion(&mut self, conversion_chance: f64, roll: f64) -> bool {
+        let total_pips = self.regular_pips + self.power_pips + self.total_school_pips();
+        if total_pips >= 7 && self.regular_pips > 0 && roll <= conversion_chance {
+            self.regular_pips -= 1;
+            self.power_pips += 1;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Shadow magic transformation & backlash tracking grounded in
+/// `CombatParticipant::AddBacklash` (0x142093820) and `CombatParticipant::GetTurnsUntilBacklashDamage`.
+///
+/// Backlash is an integer percentage (0..100) tracked at `CombatParticipant + 0x2DC`.
+/// Casting favored spells reduces backlash (`AddBacklash(participant, -amount)`);
+/// casting unfavorable spells increases backlash.
+/// When turns until backlash reach 0, backlash damage is applied as `% of max health`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ShadowTransformationState {
+    pub is_transformed: bool,
+    pub backlash_percent: u32,
+    pub turns_remaining: u32,
+}
+
+impl ShadowTransformationState {
+    pub fn new(turns_duration: u32, initial_backlash: u32) -> Self {
+        Self {
+            is_transformed: true,
+            backlash_percent: initial_backlash.min(100),
+            turns_remaining: turns_duration,
+        }
+    }
+
+    /// Adds or subtracts backlash delta (clamped to 0..100).
+    pub fn adjust_backlash(&mut self, delta: i32) {
+        let current = self.backlash_percent as i32;
+        self.backlash_percent = (current + delta).clamp(0, 100) as u32;
+    }
+
+    /// Advances turn round; returns Some(damage_percent) if transformation expired and backlash explodes.
+    pub fn advance_turn(&mut self) -> Option<u32> {
+        if !self.is_transformed {
+            return None;
+        }
+        if self.turns_remaining <= 1 {
+            self.is_transformed = false;
+            let final_backlash = self.backlash_percent;
+            self.backlash_percent = 0;
+            self.turns_remaining = 0;
+            Some(final_backlash)
+        } else {
+            self.turns_remaining -= 1;
+            None
+        }
+    }
+
+    /// Estimates lethal self-damage risk from backlash explosion.
+    pub fn calculate_backlash_damage(&self, max_health: f64) -> f64 {
+        Self::damage_for_backlash(self.backlash_percent, max_health)
+    }
+
+    /// Calculates backlash damage from a given backlash percentage and max health.
+    pub fn damage_for_backlash(backlash_percent: u32, max_health: f64) -> f64 {
+        (max_health * (backlash_percent as f64) / 100.0).floor()
+    }
 }
 
 /// Tracked combatant state on a pedestal (enemy 0..3 or ally 4..7).
@@ -350,6 +428,7 @@ pub struct CombatantState {
     pub school_resistance: f64,
     pub critical_block_chance: f64,
     pub cheats: Vec<BossCheatRule>,
+    pub shadow_transformation: Option<ShadowTransformationState>,
 }
 
 impl CombatantState {
@@ -372,7 +451,13 @@ impl CombatantState {
             school_resistance: 0.0,
             critical_block_chance: 0.0,
             cheats: Vec::new(),
+            shadow_transformation: None,
         }
+    }
+
+    pub fn with_shadow_transformation(mut self, transformation: ShadowTransformationState) -> Self {
+        self.shadow_transformation = Some(transformation);
+        self
     }
 
     pub fn with_max_health(mut self, max_health: f64) -> Self {

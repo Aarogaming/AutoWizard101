@@ -1010,3 +1010,86 @@ fn test_continuous_shadow_pip_gauge_telemetry() {
     assert!(pips.shadow_gauge.is_some());
     assert_eq!(pips.shadow_gauge.unwrap().discrete_shadow_pips, 1);
 }
+
+#[test]
+fn test_shadow_magic_backlash_accumulation_and_damage() {
+    // Grounded in CombatParticipant::AddBacklash (0x142093820)
+    // 3 turn transformation duration, 30% initial backlash
+    let mut transformation = ShadowTransformationState::new(3, 30);
+    assert!(transformation.is_transformed);
+    assert_eq!(transformation.backlash_percent, 30);
+    assert_eq!(transformation.turns_remaining, 3);
+
+    // Casting favored spell reduces backlash by 20%
+    transformation.adjust_backlash(-20);
+    assert_eq!(transformation.backlash_percent, 10);
+
+    // Casting unfavorable spell increases backlash by 35%
+    transformation.adjust_backlash(35);
+    assert_eq!(transformation.backlash_percent, 45);
+
+    // Backlash is clamped to 100% max
+    transformation.adjust_backlash(100);
+    assert_eq!(transformation.backlash_percent, 100);
+    transformation.adjust_backlash(-60);
+    assert_eq!(transformation.backlash_percent, 40);
+
+    // Turn 1 advances: 2 turns remaining, no explosion yet
+    assert_eq!(transformation.advance_turn(), None);
+    assert_eq!(transformation.turns_remaining, 2);
+
+    // Turn 2 advances: 1 turn remaining
+    assert_eq!(transformation.advance_turn(), None);
+    assert_eq!(transformation.turns_remaining, 1);
+
+    // 40% backlash against 1500 max health = 600 damage
+    assert_eq!(transformation.calculate_backlash_damage(1500.0), 600.0);
+
+    // Turn 3 advances: transformation expires and backlash explodes!
+    let backlash_pct = transformation.advance_turn();
+    assert_eq!(backlash_pct, Some(40));
+    assert!(!transformation.is_transformed);
+    assert_eq!(
+        ShadowTransformationState::damage_for_backlash(backlash_pct.unwrap(), 1500.0),
+        600.0
+    );
+}
+
+#[test]
+fn test_pip_conversion_at_capacity() {
+    // Grounded in Duel::UpdateOnePip (0x1420c5c60)
+    // At capacity: 2 regular + 5 power = 7 pips total
+    let mut pips = CombatPips::new(2, 5, 0);
+
+    // Roll 0.25 <= 0.40 conversion chance -> succeeds
+    let converted = pips.try_pip_conversion(0.40, 0.25);
+    assert!(converted);
+    assert_eq!(pips.regular_pips, 1);
+    assert_eq!(pips.power_pips, 6);
+
+    // Roll 0.50 > 0.40 conversion chance -> fails
+    let failed_roll = pips.try_pip_conversion(0.40, 0.50);
+    assert!(!failed_roll);
+    assert_eq!(pips.regular_pips, 1);
+    assert_eq!(pips.power_pips, 6);
+
+    // Not at capacity (e.g. 1 regular + 4 power = 5 pips) -> never converts
+    let mut low_pips = CombatPips::new(1, 4, 0);
+    assert!(!low_pips.try_pip_conversion(1.0, 0.0));
+    assert_eq!(low_pips.regular_pips, 1);
+    assert_eq!(low_pips.power_pips, 4);
+}
+
+#[test]
+fn test_pet_will_cast_candidate_flag() {
+    // Grounded in CombatPlanningPhaseWindow::SendCombatMove (0x1407ae6a0) dispatching MSG_PETWILLCAST
+    let card = CombatCardCandidate::new(
+        0,
+        "Will Cast Frozen Kraken",
+        MagicSchool::Ice,
+        4,
+        SpellCardType::DamageSingle,
+    )
+    .as_pet_will_cast();
+    assert!(card.is_pet_will_cast);
+}

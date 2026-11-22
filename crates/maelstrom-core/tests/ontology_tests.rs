@@ -426,3 +426,33 @@ fn test_client_lifecycle_state_and_native_combat_phase() {
     assert_eq!(phase_victory, NativeCombatPhase::Victory);
     assert!(!phase_victory.is_planning());
 }
+
+#[test]
+fn test_client_reconnect_policy_three_retry_hard_cap() {
+    // Grounded in GameClient::HandleReconnectTimeout (0x14175f5e0)
+    // Client enforces strict 3 reconnect attempts at GameClient + 0x21dc0
+    let mut policy = ClientReconnectPolicy::new();
+    assert_eq!(policy.max_retries, 3);
+    assert_eq!(policy.current_attempts, 0);
+    assert!(policy.can_retry());
+
+    // Attempt 1
+    assert!(!policy.record_attempt());
+    assert_eq!(policy.current_attempts, 1);
+    assert!(policy.can_retry());
+
+    // Attempt 2
+    assert!(!policy.record_attempt());
+    assert_eq!(policy.current_attempts, 2);
+    assert!(policy.can_retry());
+
+    // Attempt 3 -> limit exhausted! Halts timer and pops disconnect modal dialog
+    assert!(policy.record_attempt());
+    assert_eq!(policy.current_attempts, 3);
+    assert!(!policy.can_retry());
+
+    // Successful in-zone transition resets attempts
+    policy.reset_on_success();
+    assert_eq!(policy.current_attempts, 0);
+    assert!(policy.can_retry());
+}
