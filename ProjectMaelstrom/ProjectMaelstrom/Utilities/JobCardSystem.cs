@@ -46,6 +46,16 @@ public interface IJobCard
     /// Executes the card's bounded operation asynchronously.
     /// </summary>
     Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Mapped modern Routine ID in the JobDeckService registry, if connected.
+    /// </summary>
+    string? MappedRoutineId => null;
+
+    /// <summary>
+    /// Converts this card into a modern JobCardSpec for the shared JobDeckService.
+    /// </summary>
+    internal JobCardSpec? ToJobCardSpec(int runs = 1, int attemptLimit = 3) => null;
 }
 
 /// <summary>

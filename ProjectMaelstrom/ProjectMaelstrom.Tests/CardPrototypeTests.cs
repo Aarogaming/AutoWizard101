@@ -50,12 +50,17 @@ public sealed class CardPrototypeTests : IDisposable
     public void SaveReopenPreservesConfigurationAndExistingVersions()
     {
         var document = Replay();
-        document = document with { Card = document.Card with
+        document = document with
         {
-            Runs = 2, AttemptLimit = 4, CooldownSeconds = 10,
-            Conditions = [new("energy", "gte", JsonSerializer.SerializeToElement(8))],
-            Filters = [new("area", ["My Home"], ["Bazaar"])]
-        } };
+            Card = document.Card with
+            {
+                Runs = 2,
+                AttemptLimit = 4,
+                CooldownSeconds = 10,
+                Conditions = [new("energy", "gte", JsonSerializer.SerializeToElement(8))],
+                Filters = [new("area", ["My Home"], ["Bazaar"])]
+            }
+        };
         var file = Path.Combine(_root, "prototype.json");
         CardPrototype.Save(file, document, _routines);
         var reopened = CardPrototype.Load(file, _routines);
@@ -148,6 +153,33 @@ public sealed class CardPrototypeTests : IDisposable
         Assert.Empty(CardPrototype.History(_root, document.Card.Id));
         Assert.Equal(CardQualificationStage.ReplayPassed, CardPrototype.ReviewHistory(_root, document, result.Attempt.Id, _routines).Stage);
         Assert.Throws<InvalidDataException>(() => CardPrototype.ReviewHistory(_root, document, "../other", _routines));
+    }
+
+    [Fact]
+    public void AdmitToDeck_RejectsUnqualifiedAttempt()
+    {
+        var document = Replay();
+        var decision = CardPrototype.AdmitToDeck(_root, document, Guid.NewGuid().ToString("N"), _routines);
+        Assert.False(decision.Admitted);
+        Assert.Null(decision.Card);
+        Assert.Contains("unqualified", decision.Reason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void AdmitToDeck_AdmitsReplayPassedPrototype()
+    {
+        var document = Replay();
+        var result = CardPrototype.Test(_root, document, _routines);
+        Assert.Equal(CardQualificationStage.ReplayPassed, result.Qualification.Stage);
+
+        var decision = CardPrototype.AdmitToDeck(_root, document, result.Attempt.Id, _routines);
+        Assert.True(decision.Admitted);
+        Assert.NotNull(decision.Card);
+        Assert.True(decision.Card.InDeck);
+        Assert.Equal(document.Card.Id, decision.Card.Id);
+        Assert.Equal(document.Card.Title, decision.Card.Title);
+        Assert.Equal(document.Card.Priority, decision.Card.Priority);
+        Assert.Contains("Qualified via recorded replay evidence", decision.Reason);
     }
     public void Dispose() => Directory.Delete(_root, recursive: true);
 }

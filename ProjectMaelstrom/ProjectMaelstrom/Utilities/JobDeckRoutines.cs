@@ -14,7 +14,9 @@ internal static class JobDeckRoutines
 {
     internal static JobRoutine[] Create(Func<JobCardSpec, JobFacts?, PreparedDeckJob>? quest = null,
         W101ModuleCardAdapter? w101Modules = null, Func<JobCardSpec, JobFacts?, PreparedDeckJob>? travel = null,
-        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? dance = null)
+        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? dance = null, Func<JobCardSpec, JobFacts?, string?>? danceBlock = null,
+        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? battle = null, Func<JobCardSpec, JobFacts?, string?>? battleBlock = null,
+        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? fairgrounds = null, Func<JobCardSpec, JobFacts?, string?>? fairgroundsBlock = null)
     {
         var routines = new List<JobRoutine>
         {
@@ -51,6 +53,7 @@ internal static class JobDeckRoutines
                 _ => { }, (_, _) => throw new InvalidOperationException("This card has no qualified deck adapter.")));
         void ValidateDance(JobCardSpec card)
         {
+            _ = W101PetDanceCard.MaximumEnergy(card);
             if (!int.TryParse(card.Settings?.GetValueOrDefault("level", "1") ?? "1", out var level) || level is < 1 or > 5)
                 throw new InvalidDataException("Choose Dance level 1–5.");
             if ((card.Settings?.GetValueOrDefault("snacks", "none") ?? "none") != "none")
@@ -59,20 +62,46 @@ internal static class JobDeckRoutines
         routines.Add(new(new("w101.pet.dance", "Pet Dance", "Pet Games", "dance", "wizard101",
             dance is null ? "Preparation only · live visit runtime not connected" : "Test candidate · exact visit evidence required",
             dance is not null, true, [new("level", "Level", "text", false, "1"),
-                new("snacks", "Snack policy", "choice:none", false, "none")],
+                new("snacks", "Snack policy", "choice:none", false, "none"),
+                new("maxEnergy", "Maximum energy for this visit", "text", false, "0")],
             "Play one verified visit through the shared owner, specialist and no-feed Idle exit."),
             ValidateDance, (card, facts) =>
             {
                 ValidateDance(card);
+                if (danceBlock?.Invoke(card, facts) is { } reason) throw new InvalidOperationException(reason);
                 return dance?.Invoke(card, facts) ?? throw new InvalidOperationException("No trusted Dance visit runtime is connected.");
-            }));
+            }, danceBlock));
         Planned("w101.pet.maze", "Pet Maze", "Pet Games", "paw", "Maze training.", new JobOption("snacks", "Snack policy", "choice:none,suggest", false, "none"));
         Planned("w101.pet.cannon", "Pet Cannon", "Pet Games", "fire", "Cannon training.", new JobOption("snacks", "Snack policy", "choice:none,suggest", false, "none"));
         Planned("w101.pet.dropping", "Gobbler Drop", "Pet Games", "paw", "Catch the falling food.", new JobOption("snacks", "Snack policy", "choice:none,suggest", false, "none"));
         foreach (var (id, title, icon) in new[] { ("skull-riders", "Skull Riders", "skull"), ("sorcery-stones", "Sorcery Stones", "stones"),
             ("doodle-doug", "Doodle Doug", "shovel"), ("conjuration", "Conjuration", "cards"), ("hot-shots", "Hot Shots", "fire"),
-            ("choo-choo-zoo", "Choo-Choo Zoo", "train"), ("potion-motion", "Potion Motion", "potion"), ("dueling-diego", "Dueling Diego", "sword") })
+            ("choo-choo-zoo", "Choo-Choo Zoo", "train"), ("dueling-diego", "Dueling Diego", "sword") })
             Planned("w101.minigame." + id, title, "Minigames", icon, "A separate minigame card. Recognition and full-visit qualification are required before deck execution.");
+        void ValidatePotionMotion(JobCardSpec card)
+        {
+            var mode = card.Settings?.GetValueOrDefault("refillMode", "refill-potions") ?? "refill-potions";
+            if (mode is not ("refill-potions" or "target-score" or "full-game"))
+                throw new InvalidDataException("Choose refill-potions, target-score or full-game for refill mode.");
+            if (!int.TryParse(card.Settings?.GetValueOrDefault("targetScore", "1000") ?? "1000", out var targetScore) || targetScore is < 100 or > 1000000)
+                throw new InvalidDataException("Target score must be 100–1,000,000.");
+            if (!int.TryParse(card.Settings?.GetValueOrDefault("timeoutSeconds", "120") ?? "120", out var timeout) || timeout is < 30 or > 300)
+                throw new InvalidDataException("Timeout must be 30–300 seconds.");
+        }
+        routines.Add(new(new("w101.minigame.potion-motion", "Potion Motion", "Minigames", "potion", "wizard101",
+            fairgrounds is null ? "Preparation only · live Fairgrounds visit runtime not connected" : "Full game candidate · fresh visit evidence required",
+            fairgrounds is not null, true, [
+                new("refillMode", "Refill mode", "choice:refill-potions,target-score,full-game", false, "refill-potions"),
+                new("targetScore", "Target score (100–1,000,000)", "text", false, "1000"),
+                new("timeoutSeconds", "Timeout (seconds)", "text", false, "120")
+            ],
+            "Play one bounded Potion Motion visit and verify matching, Rewards, kiosk exit and native Idle. Refill and target-score modes are pending verification."),
+            ValidatePotionMotion, (card, facts) =>
+            {
+                ValidatePotionMotion(card);
+                if (fairgroundsBlock?.Invoke(card, facts) is { } reason) throw new InvalidOperationException(reason);
+                return fairgrounds?.Invoke(card, facts) ?? throw new InvalidOperationException("No trusted Fairgrounds visit runtime is connected.");
+            }, fairgroundsBlock));
         void BoundModule(string id, string title, string kind, string icon, string description, params JobOption[] options)
         {
             string? Ready(JobCardSpec card, JobFacts? facts) =>
@@ -112,7 +141,30 @@ internal static class JobDeckRoutines
         Planned("w101.potions", "Potions", "Maintenance", "potion", "Use a potion only with verified resources and outcome.");
         Planned("w101.inventory", "Inventory", "Maintenance", "cards", "Protected-item selling and restocking; not enabled by this card.");
         Planned("w101.farming", "Farming", "Farming", "shovel", "Resource-aware collection and farming. Configure allowed areas and targets.");
-        Planned("w101.battle", "Battle", "Combat", "sword", "A future combat specialist using verified turns and outcomes.");
+        void ValidateBattle(JobCardSpec card)
+        {
+            if (!int.TryParse(card.Settings?.GetValueOrDefault("maxTurns", "6") ?? "6", out var turns) || turns is < 1 or > 12)
+                throw new InvalidDataException("Maximum turns must be 1–12.");
+            if (!int.TryParse(card.Settings?.GetValueOrDefault("timeoutSeconds", "180") ?? "180", out var timeout) || timeout is < 1 or > 600)
+                throw new InvalidDataException("Battle timeout must be 1–600 seconds.");
+            var mode = card.Settings?.GetValueOrDefault("planMode", "mcts") ?? "mcts";
+            if (mode is not ("mcts" or "pass"))
+                throw new InvalidDataException("Choose mcts or pass for planner mode.");
+        }
+        routines.Add(new(new("w101.battle", "Battle", "Combat", "sword", "wizard101",
+            battle is null ? "Preparation only · live combat runtime not connected" : "Verified combat specialist · admitted turns and receipts required",
+            battle is not null, true, [
+                new("maxTurns", "Maximum turns (1–12)", "text", false, "6"),
+                new("timeoutSeconds", "Battle timeout (seconds)", "text", false, "180"),
+                new("planMode", "Planner mode", "choice:mcts,pass", false, "mcts")
+            ],
+            "Participate in a verified combat battle under the single scheduler/input owner. Evaluates turns and verifies battle outcome and cleanup."),
+            ValidateBattle, (card, facts) =>
+            {
+                ValidateBattle(card);
+                if (battleBlock?.Invoke(card, facts) is { } reason) throw new InvalidOperationException(reason);
+                return battle?.Invoke(card, facts) ?? throw new InvalidOperationException("No trusted Battle runtime is connected.");
+            }, battleBlock));
         return routines.ToArray();
     }
     internal static JobCardSpec NewCard(JobRoutineInfo info) => new(Guid.NewGuid().ToString("N"), info.Id, info.Title,

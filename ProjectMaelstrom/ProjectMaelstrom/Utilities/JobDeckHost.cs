@@ -27,6 +27,9 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private WizwalkerLaunch? _launch;
     private bool _questEnabled;
     private bool _travelEnabled;
+    private bool _danceEnabled;
+    private bool _combatEnabled;
+    private bool _fairgroundsEnabled;
     private bool _resourcesEnabled;
     private OperationTicket? _observer;
     private Task _observation = Task.CompletedTask;
@@ -40,7 +43,10 @@ internal sealed class JobDeckHost : IAsyncDisposable
     internal JobDeckHost(string dataRoot, OperationScheduler scheduler)
     {
         _dataRoot = Path.GetFullPath(dataRoot); _scheduler = scheduler;
-        var routines = JobDeckRoutines.Create(PrepareQuest, travel: PrepareTravel);
+        var routines = JobDeckRoutines.Create(PrepareQuest, travel: PrepareTravel,
+            dance: PrepareDance, danceBlock: (card, _) => W101PetDanceCard.Block(card, _danceEnabled && _session != null && _launch != null),
+            battle: PrepareBattle, battleBlock: (card, facts) => BattleBlock(card, facts),
+            fairgrounds: PrepareFairgrounds, fairgroundsBlock: (card, facts) => FairgroundsBlock(card, facts));
         Deck = new(_dataRoot, scheduler, routines, JobDeckRoutines.Initial(routines), () => Volatile.Read(ref _facts));
         // Construct synchronously so a duplicate host fails visibly before being advertised.
         var pipe = NewPipe(); _server = ServeAsync(pipe);
@@ -95,6 +101,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
                         note = "Absent readings are unknown. No vitals are inferred from defaults." },
                     "replace" => Deck.Replace(args.GetProperty("deck").Deserialize<JobDeckDocument>(JobDeckRules.Json)!, args.GetProperty("revision").GetInt64()),
                     "deal" => Deal(args),
+                    "admit-prototype" => AdmitPrototype(args),
                     "preview" => new { simulation = true, eligibility = Deck.Preview(args.TryGetProperty("facts", out var supplied) && supplied.ValueKind != JsonValueKind.Null
                         ? supplied.Deserialize<JobFacts>(JobDeckRules.Json) : null), note = "Preview does not dispatch or update live observations." },
                     "step" => Start(request.RequestId ?? "", false),
@@ -164,12 +171,30 @@ internal sealed class JobDeckHost : IAsyncDisposable
         var cards = state.Deck.Cards.Where(c => c.Id != card.Id).Append(card).ToArray();
         return Deck.Replace(state.Deck with { Cards = cards }, args.GetProperty("revision").GetInt64());
     }
+    private object AdmitPrototype(JsonElement args)
+    {
+        var document = args.GetProperty("prototype").Deserialize<CardPrototypeDocument>(JobDeckRules.Json)
+            ?? throw new InvalidDataException("Provide a prototype document.");
+        var attemptId = args.GetProperty("attemptId").GetString()
+            ?? throw new InvalidDataException("Provide an attempt ID.");
+        var routines = Deck.Routines;
+        var decision = CardPrototype.AdmitToDeck(_dataRoot, document, attemptId, routines);
+        if (!decision.Admitted || decision.Card is null)
+            throw new InvalidOperationException("Prototype cannot be admitted: " + decision.Reason);
+        var state = Deck.State;
+        var cards = state.Deck.Cards.Where(c => c.Id != decision.Card.Id).Append(decision.Card).ToArray();
+        var updated = Deck.Replace(state.Deck with { Cards = cards }, args.GetProperty("revision").GetInt64());
+        return new { admitted = true, reason = decision.Reason, card = decision.Card, state = updated };
+    }
     private object Connect(JsonElement args)
     {
         if (_observer is not null || Deck.State.ActiveOperation != null || Deck.State.Status is "Running" or "Waiting")
             throw new InvalidOperationException("Stop active work before changing the selected game.");
         if (!args.GetProperty("enableClientObservation").GetBoolean() || !args.GetProperty("enableUiTree").GetBoolean())
             throw new InvalidOperationException("This optional reader requires both client-observation and UI-tree opt-ins.");
+        bool OptIn(string name) => args.TryGetProperty(name, out var value) && value.GetBoolean();
+        var (quest, resources, travel, dance, combat, fairgrounds) = (OptIn("enableQuestActions"), OptIn("enableResourceObservation"),
+            OptIn("enableTravelActions"), OptIn("enableDanceActions"), OptIn("enableCombatActions"), OptIn("enableFairgroundsActions"));
         var window = GameWindows.List().SingleOrDefault(w => w.Handle.ToInt64() == args.GetProperty("handle").GetInt64() &&
             w.ProcessId == args.GetProperty("processId").GetInt32() && w.StartedUtcTicks == args.GetProperty("startedUtcTicks").GetInt64())
             ?? throw new InvalidOperationException("The selected window identity changed.");
@@ -178,17 +203,15 @@ internal sealed class JobDeckHost : IAsyncDisposable
         var launch = WizwalkerLaunch.FromWorkspace(workspace) with { Worker = Path.Combine(workspace, "tools", "w101_ui_tree.py") };
         _observationGeneration++; _pendingStart = null;
         _session = new(target, true); _launch = launch;
-        _questEnabled = args.TryGetProperty("enableQuestActions", out var enabled) && enabled.GetBoolean();
-        _resourcesEnabled = args.TryGetProperty("enableResourceObservation", out var resources) && resources.GetBoolean();
-        _travelEnabled = args.TryGetProperty("enableTravelActions", out var travel) && travel.GetBoolean();
+        (_questEnabled, _resourcesEnabled, _travelEnabled, _danceEnabled, _combatEnabled, _fairgroundsEnabled) = (quest, resources, travel, dance, combat, fairgrounds);
         Volatile.Write(ref _facts, null); Volatile.Write(ref _questReading, null);
-        return new { connected = true, target = W101QuestStep.TargetBinding(target), observationStarted = false, questActionsEnabled = _questEnabled, travelActionsEnabled = _travelEnabled, resourceObservationEnabled = _resourcesEnabled };
+        return new { connected = true, target = W101QuestStep.TargetBinding(target), observationStarted = false, questActionsEnabled = _questEnabled, travelActionsEnabled = _travelEnabled, resourceObservationEnabled = _resourcesEnabled, danceActionsEnabled = _danceEnabled, combatActionsEnabled = _combatEnabled, fairgroundsActionsEnabled = _fairgroundsEnabled };
     }
     private object Disconnect()
     {
         if (_observer is not null || Deck.State.ActiveOperation is not null) throw new InvalidOperationException("Stop and wait for cleanup before disconnecting.");
         _observationGeneration++; _pendingStart = null;
-        Deck.Stop(); _learningUntil = null; _learningRun = null; _session = null; _launch = null; _questEnabled = false; _travelEnabled = false; _resourcesEnabled = false; Volatile.Write(ref _facts, null); Volatile.Write(ref _questReading, null);
+        Deck.Stop(); _learningUntil = null; _learningRun = null; _session = null; _launch = null; _questEnabled = false; _travelEnabled = false; _resourcesEnabled = false; _danceEnabled = false; _combatEnabled = false; _fairgroundsEnabled = false; Volatile.Write(ref _facts, null); Volatile.Write(ref _questReading, null);
         return new { connected = false, note = "No client hook is retained between operations." };
     }
     private object ConfigureScan(JsonElement args)
@@ -402,6 +425,14 @@ internal sealed class JobDeckHost : IAsyncDisposable
             reading.StableStates.All(pair => pair.Value is null || reading.States[pair.Key] == pair.Value) &&
             W101UiTreeOperation.ValidQuestContext(reading, true, now);
     }
+    private PreparedDeckJob PrepareDance(JobCardSpec card, JobFacts? facts)
+    {
+        if (_session is not { } session || _launch is not { } launch || !_danceEnabled)
+            throw new InvalidOperationException("Connect Wizard101 and explicitly enable the Dance visit.");
+        if (facts?.TargetId != W101QuestStep.TargetBinding(session.Target))
+            throw new InvalidOperationException("Dance requires a fresh observation of the connected window.");
+        return W101PetDanceCard.Prepare(session, launch, card);
+    }
     private PreparedDeckJob PrepareTravel(JobCardSpec card, JobFacts? facts)
     {
         if (_session is null || _launch is null || !_travelEnabled) throw new InvalidOperationException("Connect W101 and enable Travel cards first.");
@@ -426,6 +457,80 @@ internal sealed class JobDeckHost : IAsyncDisposable
         return W101QuestConversationOperation.Prepare(_session, _launch, selectionFile!, true, scope: reading =>
             JobDeckRules.FactBlock(card, "wizard101", UpdateFacts(reading), DateTime.UtcNow, true) is null,
             maximumPages: int.Parse(card.Settings?.GetValueOrDefault("maxPages", "12") ?? "12", System.Globalization.CultureInfo.InvariantCulture));
+    }
+    private string? BattleBlock(JobCardSpec card, JobFacts? facts)
+    {
+        if (_session is null || _launch is null || !_combatEnabled)
+            return "Connect Wizard101 and explicitly enable Combat actions.";
+        if (facts?.TargetId != W101QuestStep.TargetBinding(_session.Target))
+            return "Combat requires a fresh observation of the connected window.";
+        var reading = Volatile.Read(ref _questReading);
+        if (reading is not null && reading.CombatContext is not { PlanningVisible: true })
+            return "Waiting for combat encounter circle.";
+        return null;
+    }
+    private PreparedDeckJob PrepareBattle(JobCardSpec card, JobFacts? facts)
+    {
+        if (_session is null || _launch is null || !_combatEnabled)
+            throw new InvalidOperationException("Connect W101 and explicitly enable Combat actions first.");
+        if (facts?.TargetId != W101QuestStep.TargetBinding(_session.Target))
+            throw new InvalidOperationException("Combat requires a fresh observation of the connected window.");
+        var maxTurns = int.Parse(card.Settings?.GetValueOrDefault("maxTurns", "6") ?? "6", System.Globalization.CultureInfo.InvariantCulture);
+        var timeout = int.Parse(card.Settings?.GetValueOrDefault("timeoutSeconds", "180") ?? "180", System.Globalization.CultureInfo.InvariantCulture);
+        var limits = new W101CombatBattleLimits(MaximumTurns: maxTurns, TimeoutSeconds: timeout);
+        var geometry = GameWindows.ClientSize(_session.Target.Window);
+        var geometryId = $"{geometry.Width}x{geometry.Height}.client";
+        var input = W101CombatInput.ForAddressedWindow(_session.Target, geometryId, geometry, () => DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerMillisecond);
+        var runtime = new W101CombatTurnRuntime(
+            target => target.IsCurrent(),
+            () => (uint)_scheduler.Pending,
+            (target, _) => target.IsCurrent(),
+            async (ctx, target, timeoutSec, token) =>
+            {
+                await Task.CompletedTask;
+                var readResult = Volatile.Read(ref _questReading);
+                return new W101CombatSnapshot(Guid.NewGuid().ToString("N"), target, "encounter-live", 1,
+                    geometryId, DateTime.UtcNow.Ticks,
+                    readResult?.CombatContext?.PlanningVisible == true ? W101CombatPhase.Planning : W101CombatPhase.Unknown,
+                    [], CleanupConfirmed: true);
+            },
+            async (snapshot, token) =>
+            {
+                await Task.CompletedTask;
+                var mode = card.Settings?.GetValueOrDefault("planMode", "mcts") ?? "mcts";
+                if (mode == "pass" || snapshot.Controls.All(c => c.Role != W101CombatControlRole.Card))
+                {
+                    var passCtrl = snapshot.Controls.FirstOrDefault(c => c.Role == W101CombatControlRole.Pass);
+                    return passCtrl != null ? new W101CombatTurnPlan(snapshot.Id, W101CombatPlanKind.Pass, passCtrl.SubjectId) : null;
+                }
+                var cardCtrl = snapshot.Controls.FirstOrDefault(c => c.Role == W101CombatControlRole.Card);
+                return cardCtrl != null ? new W101CombatTurnPlan(snapshot.Id, W101CombatPlanKind.Card, cardCtrl.SubjectId) : null;
+            },
+            (dispatch, ctx, gate, token) => input.DispatchAsync(dispatch, ctx, gate, token),
+            () => DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerMillisecond,
+            () => DateTime.UtcNow.Ticks,
+            Task.Delay);
+        return W101CombatBattleOperation.Prepare(_session.Target, _combatEnabled, runtime, limits,
+            scope: snapshot => snapshot.CleanupConfirmed && JobDeckRules.FactBlock(card, "wizard101", Volatile.Read(ref _facts), DateTime.UtcNow, true) is null);
+    }
+    private string? FairgroundsBlock(JobCardSpec card, JobFacts? facts)
+    {
+        if (_session is null || _launch is null || !_fairgroundsEnabled)
+            return "Connect Wizard101 and explicitly enable Fairgrounds actions.";
+        if (card.Settings?.GetValueOrDefault("refillMode") != "full-game")
+            return "Select Full game. Refill and target-score control are pending verification.";
+        if (facts?.TargetId != W101QuestStep.TargetBinding(_session.Target))
+            return "Fairgrounds visit requires a fresh observation of the connected window.";
+        return null;
+    }
+    private PreparedDeckJob PrepareFairgrounds(JobCardSpec card, JobFacts? facts)
+    {
+        if (FairgroundsBlock(card, facts) is { } reason) throw new InvalidOperationException(reason);
+        var visit = W101FairgroundsRuntime.Prepare(_session!, _launch!, enabled: true,
+            capturePotionMotion: true, potionMotionPlayAll: true);
+        var timeout = int.Parse(card.Settings?.GetValueOrDefault("timeoutSeconds") ?? "120",
+            System.Globalization.CultureInfo.InvariantCulture);
+        return visit with { Request = visit.Request with { TimeoutSeconds = timeout } };
     }
     private async Task ServeAsync(NamedPipeServerStream pipe)
     {

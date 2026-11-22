@@ -8,6 +8,7 @@ internal sealed record CardPrototypeAttempt(int SchemaVersion, string Id, string
     public override string ToString() => $"{CreatedUtc.ToLocalTime():g} · {RecordedOutcome} · {Id[..8]}";
 }
 internal sealed record CardPrototypeTestResult(CardPrototypeAttempt Attempt, CardQualificationStatus Qualification, string ReportDirectory);
+internal sealed record CardAdmissionDecision(bool Admitted, string Reason, JobCardSpec? Card);
 
 /// <summary>Offline authoring over the existing catalog, replay and evidence ledger.
 /// A prototype is configuration, never a runtime callback, dealt card or permission.</summary>
@@ -128,6 +129,24 @@ internal static class CardPrototype
     {
         var binding = ReplayBinding(document, routines);
         return CardQualification.Assess(Path.Combine(AttemptDirectory(dataRoot, document.Card.Id, attemptId), "evidence"), binding);
+    }
+
+    /// <summary>
+    /// Evaluates whether an offline prototype card is admissible to an active routine deck.
+    /// Requires exact qualification evidence (ReplayPassed), matching card hash and fact schema,
+    /// and verified frozen inputs.
+    /// Under Facts ≠ Authority ≠ Actions, admission into a deck does not grant execution permission.
+    /// </summary>
+    internal static CardAdmissionDecision AdmitToDeck(string dataRoot, CardPrototypeDocument document,
+        string attemptId, IReadOnlyDictionary<string, JobRoutine> routines)
+    {
+        Validate(document, routines);
+        var status = ReviewHistory(dataRoot, document, attemptId, routines);
+        if (status.Stage is not (CardQualificationStage.ReplayPassed or CardQualificationStage.LivePassed or CardQualificationStage.Repeatable))
+            return new CardAdmissionDecision(false, "Card is unqualified: " + status.Reason, null);
+
+        var admittedCard = document.Card with { InDeck = true };
+        return new CardAdmissionDecision(true, "Qualified via recorded replay evidence: " + status.EvidenceId, admittedCard);
     }
 
     internal static IReadOnlyList<JobFactDefinition> Facts(CardPrototypeDocument document, IReadOnlyDictionary<string, JobRoutine> routines)

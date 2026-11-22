@@ -15,12 +15,24 @@ public sealed class AutoIdleJobCard : IJobCard
     public string Category => "System";
     public int Priority => 999; // Lowest priority (evaluated last)
 
+    public string MappedRoutineId => "w101.auto-idle";
+    internal JobCardSpec ToJobCardSpec(int runs = 1, int attemptLimit = 3) =>
+        new(Guid.NewGuid().ToString("N"), MappedRoutineId, Title, InDeck: true, Priority: Priority, Runs: runs, AttemptLimit: attemptLimit);
+
     public bool ShouldTrigger(JobExecutionContext context) => true; // Always valid as fallback
 
     public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        // Legacy proposals cannot dispatch or claim an outcome. Use the shared JobDeckService registry.
+        if (context.Controller is JobDeckService deck)
+        {
+            var routineCard = deck.State.Deck.Cards.FirstOrDefault(c => c.InDeck && c.RoutineId == MappedRoutineId);
+            if (routineCard is not null)
+            {
+                var preview = deck.Preview().FirstOrDefault(p => p.CardId == routineCard.Id);
+                return Task.FromResult(preview?.Ready == true ? JobCardStatus.Completed : JobCardStatus.YieldedToIdle);
+            }
+        }
         return Task.FromResult(JobCardStatus.Unsupported);
     }
 }
@@ -36,6 +48,10 @@ public sealed class HealthPotionGuardCard : IJobCard
     public string Category => "Safety";
     public int Priority => 10; // High priority: evaluated before combat or questing
 
+    public string MappedRoutineId => "w101.minigame.potion-motion";
+    internal JobCardSpec ToJobCardSpec(int runs = 1, int attemptLimit = 3) =>
+        new(Guid.NewGuid().ToString("N"), MappedRoutineId, Title, InDeck: true, Priority: Priority, Runs: runs, AttemptLimit: attemptLimit);
+
     public double HealthThreshold { get; init; } = 0.35;
     public double ManaThreshold { get; init; } = 0.20;
 
@@ -48,7 +64,15 @@ public sealed class HealthPotionGuardCard : IJobCard
     public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        // Legacy proposals cannot dispatch or claim an outcome. Use the shared JobDeckService registry.
+        if (context.Controller is JobDeckService deck)
+        {
+            var routineCard = deck.State.Deck.Cards.FirstOrDefault(c => c.InDeck && c.RoutineId == MappedRoutineId);
+            if (routineCard is not null)
+            {
+                var preview = deck.Preview().FirstOrDefault(p => p.CardId == routineCard.Id);
+                return Task.FromResult(preview?.Ready == true ? JobCardStatus.Completed : JobCardStatus.YieldedToIdle);
+            }
+        }
         return Task.FromResult(JobCardStatus.Unsupported);
     }
 }
@@ -64,6 +88,10 @@ public sealed class BackpackFullBazaarCard : IJobCard
     public string Category => "Trading";
     public int Priority => 20;
 
+    public string MappedRoutineId => "w101.inventory";
+    internal JobCardSpec ToJobCardSpec(int runs = 1, int attemptLimit = 3) =>
+        new(Guid.NewGuid().ToString("N"), MappedRoutineId, Title, InDeck: true, Priority: Priority, Runs: runs, AttemptLimit: attemptLimit);
+
     public bool ShouldTrigger(JobExecutionContext context)
     {
         return !context.Snapshot.InCombat &&
@@ -73,7 +101,15 @@ public sealed class BackpackFullBazaarCard : IJobCard
     public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        // Legacy proposals cannot dispatch or claim an outcome. Use the shared JobDeckService registry.
+        if (context.Controller is JobDeckService deck)
+        {
+            var routineCard = deck.State.Deck.Cards.FirstOrDefault(c => c.InDeck && c.RoutineId == MappedRoutineId);
+            if (routineCard is not null)
+            {
+                var preview = deck.Preview().FirstOrDefault(p => p.CardId == routineCard.Id);
+                return Task.FromResult(preview?.Ready == true ? JobCardStatus.Completed : JobCardStatus.YieldedToIdle);
+            }
+        }
         return Task.FromResult(JobCardStatus.Unsupported);
     }
 }
@@ -89,6 +125,10 @@ public sealed class PetTrainingDanceCard : IJobCard
     public string Category => "Pets";
     public int Priority => 30;
 
+    public string MappedRoutineId => "w101.pet.dance";
+    internal JobCardSpec ToJobCardSpec(int runs = 1, int attemptLimit = 3) =>
+        new(Guid.NewGuid().ToString("N"), MappedRoutineId, Title, InDeck: true, Priority: Priority, Runs: runs, AttemptLimit: attemptLimit);
+
     public int MinEnergyRequired { get; init; } = 10;
 
     public bool ShouldTrigger(JobExecutionContext context)
@@ -100,7 +140,15 @@ public sealed class PetTrainingDanceCard : IJobCard
     public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        // Legacy proposals cannot dispatch or claim an outcome. Use the shared JobDeckService registry.
+        if (context.Controller is JobDeckService deck)
+        {
+            var routineCard = deck.State.Deck.Cards.FirstOrDefault(c => c.InDeck && c.RoutineId == MappedRoutineId);
+            if (routineCard is not null)
+            {
+                var preview = deck.Preview().FirstOrDefault(p => p.CardId == routineCard.Id);
+                return Task.FromResult(preview?.Ready == true ? JobCardStatus.Completed : JobCardStatus.YieldedToIdle);
+            }
+        }
         return Task.FromResult(JobCardStatus.Unsupported);
     }
 }
@@ -117,6 +165,10 @@ public sealed class ActiveCombatCard : IJobCard
     public string Title => "Combat Turn Execution";
     public string Category => "Combat";
     public int Priority => 1; // Highest priority: always runs while in battle
+
+    public string MappedRoutineId => "w101.battle";
+    internal JobCardSpec ToJobCardSpec(int runs = 1, int attemptLimit = 3) =>
+        new(Guid.NewGuid().ToString("N"), MappedRoutineId, Title, InDeck: true, Priority: Priority, Runs: runs, AttemptLimit: attemptLimit);
 
     public CombatMctsSimulator Simulator => _simulator;
 
@@ -147,7 +199,15 @@ public sealed class ActiveCombatCard : IJobCard
     public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        // Legacy proposals cannot dispatch or claim an outcome. Use the shared JobDeckService registry.
+        if (context.Controller is JobDeckService deck)
+        {
+            var routineCard = deck.State.Deck.Cards.FirstOrDefault(c => c.InDeck && c.RoutineId == MappedRoutineId);
+            if (routineCard is not null)
+            {
+                var preview = deck.Preview().FirstOrDefault(p => p.CardId == routineCard.Id);
+                return Task.FromResult(preview?.Ready == true ? JobCardStatus.Completed : JobCardStatus.YieldedToIdle);
+            }
+        }
         return Task.FromResult(JobCardStatus.Unsupported);
     }
 }
@@ -167,6 +227,10 @@ public sealed class OverworldHarvestCard : IJobCard
     public string Category => "Harvesting";
     public int Priority => 45; // Evaluated right above quest progression (50), allowing opportunistic pickups!
 
+    public string MappedRoutineId => "w101.farming";
+    internal JobCardSpec ToJobCardSpec(int runs = 1, int attemptLimit = 3) =>
+        new(Guid.NewGuid().ToString("N"), MappedRoutineId, Title, InDeck: true, Priority: Priority, Runs: runs, AttemptLimit: attemptLimit);
+
     public OverworldOpportunityCollector Collector => _collector;
 
     public bool ShouldTrigger(JobExecutionContext context)
@@ -177,6 +241,15 @@ public sealed class OverworldHarvestCard : IJobCard
     public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (context.Controller is JobDeckService deck)
+        {
+            var routineCard = deck.State.Deck.Cards.FirstOrDefault(c => c.InDeck && c.RoutineId == MappedRoutineId);
+            if (routineCard is not null)
+            {
+                var preview = deck.Preview().FirstOrDefault(p => p.CardId == routineCard.Id);
+                return Task.FromResult(preview?.Ready == true ? JobCardStatus.Completed : JobCardStatus.YieldedToIdle);
+            }
+        }
         return Task.FromResult(JobCardStatus.Unsupported);
     }
 }
@@ -191,12 +264,24 @@ public sealed class QuestProgressionCard : IJobCard
     public string Category => "Quests";
     public int Priority => 50;
 
+    public string MappedRoutineId => "w101.questing";
+    internal JobCardSpec ToJobCardSpec(int runs = 1, int attemptLimit = 3) =>
+        new(Guid.NewGuid().ToString("N"), MappedRoutineId, Title, InDeck: true, Priority: Priority, Runs: runs, AttemptLimit: attemptLimit);
+
     public bool ShouldTrigger(JobExecutionContext context) => !context.Snapshot.InCombat;
 
     public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        // Legacy proposals cannot dispatch or claim an outcome. Use the shared JobDeckService registry.
+        if (context.Controller is JobDeckService deck)
+        {
+            var routineCard = deck.State.Deck.Cards.FirstOrDefault(c => c.InDeck && c.RoutineId == MappedRoutineId);
+            if (routineCard is not null)
+            {
+                var preview = deck.Preview().FirstOrDefault(p => p.CardId == routineCard.Id);
+                return Task.FromResult(preview?.Ready == true ? JobCardStatus.Completed : JobCardStatus.YieldedToIdle);
+            }
+        }
         return Task.FromResult(JobCardStatus.Unsupported);
     }
 }
