@@ -23,10 +23,10 @@ public sealed class WizwalkerCombatReadOperationTests : IDisposable
     private static readonly WizwalkerCombatMember SampleMember = new("Wizard", true, false, false, false, false, false,
         3, 4, 1, 0, 100, 100, 50, 50, 10);
 
-    private WizwalkerCombatReadResult NotInBattle(WizwalkerRequest request) => new(1, request.RunId, request.Operation,
-        request.SourceSha256, request.Target, "observed", "combat-state-observed", null, false, null, null, null, DateTime.UtcNow.Ticks, 1, true);
-    private WizwalkerCombatReadResult InBattle(WizwalkerRequest request) => new(1, request.RunId, request.Operation,
-        request.SourceSha256, request.Target, "observed", "combat-state-observed", null, true, 1, [SampleCard], [SampleMember],
+    private WizwalkerCombatReadResult Empty(WizwalkerRequest request) => new(1, request.RunId, request.Operation,
+        request.SourceSha256, request.Target, "observed", "combat-state-observed", null, [], [], DateTime.UtcNow.Ticks, 1, true);
+    private WizwalkerCombatReadResult WithCards(WizwalkerRequest request) => new(1, request.RunId, request.Operation,
+        request.SourceSha256, request.Target, "observed", "combat-state-observed", null, [SampleCard], [SampleMember],
         DateTime.UtcNow.Ticks, 1, true);
 
     private WizwalkerCombatReadRuntime Runtime(Func<WizwalkerRequest, WizwalkerCombatReadResult>? result = null) => new(_ => true,
@@ -35,7 +35,7 @@ public sealed class WizwalkerCombatReadOperationTests : IDisposable
             Assert.True(context.Input!.CanDispatch);
             Assert.Same(context.Input, GameInputLease.Current);
             Assert.Throws<InvalidOperationException>(() => GameInputLease.Acquire("competitor", Locks));
-            return Task.FromResult((result ?? NotInBattle)(request));
+            return Task.FromResult((result ?? Empty)(request));
         });
 
     [Fact]
@@ -57,7 +57,7 @@ public sealed class WizwalkerCombatReadOperationTests : IDisposable
     }
 
     [Fact]
-    public async Task NotInBattleCompletesWithNoHandOrMembersAndReleases()
+    public async Task EmptyResultCompletesWithNoHandOrMembersAndReleases()
     {
         await using var scheduler = new OperationScheduler(_root, Locks);
         var ticket = WizwalkerCombatReadOperation.Submit(scheduler, new(_target, true), _launch, Runtime());
@@ -66,21 +66,19 @@ public sealed class WizwalkerCombatReadOperationTests : IDisposable
         Assert.True(ticket.Request.WritesGame); Assert.False(ticket.Request.DelegatedInput);
         Assert.Equal(2, receipt.Artifacts.Length);
         Assert.All(receipt.Artifacts, path => Assert.True(File.Exists(path)));
-        Assert.Contains("not in battle", receipt.Message);
+        Assert.Contains("0 hand card(s) and 0 member(s)", receipt.Message);
         using var next = GameInputLease.Acquire("next", Locks);
         Assert.True(next.CanDispatch);
     }
 
     [Fact]
-    public async Task InBattleReportsHandAndMemberCountsAndReleases()
+    public async Task ReportsHandAndMemberCountsAndReleases()
     {
         await using var scheduler = new OperationScheduler(_root, Locks);
-        var ticket = WizwalkerCombatReadOperation.Submit(scheduler, new(_target, true), _launch, Runtime(InBattle));
+        var ticket = WizwalkerCombatReadOperation.Submit(scheduler, new(_target, true), _launch, Runtime(WithCards));
         var receipt = await ticket.Completion.WaitAsync(TimeSpan.FromSeconds(4));
         Assert.Equal(OperationState.Completed, receipt.State);
-        Assert.Contains("in battle, round 1", receipt.Message);
-        Assert.Contains("1 hand card(s)", receipt.Message);
-        Assert.Contains("1 member(s)", receipt.Message);
+        Assert.Contains("1 hand card(s) and 1 member(s)", receipt.Message);
         var result = JsonSerializer.Deserialize<WizwalkerCombatReadResult>(File.ReadAllText(receipt.Artifacts[1]));
         Assert.Equal("Fireblade", result!.Hand![0].Name);
         Assert.Equal("Wizard", result.Members![0].Name);
@@ -89,10 +87,10 @@ public sealed class WizwalkerCombatReadOperationTests : IDisposable
     }
 
     [Fact]
-    public async Task InBattleWithoutHandOrMembersNeverCompletes()
+    public async Task MissingHandOrMembersNeverCompletes()
     {
         await using var scheduler = new OperationScheduler(_root, Locks);
-        var runtime = Runtime(request => InBattle(request) with { Hand = null });
+        var runtime = Runtime(request => WithCards(request) with { Hand = null });
         var receipt = await WizwalkerCombatReadOperation.Submit(scheduler, new(_target, true), _launch, runtime).Completion;
         Assert.Equal(OperationState.Failed, receipt.State);
     }
@@ -103,7 +101,7 @@ public sealed class WizwalkerCombatReadOperationTests : IDisposable
         using var owner = GameInputLease.Acquire("other", Locks);
         await using var scheduler = new OperationScheduler(_root, Locks);
         int called = 0;
-        var runtime = new WizwalkerCombatReadRuntime(_ => true, (_, request, _, _) => { called++; return Task.FromResult(NotInBattle(request)); });
+        var runtime = new WizwalkerCombatReadRuntime(_ => true, (_, request, _, _) => { called++; return Task.FromResult(Empty(request)); });
         var ticket = WizwalkerCombatReadOperation.Submit(scheduler, new(_target, true), _launch, runtime);
         Assert.Equal(OperationState.Failed, (await ticket.Completion).State);
         Assert.Equal(0, called);
@@ -113,7 +111,7 @@ public sealed class WizwalkerCombatReadOperationTests : IDisposable
     public async Task MissingDependencyExplainsRepairWithoutBlockingTheNextOwner()
     {
         await using var scheduler = new OperationScheduler(_root, Locks);
-        var runtime = Runtime(request => NotInBattle(request) with { Status = "unavailable", Code = "dependency-unavailable", InBattle = null });
+        var runtime = Runtime(request => Empty(request) with { Status = "unavailable", Code = "dependency-unavailable", Hand = null, Members = null });
         var receipt = await WizwalkerCombatReadOperation.Submit(scheduler, new(_target, true), _launch, runtime).Completion;
         Assert.Equal(OperationState.Failed, receipt.State);
         Assert.Contains("dependencies", receipt.Message);
@@ -132,10 +130,10 @@ public sealed class WizwalkerCombatReadOperationTests : IDisposable
         await using var scheduler = new OperationScheduler(_root, Locks);
         var runtime = Runtime(request => kind switch
         {
-            "stale" => NotInBattle(request) with { ObservedUtcTicks = DateTime.UtcNow.AddMinutes(-1).Ticks },
-            "future" => NotInBattle(request) with { ObservedUtcTicks = DateTime.UtcNow.AddMinutes(1).Ticks },
-            "unknown" => NotInBattle(request) with { InBattle = null },
-            _ => NotInBattle(request) with { Status = "unavailable", InBattle = null }
+            "stale" => Empty(request) with { ObservedUtcTicks = DateTime.UtcNow.AddMinutes(-1).Ticks },
+            "future" => Empty(request) with { ObservedUtcTicks = DateTime.UtcNow.AddMinutes(1).Ticks },
+            "unknown" => Empty(request) with { Hand = null },
+            _ => Empty(request) with { Status = "unavailable", Hand = null, Members = null }
         });
         Assert.Equal(OperationState.Failed, (await WizwalkerCombatReadOperation.Submit(scheduler, new(_target, true), _launch, runtime).Completion).State);
         using var next = GameInputLease.Acquire("next", Locks); Assert.True(next.CanDispatch);
@@ -145,7 +143,7 @@ public sealed class WizwalkerCombatReadOperationTests : IDisposable
     public async Task FailedObservationMessageIncludesTheWorkersErrorType()
     {
         await using var scheduler = new OperationScheduler(_root, Locks);
-        var runtime = Runtime(request => NotInBattle(request) with { Status = "unavailable", InBattle = null, ErrorType = "HookNotActive" });
+        var runtime = Runtime(request => Empty(request) with { Status = "unavailable", Hand = null, Members = null, ErrorType = "HookNotActive" });
         var receipt = await WizwalkerCombatReadOperation.Submit(scheduler, new(_target, true), _launch, runtime).Completion;
         Assert.Equal(OperationState.Failed, receipt.State);
         Assert.Contains("(HookNotActive)", receipt.Message);
@@ -163,12 +161,12 @@ public sealed class WizwalkerCombatReadOperationTests : IDisposable
         await using var scheduler = new OperationScheduler(_root, Locks);
         var runtime = Runtime(request => kind switch
         {
-            "cleanup" => NotInBattle(request) with { CleanupConfirmed = false },
-            "run" => NotInBattle(request) with { RunId = Guid.NewGuid().ToString("N") },
-            "target" => NotInBattle(request) with { Target = _target with { StartedUtcTicks = 101 } },
-            "method" => NotInBattle(request) with { Operation = "teleport" },
-            "source" => NotInBattle(request) with { SourceSha256 = new string('0', 64) },
-            _ => NotInBattle(request) with { Status = "unexpected" }
+            "cleanup" => Empty(request) with { CleanupConfirmed = false },
+            "run" => Empty(request) with { RunId = Guid.NewGuid().ToString("N") },
+            "target" => Empty(request) with { Target = _target with { StartedUtcTicks = 101 } },
+            "method" => Empty(request) with { Operation = "teleport" },
+            "source" => Empty(request) with { SourceSha256 = new string('0', 64) },
+            _ => Empty(request) with { Status = "unexpected" }
         });
         var receipt = await WizwalkerCombatReadOperation.Submit(scheduler, new(_target, true), _launch, runtime).Completion;
         Assert.Equal(OperationState.CleanupFailed, receipt.State);

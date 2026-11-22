@@ -76,14 +76,15 @@ SAMPLE_MEMBERS = [
 class CombatClient:
     def __init__(
         self,
-        in_battle=False,
         hand=None,
         members=None,
         fail=False,
         block=False,
         hook_fails=False,
     ):
-        self.in_battle, self.hand, self.members = in_battle, hand, members
+        self.hand, self.members = hand if hand is not None else [], (
+            members if members is not None else []
+        )
         self.fail, self.block, self.hook_fails = fail, block, hook_fails
         self.hooked = False
         self.closed = False
@@ -98,9 +99,7 @@ class CombatClient:
             await asyncio.sleep(100)
         if self.fail:
             raise OSError("private diagnostic must not escape")
-        if not self.in_battle:
-            return dict(inBattle=False, roundNumber=None, hand=None, members=None)
-        return dict(inBattle=True, roundNumber=1, hand=self.hand, members=self.members)
+        return dict(hand=self.hand, members=self.members)
 
     async def close(self):
         self.closed = True
@@ -320,7 +319,7 @@ class CombatReadAdapterTests(unittest.IsolatedAsyncioTestCase):
             kwargs.get("stop", lambda: False),
         )
 
-    async def test_real_binding_only_hooks_root_window_and_duel_then_closes(self):
+    async def test_real_binding_only_hooks_root_window_then_closes(self):
         calls = []
 
         class Backend:
@@ -333,9 +332,8 @@ class CombatReadAdapterTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.hook_handler = types.SimpleNamespace(
                     activate_root_window_hook=self._activate("root"),
-                    activate_duel_hook=self._activate("duel"),
                     deactivate_root_window_hook=self._deactivate("root"),
-                    deactivate_duel_hook=self._deactivate("duel"),
+                    activate_duel_hook=self._forbidden("duel"),
                     activate_player_hook=self._forbidden("player"),
                     activate_all_hooks=self._forbidden("all"),
                 )
@@ -358,17 +356,23 @@ class CombatReadAdapterTests(unittest.IsolatedAsyncioTestCase):
 
                 return go
 
-            async def in_battle(self):
-                calls.append("in_battle")
-                return False
+        class Combat:
+            def __init__(self, client):
+                calls.append("combat_handler")
+
+            async def get_cards(self):
+                calls.append("get_cards")
+                return []
+
+            async def get_members(self):
+                calls.append("get_members")
+                return []
 
         with patch.dict(
             sys.modules,
             {
                 "wizwalker": types.SimpleNamespace(Client=Backend),
-                "wizwalker.combat": types.SimpleNamespace(
-                    CombatHandler=lambda client: types.SimpleNamespace(client=client)
-                ),
+                "wizwalker.combat": types.SimpleNamespace(CombatHandler=Combat),
             },
         ):
             result = await adapter.observe_combat(
@@ -378,35 +382,33 @@ class CombatReadAdapterTests(unittest.IsolatedAsyncioTestCase):
                 lambda: False,
             )
         self.assertEqual("observed", result["status"])
-        self.assertFalse(result["inBattle"])
+        self.assertEqual([], result["hand"])
+        self.assertEqual([], result["members"])
         self.assertEqual(
             [
                 ("open", 42),
+                "combat_handler",
                 ("activate", "root"),
-                ("activate", "duel"),
-                "in_battle",
-                ("deactivate", "duel"),
+                "get_cards",
+                "get_members",
                 ("deactivate", "root"),
                 "close",
             ],
             calls,
         )
 
-    async def test_not_in_battle_reports_no_hand_or_members(self):
-        client = CombatClient(in_battle=False)
+    async def test_no_cards_or_members_reports_empty_lists(self):
+        client = CombatClient()
         result = await self.run_combat(client)
         self.assertEqual("observed", result["status"])
-        self.assertFalse(result["inBattle"])
-        self.assertIsNone(result["hand"])
-        self.assertIsNone(result["members"])
+        self.assertEqual([], result["hand"])
+        self.assertEqual([], result["members"])
         self.assertTrue(client.closed)
 
-    async def test_in_battle_reports_hand_and_members(self):
-        client = CombatClient(in_battle=True, hand=SAMPLE_HAND, members=SAMPLE_MEMBERS)
+    async def test_reports_hand_and_members_when_present(self):
+        client = CombatClient(hand=SAMPLE_HAND, members=SAMPLE_MEMBERS)
         result = await self.run_combat(client)
         self.assertEqual("observed", result["status"])
-        self.assertTrue(result["inBattle"])
-        self.assertEqual(1, result["roundNumber"])
         self.assertEqual(SAMPLE_HAND, result["hand"])
         self.assertEqual(SAMPLE_MEMBERS, result["members"])
         self.assertIsNone(result["errorType"])
@@ -415,7 +417,7 @@ class CombatReadAdapterTests(unittest.IsolatedAsyncioTestCase):
     async def test_hook_or_read_failure_does_not_escape_as_private_detail(self):
         for client in (
             CombatClient(hook_fails=True),
-            CombatClient(in_battle=True, fail=True),
+            CombatClient(fail=True),
         ):
             with self.subTest(client=client):
                 result = await self.run_combat(client)
@@ -426,7 +428,7 @@ class CombatReadAdapterTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("private", json.dumps(result))
 
     async def test_stop_during_hook_or_read_cancels_and_closes(self):
-        client = CombatClient(in_battle=True, block=True)
+        client = CombatClient(block=True)
         stops = 0
 
         def stop():
@@ -439,14 +441,14 @@ class CombatReadAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(client.closed)
 
     async def test_timeout_during_read_disconnects(self):
-        client = CombatClient(in_battle=True, block=True)
+        client = CombatClient(block=True)
         result = await self.run_combat(client)
         self.assertEqual("timeout", result["code"])
         self.assertIsNone(result["hand"])
         self.assertTrue(client.closed)
 
     async def test_failed_close_requires_recovery(self):
-        client = CombatClient(in_battle=False)
+        client = CombatClient()
 
         async def failing_close():
             raise OSError("disconnect")

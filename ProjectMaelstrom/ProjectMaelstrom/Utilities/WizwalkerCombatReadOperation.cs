@@ -6,16 +6,21 @@ internal sealed record WizwalkerCombatMember(string Name, bool IsPlayer, bool Is
     bool IsStunned, bool IsDead, long TemplateId, int NormalPips, int PowerPips, int ShadowPips, int Health,
     int MaxHealth, int Mana, int MaxMana, int Level);
 internal sealed record WizwalkerCombatReadResult(int SchemaVersion, string RunId, string Operation,
-    string SourceSha256, WizwalkerTarget Target, string Status, string Code, string? ErrorType, bool? InBattle,
-    int? RoundNumber, List<WizwalkerHandCard>? Hand, List<WizwalkerCombatMember>? Members, long ObservedUtcTicks,
+    string SourceSha256, WizwalkerTarget Target, string Status, string Code, string? ErrorType,
+    List<WizwalkerHandCard>? Hand, List<WizwalkerCombatMember>? Members, long ObservedUtcTicks,
     int DurationMs, bool CleanupConfirmed);
 internal sealed record WizwalkerCombatReadRuntime(Func<WizwalkerTarget, bool> IsCurrent,
     Func<WizwalkerLaunch, WizwalkerRequest, OperationContext, CancellationToken, Task<WizwalkerCombatReadResult>> Execute);
 
 /// <summary>Explicit one-shot read-only hand/member observation, under the same
 /// scheduler control lane as <see cref="WizwalkerOperation"/>. Only the root-window
-/// and duel memory hooks are activated by the reviewed adapter; no input, write,
-/// teleport or network API. Never qualifies a cast or any gameplay outcome.</summary>
+/// memory hook is activated by the reviewed adapter -- deliberately not the duel
+/// hook, whose byte pattern no longer matches this client build and is unfixed
+/// upstream; Maelstrom already has independent in-combat detection via its own
+/// UI-tree facts, so this operation reports whatever cards/members are visible
+/// right now (empty lists when there are none) rather than gating on wizwalker's
+/// own in-battle check. No input, write, teleport or network API; never qualifies
+/// a cast or any gameplay outcome.</summary>
 internal static class WizwalkerCombatReadOperation
 {
     internal const string Id = "w101.wizwalker-combat-read";
@@ -76,14 +81,14 @@ internal static class WizwalkerCombatReadOperation
         if (result.Status == "cancelled") return new(OperationState.Cancelled, "Client check stopped; nothing was replayed.", [evidence, report]);
         if (result.Status == "unavailable" && result.Code == "dependency-unavailable")
             return new(OperationState.Failed, "The optional adapter's Python dependencies are unavailable. Repair its isolated environment before retrying. No client was opened.", [evidence, report]);
-        if (result.Status != "observed" || result.InBattle is null || !services.IsCurrent(target) ||
-            (result.InBattle.Value && (result.Hand is null || result.Members is null)) ||
+        if (result.Status != "observed" || result.Hand is null || result.Members is null || !services.IsCurrent(target) ||
             result.ObservedUtcTicks > DateTime.UtcNow.Ticks || DateTime.UtcNow.Ticks - result.ObservedUtcTicks > TimeSpan.FromSeconds(5).Ticks ||
             result.DurationMs is < 0 or > 15000)
             return new(OperationState.Failed, "No current combat-read observation was verified. Visual observation remains available." +
                 (result.ErrorType is { Length: > 0 } type ? $" ({type})" : ""), [evidence, report]);
-        return OperationOutcome.Completed(result.InBattle.Value
-            ? $"Client reports in battle, round {result.RoundNumber}, {result.Hand!.Count} hand card(s), {result.Members!.Count} member(s). This is a single observation, not a cast or gameplay outcome."
-            : "Client reports not in battle. This is a single observation, not a gameplay outcome.", evidence, report);
+        return OperationOutcome.Completed(
+            $"Client reports {result.Hand.Count} hand card(s) and {result.Members.Count} member(s) currently visible. " +
+            "This is a single observation, not a cast or gameplay outcome, and does not by itself mean a duel is active.",
+            evidence, report);
     }
 }

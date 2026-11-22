@@ -8,21 +8,18 @@
   "entryPoints": [
     "Client(window_handle)",
     "Client.is_loading()",
-    "Client.in_battle()",
     "Client._pymem.close_process()",
     "Client.hook_handler.activate_root_window_hook(timeout)",
-    "Client.hook_handler.activate_duel_hook(timeout)",
     "Client.hook_handler.deactivate_root_window_hook()",
-    "Client.hook_handler.deactivate_duel_hook()",
     "CombatHandler(client)",
-    "CombatHandler.round_number()",
     "CombatHandler.get_cards()",
     "CombatHandler.get_members()",
     "CombatCard.name/type_name/template_id/spell_id/accuracy/is_treasure_card/is_item_card()",
     "CombatMember.name/is_player/is_monster/is_minion/is_boss/is_stunned/is_dead/template_id/normal_pips/power_pips/shadow_pips/health/max_health/mana/max_mana/level()"
   ],
   "excluded": [
-    "activate_hooks (the player/quest/stat/client/render/movement/drops_toggle bundle; only root_window and duel are activated)",
+    "activate_hooks (the player/quest/stat/client/render/movement/drops_toggle bundle; only root_window is activated)",
+    "activate_duel_hook / Client.in_battle() / CombatHandler.round_number() -- DuelHook's byte pattern (memory/hooks.py) no longer matches the installed 818dbe66... client build (confirmed by offline pattern-scanning the raw exe: 0 matches) and is unfixed upstream as of 2026-11-22 on both the GitHub mirror and the project's current Codeberg home. Maelstrom already has independent in-combat detection via its own UI-tree facts, so this adapter does not use wizwalker's own in-battle check at all; it just reports whatever hand cards/members are currently visible (empty lists when there are none).",
     "activate_player_hook",
     "activate_movement_teleport_hook",
     "teleport",
@@ -32,6 +29,6 @@
     "any write_* accessor",
     "live packet operations"
   ],
-  "scope": "Source-reviewed loading and read-only combat-hand/member observation (root-window and duel memory hooks only; no input dispatch, no writes, no network). No live client compatibility claim.",
-  "workerSha256": "bf7586a6ed67af49956a8e5b319b8b42aa06ef4b3f7648a7b0924efa345c4829"
+  "scope": "Source-reviewed loading and read-only combat-hand/member observation (root-window memory hook only; no input dispatch, no writes, no network). No live client compatibility claim.",
+  "workerSha256": "c75f8b0c89d41d16b01d795b319f93c06b2890cb3996f96fac42e3c3ddbffdf1"
 }

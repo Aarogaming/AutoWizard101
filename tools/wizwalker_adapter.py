@@ -237,11 +237,17 @@ async def _read_member(member):
 
 
 class CombatReadClient:
-    """Pinned wizwalker Client plus the root-window and duel memory hooks only
-    (no player/quest/stat/client/render/movement/drops hooks). Read-only: hand
-    cards and combat members. No activate_hooks() bundle, cast, input, write,
-    teleport or network API; writes nothing to the client and sends nothing to
-    any server."""
+    """Pinned wizwalker Client plus the root-window memory hook only (no
+    player/quest/stat/client/render/movement/drops hooks, and -- deliberately --
+    no duel hook either: wizwalker's current DuelHook byte pattern does not
+    match this client build and is unfixed upstream as of this writing, both
+    on GitHub and on the project's current Codeberg home. Maelstrom already
+    has independent in-combat detection via its own UI-tree facts elsewhere,
+    so this adapter does not need wizwalker to answer that; it just reports
+    whatever hand cards and combat members are currently visible, empty lists
+    when there are none (including when not in combat at all). Read-only. No
+    activate_hooks() bundle, cast, input, write, teleport or network API;
+    writes nothing to the client and sends nothing to any server."""
 
     def __init__(self, target):
         from wizwalker import Client
@@ -253,31 +259,22 @@ class CombatReadClient:
             raise ValueError("Client target changed")
         self.combat = CombatHandler(self.client)
         self._root_hooked = False
-        self._duel_hooked = False
 
     async def hook(self, timeout):
         await self.client.hook_handler.activate_root_window_hook(timeout=timeout)
         self._root_hooked = True
-        await self.client.hook_handler.activate_duel_hook(timeout=timeout)
-        self._duel_hooked = True
 
     async def read(self):
-        in_battle = await self.client.in_battle()
-        if not in_battle:
-            return dict(inBattle=False, roundNumber=None, hand=None, members=None)
-        round_number = await self.combat.round_number()
         hand = [await _read_card(card) for card in await self.combat.get_cards()]
         members = [
             await _read_member(member) for member in await self.combat.get_members()
         ]
-        return dict(inBattle=True, roundNumber=round_number, hand=hand, members=members)
+        return dict(hand=hand, members=members)
 
     async def close(self):
         # Unhook what this adapter activated, then close the process handle
         # the same way LoadingClient does, rather than Client.close's broader
         # hook lifecycle.
-        if self._duel_hooked:
-            await self.client.hook_handler.deactivate_duel_hook()
         if self._root_hooked:
             await self.client.hook_handler.deactivate_root_window_hook()
         self.client._pymem.close_process()
@@ -391,8 +388,6 @@ async def observe_combat(request, factory, identity, stop, prepare=lambda: None)
         status="unavailable",
         code="not-started",
         errorType=None,
-        inBattle=None,
-        roundNumber=None,
         hand=None,
         members=None,
         observedUtcTicks=0,
@@ -436,14 +431,8 @@ async def observe_combat(request, factory, identity, stop, prepare=lambda: None)
                 value = task.result()
                 if (
                     type(value) is not dict
-                    or type(value.get("inBattle")) is not bool
-                    or (
-                        value["inBattle"]
-                        and (
-                            type(value.get("hand")) is not list
-                            or type(value.get("members")) is not list
-                        )
-                    )
+                    or type(value.get("hand")) is not list
+                    or type(value.get("members")) is not list
                 ):
                     raise ValueError("Unknown combat read shape")
                 if stop() or not identity(request["target"]):
@@ -453,8 +442,6 @@ async def observe_combat(request, factory, identity, stop, prepare=lambda: None)
                 result.update(
                     status="observed",
                     code="combat-state-observed",
-                    inBattle=value["inBattle"],
-                    roundNumber=value["roundNumber"],
                     hand=value["hand"],
                     members=value["members"],
                     observedUtcTicks=utc_ticks(),
@@ -481,8 +468,6 @@ async def observe_combat(request, factory, identity, stop, prepare=lambda: None)
                 )
             ),
             errorType=error_type(error),
-            inBattle=None,
-            roundNumber=None,
             hand=None,
             members=None,
         )
@@ -496,8 +481,6 @@ async def observe_combat(request, factory, identity, stop, prepare=lambda: None)
                     status="cleanup_failed",
                     code="disconnect-unconfirmed",
                     errorType=error_type(error),
-                    inBattle=None,
-                    roundNumber=None,
                     hand=None,
                     members=None,
                 )
