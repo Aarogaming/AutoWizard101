@@ -1,5 +1,7 @@
 use maelstrom_core::costmap::Vec2D;
-use maelstrom_core::steering::{OdometryWatchdog, Pose2D, PurePursuitController};
+use maelstrom_core::steering::{
+    NativeMobAvoidance, OdometryWatchdog, Pose2D, PurePursuitController,
+};
 
 #[test]
 fn test_integration_smooth_pure_pursuit_tracks_waypoint_path() {
@@ -118,4 +120,28 @@ fn test_integration_stationary_player_never_triggers_watchdog() {
         );
     }
     assert!(!watchdog.is_stuck);
+}
+
+#[test]
+fn test_integration_native_mob_avoidance_steers_around_patrol() {
+    let controller = PurePursuitController::new(30.0, 3.0, 10.0);
+    let avoidance = NativeMobAvoidance::default();
+
+    let path = vec![
+        Vec2D::new(0.0, 0.0),
+        Vec2D::new(50.0, 0.0),
+        Vec2D::new(100.0, 0.0),
+    ];
+
+    let pose = Pose2D::new(0.0, 0.0, 0.0);
+    // Mob positioned directly in front of the character along the corridor
+    let mobs = vec![Vec2D::new(25.0, 2.0)];
+
+    let cmd = controller.compute_steering_with_avoidance(&pose, &path, &mobs, &avoidance);
+    assert!(!cmd.is_arrived);
+    assert_eq!(cmd.forward_pulse_ms, 250);
+    assert!(
+        cmd.turn_left_pulse_ms > 0 || cmd.turn_right_pulse_ms > 0,
+        "Native mob avoidance must deflect heading away from corridor threat"
+    );
 }

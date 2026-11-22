@@ -55,6 +55,36 @@ impl PetAgeBracket {
     }
 }
 
+/// Pet training kiosk runtime configuration extracted from `PetGameKioskWindow` (L167408 in `all-matched-decompiled.c`).
+/// Prioritizes dynamic observation of the client's `txtEnergyCost` control node over synthetic age-bracket tables.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PetKioskConfig {
+    pub observed_energy_cost: Option<u32>,
+}
+
+impl PetKioskConfig {
+    pub const fn new() -> Self {
+        Self {
+            observed_energy_cost: None,
+        }
+    }
+
+    pub const fn from_observed_cost(cost: u32) -> Self {
+        Self {
+            observed_energy_cost: Some(cost),
+        }
+    }
+
+    /// Resolves actual entry energy cost, prioritizing dynamically observed `txtEnergyCost` from UI,
+    /// falling back to the age bracket estimate when unobserved.
+    pub fn resolve_energy_cost(&self, age: PetAgeBracket) -> u32 {
+        match self.observed_energy_cost {
+            Some(cost) => cost,
+            None => age.energy_cost(),
+        }
+    }
+}
+
 /// Automation viability tier for mini-games.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum AutomationPriorityTier {
@@ -236,10 +266,194 @@ impl FairegroundsMiniGame {
 /// Silver Chest world puzzle mechanics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SilverChestPuzzleType {
-    /// 2D tile rotation grid connecting circuit power source to target sink.
+    /// 2D tile rotation grid connecting circuit power source to target sink (`MG_Shockalock.dll`).
     ShockALock,
-    /// Spacebar timing oscillator aligning moving indicator inside highlight bar.
-    CatchAKeyLockpick,
+    /// 2D falling object catcher collecting keys/clocks and dodging bombs via A/D lateral basket movement (`MG_CatchAKey.dll`).
+    CatchAKey,
+    /// 8x4 pipe routing grid with directional lava flow and spacebar acceleration (`MG_LavaLock.dll`).
+    LavaLock,
+    /// 2D tile-swapping image reconstruction puzzle (`MG_PicturePuzzle.dll`).
+    PicturePuzzle,
+    /// Lemuria falling object puzzle with falling stalactite stun hazards (`MG_LemuriaGame.dll`).
+    LemuriaFallingObject,
+}
+
+/// Item dropped from the top of the screen in CatchAKey / KeyCatcher (`MG_CatchAKey.dll`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CatchAKeyItemKind {
+    SkeletonKey { rank: u8 }, // CAC_Skeleton_Key_1..9: +Points & combo
+    Clock,                    // CAC_Clock: +Time
+    Ice,                      // CAC_Ice / CAC_Frozen: freezes basket
+    Bomb,                     // CAC_Bomb / CAC_Explosion: -Points, breaks combo
+}
+
+/// Dynamic falling object instance in the CatchAKey playing field.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CatchAKeyFallingItem {
+    pub kind: CatchAKeyItemKind,
+    pub x: f64, // Normalized horizontal position 0.0..=1.0
+    pub y: f64, // Normalized vertical position (0.0 = top, 1.0 = bottom basket line)
+    pub speed_y: f64,
+}
+
+/// Lateral basket movement action dispatched to CatchAKey (`VK_LEFT`/`'A'` or `VK_RIGHT`/`'D'`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CatchAKeyAction {
+    MoveLeft,  // VK_LEFT (0x25) or 'A' (0x41)
+    MoveRight, // VK_RIGHT (0x27) or 'D' (0x44)
+    Stay,      // Key up (releases lateral steering)
+}
+
+/// Solver logic for CatchAKey minigame (`MG_CatchAKey.dll`).
+/// Given current basket horizontal coordinate `basket_x` (0.0..=1.0) and active falling items,
+/// steers horizontally towards reachable positive items (keys, clocks) while actively dodging bombs.
+pub fn solve_catch_a_key_step(
+    basket_x: f64,
+    falling_items: &[CatchAKeyFallingItem],
+    basket_half_width: f64,
+) -> CatchAKeyAction {
+    if falling_items.is_empty() {
+        return CatchAKeyAction::Stay;
+    }
+
+    // 1. Safety check: identify immediate bomb threats near basket height
+    let immediate_threat = falling_items.iter().find(|item| {
+        item.kind == CatchAKeyItemKind::Bomb
+            && item.y >= 0.65
+            && item.y <= 1.05
+            && (item.x - basket_x).abs() < (basket_half_width + 0.05)
+    });
+
+    if let Some(bomb) = immediate_threat {
+        // Dodge away from the bomb
+        if bomb.x > basket_x {
+            return CatchAKeyAction::MoveLeft;
+        } else {
+            return CatchAKeyAction::MoveRight;
+        }
+    }
+
+    // 2. Target acquisition: prioritize lowest reachable positive item (Key or Clock)
+    let mut candidate_targets: Vec<&CatchAKeyFallingItem> = falling_items
+        .iter()
+        .filter(|item| {
+            matches!(
+                item.kind,
+                CatchAKeyItemKind::SkeletonKey { .. } | CatchAKeyItemKind::Clock
+            ) && item.y <= 1.0
+        })
+        .collect();
+
+    if candidate_targets.is_empty() {
+        return CatchAKeyAction::Stay;
+    }
+
+    // Sort by y descending (lowest/closest to basket line first)
+    candidate_targets.sort_by(|a, b| b.y.partial_cmp(&a.y).unwrap_or(core::cmp::Ordering::Equal));
+    let target = candidate_targets[0];
+
+    let dx = target.x - basket_x;
+    if dx.abs() <= (basket_half_width * 0.5) {
+        CatchAKeyAction::Stay
+    } else if dx < 0.0 {
+        CatchAKeyAction::MoveLeft
+    } else {
+        CatchAKeyAction::MoveRight
+    }
+}
+
+/// Pipe segment type in LavaLock 8x4 grid (`MG_LavaLock.dll`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LavaLockPipeType {
+    Empty,
+    Straight, // North-South or East-West
+    Elbow,    // 90° corner
+    Cross,    // 4-way cross
+    TPipe,    // 3-way T-junction
+    Source,   // Lava inflow port
+    Sink,     // Target chest unlock sink
+}
+
+/// LavaLock 8x4 puzzle grid state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LavaLockState {
+    pub grid: [[LavaLockPipeType; 8]; 4],
+    pub rotations: [[u8; 8]; 4], // 0: 0°, 1: 90°, 2: 180°, 3: 270°
+    pub is_circuit_complete: bool,
+}
+
+impl LavaLockState {
+    pub fn new() -> Self {
+        Self {
+            grid: [[LavaLockPipeType::Empty; 8]; 4],
+            rotations: [[0; 8]; 4],
+            is_circuit_complete: false,
+        }
+    }
+
+    /// Whether VK_SPACE acceleration can be dispatched to fast-forward lava flow.
+    pub fn can_accelerate_flow(&self) -> bool {
+        self.is_circuit_complete
+    }
+}
+
+impl Default for LavaLockState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// 2D tile-swapping image reconstruction puzzle (`MG_PicturePuzzle.dll`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PicturePuzzleState {
+    pub rows: usize,
+    pub cols: usize,
+    pub current_tiles: Vec<usize>, // Tile index currently occupying slot 0..(rows*cols)
+}
+
+/// Swap proposal action for PicturePuzzle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PicturePuzzleSwapAction {
+    pub slot_a: usize,
+    pub slot_b: usize,
+}
+
+impl PicturePuzzleState {
+    pub fn new(rows: usize, cols: usize, current_tiles: Vec<usize>) -> Self {
+        Self {
+            rows,
+            cols,
+            current_tiles,
+        }
+    }
+
+    /// Whether all tiles are in their canonical index position.
+    pub fn is_solved(&self) -> bool {
+        self.current_tiles
+            .iter()
+            .enumerate()
+            .all(|(idx, &tile)| idx == tile)
+    }
+
+    /// Computes the next optimal tile swap using permutation cycle decomposition.
+    pub fn solve_next_swap(&self) -> Option<PicturePuzzleSwapAction> {
+        for (slot, &tile) in self.current_tiles.iter().enumerate() {
+            if tile != slot {
+                return Some(PicturePuzzleSwapAction {
+                    slot_a: slot,
+                    slot_b: tile,
+                });
+            }
+        }
+        None
+    }
+}
+
+/// Lemuria falling puzzle hazard item (`MG_LemuriaGame.dll`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LemuriaItemKind {
+    StalactiteHazard, // DDS falling stalactite causing momentary freeze/stun
+    KeyItem,          // Objective collection item
 }
 
 /// Operational policy tracker for World Silver Chests.

@@ -357,3 +357,36 @@ fn test_zone_instance_key_preservation() {
         ProvenanceOrigin::StaticWadExtract
     );
 }
+
+#[test]
+fn test_world_hub_resolution_and_portal_hop_penalty() {
+    // 1. World hub resolution from WorldHubZones.xml
+    assert_eq!(resolve_world_hub("wizardcity"), "Commons");
+    assert_eq!(resolve_world_hub("krokotopia"), "Oasis");
+    assert_eq!(resolve_world_hub("kt"), "Oasis");
+    assert_eq!(resolve_world_hub("marleybone"), "RegentsSquare");
+    assert_eq!(resolve_world_hub("mooshu"), "JadePalace");
+    assert_eq!(resolve_world_hub("dragonspyre"), "TheBasilica");
+    assert_eq!(resolve_world_hub("celestia"), "BaseCamp");
+    assert_eq!(resolve_world_hub("zafaria"), "BaobabCrossroads");
+    assert_eq!(resolve_world_hub("avalon"), "Caliburn");
+    assert_eq!(resolve_world_hub("azteca"), "TheZocalo");
+    assert_eq!(resolve_world_hub("khrysalis"), "Bastion");
+    assert_eq!(resolve_world_hub("lemuria"), "Telos");
+
+    // 2. Dynamic fast-travel hub connector
+    let hub_connector = Connector::fast_travel_hub("RoyalMuseum", "marleybone", (10.0, 20.0, 0.0));
+    assert_eq!(hub_connector.to_manifold, "RegentsSquare");
+    assert_eq!(hub_connector.id, "FastTravel:Hub:RegentsSquare");
+
+    // 3. Door portal has native 50,000 unit zone-hop penalty
+    let portal = Connector::door_portal(
+        "Door:OldeTown_to_Triton",
+        "OldeTown",
+        "TritonAvenue",
+        (100.0, 0.0, 0.0),
+        (0.0, 0.0, 0.0),
+    );
+    assert_eq!(portal.traversal_cost, ZONE_BOUNDARY_HOP_PENALTY);
+    assert_eq!(portal.traversal_cost, 50_000.0);
+}

@@ -887,4 +887,103 @@ fn test_existing_twelve_tests_unaffected_by_default_ward_and_crit_fields() {
     assert_eq!(evaluator.critical_damage_bonus, 0.0);
     let target = CombatantState::new(0, "Target", MagicSchool::Death, 100.0);
     assert!(target.wards.is_empty());
+    assert_eq!(target.critical_block_chance, 0.0);
+}
+
+#[test]
+fn test_stat_rebalance_piecewise_curve() {
+    // 1. Weakness / boost: negative resistance is unmitigated
+    assert_eq!(stat_rebalance_resistance(-0.30, 0.50), -0.30);
+
+    // 2. Below threshold (0.50): exactly linear
+    assert_eq!(stat_rebalance_resistance(0.20, 0.50), 0.20);
+    assert_eq!(stat_rebalance_resistance(0.50, 0.50), 0.50);
+
+    // 3. Above threshold (0.50): diminishing returns
+    let res_70 = stat_rebalance_resistance(0.70, 0.50);
+    assert!(
+        res_70 > 0.50 && res_70 < 0.70,
+        "70% raw resist must be diminished below 0.70"
+    );
+
+    let res_100 = stat_rebalance_resistance(1.00, 0.50);
+    assert!(
+        res_100 > res_70 && res_100 < 1.0,
+        "100% raw resist must never reach complete immunity (1.0)"
+    );
+}
+
+#[test]
+fn test_target_critical_block_mitigation() {
+    let card = CombatCardCandidate::new(
+        0,
+        "Firecat",
+        MagicSchool::Fire,
+        1,
+        SpellCardType::DamageSingle,
+    )
+    .with_damage(100.0);
+
+    // 50% crit chance, 50% bonus
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0).with_critical_hit(0.5, 0.5);
+
+    // Target with 0% block: expected = 100 * (1 + 0.5 * 0.5) = 125
+    let target_noblock = CombatantState::new(0, "Target", MagicSchool::Death, 200.0);
+    assert_eq!(
+        evaluator.estimate_damage(&card, &[], &target_noblock),
+        125.0
+    );
+
+    // Target with 50% block: effective_crit_chance = 0.5 * (1 - 0.5) = 0.25 -> expected = 100 * (1 + 0.25 * 0.5) = 112.5
+    let target_halfblock =
+        CombatantState::new(0, "Target", MagicSchool::Death, 200.0).with_critical_block(0.5);
+    assert_eq!(
+        evaluator.estimate_damage(&card, &[], &target_halfblock),
+        112.5
+    );
+
+    // Target with 100% block: effective_crit_chance = 0 -> expected = 100.0 (all crits blocked)
+    let target_fullblock =
+        CombatantState::new(0, "Target", MagicSchool::Death, 200.0).with_critical_block(1.0);
+    assert_eq!(
+        evaluator.estimate_damage(&card, &[], &target_fullblock),
+        100.0
+    );
+}
+
+#[test]
+fn test_archmastery_school_pips_and_spellement_costs() {
+    // Player is Fire, has 1 regular pip, 1 power pip, and 1 Life school pip (Archmastery)
+    let pips = CombatPips::new(1, 1, 0).with_school_pip(MagicSchool::Life, 1);
+
+    // 1. Off-school Life spell: 1 regular pip (1) + 1 power pip (1) + 1 Life school pip (2) = 4 effective Life pips
+    assert_eq!(pips.effective_pips(MagicSchool::Life, MagicSchool::Fire), 4);
+
+    // 2. Off-school Storm spell (no Storm school pip): 1 reg (1) + 1 pwr (1) + 1 Life pip (1) = 3 effective Storm pips
+    assert_eq!(
+        pips.effective_pips(MagicSchool::Storm, MagicSchool::Fire),
+        3
+    );
+
+    // 3. Spellement card requiring 1 Life school pip:
+    let lore_card = CombatCardCandidate::new(
+        0,
+        "Ratatoskr's Spin",
+        MagicSchool::Life,
+        4,
+        SpellCardType::DamageAoE,
+    )
+    .with_school_pip_cost(1);
+    assert!(pips.can_afford(&lore_card, MagicSchool::Fire));
+
+    // 4. Spellement card requiring 2 Life school pips (only have 1) -> cannot afford
+    let high_lore_card = CombatCardCandidate::new(
+        1,
+        "High Tier Lore",
+        MagicSchool::Life,
+        4,
+        SpellCardType::DamageAoE,
+    )
+    .with_school_pip_cost(2);
+    assert!(!pips.can_afford(&high_lore_card, MagicSchool::Fire));
 }

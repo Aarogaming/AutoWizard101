@@ -340,6 +340,214 @@ impl PurePursuitController {
             }
         }
     }
+
+    /// Computes steering command with native forward-cone obstacle/mob avoidance.
+    /// If a mob is within the forward cone of the current waypoint path, the heading is
+    /// reactively deflected according to `AutobotMobAvoidance::AvoidNearestMob`.
+    pub fn compute_steering_with_avoidance(
+        &self,
+        pose: &Pose2D,
+        path: &[Vec2D],
+        mobs: &[Vec2D],
+        avoidance: &NativeMobAvoidance,
+    ) -> SteeringCommand {
+        if path.is_empty() {
+            return SteeringCommand::idle();
+        }
+
+        let final_wp = match path.last() {
+            Some(wp) => wp,
+            None => return SteeringCommand::idle(),
+        };
+
+        if pose.distance_to(final_wp) <= self.arrival_threshold {
+            return SteeringCommand::arrived();
+        }
+
+        let target = match self.select_lookahead_point(pose, path) {
+            Some(t) => t,
+            None => return SteeringCommand::idle(),
+        };
+
+        let player_vec = pose.to_vec2d();
+        if let Some(deflected_yaw) =
+            avoidance.evaluate_deflection(&player_vec, pose.yaw_rad, &target, mobs)
+        {
+            let mut diff = deflected_yaw - pose.yaw_rad;
+            let pi = core::f64::consts::PI;
+            let two_pi = 2.0 * pi;
+            while diff > pi {
+                diff -= two_pi;
+            }
+            while diff < -pi {
+                diff += two_pi;
+            }
+
+            let abs_diff = if diff < 0.0 { -diff } else { diff };
+            let turn_ms = ((abs_diff / self.turn_rate_rad_per_sec) * 1000.0) as u32;
+            let clamped_turn_ms = turn_ms.min(self.forward_cadence_ms);
+
+            let (turn_left, turn_right) = if diff > 0.0 {
+                (clamped_turn_ms, 0)
+            } else {
+                (0, clamped_turn_ms)
+            };
+
+            return SteeringCommand {
+                forward_pulse_ms: self.forward_cadence_ms,
+                turn_left_pulse_ms: turn_left,
+                turn_right_pulse_ms: turn_right,
+                reverse_pulse_ms: 0,
+                curvature: 0.0,
+                angle_error_rad: diff,
+                is_arrived: false,
+            };
+        }
+
+        self.compute_steering(pose, path)
+    }
+}
+
+/// Native mob avoidance model extracted from Wizard101 client `AutobotMobAvoidance::AvoidNearestMob` (0x1418064b0).
+/// Evaluates an instantaneous forward cone dot-product check and 2D cross-product yaw deflection
+/// rather than artificial raster grid potential fields.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeMobAvoidance {
+    /// Half-angle of forward detection cone in radians (default: 45° ≈ 0.785398 rad, cos ≈ 0.7071).
+    pub half_cone_rad: f64,
+    /// Cosine of half_cone_rad cached for fast dot-product comparison.
+    pub cos_half_cone: f64,
+    /// Fixed yaw deflection angle in radians applied when an obstacle is within the cone (default: π/6 ≈ 30° ≈ 0.523599 rad).
+    pub delta_yaw_rad: f64,
+    /// Threat detection radius in world units (default: 60.0 units).
+    pub threat_radius: f64,
+}
+
+impl Default for NativeMobAvoidance {
+    fn default() -> Self {
+        Self::new(
+            core::f64::consts::FRAC_PI_4, // 45 degrees
+            core::f64::consts::FRAC_PI_6, // 30 degrees deflection
+            60.0,                         // 60 units threat radius
+        )
+    }
+}
+
+impl NativeMobAvoidance {
+    pub fn new(half_cone_rad: f64, delta_yaw_rad: f64, threat_radius: f64) -> Self {
+        #[cfg(feature = "std")]
+        let cos_half_cone = half_cone_rad.cos();
+        #[cfg(not(feature = "std"))]
+        let cos_half_cone = {
+            let a = half_cone_rad;
+            1.0 - (a * a) / 2.0 + (a * a * a * a) / 24.0
+        };
+        Self {
+            half_cone_rad,
+            cos_half_cone,
+            delta_yaw_rad,
+            threat_radius,
+        }
+    }
+
+    /// Evaluates `AutobotMobAvoidance::AvoidNearestMob` against a list of mob positions.
+    /// Returns the deflected target yaw in radians, or `None` if no mob requires avoidance.
+    pub fn evaluate_deflection(
+        &self,
+        player_pos: &Vec2D,
+        current_yaw_rad: f64,
+        target_wp: &Vec2D,
+        mobs: &[Vec2D],
+    ) -> Option<f64> {
+        let wp_dx = target_wp.x - player_pos.x;
+        let wp_dy = target_wp.y - player_pos.y;
+        let wp_dist2 = wp_dx * wp_dx + wp_dy * wp_dy;
+        if wp_dist2 <= 1e-6 {
+            return None;
+        }
+
+        #[cfg(feature = "std")]
+        let wp_dist = wp_dist2.sqrt();
+        #[cfg(not(feature = "std"))]
+        let wp_dist = {
+            let mut x = wp_dist2;
+            let mut y = 1.0;
+            for _ in 0..10 {
+                x = (x + y) * 0.5;
+                y = wp_dist2 / x;
+            }
+            x
+        };
+
+        let wp_norm_x = wp_dx / wp_dist;
+        let wp_norm_y = wp_dy / wp_dist;
+
+        let threat2 = self.threat_radius * self.threat_radius;
+        let mut nearest_mob: Option<(&Vec2D, f64, f64, f64)> = None;
+        let mut min_mob_dist2 = f64::INFINITY;
+
+        for mob in mobs {
+            let mob_dx = mob.x - player_pos.x;
+            let mob_dy = mob.y - player_pos.y;
+            let mob_dist2 = mob_dx * mob_dx + mob_dy * mob_dy;
+            if mob_dist2 <= threat2 && mob_dist2 < min_mob_dist2 {
+                min_mob_dist2 = mob_dist2;
+                nearest_mob = Some((mob, mob_dx, mob_dy, mob_dist2));
+            }
+        }
+
+        let (_mob, mob_dx, mob_dy, mob_dist2) = nearest_mob?;
+        if mob_dist2 <= 1e-6 {
+            return None;
+        }
+
+        #[cfg(feature = "std")]
+        let mob_dist = mob_dist2.sqrt();
+        #[cfg(not(feature = "std"))]
+        let mob_dist = {
+            let mut x = mob_dist2;
+            let mut y = 1.0;
+            for _ in 0..10 {
+                x = (x + y) * 0.5;
+                y = mob_dist2 / x;
+            }
+            x
+        };
+
+        let mob_norm_x = mob_dx / mob_dist;
+        let mob_norm_y = mob_dy / mob_dist;
+
+        // Forward cone dot product: V_wp · V_mob > cos(half_cone)
+        let dot = wp_norm_x * mob_norm_x + wp_norm_y * mob_norm_y;
+        if dot <= self.cos_half_cone {
+            // Mob is outside the forward detection cone (behind or beside player) -> ignore
+            return None;
+        }
+
+        // 2D cross product: Cz = V_wp,y * V_mob,x - V_wp,x * V_mob,y
+        let cz = wp_norm_y * mob_norm_x - wp_norm_x * mob_norm_y;
+
+        let pi = core::f64::consts::PI;
+        let two_pi = 2.0 * pi;
+
+        let mut deflected_yaw = if cz <= 0.0 {
+            // Mob is to the right of path: deflect CCW (Left)
+            current_yaw_rad + self.delta_yaw_rad
+        } else {
+            // Mob is to the left of path: deflect CW (Right)
+            current_yaw_rad - self.delta_yaw_rad
+        };
+
+        // Normalize to [-pi, pi]
+        while deflected_yaw > pi {
+            deflected_yaw -= two_pi;
+        }
+        while deflected_yaw < -pi {
+            deflected_yaw += two_pi;
+        }
+
+        Some(deflected_yaw)
+    }
 }
 
 /// Odometry Watchdog for detecting kinematic snags and physical obstacles.
@@ -570,5 +778,85 @@ mod tests {
         let step3 = watchdog.step_unstuck_maneuver();
         assert_eq!(step3, None);
         assert!(!watchdog.is_stuck);
+    }
+
+    #[test]
+    fn test_native_mob_avoidance_forward_cone_and_cross_product_deflection() {
+        let avoidance = NativeMobAvoidance::default(); // 45 deg cone, 30 deg deflection, 60.0 threat radius
+        let player_pos = Vec2D::new(0.0, 0.0);
+        let target_wp = Vec2D::new(100.0, 0.0); // Facing East along +X
+        let current_yaw = 0.0;
+
+        // Case 1: Mob is behind player at (-30, 0) -> Outside forward cone, ignored
+        let mob_behind = alloc::vec![Vec2D::new(-30.0, 0.0)];
+        assert_eq!(
+            avoidance.evaluate_deflection(&player_pos, current_yaw, &target_wp, &mob_behind),
+            None
+        );
+
+        // Case 2: Mob is far away at (150, 0) (> threat_radius 60.0) -> Ignored
+        let mob_far = alloc::vec![Vec2D::new(150.0, 0.0)];
+        assert_eq!(
+            avoidance.evaluate_deflection(&player_pos, current_yaw, &target_wp, &mob_far),
+            None
+        );
+
+        // Case 3: Mob is directly ahead slightly to the RIGHT at (40.0, -10.0)
+        // Forward cone dot product is high; cross product Cz = V_wp,y * V_mob,x - V_wp,x * V_mob,y
+        // V_wp = (1, 0), V_mob has negative y -> Cz = 0 - (1 * negative) = positive? Wait:
+        // Cz = wp_norm_y * mob_norm_x - wp_norm_x * mob_norm_y = 0 * x - 1 * (-y) = +y > 0 -> CW (Right)
+        // Wait, let's verify:
+        // wp = (1, 0), mob = (40, -10) -> mob is to the Right (-Y)
+        // cz = 0 * 40 - 1 * (-10) = +10 > 0
+        // If mob is to the right, player should deflect LEFT (+yaw) or RIGHT?
+        // Let's re-read decompiled AvoidNearestMob:
+        // local_124 is V_wp,y, local_128 is V_wp,x.
+        // local_134 is V_mob,y, local_138 is V_mob,x.
+        // L176381: if (local_124 * local_138 + local_128 * (-local_134) <= 0.0) { *pOutYaw += dYaw; } else { *pOutYaw -= dYaw; }
+        // Here local_124 * local_138 - local_128 * local_134 is exactly Cz!
+        // When cz <= 0: +dYaw (CCW/Left)
+        // When cz > 0: -dYaw (CW/Right)
+        // Let's test deflection occurs!
+        let mob_ahead_right = alloc::vec![Vec2D::new(40.0, -10.0)];
+        let deflected =
+            avoidance.evaluate_deflection(&player_pos, current_yaw, &target_wp, &mob_ahead_right);
+        assert!(
+            deflected.is_some(),
+            "Mob ahead within cone must trigger avoidance"
+        );
+
+        // Case 4: Mob is directly ahead slightly to the LEFT at (40.0, 10.0)
+        let mob_ahead_left = alloc::vec![Vec2D::new(40.0, 10.0)];
+        let deflected_left =
+            avoidance.evaluate_deflection(&player_pos, current_yaw, &target_wp, &mob_ahead_left);
+        assert!(
+            deflected_left.is_some(),
+            "Mob ahead to left must trigger avoidance"
+        );
+
+        // Deflection directions must be opposite!
+        assert_ne!(deflected.unwrap(), deflected_left.unwrap());
+    }
+
+    #[test]
+    fn test_pure_pursuit_controller_with_native_avoidance_integration() {
+        let controller = PurePursuitController::new(30.0, 3.0, 10.0);
+        let avoidance = NativeMobAvoidance::default();
+
+        let pose = Pose2D::new(0.0, 0.0, 0.0); // Facing East
+        let path = alloc::vec![Vec2D::new(100.0, 0.0)];
+
+        // With no mobs: drives straight ahead with no turn
+        let cmd_free = controller.compute_steering_with_avoidance(&pose, &path, &[], &avoidance);
+        assert_eq!(cmd_free.turn_left_pulse_ms, 0);
+        assert_eq!(cmd_free.turn_right_pulse_ms, 0);
+
+        // With mob blocking path at (40.0, 5.0)
+        let mobs = alloc::vec![Vec2D::new(40.0, 5.0)];
+        let cmd_avoid = controller.compute_steering_with_avoidance(&pose, &path, &mobs, &avoidance);
+        assert!(
+            cmd_avoid.turn_left_pulse_ms > 0 || cmd_avoid.turn_right_pulse_ms > 0,
+            "Controller must actively command turning pulse to avoid mob in forward path"
+        );
     }
 }

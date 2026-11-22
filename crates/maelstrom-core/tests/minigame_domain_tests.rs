@@ -345,3 +345,117 @@ fn test_silver_chest_policy_cap_is_a_total_attempt_count() {
     // A cap of 0 never allows an attempt.
     assert!(!SilverChestPolicy::new(0, 60).can_retry());
 }
+
+#[test]
+fn test_catch_a_key_falling_object_solver_behavior() {
+    let basket_x = 0.50;
+    let basket_half_width = 0.08;
+
+    // 1. Key falling on the left -> MoveLeft
+    let items_left = vec![CatchAKeyFallingItem {
+        kind: CatchAKeyItemKind::SkeletonKey { rank: 1 },
+        x: 0.25,
+        y: 0.80,
+        speed_y: 0.05,
+    }];
+    assert_eq!(
+        solve_catch_a_key_step(basket_x, &items_left, basket_half_width),
+        CatchAKeyAction::MoveLeft
+    );
+
+    // 2. Key falling on the right -> MoveRight
+    let items_right = vec![CatchAKeyFallingItem {
+        kind: CatchAKeyItemKind::SkeletonKey { rank: 2 },
+        x: 0.75,
+        y: 0.80,
+        speed_y: 0.05,
+    }];
+    assert_eq!(
+        solve_catch_a_key_step(basket_x, &items_right, basket_half_width),
+        CatchAKeyAction::MoveRight
+    );
+
+    // 3. Key centered in basket -> Stay
+    let items_center = vec![CatchAKeyFallingItem {
+        kind: CatchAKeyItemKind::SkeletonKey { rank: 3 },
+        x: 0.51,
+        y: 0.90,
+        speed_y: 0.05,
+    }];
+    assert_eq!(
+        solve_catch_a_key_step(basket_x, &items_center, basket_half_width),
+        CatchAKeyAction::Stay
+    );
+
+    // 4. Bomb threat falling directly towards basket -> Dodge away!
+    let items_bomb = vec![
+        CatchAKeyFallingItem {
+            kind: CatchAKeyItemKind::Bomb,
+            x: 0.52,
+            y: 0.75,
+            speed_y: 0.05,
+        },
+        CatchAKeyFallingItem {
+            kind: CatchAKeyItemKind::SkeletonKey { rank: 1 },
+            x: 0.20,
+            y: 0.30,
+            speed_y: 0.05,
+        },
+    ];
+    let dodge_action = solve_catch_a_key_step(basket_x, &items_bomb, basket_half_width);
+    assert_eq!(
+        dodge_action,
+        CatchAKeyAction::MoveLeft,
+        "Must dodge left away from bomb at x=0.52"
+    );
+}
+
+#[test]
+fn test_lava_lock_circuit_acceleration() {
+    let mut state = LavaLockState::new();
+    assert!(!state.can_accelerate_flow());
+
+    state.is_circuit_complete = true;
+    assert!(
+        state.can_accelerate_flow(),
+        "VK_SPACE acceleration unlocked upon circuit completion"
+    );
+}
+
+#[test]
+fn test_picture_puzzle_swap_solver() {
+    // 3x3 puzzle with two scrambled tiles: 0, 2, 1, 3, 4, 5, 6, 7, 8
+    let tiles = vec![0, 2, 1, 3, 4, 5, 6, 7, 8];
+    let state = PicturePuzzleState::new(3, 3, tiles);
+    assert!(!state.is_solved());
+
+    let action = state.solve_next_swap().expect("Must have swap action");
+    assert_eq!(action.slot_a, 1);
+    assert_eq!(action.slot_b, 2);
+
+    // Solved puzzle
+    let solved_tiles = vec![0, 1, 2, 3, 4, 5, 6, 7, 8];
+    let solved_state = PicturePuzzleState::new(3, 3, solved_tiles);
+    assert!(solved_state.is_solved());
+    assert_eq!(solved_state.solve_next_swap(), None);
+}
+
+#[test]
+fn test_pet_kiosk_config_dynamic_cost_resolution() {
+    let unobserved_kiosk = PetKioskConfig::new();
+    // When unobserved, falls back to age bracket table
+    assert_eq!(unobserved_kiosk.resolve_energy_cost(PetAgeBracket::Baby), 2);
+    assert_eq!(
+        unobserved_kiosk.resolve_energy_cost(PetAgeBracket::Adult),
+        6
+    );
+    assert_eq!(
+        unobserved_kiosk.resolve_energy_cost(PetAgeBracket::Mega),
+        12
+    );
+
+    // When observed from UI control node txtEnergyCost (e.g. member benefit half-cost = 3)
+    let observed_kiosk = PetKioskConfig::from_observed_cost(3);
+    assert_eq!(observed_kiosk.resolve_energy_cost(PetAgeBracket::Adult), 3);
+    assert_eq!(observed_kiosk.resolve_energy_cost(PetAgeBracket::Mega), 3);
+}

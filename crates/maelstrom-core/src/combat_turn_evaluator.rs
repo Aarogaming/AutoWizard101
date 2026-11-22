@@ -43,6 +43,22 @@ pub enum MagicSchool {
     Shadow,
 }
 
+impl MagicSchool {
+    /// Array index for Archmastery school pips at `PipState + 0x48`.
+    pub fn school_pip_index(&self) -> Option<usize> {
+        match self {
+            MagicSchool::Fire => Some(0),
+            MagicSchool::Ice => Some(1),
+            MagicSchool::Storm => Some(2),
+            MagicSchool::Myth => Some(3),
+            MagicSchool::Life => Some(4),
+            MagicSchool::Death => Some(5),
+            MagicSchool::Balance => Some(6),
+            _ => None,
+        }
+    }
+}
+
 /// Spell functionality category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SpellCardType {
@@ -149,6 +165,7 @@ pub struct CombatCardCandidate {
     pub school: MagicSchool,
     pub pip_cost: u32,
     pub shadow_pip_cost: u32,
+    pub school_pip_cost: u32,
     pub card_type: SpellCardType,
     pub base_damage: f64,
     pub buff_percentage: f64,
@@ -169,6 +186,7 @@ impl CombatCardCandidate {
             school,
             pip_cost,
             shadow_pip_cost: 0,
+            school_pip_cost: 0,
             card_type,
             base_damage: 0.0,
             buff_percentage: 0.0,
@@ -190,14 +208,25 @@ impl CombatCardCandidate {
         self.heal_amount = heal_amount.max(0.0);
         self
     }
+
+    pub fn with_school_pip_cost(mut self, cost: u32) -> Self {
+        self.school_pip_cost = cost;
+        self
+    }
 }
 
 /// Dynamic pip pool available for the current combat turn.
+/// Corresponds to `CombatParticipant_PipState` at `CombatParticipant + 0x98`:
+/// - Regular pips: `uint8_t` at `+0x50`
+/// - Power pips: `uint8_t` at `+0x51`
+/// - Shadow pips: `uint8_t` at `+0x52`
+/// - Archmastery school pips: 7-element array at `PipState + 0x48`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CombatPips {
     pub regular_pips: u32,
     pub power_pips: u32,
     pub shadow_pips: u32,
+    pub school_pips: [u8; 7],
 }
 
 impl CombatPips {
@@ -206,21 +235,49 @@ impl CombatPips {
             regular_pips,
             power_pips,
             shadow_pips,
+            school_pips: [0; 7],
         }
     }
 
-    /// Computes effective pip capacity for a given card school relative to player primary school.
+    pub fn with_school_pip(mut self, school: MagicSchool, count: u8) -> Self {
+        if let Some(idx) = school.school_pip_index() {
+            self.school_pips[idx] = count;
+        }
+        self
+    }
+
+    pub fn get_school_pips(&self, school: MagicSchool) -> u8 {
+        school
+            .school_pip_index()
+            .map(|idx| self.school_pips[idx])
+            .unwrap_or(0)
+    }
+
+    pub fn total_school_pips(&self) -> u32 {
+        self.school_pips.iter().map(|&c| c as u32).sum()
+    }
+
+    /// Computes effective pip capacity for a given card school relative to player primary school
+    /// and active Archmastery school pips.
     pub fn effective_pips(&self, card_school: MagicSchool, player_school: MagicSchool) -> u32 {
+        let matching_school_pips = self.get_school_pips(card_school) as u32;
+        let other_school_pips = self
+            .total_school_pips()
+            .saturating_sub(matching_school_pips);
+
         if card_school == player_school || card_school == MagicSchool::Balance {
-            self.regular_pips + self.power_pips * 2
+            self.regular_pips + (self.power_pips + matching_school_pips) * 2 + other_school_pips
         } else {
-            self.regular_pips + self.power_pips
+            self.regular_pips + self.power_pips + other_school_pips + matching_school_pips * 2
         }
     }
 
     /// Evaluates if a candidate card can be afforded this turn.
     pub fn can_afford(&self, card: &CombatCardCandidate, player_school: MagicSchool) -> bool {
         if card.shadow_pip_cost > self.shadow_pips {
+            return false;
+        }
+        if card.school_pip_cost > self.get_school_pips(card.school) as u32 {
             return false;
         }
         self.effective_pips(card.school, player_school) >= card.pip_cost
@@ -240,6 +297,7 @@ pub struct CombatantState {
     pub traps: Vec<f64>,
     pub wards: Vec<f64>,
     pub school_resistance: f64,
+    pub critical_block_chance: f64,
     pub cheats: Vec<BossCheatRule>,
 }
 
@@ -261,6 +319,7 @@ impl CombatantState {
             traps: Vec::new(),
             wards: Vec::new(),
             school_resistance: 0.0,
+            critical_block_chance: 0.0,
             cheats: Vec::new(),
         }
     }
@@ -272,6 +331,11 @@ impl CombatantState {
 
     pub fn with_traps(mut self, traps: Vec<f64>) -> Self {
         self.traps = traps;
+        self
+    }
+
+    pub fn with_critical_block(mut self, block: f64) -> Self {
+        self.critical_block_chance = block.clamp(0.0, 1.0);
         self
     }
 
@@ -339,15 +403,45 @@ pub struct CombatTurnEvaluator {
     pub critical_damage_bonus: f64,
 }
 
-#[derive(Default)]
-struct DamageEstimate {
-    expected: f64,
-    without_crit: f64,
+/// Piecewise StatRebalance resistance curve extracted from `CombatResolver::ProcessEquipmentEffectWards` (`0x1420efb20`).
+/// Below the intersection threshold (default: 50% = 0.50), resistance scales linearly.
+/// Above the threshold, an exponential soft cap curve with diminishing returns is applied.
+pub fn stat_rebalance_resistance(raw_resist: f64, intersection_threshold: f64) -> f64 {
+    if raw_resist <= 0.0 {
+        return raw_resist; // Weakness / boost is unmitigated
+    }
+    let threshold = intersection_threshold.clamp(0.05, 0.95);
+    if raw_resist <= threshold {
+        raw_resist
+    } else {
+        let excess = raw_resist - threshold;
+        let scale = 1.0 - threshold;
+        #[cfg(feature = "std")]
+        let diminished = scale * (1.0 - (-excess / scale).exp());
+        #[cfg(not(feature = "std"))]
+        let diminished = {
+            let u = excess / scale;
+            let exp_neg = 1.0 / (1.0 + u + (u * u) * 0.5);
+            scale * (1.0 - exp_neg)
+        };
+        threshold + diminished
+    }
+}
+
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct DamageEstimate {
+    pub expected: f64,
+    pub without_crit: f64,
+    pub with_crit: f64,
 }
 
 impl DamageEstimate {
-    fn can_finish(&self, target: &CombatantState) -> bool {
+    pub fn can_finish(&self, target: &CombatantState) -> bool {
         self.without_crit >= target.current_health
+    }
+
+    pub fn can_finish_with_crit(&self, target: &CombatantState) -> bool {
+        self.with_crit >= target.current_health
     }
 }
 
@@ -404,8 +498,9 @@ impl CombatTurnEvaluator {
             multiplier *= 1.0 + trap;
         }
 
-        // Apply target resistance
-        let resist_factor = (1.0 - target.school_resistance).max(0.0);
+        // Apply target resistance via authoritative StatRebalance curve
+        let effective_resist = stat_rebalance_resistance(target.school_resistance, 0.50);
+        let resist_factor = (1.0 - effective_resist).max(0.0);
         multiplier *= resist_factor;
 
         // Apply target wards (depleting absorption shields; see the module-level note).
@@ -417,15 +512,17 @@ impl CombatTurnEvaluator {
 
         let raw_damage = card.base_damage * multiplier;
 
-        // Fold in critical hit as an expected value (chance * bonus), not a roll. Applied
-        // before the boss damage cap below, since a capped cheat caps whatever the hit
-        // actually does, crit included.
+        // Discrete critical hit calculation factoring in target critical block rating
+        let effective_crit_chance =
+            (self.critical_chance * (1.0 - target.critical_block_chance)).clamp(0.0, 1.0);
+        let with_crit = raw_damage * (1.0 + self.critical_damage_bonus);
         let crit_adjusted_damage =
-            raw_damage * (1.0 + self.critical_chance * self.critical_damage_bonus);
+            raw_damage * (1.0 + effective_crit_chance * self.critical_damage_bonus);
 
         // Apply boss damage cap cheat if present
         let mut final_damage = crit_adjusted_damage;
         let mut without_crit = raw_damage;
+        let mut with_crit_capped = with_crit;
         for cheat in &target.cheats {
             if let Some(CounterConstraint::CapDamagePerHit(cap)) = cheat.counter_constraint {
                 if cap > 0.0 && final_damage > cap {
@@ -434,12 +531,16 @@ impl CombatTurnEvaluator {
                 if cap > 0.0 && without_crit > cap {
                     without_crit = cap;
                 }
+                if cap > 0.0 && with_crit_capped > cap {
+                    with_crit_capped = cap;
+                }
             }
         }
 
         DamageEstimate {
             expected: final_damage,
             without_crit,
+            with_crit: with_crit_capped,
         }
     }
 

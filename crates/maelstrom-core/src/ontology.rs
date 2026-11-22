@@ -358,6 +358,33 @@ impl Affordance {
     }
 }
 
+/// Standard pathfinding penalty enforced per zone boundary hop in `QuestHelperThread::FindPathToClosestGoal` (L69557).
+pub const ZONE_BOUNDARY_HOP_PENALTY: f64 = 50_000.0;
+
+/// Resolves the canonical World Hub zone from world name or abbreviation matching `WorldHubZones.xml`.
+pub fn resolve_world_hub(world_name: &str) -> &'static str {
+    match world_name.to_ascii_lowercase().as_str() {
+        "wizardcity" | "wizard_city" | "wc" => "Commons",
+        "krokotopia" | "krok" | "kt" => "Oasis",
+        "marleybone" | "mb" => "RegentsSquare",
+        "mooshu" | "ms" => "JadePalace",
+        "dragonspyre" | "ds" => "TheBasilica",
+        "celestia" | "cl" => "BaseCamp",
+        "zafaria" | "zf" => "BaobabCrossroads",
+        "avalon" | "av" => "Caliburn",
+        "azteca" | "az" => "TheZocalo",
+        "khrysalis" | "kh" => "Bastion",
+        "polaris" | "pl" => "Walruskberg",
+        "mirage" | "mg" => "Caravan",
+        "empyrea" | "em" => "AerielShores",
+        "karamelle" | "km" => "KaramelleCity",
+        "lemuria" | "lm" => "Telos",
+        "novus" | "nv" => "PuertoNuovo",
+        "wallaru" | "wl" => "HopeSprings",
+        _ => "Commons",
+    }
+}
+
 /// Topology jump classification including native client fast-travel shortcuts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ConnectorKind {
@@ -425,23 +452,52 @@ impl Connector {
         }
     }
 
-    /// Fast-Travel to Commons Hub shortcut connector (`End` key).
-    ///
-    /// `End` goes to the current world's common area, but this constructor hard-codes the manifold id `Commons`.
-    pub fn fast_travel_commons(
-        current_manifold: impl Into<String>,
-        commons_anchor: (f64, f64, f64),
+    /// Door portal transition connecting adjacent zones, initialized with native `ZONE_BOUNDARY_HOP_PENALTY`.
+    pub fn door_portal(
+        id: impl Into<String>,
+        from: impl Into<String>,
+        to: impl Into<String>,
+        source: (f64, f64, f64),
+        target: (f64, f64, f64),
     ) -> Self {
         Self {
-            id: String::from("FastTravel:Commons"),
+            id: id.into(),
+            from_manifold: from.into(),
+            to_manifold: to.into(),
+            source_anchor: source,
+            target_anchor: target,
+            kind: ConnectorKind::DoorPortal,
+            traversal_cost: ZONE_BOUNDARY_HOP_PENALTY,
+            bidirectional: true,
+        }
+    }
+
+    /// Fast-Travel to designated World Hub shortcut connector (`End` key), resolving the destination
+    /// dynamically per world via `WorldHubZones.xml` (e.g. Oasis for Krokotopia, Regent's Square for Marleybone).
+    pub fn fast_travel_hub(
+        current_manifold: impl Into<String>,
+        world_name: &str,
+        hub_anchor: (f64, f64, f64),
+    ) -> Self {
+        let hub = resolve_world_hub(world_name);
+        Self {
+            id: format!("FastTravel:Hub:{}", hub),
             from_manifold: current_manifold.into(),
-            to_manifold: String::from("Commons"),
+            to_manifold: String::from(hub),
             source_anchor: (0.0, 0.0, 0.0),
-            target_anchor: commons_anchor,
+            target_anchor: hub_anchor,
             kind: ConnectorKind::FastTravelCommons,
             traversal_cost: 0.1,
             bidirectional: false,
         }
+    }
+
+    /// Fast-Travel to Commons Hub shortcut connector (`End` key).
+    pub fn fast_travel_commons(
+        current_manifold: impl Into<String>,
+        commons_anchor: (f64, f64, f64),
+    ) -> Self {
+        Self::fast_travel_hub(current_manifold, "wizardcity", commons_anchor)
     }
 
     /// Marker Recall shortcut connector (`Page Up` key).
