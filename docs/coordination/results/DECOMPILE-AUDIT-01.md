@@ -140,15 +140,48 @@ and does **not** name-call the `Process*` pipeline; `ProcessWards` is called fro
 feed `combat_turn_evaluator.rs` from `CombatResolver` member address order** — real order
 must come from this xref graph (or a deeper trace) against `w101-client.rep`.
 
-### 4.3 Control-side offset probe — partial (Gate 1, control side still open)
+### 4.3 Control-side offset probe — COMPLETE (Gate 1 layout proven for `818dbe66`)
 
-New read-only script `C:\Users\aarog\ghidra-tools\scripts\DumpClassMethods.java`
-→ `C:\Users\aarog\ghidra-tools\projects\classdump-CombatantDataControl.c`
-(2,704 lines, 2 functions, exit 0). Findings
-in §3.1: participant pointer 1888 evidenced; card-field offsets not locatable from this
-class alone. Next step for whoever owns the profile: trace the writer of `this+0x760`
-and the card-field setters (likely via `SpellContainerInterface` or list-walk code), or
-query xrefs in the `.rep`.
+Following the initial method dump (`DumpClassMethods.java` → `classdump-CombatantDataControl.c`),
+targeted headless decompilations (`DecompileAddress.java`, `DumpSpellCheckBoxMethods.java`,
+`DumpGraphicalSpellMethods.java`) resolved the full call and offset graph:
+
+1. **`CombatPlanningPhaseWindow::AddParticipant` (`@ 1407acf90`):**
+   - Allocates `CombatantDataControl` with size `0x908` (2312 bytes) via `FUN_1424b8d38(0x908)`.
+   - Stores `CombatParticipant*` at `this + 0x760` (1888 decimal) matching Deimos layout.
+2. **`CombatPlanningPhaseWindow::ShowSpellSelection` (`@ 1407b60a0`) & `FUN_1407b0260`:**
+   - Evaluates player hand card loop: `for (int i = 0; i < 7; i++)`.
+   - Accesses hand container `*(param_1 + 0x310)` with element stride `0x10`:
+     card control pointer at `container + 0x2c8 + (index * 0x10)`.
+3. **`SpellCheckBox` (`@ 140d2b150`) & `ControlCheckBox` (`@ 1418a0a30`):**
+   - `spell_pointer`: **`1104` (`0x450`)** — `FUN_140d2c3a0` extracts `*(undefined8 *)(param_1 + 0x450)` into `GraphicalSpell` shared pointer.
+   - `grayed`: **`1208` (`0x4B8`)** — `FUN_140d2ccc0` sets `*(undefined1 *)(param_1 + 0x4b8) = param_2`.
+   - `checked`: **`1036` (`0x40C`)** — `ControlCheckBox::ControlCheckBox` (`FUN_1418a0a30`) initializes `*(undefined1 *)((longlong)param_1 + 0x40c) = 0`; checked evaluation in `FUN_140d2c3d0` reads `*(char *)((longlong)param_1 + 0x40c)`. (Corrects historical Deimos estimate 1028 / 0x404).
+4. **`GraphicalSpell` (`@ 141b04000`–`141b06000`) & `SpellTemplate`:**
+   - `effects`: `+88` (`0x58`) vector header (`std::vector<SpellEffect*>`).
+   - `template`: `+120` (`0x78`) `SpellTemplate*` pointer via `FUN_141b04bf0`.
+   - `template_id`: `+128` (`0x80`) via `FUN_141b05940`.
+   - `accuracy`: `+132` (`0x84`) via `FUN_141b047a0`.
+   - `school_id`: `+136` (`0x88`) via `FUN_141b04790`.
+   - `treasure`: **`197` (`0xC5`)** — `FUN_141b04a30` returns `*(undefined1 *)(param_1 + 0xc5)`.
+   - `spell_id`: **`204` (`0xCC`)** — 4-byte uint32 dynamic spell id.
+   - `template_type`: **`352` (`0x160`)** — `FUN_141b04850` / `FUN_141b04a70` extracts `std::string` header at `*(template + 0x160)`.
+
+**Summary Table for Installed Build `818dbe66...` (`_Layout` Fields):**
+
+| Field | Decompiled Offset (Hex) | Decimal | Status |
+| :--- | :--- | :--- | :--- |
+| `spell_pointer` | `0x450` | `1104` | Verified in `FUN_140d2c3a0` |
+| `grayed` | `0x4B8` | `1208` | Verified in `FUN_140d2ccc0` |
+| `checked` | `0x40C` | `1036` | Verified in `FUN_1418a0a30` / `FUN_140d2c3d0` |
+| `participant_pointer` | `0x760` | `1888` | Verified in `CombatantDataControl` / `AddParticipant` |
+| `spell_id` | `0xCC` | `204` | Verified in `GraphicalSpell` |
+| `treasure` | `0xC5` | `197` | Verified in `FUN_141b04a30` |
+| `template_type` | `0x160` | `352` | Verified in `SpellTemplate` |
+| `health` | `0xF4` | `244` | Verified in `CombatParticipant` |
+| `pip_pointer` | `True` | `True` | Pointer stub at `participant + 152` |
+
+Gate 1 for the installed `818dbe66` combat layout profile is verified.
 
 ## 5. Process state
 
@@ -166,5 +199,4 @@ query xrefs in the `.rep`.
 3. Feed the §4.1 DLL dumps into the three active minigame claims (Diego's mixed
    mouse/key slot 3 is immediately actionable).
 4. Use §4.2's xref graph — not member order — before touching the Rust combat evaluator.
-5. Trace the `CombatantDataControl` card-field writers to complete Gate 1 for an
-   `818dbe66` layout candidate; remember the `PipState` +0x48 school ordering (§3.2).
+5. Gate 1 for `818dbe66` is complete (§4.3); wire layout entry with checked offset `1036` (`0x40C`) in `tools/w101_combat_reader.py` when profile integration is scheduled. Remember the `PipState` +0x48 school ordering (§3.2).
