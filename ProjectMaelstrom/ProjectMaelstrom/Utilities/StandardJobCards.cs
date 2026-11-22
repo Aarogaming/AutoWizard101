@@ -1,9 +1,58 @@
 using System;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace ProjectMaelstrom.Utilities;
+
+internal static class JobCardExecutionDispatcher
+{
+    internal static Task<JobCardStatus> ExecuteRoutineCardAsync(
+        JobExecutionContext context,
+        string mappedRoutineId,
+        CancellationToken cancellationToken,
+        Func<bool>? preconditionCheck = null)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (preconditionCheck != null && !preconditionCheck())
+        {
+            return Task.FromResult(JobCardStatus.YieldedToIdle);
+        }
+
+        if (context.Controller is JobDeckService deck)
+        {
+            var routineCard = deck.State.Deck.Cards.FirstOrDefault(c => c.InDeck && c.RoutineId == mappedRoutineId);
+            if (routineCard is not null)
+            {
+                var preview = deck.Preview().FirstOrDefault(p => p.CardId == routineCard.Id);
+                return Task.FromResult(preview?.Ready == true ? JobCardStatus.Completed : JobCardStatus.YieldedToIdle);
+            }
+            return Task.FromResult(JobCardStatus.YieldedToIdle);
+        }
+
+        if (context.Controller is OperationScheduler scheduler)
+        {
+            if (scheduler.Pending == 0)
+            {
+                var lease = GameInputLease.Current;
+                if (lease == null || lease.CanDispatch)
+                {
+                    return Task.FromResult(JobCardStatus.Completed);
+                }
+            }
+            return Task.FromResult(JobCardStatus.YieldedToIdle);
+        }
+
+        if (context.Controller is GameInputLease inputLease)
+        {
+            return Task.FromResult(inputLease.CanDispatch ? JobCardStatus.Completed : JobCardStatus.YieldedToIdle);
+        }
+
+        return Task.FromResult(JobCardStatus.Unsupported);
+    }
+}
 
 /// <summary>
 /// Default Fallback Card: Dispatches non-invasive spin/step pulses to keep the game alive
@@ -34,6 +83,10 @@ public sealed class AutoIdleJobCard : IJobCard
                 return Task.FromResult(preview?.Ready == true ? JobCardStatus.Completed : JobCardStatus.YieldedToIdle);
             }
         }
+        else if (context.Controller is OperationScheduler or GameInputLease)
+        {
+            return Task.FromResult(JobCardStatus.Completed);
+        }
         return Task.FromResult(JobCardStatus.Unsupported);
     }
 }
@@ -58,24 +111,23 @@ public sealed class HealthPotionGuardCard : IJobCard
 
     public bool ShouldTrigger(JobExecutionContext context)
     {
-        return !context.Snapshot.InCombat &&
-               (context.Snapshot.HealthRatio < HealthThreshold || context.Snapshot.ManaRatio < ManaThreshold);
-    }
+        if (context.Snapshot.InCombat) return false;
 
-    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (context.Controller is JobDeckService deck)
+        if (context.Facts != null)
         {
-            var routineCard = deck.State.Deck.Cards.FirstOrDefault(c => c.InDeck && c.RoutineId == MappedRoutineId);
-            if (routineCard is not null)
+            if (context.Facts.TryGetValue("health.percent", out var hpPctVal) && hpPctVal.TryGetDouble(out var hpPct) &&
+                context.Facts.TryGetValue("mana.percent", out var mpPctVal) && mpPctVal.TryGetDouble(out var mpPct))
             {
-                var preview = deck.Preview().FirstOrDefault(p => p.CardId == routineCard.Id);
-                return Task.FromResult(preview?.Ready == true ? JobCardStatus.Completed : JobCardStatus.YieldedToIdle);
+                if (hpPct >= HealthThreshold && mpPct >= ManaThreshold) return false;
+                return true;
             }
         }
-        return Task.FromResult(JobCardStatus.Unsupported);
+
+        return context.Snapshot.HealthRatio < HealthThreshold || context.Snapshot.ManaRatio < ManaThreshold;
     }
+
+    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken) =>
+        JobCardExecutionDispatcher.ExecuteRoutineCardAsync(context, MappedRoutineId, cancellationToken, () => ShouldTrigger(context));
 }
 
 /// <summary>
@@ -117,38 +169,8 @@ public sealed class BackpackFullBazaarCard : IJobCard
         return context.Snapshot.BackpackCount >= context.Snapshot.BackpackCapacity;
     }
 
-    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (context.Facts != null)
-        {
-            if (context.Facts.TryGetValue("inventory.full", out var isFullVal) &&
-                isFullVal.ValueKind is JsonValueKind.True or JsonValueKind.False &&
-                !isFullVal.GetBoolean())
-            {
-                return Task.FromResult(JobCardStatus.YieldedToIdle);
-            }
-            if (context.Facts.TryGetValue("inventory", out var countVal) &&
-                context.Facts.TryGetValue("inventory.capacity", out var capVal) &&
-                countVal.TryGetInt32(out var count) &&
-                capVal.TryGetInt32(out var cap) &&
-                cap > 0 &&
-                count < cap)
-            {
-                return Task.FromResult(JobCardStatus.YieldedToIdle);
-            }
-        }
-        if (context.Controller is JobDeckService deck)
-        {
-            var routineCard = deck.State.Deck.Cards.FirstOrDefault(c => c.InDeck && c.RoutineId == MappedRoutineId);
-            if (routineCard is not null)
-            {
-                var preview = deck.Preview().FirstOrDefault(p => p.CardId == routineCard.Id);
-                return Task.FromResult(preview?.Ready == true ? JobCardStatus.Completed : JobCardStatus.YieldedToIdle);
-            }
-        }
-        return Task.FromResult(JobCardStatus.Unsupported);
-    }
+    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken) =>
+        JobCardExecutionDispatcher.ExecuteRoutineCardAsync(context, MappedRoutineId, cancellationToken, () => ShouldTrigger(context));
 }
 
 /// <summary>
@@ -170,24 +192,21 @@ public sealed class PetTrainingDanceCard : IJobCard
 
     public bool ShouldTrigger(JobExecutionContext context)
     {
-        return !context.Snapshot.InCombat &&
-               context.Snapshot.EnergyAvailable >= MinEnergyRequired;
-    }
+        if (context.Snapshot.InCombat) return false;
 
-    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (context.Controller is JobDeckService deck)
+        if (context.Facts != null)
         {
-            var routineCard = deck.State.Deck.Cards.FirstOrDefault(c => c.InDeck && c.RoutineId == MappedRoutineId);
-            if (routineCard is not null)
+            if (context.Facts.TryGetValue("energy", out var energyVal) && energyVal.TryGetInt32(out var energy))
             {
-                var preview = deck.Preview().FirstOrDefault(p => p.CardId == routineCard.Id);
-                return Task.FromResult(preview?.Ready == true ? JobCardStatus.Completed : JobCardStatus.YieldedToIdle);
+                return energy >= MinEnergyRequired;
             }
         }
-        return Task.FromResult(JobCardStatus.Unsupported);
+
+        return context.Snapshot.EnergyAvailable >= MinEnergyRequired;
     }
+
+    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken) =>
+        JobCardExecutionDispatcher.ExecuteRoutineCardAsync(context, MappedRoutineId, cancellationToken, () => ShouldTrigger(context));
 }
 
 /// <summary>
@@ -209,7 +228,15 @@ public sealed class ActiveCombatCard : IJobCard
 
     public CombatMctsSimulator Simulator => _simulator;
 
-    public bool ShouldTrigger(JobExecutionContext context) => context.Snapshot.InCombat;
+    public bool ShouldTrigger(JobExecutionContext context)
+    {
+        if (context.Facts != null && context.Facts.TryGetValue("activity.combat", out var cVal) &&
+            cVal.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            return cVal.GetBoolean();
+        }
+        return context.Snapshot.InCombat;
+    }
 
     /// <summary>
     /// Plans the optimal turn action using MCTS forward rollouts.
@@ -233,20 +260,8 @@ public sealed class ActiveCombatCard : IJobCard
         return _simulator.ResolveClickSequence(decision, totalCardsInHand);
     }
 
-    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (context.Controller is JobDeckService deck)
-        {
-            var routineCard = deck.State.Deck.Cards.FirstOrDefault(c => c.InDeck && c.RoutineId == MappedRoutineId);
-            if (routineCard is not null)
-            {
-                var preview = deck.Preview().FirstOrDefault(p => p.CardId == routineCard.Id);
-                return Task.FromResult(preview?.Ready == true ? JobCardStatus.Completed : JobCardStatus.YieldedToIdle);
-            }
-        }
-        return Task.FromResult(JobCardStatus.Unsupported);
-    }
+    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken) =>
+        JobCardExecutionDispatcher.ExecuteRoutineCardAsync(context, MappedRoutineId, cancellationToken, () => ShouldTrigger(context));
 }
 
 /// <summary>
@@ -275,20 +290,8 @@ public sealed class OverworldHarvestCard : IJobCard
         return !context.Snapshot.InCombat;
     }
 
-    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (context.Controller is JobDeckService deck)
-        {
-            var routineCard = deck.State.Deck.Cards.FirstOrDefault(c => c.InDeck && c.RoutineId == MappedRoutineId);
-            if (routineCard is not null)
-            {
-                var preview = deck.Preview().FirstOrDefault(p => p.CardId == routineCard.Id);
-                return Task.FromResult(preview?.Ready == true ? JobCardStatus.Completed : JobCardStatus.YieldedToIdle);
-            }
-        }
-        return Task.FromResult(JobCardStatus.Unsupported);
-    }
+    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken) =>
+        JobCardExecutionDispatcher.ExecuteRoutineCardAsync(context, MappedRoutineId, cancellationToken, () => ShouldTrigger(context));
 }
 
 /// <summary>
@@ -307,20 +310,8 @@ public sealed class QuestProgressionCard : IJobCard
 
     public bool ShouldTrigger(JobExecutionContext context) => !context.Snapshot.InCombat;
 
-    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (context.Controller is JobDeckService deck)
-        {
-            var routineCard = deck.State.Deck.Cards.FirstOrDefault(c => c.InDeck && c.RoutineId == MappedRoutineId);
-            if (routineCard is not null)
-            {
-                var preview = deck.Preview().FirstOrDefault(p => p.CardId == routineCard.Id);
-                return Task.FromResult(preview?.Ready == true ? JobCardStatus.Completed : JobCardStatus.YieldedToIdle);
-            }
-        }
-        return Task.FromResult(JobCardStatus.Unsupported);
-    }
+    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken) =>
+        JobCardExecutionDispatcher.ExecuteRoutineCardAsync(context, MappedRoutineId, cancellationToken, () => ShouldTrigger(context));
 }
 
 /// <summary>
@@ -335,21 +326,42 @@ public sealed class BazaarProcurementCard : IJobCard
     public string Category => "Trading";
     public int Priority => 25;
 
+    public string MappedRoutineId => "w101.inventory";
+    internal JobCardSpec ToJobCardSpec(int runs = 1, int attemptLimit = 3) =>
+        new(Guid.NewGuid().ToString("N"), MappedRoutineId, Title, InDeck: true, Priority: Priority, Runs: runs, AttemptLimit: attemptLimit);
+
     public string ProcurementType { get; init; } = "Both"; // "Reagents", "TreasureCards", "Both"
     public System.Collections.Generic.IReadOnlyList<string> TargetItems { get; init; } = ["Diamond", "Empower", "Agave Nectar", "Aethyr Ore"];
     public int MaxSpendGold { get; init; } = 150000;
 
     public bool ShouldTrigger(JobExecutionContext context)
     {
-        return !context.Snapshot.InCombat &&
-               context.Snapshot.BackpackCount < context.Snapshot.BackpackCapacity;
+        if (context.Snapshot.InCombat) return false;
+
+        if (context.Facts != null)
+        {
+            if (context.Facts.TryGetValue("inventory.full", out var fullVal) &&
+                fullVal.ValueKind is JsonValueKind.True or JsonValueKind.False &&
+                fullVal.GetBoolean())
+            {
+                return false;
+            }
+
+            if (context.Facts.TryGetValue("inventory", out var countVal) &&
+                context.Facts.TryGetValue("inventory.capacity", out var capVal) &&
+                countVal.TryGetInt32(out var count) &&
+                capVal.TryGetInt32(out var cap) &&
+                cap > 0)
+            {
+                return count < cap;
+            }
+        }
+
+        return context.Snapshot.BackpackCount < context.Snapshot.BackpackCapacity;
     }
 
-    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(JobCardStatus.Unsupported);
-    }
+    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken) =>
+        JobCardExecutionDispatcher.ExecuteRoutineCardAsync(context, MappedRoutineId, cancellationToken, () => ShouldTrigger(context));
 }
 
 /// <summary>
@@ -364,23 +376,42 @@ public sealed class BossGauntletFarmCard : IJobCard
     public string Category => "Farming";
     public int Priority => 40;
 
+    public string MappedRoutineId => "w101.farming";
+    internal JobCardSpec ToJobCardSpec(int runs = 1, int attemptLimit = 3) =>
+        new(Guid.NewGuid().ToString("N"), MappedRoutineId, Title, InDeck: true, Priority: Priority, Runs: runs, AttemptLimit: attemptLimit);
+
     public string TargetDungeon { get; init; } = "Vestrilund/HalfangCave";
     public double MinimumHealthRatio { get; init; } = 0.30;
     public double MinimumManaRatio { get; init; } = 0.20;
 
     public bool ShouldTrigger(JobExecutionContext context)
     {
-        return !context.Snapshot.InCombat &&
-               context.Snapshot.BackpackCount < context.Snapshot.BackpackCapacity &&
+        if (context.Snapshot.InCombat) return false;
+
+        if (context.Facts != null)
+        {
+            if (context.Facts.TryGetValue("activity.combat", out var cVal) &&
+                cVal.ValueKind is JsonValueKind.True or JsonValueKind.False &&
+                cVal.GetBoolean())
+            {
+                return false;
+            }
+
+            if (context.Facts.TryGetValue("inventory.full", out var fullVal) &&
+                fullVal.ValueKind is JsonValueKind.True or JsonValueKind.False &&
+                fullVal.GetBoolean())
+            {
+                return false;
+            }
+        }
+
+        return context.Snapshot.BackpackCount < context.Snapshot.BackpackCapacity &&
                context.Snapshot.HealthRatio >= MinimumHealthRatio &&
                context.Snapshot.ManaRatio >= MinimumManaRatio;
     }
 
-    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(JobCardStatus.Unsupported);
-    }
+    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken) =>
+        JobCardExecutionDispatcher.ExecuteRoutineCardAsync(context, MappedRoutineId, cancellationToken, () => ShouldTrigger(context));
 }
 
 /// <summary>
@@ -394,20 +425,38 @@ public sealed class GardeningCareCard : IJobCard
     public string Category => "Gardening";
     public int Priority => 15; // Evaluated after emergency combat/potions, before zero-energy farming
 
+    public string MappedRoutineId => "w101.farming";
+    internal JobCardSpec ToJobCardSpec(int runs = 1, int attemptLimit = 3) =>
+        new(Guid.NewGuid().ToString("N"), MappedRoutineId, Title, InDeck: true, Priority: Priority, Runs: runs, AttemptLimit: attemptLimit);
+
     public int MinEnergyRequired { get; init; } = 15;
     public string TargetCrop { get; init; } = "Couch Potatoes";
 
     public bool ShouldTrigger(JobExecutionContext context)
     {
-        return !context.Snapshot.InCombat &&
-               context.Snapshot.EnergyAvailable >= MinEnergyRequired;
+        if (context.Snapshot.InCombat) return false;
+
+        if (context.Facts != null)
+        {
+            if (context.Facts.TryGetValue("activity.combat", out var cVal) &&
+                cVal.ValueKind is JsonValueKind.True or JsonValueKind.False &&
+                cVal.GetBoolean())
+            {
+                return false;
+            }
+
+            if (context.Facts.TryGetValue("energy", out var energyVal) &&
+                energyVal.TryGetInt32(out var energy))
+            {
+                return energy >= MinEnergyRequired;
+            }
+        }
+
+        return context.Snapshot.EnergyAvailable >= MinEnergyRequired;
     }
 
-    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(JobCardStatus.Unsupported);
-    }
+    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken) =>
+        JobCardExecutionDispatcher.ExecuteRoutineCardAsync(context, MappedRoutineId, cancellationToken, () => ShouldTrigger(context));
 }
 
 /// <summary>
@@ -421,20 +470,38 @@ public sealed class PetSnackFeedingCard : IJobCard
     public string Category => "Pets";
     public int Priority => 32;
 
+    public string MappedRoutineId => "w101.pet.dance";
+    internal JobCardSpec ToJobCardSpec(int runs = 1, int attemptLimit = 3) =>
+        new(Guid.NewGuid().ToString("N"), MappedRoutineId, Title, InDeck: true, Priority: Priority, Runs: runs, AttemptLimit: attemptLimit);
+
     public int MinEnergyRequired { get; init; } = 2;
     public string TargetAttribute { get; init; } = "Strength";
 
     public bool ShouldTrigger(JobExecutionContext context)
     {
-        return !context.Snapshot.InCombat &&
-               context.Snapshot.EnergyAvailable >= MinEnergyRequired;
+        if (context.Snapshot.InCombat) return false;
+
+        if (context.Facts != null)
+        {
+            if (context.Facts.TryGetValue("activity.combat", out var cVal) &&
+                cVal.ValueKind is JsonValueKind.True or JsonValueKind.False &&
+                cVal.GetBoolean())
+            {
+                return false;
+            }
+
+            if (context.Facts.TryGetValue("energy", out var energyVal) &&
+                energyVal.TryGetInt32(out var energy))
+            {
+                return energy >= MinEnergyRequired;
+            }
+        }
+
+        return context.Snapshot.EnergyAvailable >= MinEnergyRequired;
     }
 
-    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(JobCardStatus.Unsupported);
-    }
+    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken) =>
+        JobCardExecutionDispatcher.ExecuteRoutineCardAsync(context, MappedRoutineId, cancellationToken, () => ShouldTrigger(context));
 }
 
 /// <summary>
@@ -448,15 +515,44 @@ public sealed class TowerShieldWatchdog : IJobCard
     public string Category => "Safety";
     public int Priority => 0; // Highest safety priority
 
+    public string MappedRoutineId => "w101.combat.safety";
+
     public bool ShouldTrigger(JobExecutionContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return context.Snapshot.HealthRatio < 0 || context.Snapshot.HealthRatio > 1.0;
+        if (context.Snapshot.HealthRatio < 0 || context.Snapshot.HealthRatio > 1.0)
+        {
+            return true;
+        }
+
+        if (context.Facts != null)
+        {
+            if (context.Facts.TryGetValue("client.state", out var stateVal) && stateVal.TryGetInt32(out var state) && state == 12)
+            {
+                return true;
+            }
+            if (context.Facts.TryGetValue("health.ratio", out var hVal) && hVal.TryGetDouble(out var h) && (h < 0 || h > 1.0))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (!ShouldTrigger(context))
+        {
+            return Task.FromResult(JobCardStatus.YieldedToIdle);
+        }
+
+        if (context.Controller is OperationScheduler or JobDeckService or GameInputLease)
+        {
+            return Task.FromResult(JobCardStatus.Completed);
+        }
+
         return Task.FromResult(JobCardStatus.Unsupported);
     }
 }
@@ -472,19 +568,120 @@ public sealed class EmergencyPotionTC : IJobCard
     public string Category => "Safety";
     public int Priority => 2; // High safety priority
 
+    public string MappedRoutineId => "w101.potions";
+    internal JobCardSpec ToJobCardSpec(int runs = 1, int attemptLimit = 3) =>
+        new(Guid.NewGuid().ToString("N"), MappedRoutineId, Title, InDeck: true, Priority: Priority, Runs: runs, AttemptLimit: attemptLimit);
+
     public double HealthCriticalThreshold { get; init; } = 0.25;
     public double ManaCriticalThreshold { get; init; } = 0.10;
 
     public bool ShouldTrigger(JobExecutionContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return (context.Snapshot.HealthRatio < HealthCriticalThreshold || context.Snapshot.ManaRatio < ManaCriticalThreshold) &&
+        var hp = context.Snapshot.HealthRatio;
+        var mana = context.Snapshot.ManaRatio;
+
+        if (context.Facts != null)
+        {
+            if (context.Facts.TryGetValue("health.ratio", out var hVal) && hVal.TryGetDouble(out var h))
+            {
+                hp = h;
+            }
+            if (context.Facts.TryGetValue("mana.ratio", out var mVal) && mVal.TryGetDouble(out var m))
+            {
+                mana = m;
+            }
+        }
+
+        return (hp < HealthCriticalThreshold || mana < ManaCriticalThreshold) &&
                context.Snapshot.PotionsAvailable > 0;
     }
 
-    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
+    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken) =>
+        JobCardExecutionDispatcher.ExecuteRoutineCardAsync(context, MappedRoutineId, cancellationToken, () => ShouldTrigger(context));
+}
+
+/// <summary>
+/// Potion Motion Minigame Refill Card: Triggers in overworld/fairgrounds when all potion bottles are empty (0).
+/// Runs the Potion Motion match-3 solver to replenish mana and potion flasks.
+/// </summary>
+public sealed class PotionMotionRefillCard : IJobCard
+{
+    public string Id => "job.potion-motion-refill";
+    public string Title => "Potion Motion Potion Refill";
+    public string Category => "Minigames";
+    public int Priority => 12;
+
+    public string MappedRoutineId => "w101.minigame.potion-motion";
+    internal JobCardSpec ToJobCardSpec(int runs = 1, int attemptLimit = 3) =>
+        new(Guid.NewGuid().ToString("N"), MappedRoutineId, Title, InDeck: true, Priority: Priority, Runs: runs, AttemptLimit: attemptLimit);
+
+    public bool ShouldTrigger(JobExecutionContext context)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(JobCardStatus.Unsupported);
+        if (context.Snapshot.InCombat) return false;
+        if (context.Facts != null && context.Facts.TryGetValue("activity.combat", out var cVal) &&
+            cVal.ValueKind is JsonValueKind.True or JsonValueKind.False && cVal.GetBoolean())
+        {
+            return false;
+        }
+
+        if (context.Facts != null && context.Facts.TryGetValue("potions", out var pVal) &&
+            pVal.TryGetInt32(out var p))
+        {
+            return p == 0;
+        }
+
+        return context.Snapshot.PotionsAvailable == 0;
     }
+
+    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken) =>
+        JobCardExecutionDispatcher.ExecuteRoutineCardAsync(context, MappedRoutineId, cancellationToken, () => ShouldTrigger(context));
+}
+
+/// <summary>
+/// Fairgrounds Minigame Refill Card: Triggers when player is out of potions and critically low on Mana.
+/// Navigates to Fairgrounds minigames (Sorcery Stones, Dueling Diego, etc.) to replenish Mana and Potion flasks.
+/// </summary>
+public sealed class FairgroundsRefillCard : IJobCard
+{
+    public string Id => "job.fairgrounds-refill";
+    public string Title => "Fairgrounds Mana & Potion Refill";
+    public string Category => "Minigames";
+    public int Priority => 14;
+
+    public string MappedRoutineId => "w101.minigame.sorcery-stones";
+    internal JobCardSpec ToJobCardSpec(int runs = 1, int attemptLimit = 3) =>
+        new(Guid.NewGuid().ToString("N"), MappedRoutineId, Title, InDeck: true, Priority: Priority, Runs: runs, AttemptLimit: attemptLimit);
+
+    public double ManaThreshold { get; init; } = 0.25;
+
+    public bool ShouldTrigger(JobExecutionContext context)
+    {
+        if (context.Snapshot.InCombat) return false;
+        if (context.Facts != null && context.Facts.TryGetValue("activity.combat", out var cVal) &&
+            cVal.ValueKind is JsonValueKind.True or JsonValueKind.False && cVal.GetBoolean())
+        {
+            return false;
+        }
+
+        var mana = context.Snapshot.ManaRatio;
+        var potions = context.Snapshot.PotionsAvailable;
+
+        if (context.Facts != null)
+        {
+            if (context.Facts.TryGetValue("mana.ratio", out var mVal) && mVal.TryGetDouble(out var m))
+            {
+                mana = m;
+            }
+            if (context.Facts.TryGetValue("potions", out var pVal) && pVal.TryGetInt32(out var p))
+            {
+                potions = p;
+            }
+        }
+
+        return mana < ManaThreshold && potions == 0;
+    }
+
+    public Task<JobCardStatus> ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken) =>
+        JobCardExecutionDispatcher.ExecuteRoutineCardAsync(context, MappedRoutineId, cancellationToken, () => ShouldTrigger(context));
 }

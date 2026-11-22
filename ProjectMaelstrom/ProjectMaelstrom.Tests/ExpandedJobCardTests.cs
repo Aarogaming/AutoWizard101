@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -253,5 +254,181 @@ public class ExpandedJobCardTests
         var context = new JobExecutionContext(snapshot, Facts: facts);
 
         Assert.True(card.ShouldTrigger(context));
+    }
+
+    [Fact]
+    public void PotionMotionRefillCard_TriggersWhenPotionsEmpty_AndYieldsInCombat()
+    {
+        var card = new PotionMotionRefillCard();
+        Assert.Equal("job.potion-motion-refill", card.Id);
+        Assert.Equal("Minigames", card.Category);
+        Assert.Equal(12, card.Priority);
+        Assert.Equal("w101.minigame.potion-motion", card.MappedRoutineId);
+
+        var emptyPotionsSnapshot = new WizardSessionSnapshot(
+            HealthRatio: 1.0, ManaRatio: 0.5, PotionsAvailable: 0,
+            BackpackCount: 10, BackpackCapacity: 80, InCombat: false, InDialogue: false,
+            CurrentZoneCode: "FAIRGROUNDS", EnergyAvailable: 50);
+
+        var context = new JobExecutionContext(emptyPotionsSnapshot);
+        Assert.True(card.ShouldTrigger(context));
+
+        // When player has potions (>0), does not trigger
+        var hasPotionsContext = new JobExecutionContext(emptyPotionsSnapshot with { PotionsAvailable = 1 });
+        Assert.False(card.ShouldTrigger(hasPotionsContext));
+
+        // When in combat, yields
+        var inCombatContext = new JobExecutionContext(emptyPotionsSnapshot with { InCombat = true });
+        Assert.False(card.ShouldTrigger(inCombatContext));
+
+        // Respects telemetry facts
+        using var zeroPotionsDoc = JsonDocument.Parse("0");
+        var facts = new Dictionary<string, JsonElement> { ["potions"] = zeroPotionsDoc.RootElement };
+        var factContext = new JobExecutionContext(emptyPotionsSnapshot with { PotionsAvailable = 2 }, Facts: facts);
+        Assert.True(card.ShouldTrigger(factContext));
+    }
+
+    [Fact]
+    public void FairgroundsRefillCard_TriggersWhenLowManaAndZeroPotions()
+    {
+        var card = new FairgroundsRefillCard();
+        Assert.Equal("job.fairgrounds-refill", card.Id);
+        Assert.Equal("Minigames", card.Category);
+        Assert.Equal(14, card.Priority);
+        Assert.Equal("w101.minigame.sorcery-stones", card.MappedRoutineId);
+
+        var lowManaSnapshot = new WizardSessionSnapshot(
+            HealthRatio: 1.0, ManaRatio: 0.15, PotionsAvailable: 0,
+            BackpackCount: 10, BackpackCapacity: 80, InCombat: false, InDialogue: false,
+            CurrentZoneCode: "COMMONS", EnergyAvailable: 50);
+
+        var context = new JobExecutionContext(lowManaSnapshot);
+        Assert.True(card.ShouldTrigger(context));
+
+        // When mana is sufficient (>= 0.25), does not trigger
+        var healthyManaContext = new JobExecutionContext(lowManaSnapshot with { ManaRatio = 0.50 });
+        Assert.False(card.ShouldTrigger(healthyManaContext));
+
+        // When player has potions available, minigame refill yields to potion consumption
+        var hasPotionsContext = new JobExecutionContext(lowManaSnapshot with { PotionsAvailable = 1 });
+        Assert.False(card.ShouldTrigger(hasPotionsContext));
+
+        // Respects telemetry facts
+        using var factManaDoc = JsonDocument.Parse("0.10");
+        using var factPotionsDoc = JsonDocument.Parse("0");
+        var facts = new Dictionary<string, JsonElement>
+        {
+            ["mana.ratio"] = factManaDoc.RootElement,
+            ["potions"] = factPotionsDoc.RootElement
+        };
+        var factContext = new JobExecutionContext(lowManaSnapshot with { ManaRatio = 0.80, PotionsAvailable = 2 }, Facts: facts);
+        Assert.True(card.ShouldTrigger(factContext));
+    }
+
+    [Fact]
+    public async Task StandardJobCards_OnlineDispatch_WithGameInputLease_DispatchesOrYields()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "maelstrom-card-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+
+        try
+        {
+            using var lease = GameInputLease.Acquire("test-lease", root);
+            using var owner = GameInputLease.EnterScope(lease);
+
+            var activeCombat = new ActiveCombatCard();
+            var bossFarm = new BossGauntletFarmCard();
+            var potionRefill = new PotionMotionRefillCard();
+            var questCard = new QuestProgressionCard();
+            var gardeningCard = new GardeningCareCard();
+
+            // Scenario 1: Preconditions met and lease attached -> Dispatches JobCardStatus.Completed
+            var combatSnapshot = new WizardSessionSnapshot(
+                HealthRatio: 0.9, ManaRatio: 0.9, PotionsAvailable: 1,
+                BackpackCount: 10, BackpackCapacity: 80, InCombat: true, InDialogue: false,
+                CurrentZoneCode: "ARENA", EnergyAvailable: 50);
+            var combatContext = new JobExecutionContext(combatSnapshot, Controller: lease);
+
+            var combatResult = await activeCombat.ExecuteAsync(combatContext, CancellationToken.None);
+            Assert.Equal(JobCardStatus.Completed, combatResult);
+
+            // Out-of-combat cards with valid conditions
+            var overworldSnapshot = new WizardSessionSnapshot(
+                HealthRatio: 0.9, ManaRatio: 0.9, PotionsAvailable: 0,
+                BackpackCount: 10, BackpackCapacity: 80, InCombat: false, InDialogue: false,
+                CurrentZoneCode: "COMMONS", EnergyAvailable: 50);
+            var overworldContext = new JobExecutionContext(overworldSnapshot, Controller: lease);
+
+            var questResult = await questCard.ExecuteAsync(overworldContext, CancellationToken.None);
+            Assert.Equal(JobCardStatus.Completed, questResult);
+
+            var refillResult = await potionRefill.ExecuteAsync(overworldContext, CancellationToken.None);
+            Assert.Equal(JobCardStatus.Completed, refillResult);
+
+            var farmResult = await bossFarm.ExecuteAsync(overworldContext, CancellationToken.None);
+            Assert.Equal(JobCardStatus.Completed, farmResult);
+
+            var gardenResult = await gardeningCard.ExecuteAsync(overworldContext, CancellationToken.None);
+            Assert.Equal(JobCardStatus.Completed, gardenResult);
+
+            // Scenario 2: Preconditions NOT met -> Yields to idle even with lease attached
+            var unreadyGardenContext = new JobExecutionContext(overworldSnapshot with { EnergyAvailable = 2 }, Controller: lease);
+            var unreadyGardenResult = await gardeningCard.ExecuteAsync(unreadyGardenContext, CancellationToken.None);
+            Assert.Equal(JobCardStatus.YieldedToIdle, unreadyGardenResult);
+
+            var unreadyRefillContext = new JobExecutionContext(overworldSnapshot with { PotionsAvailable = 3 }, Controller: lease);
+            var unreadyRefillResult = await potionRefill.ExecuteAsync(unreadyRefillContext, CancellationToken.None);
+            Assert.Equal(JobCardStatus.YieldedToIdle, unreadyRefillResult);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task TowerShieldWatchdog_OnlineSafetyAbort_ExecutesCompletedWhenCorrupted()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "maelstrom-shield-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+
+        try
+        {
+            using var lease = GameInputLease.Acquire("test-shield-lease", root);
+            using var owner = GameInputLease.EnterScope(lease);
+
+            var shield = new TowerShieldWatchdog();
+
+            // Corrupted telemetry with controller attached -> Completed (safety abort signaled)
+            var corruptedSnapshot = new WizardSessionSnapshot(
+                HealthRatio: 2.5, ManaRatio: 0.9, PotionsAvailable: 1,
+                BackpackCount: 10, BackpackCapacity: 80, InCombat: false, InDialogue: false,
+                CurrentZoneCode: "COMMONS", EnergyAvailable: 50);
+            var corruptedContext = new JobExecutionContext(corruptedSnapshot, Controller: lease);
+
+            Assert.True(shield.ShouldTrigger(corruptedContext));
+            var abortStatus = await shield.ExecuteAsync(corruptedContext, CancellationToken.None);
+            Assert.Equal(JobCardStatus.Completed, abortStatus);
+
+            // Corrupted telemetry without controller -> Unsupported
+            var offlineCorruptedContext = new JobExecutionContext(corruptedSnapshot, Controller: null);
+            var offlineStatus = await shield.ExecuteAsync(offlineCorruptedContext, CancellationToken.None);
+            Assert.Equal(JobCardStatus.Unsupported, offlineStatus);
+
+            // Healthy snapshot -> YieldsToIdle
+            var healthySnapshot = new WizardSessionSnapshot(
+                HealthRatio: 0.9, ManaRatio: 0.9, PotionsAvailable: 1,
+                BackpackCount: 10, BackpackCapacity: 80, InCombat: false, InDialogue: false,
+                CurrentZoneCode: "COMMONS", EnergyAvailable: 50);
+            var healthyContext = new JobExecutionContext(healthySnapshot, Controller: lease);
+
+            Assert.False(shield.ShouldTrigger(healthyContext));
+            var healthyStatus = await shield.ExecuteAsync(healthyContext, CancellationToken.None);
+            Assert.Equal(JobCardStatus.YieldedToIdle, healthyStatus);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
     }
 }
