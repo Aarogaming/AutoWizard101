@@ -131,8 +131,8 @@ from the phase-3 slot table. HotShots carries the WAD path
 
 ### 4.2 `ResolveCombatRound` execution order — settled by xrefs, not member order
 
-New read-only script `scripts/DumpResolveRoundXrefs.java` →
-`projects/resolve-round-xrefs.txt` (exit 0). Result: `ResolveCombatRound` has 3 direct
+New read-only script `C:\Users\aarog\ghidra-tools\scripts\DumpResolveRoundXrefs.java`
+→ `C:\Users\aarog\ghidra-tools\projects\resolve-round-xrefs.txt` (exit 0). Result: `ResolveCombatRound` has 3 direct
 callers (`FUN_1420c0b50`, `WizardGraphicalClient::CommandTestSpell`, one data reference)
 and does **not** name-call the `Process*` pipeline; `ProcessWards` is called from
 `CombatSpellEffects::ProcessDamageOrHealOverTime` and `CombatResolver::PerformEffect`;
@@ -142,8 +142,9 @@ must come from this xref graph (or a deeper trace) against `w101-client.rep`.
 
 ### 4.3 Control-side offset probe — partial (Gate 1, control side still open)
 
-New read-only script `scripts/DumpClassMethods.java` →
-`projects/classdump-CombatantDataControl.c` (2,704 lines, 2 functions, exit 0). Findings
+New read-only script `C:\Users\aarog\ghidra-tools\scripts\DumpClassMethods.java`
+→ `C:\Users\aarog\ghidra-tools\projects\classdump-CombatantDataControl.c`
+(2,704 lines, 2 functions, exit 0). Findings
 in §3.1: participant pointer 1888 evidenced; card-field offsets not locatable from this
 class alone. Next step for whoever owns the profile: trace the writer of `this+0x760`
 and the card-field setters (likely via `SpellContainerInterface` or list-walk code), or
