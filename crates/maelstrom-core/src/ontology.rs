@@ -410,6 +410,12 @@ pub struct Connector {
     pub kind: ConnectorKind,
     pub traversal_cost: f64,
     pub bidirectional: bool,
+    /// Spawn landing displacement vector `(dx, dy, dz)` applied upon arrival.
+    /// Grounded in `TeleportTransitionManager` (`all-matched-decompiled.c` L204360), which parses
+    /// `TeleportTransitions.xml` & `BaseTPTrans.xml` to offset player spawn points outside portal trigger volumes.
+    pub spawn_offset: (f64, f64, f64),
+    /// Arrival orientation/yaw in radians (if specified in transition template).
+    pub spawn_yaw: Option<f64>,
 }
 
 impl Connector {
@@ -431,6 +437,8 @@ impl Connector {
             kind,
             traversal_cost: cost.max(0.01),
             bidirectional: true,
+            spawn_offset: (0.0, 0.0, 0.0),
+            spawn_yaw: None,
         }
     }
 
@@ -449,6 +457,8 @@ impl Connector {
             kind: ConnectorKind::FastTravelHome,
             traversal_cost: 0.1,
             bidirectional: false,
+            spawn_offset: (0.0, 0.0, 0.0),
+            spawn_yaw: None,
         }
     }
 
@@ -469,6 +479,8 @@ impl Connector {
             kind: ConnectorKind::DoorPortal,
             traversal_cost: ZONE_BOUNDARY_HOP_PENALTY,
             bidirectional: true,
+            spawn_offset: (0.0, 0.0, 0.0),
+            spawn_yaw: None,
         }
     }
 
@@ -489,6 +501,8 @@ impl Connector {
             kind: ConnectorKind::FastTravelCommons,
             traversal_cost: 0.1,
             bidirectional: false,
+            spawn_offset: (0.0, 0.0, 0.0),
+            spawn_yaw: None,
         }
     }
 
@@ -517,7 +531,29 @@ impl Connector {
             },
             traversal_cost: 0.1,
             bidirectional: false,
+            spawn_offset: (0.0, 0.0, 0.0),
+            spawn_yaw: None,
         }
+    }
+
+    pub fn with_spawn_offset(mut self, offset: (f64, f64, f64)) -> Self {
+        self.spawn_offset = offset;
+        self
+    }
+
+    pub fn with_spawn_yaw(mut self, yaw: f64) -> Self {
+        self.spawn_yaw = Some(yaw);
+        self
+    }
+
+    /// Computes the effective landing point in 3D coordinates taking into account the
+    /// transition spawn offset from `TeleportTransitions.xml`.
+    pub fn effective_landing_position(&self) -> (f64, f64, f64) {
+        (
+            self.target_anchor.0 + self.spawn_offset.0,
+            self.target_anchor.1 + self.spawn_offset.1,
+            self.target_anchor.2 + self.spawn_offset.2,
+        )
     }
 }
 

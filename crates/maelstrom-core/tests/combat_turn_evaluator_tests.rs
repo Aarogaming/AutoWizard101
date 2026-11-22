@@ -1093,3 +1093,52 @@ fn test_pet_will_cast_candidate_flag() {
     .as_pet_will_cast();
     assert!(card.is_pet_will_cast);
 }
+
+#[test]
+fn test_spellement_tier_path_and_serialization_metadata() {
+    // Grounded in TieredSpellManager and CombatPlanningPhaseWindow::SendCombatMove (all-matched-decompiled.c L64258)
+    // MSG_COMBATMOVE serializes SelectedTieredSpellID = param_7
+    let standard_card = CombatCardCandidate::new(
+        0,
+        "Firecat",
+        MagicSchool::Fire,
+        1,
+        SpellCardType::DamageSingle,
+    );
+    assert!(!standard_card.is_spellement());
+    assert_eq!(standard_card.tiered_spell_id(), None);
+
+    // Upgraded Firecat Tier 3 Path A (PvE damage progression)
+    let spellement_card_path_a = CombatCardCandidate::new(
+        1,
+        "Firecat",
+        MagicSchool::Fire,
+        1,
+        SpellCardType::DamageSingle,
+    )
+    .with_spellement_tier(3, SpellementPath::PathA, 100452);
+
+    assert!(spellement_card_path_a.is_spellement());
+    assert_eq!(spellement_card_path_a.tiered_spell_id(), Some(100452));
+    let tier_info = spellement_card_path_a.spellement_tier.unwrap();
+    assert_eq!(tier_info.tier, 3);
+    assert_eq!(tier_info.path, SpellementPath::PathA);
+    assert_eq!(tier_info.tiered_spell_id, 100452);
+
+    // Upgraded Firecat Tier 5 Path B (PvP utility / gambit)
+    let spellement_card_path_b = CombatCardCandidate::new(
+        2,
+        "Firecat",
+        MagicSchool::Fire,
+        1,
+        SpellCardType::DamageSingle,
+    )
+    .with_spellement_tier(5, SpellementPath::PathB, 100455);
+
+    assert!(spellement_card_path_b.is_spellement());
+    assert_eq!(spellement_card_path_b.tiered_spell_id(), Some(100455));
+    assert_eq!(
+        spellement_card_path_b.spellement_tier.unwrap().path,
+        SpellementPath::PathB
+    );
+}

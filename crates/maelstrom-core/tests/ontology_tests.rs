@@ -456,3 +456,23 @@ fn test_client_reconnect_policy_three_retry_hard_cap() {
     assert_eq!(policy.current_attempts, 0);
     assert!(policy.can_retry());
 }
+
+#[test]
+fn test_teleport_transition_spawn_offset_and_landing_position() {
+    // Grounded in TeleportTransitionManager (all-matched-decompiled.c L204360) parsing TeleportTransitions.xml
+    // Portal target anchor at (200.0, -150.0, 10.0)
+    let door = Connector::door_portal(
+        "CommonsToRavenwood",
+        "WizardCity_Commons",
+        "WizardCity_Ravenwood",
+        (1000.0, 500.0, 25.0),
+        (200.0, -150.0, 10.0),
+    )
+    .with_spawn_offset((45.0, 0.0, 0.0))
+    .with_spawn_yaw(std::f64::consts::FRAC_PI_2);
+
+    assert_eq!(door.spawn_offset, (45.0, 0.0, 0.0));
+    assert_eq!(door.spawn_yaw, Some(std::f64::consts::FRAC_PI_2));
+    // Effective landing position clears portal trigger volume
+    assert_eq!(door.effective_landing_position(), (245.0, -150.0, 10.0));
+}

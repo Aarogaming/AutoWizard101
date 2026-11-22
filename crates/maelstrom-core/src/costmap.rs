@@ -6,6 +6,13 @@
 //! 1. Static Geometry Layer (preferential routing penalties, e.g. streets vs sidewalks).
 //! 2. Footprint Inflation Layer (inscribed player/mount radius + clearance buffer).
 //! 3. Dynamic Mob Radar Layer (time-projected velocity vectors + inverse-square repulsive field).
+//!
+//! ### Architectural Provenance & Boundary Notice
+//! The Nav2 3-layer costmap is an offline research and trajectory evaluation abstraction
+//! rather than a native game client subsystem. The live Wizard101 client uses polygonal
+//! navigation graphs (`ZoneNavigationGraph`) and instantaneous forward-cone deflection
+//! (`AutobotMobAvoidance::AvoidNearestMob`, see `steering.rs`). This module is utilized for
+//! offline spatial simulations and macro corridor evaluations.
 
 use alloc::string::String;
 use alloc::vec::Vec;

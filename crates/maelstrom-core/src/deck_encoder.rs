@@ -1,5 +1,12 @@
 //! Deck Encoder / Decoder ported from Deimos-Wizard101 and ProjectMaelstrom's DeckEncoder.cs.
 //! Encodes and decodes deck strings using delimited syntax compressed with zlib and encoded in Base64.
+//!
+//! ### Architectural Provenance & Boundary Notice
+//! This module implements the offline synthetic deck serialization convention (prefixed with "W101D:")
+//! popularized by Deimos-Wizard101 and internal Maelstrom tools. Note that the live Wizard101 client
+//! binary does NOT serialize decks using this text/zlib/base64 format (live client networking uses
+//! binary DML messages such as MSG_CombatHand and HandData). This encoder is strictly an offline
+//! interchange and profile storage tool.
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;

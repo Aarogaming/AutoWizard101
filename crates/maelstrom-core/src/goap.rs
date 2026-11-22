@@ -4,6 +4,12 @@
 //! Decouples long-horizon quest progression (what to achieve) from tactical reactive
 //! Behavior Tree execution (how to execute safely while arbitrating combat and vitals).
 //! Adheres strictly to `Facts ≠ Authority ≠ Actions`.
+//!
+//! ### Architectural Provenance & Boundary Notice
+//! The Goal-Oriented Action Planner (GOAP) is an offline task decomposition and planning
+//! abstraction used by Maelstrom to chain prerequisite quest goals and vitals management.
+//! The live Wizard101 client does not use a state-space GOAP engine; its native navigation
+//! is driven by linear quest goal indices resolved through `QuestHelperThread` and nav meshes.
 
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};

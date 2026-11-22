@@ -157,6 +157,38 @@ impl BossCheatRule {
     }
 }
 
+/// Spellement upgrade path branch.
+///
+/// In Wizard101 (`TieredSpellTemplate.cpp`), spellements fork into two discrete branching paths:
+/// - `PathA`: Primary / PvE line (increased damage, accuracy, self-buffs, standard upgrades)
+/// - `PathB`: Utility / PvP line (gambits, blade/ward removal, alternative damage types, conditional triggers)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpellementPath {
+    PathA,
+    PathB,
+}
+
+/// Spellement upgrade tier and path metadata.
+///
+/// Grounded in `TieredSpellManager` and `CombatPlanningPhaseWindow::SendCombatMove` (all-matched-decompiled.c L64258),
+/// which serializes `SelectedTieredSpellID` into `MSG_COMBATMOVE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpellementTier {
+    pub tier: u8,
+    pub path: SpellementPath,
+    pub tiered_spell_id: u32,
+}
+
+impl SpellementTier {
+    pub const fn new(tier: u8, path: SpellementPath, tiered_spell_id: u32) -> Self {
+        Self {
+            tier,
+            path,
+            tiered_spell_id,
+        }
+    }
+}
+
 /// Candidate spell card in hand.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CombatCardCandidate {
@@ -171,6 +203,7 @@ pub struct CombatCardCandidate {
     pub buff_percentage: f64,
     pub heal_amount: f64,
     pub is_pet_will_cast: bool,
+    pub spellement_tier: Option<SpellementTier>,
 }
 
 impl CombatCardCandidate {
@@ -193,6 +226,7 @@ impl CombatCardCandidate {
             buff_percentage: 0.0,
             heal_amount: 0.0,
             is_pet_will_cast: false,
+            spellement_tier: None,
         }
     }
 
@@ -219,6 +253,24 @@ impl CombatCardCandidate {
     pub fn as_pet_will_cast(mut self) -> Self {
         self.is_pet_will_cast = true;
         self
+    }
+
+    pub fn with_spellement_tier(
+        mut self,
+        tier: u8,
+        path: SpellementPath,
+        tiered_spell_id: u32,
+    ) -> Self {
+        self.spellement_tier = Some(SpellementTier::new(tier, path, tiered_spell_id));
+        self
+    }
+
+    pub fn tiered_spell_id(&self) -> Option<u32> {
+        self.spellement_tier.as_ref().map(|st| st.tiered_spell_id)
+    }
+
+    pub fn is_spellement(&self) -> bool {
+        self.spellement_tier.is_some()
     }
 }
 
