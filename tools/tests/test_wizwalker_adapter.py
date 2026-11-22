@@ -15,11 +15,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import wizwalker_adapter as adapter
 
 
-def request():
+def request(operation=None):
     return dict(
         schemaVersion=1,
         runId="a" * 32,
-        operation=adapter.VERSION,
+        operation=operation or adapter.VERSION,
         enabled=True,
         networkAllowed=False,
         sourceRoot="unused",
@@ -34,6 +34,76 @@ def request():
             imageSha256="c" * 64,
         ),
     )
+
+
+def combat_request():
+    return request(adapter.COMBAT_READ_VERSION)
+
+
+SAMPLE_HAND = [
+    dict(
+        name="Fireblade",
+        typeName="Charm",
+        templateId=1,
+        spellId=2,
+        accuracy=100,
+        treasureCard=False,
+        itemCard=False,
+    )
+]
+SAMPLE_MEMBERS = [
+    dict(
+        name="Wizard",
+        isPlayer=True,
+        isMonster=False,
+        isMinion=False,
+        isBoss=False,
+        isStunned=False,
+        isDead=False,
+        templateId=3,
+        normalPips=4,
+        powerPips=1,
+        shadowPips=0,
+        health=100,
+        maxHealth=100,
+        mana=50,
+        maxMana=50,
+        level=10,
+    )
+]
+
+
+class CombatClient:
+    def __init__(
+        self,
+        in_battle=False,
+        hand=None,
+        members=None,
+        fail=False,
+        block=False,
+        hook_fails=False,
+    ):
+        self.in_battle, self.hand, self.members = in_battle, hand, members
+        self.fail, self.block, self.hook_fails = fail, block, hook_fails
+        self.hooked = False
+        self.closed = False
+
+    async def hook(self, timeout):
+        if self.hook_fails:
+            raise OSError("private diagnostic must not escape")
+        self.hooked = True
+
+    async def read(self):
+        if self.block:
+            await asyncio.sleep(100)
+        if self.fail:
+            raise OSError("private diagnostic must not escape")
+        if not self.in_battle:
+            return dict(inBattle=False, roundNumber=None, hand=None, members=None)
+        return dict(inBattle=True, roundNumber=1, hand=self.hand, members=self.members)
+
+    async def close(self):
+        self.closed = True
 
 
 class Client:
@@ -232,6 +302,163 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
         with patch("builtins.__import__", side_effect=guarded):
             self.assertEqual("observed", (await self.run_client(Client()))["status"])
+
+
+class CombatReadAdapterTests(unittest.IsolatedAsyncioTestCase):
+    async def run_combat(self, client, **kwargs):
+        return await adapter.observe_combat(
+            combat_request(),
+            lambda _: client,
+            kwargs.get("identity", lambda _: True),
+            kwargs.get("stop", lambda: False),
+        )
+
+    async def test_real_binding_only_hooks_root_window_and_duel_then_closes(self):
+        calls = []
+
+        class Backend:
+            process_id = 123
+
+            def __init__(self, hwnd):
+                calls.append(("open", hwnd))
+                self._pymem = types.SimpleNamespace(
+                    close_process=lambda: calls.append("close")
+                )
+                self.hook_handler = types.SimpleNamespace(
+                    activate_root_window_hook=self._activate("root"),
+                    activate_duel_hook=self._activate("duel"),
+                    deactivate_root_window_hook=self._deactivate("root"),
+                    deactivate_duel_hook=self._deactivate("duel"),
+                    activate_player_hook=self._forbidden("player"),
+                    activate_all_hooks=self._forbidden("all"),
+                )
+
+            def _activate(self, name):
+                async def go(timeout=None):
+                    calls.append(("activate", name))
+
+                return go
+
+            def _deactivate(self, name):
+                async def go():
+                    calls.append(("deactivate", name))
+
+                return go
+
+            def _forbidden(self, name):
+                async def go(*a, **k):
+                    raise AssertionError(f"Hook {name} must not be activated")
+
+                return go
+
+            async def in_battle(self):
+                calls.append("in_battle")
+                return False
+
+        with patch.dict(
+            sys.modules,
+            {
+                "wizwalker": types.SimpleNamespace(Client=Backend),
+                "wizwalker.combat": types.SimpleNamespace(
+                    CombatHandler=lambda client: types.SimpleNamespace(client=client)
+                ),
+            },
+        ):
+            result = await adapter.observe_combat(
+                combat_request(),
+                adapter.CombatReadClient,
+                lambda _: True,
+                lambda: False,
+            )
+        self.assertEqual("observed", result["status"])
+        self.assertFalse(result["inBattle"])
+        self.assertEqual(
+            [
+                ("open", 42),
+                ("activate", "root"),
+                ("activate", "duel"),
+                "in_battle",
+                ("deactivate", "duel"),
+                ("deactivate", "root"),
+                "close",
+            ],
+            calls,
+        )
+
+    async def test_not_in_battle_reports_no_hand_or_members(self):
+        client = CombatClient(in_battle=False)
+        result = await self.run_combat(client)
+        self.assertEqual("observed", result["status"])
+        self.assertFalse(result["inBattle"])
+        self.assertIsNone(result["hand"])
+        self.assertIsNone(result["members"])
+        self.assertTrue(client.closed)
+
+    async def test_in_battle_reports_hand_and_members(self):
+        client = CombatClient(in_battle=True, hand=SAMPLE_HAND, members=SAMPLE_MEMBERS)
+        result = await self.run_combat(client)
+        self.assertEqual("observed", result["status"])
+        self.assertTrue(result["inBattle"])
+        self.assertEqual(1, result["roundNumber"])
+        self.assertEqual(SAMPLE_HAND, result["hand"])
+        self.assertEqual(SAMPLE_MEMBERS, result["members"])
+        self.assertGreater(result["observedUtcTicks"], adapter.EPOCH_TICKS)
+
+    async def test_hook_or_read_failure_does_not_escape_as_private_detail(self):
+        for client in (
+            CombatClient(hook_fails=True),
+            CombatClient(in_battle=True, fail=True),
+        ):
+            with self.subTest(client=client):
+                result = await self.run_combat(client)
+                self.assertEqual("unavailable", result["status"])
+                self.assertIsNone(result["hand"])
+                self.assertTrue(client.closed)
+                self.assertNotIn("private", json.dumps(result))
+
+    async def test_stop_during_hook_or_read_cancels_and_closes(self):
+        client = CombatClient(in_battle=True, block=True)
+        stops = 0
+
+        def stop():
+            nonlocal stops
+            stops += 1
+            return stops >= 4
+
+        result = await self.run_combat(client, stop=stop)
+        self.assertEqual("cancelled", result["status"])
+        self.assertTrue(client.closed)
+
+    async def test_timeout_during_read_disconnects(self):
+        client = CombatClient(in_battle=True, block=True)
+        result = await self.run_combat(client)
+        self.assertEqual("timeout", result["code"])
+        self.assertIsNone(result["hand"])
+        self.assertTrue(client.closed)
+
+    async def test_failed_close_requires_recovery(self):
+        client = CombatClient(in_battle=False)
+
+        async def failing_close():
+            raise OSError("disconnect")
+
+        client.close = failing_close
+        result = await self.run_combat(client)
+        self.assertEqual("cleanup_failed", result["status"])
+        self.assertIsNone(result["hand"])
+
+    def test_select_runtime_dispatches_by_operation(self):
+        runner, factory = adapter.select_runtime(combat_request())
+        self.assertIs(adapter.observe_combat, runner)
+        self.assertIs(adapter.CombatReadClient, factory)
+
+        runner, factory = adapter.select_runtime(request())
+        self.assertIs(adapter.observe, runner)
+        self.assertIs(adapter.LoadingClient, factory)
+
+        sentinel = object()
+        _, factory = adapter.select_runtime(combat_request(), sentinel)
+        self.assertIs(sentinel, factory)
 
 
 class ContractTests(unittest.TestCase):

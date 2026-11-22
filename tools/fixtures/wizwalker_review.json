@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "adapter": "wizwalker-loading-v1",
+  "adapter": "wizwalker-loading-v1, wizwalker-combat-read-v1",
   "sourceRoot": "third_party/wizwalker/wizwalker-master/wizwalker",
   "sourceVersion": "1.8.1",
   "sourceSha256": "99f0eec7e15da862893bcf6aa3d89c3d1538c0a022c04f198d490cf383cdb2d1",
@@ -8,15 +8,30 @@
   "entryPoints": [
     "Client(window_handle)",
     "Client.is_loading()",
-    "Client._pymem.close_process()"
+    "Client.in_battle()",
+    "Client._pymem.close_process()",
+    "Client.hook_handler.activate_root_window_hook(timeout)",
+    "Client.hook_handler.activate_duel_hook(timeout)",
+    "Client.hook_handler.deactivate_root_window_hook()",
+    "Client.hook_handler.deactivate_duel_hook()",
+    "CombatHandler(client)",
+    "CombatHandler.round_number()",
+    "CombatHandler.get_cards()",
+    "CombatHandler.get_members()",
+    "CombatCard.name/type_name/template_id/spell_id/accuracy/is_treasure_card/is_item_card()",
+    "CombatMember.name/is_player/is_monster/is_minion/is_boss/is_stunned/is_dead/template_id/normal_pips/power_pips/shadow_pips/health/max_health/mana/max_mana/level()"
   ],
   "excluded": [
-    "activate_hooks",
+    "activate_hooks (the player/quest/stat/client/render/movement/drops_toggle bundle; only root_window and duel are activated)",
+    "activate_player_hook",
+    "activate_movement_teleport_hook",
     "teleport",
     "send_key",
     "mouse_handler",
+    "attempt_cast / card.cast / pass_button / draw_button / flee_button",
+    "any write_* accessor",
     "live packet operations"
   ],
-  "scope": "Source-reviewed loading observation; no live client compatibility claim.",
-  "workerSha256": "70f38c0f875bce43d78f2b94e7933cf27a9051eaadad2a73f7743a3dd23f2d19"
+  "scope": "Source-reviewed loading and read-only combat-hand/member observation (root-window and duel memory hooks only; no input dispatch, no writes, no network). No live client compatibility claim.",
+  "workerSha256": "6db350914447f923e0ecb512b86993130128b259a3bcc9892b8cbe8e3e952a47"
 }

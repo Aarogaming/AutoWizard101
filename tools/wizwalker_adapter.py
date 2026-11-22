@@ -1,4 +1,5 @@
-"""One selected-client loading observation. No generic commands or gameplay loop.
+"""Two selected-client read-only observations: loading state, and combat hand
+and member evidence. No generic commands, writes, input or gameplay loop.
 
 The native scheduler owns game-input.lock for the worker's entire lifetime.
 This trusted worker accepts one bounded stdin grant only after the parent has
@@ -19,6 +20,8 @@ import sys
 import time
 
 VERSION = "wizwalker-loading-v1"
+COMBAT_READ_VERSION = "wizwalker-combat-read-v1"
+SUPPORTED_OPERATIONS = {VERSION, COMBAT_READ_VERSION}
 EPOCH_TICKS = 621355968000000000
 
 
@@ -66,8 +69,8 @@ def validate_request(request):
         raise ValueError("Unsupported request")
     if request.get("enabled") is not True or request.get("networkAllowed") is not False:
         raise ValueError("Explicit client observation and network exclusion required")
-    if request.get("operation") != VERSION:
-        raise ValueError("Only the loading observation is implemented")
+    if request.get("operation") not in SUPPORTED_OPERATIONS:
+        raise ValueError("Unsupported observation operation")
     if set(request) != {
         "schemaVersion",
         "runId",
@@ -193,6 +196,86 @@ class LoadingClient:
         self.client._pymem.close_process()
 
 
+async def _read_card(card):
+    return dict(
+        name=await card.name(),
+        typeName=await card.type_name(),
+        templateId=await card.template_id(),
+        spellId=await card.spell_id(),
+        accuracy=await card.accuracy(),
+        treasureCard=await card.is_treasure_card(),
+        itemCard=await card.is_item_card(),
+    )
+
+
+async def _read_member(member):
+    return dict(
+        name=await member.name(),
+        isPlayer=await member.is_player(),
+        isMonster=await member.is_monster(),
+        isMinion=await member.is_minion(),
+        isBoss=await member.is_boss(),
+        isStunned=await member.is_stunned(),
+        isDead=await member.is_dead(),
+        templateId=await member.template_id(),
+        normalPips=await member.normal_pips(),
+        powerPips=await member.power_pips(),
+        shadowPips=await member.shadow_pips(),
+        health=await member.health(),
+        maxHealth=await member.max_health(),
+        mana=await member.mana(),
+        maxMana=await member.max_mana(),
+        level=await member.level(),
+    )
+
+
+class CombatReadClient:
+    """Pinned wizwalker Client plus the root-window and duel memory hooks only
+    (no player/quest/stat/client/render/movement/drops hooks). Read-only: hand
+    cards and combat members. No activate_hooks() bundle, cast, input, write,
+    teleport or network API; writes nothing to the client and sends nothing to
+    any server."""
+
+    def __init__(self, target):
+        from wizwalker import Client
+        from wizwalker.combat import CombatHandler
+
+        self.client = Client(target["handle"])
+        if self.client.process_id != target["processId"]:
+            self.client._pymem.close_process()
+            raise ValueError("Client target changed")
+        self.combat = CombatHandler(self.client)
+        self._root_hooked = False
+        self._duel_hooked = False
+
+    async def hook(self, timeout):
+        await self.client.hook_handler.activate_root_window_hook(timeout=timeout)
+        self._root_hooked = True
+        await self.client.hook_handler.activate_duel_hook(timeout=timeout)
+        self._duel_hooked = True
+
+    async def read(self):
+        in_battle = await self.client.in_battle()
+        if not in_battle:
+            return dict(inBattle=False, roundNumber=None, hand=None, members=None)
+        round_number = await self.combat.round_number()
+        hand = [await _read_card(card) for card in await self.combat.get_cards()]
+        members = [
+            await _read_member(member) for member in await self.combat.get_members()
+        ]
+        return dict(inBattle=True, roundNumber=round_number, hand=hand, members=members)
+
+    async def close(self):
+        # Unhook what this adapter activated, then close the process handle
+        # the same way LoadingClient does, rather than Client.close's broader
+        # hook lifecycle.
+        if self._duel_hooked:
+            await self.client.hook_handler.deactivate_duel_hook()
+        if self._root_hooked:
+            await self.client.hook_handler.deactivate_root_window_hook()
+        self.client._pymem.close_process()
+
+
 async def observe(request, factory, identity, stop, prepare=lambda: None):
     validate_request(request)
     started = time.monotonic()
@@ -283,7 +366,136 @@ async def observe(request, factory, identity, stop, prepare=lambda: None):
     return result
 
 
-def main(factory=LoadingClient, identity=current_target, prepare=prepare_backend):
+async def observe_combat(request, factory, identity, stop, prepare=lambda: None):
+    validate_request(request)
+    started = time.monotonic()
+    result = dict(
+        schemaVersion=1,
+        runId=request["runId"],
+        operation=COMBAT_READ_VERSION,
+        sourceSha256=request["sourceSha256"],
+        target=request["target"],
+        status="unavailable",
+        code="not-started",
+        inBattle=None,
+        roundNumber=None,
+        hand=None,
+        members=None,
+        observedUtcTicks=0,
+        durationMs=0,
+        cleanupConfirmed=True,
+    )
+    client = None
+    try:
+        if stop():
+            result.update(status="cancelled", code="cancelled-before-open")
+            return result
+        if not identity(request["target"]):
+            raise ValueError("Selected target changed")
+        prepare()
+        if stop() or not identity(request["target"]):
+            raise ValueError("Target or session changed before open")
+        if time.monotonic() - started >= request["timeoutSeconds"]:
+            raise TimeoutError("Preparation exceeded budget")
+        result["cleanupConfirmed"] = False
+        client = factory(request["target"])
+
+        async def hook_and_read():
+            remaining = max(
+                0.1, request["timeoutSeconds"] - (time.monotonic() - started)
+            )
+            await client.hook(remaining)
+            return await client.read()
+
+        task = asyncio.create_task(hook_and_read())
+        try:
+            while not task.done():
+                if stop():
+                    result.update(status="cancelled", code="cancelled")
+                    break
+                if not identity(request["target"]):
+                    raise ValueError("Selected target changed")
+                if time.monotonic() - started >= request["timeoutSeconds"]:
+                    raise TimeoutError("Observation timed out")
+                await asyncio.wait([task], timeout=0.05)
+            else:
+                value = task.result()
+                if (
+                    type(value) is not dict
+                    or type(value.get("inBattle")) is not bool
+                    or (
+                        value["inBattle"]
+                        and (
+                            type(value.get("hand")) is not list
+                            or type(value.get("members")) is not list
+                        )
+                    )
+                ):
+                    raise ValueError("Unknown combat read shape")
+                if stop() or not identity(request["target"]):
+                    raise ValueError("Target or session changed after read")
+                if time.monotonic() - started >= request["timeoutSeconds"]:
+                    raise TimeoutError("Observation exceeded budget")
+                result.update(
+                    status="observed",
+                    code="combat-state-observed",
+                    inBattle=value["inBattle"],
+                    roundNumber=value["roundNumber"],
+                    hand=value["hand"],
+                    members=value["members"],
+                    observedUtcTicks=utc_ticks(),
+                )
+        finally:
+            if not task.done():
+                task.cancel()
+            try:
+                await task
+            except (Exception, asyncio.CancelledError):
+                pass
+    except Exception as error:
+        # Fixed codes; no memory bytes, private state, paths or traceback in reports.
+        result.update(
+            status="unavailable",
+            code=(
+                "timeout"
+                if isinstance(error, TimeoutError)
+                else (
+                    "dependency-unavailable"
+                    if isinstance(error, DependencyUnavailable)
+                    else "observation-unavailable"
+                )
+            ),
+            inBattle=None,
+            roundNumber=None,
+            hand=None,
+            members=None,
+        )
+    finally:
+        if client is not None:
+            try:
+                await asyncio.wait_for(client.close(), timeout=2)
+                result["cleanupConfirmed"] = True
+            except Exception:
+                result.update(
+                    status="cleanup_failed",
+                    code="disconnect-unconfirmed",
+                    inBattle=None,
+                    roundNumber=None,
+                    hand=None,
+                    members=None,
+                )
+        result["durationMs"] = int((time.monotonic() - started) * 1000)
+    return result
+
+
+def select_runtime(request, factory=None):
+    """Pick the read-only runner and client factory for this request's operation."""
+    if request["operation"] == COMBAT_READ_VERSION:
+        return observe_combat, factory or CombatReadClient
+    return observe, factory or LoadingClient
+
+
+def main(factory=None, identity=current_target, prepare=prepare_backend):
     parser = argparse.ArgumentParser()
     parser.add_argument("--directory", required=True)
     args = parser.parse_args()
@@ -293,14 +505,15 @@ def main(factory=LoadingClient, identity=current_target, prepare=prepare_backend
     if len(raw) > 32768:
         raise ValueError("Request exceeds budget")
     request = validate_request(json.loads(raw))
+    runner, chosen_factory = select_runtime(request, factory)
 
     async def run():
         asyncio.get_running_loop().set_default_executor(
             ThreadPoolExecutor(max_workers=1)
         )
-        return await observe(
+        return await runner(
             request,
-            factory,
+            chosen_factory,
             identity,
             lambda: (directory / "stop.request").exists(),
             lambda: prepare(request, directory),

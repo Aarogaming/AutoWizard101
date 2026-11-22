@@ -42,7 +42,7 @@ internal static class WizwalkerOperation
     internal const string Id = "w101.wizwalker-observe";
     internal const string Version = "wizwalker-loading-v1";
     internal const string SourceSha256 = "99f0eec7e15da862893bcf6aa3d89c3d1538c0a022c04f198d490cf383cdb2d1";
-    internal const string WorkerSha256 = "70f38c0f875bce43d78f2b94e7933cf27a9051eaadad2a73f7743a3dd23f2d19";
+    internal const string WorkerSha256 = "6db350914447f923e0ecb512b86993130128b259a3bcc9892b8cbe8e3e952a47";
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly WizwalkerRuntime Runtime = new(target => target.IsCurrent(), WizwalkerWorker.ExecuteAsync);
 
