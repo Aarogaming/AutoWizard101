@@ -12,11 +12,29 @@ internal sealed record W101ModuleCardAdapter(
 /// but those cards cannot enter an input path until an adapter is registered.</summary>
 internal static class JobDeckRoutines
 {
+    internal const string FairgroundsPrefix = "w101.minigame.";
+
+    internal static W101FairgroundsGame? FairgroundsGame(JobCardSpec card)
+    {
+        if (!card.RoutineId.StartsWith(FairgroundsPrefix, StringComparison.Ordinal)) return null;
+        var id = card.RoutineId[FairgroundsPrefix.Length..];
+        return id switch
+        {
+            "conjuration" => W101FairgroundsGame.Conjuration,
+            "potion-motion" => W101FairgroundsGame.PotionMotion,
+            "dueling-diego" => W101FairgroundsGame.DuelingDiego,
+            _ => W101FairgroundsGame.ForInspection(id)
+        };
+    }
+
     internal static JobRoutine[] Create(Func<JobCardSpec, JobFacts?, PreparedDeckJob>? quest = null,
         W101ModuleCardAdapter? w101Modules = null, Func<JobCardSpec, JobFacts?, PreparedDeckJob>? travel = null,
         Func<JobCardSpec, JobFacts?, PreparedDeckJob>? dance = null, Func<JobCardSpec, JobFacts?, string?>? danceBlock = null,
         Func<JobCardSpec, JobFacts?, PreparedDeckJob>? battle = null, Func<JobCardSpec, JobFacts?, string?>? battleBlock = null,
-        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? fairgrounds = null, Func<JobCardSpec, JobFacts?, string?>? fairgroundsBlock = null)
+        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? fairgrounds = null, Func<JobCardSpec, JobFacts?, string?>? fairgroundsBlock = null,
+        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? potions = null, Func<JobCardSpec, JobFacts?, string?>? potionsBlock = null,
+        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? inventory = null, Func<JobCardSpec, JobFacts?, string?>? inventoryBlock = null,
+        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? farming = null, Func<JobCardSpec, JobFacts?, string?>? farmingBlock = null)
     {
         var routines = new List<JobRoutine>
         {
@@ -74,10 +92,34 @@ internal static class JobDeckRoutines
         Planned("w101.pet.maze", "Pet Maze", "Pet Games", "paw", "Maze training.", new JobOption("snacks", "Snack policy", "choice:none,suggest", false, "none"));
         Planned("w101.pet.cannon", "Pet Cannon", "Pet Games", "fire", "Cannon training.", new JobOption("snacks", "Snack policy", "choice:none,suggest", false, "none"));
         Planned("w101.pet.dropping", "Gobbler Drop", "Pet Games", "paw", "Catch the falling food.", new JobOption("snacks", "Snack policy", "choice:none,suggest", false, "none"));
-        foreach (var (id, title, icon) in new[] { ("skull-riders", "Skull Riders", "skull"), ("sorcery-stones", "Sorcery Stones", "stones"),
-            ("doodle-doug", "Doodle Doug", "shovel"), ("conjuration", "Conjuration", "cards"), ("hot-shots", "Hot Shots", "fire"),
-            ("choo-choo-zoo", "Choo-Choo Zoo", "train"), ("dueling-diego", "Dueling Diego", "sword") })
-            Planned("w101.minigame." + id, title, "Minigames", icon, "A separate minigame card. Recognition and full-visit qualification are required before deck execution.");
+        void FairgroundsCard(W101FairgroundsGame game, string icon, string scope, string description,
+            Action<JobCardSpec> validate, params JobOption[] options) =>
+            routines.Add(new(new(FairgroundsPrefix + game.Id, game.Name, "Minigames", icon, "wizard101",
+                fairgrounds is null ? "Preparation only · live Fairgrounds runtime not connected" : scope,
+                fairgrounds is not null, true, options, description), validate, (card, facts) =>
+                {
+                    validate(card);
+                    if (fairgroundsBlock?.Invoke(card, facts) is { } reason) throw new InvalidOperationException(reason);
+                    return fairgrounds?.Invoke(card, facts) ?? throw new InvalidOperationException("No trusted Fairgrounds visit runtime is connected.");
+                }, fairgroundsBlock));
+        foreach (var (game, icon) in new[] { (W101FairgroundsGame.SkullRiders, "skull"), (W101FairgroundsGame.SorceryStones, "stones"),
+            (W101FairgroundsGame.DoodleDoug, "shovel"), (W101FairgroundsGame.HotShots, "fire"), (W101FairgroundsGame.ChooChooZoo, "train") })
+            FairgroundsCard(game, icon, "Instructions capture", "Open the named instructions, save evidence, close the panel and verify native Idle.", _ => { });
+        FairgroundsCard(W101FairgroundsGame.DuelingDiego, "sword", "Gameplay capture", "Record the opening board and verify the return to native Idle.", _ => { });
+        FairgroundsCard(W101FairgroundsGame.Conjuration, "cards", "Preview capture or configured full game",
+            "Record a preview or use a selected matcher profile to play. Both modes verify the return to native Idle.", card =>
+            {
+                var mode = card.Settings?.GetValueOrDefault("mode") ?? "preview";
+                if (mode is not ("preview" or "full-game")) throw new InvalidDataException("Choose preview or full-game mode.");
+                var profile = card.Settings?.GetValueOrDefault("matchProfile");
+                var level = card.Settings?.GetValueOrDefault("stopLevel");
+                if (mode == "full-game" && string.IsNullOrWhiteSpace(profile))
+                    throw new InvalidDataException("Select a Conjuration matcher profile for Full game.");
+                if (!string.IsNullOrWhiteSpace(level) && (mode != "full-game" ||
+                    !int.TryParse(level, out var stop) || !W101FairgroundsRuntime.SupportsConjurationStopLevel(stop)))
+                    throw new InvalidDataException("A stop level from 2 to 5 requires Full game.");
+            }, new("mode", "Visit mode", "choice:preview,full-game", false, "preview"),
+            new("matchProfile", "Matcher profile", "file"), new("stopLevel", "Optional stop level (2–5)", "text"));
         void ValidatePotionMotion(JobCardSpec card)
         {
             var mode = card.Settings?.GetValueOrDefault("refillMode", "refill-potions") ?? "refill-potions";
@@ -88,20 +130,11 @@ internal static class JobDeckRoutines
             if (!int.TryParse(card.Settings?.GetValueOrDefault("timeoutSeconds", "120") ?? "120", out var timeout) || timeout is < 30 or > 300)
                 throw new InvalidDataException("Timeout must be 30–300 seconds.");
         }
-        routines.Add(new(new("w101.minigame.potion-motion", "Potion Motion", "Minigames", "potion", "wizard101",
-            fairgrounds is null ? "Preparation only · live Fairgrounds visit runtime not connected" : "Full game candidate · fresh visit evidence required",
-            fairgrounds is not null, true, [
-                new("refillMode", "Refill mode", "choice:refill-potions,target-score,full-game", false, "refill-potions"),
-                new("targetScore", "Target score (100–1,000,000)", "text", false, "1000"),
-                new("timeoutSeconds", "Timeout (seconds)", "text", false, "120")
-            ],
-            "Play one bounded Potion Motion visit and verify matching, Rewards, kiosk exit and native Idle. Refill and target-score modes are pending verification."),
-            ValidatePotionMotion, (card, facts) =>
-            {
-                ValidatePotionMotion(card);
-                if (fairgroundsBlock?.Invoke(card, facts) is { } reason) throw new InvalidOperationException(reason);
-                return fairgrounds?.Invoke(card, facts) ?? throw new InvalidOperationException("No trusted Fairgrounds visit runtime is connected.");
-            }, fairgroundsBlock));
+        FairgroundsCard(W101FairgroundsGame.PotionMotion, "potion", "Full game candidate · fresh visit evidence required",
+            "Play one bounded Potion Motion visit and verify matching, Rewards, kiosk exit and native Idle. Refill and target-score modes are pending verification.",
+            ValidatePotionMotion, new("refillMode", "Refill mode", "choice:refill-potions,target-score,full-game", false, "refill-potions"),
+            new("targetScore", "Target score (100–1,000,000)", "text", false, "1000"),
+            new("timeoutSeconds", "Timeout (seconds)", "text", false, "120"));
         void BoundModule(string id, string title, string kind, string icon, string description, params JobOption[] options)
         {
             string? Ready(JobCardSpec card, JobFacts? facts) =>
@@ -138,9 +171,24 @@ internal static class JobDeckRoutines
             new("wizardName", "Exact wizard name", "text", true),
             new("school", "School", "text", true), new("level", "Level", "text", true),
             new("houseProfile", "Wizard house profile", "text", true));
-        Planned("w101.potions", "Potions", "Maintenance", "potion", "Use a potion only with verified resources and outcome.");
-        Planned("w101.inventory", "Inventory", "Maintenance", "cards", "Protected-item selling and restocking; not enabled by this card.");
-        Planned("w101.farming", "Farming", "Farming", "shovel", "Resource-aware collection and farming. Configure allowed areas and targets.");
+        void RoutineModule(string id, string title, string category, string icon, string description,
+            Func<JobCardSpec, JobFacts?, PreparedDeckJob>? adapter, Func<JobCardSpec, JobFacts?, string?>? block,
+            params JobOption[] options) =>
+            routines.Add(new(new(id, title, category, icon, "wizard101",
+                adapter is null ? "Preparation only · live adapter not connected" : "Connected routine · verified receipts required",
+                adapter is not null, true, options, description),
+                _ => { }, (card, facts) =>
+                {
+                    if (block?.Invoke(card, facts) is { } reason) throw new InvalidOperationException(reason);
+                    return adapter?.Invoke(card, facts) ?? throw new InvalidOperationException($"No trusted runtime connected for {id}.");
+                }, block));
+
+        RoutineModule("w101.potions", "Potions", "Maintenance", "potion", "Use a potion only with verified resources and outcome.",
+            potions, potionsBlock);
+        RoutineModule("w101.inventory", "Inventory", "Maintenance", "cards", "Protected-item selling and restocking; not enabled by this card.",
+            inventory, inventoryBlock);
+        RoutineModule("w101.farming", "Farming", "Farming", "shovel", "Resource-aware collection and farming. Configure allowed areas and targets.",
+            farming, farmingBlock);
         void ValidateBattle(JobCardSpec card)
         {
             if (!int.TryParse(card.Settings?.GetValueOrDefault("maxTurns", "6") ?? "6", out var turns) || turns is < 1 or > 12)

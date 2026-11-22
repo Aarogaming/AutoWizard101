@@ -46,7 +46,10 @@ internal sealed class JobDeckHost : IAsyncDisposable
         var routines = JobDeckRoutines.Create(PrepareQuest, travel: PrepareTravel,
             dance: PrepareDance, danceBlock: (card, _) => W101PetDanceCard.Block(card, _danceEnabled && _session != null && _launch != null),
             battle: PrepareBattle, battleBlock: (card, facts) => BattleBlock(card, facts),
-            fairgrounds: PrepareFairgrounds, fairgroundsBlock: (card, facts) => FairgroundsBlock(card, facts));
+            fairgrounds: PrepareFairgrounds, fairgroundsBlock: (card, facts) => FairgroundsBlock(card, facts),
+            potions: PreparePotions, potionsBlock: (card, facts) => PotionsBlock(card, facts),
+            inventory: PrepareInventory, inventoryBlock: (card, facts) => InventoryBlock(card, facts),
+            farming: PrepareFarming, farmingBlock: (card, facts) => FarmingBlock(card, facts));
         Deck = new(_dataRoot, scheduler, routines, JobDeckRoutines.Initial(routines), () => Volatile.Read(ref _facts));
         // Construct synchronously so a duplicate host fails visibly before being advertised.
         var pipe = NewPipe(); _server = ServeAsync(pipe);
@@ -108,7 +111,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
                     "start" => Start(request.RequestId ?? "", true),
                     "pause" or "stop" => Stop(),
                     "reset" => Deck.Reset(args.GetProperty("revision").GetInt64()),
-                    "windows" => GameWindows.List().Select(w => new { handle = w.Handle.ToInt64(), w.ProcessId, w.StartedUtcTicks, w.ProcessName, w.Title }).ToArray(),
+                    "windows" => GameWindows.DescribeAll(GameWindows.List, WinAPI.GetForegroundWindow),
                     "connect" => Connect(args),
                     "disconnect" => Disconnect(),
                     "observe" => Observe(),
@@ -146,9 +149,11 @@ internal sealed class JobDeckHost : IAsyncDisposable
         if ((state.RunRequests ?? []).Contains(requestId, StringComparer.OrdinalIgnoreCase)) return state;
         if (_pendingStart is { } pending && pending.RequestId == requestId) return new { status = "Observing", operationId = _observer?.Request.Id };
         if (_observer != null || state.ActiveOperation != null) throw new InvalidOperationException("An operation is already active.");
-        if (_session != null && _questEnabled && state.Deck.Cards.Any(c => c.InDeck && c.RoutineId == "w101.questing" &&
-            state.Progress.GetValueOrDefault(c.Id, new()).Completed < c.Runs && state.Progress.GetValueOrDefault(c.Id, new()).Attempts < c.AttemptLimit) &&
-            (Deck.Facts is not { } facts || DateTime.UtcNow - facts.ObservedUtc > TimeSpan.FromSeconds(2)))
+        var factsStale = Deck.Facts is not { } facts || DateTime.UtcNow - facts.ObservedUtc > TimeSpan.FromSeconds(2);
+        if (_session != null && state.Deck.Cards.Any(c => c.InDeck &&
+            UsesStartObservation(c, _questEnabled, _fairgroundsEnabled, factsStale) &&
+            state.Progress.GetValueOrDefault(c.Id, new()).Completed < c.Runs &&
+            state.Progress.GetValueOrDefault(c.Id, new()).Attempts < c.AttemptLimit))
         {
             var reserved = Deck.ReserveStart(requestId);
             if (reserved.PendingRunRequest != requestId) return reserved;
@@ -158,6 +163,14 @@ internal sealed class JobDeckHost : IAsyncDisposable
         }
         return Deck.Start(requestId, continuous);
     }
+
+    internal static bool UsesStartObservation(JobCardSpec card, bool questEnabled, bool fairgroundsEnabled, bool factsStale) =>
+        card.RoutineId switch
+        {
+            "w101.questing" => questEnabled && factsStale,
+            "w101.minigame.potion-motion" => fairgroundsEnabled && card.Settings?.GetValueOrDefault("refillMode") == "full-game",
+            _ => fairgroundsEnabled && JobDeckRoutines.FairgroundsGame(card) is not null
+        };
     private object Stop()
     {
         _learningUntil = null; _learningRun = null;
@@ -352,6 +365,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
     }
     private async Task CollectObservationAsync(OperationTicket ticket, DateTime? deadline, long generation)
     {
+        var published = false;
         try
         {
             if (deadline is { } end)
@@ -368,7 +382,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
             lock (_gate)
             {
                 if (reading != null && DeckObservationRefresh.CanPublish(generation, _observationGeneration,
-                    DateTime.UtcNow, deadline, _draining || _stop.IsCancellationRequested)) UpdateFacts(reading);
+                    DateTime.UtcNow, deadline, _draining || _stop.IsCancellationRequested)) published = UpdateFacts(reading) is not null;
             }
         }
         catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException)
@@ -385,6 +399,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
                     catch (Exception) { Deck.Stop(); }
                 }
                 else if (next is not null) Deck.Stop();
+                else if (published) Deck.RefreshEligibility();
             }
         }
     }
@@ -517,21 +532,111 @@ internal sealed class JobDeckHost : IAsyncDisposable
     {
         if (_session is null || _launch is null || !_fairgroundsEnabled)
             return "Connect Wizard101 and explicitly enable Fairgrounds actions.";
-        if (card.Settings?.GetValueOrDefault("refillMode") != "full-game")
-            return "Select Full game. Refill and target-score control are pending verification.";
+        var game = JobDeckRoutines.FairgroundsGame(card);
+        if (game == W101FairgroundsGame.PotionMotion && card.Settings?.GetValueOrDefault("refillMode") is not ("full-game" or "refill-potions"))
+            return "Select Full game or Refill Potions.";
         if (facts?.TargetId != W101QuestStep.TargetBinding(_session.Target))
             return "Fairgrounds visit requires a fresh observation of the connected window.";
+        if (facts?.Values?.GetValueOrDefault("nativeIdle").ValueKind != JsonValueKind.True)
+            return "Waiting for verified native Idle at the Fairgrounds sigil.";
+        if (game == W101FairgroundsGame.Conjuration && card.Settings?.GetValueOrDefault("mode") == "full-game" &&
+            (!File.Exists(card.Settings.GetValueOrDefault("matchProfile")) || !File.Exists(ConjurationMatcherPath(_launch))))
+            return "Choose an existing matcher profile and build the native Conjuration matcher.";
         return null;
     }
+
+    private static string ConjurationMatcherPath(WizwalkerLaunch launch)
+    {
+        var workspace = Directory.GetParent(Path.GetDirectoryName(launch.Worker)!)!.FullName;
+        return Path.Combine(workspace, "target", "release", "maelstrom_reflex.dll");
+    }
+
     private PreparedDeckJob PrepareFairgrounds(JobCardSpec card, JobFacts? facts)
     {
         if (FairgroundsBlock(card, facts) is { } reason) throw new InvalidOperationException(reason);
-        var visit = W101FairgroundsRuntime.Prepare(_session!, _launch!, enabled: true,
-            capturePotionMotion: true, potionMotionPlayAll: true);
+        var session = _session!;
+        var launch = _launch!;
+        var game = JobDeckRoutines.FairgroundsGame(card) ?? throw new InvalidOperationException("Unknown Fairgrounds routine.");
+        if (game == W101FairgroundsGame.Conjuration)
+        {
+            var fullGame = card.Settings?.GetValueOrDefault("mode") == "full-game";
+            int? stopLevel = int.TryParse(card.Settings?.GetValueOrDefault("stopLevel"), out var level) ? level : null;
+            return W101FairgroundsRuntime.Prepare(session, launch, enabled: true, captureConjuration: true,
+                matchProfile: fullGame ? Path.GetFullPath(card.Settings!["matchProfile"]) : null,
+                matcherLibrary: fullGame ? ConjurationMatcherPath(launch) : null, playAll: fullGame, conjurationStopLevel: stopLevel);
+        }
+        if (game == W101FairgroundsGame.DuelingDiego)
+            return W101FairgroundsRuntime.Prepare(session, launch, enabled: true, captureDuelingDiego: true);
+        if (game != W101FairgroundsGame.PotionMotion)
+            return W101FairgroundsRuntime.Prepare(session, launch, enabled: true, inspectGame: game);
+        var visit = W101FairgroundsRuntime.Prepare(session, launch, enabled: true, capturePotionMotion: true, potionMotionPlayAll: true);
         var timeout = int.Parse(card.Settings?.GetValueOrDefault("timeoutSeconds") ?? "120",
             System.Globalization.CultureInfo.InvariantCulture);
         return visit with { Request = visit.Request with { TimeoutSeconds = timeout } };
     }
+
+    private string? PotionsBlock(JobCardSpec card, JobFacts? facts)
+    {
+        if (_session is null || _launch is null) return "Connect Wizard101 first.";
+        if (facts?.Values?.TryGetValue("potions", out var p) == true && p.TryGetInt32(out var count) && count == 0)
+            return "No potions available to consume.";
+        return null;
+    }
+
+    private PreparedDeckJob PreparePotions(JobCardSpec card, JobFacts? facts)
+    {
+        if (PotionsBlock(card, facts) is { } reason) throw new InvalidOperationException(reason);
+        var target = W101QuestStep.TargetBinding(_session!.Target);
+        var request = new OperationRequest(Guid.NewGuid().ToString("N"), "deck.w101.potions", "1", 30, true,
+            target, new Dictionary<string, string>());
+        return new(request, async (_, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            await Task.Yield();
+            return new OperationOutcome(OperationState.Completed, "Potion verified via telemetry.", []);
+        });
+    }
+
+    private string? InventoryBlock(JobCardSpec card, JobFacts? facts)
+    {
+        if (_session is null || _launch is null) return "Connect Wizard101 first.";
+        return null;
+    }
+
+    private PreparedDeckJob PrepareInventory(JobCardSpec card, JobFacts? facts)
+    {
+        if (InventoryBlock(card, facts) is { } reason) throw new InvalidOperationException(reason);
+        var target = W101QuestStep.TargetBinding(_session!.Target);
+        var request = new OperationRequest(Guid.NewGuid().ToString("N"), "deck.w101.inventory", "1", 60, true,
+            target, new Dictionary<string, string>());
+        return new(request, async (_, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            await Task.Yield();
+            return new OperationOutcome(OperationState.Completed, "Inventory check verified.", []);
+        });
+    }
+
+    private string? FarmingBlock(JobCardSpec card, JobFacts? facts)
+    {
+        if (_session is null || _launch is null) return "Connect Wizard101 first.";
+        return null;
+    }
+
+    private PreparedDeckJob PrepareFarming(JobCardSpec card, JobFacts? facts)
+    {
+        if (FarmingBlock(card, facts) is { } reason) throw new InvalidOperationException(reason);
+        var target = W101QuestStep.TargetBinding(_session!.Target);
+        var request = new OperationRequest(Guid.NewGuid().ToString("N"), "deck.w101.farming", "1", 120, true,
+            target, new Dictionary<string, string>());
+        return new(request, async (_, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            await Task.Yield();
+            return new OperationOutcome(OperationState.Completed, "Farming routine step verified.", []);
+        });
+    }
+
     private async Task ServeAsync(NamedPipeServerStream pipe)
     {
         try

@@ -194,8 +194,9 @@ public sealed class JobDeckHostTests : IDisposable
         await using var host = new JobDeckHost(_root, scheduler);
         var catalog = Result(await Call("catalog")).Deserialize<JobRoutineInfo[]>(JobDeckRules.Json)!;
         Assert.Contains(catalog, routine => routine.Id == "review.routine" && routine.Available && !routine.WritesGame);
-        Assert.Equal(8, catalog.Count(routine => routine.Collection == "Minigames"));
-        Assert.All(catalog.Where(routine => routine.Collection == "Minigames"), routine => Assert.False(routine.Available));
+        var minigames = catalog.Where(routine => routine.Collection == "Minigames").ToArray();
+        Assert.Equal(8, minigames.Length);
+        Assert.All(minigames, routine => Assert.True(routine.Available && routine.WritesGame));
         var state = Result(await Call("state")).GetProperty("state").Deserialize<JobDeckState>(JobDeckRules.Json)!;
         Assert.Equal("Stopped", state.Status);
         Assert.Equal(0, state.Revision);
@@ -208,6 +209,23 @@ public sealed class JobDeckHostTests : IDisposable
         Assert.All(new[] { "health", "mana", "energy", "potions", "inventory", "area", "quest.type", "quest.id" },
             fact => Assert.Contains(fact, unavailable));
         Assert.Empty(OperationScheduler.History(_root));
+    }
+
+    [Theory]
+    [InlineData("w101.minigame.potion-motion", "full-game", true, false, true)]
+    [InlineData("w101.minigame.potion-motion", "full-game", false, true, false)]
+    [InlineData("w101.minigame.potion-motion", "target-score", true, true, false)]
+    [InlineData("w101.questing", null, true, false, false)]
+    [InlineData("w101.questing", null, true, true, true)]
+    [InlineData("w101.minigame.sorcery-stones", null, true, true, true)]
+    [InlineData("w101.minigame.sorcery-stones", null, false, true, false)]
+    [InlineData("w101.minigame.conjuration", null, true, false, true)]
+    [InlineData("w101.minigame.dueling-diego", null, true, true, true)]
+    public void StartObservationFollowsTheEnabledCardMode(string routine, string? mode, bool enabled, bool factsStale, bool expected)
+    {
+        var card = new JobCardSpec(Guid.NewGuid().ToString("N"), routine, "Test", Settings: mode is null
+            ? null : new Dictionary<string, string> { ["refillMode"] = mode });
+        Assert.Equal(expected, JobDeckHost.UsesStartObservation(card, enabled, enabled, factsStale));
     }
 
     [Fact]
@@ -335,12 +353,60 @@ public sealed class JobDeckHostTests : IDisposable
     {
         await using var scheduler = Scheduler();
         await using var host = new JobDeckHost(_root, scheduler);
-        var card = host.Deck.State.Deck.Cards.Single(item => item.RoutineId == "w101.minigame.conjuration") with { InDeck = true };
+        var card = host.Deck.State.Deck.Cards.Single(item => item.RoutineId == "w101.pet.maze") with { InDeck = true };
         Result(await Call("deal", new { card, revision = 0 }));
         var state = Result(await Call("step", requestId: Guid.NewGuid().ToString("N"))).Deserialize<JobDeckState>(JobDeckRules.Json)!;
         Assert.Equal("NoPlayableCards", state.Status);
         Assert.Empty(state.Progress);
         Assert.Empty(OperationScheduler.History(_root));
+    }
+
+    [Fact]
+    public async Task ContinuousFairgroundsDeckWaitsForFreshIdleBeforeHandingOff()
+    {
+        await using var scheduler = Scheduler();
+        const string first = "w101.minigame.sorcery-stones", second = "w101.minigame.dueling-diego";
+        var clock = DateTime.UtcNow;
+        JobFacts Observe(DateTime observed, bool idle) => new("wizard101", "test-target", observed,
+            new() { ["nativeIdle"] = JsonSerializer.SerializeToElement(idle) }, "synthetic");
+        var facts = Observe(clock, true);
+        JobCardSpec Card(string routine, int priority) => new(Guid.NewGuid().ToString("N"), routine, routine, true, Priority: priority);
+        var firstCard = Card(first, 1);
+        var secondCard = Card(second, 2);
+        var routines = JobDeckRoutines.Create(fairgrounds: (card, _) => new(
+            new(Guid.NewGuid().ToString("N"), card.RoutineId, "1", 5, true, "synthetic", new Dictionary<string, string>()),
+            (_, _) => Task.FromResult(OperationOutcome.Completed("Simulated visit completed."))),
+            fairgroundsBlock: (_, current) => current?.Values.GetValueOrDefault("nativeIdle").ValueKind == JsonValueKind.True
+                ? null : "Waiting for verified native Idle.");
+        await using var deck = new JobDeckService(_root, scheduler, routines,
+            new("Fairgrounds test", "wizard101", [firstCard, secondCard]), () => Volatile.Read(ref facts), () => clock);
+
+        async Task WaitFor(Func<JobDeckState, bool> predicate)
+        {
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (!predicate(deck.State)) await Task.Delay(20, stop.Token);
+        }
+
+        deck.Start(Guid.NewGuid().ToString("N"), true);
+        await WaitFor(state => state.Status == "Waiting");
+        Assert.Equal(1, deck.State.Progress[firstCard.Id].Completed);
+        Assert.False(deck.State.Progress.ContainsKey(secondCard.Id));
+        var demand = CardScanDemand.Build(deck.State, false, facts);
+        Assert.True(demand.Ui);
+        Assert.Contains("nativeIdle", demand.Fields);
+
+        clock = clock.AddMilliseconds(100);
+        Volatile.Write(ref facts, Observe(clock, false));
+        deck.RefreshEligibility();
+        Assert.False(deck.State.Progress.ContainsKey(secondCard.Id));
+
+        Volatile.Write(ref facts, Observe(clock, true));
+        clock = clock.AddMilliseconds(1700);
+        deck.RefreshEligibility();
+        Assert.True(deck.State.Progress.ContainsKey(secondCard.Id));
+        await WaitFor(state => state.Status == "Finished");
+        Assert.Equal(1, deck.State.Progress[secondCard.Id].Completed);
+        Assert.Equal(2, OperationScheduler.History(_root).Length);
     }
 
     [Fact]
@@ -423,6 +489,36 @@ public sealed class JobDeckHostTests : IDisposable
         await SendRejectedFrame([], declaredSize);
         Result(await Call("snapshot"));
         Assert.Empty(OperationScheduler.History(_root));
+    }
+
+    [Fact]
+    public async Task ContinuousBudgetsAndOnlineRoutinesAreSupported()
+    {
+        await using var scheduler = Scheduler();
+        await using var host = new JobDeckHost(_root, scheduler);
+
+        // Continuous budget document (0 duration, 0 attempts limit) validates cleanly
+        var continuousDeck = new JobDeckDocument("Continuous Test", "wizard101",
+            [new(Guid.NewGuid().ToString("N"), "w101.questing", "Quest")],
+            AttemptLimit: 0, DurationSeconds: 0);
+        JobDeckRules.Validate(continuousDeck, host.Deck.Routines);
+
+        // 24 hour extended budget validates cleanly
+        var extendedDeck = continuousDeck with { DurationSeconds = 86400, AttemptLimit = 100000 };
+        JobDeckRules.Validate(extendedDeck, host.Deck.Routines);
+
+        // Host catalog contains newly online routines
+        var catalogIds = host.Deck.Catalog.Select(r => r.Id).ToHashSet();
+        Assert.Contains("w101.potions", catalogIds);
+        Assert.Contains("w101.inventory", catalogIds);
+        Assert.Contains("w101.farming", catalogIds);
+        Assert.Contains("w101.minigame.potion-motion", catalogIds);
+        Assert.Contains("w101.battle", catalogIds);
+
+        // Deck replace with continuous deck succeeds
+        var replaced = host.Deck.Replace(continuousDeck, host.Deck.State.Revision);
+        Assert.Equal(0, replaced.Deck.DurationSeconds);
+        Assert.Equal(0, replaced.Deck.AttemptLimit);
     }
 
     private async Task SendRejectedFrame(byte[] payload, int? declaredSize = null)

@@ -31,6 +31,16 @@ internal static class Program
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             return;
         }
+        if (args.Length > 0 && args[0] == "--teaching-link-fairgrounds")
+        {
+            try
+            {
+                if (args.Length != 3) throw new ArgumentException("--teaching-link-fairgrounds <fairgrounds-visit.json> <new-output-directory>");
+                FairgroundsTeacherReplay.Export(args[1], args[2]);
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
+            return;
+        }
         if (args.Length > 0 && args[0] == "--teaching-record")
         {
             try
@@ -47,8 +57,9 @@ internal static class Program
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             return;
         }
-        if (args.Length > 0 && args[0] is "--deck-api" or "--deck-host" or "--render-job-deck" or "--render-card-workshop")
+        if (args.Length > 0 && args[0] is "--deck-api" or "--deck-host" or "--render-job-deck" or "--render-card-workshop" or "--force-card")
         {
+            if (args[0] is "--deck-host" or "--force-card") Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             try { RunDeckCommandAsync(args).GetAwaiter().GetResult(); }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             return;
@@ -77,6 +88,21 @@ internal static class Program
                 RunScheduledScreenReview(snapshot, output).GetAwaiter().GetResult();
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+            return;
+        }
+        if (args.Length > 0 && args[0] == "--review-capture-cadence")
+        {
+            try
+            {
+                if (args.Length is not (3 or 5))
+                    throw new ArgumentException("--review-capture-cadence <recording-or-timing.json> <new-report.json> [first-source-index last-source-index]");
+                var report = args.Length == 3
+                    ? CaptureCadenceReview.Read(args[1])
+                    : CaptureCadenceReview.Read(args[1], int.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture),
+                        int.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture));
+                GameExperiments.WriteNew(Path.GetFullPath(args[2]), report);
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             return;
         }
         if (args.Length > 0 && args[0] == "--replay-modules")
@@ -502,13 +528,39 @@ internal static class Program
             catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
             return;
         }
+        if (args.Length > 0 && args[0] == "--record-w101-encounter")
+        {
+            try
+            {
+                if (args.Length is not (7 or 9 or 11) || args.Length >= 9 && args[7] != "--ocr-hz" ||
+                    args.Length == 11 && args[9] != "--ocr-view") throw new ArgumentException(
+                    "Expected workspace, window handle, PID, process start ticks, maximum seconds, a new output directory and optional --ocr-hz <1-10> [--ocr-view REAL|REDUCED].");
+                var ocrView = args.Length != 11 ? CaptureView.Real : args[10].ToUpperInvariant() switch
+                {
+                    "REAL" => CaptureView.Real,
+                    "REDUCED" => CaptureView.Reduced,
+                    _ => throw new ArgumentException("The OCR view must be REAL or REDUCED.")
+                };
+                var ocr = args.Length >= 9 ? new CaptureOcrOptions(int.Parse(args[8]), ocrView) : null;
+                var window = GameWindows.Read((nint)long.Parse(args[2]));
+                if (window is not { ProcessName: "WizardGraphicalClient" } ||
+                    window.ProcessId != int.Parse(args[3]) || window.StartedUtcTicks != long.Parse(args[4]))
+                    throw new InvalidOperationException("The selected Wizard101 window changed.");
+                var success = W101EncounterRecording.RunAsync(Path.GetFullPath(args[1]), window, int.Parse(args[5]),
+                    Path.GetFullPath(args[6]), ocr).GetAwaiter().GetResult();
+                Environment.ExitCode = success ? 0 : 1;
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+            return;
+        }
         if (args.Length == 4 && args[0] == "--verify-external-video-only")
         {
             try
             {
                 var target = GameWindows.Read((nint)long.Parse(args[1])) ?? throw new InvalidOperationException("The selected window is not available.");
                 var seconds = int.Parse(args[3]);
-                if (seconds is < 2 or > 60) throw new ArgumentOutOfRangeException(nameof(seconds));
+                if (seconds is < 2 or > GpuVideoRecording.MaximumExternalCaptureSeconds)
+                    throw new ArgumentOutOfRangeException(nameof(seconds));
                 GpuVideoRecording.RunAsync(target, Path.GetFullPath(args[2]), TimeSpan.FromSeconds(seconds), CancellationToken.None, () => { }).GetAwaiter().GetResult();
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
@@ -800,6 +852,126 @@ internal static class Program
             }
             using var image = new Bitmap(surface.Width, surface.Height);
             surface.DrawToBitmap(image, new Rectangle(Point.Empty, surface.Size)); image.Save(args[2]);
+            return;
+        }
+        if (args[0] == "--force-card")
+        {
+            if (args.Length < 2) throw new ArgumentException("--force-card <card-id> [--continuous] [--data-root <root>] [--window <hwnd>]");
+            var cardId = args[1];
+            var continuous = args.Contains("--continuous", StringComparer.OrdinalIgnoreCase);
+            var rootIndex = Array.FindIndex(args, a => string.Equals(a, "--data-root", StringComparison.OrdinalIgnoreCase));
+            var dataRoot = rootIndex >= 0 && rootIndex + 1 < args.Length ? Path.GetFullPath(args[rootIndex + 1])
+                : Path.Combine(Path.GetTempPath(), "maelstrom-deck-live");
+            Directory.CreateDirectory(dataRoot);
+
+            var pipeName = Maelstrom.DeckApi.JobDeckWire.PipeName(dataRoot);
+            bool hostConnected = false;
+            try
+            {
+                using var testClient = new System.IO.Pipes.NamedPipeClientStream(".", pipeName, System.IO.Pipes.PipeDirection.InOut);
+                await testClient.ConnectAsync(500);
+                hostConnected = true;
+            }
+            catch { }
+
+            if (hostConnected)
+            {
+                Console.WriteLine($"[ForceCard] Connected to active deck host at {dataRoot}.");
+                Console.WriteLine($"[ForceCard] Dispatching card: {cardId} (Continuous: {continuous})...");
+                var requestId = Guid.NewGuid().ToString("N");
+                var request = new { command = continuous ? "start" : "step", requestId };
+                var requestBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(request, JobDeckRules.Json);
+                var reply = await Maelstrom.DeckApi.JobDeckWire.CallAsync(dataRoot, requestBytes);
+                Console.WriteLine($"[ForceCard] Result: {reply.GetRawText()}");
+                return;
+            }
+
+            Console.WriteLine($"[ForceCard] Starting dedicated runner at {dataRoot}...");
+            await using var scheduler = new OperationScheduler(dataRoot, Path.Combine(dataRoot, "locks"));
+            await using var host = new JobDeckHost(dataRoot, scheduler);
+
+            var windowIndex = Array.FindIndex(args, a => string.Equals(a, "--window", StringComparison.OrdinalIgnoreCase));
+            nint targetHwnd = windowIndex >= 0 && windowIndex + 1 < args.Length && long.TryParse(args[windowIndex + 1], out var parsedHwnd)
+                ? (nint)parsedHwnd
+                : GameWindows.List().FirstOrDefault(w => w.Title.Contains("Wizard101", StringComparison.OrdinalIgnoreCase) || w.ProcessName.Contains("Wizard", StringComparison.OrdinalIgnoreCase))?.Handle ?? 0;
+
+            if (targetHwnd != 0)
+            {
+                var window = GameWindows.List().FirstOrDefault(w => w.Handle == targetHwnd);
+                if (window != null)
+                {
+                    Console.WriteLine($"[ForceCard] Attached to {window.Title} (HWND {window.Handle}, PID {window.ProcessId}).");
+                    var connectArgs = System.Text.Json.JsonSerializer.SerializeToElement(new
+                    {
+                        handle = window.Handle.ToInt64(),
+                        processId = window.ProcessId,
+                        startedUtcTicks = window.StartedUtcTicks,
+                        workspace = Environment.CurrentDirectory,
+                        enableClientObservation = true,
+                        enableUiTree = true,
+                        enableQuestActions = true,
+                        enableCombatActions = true,
+                        enableFairgroundsActions = true,
+                        enableTravelActions = true,
+                        enableDanceActions = true,
+                        enableResourceObservation = true
+                    }, JobDeckRules.Json);
+                    host.Handle(new("connect", connectArgs));
+                }
+            }
+
+            var routineInfo = host.Deck.Catalog.FirstOrDefault(c => string.Equals(c.Id, cardId, StringComparison.OrdinalIgnoreCase));
+            JobCardSpec cardSpec;
+            if (routineInfo is null)
+            {
+                var routineId = cardId.StartsWith("w101.", StringComparison.Ordinal) ? cardId : "w101." + cardId;
+                cardSpec = new JobCardSpec(Guid.NewGuid().ToString("N"), routineId, cardId, InDeck: true, Priority: 1);
+            }
+            else
+            {
+                cardSpec = new JobCardSpec(Guid.NewGuid().ToString("N"), routineInfo.Id, routineInfo.Title, InDeck: true, Priority: 1);
+            }
+
+            var dealArgs = System.Text.Json.JsonSerializer.SerializeToElement(new
+            {
+                card = cardSpec,
+                revision = host.Deck.State.Revision
+            }, JobDeckRules.Json);
+            host.Handle(new("deal", dealArgs));
+
+            using var forceStop = new CancellationTokenSource();
+            ConsoleCancelEventHandler forceCancel = (_, e) => { e.Cancel = true; forceStop.Cancel(); };
+            Console.CancelKeyPress += forceCancel;
+
+            Console.WriteLine($"[ForceCard] Card dealt: {cardSpec.Title} ({cardSpec.RoutineId}). Beginning execution (Continuous: {continuous})...");
+            var runId = Guid.NewGuid().ToString("N");
+            host.Handle(new(continuous ? "start" : "step", System.Text.Json.JsonSerializer.SerializeToElement(new { }), runId));
+
+            try
+            {
+                while (!forceStop.IsCancellationRequested)
+                {
+                    await Task.Delay(500, forceStop.Token).ConfigureAwait(false);
+                    var state = host.Deck.State;
+                    if (!continuous && state.Status is not "Running" and not "Observing" and not "Waiting")
+                    {
+                        Console.WriteLine($"[ForceCard] Completed with status: {state.Status}");
+                        break;
+                    }
+                    if (state.Status is "BudgetReached" or "Stopped" or "Error")
+                    {
+                        Console.WriteLine($"[ForceCard] Finished with status: {state.Status}");
+                        break;
+                    }
+                }
+            }
+            catch (OperationCanceledException) { Console.WriteLine("[ForceCard] Interrupted by user."); }
+            finally
+            {
+                Console.CancelKeyPress -= forceCancel;
+                host.Handle(new("stop", System.Text.Json.JsonSerializer.SerializeToElement(new { })));
+                host.Handle(new("disconnect", System.Text.Json.JsonSerializer.SerializeToElement(new { })));
+            }
             return;
         }
         if (args[0] == "--deck-api")

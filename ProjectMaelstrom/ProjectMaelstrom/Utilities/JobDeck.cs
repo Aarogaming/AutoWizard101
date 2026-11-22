@@ -41,9 +41,9 @@ internal static class JobDeckRules
     {
         if (deck.SchemaVersion != 1 || string.IsNullOrWhiteSpace(deck.Name) || deck.Name.Length > 100 ||
             string.IsNullOrWhiteSpace(deck.GameId) || deck.GameId.Length > 64 || deck.Cards is null || deck.Cards.Length > 64 ||
-            deck.AttemptLimit is < 1 or > 1000 || deck.DurationSeconds is < 1 or > 3600 ||
+            deck.AttemptLimit is < 0 or > 100000 || deck.DurationSeconds is < 0 or > 86400 ||
             JsonSerializer.SerializeToUtf8Bytes(deck, Json).Length > 65536)
-            throw new InvalidDataException("A deck needs a name, game, up to 64 cards and finite run budgets (maximum one hour). ");
+            throw new InvalidDataException("A deck needs a name, game, up to 64 cards and a valid run budget (up to 24 hours, or 0 for continuous).");
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var card in deck.Cards)
         {
@@ -199,6 +199,11 @@ internal sealed class JobDeckService : IAsyncDisposable
     internal JobDeckState State { get { lock (_gate) return JobDeckRules.Copy(_state); } }
     internal bool IsBusy { get { lock (_gate) return _active != null; } }
     internal Task DrainAsync() { lock (_gate) return _completion; }
+    internal void RefreshEligibility()
+    {
+        lock (_gate)
+            if (_state.Status == "Waiting") AdvanceContinuous();
+    }
     internal JobEligibility[] Preview(JobFacts? simulation = null)
     {
         lock (_gate) return Evaluate(simulation ?? _observe()).ToArray();
@@ -265,8 +270,8 @@ internal sealed class JobDeckService : IAsyncDisposable
             if ((_state.RunRequests ?? []).Contains(requestId, StringComparer.OrdinalIgnoreCase) || string.Equals(_state.LastRunRequest, requestId, StringComparison.OrdinalIgnoreCase)) return State;
             if ((_state.RunRequests?.Length ?? 0) >= 1024) throw new InvalidOperationException("This deck session reached its request-history limit. Archive its saved state before creating a new session.");
             if (_storageFailed || _active != null || _continuous || _state.PendingRunRequest != null) throw new InvalidOperationException("The deck is busy or its storage needs attention.");
-            if (_state.Progress.Values.Sum(p => p.Attempts) >= _state.Deck.AttemptLimit ||
-                _state.StartedUtc is { } start && _now() >= start.AddSeconds(_state.Deck.DurationSeconds))
+            if ((_state.Deck.AttemptLimit > 0 && _state.Progress.Values.Sum(p => p.Attempts) >= _state.Deck.AttemptLimit) ||
+                (_state.Deck.DurationSeconds > 0 && _state.StartedUtc is { } start && _now() >= start.AddSeconds(_state.Deck.DurationSeconds)))
             { Save(_state with { Status = "BudgetReached" }); return State; }
             Save(_state with { Status = "Observing", PendingRunRequest = requestId, LastRunRequest = requestId,
                 RunRequests = [.. _state.RunRequests ?? [], requestId], StartedUtc = _state.StartedUtc ?? _now(), Error = null });
@@ -286,8 +291,8 @@ internal sealed class JobDeckService : IAsyncDisposable
     private void Advance()
     {
         if (_active != null || _storageFailed || _closed) return;
-        if (_state.StartedUtc is { } start && _now() - start >= TimeSpan.FromSeconds(_state.Deck.DurationSeconds) ||
-            _state.Progress.Values.Sum(p => p.Attempts) >= _state.Deck.AttemptLimit)
+        if ((_state.Deck.DurationSeconds > 0 && _state.StartedUtc is { } start && _now() - start >= TimeSpan.FromSeconds(_state.Deck.DurationSeconds)) ||
+            (_state.Deck.AttemptLimit > 0 && _state.Progress.Values.Sum(p => p.Attempts) >= _state.Deck.AttemptLimit))
         { _continuous = false; Save(_state with { Status = "BudgetReached" }); return; }
         var facts = _observe();
         var next = Evaluate(facts).FirstOrDefault(e => e.Ready);
@@ -418,14 +423,16 @@ internal sealed class JobDeckService : IAsyncDisposable
                 {
                     if (_active is not null && _state.StartedUtc is { } started && _now() >= started.AddSeconds(_state.Deck.DurationSeconds))
                     { _continuous = false; _active.Cancel(); }
-                    if (_continuous)
-                    {
-                        try { Advance(); }
-                        catch (Exception ex) { _continuous = false; _state = _state with { Status = "Paused", Error = ex.Message }; }
-                    }
+                    AdvanceContinuous();
                 }
         }
         catch (OperationCanceledException) { }
+    }
+    private void AdvanceContinuous()
+    {
+        if (!_continuous) return;
+        try { Advance(); }
+        catch (Exception ex) { _continuous = false; _state = _state with { Status = "Paused", Error = ex.Message }; }
     }
     public async ValueTask DisposeAsync()
     {
