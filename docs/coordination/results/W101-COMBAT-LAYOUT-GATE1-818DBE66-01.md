@@ -182,6 +182,12 @@ Truth labels: `spell_pointer/grayed/participant_pointer` = **recovered CDC struc
 Remaining trace: spell-side (`spell_id`/`treasure`/`template_type`) via the spell-object reads +
 `checked`. Then Gate 2 (synthetic fixtures).
 
+**Spell-side trace (last gap):** GraphicalSpell/TieredSpellTemplate/SpellCheckBox have **no
+this-param methods** (`RecoverSpellStructs`: NO_METHODS ×3; SpellTemplate 1 field) — the spell
+object is read inline by other client code. To get 818dbe66 spell offsets: grep the decompile
+for reads deref-ing a Control at `+0x450` and reading id/treasure fields (deimos 0xCC/0xC5… as
+expected offsets); trace the read site to the function; record citations. Read-only bounded trace.
+
 ## 6. Status and handoff
 
 - **Evidenced (participant-side):** health 252, max 256, owner 112, pipState-ptr 152,
