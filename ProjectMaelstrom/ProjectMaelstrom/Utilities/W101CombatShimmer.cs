@@ -64,7 +64,7 @@ internal static class W101CombatShimmer
     internal static void Preview(string suggestionPath, string framePath, string imagePath, string outputPath)
     {
         var suggestion = Read<W101CoachResult>(suggestionPath);
-        var frame = Read<W101CoachFrame>(framePath);
+        var frame = ReadFrame(framePath);
         using var image = File.OpenRead(imagePath);
         if (image.Length is <= 0 or > 64 * 1024 * 1024 || frame.FrameSha256 is not { Length: 64 } ||
             !Convert.ToHexString(SHA256.HashData(image)).Equals(frame.FrameSha256, StringComparison.OrdinalIgnoreCase))
@@ -81,6 +81,20 @@ internal static class W101CombatShimmer
         }
         using var output = new FileStream(outputPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         preview.Save(output, ImageFormat.Png);
+    }
+
+    private static W101CoachFrame ReadFrame(string path)
+    {
+        using var document = Read<JsonDocument>(path);
+        var root = document.RootElement;
+        var frame = root;
+        if (root.TryGetProperty("frame", out var paired))
+        {
+            if (!root.TryGetProperty("state", out var state) || state.GetString() != "bound" || paired.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("The paired observation has no verified hand binding.");
+            frame = paired;
+        }
+        return frame.Deserialize<W101CoachFrame>(Json) ?? throw new InvalidDataException("Missing combat coach frame.");
     }
 
     private static T Read<T>(string path) where T : class

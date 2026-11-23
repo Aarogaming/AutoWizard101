@@ -783,6 +783,17 @@ internal static class Program
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             return;
         }
+        if (args.Length > 0 && args[0] == "--review-w101-coach-hand")
+        {
+            try
+            {
+                if (args.Length != 6) throw new ArgumentException("Expected a saved tree, paired image, reviewed wizard owner ID, frame UTC ticks and new report path.");
+                Environment.ExitCode = W101CombatCoachBinding.Review(args[1], args[2], args[3],
+                    long.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture), args[5]) ? 0 : 2;
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
+            return;
+        }
         if (args.Length > 0 && args[0] == "--preview-w101-combat-shimmer")
         {
             try
