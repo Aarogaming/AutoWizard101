@@ -43,7 +43,9 @@ round, caster, and card-instance binding.
   `.local/w101-live-shimmer-alignment-01/live-alignment/alignment.json`
   and `first-placement.json` in that directory.
 - The hover-aware build passed all seven focused placement and renderer
-  tests and the whitespace and analyzer checks. A 55-second follow-up
+  tests, the full 4,490-test native suite, and the whitespace and analyzer
+  checks. The full-suite receipt is
+  `.local/w101-live-shimmer-alignment-01/native-full.trx`. A 55-second follow-up
   completed with exit code 2. None of its 110 frames had planning cues, so
   there was no display to verify on that pass. See
   `.local/w101-live-shimmer-alignment-01/final-focused.trx` and
