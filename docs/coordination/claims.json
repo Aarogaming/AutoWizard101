@@ -5506,6 +5506,16 @@
         "docs/coordination/results/W101-CLIENT-RISK-REGISTER-01.md"
       ],
       "notes": "Owner-directed 2026-11-23: ban-risk register of the actual W101 client-interaction surface + configurable enable-meter design (R0 read+capture default; R1 input dispatch; R2 hooks/event dispatch; R3 client-local memory write/injection; R4 server-authoritative/network PROHIBITED floor = teleport/speed/fly + ban avoidance). Read-only source audit; verified no WriteProcessMemory and no network-send path exists. Builds on existing WritesGame flag, MCP capability classes, --enable-client-observation. Implementation is a bounded follow-up, not done here. AUTHORITY: the one result doc only. NOT AUTHORIZED: implementing the meter in code, live mutation, releasing."
+    },
+    {
+      "task_id": "W101-UNLOCK-INVENTORY-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/coordination/results/W101-UNLOCK-INVENTORY-01.md"
+      ],
+      "notes": "Owner-directed 2026-11-23 opportunity audit: latent W101 capability gated by fabricated method restrictions, now unlockable at R0-R3 under OWNER_CLIENT_AUTHORIZATION_20261123 + risk meter. Inventory U1-U13: R0 reads (current-build combat telemetry via 818dbe66 layout gap, disabled wizwalker hook bundle, quest/minigame/pet/client state, FlexLogs, name codec), R2 event dispatch (EventDispatcher action bus, idle, command handlers with debug-gating caveat), R3 narrow client-local writes. R4 stays locked (teleport/speed/fly/packets). Prerequisite chain + top recommendations. Read-only; nothing executed live. AUTHORITY: the one result doc only. NOT AUTHORIZED: implementing unlocks, live mutation, releasing."
     }
   ]
 }
