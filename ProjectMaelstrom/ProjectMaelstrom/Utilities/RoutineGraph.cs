@@ -58,7 +58,7 @@ internal static class RoutineGraphs
 
     public static RoutineGraph BuiltIn(string name)
     {
-        if (name is not ("pet-dance-postgame" or "pet-dance-visit-draft" or "pet-dance-visit" or "dodge-movement-draft" or "combat-turn-decision"))
+        if (name is not ("pet-dance-postgame" or "pet-dance-visit-draft" or "pet-dance-visit" or "dodge-movement-draft" or "combat-turn-decision" or "w101-potions-draft"))
             throw new ArgumentException("Unknown built-in routine.", nameof(name));
         using var stream = typeof(RoutineGraphs).Assembly.GetManifestResourceStream("Maelstrom.Routines." + name + ".json")
             ?? throw new InvalidDataException("Missing built-in routine.");

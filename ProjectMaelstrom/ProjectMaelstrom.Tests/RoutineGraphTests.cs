@@ -72,6 +72,26 @@ public class RoutineGraphTests
     }
 
     [Theory]
+    [InlineData(20)]
+    [InlineData(5000)]
+    public void PotionDraftWaitsForBoundEvidenceAndDoesNotSendASecondUse(int delay)
+    {
+        var graph = RoutineGraphs.BuiltIn("w101-potions-draft");
+        var runner = new RoutineRunner(graph, Binding, new HashSet<string> { "game.click-potion-flask" });
+        Assert.Equal("action-control-unverified", runner.Observe(Frame(1, "PotionNeeded") with { ControlVerified = false }).Reason);
+        Assert.Equal("scene-pause", runner.Observe(Frame(2, "Loading")).Reason);
+        var use = runner.Observe(Frame(3, "PotionNeeded"));
+        Assert.True(use.IsProposal);
+        Assert.Equal("game.click-potion-flask", use.ActionId);
+        Ack(runner, use, 4);
+        Assert.False(runner.Observe(Frame(5, "PotionNeeded")).IsProposal);
+        Assert.Equal("outcome-proposal-binding-required",
+            runner.Observe(Frame(6, "PotionUseVerified") with { OutcomeForProposalId = "prior-action" }).Reason);
+        Assert.True(runner.Observe(Frame(delay, "PotionUseVerified") with { OutcomeForProposalId = use.ProposalId }).Completed);
+        Assert.False(runner.Observe(Frame(delay + 1, "PotionNeeded")).IsProposal);
+    }
+
+    [Theory]
     [InlineData(false, true)]
     [InlineData(true, false)]
     public void RejectedOrUnreleasedReceiptLatchesFailure(bool accepted, bool released)
