@@ -757,6 +757,32 @@ internal static class Program
             ObserveVerification.Run(Path.GetFullPath(args[1]));
             return;
         }
+        if (args.Length > 0 && args[0] is "--review-w101-live-hand" or "--test-w101-live-shimmer")
+        {
+            try
+            {
+                if (args[0] == "--review-w101-live-hand")
+                {
+                    if (args.Length != 3) throw new ArgumentException("Expected a saved image and a new report path.");
+                    if (File.Exists(args[2])) throw new IOException("Choose a new report path.");
+                    using var image = new Bitmap(args[1]);
+                    var hand = W101CombatHandPlacement.Read(image);
+                    GameExperiments.WriteAtomic(args[2], hand);
+                }
+                else
+                {
+                    if (args.Length != 6) throw new ArgumentException("Expected window handle, PID, process start ticks, seconds and a new output directory.");
+                    Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+                    var target = GameWindows.Read((nint)long.Parse(args[1]));
+                    if (target is null || target.ProcessId != int.Parse(args[2]) || target.StartedUtcTicks != long.Parse(args[3]))
+                        throw new InvalidOperationException("The selected window changed.");
+                    Environment.ExitCode = W101CombatShimmerLive.RunAsync(target, int.Parse(args[4]), Path.GetFullPath(args[5]))
+                        .GetAwaiter().GetResult() ? 0 : 2;
+                }
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
+            return;
+        }
         if (args.Length > 0 && args[0] == "--preview-w101-combat-shimmer")
         {
             try

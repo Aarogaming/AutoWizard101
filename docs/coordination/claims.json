@@ -6,6 +6,21 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-LIVE-SHIMMER-ALIGNMENT-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatHandPlacement.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatHandAnchors.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatShimmerLive.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatHandPlacementTests.cs",
+        "docs/coordination/results/W101-LIVE-SHIMMER-ALIGNMENT-01.md"
+      ],
+      "notes": "Use the existing root Program.cs claim for read-only CLI entrypoints. Localize the visible planning hand from fresh selected-window pixels, validate card edges, and show a click-through shimmer explicitly labeled as alignment. Keep advice and action qualification separate.",
+      "release_note": "Seven focused tests and formatting and analyzer checks exit code 0. Live window alignment exit code 0, 28 eligible frames and 254 repaints; user saw the resting-card outline. Hover follow-up exit code 2 because no planning frames were present. Receipts under .local/w101-live-shimmer-alignment-01: final-focused.trx, live-alignment/alignment.json and hover-alignment/alignment.json. Zero game inputs."
+    },
+    {
       "task_id": "W101-DUNGEON-COACH-QUALIFICATION-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",

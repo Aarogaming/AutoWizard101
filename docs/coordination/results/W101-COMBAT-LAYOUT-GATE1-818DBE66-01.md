@@ -95,7 +95,7 @@ Because the binding goes through virtual calls, static offset extraction needs a
 
 ### 4b. Vtable pass result
 
-`CombatantDataControl` vtable = `PTR_FUN_142b02990` (`classdump-CombatantDataControl.c:234`); all 32 slots decompiled (`classdump-CDC-vtable.c`). The 6 setters are **not** in CDC's own slots — they are reads/vtable-calls with varying `this`-casts (some `longlong` byte-offset, some `undefined8*` index-form); slot 26 is a RawInput handler reading input flags, not grayed/checked. Conclusion: the card fields live on a **base class**, not CDC's own vtable. Next step = **class-hierarchy trace** (find the base that owns spell_pointer/grayed/checked, then its setters).
+`CombatantDataControl` vtable = `PTR_FUN_142b02990` (`classdump-CombatantDataControl.c:234`); all 32 slots decompiled (`classdump-CDC-vtable.c`). The 6 setters are **not** in CDC's own slots — they are reads/vtable-calls with varying `this`-casts (some `longlong` byte-offset, some `undefined8*` index-form); slot 26 is a RawInput handler reading input flags, not grayed/checked. Conclusion: the card fields live on a **base class**, not CDC's own vtable. Next step = **class-hierarchy trace** (find the base that owns spell_pointer/grayed/checked, then its setters). Base-class constructor candidate: `FUN_1407a1a70(param_1 + 1, …)` (`classdump-CombatantDataControl.c:370`) builds a base subobject at byte 8; it is **unnamed** in the partial dumps, so the offsets require decompiling `FUN_1407a1a70` + its vtable (next bounded Ghidra pass).
 
 ## 4. Precise remaining-work plan (to complete Gate 1)
 

@@ -2465,7 +2465,7 @@
         "review": "available",
         "code": "The native host collects candidate combat evidence under explicit session opt-in and exposes read-only combat-readiness. Battle requires an independently qualified live turn adapter. Amber workflow separates Standard solo combat, permitted Team Up training and noncombat sources.",
         "offline": "The exact 818dbe66 participant reader cross-checks corrected health fields against visible HUD values. The current-build duel manager and class variants feed original unique-owner and stable-round checks. The gold shimmer preview consumes the Rust coach result with exact snapshot and reviewed geometry. All 4,486 native and 125 Python checks passed. See W101-COMBAT-TEAM-UP-RECOGNITION-01 and W101-RUST-COACH-SHIMMER-01.",
-        "live": "Night Orb Chamber read-only holdout returned 196 complete participant records, 298 card candidates and 49 owner-matched planning samples across rounds 1 and 2. Two paired frames agree on wizard and enemy seats, displayed health and hand order. No live shimmer or solo cast. See W101-DUNGEON-COACH-QUALIFICATION-01."
+        "live": "Night Orb Chamber read-only holdout returned 196 complete participant records, 298 card candidates and 49 owner-matched planning samples across rounds 1 and 2. Separate live visual alignment drew the gold outline on 28 recognized hand frames with no focus change or game inputs. The user saw it on a resting card. Live Rust card-instance binding and solo casts remain pending. See W101-DUNGEON-COACH-QUALIFICATION-01 and W101-LIVE-SHIMMER-ALIGNMENT-01."
       },
       "lineage": [
         "LP08"
