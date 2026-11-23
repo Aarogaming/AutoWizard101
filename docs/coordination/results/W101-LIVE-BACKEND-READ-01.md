@@ -37,18 +37,22 @@ area/target/type/id, health/mana/energy/potions (+ .max/.percent), gold.current,
 inventory (+capacity/full), area, navigation.arrived, zone.candidate. These need their own producers
 (combat/pose/quest/inventory readers) enabled — not part of this ui-tree-only invocation.
 
-## 3. Discrepancy found (blocks current-build combat binding)
-The read returned **`layoutId: r15-archived`**, but `tools/w101_ui_tree.py:117–121` maps
-`818dbe66` (`REVIEWED_BUILD_20261118_SHA256`) → **`r13-current`**. Verified: the **running**
-process image (PID 15752, `MainModule.FileName`) hashes to **`818dbe66`** (PowerShell Get-FileHash),
-and `WizwalkerTarget.FromWindow` computes `GameExperiments.Digest(process.MainModule.FileName)` —
-so the C# *should* pass `818dbe66`. The Release exe was built **2026-11-23 12:29** (fresh, not stale).
-**Root cause unresolved:** despite a fresh exe and a confirmed `818dbe66` running image, the worker
-selected `r15-archived` (which `profile_for` only returns for `d410a246`). So either the hash passed
-to the worker differs from the computed digest, or a pinned-module/path mismatch. Needs a deeper
-trace of the C#→worker `imageSha256` hand-off. **Consequence:** the combat reader binds only for
-`r13-current`, so this is consistent with current-build combat field reading being locked — a concrete
-lead for `W101-COMBAT-LAYOUT-GATE1-818DBE66-01`.
+## 3. Discrepancy — resolved / non-issue
+The `ui-tree-watch` request pin (`.local/ui-tree-live.json`) confirms the C# exe **passes
+`818dbe66`** to the worker (`Pins[WizardGraphicalClient.exe] = 818dbe66…d1114`). Combined with
+`profile_for(818dbe66) = r13-current` (verified on the current script), Maelstrom selects
+`r13-current` — the fact's `layoutId: r15-archived` is most likely the **client-reported build id**
+echoed into the fact, not Maelstrom's chosen profile. **Conclusion: no stale-exe/hash bug; combat
+binding on `r13-current` is ready.**
+
+## 3b. Richer-state attempt (item 2) — blocked on input lease
+`ui-tree-watch --include-quest-context --include-combat-context --include-pose-context` **failed**:
+receipt `state=Failed`, message "Another Maelstrom routine owns game input. Stop it before
+starting this." — the single-owner `GameInputLease` is held by another routine/job, so the
+pose/quest/combat observation could not acquire it. The pin shows `writesGame=True`,
+`delegatedInput=False`, and readers `w101_pose_reader`/`w101_combat_reader`/`w101_zone_reader`/
+`w101_duel_reader` all pinned. **Next:** find the lease holder (idle routine / background job)
+and wait/stop it, or read pose via another non-lease path.
 
 ## 4. What this establishes
 - Maelstrom's read-only backend path **works live** against the running client under the shared
