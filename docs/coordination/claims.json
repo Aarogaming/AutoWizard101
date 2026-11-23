@@ -16,7 +16,7 @@
         "docs/coordination/results/W101-RUST-COACH-SHIMMER-01.md"
       ],
       "notes": "Use root Program.cs scope to expose an offline gold shimmer preview. Consume the Rust coach output and require an exact planning snapshot, fresh matching IDs and verified client card rectangles. No runner hookup or input.",
-      "release_note": "4,486 native tests passed. Saved-frame CLI checks localized the fresh shimmer, kept stale pixels identical, and rejected malformed evidence. Receipts: .local/w101-team-up-recognition-01/. Live rectangle binding remains pending."
+      "release_note": "Committed ad26f304. 4,486 native tests passed. Saved-frame CLI checks localized the fresh shimmer, kept stale pixels identical, and rejected malformed evidence. Receipts: .local/w101-team-up-recognition-01/preview-receipts.json. Live rectangle binding remains pending."
     },
     {
       "task_id": "W101-COMBAT-TEAM-UP-RECOGNITION-01",
@@ -29,7 +29,7 @@
         "docs/coordination/results/W101-COMBAT-TEAM-UP-RECOGNITION-01.md"
       ],
       "notes": "Use the existing root Participant Diagnostics paths for combat fields and native pins. Use the existing root Dance claim for the review manifest. Check current-image participant health against the visible label and correlate round with one owner-matched duel. Read-only, no cast admission.",
-      "release_note": "The corrected build passed 125 Python and 4,486 native tests. Read-only observation exited 0 and confirmed cleanup, with no planning hand visible. Receipts: .local/w101-team-up-recognition-01/. Live combatant and round correlation remains unqualified."
+      "release_note": "Committed ad26f304. The corrected build passed 125 Python and 4,486 native tests. Read-only observation exit code 0 confirmed cleanup, with no planning hand visible. Receipt: .local/w101-team-up-recognition-01/current-combat-observation.json. Live combatant and round correlation remains unqualified."
     },
     {
       "task_id": "W101-COMBAT-COACH-01",
