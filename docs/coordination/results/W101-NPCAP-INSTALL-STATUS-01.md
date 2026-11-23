@@ -23,18 +23,25 @@ handoff is scoped around.
   interactive UAC consent plus a click-through wizard; neither can be automated from this
   session (no desktop/GUI control tool available here).
 - Launched the installer with elevation; a UAC prompt and the install wizard were handed to
-  the owner to complete. **As of this note, install completion is not yet confirmed.**
+  the owner to complete.
+
+## Update: install confirmed complete
+
+`Get-Service -Name npcap` now reports **Status: Running, StartType: System** (starts
+automatically at boot). `C:\Program Files\Npcap` contains the full driver set
+(`npcap.sys`, `npcap.inf`, `npcap.cat`, `NPFInstall.exe`, `Uninstall.exe`, etc.). The
+one-line check below now passes -- the driver-layer blocker on live capture is cleared.
 
 ## What Codex should check before relying on live capture
 
-Before attempting `decode live` or any `sniff()`-based capture, verify the driver actually
-finished installing (the owner may still be completing it):
+The install is confirmed done (above), but re-verify before a capture rather than trusting
+this note's timestamp — the driver could still be removed or disabled later:
 ```powershell
 Get-Service -Name npcap -ErrorAction SilentlyContinue | Select-Object Name, Status
 ```
-A `Running` status confirms it's ready. If the service doesn't exist yet, the install did not
-complete — do not attempt a live capture; it will fail at the driver layer, not the decode
-layer, and that failure should not be read as a problem with the DML defs or decoder.
+A `Running` status confirms it's ready. If the service doesn't exist or isn't running, don't
+attempt a live capture — it will fail at the driver layer, not the decode layer, and that
+failure should not be read as a problem with the DML defs or decoder.
 
 ## Not authorized by this note
 
