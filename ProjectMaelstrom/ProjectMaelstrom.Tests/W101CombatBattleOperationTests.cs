@@ -26,8 +26,10 @@ public sealed class W101CombatBattleOperationTests : IDisposable
 
     private W101CombatTurnRuntime Runtime((W101CombatPhase Phase, int Round)[] states,
         Func<W101CombatSnapshot, int, W101CombatSnapshot>? alter = null,
-        Func<W101CombatDispatch, RoutineReceipt>? dispatch = null)
+        Func<W101CombatDispatch, RoutineReceipt>? dispatch = null,
+        bool observeActions = true)
     {
+        var observedDispatches = 0;
         return new(_ => true, () => _activity, (_, _) => true,
             (context, _, _, _) =>
             {
@@ -41,8 +43,21 @@ public sealed class W101CombatBattleOperationTests : IDisposable
                 var snapshot = new W101CombatSnapshot("snapshot-" + index, _target, "encounter-1", state.Round,
                     "1280x720.client", _utc + (long)(_time * TimeSpan.TicksPerMillisecond), state.Phase,
                     [new("pass-" + index, "pass", W101CombatControlRole.Pass, new(.5f, .8f, .1f, .1f), true),
-                     new("card-" + index, "spell-round-" + state.Round, W101CombatControlRole.Card, new(.1f, .7f, .1f, .2f), true)],
-                    CleanupConfirmed: true);
+                     new("card-" + index, "spell-round-" + state.Round, W101CombatControlRole.Card, new(.1f, .7f, .1f, .2f), true),
+                     new("wizard-" + index, "wizard-1", W101CombatControlRole.Self, new(.25f, .4f, .1f, .1f), true, Alive: true)],
+                    CleanupConfirmed: true, PlayerSubjectId: "wizard-1");
+                if (observeActions && observedDispatches < _sent.Count &&
+                    state.Phase is W101CombatPhase.Resolving or W101CombatPhase.Planning or W101CombatPhase.Victory)
+                {
+                    var action = _sent[^1];
+                    observedDispatches = _sent.Count;
+                    snapshot = snapshot with
+                    {
+                        ActionObserved = new(_plannedRounds[^1], "wizard-1",
+                        action.ActionId == W101CombatTurnOperation.Pass ? W101CombatActionOutcome.PassConfirmed : W101CombatActionOutcome.SpellCast,
+                        action.Control.SubjectId, null, snapshot.ObservedUtcTicks)
+                    };
+                }
                 if (alter is not null) snapshot = alter(snapshot, index);
                 _read.Add(snapshot);
                 return Task.FromResult(snapshot);
@@ -70,11 +85,11 @@ public sealed class W101CombatBattleOperationTests : IDisposable
 
     private async Task<OperationReceipt> Run(W101CombatTurnRuntime runtime, W101CombatBattleLimits? limits = null,
         Func<W101CombatSnapshot, bool>? scope = null, CancellationToken cancellation = default,
-        IReadOnlyDictionary<string, string>? pins = null)
+        IReadOnlyDictionary<string, string>? pins = null, W101CombatBattleRecovery? recovery = null)
     {
         await using var scheduler = new OperationScheduler(_root, Locks);
         var prepared = W101CombatBattleOperation.Prepare(_target, true, runtime,
-            limits ?? new(MaximumReads: 18, TurnLimits: new(MaximumReads: 9)), pins, scope);
+            limits ?? new(MaximumReads: 18, TurnLimits: new(MaximumReads: 9)), pins, scope, recovery);
         return await scheduler.Submit(prepared.Request, async (context, token) =>
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cancellation);
@@ -86,6 +101,158 @@ public sealed class W101CombatBattleOperationTests : IDisposable
     {
         using var document = JsonDocument.Parse(File.ReadAllText(Assert.Single(receipt.Artifacts)));
         return document.RootElement.Clone();
+    }
+
+    private W101CombatBattleRecovery Recovery(Func<int, (bool? InCombat, string Wizard)> scene, Action idle,
+        bool proveIdle = true, int maximumReads = 10)
+    {
+        bool entered = false;
+        int index = 0;
+        return new((context, _) =>
+        {
+            Assert.Same(_contexts[0].Input, context.Input);
+            Assert.Same(context.Input, GameInputLease.Current);
+            var (inCombat, wizard) = scene(index++);
+            _time += 100;
+            return Task.FromResult<W101CombatRecoveryReading?>(new(wizard, new(context.Request.Target,
+                new(_utc + (long)(_time * TimeSpan.TicksPerMillisecond), DateTimeKind.Utc), new()
+                {
+                    Focused = true,
+                    InputOwned = true,
+                    TargetVerified = true,
+                    ObservationFresh = true,
+                    ReleaseVerified = true,
+                    Loading = false,
+                    InCombat = inCombat,
+                    Settled = true,
+                    Area = W101SafeHarborArea.VerifiedSafe,
+                    PatrolClear = true
+                }, NativeIdleVerified: proveIdle && entered)));
+        }, (_, _, _, _) => throw new InvalidOperationException("Unexpected recovery maneuver."),
+        (context, gate, _) =>
+        {
+            Assert.Same(_contexts[0].Input, context.Input);
+            Assert.True(gate());
+            entered = true;
+            idle();
+            return Task.FromResult(new OperationOutcome(OperationState.Completed, "idle-dispatch-released", []));
+        }, MaximumReads: maximumReads);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TurnBudgetExhaustionKeepsWatchingUntilTerminalAndVerifiedIdle(bool defeated)
+    {
+        var terminal = defeated ? W101CombatPhase.Defeat : W101CombatPhase.Victory;
+        int idleActions = 0;
+        var recovery = Recovery(i => (i < 2, "wizard-1"), () => idleActions++);
+        var runtime = Runtime([(W101CombatPhase.Planning, 1), (W101CombatPhase.Planning, 1),
+            (W101CombatPhase.Planning, 2), (W101CombatPhase.Loading, 2), (W101CombatPhase.Unknown, 2), (terminal, 2)]);
+        var receipt = await Run(runtime, new(MaximumTurns: 1), recovery: recovery);
+        Assert.Equal(terminal == W101CombatPhase.Defeat ? OperationState.Failed : OperationState.Unknown, receipt.State);
+        Assert.Single(_sent);
+        Assert.Equal(6, _read.Count);
+        Assert.Equal(1, idleActions);
+        var report = Report(receipt);
+        Assert.Equal((int)terminal, report.GetProperty("terminalOutcome").GetInt32());
+        Assert.True(report.GetProperty("nativeIdleVerified").GetBoolean());
+        Assert.False(report.GetProperty("handoffRequired").GetBoolean());
+        Assert.False(report.GetProperty("battleVerified").GetBoolean());
+    }
+
+    [Fact]
+    public async Task StaleOrForeignTerminalNeverPermitsRecovery()
+    {
+        var runtime = Runtime([(W101CombatPhase.Planning, 1), (W101CombatPhase.Planning, 1),
+            (W101CombatPhase.Planning, 2), (W101CombatPhase.Defeat, 2), (W101CombatPhase.Defeat, 2)],
+            (reading, index) => index switch
+            {
+                3 => reading with { ObservedUtcTicks = _read[2].ObservedUtcTicks },
+                4 => reading with { EncounterId = "encounter-other" },
+                _ => reading
+            });
+        var receipt = await Run(runtime, new(MaximumTurns: 1), recovery: Recovery(
+            _ => throw new InvalidOperationException("Recovery must not observe a different fight."),
+            () => throw new InvalidOperationException("No Idle action is allowed.")));
+        Assert.Equal(OperationState.Interrupted, receipt.State);
+        Assert.Equal("combat-finalization-context-changed", receipt.Message);
+        Assert.Single(_sent);
+        Assert.True(Report(receipt).GetProperty("handoffRequired").GetBoolean());
+    }
+
+    [Fact]
+    public async Task VerifiedVictoryAndAnIdleClickStillRequireObservedIdle()
+    {
+        int idleActions = 0;
+        var receipt = await Run(Runtime(TwoTurns), recovery: Recovery(_ => (false, "wizard-1"), () => idleActions++, proveIdle: false));
+        Assert.Equal(OperationState.Interrupted, receipt.State);
+        Assert.Equal("combat-idle-unverified", receipt.Message);
+        Assert.Equal(1, idleActions);
+        var report = Report(receipt);
+        Assert.True(report.GetProperty("battleVerified").GetBoolean());
+        Assert.False(report.GetProperty("nativeIdleVerified").GetBoolean());
+        Assert.True(report.GetProperty("handoffRequired").GetBoolean());
+    }
+
+    [Fact]
+    public async Task UserTakeoverDuringTerminalWatchLeavesRecoveryToTheUser()
+    {
+        var runtime = Runtime([(W101CombatPhase.Planning, 1), (W101CombatPhase.Planning, 1),
+            (W101CombatPhase.Planning, 2), (W101CombatPhase.Defeat, 2)], (reading, index) =>
+        {
+            if (index == 3) _activity++;
+            return reading;
+        });
+        var receipt = await Run(runtime, new(MaximumTurns: 1), recovery: Recovery(
+            _ => throw new InvalidOperationException("Recovery must honor user takeover."),
+            () => throw new InvalidOperationException("No Idle action is allowed.")));
+        Assert.Equal(OperationState.Interrupted, receipt.State);
+        Assert.Equal("combat-finalization-owner-changed", receipt.Message);
+        Assert.Single(_sent);
+        Assert.True(Report(receipt).GetProperty("handoffRequired").GetBoolean());
+    }
+
+    [Fact]
+    public async Task FinalizationWaitsForReadinessWithoutLosingTheOwner()
+    {
+        double blockedUntil = 0;
+        int rejectedChecks = 0;
+        int idleActions = 0;
+        var runtime = Runtime([(W101CombatPhase.Planning, 1), (W101CombatPhase.Planning, 1),
+            (W101CombatPhase.Planning, 2), (W101CombatPhase.Unknown, 2), (W101CombatPhase.Victory, 2)], (reading, index) =>
+        {
+            if (index == 3) blockedUntil = _time + 600;
+            return reading;
+        }) with
+        {
+            Ready = (_, _) =>
+            {
+                if (_time >= blockedUntil) return true;
+                rejectedChecks++;
+                return false;
+            }
+        };
+        var receipt = await Run(runtime, new(MaximumTurns: 1), recovery: Recovery(_ => (false, "wizard-1"), () => idleActions++));
+        Assert.True(rejectedChecks >= 2);
+        Assert.Single(_sent);
+        Assert.Equal(5, _read.Count);
+        Assert.Equal(1, idleActions);
+        Assert.True(Report(receipt).GetProperty("nativeIdleVerified").GetBoolean());
+    }
+
+    [Fact]
+    public async Task UnresolvedCombatHandsOffAndNeverTriesIdle()
+    {
+        int recoveryReads = 0;
+        var receipt = await Run(Runtime([(W101CombatPhase.Planning, 1), (W101CombatPhase.Planning, 1),
+            (W101CombatPhase.Planning, 2), (W101CombatPhase.Unknown, 2)]), new(MaximumTurns: 1),
+            recovery: Recovery(_ => { recoveryReads++; return (null, "wizard-1"); }, () => throw new InvalidOperationException(), maximumReads: 4));
+        Assert.Equal(OperationState.Interrupted, receipt.State);
+        Assert.Equal("combat-terminal-unverified", receipt.Message);
+        Assert.Equal(0, recoveryReads);
+        Assert.Single(_sent);
+        Assert.True(Report(receipt).GetProperty("handoffRequired").GetBoolean());
     }
 
     [Fact]
@@ -106,6 +273,8 @@ public sealed class W101CombatBattleOperationTests : IDisposable
         var report = Report(receipt);
         Assert.True(report.GetProperty("battleVerified").GetBoolean());
         Assert.True(report.GetProperty("victoryObserved").GetBoolean());
+        Assert.Equal(2, report.GetProperty("verifiedActions").GetInt32());
+        Assert.Equal(1, report.GetProperty("observedSpellCasts").GetInt32());
         Assert.False(report.GetProperty("questProgressVerified").GetBoolean());
         Assert.Equal(6, report.GetProperty("reads").GetInt32());
         Assert.Equal(2, report.GetProperty("turns").GetArrayLength());
@@ -113,6 +282,20 @@ public sealed class W101CombatBattleOperationTests : IDisposable
             Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(receipt.Artifacts[0])!, turn.GetProperty("Report").GetString()!)));
         using var next = GameInputLease.Acquire("next", Locks);
         Assert.True(next.CanDispatch);
+    }
+
+    [Fact]
+    public async Task VictoryAloneDoesNotVerifyAnAutomatedBattle()
+    {
+        var runtime = Runtime([(W101CombatPhase.Planning, 1), (W101CombatPhase.Planning, 1),
+            (W101CombatPhase.Victory, 1)], observeActions: false);
+        var receipt = await Run(runtime);
+        var report = Report(receipt);
+        Assert.Equal(OperationState.Unknown, receipt.State);
+        Assert.Single(_sent);
+        Assert.True(report.GetProperty("victoryObserved").GetBoolean());
+        Assert.False(report.GetProperty("battleVerified").GetBoolean());
+        Assert.Equal(0, report.GetProperty("verifiedActions").GetInt32());
     }
 
     [Fact]
@@ -138,6 +321,7 @@ public sealed class W101CombatBattleOperationTests : IDisposable
 
     [Theory]
     [InlineData("encounter")]
+    [InlineData("wizard")]
     [InlineData("geometry")]
     [InlineData("round")]
     [InlineData("replayed")]
@@ -147,6 +331,7 @@ public sealed class W101CombatBattleOperationTests : IDisposable
         var receipt = await Run(Runtime(TwoTurns, alter: (snapshot, index) => index == 3 ? fault switch
         {
             "encounter" => snapshot with { EncounterId = "encounter-2" },
+            "wizard" => snapshot with { PlayerSubjectId = "wizard-2" },
             "geometry" => snapshot with { GeometryId = "2560x1440.client" },
             "round" => snapshot with { Round = 3 },
             "replayed" => snapshot with { Id = "snapshot-2" },
@@ -158,6 +343,7 @@ public sealed class W101CombatBattleOperationTests : IDisposable
         Assert.Contains(fault switch
         {
             "encounter" => "encounter-changed",
+            "wizard" => "wizard-changed",
             "geometry" => "geometry-changed",
             "round" => "next-round-changed",
             "replayed" => "observation-replayed",
@@ -181,15 +367,26 @@ public sealed class W101CombatBattleOperationTests : IDisposable
     }
 
     [Fact]
-    public async Task UnknownAfterInputStopsInsteadOfRetryingTheTurn()
+    public async Task UnknownAfterInputPausesUntilFreshEvidenceWithoutRetryingTheTurn()
     {
         var receipt = await Run(Runtime([(W101CombatPhase.Planning, 1), (W101CombatPhase.Planning, 1),
             (W101CombatPhase.Unknown, 1), (W101CombatPhase.Victory, 1)]));
-        Assert.Equal(OperationState.Unknown, receipt.State);
-        Assert.Equal("combat-battle-state-unknown", receipt.Message);
-        Assert.Equal(3, _read.Count);
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.Equal("combat-battle-victory-observed", receipt.Message);
+        Assert.Equal(4, _read.Count);
         Assert.Single(_sent);
         Assert.True(Report(receipt).GetProperty("cleanupConfirmed").GetBoolean());
+    }
+
+    [Fact]
+    public async Task PersistentlyUnknownBattleUsesTheSharedReadBudgetAndNeverRetriesInput()
+    {
+        var receipt = await Run(Runtime([(W101CombatPhase.Planning, 1), (W101CombatPhase.Planning, 1),
+            (W101CombatPhase.Unknown, 1)]), new(MaximumReads: 6));
+        Assert.Equal(OperationState.Unknown, receipt.State);
+        Assert.Equal(6, _read.Count);
+        Assert.Single(_sent);
+        Assert.False(Report(receipt).GetProperty("battleVerified").GetBoolean());
     }
 
     [Fact]

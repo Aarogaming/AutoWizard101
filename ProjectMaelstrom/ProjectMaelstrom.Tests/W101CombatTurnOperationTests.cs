@@ -25,15 +25,18 @@ public sealed class W101CombatTurnOperationTests : IDisposable
         "snapshot-" + index, _target, "encounter-1", round, "1280x720.client", _utc + (long)(_time * TimeSpan.TicksPerMillisecond), phase,
         [new("card-" + index, "spell-instance-1", W101CombatControlRole.Card, new(.1f, .7f, .1f, .2f), true),
          new("target-" + index, "combatant-1", W101CombatControlRole.Enemy, new(.6f, .4f, .1f, .1f), true, Alive: true),
-         new("pass-" + index, "pass", W101CombatControlRole.Pass, new(.5f, .8f, .1f, .1f), true)],
+         new("pass-" + index, "pass", W101CombatControlRole.Pass, new(.5f, .8f, .1f, .1f), true),
+         new("wizard-" + index, "wizard-1", W101CombatControlRole.Self, new(.25f, .4f, .1f, .1f), true, Alive: true)],
         phase == W101CombatPhase.Targeting ? "spell-instance-1" : null, true,
-        JsonSerializer.SerializeToElement(new { source = "synthetic", player = new { hp = 100 } }));
+        JsonSerializer.SerializeToElement(new { source = "synthetic", player = new { hp = 100 } }), "wizard-1");
 
     private W101CombatTurnRuntime Runtime(W101CombatPhase[] phases, bool pass = false,
         Func<W101CombatSnapshot, int, W101CombatSnapshot>? alter = null,
-        Func<W101CombatSnapshot, W101CombatTurnPlan>? plan = null,
-        Func<W101CombatDispatch, RoutineReceipt>? dispatch = null)
+        Func<W101CombatSnapshot, W101CombatTurnPlan?>? plan = null,
+        Func<W101CombatDispatch, RoutineReceipt>? dispatch = null,
+        bool observeActions = true)
     {
+        W101CombatTurnPlan? openingPlan = null;
         return new(_ => true, () => 12, (_, _) => true,
             (context, _, index, _) =>
             {
@@ -43,12 +46,27 @@ public sealed class W101CombatTurnOperationTests : IDisposable
                 var phase = phases[Math.Min(index, phases.Length - 1)];
                 var round = index >= phases.Length - 1 && phase == W101CombatPhase.Planning ? 2 : 1;
                 var read = Snapshot(index, phase, round);
+                if (observeActions && openingPlan is { } planned &&
+                    _sent.Count == (planned.TargetSubjectId is null ? 1 : 2) &&
+                    phase is W101CombatPhase.Resolving or W101CombatPhase.Victory or W101CombatPhase.Planning)
+                    read = read with
+                    {
+                        ActionObserved = new(1, "wizard-1",
+                        planned.Kind == W101CombatPlanKind.Pass ? W101CombatActionOutcome.PassConfirmed : W101CombatActionOutcome.SpellCast,
+                        planned.ControlSubjectId, planned.TargetSubjectId, read.ObservedUtcTicks)
+                    };
                 if (alter is not null) read = alter(read, index);
                 _read.Add(read);
                 return Task.FromResult(read);
             },
-            (snapshot, _) => Task.FromResult<W101CombatTurnPlan?>(plan?.Invoke(snapshot) ?? new(snapshot.Id,
-                pass ? W101CombatPlanKind.Pass : W101CombatPlanKind.Card, pass ? "pass" : "spell-instance-1", pass ? null : "combatant-1")),
+            (snapshot, _) =>
+            {
+                var planned = plan is not null ? plan(snapshot) : new(snapshot.Id,
+                    pass ? W101CombatPlanKind.Pass : W101CombatPlanKind.Card,
+                    pass ? "pass" : "spell-instance-1", pass ? null : "combatant-1");
+                openingPlan ??= planned;
+                return Task.FromResult<W101CombatTurnPlan?>(planned);
+            },
             (action, context, gate, _) =>
             {
                 Assert.Same(context.Input, GameInputLease.Current);
@@ -92,9 +110,91 @@ public sealed class W101CombatTurnOperationTests : IDisposable
         Assert.Equal(.3f, _sent[0].Control.Bounds.X);
         Assert.Equal("target-3", _sent[1].Control.Id);
         Assert.True(Report(receipt).GetProperty("turnVerified").GetBoolean());
+        Assert.True(Report(receipt).GetProperty("actionVerified").GetBoolean());
+        Assert.True(Report(receipt).GetProperty("spellCastObserved").GetBoolean());
         Assert.False(Report(receipt).GetProperty("victoryObserved").GetBoolean());
         Assert.False(Report(receipt).GetProperty("questProgressVerified").GetBoolean());
         using var next = GameInputLease.Acquire("next", Locks); Assert.True(next.CanDispatch);
+    }
+
+    [Fact]
+    public async Task SchedulerRehearsesARealEvaluatorPlanWithSimulatedInputAndActionEvidence()
+    {
+        var runtime = Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning,
+            W101CombatPhase.Targeting, W101CombatPhase.Targeting, W101CombatPhase.Submitted,
+            W101CombatPhase.Resolving, W101CombatPhase.Planning],
+            plan: read =>
+            {
+                CombatantState player = new("Wizard", "Fire", 100, 100, 2, 0, IsClient: true, BattleSlot: 4,
+                    ActiveBlades: [], ActiveShields: [], ActiveTraps: [], ActiveWeaknesses: []);
+                CombatantState enemy = new("Enemy", "Ice", 70, 100, 0, 0, BattleSlot: 1,
+                    ActiveBlades: [], ActiveShields: [], ActiveTraps: [], ActiveWeaknesses: []);
+                W101CombatPlanningFacts facts = new(read.Id, new("wizard-1", player), [new("combatant-1", enemy)],
+                    [new("spell-instance-1", new("Firecat", "Fire", "Attack", 1, BaseDamage: 100), W101CombatControlRole.Enemy)]);
+                return Assert.IsType<W101CombatTurnPlan>(W101CombatPlanning.Plan(read, facts));
+            });
+        var receipt = await Run(runtime);
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.Equal(new[] { "spell-instance-1", "combatant-1" }, _sent.Select(action => action.Control.SubjectId));
+        Assert.True(Report(receipt).GetProperty("spellCastObserved").GetBoolean());
+    }
+
+    [Fact]
+    public async Task TemporaryPlannerAbstentionWaitsForFreshFactsWithoutSendingAPass()
+    {
+        var runtime = Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning, W101CombatPhase.Planning,
+            W101CombatPhase.Targeting, W101CombatPhase.Targeting, W101CombatPhase.Victory],
+            plan: read => read.Id == "snapshot-0" ? null
+                : new(read.Id, W101CombatPlanKind.Card, "spell-instance-1", "combatant-1"));
+        var receipt = await Run(runtime);
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.Equal(2, _sent.Count);
+        Assert.Equal("snapshot-2", _sent[0].SnapshotId);
+        Assert.True(Report(receipt).GetProperty("spellCastObserved").GetBoolean());
+    }
+
+    [Fact]
+    public async Task AnAbstainedRoundCannotSilentlyBecomeANewTurn()
+    {
+        var runtime = Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning],
+            plan: _ => null);
+        var receipt = await Run(runtime);
+        Assert.Equal(OperationState.Failed, receipt.State);
+        Assert.Equal("combat-round-changed-before-planning", receipt.Message);
+        Assert.Empty(_sent);
+    }
+
+    [Fact]
+    public async Task ConflictingActionOutcomesCannotProveACast()
+    {
+        var receipt = await Run(Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning,
+            W101CombatPhase.Targeting, W101CombatPhase.Targeting, W101CombatPhase.Resolving,
+            W101CombatPhase.Planning], alter: (read, index) => index == 5 && read.ActionObserved is { } action
+                ? read with { ActionObserved = action with { Outcome = W101CombatActionOutcome.SpellFizzled } }
+                : read));
+        var report = Report(receipt);
+        Assert.Equal(OperationState.Unknown, receipt.State);
+        Assert.Equal("combat-action-observation-conflict", receipt.Message);
+        Assert.Equal(2, _sent.Count);
+        Assert.True(report.GetProperty("roundAdvanced").GetBoolean());
+        Assert.False(report.GetProperty("actionVerified").GetBoolean());
+        Assert.False(report.GetProperty("spellCastObserved").GetBoolean());
+    }
+
+    [Fact]
+    public async Task MisboundSelfTargetCannotSelectACard()
+    {
+        var runtime = Runtime([W101CombatPhase.Planning, W101CombatPhase.Victory],
+            alter: (read, _) => read with
+            {
+                Controls = [.. read.Controls, new("alternate", "wizard-2", W101CombatControlRole.Self,
+                    new(.4f, .4f, .1f, .1f), true, Alive: true)]
+            },
+            plan: read => new(read.Id, W101CombatPlanKind.Card, "spell-instance-1", "wizard-2"));
+        var receipt = await Run(runtime);
+        Assert.Equal(OperationState.Failed, receipt.State);
+        Assert.Equal("combat-plan-target-unavailable", receipt.Message);
+        Assert.Empty(_sent);
     }
 
     [Fact]
@@ -180,6 +280,108 @@ public sealed class W101CombatTurnOperationTests : IDisposable
         Assert.Single(_sent);
         Assert.False(Report(receipt).GetProperty("turnVerified").GetBoolean());
         Assert.False(Report(receipt).GetProperty("victoryObserved").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("old-event")]
+    [InlineData("different-spell")]
+    [InlineData("different-target")]
+    [InlineData("different-round")]
+    [InlineData("different-wizard")]
+    public async Task AnotherPlayersProgressCannotVerifyOurCast(string fault)
+    {
+        var receipt = await Run(Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning,
+            W101CombatPhase.Targeting, W101CombatPhase.Targeting, W101CombatPhase.Submitted,
+            W101CombatPhase.Resolving, W101CombatPhase.Planning], alter: (read, _) =>
+        {
+            if (read.ActionObserved is not { } action) return read;
+            return read with
+            {
+                ActionObserved = fault switch
+                {
+                    "old-event" => action with { ObservedUtcTicks = _utc + 1000 * TimeSpan.TicksPerMillisecond },
+                    "different-spell" => action with { ControlSubjectId = "spell-instance-2" },
+                    "different-target" => action with { TargetSubjectId = "combatant-2" },
+                    "different-round" => action with { Round = 2 },
+                    "different-wizard" => action with { ActorSubjectId = "wizard-2" },
+                    _ => null
+                }
+            };
+        }), reads: 9);
+        var report = Report(receipt);
+        Assert.Equal(OperationState.Unknown, receipt.State);
+        Assert.Equal("combat-action-outcome-unverified", receipt.Message);
+        Assert.Equal(2, _sent.Count);
+        Assert.True(report.GetProperty("roundAdvanced").GetBoolean());
+        Assert.False(report.GetProperty("actionVerified").GetBoolean());
+        Assert.False(report.GetProperty("spellCastObserved").GetBoolean());
+    }
+
+    [Fact]
+    public async Task AnotherWizardsPassDoesNotConfirmOurPassControl()
+    {
+        var receipt = await Run(Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning,
+            W101CombatPhase.Submitted, W101CombatPhase.Planning], pass: true,
+            alter: (read, _) => read.ActionObserved is { } action
+                ? read with { ActionObserved = action with { ActorSubjectId = "party-wizard" } }
+                : read), reads: 6);
+        Assert.Equal(OperationState.Unknown, receipt.State);
+        Assert.Single(_sent);
+        Assert.False(Report(receipt).GetProperty("actionVerified").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(1, null)]
+    [InlineData(1, "next-wizard")]
+    public async Task MissingOrChangedWizardCannotSendInput(int index, string? wizardSubjectId)
+    {
+        var receipt = await Run(Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning,
+            W101CombatPhase.Victory], pass: true, alter: (read, current) => current == index
+                ? read with { PlayerSubjectId = wizardSubjectId }
+                : read));
+        Assert.Equal(OperationState.Failed, receipt.State);
+        Assert.Empty(_sent);
+        Assert.Contains("combat-wizard-", receipt.Message);
+    }
+
+    [Fact]
+    public async Task FizzleVerifiesTheAttemptButDoesNotCountAsACast()
+    {
+        var receipt = await Run(Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning,
+            W101CombatPhase.Targeting, W101CombatPhase.Targeting, W101CombatPhase.Resolving,
+            W101CombatPhase.Planning], alter: (read, _) => read.ActionObserved is { } action
+                ? read with { ActionObserved = action with { Outcome = W101CombatActionOutcome.SpellFizzled } }
+                : read));
+        var report = Report(receipt);
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.True(report.GetProperty("actionVerified").GetBoolean());
+        Assert.False(report.GetProperty("spellCastObserved").GetBoolean());
+    }
+
+    [Fact]
+    public async Task LateActionEvidenceCanCompleteWithoutClickingTheNextRound()
+    {
+        var receipt = await Run(Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning,
+            W101CombatPhase.Targeting, W101CombatPhase.Targeting, W101CombatPhase.Planning,
+            W101CombatPhase.Planning], alter: (read, index) => index == 4
+                ? read with { Round = 2, ActionObserved = null }
+                : read));
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.Equal(2, _sent.Count);
+        Assert.True(Report(receipt).GetProperty("spellCastObserved").GetBoolean());
+    }
+
+    [Fact]
+    public async Task VictoryBeforePlanningDoesNotStartOrVerifyATurn()
+    {
+        var receipt = await Run(Runtime([W101CombatPhase.Victory]));
+        var report = Report(receipt);
+        Assert.Equal(OperationState.Failed, receipt.State);
+        Assert.Empty(_sent);
+        Assert.True(report.GetProperty("victoryObserved").GetBoolean());
+        Assert.False(report.GetProperty("turnVerified").GetBoolean());
     }
 
     [Fact]

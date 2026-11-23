@@ -3,9 +3,15 @@ using System.Text.Json;
 
 namespace ProjectMaelstrom.Utilities;
 
-internal enum W101CombatPhase { Unknown, Loading, Planning, Targeting, Resolving, Victory, Defeat }
+internal enum W101CombatPhase { Unknown, Loading, Planning, Targeting, Resolving, Victory, Defeat, Submitted }
 internal enum W101CombatControlRole { Card, Enemy, Self, Pass }
 internal enum W101CombatPlanKind { Card, Pass }
+internal enum W101CombatActionOutcome { SpellCast, SpellFizzled, PassConfirmed }
+
+/// <summary>Action-level evidence from the encounter, with its original observation time.
+/// Observers preserve that time when carrying a previously observed event forward.</summary>
+internal sealed record W101CombatActionObservation(int Round, string ActorSubjectId, W101CombatActionOutcome Outcome,
+    string ControlSubjectId, string? TargetSubjectId, long ObservedUtcTicks);
 
 /// <summary>Id is snapshot-local; SubjectId identifies a card instance or combatant.
 /// Bounds are normalized to the exact GeometryId's client area, never desktop pixels.</summary>
@@ -14,7 +20,8 @@ internal sealed record W101CombatControl(string Id, string SubjectId, W101Combat
 internal sealed record W101CombatSnapshot(string Id, WizwalkerTarget Target, string? EncounterId,
     int? Round, string GeometryId, long ObservedUtcTicks, W101CombatPhase Phase,
     W101CombatControl[] Controls, string? SelectedCardSubjectId = null,
-    bool CleanupConfirmed = false, JsonElement PlannerInput = default);
+    bool CleanupConfirmed = false, JsonElement PlannerInput = default,
+    string? PlayerSubjectId = null, W101CombatActionObservation? ActionObserved = null);
 internal sealed record W101CombatTurnPlan(string SnapshotId, W101CombatPlanKind Kind,
     string ControlSubjectId, string? TargetSubjectId = null);
 internal sealed record W101CombatDispatch(string ProposalId, string ActionId, string SnapshotId,
@@ -39,7 +46,7 @@ internal sealed record W101CombatTurnRuntime(Func<WizwalkerTarget, bool> IsCurre
 internal static class W101CombatTurnOperation
 {
     internal const string Id = "w101.combat-turn";
-    internal const string Version = "w101-combat-turn-v1";
+    internal const string Version = "w101-combat-turn-v2";
     internal const string SelectCard = "combat.select-card";
     internal const string SelectTarget = "combat.select-target";
     internal const string Pass = "combat.pass";
@@ -85,6 +92,8 @@ internal static class W101CombatTurnOperation
         var planningCalls = 0;
         var complete = false;
         var victoryObserved = false;
+        var roundAdvanced = false;
+        W101CombatActionObservation? verifiedAction = null;
         var reason = "combat-turn-budget-exceeded";
         W101CombatSnapshot? opening = null;
         W101CombatTurnPlan? plan = null;
@@ -128,6 +137,8 @@ internal static class W101CombatTurnOperation
                 throw new InvalidDataException("combat-geometry-changed");
             if (read.Phase is not (W101CombatPhase.Loading or W101CombatPhase.Unknown) && opening is not null &&
                 read.EncounterId != opening.EncounterId) throw new InvalidDataException("combat-encounter-changed");
+            if (opening is not null && read.PlayerSubjectId is not null && read.PlayerSubjectId != opening.PlayerSubjectId)
+                throw new InvalidDataException("combat-wizard-changed");
             if (!(scope?.Invoke(Freeze(read)) ?? true)) throw new InvalidDataException("combat-card-scope-changed");
             var name = $"combat-observation-{reads:D3}.json";
             GameExperiments.WriteAtomic(Path.Combine(context.Directory, name), read);
@@ -146,43 +157,81 @@ internal static class W101CombatTurnOperation
                     continue;
                 }
                 if (read.Phase == W101CombatPhase.Defeat) { reason = "combat-defeat-observed"; break; }
-                if (opening is null)
+                if (opening is null || plan is null)
                 {
+                    if (read.Phase == W101CombatPhase.Victory)
+                    {
+                        victoryObserved = true;
+                        reason = "combat-victory-before-turn";
+                        break;
+                    }
                     if (read.Phase != W101CombatPhase.Planning)
                     {
                         await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);
                         continue;
                     }
+                    if (read.PlayerSubjectId is null || !read.Controls.Any(control =>
+                            control.SubjectId == read.PlayerSubjectId && control.Role == W101CombatControlRole.Self && control.Alive == true))
+                        throw new InvalidDataException("combat-wizard-unverified");
+                    if (opening is not null && read.Round != opening.Round)
+                        throw new InvalidDataException("combat-round-changed-before-planning");
                     opening = read;
                     // The planner receives a separate copy; mutation cannot alter admitted evidence.
                     planningCalls++;
-                    plan = await runtime.Plan(Freeze(opening), token).ConfigureAwait(false);
+                    var proposal = await runtime.Plan(Freeze(read), token).ConfigureAwait(false);
                     RequireReady();
-                    ValidatePlan(plan, opening);
+                    if (proposal is null)
+                    {
+                        reason = "combat-plan-unavailable";
+                        await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);
+                        continue;
+                    }
+                    ValidatePlan(proposal, read);
+                    plan = proposal;
+                    reason = "combat-turn-budget-exceeded";
                     var graph = Compile(plan!, limits);
                     GameExperiments.WriteAtomic(Path.Combine(context.Directory, "combat-plan.json"), plan!);
                     GameExperiments.WriteAtomic(Path.Combine(context.Directory, "combat-routine.json"), graph);
                     runner = new(graph, new(W101QuestStep.TargetBinding(target), opening.GeometryId,
                         opening.EncounterId + ".round." + opening.Round), new HashSet<string> { SelectCard, SelectTarget, Pass }, context.Request.Id);
                 }
+                var observedTime = runtime.Clock() - TimeSpan.FromTicks(runtime.UtcTicks() - read.ObservedUtcTicks).TotalMilliseconds;
                 bool newRound = read.Phase == W101CombatPhase.Planning && read.Round == opening.Round + 1;
-                bool victory = read.Phase == W101CombatPhase.Victory;
-                bool verified = finalActionDispatched && lastReceipt is { Accepted: true, InputReleased: true } &&
-                    read.ObservedUtcTicks > opening.ObservedUtcTicks && (newRound || victory);
-                if (!verified && read.Round != opening.Round) throw new InvalidDataException("combat-round-changed-before-verification");
+                bool victory = read.Phase == W101CombatPhase.Victory && (read.Round == opening.Round || read.Round == opening.Round + 1);
+                bool sentFinal = finalActionDispatched && lastReceipt is { Accepted: true, InputReleased: true };
+                if (read.Round != opening.Round && !(sentFinal && (newRound || victory)))
+                    throw new InvalidDataException("combat-round-changed-before-verification");
+                roundAdvanced |= sentFinal && newRound;
+                victoryObserved |= victory;
+                if (sentFinal && read.ActionObserved is { } observedAction &&
+                    MatchesAction(observedAction, opening, plan!) &&
+                    observedTime - TimeSpan.FromTicks(read.ObservedUtcTicks - observedAction.ObservedUtcTicks).TotalMilliseconds > lastReceipt!.TimeMs)
+                {
+                    if (verifiedAction is null)
+                    {
+                        verifiedAction = observedAction;
+                        events.Add(new { kind = "action-confirmed", snapshotId = read.Id, action = observedAction });
+                    }
+                    else if (verifiedAction.Outcome != observedAction.Outcome)
+                    {
+                        events.Add(new { kind = "action-conflict", snapshotId = read.Id, earlier = verifiedAction, later = observedAction });
+                        verifiedAction = null;
+                        throw new InvalidDataException("combat-action-observation-conflict");
+                    }
+                }
+                bool verified = sentFinal && verifiedAction is not null && (newRound || victory);
                 var scene = verified ? "TurnVerified" : read.Phase == W101CombatPhase.Targeting &&
                     read.SelectedCardSubjectId == plan!.ControlSubjectId ? "CardSelected" :
                     read.Phase == W101CombatPhase.Planning ? "Ready" : "Unknown";
                 var binding = new RoutineBinding(W101QuestStep.TargetBinding(target), opening.GeometryId,
                     opening.EncounterId + ".round." + opening.Round);
-                var observedTime = runtime.Clock() - TimeSpan.FromTicks(runtime.UtcTicks() - read.ObservedUtcTicks).TotalMilliseconds;
                 var decision = runner!.Observe(new(observedTime, scene, binding, Fresh: true, TargetReady: true,
                     ContextVerified: true, InputOwned: Owned(), ControlVerified: true,
                     OutcomeForProposalId: lastReceipt?.ProposalId));
                 events.Add(new { kind = "decision", decision });
                 if (decision.Completed)
                 {
-                    complete = true; victoryObserved = victory; reason = victory ? "battle-victory-observed-after-turn" : "next-round-observed"; break;
+                    complete = true; reason = victory ? "battle-victory-observed-after-turn" : "next-round-observed"; break;
                 }
                 if (decision.Stopped) { reason = decision.Reason; break; }
                 if (!decision.IsProposal)
@@ -200,6 +249,8 @@ internal static class W101CombatTurnOperation
                 }
                 if (fresh.Round != opening.Round || fresh.EncounterId != opening.EncounterId || fresh.ObservedUtcTicks <= read.ObservedUtcTicks)
                     throw new InvalidDataException("combat-dispatch-context-is-not-newer-and-matching");
+                if (fresh.PlayerSubjectId != opening.PlayerSubjectId)
+                    throw new InvalidDataException("combat-wizard-unverified");
                 var selectingTarget = decision.ActionId == SelectTarget;
                 if (selectingTarget ? fresh.Phase != W101CombatPhase.Targeting || fresh.SelectedCardSubjectId != plan!.ControlSubjectId :
                     fresh.Phase != W101CombatPhase.Planning)
@@ -254,10 +305,15 @@ internal static class W101CombatTurnOperation
         }
         catch (OperationCanceledException) { reason = deadline.IsCancellationRequested ? "combat-turn-deadline-exceeded" : "combat-turn-cancelled"; }
         catch (Exception error) { reason = error.Message.Length <= 400 ? error.Message : error.Message[..400]; }
+        if (!complete && finalActionDispatched && verifiedAction is null && (roundAdvanced || victoryObserved) &&
+            reason == "combat-turn-budget-exceeded")
+            reason = "combat-action-outcome-unverified";
         var cleanup = context.Input?.RecoveryRequired != true;
         var outcomeUnverified = dispatches > 0 && !complete;
-        GameExperiments.WriteAtomic(report, new { schemaVersion = 1, target, limits, openingSnapshotId = opening?.Id,
+        GameExperiments.WriteAtomic(report, new { schemaVersion = 2, target, limits, openingSnapshotId = opening?.Id,
             plan, reason, reads, planningCalls, dispatches, turnVerified = complete, victoryObserved, questProgressVerified = false,
+            roundAdvanced, actionVerified = verifiedAction is not null, verifiedAction,
+            spellCastObserved = verifiedAction?.Outcome == W101CombatActionOutcome.SpellCast,
             outcomeUnverified, cleanupConfirmed = cleanup, elapsedMs = runtime.Clock() - started, events,
             scope = "One observed turn. No damage, loot, collection count or whole-quest completion is inferred." });
         return new(!cleanup ? OperationState.CleanupFailed : deadline.IsCancellationRequested ? OperationState.TimedOut : token.IsCancellationRequested ? OperationState.Cancelled :
@@ -290,7 +346,21 @@ internal static class W101CombatTurnOperation
                 !Enum.IsDefined(control.Role) || !ValidBounds(control.Bounds)) throw new InvalidDataException("combat-control-ambiguous-or-invalid");
         }
         if (read.SelectedCardSubjectId is not null && !Text(read.SelectedCardSubjectId)) throw new InvalidDataException("combat-selected-card-invalid");
+        if (read.PlayerSubjectId is not null && !Text(read.PlayerSubjectId)) throw new InvalidDataException("combat-wizard-subject-invalid");
+        if (read.ActionObserved is { } action &&
+            (!Enum.IsDefined(action.Outcome) || action.Round is < 1 or > 10000 ||
+             !Text(action.ActorSubjectId) || !Text(action.ControlSubjectId) ||
+             (action.TargetSubjectId is not null && !Text(action.TargetSubjectId)) ||
+             (action.Outcome == W101CombatActionOutcome.PassConfirmed && action.TargetSubjectId is not null) ||
+             action.ObservedUtcTicks <= 0 || action.ObservedUtcTicks > read.ObservedUtcTicks))
+            throw new InvalidDataException("combat-action-observation-invalid");
     }
+    private static bool MatchesAction(W101CombatActionObservation action, W101CombatSnapshot opening, W101CombatTurnPlan plan) =>
+        action.Round == opening.Round && action.ActorSubjectId == opening.PlayerSubjectId && action.ControlSubjectId == plan.ControlSubjectId &&
+        action.TargetSubjectId == plan.TargetSubjectId &&
+        (plan.Kind == W101CombatPlanKind.Pass
+            ? action.Outcome == W101CombatActionOutcome.PassConfirmed
+            : action.Outcome is W101CombatActionOutcome.SpellCast or W101CombatActionOutcome.SpellFizzled);
     private static bool ValidBounds(RectangleF r) => float.IsFinite(r.X) && float.IsFinite(r.Y) &&
         float.IsFinite(r.Width) && float.IsFinite(r.Height) && r.X >= 0 && r.Y >= 0 && r.Width > 0 && r.Height > 0 &&
         r.Right <= 1 && r.Bottom <= 1;
@@ -306,7 +376,9 @@ internal static class W101CombatTurnOperation
         if (plan.TargetSubjectId is not null)
         {
             var target = UniqueControl(snapshot, plan.TargetSubjectId);
-            if (plan.Kind != W101CombatPlanKind.Card || target.Alive != true || target.Role is not (W101CombatControlRole.Enemy or W101CombatControlRole.Self))
+            if (plan.Kind != W101CombatPlanKind.Card || target.Alive != true ||
+                target.Role is not (W101CombatControlRole.Enemy or W101CombatControlRole.Self) ||
+                (target.Role == W101CombatControlRole.Self && target.SubjectId != snapshot.PlayerSubjectId))
                 throw new InvalidDataException("combat-plan-target-unavailable");
         }
     }
