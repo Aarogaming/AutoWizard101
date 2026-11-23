@@ -61,6 +61,26 @@ draft below remains a simpler contract fixture, not the stronger full-visit adap
 
 Navigation can use the same structure: observe a landmark, propose a bounded motion primitive, then observe its expected landmark/outcome before continuing. Unknown geography must not become a blind long timed macro. Existing `W101Routine` primitives remain the action bindings; no second movement/input service was introduced.
 
+## Wizard101 card migration
+
+The deck decides which card is eligible. A card's graph decides which scene permits its next action. The existing scheduler and input owner verify the target, authorize the dispatch and record release. The graph advances only when a new observation confirms the expected effect. Capture cadence controls how often observations arrive. Time limits bound each attempt.
+
+The embedded [Potions draft](../ProjectMaelstrom/ProjectMaelstrom/Resources/Routines/w101-potions-draft.json) exercises this contract without gameplay. It waits for a qualified need and a visible flask control, proposes one use, then requires an outcome tied to that proposal. A future live adapter should reuse the threshold policy, flask recognizer and controlled click. It must publish `PotionUseVerified` only from fresh same-wizard resource evidence that confirms restoration and the decrement of one full potion. A rejected or unknown result needs fresh evidence before a new attempt. The existing live Potions card still uses its dedicated runtime.
+
+Safe Harbor belongs under the same lease before routine finalization. Confirm combat has ended, establish patrol and position evidence, choose a verified retreat or a ready native port with a qualified landing, then freshly verify sanctuary and Idle. A victory receipt alone cannot authorize movement. Missing observations keep the operation waiting within its current budget. An unresolved recovery with confirmed release can return `Interrupted` so the deck pauses; explicit cancellation and uncertain release remain separate. The [binding review](coordination/results/W101-SAFE-HARBOR-BINDING-REVIEW-01.md) lists the outstanding evidence and entry points.
+
+Recoverable focus loss and loading belong in the scheduler's pause and resume flow. On resume, require fresh identity, scene and control evidence before action. The current pure runner still counts elapsed time across loading scenes and stops on target or lease loss. A live integration needs an explicit mapping for recoverable waits and active-time budgets. Rust's `Conductor` is currently exercised by tests and owns no input.
+
+The [Deckbook overlay](../ProjectMaelstrom/ProjectMaelstrom/Utilities/W101DeckbookOverlay.cs) already renders a separate book anchored to the game window in the current source. Keep its Maelstrom emblem and original fantasy card artwork. Use the existing job-card catalog for card names, requirements and editable parameters, and the shared deck host for transport controls. The overlay can follow the window across DPI or monitor changes, hide on focus loss, and leave the deck session attached. The foreground, hit-testing and desktop behavior still need qualification.
+
+### Optional Player Emulation mode
+
+Operate from Deckbook over the selected game. Opening the book, viewing receipts, and operating its controls should leave Wizard101 as the foreground window. Deck and card settings remain under the native host's revision and active-work checks.
+
+While playing, a stray mouse movement should not cancel a qualified long run. If Windows changes foreground, immediately stop dispatch, verify release, retain the active operation at a checkpoint, and show why it is waiting. Resume automatically after the original game returns to the foreground, the existing countdown completes, and the current scene and owner qualify. Charge the active run budget for active work. Keep explicit Stop and takeover latched.
+
+If the user deliberately pauses before switching apps, keep that pause latched until they choose Play. Long-running cards need a pause-at-released-checkpoint capability for this control. The current Deckbook Pause after card holds the next card and does not immediately pause a running one. Qualify each gameplay routine's checkpoint behavior before enabling unattended play for that routine. Foreground is user-controlled in both modes.
+
 ## Repeatable offline command
 
 The native executable accepts:
