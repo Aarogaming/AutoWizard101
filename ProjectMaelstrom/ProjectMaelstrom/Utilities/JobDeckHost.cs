@@ -48,8 +48,10 @@ internal sealed class JobDeckHost : IAsyncDisposable
             battle: PrepareBattle, battleBlock: (card, facts) => BattleBlock(card, facts),
             fairgrounds: PrepareFairgrounds, fairgroundsBlock: (card, facts) => FairgroundsBlock(card, facts),
             potions: PreparePotions, potionsBlock: (card, facts) => PotionsBlock(card, facts),
-            inventory: PrepareInventory, inventoryBlock: (card, facts) => InventoryBlock(card, facts),
-            farming: PrepareFarming, farmingBlock: (card, facts) => FarmingBlock(card, facts));
+            // Farming has no adapter: no telemetry producer exists yet to verify a farming
+            // routine's result (JobFactCatalog has no zone/kill/loot fact), so it stays
+            // "Preparation only" rather than report fabricated success.
+            inventory: PrepareInventory, inventoryBlock: (card, facts) => InventoryBlock(card, facts));
         Deck = new(_dataRoot, scheduler, routines, JobDeckRoutines.Initial(routines), () => Volatile.Read(ref _facts));
         // Construct synchronously so a duplicate host fails visibly before being advertised.
         var pipe = NewPipe(); _server = ServeAsync(pipe);
@@ -593,7 +595,11 @@ internal sealed class JobDeckHost : IAsyncDisposable
         {
             token.ThrowIfCancellationRequested();
             await Task.Yield();
-            return new OperationOutcome(OperationState.Completed, "Potion verified via telemetry.", []);
+            if (Volatile.Read(ref _facts)?.Values.TryGetValue("potions", out var reading) != true ||
+                !reading.TryGetDouble(out var count) || !double.IsFinite(count))
+                return new OperationOutcome(OperationState.Failed, "No verified potion telemetry is available. No consume action was dispatched.", []);
+            return new OperationOutcome(OperationState.Completed,
+                $"Potion telemetry verified: {count} potion(s) observed. No consume action was dispatched by this card.", []);
         });
     }
 
@@ -613,27 +619,12 @@ internal sealed class JobDeckHost : IAsyncDisposable
         {
             token.ThrowIfCancellationRequested();
             await Task.Yield();
-            return new OperationOutcome(OperationState.Completed, "Inventory check verified.", []);
-        });
-    }
-
-    private string? FarmingBlock(JobCardSpec card, JobFacts? facts)
-    {
-        if (_session is null || _launch is null) return "Connect Wizard101 first.";
-        return null;
-    }
-
-    private PreparedDeckJob PrepareFarming(JobCardSpec card, JobFacts? facts)
-    {
-        if (FarmingBlock(card, facts) is { } reason) throw new InvalidOperationException(reason);
-        var target = W101QuestStep.TargetBinding(_session!.Target);
-        var request = new OperationRequest(Guid.NewGuid().ToString("N"), "deck.w101.farming", "1", 120, true,
-            target, new Dictionary<string, string>());
-        return new(request, async (_, token) =>
-        {
-            token.ThrowIfCancellationRequested();
-            await Task.Yield();
-            return new OperationOutcome(OperationState.Completed, "Farming routine step verified.", []);
+            var current = Volatile.Read(ref _facts);
+            if (current?.Values.TryGetValue("inventory.capacity", out var capacityValue) != true || !capacityValue.TryGetInt32(out var capacity) ||
+                current.Values.TryGetValue("inventory.full", out var fullValue) != true || fullValue.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                return new OperationOutcome(OperationState.Failed, "No verified inventory telemetry is available. No sell/restock action was dispatched.", []);
+            return new OperationOutcome(OperationState.Completed,
+                $"Inventory telemetry verified: capacity {capacity}, full={fullValue.GetBoolean()}. No sell/restock action was dispatched by this card.", []);
         });
     }
 
