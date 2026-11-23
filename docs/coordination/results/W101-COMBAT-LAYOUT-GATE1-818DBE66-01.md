@@ -93,6 +93,10 @@ Reader semantics (`w101_combat_reader.py:291–332`): `grayed`/`checked` = **1-b
 Because the binding goes through virtual calls, static offset extraction needs a **vtable-slot trace**
 (decompile each card-control method, map which virtual slot reads which member) — the §4 plan refined below.
 
+### 4b. Vtable pass result
+
+`CombatantDataControl` vtable = `PTR_FUN_142b02990` (`classdump-CombatantDataControl.c:234`); all 32 slots decompiled (`classdump-CDC-vtable.c`). The 6 setters are **not** in CDC's own slots — they are reads/vtable-calls with varying `this`-casts (some `longlong` byte-offset, some `undefined8*` index-form); slot 26 is a RawInput handler reading input flags, not grayed/checked. Conclusion: the card fields live on a **base class**, not CDC's own vtable. Next step = **class-hierarchy trace** (find the base that owns spell_pointer/grayed/checked, then its setters).
+
 ## 4. Precise remaining-work plan (to complete Gate 1)
 
 The 6 unknown offsets need a dedicated **xref trace** against `w101-client.rep` (read-only),
