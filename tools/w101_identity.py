@@ -1,6 +1,6 @@
-"""Bounded read-only identity lookup for the reviewed d410 W101 executable.
+"""Bounded read-only identity lookup for individually reviewed W101 executables.
 
-The caller pins IMAGE_SHA256 and target lifetime, supplies an async read(address,
+The caller pins the exact executable digest and target lifetime, supplies an async read(address,
 size), and owns the surrounding deadline. This helper opens no process, installs
 no hook, and performs no writes/refcount changes. Static instruction guards and
 SizeOfImage are checked before following the current-client registry lookup.
@@ -19,6 +19,7 @@ import asyncio
 import hashlib
 import struct
 import time
+from typing import NamedTuple
 
 IMAGE_SHA256 = "d410a2463e7ff0e221d6d11ca10fa53de265abd17cacfba211f9eeca8ec8511a"
 IMAGE_SIZE = 0x3B69000
@@ -44,6 +45,46 @@ SIGNATURES = (
     (0x16C3749, bytes.fromhex("4c 8b 05 f8 82 12 02")),
     (0x16C3760, bytes.fromhex("48 8b 15 d1 82 12 02")),
 )
+
+REVIEWED_818_IMAGE_SHA256 = (
+    "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
+)
+
+
+class _IdentityProfile(NamedTuple):
+    size: int
+    client: int
+    sentinel: int
+    buckets: int
+    mask: int
+    signatures: tuple
+
+
+_PROFILES = {
+    IMAGE_SHA256: _IdentityProfile(
+        IMAGE_SIZE, CLIENT_RVA, SENTINEL_RVA, BUCKETS_RVA, MASK_RVA, SIGNATURES
+    ),
+    REVIEWED_818_IMAGE_SHA256: _IdentityProfile(
+        0x37B4000,
+        0x33BAF50,
+        0x3444A38,
+        0x3444A48,
+        0x3444A60,
+        (
+            (0x177F536, bytes.fromhex("48 8b 15 13 ba c3 01")),
+            (0x177F545, bytes.fromhex("48 8b 92 a8 13 02 00 e8 4f 27 02 00")),
+            (0x214FC40, bytes.fromhex("48 8b 81 30 02 00 00 c3")),
+            (0x179EDCA, bytes.fromhex("4c 8d 86 c0 01 00 00")),
+            (0x17A1CF7, bytes.fromhex("48 23 0d 62 2d ca 01")),
+            (0x17A1D01, bytes.fromhex("48 8b 05 40 2d ca 01")),
+            (0x17A1D0D, bytes.fromhex("4c 8b 05 24 2d ca 01")),
+        ),
+    ),
+}
+
+
+def supports_image(image_sha256):
+    return image_sha256 in _PROFILES
 
 
 class _Rejected(Exception):
@@ -93,7 +134,15 @@ class _Reader:
         return raw
 
 
-async def read_identity(read, base, image_size, expected_stats, *, expected_owner=None):
+async def read_identity(
+    read,
+    base,
+    image_size,
+    expected_stats,
+    *,
+    image_sha256=IMAGE_SHA256,
+    expected_owner=None
+):
     """Return a stable opaque identity only when its owner matches expected_stats.
 
     Unknown results contain fixed reason codes and counters. Cancellation
@@ -109,23 +158,26 @@ async def read_identity(read, base, image_size, expected_stats, *, expected_owne
         nodesVisited=0,
     )
     try:
+        profile = _PROFILES.get(image_sha256)
+        if profile is None:
+            raise _Rejected("owner-profile-unreviewed")
         _pointer(base)
         _pointer(expected_stats)
         if expected_owner is not None:
             _pointer(expected_owner)
         if (
             type(image_size) is not int
-            or image_size != IMAGE_SIZE
+            or image_size != profile.size
             or base + image_size >= 0x7FFFFFFFFFFF
         ):
             raise _Rejected("unreviewed-image")
-        for rva, expected in SIGNATURES:
+        for rva, expected in profile.signatures:
             if (
                 rva + len(expected) > image_size
                 or await reader.get(base + rva, len(expected)) != expected
             ):
                 raise _Rejected("instruction-mismatch")
-        client_raw = await reader.get(base + CLIENT_RVA, 8)
+        client_raw = await reader.get(base + profile.client, 8)
         client = _pointer(_qword(client_raw))
         key_raw = await reader.get(client + KEY_OFFSET, 8)
         key = _qword(key_raw)
@@ -133,7 +185,7 @@ async def read_identity(read, base, image_size, expected_stats, *, expected_owne
             raise _Rejected("local-key-unavailable")
         roots = [
             (base + rva, await reader.get(base + rva, 8))
-            for rva in (SENTINEL_RVA, BUCKETS_RVA, MASK_RVA)
+            for rva in (profile.sentinel, profile.buckets, profile.mask)
         ]
         sentinel, buckets = (_pointer(_qword(raw)) for _, raw in roots[:2])
         mask = _qword(roots[2][1])
@@ -198,7 +250,7 @@ async def read_identity(read, base, image_size, expected_stats, *, expected_owne
                 raise _Rejected("registry-root-changed")
         if (
             await reader.get(client + KEY_OFFSET, 8) != key_raw
-            or await reader.get(base + CLIENT_RVA, 8) != client_raw
+            or await reader.get(base + profile.client, 8) != client_raw
         ):
             raise _Rejected("local-client-changed")
         token = hashlib.sha256(DOMAIN + character_raw).hexdigest()

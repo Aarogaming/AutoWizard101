@@ -22,17 +22,18 @@ CHARACTER = 0x123456789ABCDEF0
 
 
 class Memory:
-    def __init__(self, count=1):
+    def __init__(self, count=1, image=identity.IMAGE_SHA256):
         self.data = {}
         self.calls = {}
         self.changes = {}
-        for rva, raw in identity.SIGNATURES:
+        profile = identity._PROFILES[image]
+        for rva, raw in profile.signatures:
             self.put(BASE + rva, raw)
-        self.qword(BASE + identity.CLIENT_RVA, CLIENT)
+        self.qword(BASE + profile.client, CLIENT)
         self.qword(CLIENT + identity.KEY_OFFSET, KEY)
-        self.qword(BASE + identity.SENTINEL_RVA, SENTINEL)
-        self.qword(BASE + identity.BUCKETS_RVA, BUCKETS)
-        self.qword(BASE + identity.MASK_RVA, 0)
+        self.qword(BASE + profile.sentinel, SENTINEL)
+        self.qword(BASE + profile.buckets, BUCKETS)
+        self.qword(BASE + profile.mask, 0)
         self.put(BUCKETS, struct.pack("<QQ", NODE, NODE + (count - 1) * 0x100))
         for index in range(count):
             address = NODE + index * 0x100
@@ -66,6 +67,7 @@ class IdentityTests(unittest.IsolatedAsyncioTestCase):
             BASE,
             options.get("image_size", identity.IMAGE_SIZE),
             options.get("expected_stats", STATS),
+            image_sha256=options.get("image", identity.IMAGE_SHA256),
             expected_owner=options.get("expected_owner"),
         )
 
@@ -77,6 +79,42 @@ class IdentityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("unknown", wrong["status"])
         self.assertEqual("local-owner-mismatch", wrong["reason"])
         self.assertIsNone(wrong["characterKey"])
+
+    async def test_818_uses_its_own_guards_and_matches_the_same_opaque_character(self):
+        image = identity.REVIEWED_818_IMAGE_SHA256
+        profile = identity._PROFILES[image]
+        options = dict(image=image, image_size=profile.size, expected_owner=OWNER)
+        match = await self.result(Memory(3, image=image), **options)
+        self.assertTrue(match["ownerMatched"])
+        self.assertEqual(3, match["nodesVisited"])
+        self.assertEqual(
+            (await self.result(Memory()))["characterKey"], match["characterKey"]
+        )
+        wrong = await self.result(
+            Memory(image=image), **(options | dict(expected_owner=OWNER + 8))
+        )
+        self.assertEqual("local-owner-mismatch", wrong["reason"])
+        self.assertIsNone(wrong["characterKey"])
+        mismatch = await self.result(Memory(), **options)
+        self.assertIn(mismatch["reason"], {"read-failed", "instruction-mismatch"})
+        altered = Memory(image=image)
+        rva, signature = profile.signatures[-1]
+        altered.put(BASE + rva, b"\0" * len(signature))
+        self.assertEqual(
+            "instruction-mismatch", (await self.result(altered, **options))["reason"]
+        )
+
+    async def test_unreviewed_sha_and_wrong_size_stop_before_following_any_pointer(
+        self,
+    ):
+        memory = Memory()
+        wrong = await self.result(memory, image="1" * 64)
+        self.assertEqual("owner-profile-unreviewed", wrong["reason"])
+        image = identity.REVIEWED_818_IMAGE_SHA256
+        self.assertEqual(
+            "unreviewed-image", (await self.result(memory, image=image))["reason"]
+        )
+        self.assertEqual({}, memory.calls)
 
     async def test_stable_owned_character_is_hashed_without_raw_identity(self):
         memory = Memory()

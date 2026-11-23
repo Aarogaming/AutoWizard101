@@ -36,7 +36,7 @@ NAVIGATION_READERS = {
     "w101_moving_pose": "59c279dde2a8e97d03e0fc1823d7fbb85528c85803a9bffc73abec4dd45eb4b6",
 }
 IDENTITY_READER_SHA256 = (
-    "6c72c951986eb84713ba3e6b78914e5038f24469ca798a881d7bb9e3cddc2bd8"
+    "52929165b01c3f5a7793f68cc2219436df83809c8bc8752156908059f92da09e"
 )
 MAX_NODES = 384
 MAX_DEPTH = 16
@@ -720,21 +720,23 @@ class UiClient:
         This establishes an endpoint association, not continuous scene identity.
         No pointers are returned or cached for use by another observer.
         """
-        if getattr(self, "image_sha256", None) != ARCHIVED_LAYOUT_IMAGE_SHA256:
-            return dict(status="unknown", reason="owner-profile-unreviewed")
         try:
+            image = getattr(self, "image_sha256", None)
+            reader = identity_reader_module()
+            if not reader.supports_image(image):
+                return dict(status="unknown", reason="owner-profile-unreviewed")
             from pymem.process import module_from_name
 
             module = module_from_name(
                 self.client._pymem.process_handle, "WizardGraphicalClient.exe"
             )
-            reader = identity_reader_module()
             stats = struct.unpack("<Q", await read(parent + reader.STATS_OFFSET, 8))[0]
             return await reader.read_identity(
                 read,
                 module.lpBaseOfDll,
                 module.SizeOfImage,
                 stats,
+                image_sha256=image,
                 expected_owner=parent,
             )
         except Exception:
@@ -953,7 +955,11 @@ def qualify_identity_pair(before, after):
         )
     return dict(
         status="unknown",
-        reason="wizard-owner-not-stable",
+        reason=(
+            "owner-profile-unreviewed"
+            if before.get("reason") == after.get("reason") == "owner-profile-unreviewed"
+            else "wizard-owner-not-stable"
+        ),
         source="client-object-registry-v1",
         statsMatched=False,
     )
