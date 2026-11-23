@@ -147,3 +147,19 @@ filter) against every `.wad` under the installed `Data/GameData`. No
 archive content beyond the sampled members listed above was decompressed
 or written to disk. No code was changed; no commit was made for this
 survey.
+
+## Audit note (2026-11-23)
+Scope: the "roughly 27 GB decoded" total only. Every other number in this
+document -- 2,600 archives, 17.17 GB on disk, 2,594 parsed (6 legitimately
+empty), 533,662 total members, Root.wad's 180,711 members, and every
+per-extension count and decoded-byte figure in the table -- was
+independently re-derived read-only from the real install (same KIWAD
+header parse, no archive content decompressed) and matches exactly.
+- The document's own per-extension table sums to about **31.0 GB**
+  decoded (415 MB + 16,889 MB + 3,664 MB + 4,455 MB + 200 MB + 1,291 MB +
+  1,700 MB + 1,436 MB + 7 MB + 36 MB + 13 MB + 103 MB + 11 MB + 117 MB +
+  0.6 MB + 1.9 MB, plus the smaller `.tga`/`.png`/`.jpg`/long-tail rows),
+  not "roughly 27 GB" -- the headline total undercounts its own itemized
+  table by about 4 GB (~13%). Every individual row is independently exact,
+  so this reads as a rough mental estimate that was never reconciled
+  against the finished table, not a fabricated figure.
