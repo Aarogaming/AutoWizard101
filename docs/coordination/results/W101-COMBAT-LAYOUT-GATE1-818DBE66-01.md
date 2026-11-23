@@ -29,15 +29,12 @@ absent from `_LAYOUTS`** — combat field reading is locked for the current buil
 
 | Field | Read from | 818dbe66 evidence | Status |
 | --- | --- | --- | --- |
-| `participant_pointer` | control + off → participant | **1888 (0x760)** — `UpdateHealth` null-checks `*(this+0x760)` then derefs (`classdump-CombatantDataControl.c:2265`); matches deimos | **candidate** (target type-stub confirmation pending) |
-| `health` | participant + off | **252 (0xFC)** — `CombatParticipant::ModifyHealth` uses `field_fc` as `m_playerHealth` (`combat-quest-decompiled.c:2291+`) | **evidenced** |
-| (max_health, adjacent) | participant + off+4 | **256 (0x100)** — restore-to max adjacent to health | **evidenced** |
-| (owner_id, base) | participant + 112 | **112 (0x70)** — `ModifyHealth` prints `field_70` as `OwnerID:%d` | **evidenced** |
-| `pip_pointer` | participant + 152 → PipState | **True**; pipState at `field_98` (152), `AddPip`/`AddSchoolPip` use `pipState->regularPips/schoolPips` | **evidenced** |
-| `spell_pointer` | control + off → GraphicalSpell | not located | **UNKNOWN** |
-| `grayed` | control + off | not located | **UNKNOWN** |
-| `checked` | control + off (or None) | not located | **UNKNOWN** |
-| `spell_id` | spell + off | not located | **UNKNOWN** |
+| `participant_pointer` | control + off → participant | **1888 (0x760)** — `UpdateHealth` null-checks `*(this+0x760)` (`classdump-CombatantDataControl.c:2265`); matches deimos | **evidenced (CDC struct, 124 fields, recovered)** |
+| `health` | participant + off | **252 (0xFC)** — `ModifyHealth` | **evidenced** |
+| `spell_pointer` | control + off → spell | **1704 (0x450)** — **CDC struct field** (`CombatantDataControl_RuntimeFields`, recovered via FillOutStructureHelper; CDC methods don't read it, so the client reads it via its own path — deimos 1104 match) | **recovered struct (deimos-match semantics)** |
+| `grayed` | control + off (byte) | **1226 (0x4B8)** — CDC struct field; reader reads 1 byte (deimos 1208 match) | **recovered struct** |
+| `checked` | control + off (byte) | deimos 1028; not separately in CDC struct | **UNKNOWN** |
+| `spell_id` | spell + off | not located (spell struct unrecovered) | **UNKNOWN** |
 | `treasure` | spell + off | not located | **UNKNOWN** |
 | `template_type` | spell + off | not located | **UNKNOWN** |
 
@@ -162,6 +159,28 @@ health@252/max@256, pipState-ptr@152 → PipState with schoolPips@+0x48), a fake
 reader extracts each field and **fails closed** (`_Rejected`) on type mismatch, short read,
 bad pointer alignment, and read-budget exhaustion. The pip-order regression (schools@+0x48,
 not +0x52) must be a named test. Gate 2 = 100% pass before any live read.
+
+## 5b. Candidate layout for `818dbe66` (assembled from this pass)
+
+```
+_Layout(
+    spell_pointer   = 0x450  (1704)   # CDC struct (recovered); deimos=1104 ✓
+    grayed          = 0x4B8  (1226)   # CDC struct (recovered); deimos=1208 ✓
+    checked         = 0x404  (1028)   # deimos baseline; NOT recovered on 818dbe66 → confirm
+    participant_pointer = 0x760 (1888)# CDC struct + live UpdateHealth; deimos=1888 ✓
+    spell_id        = 0xCC   (204)    # deimos baseline; not recovered on 818dbe66 → trace
+    treasure        = 0xC5   (197)    # deimos baseline; not recovered → trace
+    template_type   = 0x160  (352)    # deimos baseline; not recovered → trace
+    health          = 0xFC   (252)    # evidenced (ModifyHealth)
+    pip_pointer     = True            # evidenced (pipState@152)
+)
+```
+Truth labels: `spell_pointer/grayed/participant_pointer` = **recovered CDC struct (strong)**;
+`spell_id/treasure/template_type/checked` = **deimos baseline (uncertain, build may shift)**;
+`health/pip_pointer` = **evidenced**. Deimos values as baseline only — the pollState shift
+(+0x48) already proved fields shift between builds, so spell-side must be traced on 818dbe66.
+Remaining trace: spell-side (`spell_id`/`treasure`/`template_type`) via the spell-object reads +
+`checked`. Then Gate 2 (synthetic fixtures).
 
 ## 6. Status and handoff
 
