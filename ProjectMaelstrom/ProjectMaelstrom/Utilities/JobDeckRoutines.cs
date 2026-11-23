@@ -192,6 +192,12 @@ internal static class JobDeckRoutines
             inventory, inventoryBlock);
         RoutineModule("w101.farming", "Farming", "Farming", "shovel", "Resource-aware collection and farming. Configure allowed areas and targets.",
             farming, farmingBlock);
+        RoutineModule("w101.safe-harbor", "Safe Harbor", "Safety", "shield",
+            "Prepare a retreat or a native port to a verified sanctuary before Idle. Runtime qualification pending.",
+            null, null,
+            new("escapeMethod", "Escape method", "choice:retreat,home,commons", false, "retreat"),
+            new("allowHomePort", "Allow teleport home", "choice:true,false", false, "false"),
+            new("allowCommonsPort", "Allow teleport Commons", "choice:true,false", false, "false"));
         void ValidateBattle(JobCardSpec card)
         {
             if (!int.TryParse(card.Settings?.GetValueOrDefault("maxTurns", "6") ?? "6", out var turns) || turns is < 1 or > 12)
