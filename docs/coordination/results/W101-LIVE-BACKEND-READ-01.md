@@ -61,11 +61,27 @@ and wait/stop it, or read pose via another non-lease path.
 - The feed/memory read surface is reachable; richer state requires enabling the respective producers
   and resolving the `r15-archived` vs `r13-current` profile selection.
 
+## 2b. Live observations — richer state (ui-tree-watch run 2, lease now free)
+State **Completed** ("Observed 10 UI trees and 40 loading samples; root hook restored and
+disconnected"). Artifacts: `C:\Users\aarog\AppData\Local\Maelstrom\operations\ccb83362c8cd4bd482e6a9fb4250303e\{ui-result.json, ui-observations.jsonl, combat-readiness.json}`.
+
+- `ui-result.json`: target ImageSha256=**818dbe66** (C# passes current build); `nativeIdle=true`,
+  `interactionPrompt=true`, `dialogue/menu=false`; `CleanupConfirmed=true, HookRestored=true`, ~12.3 s.
+- **Live quest:** `questContext.objectiveText = "Accompany Old Cob in The Hive"`; `interactionTitle = "Mini Game Sigil"`.
+- `combatContext`: `qualification="structural-unqualified"`, `metadataQualified=false`, `handVisible=false`.
+- `combatFieldCandidates`: `layoutId="deimos-development-df2283f"`, `qualification="source-layout-only"`,
+  **cards=[], participants=[], rejected=[], bytesRead=0, readCalls=0**.
+
+**Live finding:** the combat reader bound the **deimos (old) build** and did **zero reads** — current-build
+(818dbe66) is locked, so cards/participants are 0 even in quest/combat-adjacent state. This live result is
+consistent with (and validates) the audit arc.
+
 ## 5. Next
-1. Investigate the profile-selection discrepancy (why `r15-archived` for an `818dbe66` image).
-2. Enable combat/pose/quest producers (bounded, read-only) to pull health/mana/zone/quest state.
-3. Feed decoded values into the feed-decode path (`W101-FEED-CAPTURE-01`, Codex) for cross-check.
+1. Complete the current-build combat layout (Gate-1) to unblock cards/participants on 818dbe66.
+2. Route the Codex feed capture (`W101-FEED-CAPTURE-01`) to Codex for the packet-decode path.
+3. With the layout done, re-run `ui-tree-watch` to pull cards/participants live + cross-check feed data.
 
 ## Evidence
-`.local/windows-report.json` (identity), `.local/facts-watch-live.json` (2-cycle read),
-certutil SHA-256 `818dbe66…`, `tools/w101_ui_tree.py:108–121` (profile_for).
+`.local/windows-report.json`; `.local/facts-watch-live.json`; `.local/ui-tree-live.json` (pin);
+`…/operations/ccb83362c8cd4bd482e6a9fb4250303e/*.json*` (live data); certutil SHA-256 `818dbe66…`;
+`tools/w101_ui_tree.py:117–121` (profile_for).
