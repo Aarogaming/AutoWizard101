@@ -97,6 +97,8 @@ Because the binding goes through virtual calls, static offset extraction needs a
 
 `CombatantDataControl` vtable = `PTR_FUN_142b02990` (`classdump-CombatantDataControl.c:234`); all 32 slots decompiled (`classdump-CDC-vtable.c`). The 6 setters are **not** in CDC's own slots — they are reads/vtable-calls with varying `this`-casts (some `longlong` byte-offset, some `undefined8*` index-form); slot 26 is a RawInput handler reading input flags, not grayed/checked. Conclusion: the card fields live on a **base class**, not CDC's own vtable. Next step = **class-hierarchy trace** (find the base that owns spell_pointer/grayed/checked, then its setters). Base-class constructor candidate: `FUN_1407a1a70(param_1 + 1, …)` (`classdump-CombatantDataControl.c:370`) builds a base subobject at byte 8; it is **unnamed** in the partial dumps, so the offsets require decompiling `FUN_1407a1a70` + its vtable (next bounded Ghidra pass).
 
+**Systematic resolution (this pass):** `CombatantDataControl` has **no recovered struct/data-type** (0 `SELF` rows from `DumpControlFields`; only functions + vtable exist). So the card fields are not extractable from Ghidra data types for this class. The proven fix = run **struct recovery** (`FillOutStructureHelper`, the technique that yielded `CombatParticipant` 50 fields) on `CombatantDataControl` to materialize its fields and offsets. This replaces hierarchy guessing with the established recovery pipeline.
+
 ## 4. Precise remaining-work plan (to complete Gate 1)
 
 The 6 unknown offsets need a dedicated **xref trace** against `w101-client.rep` (read-only),
