@@ -5668,6 +5668,16 @@
         "docs/coordination/results/W101-LIVE-TRAFFIC-CAPTURE-SCOPE-01.md"
       ],
       "notes": "A scope proposal for the live passive-traffic-decode diagnostic that W101-PACKET-MAP-01.md's own next-steps list and the owner's prior instruction both flagged as needing explicit scoping before any code. Independently verified W101-PACKET-MAP-01's 98-handler count (union across all-matched-decompiled.c/combat-quest-decompiled.c/missed-classes-decompiled.c matches exactly) and sampled field names (SpellID, SpellTemplateID, IsTreasureCard, HandData, ParticipantID, NewHealth, RoundNum, MoveType, EffectType all present as real string literals). Flags that live capture needs a system-level Npcap/WinPcap driver install (a separate approval from writing code) and that the game traffic is very likely encrypted beyond what Moonlight has ever decoded (synthetic-only so far per WIZARD101_INTEGRATION_GUIDE.md). No capture run, no driver installed, no decode attempted. AUTHORITY: the one result doc only. NOT AUTHORIZED: installing a capture driver, running a capture, decoding real traffic, any of this without a fresh owner go-ahead on this specific doc."
+    },
+    {
+      "task_id": "W101-FEED-HANDOFF-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "W101-COMBAT",
+      "owned_paths": [
+        "docs/coordination/tasks/W101-FEED-CAPTURE-01.md"
+      ],
+      "notes": "Owner-directed 2026-11-23: author the Codex handoff brief for the live W101 feed capture+decode session (passive read-only per §21). Root built the offline feed path (packet-map, 45 typed DML defs, Moonlight decoder validated); Codex runs the capture, resolves ServiceID/msg_id, decodes, verifies. Brief specifies boundaries, ready artifacts, tasks, acceptance/evidence (relay rule 7), not-authorized. AUTHORITY: the one task brief only. NOT AUTHORIZED: performing the capture myself, editing CODEX_WORK without ownership check, releasing."
     }
   ]
 }
