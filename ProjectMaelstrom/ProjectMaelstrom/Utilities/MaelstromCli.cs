@@ -17,7 +17,7 @@ internal sealed record MaelstromCliRuntime(Func<IReadOnlyList<GameWindow>> Windo
 internal static class MaelstromCli
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-    private static readonly string[] Commands = ["help", "windows", "status", "recover-input", "wizwalker-check", "wizwalker-watch", "ui-tree-watch", "module-observe", "character-inspect", "character-roster", "character-enter", "character-verify", "character-frame", "character-home", "world-gate-inspect", "world-gate-close", "world-gate-travel-current", "travel-card", "idle-cycle", "navigation-probe", "navigation-visit", "quest-conversation", "manual-capture", "facts-watch", "mcp"];
+    private static readonly string[] Commands = ["help", "windows", "status", "patch-history", "recover-input", "wizwalker-check", "wizwalker-watch", "ui-tree-watch", "module-observe", "character-inspect", "character-roster", "character-enter", "character-verify", "character-frame", "character-home", "world-gate-inspect", "world-gate-close", "world-gate-travel-current", "travel-card", "idle-cycle", "navigation-probe", "navigation-visit", "quest-conversation", "manual-capture", "facts-watch", "mcp"];
 
     internal static MaelstromCliOptions Parse(string[] args, string defaultDataRoot)
     {
@@ -219,6 +219,8 @@ internal static class MaelstromCli
         try
         {
             var options = Parse(args, defaultDataRoot ?? WorkshopHost.DataRoot(AppContext.BaseDirectory));
+            var patchInstall = options.Command == "patch-history" ? W101PatchHistory.FindInstall() : null;
+            if (patchInstall is not null) W101PatchHistory.RequireExternalOutput(patchInstall, options.Output);
             // Reserve the result before doing anything. Never overwrite user data or a prior report.
             output = new FileStream(options.Output, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
             runtime ??= new(GameWindows.List, CheckAsync);
@@ -231,8 +233,11 @@ internal static class MaelstromCli
                 result = new { schemaVersion = 1, command = options.Command, recovery };
                 exit = recovery.Stage == RecoveryFlowStage.Restored ? 0 : 2;
             }
+            else if (patchInstall is not null)
+                result = new { schemaVersion = 1, command = options.Command, report = W101PatchHistory.Record(patchInstall, options.DataRoot, token) };
             else if (options.Command == "help")
                 result = new { schemaVersion = 1, command = "help", commands = Commands, required = "--output <new-report.json>",
+                    patchHistory = "patch-history compares the detected installation with its last local snapshot and saves allowlisted video settings. It opens no client.",
                     check = "wizwalker-check --workspace <repo> --window <handle> --process-id <pid> --started-utc-ticks <ticks> --enable-client-observation [--stop-file <path>]",
                     watch = "wizwalker-watch uses the same identity/opt-in options; default 15 seconds/32 observations. Optional --duration-seconds 1..60, at most 128 serial observations under one control lease.",
                     uiTree = "ui-tree-watch also requires --enable-ui-tree; uses one scoped root-window hook with verified restoration. Staggered loading/UI reads, no inputs, default 15 seconds, maximum 60. Optional --include-quest-context reads only known objective/dialogue fields and the advance control. --include-combat-context adds bounded source-layout card/participant/duel candidates, raw layout rectangles and a combat-readiness report. Selection, geometry, input response and battle outcomes remain unqualified. Neither option sends inputs. --include-resource-context obtains two UI samples then a serialized stats snapshot; HUD-correlated health/mana/energy current and globe maxima become facts; potion charge/capacity require PotionButton agreement. Other named fields remain candidates. Qualified readings also produce resource-facts.json through the shared registry projection. --include-dance-entry-context exports structural PetGameTracks candidates only, never click or selection qualification.",

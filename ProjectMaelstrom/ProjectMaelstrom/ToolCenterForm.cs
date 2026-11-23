@@ -70,6 +70,7 @@ internal sealed class ToolCenterForm : Form
         var maintenance = new TabPage("Maintenance") { Padding = new Padding(12) };
         var tasks = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
         tasks.Controls.Add(new Label { Text = "Compare saved game updates and check client data.", AutoSize = true, Margin = new Padding(0, 0, 0, 12) });
+        tasks.Controls.Add(ActionButton("Scan Patch History", ScanPatchHistoryAsync));
         tasks.Controls.Add(ActionButton("Compare patch files…", () => CompareFilesAsync(true)));
         tasks.Controls.Add(ActionButton("Compare saved type dumps…", () => CompareFilesAsync(false)));
         tasks.Controls.Add(ActionButton("Save client type dump…", SaveClientTypesAsync));
@@ -290,6 +291,22 @@ internal sealed class ToolCenterForm : Form
         if (dialog.ShowDialog(this) != DialogResult.OK) return null;
         if (File.Exists(dialog.FileName)) throw new InvalidOperationException("Choose a new file name so the existing file is preserved.");
         return dialog.FileName;
+    }
+
+    private async Task ScanPatchHistoryAsync()
+    {
+        var report = await Task.Run(() => W101PatchHistory.Record(W101PatchHistory.FindInstall(), WorkshopHost.DataRoot(AppContext.BaseDirectory)));
+        if (_closing) return;
+        var client = report.Snapshot.Files.Single(file => file.Path == "Bin/WizardGraphicalClient.exe");
+        var heading = report.Baseline ? "Saved the initial Wizard101 patch baseline." :
+            report.Changes.Length == 0 ? "No patch files changed." : $"{report.Changes.Length} installed files changed.";
+        if (report.SettingsChanged) heading += " Video settings changed.";
+        _status.Text = heading;
+        _details.Text = string.Join(Environment.NewLine, new[] { heading, "Client " + client.Sha256, report.SnapshotPath, "" }
+            .Concat(report.Snapshot.VideoSettings.Select(item => $"{item.Key} = {item.Value}"))
+            .Append("").Concat(report.Changes.Take(300).Select(change => $"{change.Change}  {change.Path}  ({change.Evidence})")));
+        if (report.Changes.Length > 300) _details.AppendText(Environment.NewLine + "The saved snapshots contain the complete inventory.");
+        _tabs.SelectedIndex = 2;
     }
 
     private async Task CompareFilesAsync(bool patches)
