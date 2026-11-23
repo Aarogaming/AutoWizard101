@@ -5496,6 +5496,16 @@
         "docs/OWNER_CLIENT_AUTHORIZATION_20261123.md"
       ],
       "notes": "Owner live authorization 2026-11-23 (verbatim recorded): only hard red lines are no coordinate-injection teleport, no speed hack, no fly hack, and avoid server-flagged suspicious behavior (ban avoidance). Client-side memory reads/writes, hooks, injection and calling client event/command handlers are authorized within those lines. Supersedes inflated agent/harness method restrictions in AGENTS.md and W101_CLIENT_SIDE_EXCEPTION_20261110 to the extent they exceed the red lines; operational safeguards (single owner, cancellation, takeover, bounded work, no gameplay interruption, on-disk read-only) stand. Provenance flag: docs attribute broader restrictions to owner that owner disavows; reconciliation is a follow-up. AUTHORITY: the one decision doc only. NOT AUTHORIZED: editing AGENTS.md/exception doc without owner confirm, live mutation work, releasing."
+    },
+    {
+      "task_id": "W101-CLIENT-RISK-REGISTER-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/coordination/results/W101-CLIENT-RISK-REGISTER-01.md"
+      ],
+      "notes": "Owner-directed 2026-11-23: ban-risk register of the actual W101 client-interaction surface + configurable enable-meter design (R0 read+capture default; R1 input dispatch; R2 hooks/event dispatch; R3 client-local memory write/injection; R4 server-authoritative/network PROHIBITED floor = teleport/speed/fly + ban avoidance). Read-only source audit; verified no WriteProcessMemory and no network-send path exists. Builds on existing WritesGame flag, MCP capability classes, --enable-client-observation. Implementation is a bounded follow-up, not done here. AUTHORITY: the one result doc only. NOT AUTHORIZED: implementing the meter in code, live mutation, releasing."
     }
   ]
 }
