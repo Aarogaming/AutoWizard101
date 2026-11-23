@@ -8,7 +8,8 @@ namespace ProjectMaelstrom.Utilities;
 internal static class W101CombatEntry
 {
     private const string Id = "w101.combat-entry";
-    private const string Version = "w101-combat-entry-v1";
+    private const string Version = "w101-solo-cast-pilot-v1";
+    internal const string StandaloneEntryBlocked = "Combat entry requires a live Battle runner that can take the encounter through its outcome and recovery.";
     private const int MaximumPulses = 12;
     internal sealed record Sample(long UtcTicks, bool Outside, bool NativeIdle, bool MenuOnly, bool CombatVisible, int? PlanningRound);
 
@@ -113,12 +114,12 @@ internal static class W101CombatEntry
         return true;
     }
 
-    internal static async Task<bool> RunAsync(GameWindow window, string workspace, string objective, string output,
-        string? reviewedGraphics = null, string? soloWizard = null, string? soloDuel = null)
+    internal static async Task<bool> RunSoloPilotAsync(GameWindow window, string workspace, string output,
+        string? soloWizard, string? soloDuel)
     {
-        if (string.IsNullOrWhiteSpace(objective) || objective.Length > 160 || objective.Any(char.IsControl))
-            throw new ArgumentException("Specify the exact active combat objective.");
-        if (Directory.Exists(output) || File.Exists(output)) throw new IOException("Choose a new combat entry folder.");
+        if (string.IsNullOrWhiteSpace(soloWizard) || string.IsNullOrWhiteSpace(soloDuel))
+            throw new InvalidOperationException(StandaloneEntryBlocked);
+        if (Directory.Exists(output) || File.Exists(output)) throw new IOException("Choose a new solo cast folder.");
         var target = WizwalkerTarget.FromWindow(window);
         var launch = WizwalkerLaunch.FromWorkspace(workspace) with { Worker = Path.Combine(workspace, "tools", "w101_ui_tree.py") };
         var admitted = W101NavigationProbe.Prepare(new(target, true), launch, true, "W", 300).Request;
@@ -130,20 +131,19 @@ internal static class W101CombatEntry
             if (GameExperiments.Digest(path) != hash) throw new InvalidDataException("The reviewed combat reader changed.");
             pins[path] = hash;
         }
-        if (reviewedGraphics is not null)
-            pins[Path.GetFullPath(reviewedGraphics)] = GameExperiments.Digest(reviewedGraphics);
-        var request = admitted with { Operation = soloWizard is null ? Id : W101SoloCastPilot.Id,
+        var request = admitted with { Operation = W101SoloCastPilot.Id,
             Version = Version, TimeoutSeconds = 90, Pins = pins, PersistentFocusWait = true };
         await using var scheduler = new OperationScheduler(output);
-        var result = await scheduler.Submit(request, (context, token) => soloWizard is null
-            ? ApproachAsync(context, target, launch, objective, reviewedGraphics, token)
-            : W101SoloCastPilot.RunOwnedAsync(context, target, launch, soloWizard, soloDuel!, token))
+        var result = await scheduler.Submit(request, (context, token) =>
+            W101SoloCastPilot.RunOwnedAsync(context, target, launch, soloWizard, soloDuel, token))
             .Completion.ConfigureAwait(false);
         GameExperiments.WriteAtomic(Path.Combine(output, "entry-receipt.json"), result);
         return result.State == OperationState.Completed;
     }
 
-    private static async Task<OperationOutcome> ApproachAsync(OperationContext owner, WizwalkerTarget target,
+    /// <summary>Approach stage for a live battle owner that will continue through outcome and recovery.
+    /// Standalone CLI admission is closed while that owner is unavailable.</summary>
+    internal static async Task<OperationOutcome> RunOwnedApproachAsync(OperationContext owner, WizwalkerTarget target,
         WizwalkerLaunch launch, string objective, string? reviewedGraphics, CancellationToken token)
     {
         var path = Path.Combine(owner.Directory, "combat-entry.json");

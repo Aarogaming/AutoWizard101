@@ -5,6 +5,17 @@ namespace ProjectMaelstrom.Tests;
 
 public sealed class W101CombatEntryTests
 {
+    [Theory]
+    [InlineData(null, "123")]
+    [InlineData("456", null)]
+    public async Task CastPilotWithoutAnExactExistingDuelRejectsBeforeOpeningTheGame(string? wizard, string? duel)
+    {
+        var unused = new GameWindow(0, 0, 0, "", "");
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            W101CombatEntry.RunSoloPilotAsync(unused, "", "", wizard, duel));
+        Assert.Equal(W101CombatEntry.StandaloneEntryBlocked, error.Message);
+    }
+
     private const string Outside = """
         {"kind":"tree","complete":true,"statesObservedUtcTicks":100,"states":{"nativeIdle":false,"menu":false,"dialogue":false},
         "combatContext":{"schemaVersion":1,"planningVisible":false,"handVisible":false,"controls":[]}}

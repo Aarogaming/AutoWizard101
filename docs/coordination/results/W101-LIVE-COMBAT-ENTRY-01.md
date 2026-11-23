@@ -1,6 +1,6 @@
 # Live Arachna Gladiator approach
 
-The source-build command binds one Wizard101 process and one active
+The historical approach trial bound one Wizard101 process and one active
 objective. It shows the normal countdown and uses the shared input
 owner. It reads combat and UI state through one scoped observer and
 allows up to twelve 300 ms forward pulses. Each pulse requires a newer
@@ -8,9 +8,10 @@ overworld reading. A combat cue, loading, stale evidence, or loss of
 ownership releases movement. A matching planning round is reported
 only after the movement receipt confirms release.
 
-```text
-Maelstrom.exe --w101-combat-entry <workspace> <hwnd> <pid> <startTicks> <exact objective> <new evidence folder> [reviewed Graphics frame]
-```
+The `--w101-combat-entry` command now exits before opening the game.
+The approach remains available as an owned stage for an integrated
+Battle runner that can manage turns, verify the terminal outcome, and
+carry out the appropriate recovery.
 
 The first attempt used the separate Idle wake action. The backend
 reported a menu, while the captured pixels continued to show Idle.
@@ -65,3 +66,26 @@ receipts are under `.local/w101-live-combat-entry-01`, notably
 `close-retry/entry-receipt.json`, `entered-battle/encounter.json`,
 `solo-cast-foreground/entry-receipt.json`, and
 `solo-cast-foreground.trx`.
+
+## Incomplete handoff
+
+The approach and short observation windows did not retain responsibility
+for the encounter through its end. All cast attempts withheld input.
+The later outcome check found Luke in the Bastion at full health with
+the objective advanced to “Accompany Old Cob in The Hive.” The recorded
+intervals do not establish a final blow, a defeat, another player's
+participation, or a recovery action by Maelstrom. The outcome check
+receipt is `.local/w101-live-combat-entry-01/outcome-check/encounter.json`.
+
+Deliberate combat entry belongs to the same live runner that manages the
+battle until a verified terminal outcome or explicit player takeover.
+During observation gaps it retains the encounter and refreshes evidence.
+After the outcome it verifies the exit and completes the configured
+recovery. A timed observation or an already-active one-cast pilot is
+insufficient to admit entry.
+
+The blocking regression passed. The rebuilt CLI returned exit code 2
+with an inert window ID and did not create the requested evidence
+directory. All 142 focused tests passed, along with whitespace and
+analyzer checks. See `.local/w101-combat-entry-ownership-01/blocked-cli.json`
+and `focused.trx` in the same directory.

@@ -2470,7 +2470,7 @@
       "lineage": [
         "LP08"
       ],
-      "next_task": "Resolve the visible-hand disagreement with a synchronized live foreground capture. Verify one addressed spell click and independent outcome in a solo turn before connecting the Battle card, Bastion travel and the potion refill leg.",
+      "next_task": "Connect the same Battle runner to approach, live turns, terminal outcome and verified recovery. Standalone combat entry is blocked. Qualify a spell click and outcome in an already-active solo duel before enabling automatic entry or chaining Bastion travel and potion refills.",
       "acceptance_criteria": [
         "Repeated calls do not mutate results.",
         "Enchant, resistance, pierce and boost tests use independent expected values.",
