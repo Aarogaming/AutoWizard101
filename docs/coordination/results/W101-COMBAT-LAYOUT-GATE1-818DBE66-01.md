@@ -113,6 +113,26 @@ Ran `RecoverControlStruct.java` (FillOutStructureHelper on both CDC methods, use
 
 **Honest status:** three of the control-side offsets (`spell_pointer` 0x450, `grayed` 0x4b8, `participant_pointer` 0x760) now exist as recovered struct fields and **coincide exactly with the deimos layout** — strong (not yet semantic) evidence they are the same fields on `818dbe66`. No 1-byte fields were recovered (the `grayed`/`checked` bools are read as bytes; `checked` 0x404 did not materialize). Remaining to confirm Gate-1: (a) semantic trace that `0x450`/`0x4b8` are read as spell-pointer/grayed (not just coincident offsets), (b) the `checked` offset, (c) spell-side `spell_id`/`treasure`/`template_type` (recover the `GraphicalSpell`/`SpellTemplate` struct next).
 
+### 4d. Spell-side struct recovery attempt (this pass) — blocked, narrower than 4c
+
+Tried the same `FillOutStructureHelper` technique from §4c on `GraphicalSpell` and
+`SpellCheckBox` directly: `RecoverControlStruct.java GraphicalSpell` and
+`...java SpellCheckBox` both returned `NO_METHODS` — Ghidra's class-recovery pass has
+not bound any decompiled function to either class's namespace. `DumpGraphicalSpellMethods.java`/
+`DumpSpellCheckBoxMethods.java` (address-range dumps) found 35 and 28 candidate functions
+near those classes, but all are anonymous `FUN_xxxxxxxx` — none are RTTI-attributed.
+A targeted symbol-table search (new read-only script `ListSymbolsByName.java`, added to
+the shared Ghidra `scripts/` folder alongside the existing `DumpControlFields.java` etc.)
+confirms the gap precisely: `GraphicalSpell` and `SpellCheckBox` each have exactly **one**
+Ghidra symbol — their `RTTI_Type_Descriptor` label — and **no vtable symbol, no bound
+method**. This is a materially deeper gap than `CombatantDataControl` had (which already
+carried a recovered vtable + 2 bound methods before §4c's struct recovery ran). The struct-recovery
+shortcut that worked in §4c cannot work here until either (a) a deeper RTTI/class-recovery
+pass binds these classes' methods, or (b) the §4 xref trace below locates their vtable/constructor
+manually, the same way §4b found `CombatantDataControl`'s own vtable and `FUN_1407a1a70`'s
+base-subobject constructor. Confirms (does not weaken) the existing §4 plan's framing — the
+6 unknown offsets are not reachable by a one-shot recovery; they need the dedicated trace.
+
 ## 4. Precise remaining-work plan (to complete Gate 1)
 
 The 6 unknown offsets need a dedicated **xref trace** against `w101-client.rep` (read-only),
