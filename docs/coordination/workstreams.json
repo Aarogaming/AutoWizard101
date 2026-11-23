@@ -2158,7 +2158,7 @@
         "review": "available",
         "code": "Bounded candidate continuous pose stream, canonical heading conversion, typed coordinate/prompt/portal arrival gates and scheduler handoff; persistent qualified live follower binding still pending.",
         "offline": "Shared C# and Rust waypoint replay passed 29 cases covering freshness, arrival and the move budget after interruption. The native waypoint receipt records pose read, pose age and planner timings. All 4,482 native and 279 Rust core checks passed. See W101-RUST-WAYPOINT-RESUME-01. Seven earlier Safe Harbor policy checks passed. Commons and Pavilion connector clearance and arrival still require qualification.",
-        "live": "The owner check on image 818dbe66 passed twice in the Bastion. Both readings matched the same opaque wizard, actor and stats owners; the second published a ready event and 24 owner-checked stationary pose samples. Hook cleanup and native Idle verified. Actual movement/recovery remains a separate trial.",
+        "live": "The Hive feedback visit reached a 95-unit waypoint in two released pulses and confirmed native Idle. The longer 80 ms trial moved 68.88 units and released the key. Control readiness withheld the correction, no foreground transition was recorded and Idle was not verified in that trial. See W101-LIVE-WAYPOINT-AND-SOLO-PREFLIGHT-01.",
         "tests": "2941 native tests passed;83 UI reader,28 pure moving-reader and10 stream-owner Python checks tracked in task112; scoped formatting/analyzers verified."
       },
       "lineage": [
@@ -2464,8 +2464,8 @@
       "verification": {
         "review": "available",
         "code": "The native host collects candidate combat evidence under explicit session opt-in and exposes read-only combat-readiness. Battle requires an independently qualified live turn adapter. Amber workflow separates Standard solo combat, permitted Team Up training and noncombat sources.",
-        "offline": "The Rust evaluator reserves dedicated school pips before checking regular cost. The regression that rejects an unaffordable finisher passed in the 279-check Rust core suite. See W101-RUST-WAYPOINT-RESUME-01. Earlier paired replay preserves seat identity when indices change and excludes the cleared enemy seat.",
-        "live": "three_second_idle_observation_clean_restore_no_combat_inputs"
+        "offline": "The Rust coach and offline replay CLI suggest a stable card and target for a fresh planning snapshot. Core and fallback passed 360 checks, including stale, duplicate-subject and area-spell cases. See W101-COMBAT-COACH-01. Earlier paired replay preserves seat identity when indices change and excludes the cleared enemy seat.",
+        "live": "A 300.23-second read-only Team Up recording completed with 17,139 verified frames and clean observer restoration. A reviewed frame and backend sample agree on seven visible card candidates. Across the recording, 366 participant visibility rejections left zero accepted combatants and zero decoded rounds. No cast occurred. See W101-LIVE-WAYPOINT-AND-SOLO-PREFLIGHT-01."
       },
       "lineage": [
         "LP08"

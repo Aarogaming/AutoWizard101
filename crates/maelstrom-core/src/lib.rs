@@ -15,6 +15,7 @@ use uuid::Uuid;
 pub mod audio_cue;
 pub mod behavior_tree;
 pub mod capability_token;
+pub mod combat_coach;
 pub mod combat_geometry;
 pub mod combat_turn_evaluator;
 pub mod costmap;

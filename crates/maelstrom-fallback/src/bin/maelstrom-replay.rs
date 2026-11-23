@@ -1,10 +1,13 @@
 //! Standalone offline replay verification CLI for the Maelstrom Autonomy Stack.
 //! Replays recorded session traces through MaelstromAutonomyBridge without live client interaction.
 
+use maelstrom_core::combat_coach::{suggest_card, CombatCoachSnapshot};
+use maelstrom_core::combat_turn_evaluator::CombatTurnEvaluator;
 use maelstrom_fallback::{AutonomyReplayHarness, AutonomyReplaySession, MaelstromAutonomyBridge};
+use serde::Deserialize;
 use std::env;
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 fn print_help() {
@@ -14,12 +17,14 @@ fn print_help() {
 USAGE:
     maelstrom-replay <TRACE_JSON> [OPTIONS]
     maelstrom-replay --batch-dir <DIR> [OPTIONS]
+    maelstrom-replay --combat-coach <TURN_JSON>
 
 ARGUMENTS:
     <TRACE_JSON>               Path to single serialized AutonomyReplaySession JSON file.
 
 OPTIONS:
     --batch-dir <DIR>          Scan directory recursively for traces and run batch evaluation.
+    --combat-coach <TURN_JSON> Read a saved planning snapshot and print one advisory suggestion.
     --matrix-out <OUTPUT_MD>   Path to output Markdown benchmark matrix report (batch mode).
     --matrix-json <OUTPUT_JSON>Path to output raw batch metrics JSON artifact (batch mode).
     --markdown <OUTPUT_MD>     Path to output formatted Markdown statistical report (single trace).
@@ -48,6 +53,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
         print_help();
         return Ok(());
+    }
+    if let [option, path] = args.as_slice() {
+        if option == "--combat-coach" {
+            return replay_combat_coach(Path::new(path));
+        }
     }
 
     let mut batch_dir: Option<PathBuf> = None;
@@ -221,6 +231,38 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(2);
     }
 
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CombatCoachReplay {
+    schema_version: u32,
+    now_ms: u64,
+    evaluator: CombatTurnEvaluator,
+    snapshot: CombatCoachSnapshot,
+}
+
+fn replay_combat_coach(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    const MAX_INPUT_BYTES: u64 = 65536;
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(MAX_INPUT_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_INPUT_BYTES {
+        return Err("Combat coach snapshot exceeds 64 KiB".into());
+    }
+    let replay: CombatCoachReplay = serde_json::from_slice(&bytes)?;
+    if replay.schema_version != 1 {
+        return Err("Unsupported combat coach snapshot schema".into());
+    }
+    let suggestion = suggest_card(&replay.evaluator, &replay.snapshot, replay.now_ms);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "schema_version": 1, "suggestion": suggestion,
+        }))?
+    );
     Ok(())
 }
 

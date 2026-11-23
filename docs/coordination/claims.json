@@ -6,6 +6,32 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-COMBAT-COACH-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "crates/maelstrom-core/src/lib.rs",
+        "crates/maelstrom-core/src/combat_coach.rs",
+        "crates/maelstrom-core/tests/combat_coach_tests.rs",
+        "crates/maelstrom-fallback/src/bin/maelstrom-replay.rs",
+        "docs/coordination/results/W101-COMBAT-COACH-01.md"
+      ],
+      "notes": "Expose an offline Rust combat recommendation bound to one observed wizard/encounter/round/hand and stable card/target identities. Reuse the existing replay CLI and evaluator. Keep recording and live input qualification separate.",
+      "release_note": "Rust core and fallback passed 360 tests. Four focused coach cases, rustfmt, Clippy and both CLI smoke checks exited 0. Evidence: .local/w101-waypoint-resume-live-5e771af7/. Live coach binding remains pending."
+    },
+    {
+      "task_id": "W101-LIVE-WAYPOINT-AND-SOLO-PREFLIGHT-01",
+      "workstream_id": "W101-NAVIGATION",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "docs/coordination/results/W101-LIVE-WAYPOINT-AND-SOLO-PREFLIGHT-01.md"
+      ],
+      "notes": "Record supervised waypoint, resume, native Idle and solo combat readiness results against the current Wizard101 client. No live promotion from replay or observer candidates.",
+      "release_note": "Waypoint and paired Team Up observation exited 0; initial waypoint reached target and verified Idle. Longer retry exited 2 after one released pulse and no recorded focus transition. No solo cast. Local command and observer receipts: .local/w101-waypoint-resume-live-5e771af7/."
+    },
+    {
       "task_id": "W101-RUST-WAYPOINT-RESUME-01",
       "workstream_id": "W101-NAVIGATION",
       "owner": "root",
