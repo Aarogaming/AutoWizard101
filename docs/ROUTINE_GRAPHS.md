@@ -79,7 +79,9 @@ Operate from Deckbook over the selected game. Opening the book, viewing receipts
 
 While playing, a stray mouse movement should not cancel a qualified long run. If Windows changes foreground, immediately stop dispatch, verify release, retain the active operation at a checkpoint, and show why it is waiting. Resume automatically after the original game returns to the foreground, the existing countdown completes, and the current scene and owner qualify. Charge the active run budget for active work. Keep explicit Stop and takeover latched.
 
-If the user deliberately pauses before switching apps, keep that pause latched until they choose Play. Long-running cards need a pause-at-released-checkpoint capability for this control. The current Deckbook Pause after card holds the next card and does not immediately pause a running one. Qualify each gameplay routine's checkpoint behavior before enabling unattended play for that routine. Foreground is user-controlled in both modes.
+If the user deliberately pauses before switching apps, keep that pause latched until they choose Play. Long-running cards need a pause-at-released-checkpoint capability for this control. The current Deckbook Pause after card holds the next card and does not immediately pause a running one.
+
+The deck builder can explicitly request Windows foreground for its attached Wizard101 instance. This request reports whether Windows actually brought the window forward. An opt-in unattended session may later reuse the existing quiet foreground admission after an unexpected focus change, such as an update popup. That recovery needs a bounded attempt, a fresh target and lease, sustained input quiet, and Pause/Stop precedence. A deliberate Alt-Tab waits for the user's return. Resume still requires the usual countdown, fresh observation and release checks. Qualify the checkpoint and the recovery trigger separately for each gameplay routine.
 
 ## Repeatable offline command
 
