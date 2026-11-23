@@ -71,6 +71,27 @@ public sealed class W101CombatRuntimeTests
     }
 
     [Fact]
+    public void StableRootedIdentityCanCorrelateARoundWithoutClaimingHealthOrCastability()
+    {
+        var context = Context();
+        context = context with
+        {
+            FieldCandidates = context.FieldCandidates! with
+            {
+                Participants = [],
+                ParticipantIdentities = [new(3, "987", "ClientCombatParticipant")],
+                Rejected = [new(3, "participant", "participant-max-health-range")]
+            },
+            DuelCandidates = new(1, "deimos-development-df2283f", "source-layout-only", false,
+                "matched", null, "12", "planning", 2, 3, ["987"], null, null, 1000, 20)
+        };
+        Assert.True(W101CombatRuntime.ValidCandidates(context));
+        Assert.False(W101CombatRuntime.Assess(Reading(context, DateTime.UtcNow.Ticks), DateTime.UtcNow.Ticks).Ready);
+        Assert.False(W101CombatRuntime.ValidCandidates(context with
+            { DuelCandidates = context.DuelCandidates with { ParticipantOwnerIds = ["986"] } }));
+    }
+
+    [Fact]
     public void StaleOrUncleanObservationHasNoUsableCandidates()
     {
         var now = DateTime.UtcNow.Ticks;

@@ -29,9 +29,10 @@ PHASES = {
 
 
 class _DuelReader(_Reader):
-    def __init__(self, read, reviewed_variants):
+    def __init__(self, read, reviewed_variants, image_base):
         super().__init__(read, None, reviewed_variants)
         self.stable_reads = []
+        self.manager_image_base = image_base if reviewed_variants else None
 
     async def get(self, address, count):
         if self.bytes + count > MAX_BYTES or self.calls >= MAX_READS:
@@ -49,7 +50,22 @@ class _DuelReader(_Reader):
                 raise _Rejected("changed-duel-context")
 
     async def duels(self, manager):
-        await self.typed(manager, "ClientDuelManager")
+        if self.manager_image_base is None:
+            await self.typed(manager, "ClientDuelManager")
+        else:
+            # The current constructor stores this object in the pinned manager
+            # slot and assigns a class vtable. It has no generic type-name stub.
+            constructor = bytes.fromhex(
+                "48 89 35 5c c2 28 01 48 8d 05 a5 cc cf 00 48 89 06"
+            )
+            if (
+                await self.get(self.manager_image_base + 0x213269D, len(constructor))
+                != constructor
+            ):
+                raise _Rejected("duel-manager-constructor-mismatch")
+            vtable = struct.unpack("<Q", await self.stable(manager, 8))[0]
+            if vtable != self.manager_image_base + 0x2E2F350:
+                raise _Rejected("duel-manager-vtable-mismatch")
         root = _address(struct.unpack("<Q", await self.stable(manager + 8, 8))[0], 8)
         header = await self.stable(root, 32)
         if not _flag(header[25]):
@@ -124,7 +140,13 @@ class _DuelReader(_Reader):
 
 
 async def read_duel_context(
-    read_bytes, manager_address, observed_owner_ids, *, layout_id, client_image=None
+    read_bytes,
+    manager_address,
+    observed_owner_ids,
+    *,
+    layout_id,
+    client_image=None,
+    image_base=None,
 ):
     """Correlate one stable duel with all supplied freshly observed owner IDs.
 
@@ -139,6 +161,8 @@ async def read_duel_context(
         raise ValueError("Unsupported duel source layout")
     try:
         _address(manager_address, 8)
+        if image_base is not None:
+            _address(image_base, 8)
     except _Rejected:
         raise ValueError("Invalid duel manager binding") from None
     if (
@@ -159,7 +183,7 @@ async def read_duel_context(
         ):
             raise ValueError("Invalid observed owner IDs")
         owners.add(int(owner))
-    reader = _DuelReader(read_bytes, client_image == _TYPED_VARIANT_IMAGE)
+    reader = _DuelReader(read_bytes, client_image == _TYPED_VARIANT_IMAGE, image_base)
     result = {
         "schemaVersion": 1,
         "layoutId": layout_id,
@@ -188,7 +212,11 @@ async def read_duel_context(
         else:
             result["reason"] = "no-matching-duel" if not matches else "ambiguous-duel"
     except _Rejected as error:
-        result["reason"] = str(error)
+        result["reason"] = (
+            f"{error.expected_type}:{error}"
+            if client_image == _TYPED_VARIANT_IMAGE and error.expected_type
+            else str(error)
+        )
     result["bytesRead"] = reader.bytes
     result["readCalls"] = reader.calls
     return result

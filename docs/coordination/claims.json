@@ -6,6 +6,19 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-DUNGEON-COACH-QUALIFICATION-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "tools/w101_duel_reader.py",
+        "tools/tests/test_w101_duel_reader.py",
+        "docs/coordination/results/W101-DUNGEON-COACH-QUALIFICATION-01.md"
+      ],
+      "notes": "Use the existing Participant Diagnostics and Dance source-review claims for their paths. Keep stable typed owner candidates available to duel correlation when an unrelated combat stat is unavailable. Document paired dungeon observation, geometry and remaining live coach gates. No input.",
+      "release_note": "256 focused native tests and 127 Python checks passed. Night Orb read-only capture exit code 0 returned 49 planning samples with an owner-matched round. Receipts: .local/w101-solo-hand-shimmer-f4792a09/night-orb/encounter.json and .local/w101-solo-hand-shimmer-f4792a09/native-manager-final.trx. Live shimmer and solo cast still pending."
+    },
+    {
       "task_id": "W101-RUST-COACH-SHIMMER-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",

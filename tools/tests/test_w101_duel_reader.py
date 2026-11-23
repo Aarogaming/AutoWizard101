@@ -90,6 +90,50 @@ class DuelReaderTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(result["bytesRead"], 4096)
         self.assertLess(result["readCalls"], 100)
 
+    async def test_current_duel_type_error_identifies_the_failed_object(self):
+        memory = DuelMemory()
+        duel, _ = memory.duel(200, [10, 20])
+        manager, _, _ = memory.manager([(200, duel)])
+        not_a_duel = memory.typed("Other")
+        memory.put(duel, await memory.read(not_a_duel, 8))
+        result = await reader.read_duel_context(
+            memory.read,
+            manager,
+            ["10", "20"],
+            layout_id=reader.LAYOUT_ID,
+            client_image=reader._TYPED_VARIANT_IMAGE,
+        )
+        self.assertEqual("Duel:type-mismatch", result["reason"])
+        self.assertIsNone(result["round"])
+
+    async def test_exact_current_manager_constructor_and_vtable_replace_the_generic_stub(
+        self,
+    ):
+        memory = DuelMemory()
+        duel, _ = memory.duel(200, [10, 20])
+        manager, _, _ = memory.manager([(200, duel)])
+        image_base = 0x10000000
+        memory.put(
+            image_base + 0x213269D,
+            bytes.fromhex("48 89 35 5c c2 28 01 48 8d 05 a5 cc cf 00 48 89 06"),
+        )
+        kwargs = dict(
+            layout_id=reader.LAYOUT_ID,
+            client_image=reader._TYPED_VARIANT_IMAGE,
+            image_base=image_base,
+        )
+        memory.pack(manager, "<Q", image_base + 0x2E2F350)
+        match = await reader.read_duel_context(
+            memory.read, manager, ["10", "20"], **kwargs
+        )
+        self.assertEqual(("matched", 3), (match["status"], match["round"]))
+        memory.pack(manager, "<Q", image_base + 0x2E2F358)
+        mismatch = await reader.read_duel_context(
+            memory.read, manager, ["10", "20"], **kwargs
+        )
+        self.assertEqual("duel-manager-vtable-mismatch", mismatch["reason"])
+        self.assertIsNone(mismatch["round"])
+
     async def test_single_shared_owner_does_not_match_when_other_owner_missing(self):
         memory = DuelMemory()
         duel, _ = memory.duel(100, [10, 30])

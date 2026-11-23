@@ -190,6 +190,35 @@ class CombatReaderTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual([], result["participants"])
             self.assertEqual(reason, result["rejected"][0]["reason"])
+            self.assertEqual(
+                [
+                    dict(
+                        controlIndex=participant.index,
+                        ownerId="18446744073709551615",
+                        runtimeType="ClientCombatParticipant",
+                    )
+                ],
+                result["participantIdentities"],
+            )
+        memory.pack(participant_addresses["participant"] + 0x1A4, "<i", 0)
+        resolver = await reader.read_combat_fields(
+            memory.read,
+            [replace(participant, displayed_health="5,864/16,000")],
+            layout_id=DEV,
+            client_image=reader._TYPED_VARIANT_IMAGE,
+        )
+        self.assertEqual(16000, resolver["participants"][0]["maxHealth"])
+        memory.pack(participant_addresses["participant"] + 0x100, "<i", 0)
+        missing_cap = await reader.read_combat_fields(
+            memory.read,
+            [participant],
+            layout_id=DEV,
+            client_image=reader._TYPED_VARIANT_IMAGE,
+        )
+        self.assertEqual(
+            "participant-max-health-range", missing_cap["rejected"][0]["reason"]
+        )
+        self.assertEqual(1, len(missing_cap["participantIdentities"]))
 
     async def test_participant_distinguishes_invalid_flags_without_exporting_bytes(
         self,

@@ -144,6 +144,7 @@ class _Reader:
         self.bytes = 0
         self.calls = 0
         self.deadline = time.monotonic() + MAX_SECONDS
+        self.participant_identities = {}
 
     async def get(self, address, count):
         _address(address)
@@ -362,14 +363,46 @@ class _Reader:
         # The legacy visibility offset aliases the first byte of current health.
         hp_offset = (0xFC if current_client else self.layout.health) - 112
         data = await self.get(
-            participant + 112, hp_offset + (4 if current_client else 9)
+            participant + 112, hp_offset + (8 if current_client else 9)
         )
         owner_id, template_id = struct.unpack_from("<QQ", data)
         team_id, school = struct.unpack_from("<iI", data, 32)
+        if not owner_id:
+            raise _Rejected("participant-owner-missing")
+        if current_client:
+            # Round correlation depends on stable identity, even if a later
+            # health or pip read cannot qualify this participant's stats.
+            if (
+                data[:8] != await self.get(participant + 112, 8)
+                or participant
+                != await self.ptr(control + self.layout.participant_pointer)
+                or flags != await self.control_flags(control)
+            ):
+                raise _Rejected("changed-participant-identity")
+            self.participant_identities[binding.index] = {
+                "controlIndex": binding.index,
+                "ownerId": str(owner_id),
+                "runtimeType": runtime_type,
+            }
         if current_client:
             visible_cap = await self.get(participant + 0x1A4, 4)
-            health = struct.unpack_from("<i", data, hp_offset)[0]
-            max_health = struct.unpack("<i", visible_cap)[0]
+            health, resolver_cap = struct.unpack_from("<ii", data, hp_offset)
+            hud_cap = struct.unpack("<i", visible_cap)[0]
+            if not any(
+                0 < candidate <= 10000000 for candidate in (hud_cap, resolver_cap)
+            ):
+                raise _Rejected("participant-max-health-range")
+            label = binding.displayed_health
+            if not label or len(label) > 32 or label.count("/") != 1:
+                raise _Rejected("participant-visible-health-unavailable")
+            try:
+                displayed_health, max_health = (
+                    int(part.strip().replace(",", "")) for part in label.split("/")
+                )
+            except ValueError:
+                raise _Rejected("participant-visible-health-unavailable") from None
+            if displayed_health != health or max_health not in (hud_cap, resolver_cap):
+                raise _Rejected("participant-visible-health-disagrees")
         else:
             health, max_health = struct.unpack_from("<ii", data, hp_offset)
         player_flag = data[16]
@@ -381,25 +414,12 @@ class _Reader:
         if hidden_flag not in (0, 1):
             raise _Rejected("participant-visibility-flag-invalid")
         is_player, hidden_health = bool(player_flag), bool(hidden_flag)
-        if (
-            not owner_id
-            or not 0 <= team_id <= 1024
-            or not 0 <= health <= max_health <= 10000000
-            or max_health == 0
-        ):
-            raise _Rejected("participant-range")
-        if current_client:
-            label = binding.displayed_health
-            if not label or len(label) > 32 or "/" not in label:
-                raise _Rejected("participant-visible-health-unavailable")
-            try:
-                display = tuple(
-                    int(part.strip().replace(",", "")) for part in label.split("/")
-                )
-            except ValueError:
-                raise _Rejected("participant-visible-health-unavailable") from None
-            if display != (health, max_health):
-                raise _Rejected("participant-visible-health-disagrees")
+        if not 0 <= team_id <= 1024:
+            raise _Rejected("participant-team-range")
+        if not 0 < max_health <= 10000000:
+            raise _Rejected("participant-max-health-range")
+        if not 0 <= health <= max_health:
+            raise _Rejected("participant-health-range")
         if self.layout.pip_pointer:
             pip_pointer = _address(struct.unpack_from("<Q", data, 40)[0], 8)
             await self.typed(pip_pointer, "PipCount")
@@ -568,6 +588,8 @@ async def read_combat_fields(read_bytes, controls, *, layout_id, client_image=No
             )
             result["cards" if binding.kind == "card" else "participants"].append(value)
         except _Rejected as error:
+            if str(error) == "changed-participant":
+                reader.participant_identities.pop(binding.index, None)
             failure = {
                 "controlIndex": binding.index,
                 "kind": binding.kind,
@@ -582,7 +604,13 @@ async def read_combat_fields(read_bytes, controls, *, layout_id, client_image=No
                 # No partial-budget observation is suitable even for comparison.
                 result["cards"].clear()
                 result["participants"].clear()
+                reader.participant_identities.clear()
                 break
+    if reader.participant_identities:
+        identities = list(reader.participant_identities.values())
+        owners = {identity["ownerId"] for identity in identities}
+        if len(owners) == len(identities):
+            result["participantIdentities"] = identities
     result["bytesRead"] = reader.bytes
     result["readCalls"] = reader.calls
     return result

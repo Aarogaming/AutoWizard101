@@ -28,9 +28,9 @@ VERSION = "w101-ui-tree-v1"
 COMMON_HELPER = "w101_ui_common.py"
 COMMON_SHA256 = "9918da2f39835f9ede436aacd2fdfd488c203aa379b03e41a5c7a7fcc53c50cb"
 COMBAT_READER_SHA256 = (
-    "0eb5c97e8fcb1bee0e6128eca5641d3dc244085a42b1288a97a169a94075d43b"
+    "2c4047bc9bc1c4591a3b74ab718e08d34791a454c444def8c69658a8527dd361"
 )
-DUEL_READER_SHA256 = "501117b6c3c92e73156bc3f925c7cc897a28ca9cce9d81404b004c84d711a08e"
+DUEL_READER_SHA256 = "6d3122d2d01399e9c3515ce91fcaf6d3bdf9846b16d0927928e71218238971b9"
 POSE_READER_SHA256 = "f6b141a0dd695a2c20f66c7e37996bd78a28b863f19c85a1b1f9b3a67d609f52"
 NAVIGATION_READERS = {
     "w101_zone_reader": "2c50619b1f004af7acc2e6c159efe4a787cb75b02ea042db38ecf61bbfb4ff13",
@@ -542,7 +542,18 @@ class UiClient:
                 and n.get("text") is not None
             }
         fields = tree.get("combatFieldCandidates")
-        if self.duel_reader is not None and fields and fields["participants"]:
+        owners = (
+            list(
+                dict.fromkeys(
+                    candidate["ownerId"]
+                    for candidate in fields.get("participantIdentities", [])
+                    + fields["participants"]
+                )
+            )
+            if fields
+            else []
+        )
+        if self.duel_reader is not None and owners:
             try:
                 from pymem.process import module_from_name
 
@@ -559,9 +570,10 @@ class UiClient:
                 duel = await self.duel_reader.read_duel_context(
                     read,
                     manager,
-                    [p["ownerId"] for p in fields["participants"]],
+                    owners,
                     layout_id="deimos-development-df2283f",
                     client_image=self.image_sha256,
+                    image_base=module.lpBaseOfDll,
                 )
                 if struct.unpack("<Q", await read(slot, 8))[0] != manager:
                     raise ValueError("Changed duel binding")

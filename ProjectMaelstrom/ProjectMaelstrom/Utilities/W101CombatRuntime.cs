@@ -12,10 +12,11 @@ internal sealed record W101CombatParticipantCandidate(int ControlIndex, string O
     int TeamId, bool IsPlayer, uint SchoolId, int? Health, int? MaxHealth, bool HealthHidden,
     Dictionary<string, int> Pips, bool SchoolPipsKnown, string? Relation);
 internal sealed record W101CombatFieldRejection(int ControlIndex, string Kind, string Reason);
+internal sealed record W101CombatParticipantIdentity(int ControlIndex, string OwnerId, string RuntimeType);
 internal sealed record W101CombatFieldCandidates(int SchemaVersion, string LayoutId, string Qualification,
     bool? MetadataQualified, string? Phase, int? Round, string? SelectedCard,
     W101CombatCardCandidate[] Cards, W101CombatParticipantCandidate[] Participants,
-    W101CombatFieldRejection[] Rejected, int BytesRead, int ReadCalls);
+    W101CombatFieldRejection[] Rejected, int BytesRead, int ReadCalls, W101CombatParticipantIdentity[]? ParticipantIdentities = null);
 internal sealed record W101CombatReadiness(int SchemaVersion, bool Ready, int CardCandidates,
     int ParticipantCandidates, int RejectedCandidates, string[] Missing, string Note);
 internal sealed record W101CombatDuelCandidates(int SchemaVersion, string LayoutId, string Qualification,
@@ -27,8 +28,8 @@ internal sealed record W101CombatDuelCandidates(int SchemaVersion, string Layout
 /// The pinned source decoder is deliberately unable to assert its own live qualification.</summary>
 internal static class W101CombatRuntime
 {
-    internal const string FieldReaderSha256 = "0eb5c97e8fcb1bee0e6128eca5641d3dc244085a42b1288a97a169a94075d43b";
-    internal const string DuelReaderSha256 = "501117b6c3c92e73156bc3f925c7cc897a28ca9cce9d81404b004c84d711a08e";
+    internal const string FieldReaderSha256 = "2c4047bc9bc1c4591a3b74ab718e08d34791a454c444def8c69658a8527dd361";
+    internal const string DuelReaderSha256 = "6d3122d2d01399e9c3515ce91fcaf6d3bdf9846b16d0927928e71218238971b9";
     private static readonly string[] PipNames = ["generic", "power", "balance", "death", "fire", "ice", "life", "myth", "storm", "shadow"];
 
     internal static bool ValidCandidates(W101CombatUiContext context)
@@ -63,6 +64,20 @@ internal static class W101CombatRuntime
             if (participant.HealthHidden ? participant.Health != null || participant.MaxHealth != null :
                 participant.Health is null or < 0 || participant.MaxHealth is null or <= 0 or > 10000000 || participant.Health > participant.MaxHealth)
                 return false;
+        }
+        if (fields.ParticipantIdentities is { } identities)
+        {
+            if (identities.Length > 8) return false;
+            var fullOwners = fields.Participants.ToDictionary(participant => participant.ControlIndex, participant => participant.OwnerId);
+            var seen = new HashSet<int>();
+            foreach (var identity in identities)
+            {
+                if (identity is null || !Identifier(identity.OwnerId, false) || identity.RuntimeType != "ClientCombatParticipant" ||
+                    !seen.Add(identity.ControlIndex) || context.Controls.Count(control => control.Index == identity.ControlIndex &&
+                        control.Kind == "combatant-container" && control.Visible == true) != 1) return false;
+                if (fullOwners.TryGetValue(identity.ControlIndex, out var fullOwner) ? fullOwner != identity.OwnerId : !owners.Add(identity.OwnerId))
+                    return false;
+            }
         }
         return ValidDuel(context.DuelCandidates, owners) && fields.Rejected.All(r => r is not null && Text(r.Reason) &&
             r.Kind is "card" or "participant" && Bound(r.ControlIndex, r.Kind == "card" ? "hand-descendant" : "combatant-container"));
