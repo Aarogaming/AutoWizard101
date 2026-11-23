@@ -99,6 +99,20 @@ Because the binding goes through virtual calls, static offset extraction needs a
 
 **Systematic resolution (this pass):** `CombatantDataControl` has **no recovered struct/data-type** (0 `SELF` rows from `DumpControlFields`; only functions + vtable exist). So the card fields are not extractable from Ghidra data types for this class. The proven fix = run **struct recovery** (`FillOutStructureHelper`, the technique that yielded `CombatParticipant` 50 fields) on `CombatantDataControl` to materialize its fields and offsets. This replaces hierarchy guessing with the established recovery pipeline.
 
+### 4c. Struct recovery result (this pass)
+
+Ran `RecoverControlStruct.java` (FillOutStructureHelper on both CDC methods, used 2/2).
+**`CombatantDataControl_RuntimeFields` = 124 fields, size 2308** (`/RecoveredRuntimeStructs/`). Key offsets recovered:
+
+| Offset | Dec | Reader field | deimos layout | Match? |
+| --- | --- | --- | --- | --- |
+| **0x450** | 1104 | `spell_pointer` (8B) | 1104 | **exact** |
+| **0x4b8** | 1208 | `grayed` (read as 1B) | 1208 | **exact** |
+| **0x760** | 1888 | `participant_pointer` (8B) | 1888 | **exact** (also independently evidenced via UpdateHealth deref) |
+| 0x404 | 1028 | `checked` (read as 1B) | 1028 | **absent** from recovered struct |
+
+**Honest status:** three of the control-side offsets (`spell_pointer` 0x450, `grayed` 0x4b8, `participant_pointer` 0x760) now exist as recovered struct fields and **coincide exactly with the deimos layout** — strong (not yet semantic) evidence they are the same fields on `818dbe66`. No 1-byte fields were recovered (the `grayed`/`checked` bools are read as bytes; `checked` 0x404 did not materialize). Remaining to confirm Gate-1: (a) semantic trace that `0x450`/`0x4b8` are read as spell-pointer/grayed (not just coincident offsets), (b) the `checked` offset, (c) spell-side `spell_id`/`treasure`/`template_type` (recover the `GraphicalSpell`/`SpellTemplate` struct next).
+
 ## 4. Precise remaining-work plan (to complete Gate 1)
 
 The 6 unknown offsets need a dedicated **xref trace** against `w101-client.rep` (read-only),
