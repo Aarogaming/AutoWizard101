@@ -45,6 +45,30 @@ class DuelReaderTests(unittest.IsolatedAsyncioTestCase):
             memory.read, manager, list(owners), layout_id=reader.LAYOUT_ID
         )
 
+    async def test_reviewed_client_types_use_unchanged_owner_and_round_checks(self):
+        memory = DuelMemory()
+        duel, participants = memory.duel(200, [10, 20])
+        manager, _, _ = memory.manager([(200, duel)])
+        for address, name in (
+            (duel, "ClientDuel"),
+            (participants[0], "ClientCombatParticipant"),
+        ):
+            substitute = memory.typed(name)
+            memory.put(address, await memory.read(substitute, 8))
+        legacy = await self.observe(memory, manager)
+        self.assertEqual("type-mismatch", legacy["reason"])
+        current = await reader.read_duel_context(
+            memory.read,
+            manager,
+            ["10", "20"],
+            layout_id=reader.LAYOUT_ID,
+            client_image=reader._TYPED_VARIANT_IMAGE,
+        )
+        self.assertEqual(
+            ("matched", "200", 3),
+            (current["status"], current["duelId"], current["round"]),
+        )
+
     async def test_unique_duel_matches_all_rooted_owners_not_first_duel(self):
         memory = DuelMemory()
         other, _ = memory.duel(100, [30, 40])

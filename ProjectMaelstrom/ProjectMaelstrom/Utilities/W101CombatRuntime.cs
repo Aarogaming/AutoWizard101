@@ -27,8 +27,8 @@ internal sealed record W101CombatDuelCandidates(int SchemaVersion, string Layout
 /// The pinned source decoder is deliberately unable to assert its own live qualification.</summary>
 internal static class W101CombatRuntime
 {
-    internal const string FieldReaderSha256 = "a405acdadd9b983a512e853155d832e6a1126439dcd783cffe393992b2b97c74";
-    internal const string DuelReaderSha256 = "632a826d1aee0757a01dbe442d61b3045eecc0f274d5a94650d6f0048c060165";
+    internal const string FieldReaderSha256 = "0eb5c97e8fcb1bee0e6128eca5641d3dc244085a42b1288a97a169a94075d43b";
+    internal const string DuelReaderSha256 = "501117b6c3c92e73156bc3f925c7cc897a28ca9cce9d81404b004c84d711a08e";
     private static readonly string[] PipNames = ["generic", "power", "balance", "death", "fire", "ice", "life", "myth", "storm", "shadow"];
 
     internal static bool ValidCandidates(W101CombatUiContext context)

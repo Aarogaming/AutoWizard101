@@ -1,6 +1,7 @@
 """Synthetic rooted-object layouts only; no game/process access."""
 
 import asyncio
+from dataclasses import replace
 import json
 from pathlib import Path
 import struct
@@ -157,6 +158,10 @@ class CombatReaderTests(unittest.IsolatedAsyncioTestCase):
             memory.read, [participant, card], layout_id=DEV, client_image="0" * 64
         )
         self.assertEqual(2, len(stale["rejected"]))
+        # The Team Up HUD sample had these values; +0xFC is health, not a flag.
+        memory.pack(participant_addresses["participant"] + 0xFC, "<ii", 5864, 16000)
+        memory.pack(participant_addresses["participant"] + 0x1A4, "<i", 16200)
+        participant = replace(participant, displayed_health="5,864/16,200")
         supported = await reader.read_combat_fields(
             memory.read,
             [participant, card],
@@ -169,6 +174,22 @@ class CombatReaderTests(unittest.IsolatedAsyncioTestCase):
             "ClientCombatParticipant", supported["participants"][0]["runtimeType"]
         )
         self.assertEqual("TieredSpellTemplate", supported["cards"][0]["runtimeType"])
+        self.assertEqual(
+            (5864, 16200),
+            tuple(supported["participants"][0][key] for key in ("health", "maxHealth")),
+        )
+        for text, reason in (
+            (None, "participant-visible-health-unavailable"),
+            ("5,863/16,200", "participant-visible-health-disagrees"),
+        ):
+            result = await reader.read_combat_fields(
+                memory.read,
+                [replace(participant, displayed_health=text)],
+                layout_id=DEV,
+                client_image=reader._TYPED_VARIANT_IMAGE,
+            )
+            self.assertEqual([], result["participants"])
+            self.assertEqual(reason, result["rejected"][0]["reason"])
 
     async def test_participant_distinguishes_invalid_flags_without_exporting_bytes(
         self,

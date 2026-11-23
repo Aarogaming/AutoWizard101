@@ -255,7 +255,8 @@ class CombatTreeTests(unittest.IsolatedAsyncioTestCase):
             return {"qualification": "source-layout-only", "metadataQualified": False}
 
         fake = SimpleNamespace(
-            ControlBinding=lambda *args: args, read_combat_fields=fields
+            ControlBinding=ui.combat_reader_module().ControlBinding,
+            read_combat_fields=fields,
         )
         await ui.snapshot(m.read, root, current_layout=True, combat_reader=fake)
         self.assertEqual([], calls)
@@ -271,7 +272,11 @@ class CombatTreeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("deimos-development-df2283f", calls[0][1])
         self.assertEqual(ui.REVIEWED_BUILD_20261118_SHA256, calls[0][2])
         self.assertEqual(1, len(calls[0][0]))
-        self.assertEqual((cards[0], "card"), calls[0][0][0][1:])
+        binding = calls[0][0][0]
+        self.assertEqual(
+            (cards[0], "card", None),
+            (binding.address, binding.kind, binding.displayed_health),
+        )
         self.assertEqual(
             False, ui.combat_context(tree)["fieldCandidates"]["metadataQualified"]
         )
@@ -302,6 +307,27 @@ class CombatTreeTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(ValueError):
             await ui.current_duel_manager(changed, base, 57729024)
+
+    async def test_current_duel_manager_requires_the_reviewed_instruction_and_slot(
+        self,
+    ):
+        base = 0x10000000
+        expected = {
+            (base + 0x7AC6A3, 12): bytes.fromhex("48 8b 0d 56 22 c1 02 e8 11 22 92 01"),
+            (base + 0x33BE900, 8): struct.pack("<Q", 0x12340000),
+        }
+
+        async def read(address, count):
+            return expected[(address, count)]
+
+        self.assertEqual(
+            (base + 0x33BE900, 0x12340000),
+            await ui.current_duel_manager(
+                read, base, 0x37B4000, client_image=ui.REVIEWED_BUILD_20261118_SHA256
+            ),
+        )
+        with self.assertRaises(ValueError):
+            await ui.current_duel_manager(read, base, 0x37B4000, client_image="0" * 64)
 
     def test_combat_decoder_files_match_reviewed_pins(self):
         self.assertEqual("w101-combat-fields-v1", ui.combat_reader_module().VERSION)

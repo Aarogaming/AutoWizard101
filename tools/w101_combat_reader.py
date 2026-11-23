@@ -31,6 +31,7 @@ class ControlBinding:
     index: int
     address: int
     kind: str  # card or participant; provided by the owning tree's allowlist
+    displayed_health: str | None = None  # Exact visible HUD child, if unambiguous.
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,7 @@ _TYPED_VARIANT_IMAGE = (
 _DIAGNOSTIC_TYPES = {
     "CombatParticipant": {b"ClientCombatParticipant": "ClientCombatParticipant"},
     "SpellTemplate": {b"TieredSpellTemplate": "TieredSpellTemplate"},
+    "Duel": {b"ClientDuel": "ClientDuel"},
 }
 
 # Grounded in GameClient.cpp (missed-classes-decompiled.c):
@@ -354,12 +356,24 @@ class _Reader:
         flags = await self.control_flags(control)
         participant = await self.ptr(control + self.layout.participant_pointer)
         runtime_type = await self.typed(participant, "CombatParticipant")
-        data = await self.get(participant + 112, self.layout.health - 112 + 9)
+        current_client = runtime_type == "ClientCombatParticipant"
+        # ModifyHealth reads +0xFC. CombatantDataControl::UpdateHealth uses
+        # GetCurMaxHP (+0x1A4) for the HUD, which may differ from the base cap.
+        # The legacy visibility offset aliases the first byte of current health.
+        hp_offset = (0xFC if current_client else self.layout.health) - 112
+        data = await self.get(
+            participant + 112, hp_offset + (4 if current_client else 9)
+        )
         owner_id, template_id = struct.unpack_from("<QQ", data)
         team_id, school = struct.unpack_from("<iI", data, 32)
-        hp_offset = self.layout.health - 112
-        health, max_health = struct.unpack_from("<ii", data, hp_offset)
-        player_flag, hidden_flag = data[16], data[hp_offset + 8]
+        if current_client:
+            visible_cap = await self.get(participant + 0x1A4, 4)
+            health = struct.unpack_from("<i", data, hp_offset)[0]
+            max_health = struct.unpack("<i", visible_cap)[0]
+        else:
+            health, max_health = struct.unpack_from("<ii", data, hp_offset)
+        player_flag = data[16]
+        hidden_flag = 0 if current_client else data[hp_offset + 8]
         if player_flag not in (0, 1):
             if hidden_flag not in (0, 1):
                 raise _Rejected("participant-player-and-visibility-flags-invalid")
@@ -374,6 +388,18 @@ class _Reader:
             or max_health == 0
         ):
             raise _Rejected("participant-range")
+        if current_client:
+            label = binding.displayed_health
+            if not label or len(label) > 32 or "/" not in label:
+                raise _Rejected("participant-visible-health-unavailable")
+            try:
+                display = tuple(
+                    int(part.strip().replace(",", "")) for part in label.split("/")
+                )
+            except ValueError:
+                raise _Rejected("participant-visible-health-unavailable") from None
+            if display != (health, max_health):
+                raise _Rejected("participant-visible-health-disagrees")
         if self.layout.pip_pointer:
             pip_pointer = _address(struct.unpack_from("<Q", data, 40)[0], 8)
             await self.typed(pip_pointer, "PipCount")
@@ -407,6 +433,8 @@ class _Reader:
         if (
             participant != await self.ptr(control + self.layout.participant_pointer)
             or data != await self.get(participant + 112, len(data))
+            or current_client
+            and visible_cap != await self.get(participant + 0x1A4, 4)
             or flags != await self.control_flags(control)
         ):
             raise _Rejected("changed-participant")

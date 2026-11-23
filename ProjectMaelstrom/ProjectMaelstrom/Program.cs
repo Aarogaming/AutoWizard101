@@ -757,6 +757,16 @@ internal static class Program
             ObserveVerification.Run(Path.GetFullPath(args[1]));
             return;
         }
+        if (args.Length > 0 && args[0] == "--preview-w101-combat-shimmer")
+        {
+            try
+            {
+                if (args.Length != 5) throw new ArgumentException("Expected a coach result, frame binding, source image and new preview path.");
+                W101CombatShimmer.Preview(args[1], args[2], args[3], args[4]);
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
+            return;
+        }
         if (args.Length == 2 && args[0] is "--workspace-preview" or "--sampler-preview")
         {
             using Form preview = args[0] == "--sampler-preview" ? new GameplaySamplerForm(null) : new GameWorkspaceForm();

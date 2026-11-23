@@ -2464,7 +2464,7 @@
       "verification": {
         "review": "available",
         "code": "The native host collects candidate combat evidence under explicit session opt-in and exposes read-only combat-readiness. Battle requires an independently qualified live turn adapter. Amber workflow separates Standard solo combat, permitted Team Up training and noncombat sources.",
-        "offline": "The Rust coach and offline replay CLI suggest a stable card and target for a fresh planning snapshot. Core and fallback passed 360 checks, including stale, duplicate-subject and area-spell cases. See W101-COMBAT-COACH-01. Earlier paired replay preserves seat identity when indices change and excludes the cleared enemy seat.",
+        "offline": "The exact 818dbe66 participant reader cross-checks corrected health fields against visible HUD values. The current-build duel manager and class variants feed original unique-owner and stable-round checks. The gold shimmer preview consumes the Rust coach result with exact snapshot and reviewed geometry. All 4,486 native and 125 Python checks passed. See W101-COMBAT-TEAM-UP-RECOGNITION-01 and W101-RUST-COACH-SHIMMER-01.",
         "live": "A 300.23-second read-only Team Up recording completed with 17,139 verified frames and clean observer restoration. A reviewed frame and backend sample agree on seven visible card candidates. Across the recording, 366 participant visibility rejections left zero accepted combatants and zero decoded rounds. No cast occurred. See W101-LIVE-WAYPOINT-AND-SOLO-PREFLIGHT-01."
       },
       "lineage": [

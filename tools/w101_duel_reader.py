@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import struct
 
-from w101_combat_reader import _Reader, _Rejected, _address, _flag
+from w101_combat_reader import _Reader, _Rejected, _TYPED_VARIANT_IMAGE, _address, _flag
 
 LAYOUT_ID = "deimos-development-df2283f"
 MAX_DUELS = 16
@@ -29,8 +29,8 @@ PHASES = {
 
 
 class _DuelReader(_Reader):
-    def __init__(self, read):
-        super().__init__(read, None, False)
+    def __init__(self, read, reviewed_variants):
+        super().__init__(read, None, reviewed_variants)
         self.stable_reads = []
 
     async def get(self, address, count):
@@ -124,7 +124,7 @@ class _DuelReader(_Reader):
 
 
 async def read_duel_context(
-    read_bytes, manager_address, observed_owner_ids, *, layout_id
+    read_bytes, manager_address, observed_owner_ids, *, layout_id, client_image=None
 ):
     """Correlate one stable duel with all supplied freshly observed owner IDs.
 
@@ -159,7 +159,7 @@ async def read_duel_context(
         ):
             raise ValueError("Invalid observed owner IDs")
         owners.add(int(owner))
-    reader = _DuelReader(read_bytes)
+    reader = _DuelReader(read_bytes, client_image == _TYPED_VARIANT_IMAGE)
     result = {
         "schemaVersion": 1,
         "layoutId": layout_id,

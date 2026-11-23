@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 import hashlib
 import html
 import importlib.util
@@ -27,9 +28,9 @@ VERSION = "w101-ui-tree-v1"
 COMMON_HELPER = "w101_ui_common.py"
 COMMON_SHA256 = "9918da2f39835f9ede436aacd2fdfd488c203aa379b03e41a5c7a7fcc53c50cb"
 COMBAT_READER_SHA256 = (
-    "83ed208a979383af3cb30991cacaaf86dec749b9230056ac585b2495adad9491"
+    "0eb5c97e8fcb1bee0e6128eca5641d3dc244085a42b1288a97a169a94075d43b"
 )
-DUEL_READER_SHA256 = "8d980593eccefcbe4c5b570c5b71247577efbb947d75101a85050579d2b28038"
+DUEL_READER_SHA256 = "501117b6c3c92e73156bc3f925c7cc897a28ca9cce9d81404b004c84d711a08e"
 POSE_READER_SHA256 = "f6b141a0dd695a2c20f66c7e37996bd78a28b863f19c85a1b1f9b3a67d609f52"
 NAVIGATION_READERS = {
     "w101_zone_reader": "2c50619b1f004af7acc2e6c159efe4a787cb75b02ea042db38ecf61bbfb4ff13",
@@ -244,16 +245,32 @@ def identity_reader_module():
     return module
 
 
-async def current_duel_manager(read, image_base, image_size):
-    """Exact-image static binding reviewed in W101-COMBAT-DUEL-10. No scan/hook."""
+async def current_duel_manager(
+    read, image_base, image_size, *, client_image=CURRENT_IMAGE_SHA256
+):
+    """Read the pinned manager slot, with no process scan or additional hook."""
+    bindings = {
+        CURRENT_IMAGE_SHA256: (57729024, 14476370, 53626784, "48 8b 0d 47 63 55 02"),
+        REVIEWED_BUILD_20261118_SHA256: (
+            0x37B4000,
+            0x7AC6A3,
+            0x33BE900,
+            "48 8b 0d 56 22 c1 02 e8 11 22 92 01",
+        ),
+    }
     pointer(image_base)
-    if image_size != 57729024:
+    binding = bindings.get(client_image)
+    if binding is None or image_size != binding[0]:
         raise ValueError("Unreviewed image mapping")
-    instruction = await read(image_base + 14476370, 7)
-    if instruction != bytes.fromhex("48 8b 0d 47 63 55 02"):
+    _, instruction_rva, slot_rva, signature = binding
+    expected = bytes.fromhex(signature)
+    instruction = await read(image_base + instruction_rva, len(expected))
+    if instruction != expected:
         raise ValueError("Unreviewed duel instruction")
-    slot = image_base + 14476370 + 7 + struct.unpack("<i", instruction[3:])[0]
-    if slot != image_base + 53626784:
+    slot = (
+        image_base + instruction_rva + 7 + struct.unpack_from("<i", instruction, 3)[0]
+    )
+    if slot != image_base + slot_rva:
         raise ValueError("Unreviewed duel binding")
     return slot, pointer(struct.unpack("<Q", await read(slot, 8))[0])
 
@@ -534,13 +551,17 @@ class UiClient:
                 )
                 read = self.client.hook_handler.read_bytes
                 slot, manager = await current_duel_manager(
-                    read, module.lpBaseOfDll, module.SizeOfImage
+                    read,
+                    module.lpBaseOfDll,
+                    module.SizeOfImage,
+                    client_image=self.image_sha256,
                 )
                 duel = await self.duel_reader.read_duel_context(
                     read,
                     manager,
                     [p["ownerId"] for p in fields["participants"]],
                     layout_id="deimos-development-df2283f",
+                    client_image=self.image_sha256,
                 )
                 if struct.unpack("<Q", await read(slot, 8))[0] != manager:
                     raise ValueError("Changed duel binding")
@@ -1447,9 +1468,34 @@ async def snapshot(
                 )
     fields = None
     if include_combat_context and current_layout and combat_reader is not None:
+        health_by_seat = {}
+        for node in nodes:
+            parent = node["parent"]
+            if (
+                node["name"] != "Health"
+                or node["visible"] is not True
+                or parent is None
+            ):
+                continue
+            back = nodes[parent]
+            seat = back["parent"]
+            if (
+                back["name"] == "BackFrame"
+                and seat is not None
+                and nodes[seat]["name"] == "CombatantControl"
+            ):
+                text = node.get("text")
+                health_by_seat[seat] = text if seat not in health_by_seat else None
         fields = await combat_reader.read_combat_fields(
             bounded,
-            combat_bindings,
+            [
+                (
+                    replace(binding, displayed_health=health_by_seat.get(binding.index))
+                    if binding.kind == "participant"
+                    else binding
+                )
+                for binding in combat_bindings
+            ],
             layout_id="deimos-development-df2283f",
             client_image=client_image,
         )
