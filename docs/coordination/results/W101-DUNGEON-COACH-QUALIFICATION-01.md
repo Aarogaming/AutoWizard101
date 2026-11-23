@@ -96,3 +96,21 @@ and an action-qualified card and target are still pending. The live shimmer
 and solo cast were not attempted. Artifacts include `night-orb/encounter.json`,
 `night-orb/video/result.json`, and `night-orb/round-1-review.png` and
 `night-orb/round-2-review.png`, under the same local evidence root.
+
+## Audit note (2026-11-23)
+Scope: the "127 Python checks" total only. Every other number checked in
+this document matches its cited evidence exactly -- the 90-second dungeon
+recording's `dungeon/video/result.json` shows 5,120 verified frames over
+90.226583 seconds with 0 queue rejections; its two `ui-result.json` watch
+windows sum to exactly 90 `TreeSamples` and 357 `LoadingSamples`; the
+native suite's `native-final.trx` shows `total="256" passed="256"
+failed="0"`; and `identity-followup.json`'s receipt message reads
+"Observed 35 UI trees and 138 loading samples" verbatim. The three cited
+Python receipts (`final-test_w101_combat_reader.py.txt` 23,
+`final-test_w101_duel_reader.py.txt` 16, `final-test_w101_ui_tree.py.txt`
+87) sum to 126, not 127. A fresh run of the same three files against the
+current tree gives 23 + 17 + 87 = 127 -- one more `test_w101_duel_reader.py`
+case exists now than when this doc's receipts were captured. This reads as
+the same organic-growth drift seen elsewhere this session (another agent
+added a test afterward), not a fabricated count: the doc's own receipts
+total 126, one short of its prose, and only today's live tree reaches 127.
