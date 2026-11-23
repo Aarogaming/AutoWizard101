@@ -5658,6 +5658,16 @@
         "docs/coordination/results/W101-PACKET-MAP-01.md"
       ],
       "notes": "Owner-directed 2026-11-23: read-only extraction of the MSG_* server-feed schema from the decompile (feed-read path as alternative to memory offsets). 98 MSG_ handlers mapped by class; combat field vocabulary (ParticipantID/Health/Stats/Pips/HandData/SpellID/IsTreasureCard etc.) observed in ClientDuelManager block. Decoder = moonlight_adapter.py (Moonlight/Scapy, offline PCAP). No capture, no live read, no injection. Per §21. AUTHORITY: the one result doc only. NOT AUTHORIZED: capturing/decoding live traffic without a capture go, editing owned readers, releasing."
+    },
+    {
+      "task_id": "W101-LIVE-TRAFFIC-CAPTURE-SCOPE-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "W101-COMBAT",
+      "owned_paths": [
+        "docs/coordination/results/W101-LIVE-TRAFFIC-CAPTURE-SCOPE-01.md"
+      ],
+      "notes": "A scope proposal for the live passive-traffic-decode diagnostic that W101-PACKET-MAP-01.md's own next-steps list and the owner's prior instruction both flagged as needing explicit scoping before any code. Independently verified W101-PACKET-MAP-01's 98-handler count (union across all-matched-decompiled.c/combat-quest-decompiled.c/missed-classes-decompiled.c matches exactly) and sampled field names (SpellID, SpellTemplateID, IsTreasureCard, HandData, ParticipantID, NewHealth, RoundNum, MoveType, EffectType all present as real string literals). Flags that live capture needs a system-level Npcap/WinPcap driver install (a separate approval from writing code) and that the game traffic is very likely encrypted beyond what Moonlight has ever decoded (synthetic-only so far per WIZARD101_INTEGRATION_GUIDE.md). No capture run, no driver installed, no decode attempted. AUTHORITY: the one result doc only. NOT AUTHORIZED: installing a capture driver, running a capture, decoding real traffic, any of this without a fresh owner go-ahead on this specific doc."
     }
   ]
 }
