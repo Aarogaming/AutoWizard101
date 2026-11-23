@@ -2465,12 +2465,12 @@
         "review": "available",
         "code": "The native host collects candidate combat evidence under explicit session opt-in and exposes read-only combat-readiness. Battle requires an independently qualified live turn adapter. Amber workflow separates Standard solo combat, permitted Team Up training and noncombat sources.",
         "offline": "The exact 818dbe66 participant reader cross-checks corrected health fields against visible HUD values. The current-build duel manager and class variants feed original unique-owner and stable-round checks. The gold shimmer preview consumes the Rust coach result with exact snapshot and reviewed geometry. All 4,486 native and 125 Python checks passed. See W101-COMBAT-TEAM-UP-RECOGNITION-01 and W101-RUST-COACH-SHIMMER-01.",
-        "live": "Night Orb Chamber read-only holdout returned 196 complete participant records, 298 card candidates and 49 owner-matched planning samples. The live alignment trial drew the outline on 28 hand frames and the owner saw it on a resting card. A separate raid observation caught 34 owner-matched planning samples over two rounds. Two paired frames bound all five visible cards, including two separate Sharpened Blade instances. The Rust result drove the renderer on replay only. Continuous live advice and solo casts remain pending. See W101-LIVE-SHIMMER-ALIGNMENT-01 and W101-COACH-HAND-BINDING-01."
+        "live": "Night Orb Chamber read-only holdout returned 49 owner-matched planning samples. The live alignment trial drew the outline on 28 hand frames, and two separate raid frame pairs distinguished duplicate Sharpened Blade instances. The Rust result drove the renderer in replay. The Arachna observation found the wizard facing the Gladiators and recorded no planning hand or input. Continuous live advice, cast attribution, and the Battle card remain pending. See W101-LIVE-SHIMMER-ALIGNMENT-01, W101-COACH-HAND-BINDING-01 and W101-ARACHNA-COACH-TURN-01."
       },
       "lineage": [
         "LP08"
       ],
-      "next_task": "Qualify live turn model inputs including the displayed spell cost and relevant encounter rules. Use the bound card instance for read-only live coach advice before a separately scoped solo cast.",
+      "next_task": "Supply the tested Rust-to-turn adapter with a live turn model, verified selected-card and target controls, and action observations tied to the caster, spell, target and round. Qualify on the Arachna pair before chaining Bastion travel and potion refills.",
       "acceptance_criteria": [
         "Repeated calls do not mutate results.",
         "Enchant, resistance, pierce and boost tests use independent expected values.",

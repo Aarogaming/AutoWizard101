@@ -6,7 +6,9 @@ using System.Text.Json;
 namespace ProjectMaelstrom.Utilities;
 
 internal sealed record W101CoachContext(string SnapshotId, string WizardId, string EncounterId, int Round, long ObservedMs);
-internal sealed record W101CoachSuggestion(W101CoachContext Context, string ActorSubjectId, string CardSubjectId);
+internal sealed record W101CoachTarget(string Kind, string? SubjectId = null);
+internal sealed record W101CoachSuggestion(W101CoachContext Context, string ActorSubjectId, string CardSubjectId,
+    W101CoachTarget? Target = null);
 internal sealed record W101CoachResult(int SchemaVersion, W101CoachSuggestion? Suggestion);
 internal sealed record W101CoachCardRect(string SubjectId, bool Enabled, RectangleF ClientFraction);
 internal sealed record W101CoachFrame(int SchemaVersion, W101CoachContext Context, long NowMs, string ActorSubjectId,
