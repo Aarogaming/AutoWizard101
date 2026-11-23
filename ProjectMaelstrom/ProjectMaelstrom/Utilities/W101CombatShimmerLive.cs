@@ -146,7 +146,7 @@ internal static class W101CombatShimmerLive
     private static bool Fresh(double captured) => FrameTimeline.TimestampMs() - captured is >= 0 and <= MaximumAgeMs;
     private static bool Foreground(GameWindow target) => GetForegroundWindow() == target.Handle && !GameWindows.Minimized(target);
 
-    private static bool TryBounds(GameWindow target, out Rectangle window, out Rectangle client)
+    internal static bool TryBounds(GameWindow target, out Rectangle window, out Rectangle client)
     {
         window = client = Rectangle.Empty;
         var origin = new NativePoint();

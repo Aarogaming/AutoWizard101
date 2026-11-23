@@ -94,4 +94,19 @@ public sealed class W101CombatCoachBindingTests
         Assert.Equal(3, frame.Cards.Length);
         Assert.Null(W101CombatShimmer.Resolve(new(1, new(frame.Context, "17", "spell:41")), frame));
     }
+
+    [Fact]
+    public void RejectedInstanceKeepsItsPhysicalSlotButSuppliesNoIdentity()
+    {
+        var context = Context(41, 42, 43);
+        var fields = context.FieldCandidates!;
+        var missing = fields with { Cards = fields.Cards[1..] };
+        Assert.Equal("full-observed-hand-unconfirmed", Bind(context with { FieldCandidates = missing }).State);
+        var reviewed = missing with { Rejected = [new(fields.Cards[0].ControlIndex, "card", "type-mismatch")] };
+        var bound = Bind(context with { FieldCandidates = reviewed });
+        var frame = Assert.IsType<W101CoachFrame>(bound.Frame);
+        Assert.Equal(2, frame.Cards.Length);
+        Assert.Equal(2, Assert.Single(bound.Cards, card => card.SubjectId == "spell:42").SlotFromRight);
+        Assert.Null(W101CombatShimmer.Resolve(new(1, new(frame.Context, "17", "spell:41")), frame));
+    }
 }

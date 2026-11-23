@@ -46,13 +46,16 @@ internal static class W101CombatCoachBinding
             control.Kind == "hand-descendant" && control.Visible == true &&
             control.Name.Length is >= 5 and <= 6 && control.Name.StartsWith("Card", StringComparison.Ordinal) &&
             control.Name.AsSpan(4).IndexOfAnyExceptInRange('0', '9') < 0).ToArray();
-        if (row.Length != imageHand.ExpectedCards || fields.Cards.Length != row.Length ||
+        var decodedControls = fields.Cards.Select(card => card.ControlIndex).ToHashSet();
+        var withheldControls = fields.Rejected.Where(card => card.Kind == "card").Select(card => card.ControlIndex).ToHashSet();
+        if (row.Length != imageHand.ExpectedCards || decodedControls.Count == 0 ||
+            !row.Select(control => control.Index).ToHashSet().SetEquals(decodedControls.Concat(withheldControls)) ||
             row.Select(control => control.Index).Distinct().Count() != row.Length ||
             row.Select(control => control.Name).Distinct().Count() != row.Length ||
             row.Any(control => !TryRectangle(control.RawRectangle, out _)))
             return Withhold("full-observed-hand-unconfirmed");
         if (fields.Cards.Any(card => card.SpellId == 0 || card.CheckedCandidate != false) ||
-            fields.Cards.Select(card => card.SpellId).Distinct().Count() != row.Length)
+            fields.Cards.Select(card => card.SpellId).Distinct().Count() != decodedControls.Count)
             return Withhold("spell-instance-or-selection-unconfirmed");
 
         var raw = row.Select(control =>
@@ -73,7 +76,7 @@ internal static class W101CombatCoachBinding
         {
             var control = raw[i].Control;
             var candidate = fields.Cards.SingleOrDefault(card => card.ControlIndex == control.Index);
-            if (candidate is null) return Withhold("card-control-unmatched");
+            if (candidate is null) continue; // Observed and ordered slot, with no usable spell identity.
             var subject = FormattableString.Invariant($"spell:{candidate.SpellId}");
             var enabled = control.Enabled == true && candidate.CastableCandidate && !candidate.GrayedCandidate;
             var bounds = pixels[i].Bounds;

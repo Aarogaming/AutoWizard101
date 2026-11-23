@@ -783,6 +783,54 @@ internal static class Program
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             return;
         }
+        if (args.Length > 0 && args[0] == "--review-w101-entry-options")
+        {
+            try
+            {
+                if (args.Length is < 3 or > 4 || File.Exists(args[2])) throw new ArgumentException("Expected a saved frame, new report path, and optional reviewed reference.");
+                using var image = new Bitmap(args[1]);
+                using var reference = args.Length == 4 ? new Bitmap(args[3]) : null;
+                var confirmed = reference is not null && W101CombatEntry.MatchesReviewedGraphics(image, reference) ||
+                    W101CombatEntry.ReadGraphicsOptionsAsync(image, CancellationToken.None).GetAwaiter().GetResult();
+                GameExperiments.WriteAtomic(args[2], new { graphicsOptions = confirmed });
+                Environment.ExitCode = confirmed ? 0 : 2;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
+            return;
+        }
+        if (args.Length > 0 && args[0] == "--w101-solo-cast-pilot")
+        {
+            try
+            {
+                if (args.Length != 8 || !ulong.TryParse(args[5], out var owner) || owner == 0 ||
+                    !ulong.TryParse(args[6], out var duel) || duel == 0)
+                    throw new ArgumentException("Expected workspace, handle, PID, start ticks, wizard owner, current duel ID and new output folder.");
+                Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+                var target = GameWindows.Read((nint)long.Parse(args[2]));
+                if (target is null || target.ProcessId != int.Parse(args[3]) || target.StartedUtcTicks != long.Parse(args[4]))
+                    throw new InvalidOperationException("The selected window changed.");
+                Environment.ExitCode = W101CombatEntry.RunAsync(target, Path.GetFullPath(args[1]), "Fire Dragon",
+                    Path.GetFullPath(args[7]), soloWizard: args[5], soloDuel: args[6]).GetAwaiter().GetResult() ? 0 : 2;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
+            return;
+        }
+        if (args.Length > 0 && args[0] == "--w101-combat-entry")
+        {
+            try
+            {
+                if (args.Length is < 7 or > 8) throw new ArgumentException("Expected workspace, handle, PID, start ticks, objective, new output folder and optional reviewed Graphics frame.");
+                Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+                var target = GameWindows.Read((nint)long.Parse(args[2]));
+                if (target is null || target.ProcessId != int.Parse(args[3]) || target.StartedUtcTicks != long.Parse(args[4]))
+                    throw new InvalidOperationException("The selected window changed.");
+                Environment.ExitCode = W101CombatEntry.RunAsync(target, Path.GetFullPath(args[1]), args[5], Path.GetFullPath(args[6]),
+                    args.Length == 8 ? Path.GetFullPath(args[7]) : null)
+                    .GetAwaiter().GetResult() ? 0 : 2;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
+            return;
+        }
         if (args.Length > 0 && args[0] == "--review-w101-coach-hand")
         {
             try

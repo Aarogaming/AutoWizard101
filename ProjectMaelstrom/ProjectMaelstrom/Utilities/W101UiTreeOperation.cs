@@ -254,14 +254,22 @@ internal static class W101UiTreeOperation
     /// <summary>One bounded streaming observer for a trusted owned navigation stage.
     /// Caller must await cleanup before another UI reader starts.</summary>
     internal static Task<OperationOutcome> WatchOwnedAsync(OperationContext parent, WizwalkerTarget target,
-        WizwalkerLaunch launch, CancellationToken token)
+        WizwalkerLaunch launch, CancellationToken token, bool includeCombatContext = false, int durationSeconds = 40)
     {
         if (!parent.Request.WritesGame || parent.Request.DelegatedInput)
             throw new InvalidOperationException("Streaming observation requires owned control.");
+        if (durationSeconds is < 1 or > 60) throw new ArgumentOutOfRangeException(nameof(durationSeconds));
         foreach (var path in new[] { launch.Worker, CommonHelperPath(launch), target.ImagePath })
             if (!parent.Request.Pins.TryGetValue(Path.GetFullPath(path), out var digest) || GameExperiments.Digest(path) != digest)
                 throw new InvalidDataException("Navigation observer pins changed.");
-        return RunAsync(parent, target, launch, 40, false, Runtime, token);
+        if (includeCombatContext)
+            foreach (var name in new[] { "w101_combat_reader.py", "w101_duel_reader.py" })
+            {
+                var path = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(launch.Worker)!, name));
+                if (!parent.Request.Pins.TryGetValue(path, out var pin) || GameExperiments.Digest(path) != pin)
+                    throw new InvalidDataException("Combat observer pins changed.");
+            }
+        return RunAsync(parent, target, launch, durationSeconds, false, Runtime, token, includeCombatContext);
     }
 
     internal static async Task<W101UiTreeResult> ReadOwnedAsync(OperationContext parent, WizwalkerTarget target,
