@@ -5678,6 +5678,16 @@
         "docs/coordination/tasks/W101-FEED-CAPTURE-01.md"
       ],
       "notes": "Owner-directed 2026-11-23: author the Codex handoff brief for the live W101 feed capture+decode session (passive read-only per §21). Root built the offline feed path (packet-map, 45 typed DML defs, Moonlight decoder validated); Codex runs the capture, resolves ServiceID/msg_id, decodes, verifies. Brief specifies boundaries, ready artifacts, tasks, acceptance/evidence (relay rule 7), not-authorized. AUTHORITY: the one task brief only. NOT AUTHORIZED: performing the capture myself, editing CODEX_WORK without ownership check, releasing."
+    },
+    {
+      "task_id": "W101-LIVE-BACKEND-READ-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "W101-COMBAT",
+      "owned_paths": [
+        "docs/coordination/results/W101-LIVE-BACKEND-READ-01.md"
+      ],
+      "notes": "Owner-authorized 2026-11-23 live read-only backend observation of running W101 (PID15752, image 818dbe66). facts-watch 2 bounded cycles, exit0: nativeIdle=true, interactionPrompt=true, dialogue/menu=false (candidate facts, no input, no focus pull needed). Richer state unavailable (producers not enabled). Found discrepancy: layoutId r15-archived despite 818dbe66 image (source maps r13-current) — lead for combat-layout lock. AUTHORITY: the one result doc only. NOT AUTHORIZED: input dispatch, traffic manipulation, editing owned readers, releasing."
     }
   ]
 }
