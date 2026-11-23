@@ -5542,6 +5542,16 @@
         "docs/coordination/results/W101-UNLOCK-INVENTORY-01.md"
       ],
       "notes": "Owner-directed 2026-11-23 opportunity audit: latent W101 capability gated by fabricated method restrictions, now unlockable at R0-R3 under OWNER_CLIENT_AUTHORIZATION_20261123 + risk meter. Inventory U1-U13: R0 reads (current-build combat telemetry via 818dbe66 layout gap, disabled wizwalker hook bundle, quest/minigame/pet/client state, FlexLogs, name codec), R2 event dispatch (EventDispatcher action bus, idle, command handlers with debug-gating caveat), R3 narrow client-local writes. R4 stays locked (teleport/speed/fly/packets). Prerequisite chain + top recommendations. Read-only; nothing executed live. AUTHORITY: the one result doc only. NOT AUTHORIZED: implementing unlocks, live mutation, releasing."
+    },
+    {
+      "task_id": "W101-COMBAT-LAYOUT-GATE1-818DBE66-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "W101-COMBAT",
+      "owned_paths": [
+        "docs/coordination/results/W101-COMBAT-LAYOUT-GATE1-818DBE66-01.md"
+      ],
+      "notes": "Owner-directed 2026-11-23 proceed on U1: read-only Gate-1 static evidence packet for an 818dbe66 combat layout. Evidenced participant-side offsets (health252/max256/owner112/pipState-ptr152/schoolPips@+0x48/pip cap7), candidate participant_pointer1888, new control member map; 6 card-field offsets UNKNOWN with precise xref extraction plan + Gate-2 synthetic test plan. Does NOT edit w101_combat_reader.py/tests (owned by active W101-COMBAT-PARTICIPANT-DIAGNOSTICS-01); feeds that owner. Flags d410a246 vs 818dbe66 build-pin discrepancy. Candidate-only, not qualified, no live read. AUTHORITY: the one result doc only. NOT AUTHORIZED: editing the reader/tests, live reads, qualification, releasing."
     }
   ]
 }
