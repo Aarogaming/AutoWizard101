@@ -17,12 +17,12 @@ public sealed class ActionStartNoticeTests
         Assert.Equal(x + 16, banner.Left);
     }
     [Theory]
-    [InlineData(0, 5)]
-    [InlineData(0.9, 5)]
-    [InlineData(4.99, 1)]
-    [InlineData(5, 0)]
-    [InlineData(6, 0)]
-    public void CountdownCannotFinishBeforeFiveSeconds(double elapsed, int remaining) =>
+    [InlineData(0, 3)]
+    [InlineData(0.9, 3)]
+    [InlineData(2.99, 1)]
+    [InlineData(3, 0)]
+    [InlineData(4, 0)]
+    public void CountdownCannotFinishBeforeThreeSeconds(double elapsed, int remaining) =>
         Assert.Equal(remaining, ActionStartNotice.Remaining(elapsed));
 
     [Fact]

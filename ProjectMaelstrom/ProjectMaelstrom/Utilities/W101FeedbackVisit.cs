@@ -28,7 +28,11 @@ internal static class W101FeedbackVisit
         for (int i = 0; i < 6; i++)
         {
             token.ThrowIfCancellationRequested();
-            if (!scope.Ready() && !await scope.WaitForFocusAsync(token).ConfigureAwait(false)) { reason = "control-changed"; break; }
+            if (!scope.Ready())
+            {
+                if (!await scope.ResumeMovementAsync(token).ConfigureAwait(false)) { reason = "control-changed"; break; }
+                controller?.DiscardInterruptedMeasurement();
+            }
             // This stage owns its directory; pulse observations live in separate
             // child directories. Keep indexes inside the owned reader's 0..31 budget.
             W101UiTreeResult sample;
@@ -37,7 +41,8 @@ internal static class W101FeedbackVisit
             {
                 // The reader latches uncertain hook cleanup. Only clean focus
                 // loss may wait; discard this observation and acquire a fresh one.
-                if (!await scope.WaitForFocusAsync(token).ConfigureAwait(false)) { reason = "control-changed"; break; }
+                if (!await scope.ResumeMovementAsync(token).ConfigureAwait(false)) { reason = "control-changed"; break; }
+                controller?.DiscardInterruptedMeasurement();
                 evidence.Add(new { checkpoint = "observation-discarded-after-focus-loss" }); Save(); continue;
             }
             if (sample.Target != target || !sample.CleanupConfirmed || !sample.HookRestored || sample.Loading != false ||
@@ -57,7 +62,8 @@ internal static class W101FeedbackVisit
             Save();
             if (!scope.Ready())
             {
-                if (!await scope.WaitForFocusAsync(token).ConfigureAwait(false)) { reason = "control-changed"; break; }
+                if (!await scope.ResumeMovementAsync(token).ConfigureAwait(false)) { reason = "control-changed"; break; }
+                controller.DiscardInterruptedMeasurement();
                 // A plan made before the pause is never dispatched. Reobserve
                 // against the same frozen destination on the next iteration.
                 evidence.Add(new { checkpoint = "proposal-discarded-after-focus-loss" }); Save(); continue;
@@ -75,8 +81,9 @@ internal static class W101FeedbackVisit
             if (outcome.State != OperationState.Completed)
             {
                 reason = outcome.Message;
-                if (await ResumeReleasedAsync(owner, outcome, scope.Ready, scope.WaitForFocusAsync, token).ConfigureAwait(false))
+                if (await ResumeReleasedAsync(owner, outcome, scope.Ready, scope.ResumeMovementAsync, token).ConfigureAwait(false))
                 {
+                    controller.DiscardInterruptedMeasurement();
                     evidence.Add(new { checkpoint = "released-pulse-reobserve-after-focus-loss" }); Save(); continue;
                 }
                 break;

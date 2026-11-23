@@ -20,7 +20,8 @@ internal static class W101NavigationVisit
 
     internal static PreparedDeckJob Prepare(WizwalkerSession session, WizwalkerLaunch launch, bool enabled,
         string key, int durationMs, W101NavigationVisitRuntime? runtime = null, WizwalkerRuntime? validation = null, W101VisitPolicy? policy = null,
-        bool measurePose = false, int waypointDistance = 0, bool feedbackWaypoint = false, bool assistedHold = false, bool walkUntilLoading = false, string? untilInteraction = null, double? headingRadians = null)
+        bool measurePose = false, int waypointDistance = 0, bool feedbackWaypoint = false, bool assistedHold = false, bool walkUntilLoading = false, string? untilInteraction = null, double? headingRadians = null,
+        bool persistentEmulation = false)
     {
         if (untilInteraction is not null && (!assistedHold || walkUntilLoading || string.IsNullOrWhiteSpace(untilInteraction) || untilInteraction.Length > 160 || untilInteraction.Any(char.IsControl)))
             throw new InvalidDataException("Exact interaction destination requires assisted movement without loading-walk mode.");
@@ -40,7 +41,9 @@ internal static class W101NavigationVisit
         // Reuse exactly the same selection validation, reviewed hashes and pins.
         // Preparing does not execute or create another scheduler/control owner.
         var admitted = W101NavigationProbe.Prepare(session, launch, enabled, (key is "HOME" or "END") ? "W" : key, Math.Clamp(durationMs, 1, 3000), validation: validation, assistedHold: assistedHold).Request;
-        var request = admitted with { Operation = Id, Version = Version, TimeoutSeconds = feedbackWaypoint || assistedHold || (key is "HOME" or "END") || headingRadians != null ? 125 : 85 };
+        var request = admitted with { Operation = Id, Version = Version,
+            PersistentFocusWait = persistentEmulation && (feedbackWaypoint || headingRadians != null),
+            TimeoutSeconds = feedbackWaypoint || assistedHold || (key is "HOME" or "END") || headingRadians != null ? 125 : 85 };
         if (measurePose)
         {
             var pins = request.Pins.ToDictionary(pair => pair.Key, pair => pair.Value);
@@ -68,7 +71,7 @@ internal static class W101NavigationVisit
                     (index, ct) => W101UiTreeOperation.ReadOwnedAsync(owner, target, launch, index, ct, true),
                     ct => W101NavigationProbe.RunOwnedAsync(owner, target, action, pulse, ct), cancellation, waypointDistance) :
                     W101NavigationProbe.RunOwnedAsync(owner, target, action, pulse, cancellation),
-                scope.ResumeAfterQuietAsync, scope.WaitForFocusAsync);
+                scope.ResumeAfterQuietAsync, scope.ResumeMovementAsync);
             return await RunOwnedAsync(context, live, policy, token, headingRadians != null ? 70 : feedbackWaypoint || assistedHold || (key is "HOME" or "END") ? 60 : measurePose ? 24 : 12).ConfigureAwait(false);
         });
     }

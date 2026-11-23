@@ -641,15 +641,15 @@
       "owner": "root",
       "verification": {
         "review": "coordinator_reviewed_archived_and_current_Deimos_root_hook_scratch_restoration_current_text_layout_and_quest_dialogue_consequence_boundary",
-        "code": "shared_Idle_finalizer_integrated_quest_modules_Dance_and_home_movement_original_owner_and_activity_baseline",
-        "offline": "2366_native_tests_pass_scoped_format_analyzers_warnings_as_errors_20261111",
-        "live": "one_owner_CLI_wake_D150_Idle_and_wake_A150_Idle_completed_user_visually_confirmed_both_no_assistant_desktop_control; intervening_foreground_rejection_sent_no_input"
+        "code": "Original-owner Player Emulation supports a single quiet popup foreground attempt, Alt-Tab wait, scoped Pause and Stop, and fresh feedback after resume. The shared card requirements editor normalizes registered aliases. Potions and Safe Harbor still require qualified world evidence.",
+        "offline": "4,448 native checks passed in the full source checkout. Player Emulation policy, persistent focus accounting, alias authoring, and saved minigame replays passed. See W101-PLAYER-EMULATION-01 and MAELSTROM-UNFINISHED-DECISIONS-01.",
+        "live": "November 22 Eastern: original Idle-only run survived two Alt-Tab intervals. A later Player Emulation Bastion trial independently verified native Idle. Movement was withheld because client 818dbe66 lacks a qualified moving-pose wizard owner. Popup and mid-movement resume are unqualified."
       },
       "lineage": [
         "LP01",
         "LP06"
       ],
-      "next_task": "Flag user before bounded live home-session Idle qualification and quiet-recovery test. No live checks or install authorized in the current offline task.",
+      "next_task": "Qualify wizard ownership in image 818dbe66, then repeat released movement and popup trials. Connect Deckbook active transport to the scope. Give Spellbook access to the native Workshop and typed variable watch. Qualify Safe Harbor corridors and current Potions observations.",
       "acceptance_criteria": [
         "Keep proposal, dispatch receipt and observed outcome distinct.",
         "Reject receipts from another run; use deterministic fake-clock replays.",

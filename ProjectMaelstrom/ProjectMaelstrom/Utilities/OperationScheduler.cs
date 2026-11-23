@@ -7,7 +7,8 @@ namespace ProjectMaelstrom.Utilities;
 [JsonConverter(typeof(JsonStringEnumConverter<OperationState>))]
 internal enum OperationState { Queued, Running, Completed, Failed, Cancelled, TimedOut, Interrupted, Unknown, CleanupFailed }
 internal sealed record OperationRequest(string Id, string Operation, string Version, int TimeoutSeconds,
-    bool WritesGame, string Target, IReadOnlyDictionary<string, string> Pins, bool DelegatedInput = false);
+    bool WritesGame, string Target, IReadOnlyDictionary<string, string> Pins, bool DelegatedInput = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PersistentFocusWait = false);
 internal sealed record OperationOutcome(OperationState State, string Message, string[] Artifacts)
 {
     public static OperationOutcome Completed(string message, params string[] artifacts) => new(OperationState.Completed, message, artifacts);
@@ -237,7 +238,7 @@ internal sealed class OperationScheduler : IAsyncDisposable
             }
             using var deadline = new CancellationTokenSource();
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, work.Cancel.Token);
-            using var focusBudget = new OperationFocusBudget();
+            using var focusBudget = new OperationFocusBudget(unboundedPause: work.Request.PersistentFocusWait);
             using var timer = focusBudget.Register(TimeSpan.FromSeconds(work.Request.TimeoutSeconds),
                 () => CancelSafely(work, deadline));
             OperationOutcome? outcome = null;

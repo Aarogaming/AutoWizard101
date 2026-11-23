@@ -11,6 +11,12 @@ internal sealed class WaypointFeedback(WaypointPose destination, int maximumPuls
     private WaypointPose? _previous;
     private int _lastPulse, _stalls, _arrivals, _moves;
     private double _speed = 0.6;
+    internal void DiscardInterruptedMeasurement()
+    {
+        _previous = null;
+        _lastPulse = _stalls = _arrivals = 0;
+    }
+
     internal WaypointDecision Observe(WaypointPose pose)
     {
         double dx = destination.X - pose.X, dy = destination.Y - pose.Y;

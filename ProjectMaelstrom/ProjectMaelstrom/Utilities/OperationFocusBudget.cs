@@ -8,6 +8,7 @@ internal sealed class OperationFocusBudget : IDisposable
     private readonly object _gate = new();
     private readonly TimeProvider _time;
     private readonly TimeSpan _maximumPause;
+    private readonly bool _unboundedPause;
     private readonly HashSet<Registration> _registrations = [];
     private readonly ITimer _pauseTimer;
     private TimeSpan _paused;
@@ -16,9 +17,10 @@ internal sealed class OperationFocusBudget : IDisposable
     private bool _disposed, _pauseExhausted;
     internal Exception? CallbackFailure { get; private set; }
 
-    internal OperationFocusBudget(TimeSpan? maximumPause = null, TimeProvider? timeProvider = null)
+    internal OperationFocusBudget(TimeSpan? maximumPause = null, TimeProvider? timeProvider = null, bool unboundedPause = false)
     {
         _maximumPause = maximumPause ?? TimeSpan.FromSeconds(300);
+        _unboundedPause = unboundedPause;
         ValidateDuration(_maximumPause);
         _time = timeProvider ?? TimeProvider.System;
         _pauseTimer = _time.CreateTimer(_ => PauseExpired(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
@@ -85,7 +87,7 @@ internal sealed class OperationFocusBudget : IDisposable
                     { registration.Expired = true; expired.Add(registration); }
                 }
                 _pauseStarted = now;
-                _pauseTimer.Change(_maximumPause - _paused, Timeout.InfiniteTimeSpan);
+                if (!_unboundedPause) _pauseTimer.Change(_maximumPause - _paused, Timeout.InfiniteTimeSpan);
             }
         }
         foreach (var registration in expired) Invoke(registration);
@@ -95,7 +97,7 @@ internal sealed class OperationFocusBudget : IDisposable
     private TimeSpan PausedAt(long now)
     {
         var value = _paused + (_pauseDepth > 0 && !_pauseExhausted ? _time.GetElapsedTime(_pauseStarted, now) : TimeSpan.Zero);
-        return value > _maximumPause ? _maximumPause : value;
+        return !_unboundedPause && value > _maximumPause ? _maximumPause : value;
     }
 
     private void Resume()
@@ -108,7 +110,7 @@ internal sealed class OperationFocusBudget : IDisposable
             var now = _time.GetTimestamp();
             _paused += _time.GetElapsedTime(_pauseStarted, now);
             _pauseTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-            if (_paused >= _maximumPause) expired = ExhaustPause();
+            if (!_unboundedPause && _paused >= _maximumPause) expired = ExhaustPause();
             else foreach (var registration in _registrations)
                     if (!registration.Expired) registration.Arm(now);
         }

@@ -6,6 +6,36 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "CORE-SPELLBOOK-ALIAS-01",
+      "workstream_id": "CORE-TRANSITIONS",
+      "owner": "spellbook_audit",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/CardRequirementsForm.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/CardRequirementsAliasTests.cs"
+      ],
+      "notes": "Normalize existing requirement aliases through the canonical catalog in the shared native editor, including scoped facts. Focused offline verification owned by coordinator.",
+      "release_note": "Native editor alias repair integrated; six tests passed in the 4,448-test suite, exit code 0, .local/w101-player-emulation-01/full.trx. See MAELSTROM-UNFINISHED-DECISIONS-01."
+    },
+    {
+      "task_id": "W101-PLAYER-EMULATION-01",
+      "workstream_id": "CORE-TRANSITIONS",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101PlayerEmulationFocus.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FeedbackVisit.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/WaypointFeedback.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101HeadingVisit.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101NavigationVisit.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101PlayerEmulationTests.cs",
+        "docs/coordination/results/W101-PLAYER-EMULATION-01.md",
+        "docs/coordination/results/MAELSTROM-UNFINISHED-DECISIONS-01.md"
+      ],
+      "notes": "Extend the original shared input scope for opt-in, released-checkpoint foreground recovery; replay deliberate and unexpected interruptions. Bound any Wizard101 movement trial, record native Idle separately, and audit the conversation backlog. Preserve unrelated edits.",
+      "release_note": "Implemented and offline verified; 4,448 native checks pass. Live Bastion trial restored native Idle and withheld movement because image 818dbe66 lacks the actor-owner profile. See W101-PLAYER-EMULATION-01."
+    },
+    {
       "task_id": "CORE-BORROW-SEMANTICS-01",
       "state": "released",
       "owner": "coordinator",

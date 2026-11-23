@@ -33,12 +33,12 @@ internal static class W101HeadingVisit
             {
                 bounded.ThrowIfCancellationRequested();
                 if (!Owned()) { reason = "heading-input-ownership-lost"; break; }
-                if (!scope.Ready() && !await scope.WaitForFocusAsync(bounded).ConfigureAwait(false)) { reason = "control-changed"; break; }
+                if (!scope.Ready() && !await scope.ResumeMovementAsync(bounded).ConfigureAwait(false)) { reason = "control-changed"; break; }
                 W101UiTreeResult sample;
                 try { sample = await W101UiTreeOperation.ReadOwnedAsync(owner, target, launch, index, bounded, true).ConfigureAwait(false); }
                 catch (InvalidOperationException) when (!scope.Ready() && Owned())
                 {
-                    if (!await scope.WaitForFocusAsync(bounded).ConfigureAwait(false)) { reason = "control-changed"; break; }
+                    if (!await scope.ResumeMovementAsync(bounded).ConfigureAwait(false)) { reason = "control-changed"; break; }
                     evidence.Add(new { checkpoint = "heading-observation-discarded-after-focus-loss" }); Save(); continue;
                 }
                 if (sample.Target != target || !sample.CleanupConfirmed || !sample.HookRestored || sample.Loading != false ||
@@ -54,7 +54,7 @@ internal static class W101HeadingVisit
                 if (!scope.Ready())
                 {
                     if (decision.State == "turn") controller.DiscardProposal(decision);
-                    if (!await scope.WaitForFocusAsync(bounded).ConfigureAwait(false)) { reason = "control-changed"; break; }
+                    if (!await scope.ResumeMovementAsync(bounded).ConfigureAwait(false)) { reason = "control-changed"; break; }
                     evidence.Add(new { checkpoint = "heading-proposal-discarded-after-focus-loss" }); Save(); continue;
                 }
                 if (decision.State == "arrived") { arrived = true; state = OperationState.Completed; break; }
@@ -70,7 +70,7 @@ internal static class W101HeadingVisit
                 if (outcome.State != OperationState.Completed)
                 {
                     reason = outcome.Message;
-                    if (await W101FeedbackVisit.ResumeReleasedAsync(owner, outcome, scope.Ready, scope.WaitForFocusAsync, bounded).ConfigureAwait(false))
+                    if (await W101FeedbackVisit.ResumeReleasedAsync(owner, outcome, scope.Ready, scope.ResumeMovementAsync, bounded).ConfigureAwait(false))
                     { evidence.Add(new { checkpoint = "heading-released-pulse-reobserve-after-focus-loss" }); Save(); continue; }
                     state = outcome.State; break;
                 }

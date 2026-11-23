@@ -25,6 +25,30 @@ public sealed class OperationFocusBudgetTests
     }
 
     [Fact]
+    public void OptedInFocusWaitDoesNotConsumeTheActiveBudget()
+    {
+        var time = new ManualTime();
+        using var group = new OperationFocusBudget(timeProvider: time, unboundedPause: true);
+        using var cancellation = new CancellationTokenSource();
+        using var deadline = group.CreateDeadline(TimeSpan.FromSeconds(5), cancellation.Token);
+        using var independent = group.CreateDeadline(TimeSpan.FromSeconds(10), default);
+        time.Advance(2);
+        using (group.Pause())
+        {
+            time.Advance(600);
+            Assert.False(group.PauseExhausted);
+            Assert.Equal(TimeSpan.FromSeconds(600), group.PausedDuration);
+            Assert.False(deadline.Token.IsCancellationRequested);
+            cancellation.Cancel();
+            Assert.True(deadline.Token.IsCancellationRequested);
+        }
+        time.Advance(7);
+        Assert.False(independent.Token.IsCancellationRequested);
+        time.Advance(1);
+        Assert.True(independent.Token.IsCancellationRequested);
+    }
+
+    [Fact]
     public void NestedPausesCountOnceAndNewDeadlinesStartAfterResume()
     {
         var time = new ManualTime();

@@ -382,7 +382,8 @@ internal static class MaelstromCli
                 "world-gate-inspect" => W101WorldGateVisit.Prepare(new(target, true), moduleLaunch, options.ModuleActions),
                 "character-inspect" => W101CharacterOperation.Prepare(new(target, true), moduleLaunch, options.ModuleActions, options.SelectionPath!),
                 "idle-cycle" => W101IdleCycleOperation.Prepare(new(target, true), moduleLaunch, options.ModuleActions, mode: options.CycleMode, activateWhenQuiet: options.VisitPolicy?.ActivateWhenQuiet == true),
-                "navigation-visit" => W101NavigationVisit.Prepare(new(target, true), moduleLaunch, options.ModuleActions, options.NavigationKey!, options.PulseMs, policy: options.VisitPolicy, measurePose: options.IncludePoseContext, waypointDistance: options.WaypointDistance, feedbackWaypoint: options.FeedbackWaypoint, assistedHold: options.AssistedHold, walkUntilLoading: options.WalkUntilLoading, untilInteraction: options.UntilInteraction, headingRadians: options.HeadingRadians),
+                "navigation-visit" => W101NavigationVisit.Prepare(new(target, true), moduleLaunch, options.ModuleActions, options.NavigationKey!, options.PulseMs, policy: options.VisitPolicy, measurePose: options.IncludePoseContext, waypointDistance: options.WaypointDistance, feedbackWaypoint: options.FeedbackWaypoint, assistedHold: options.AssistedHold, walkUntilLoading: options.WalkUntilLoading, untilInteraction: options.UntilInteraction, headingRadians: options.HeadingRadians,
+                    persistentEmulation: AppPreferences.Load(options.DataRoot).W101PlayerEmulation),
                 _ => W101NavigationProbe.Prepare(new(target, true), moduleLaunch, options.ModuleActions, options.NavigationKey!, options.PulseMs)
             };
             var cycle = scheduler.Submit(prepared.Request, prepared.Execute);

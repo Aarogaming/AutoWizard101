@@ -19,7 +19,8 @@ internal sealed record W101ControlReadiness(string? AdmissionFailure, bool Targe
         ActivityRevision != Baseline ? "desktop-activity-takeover" : ForegroundHandle != TargetHandle ? "target-not-foreground" :
         ActualGeometry != ExpectedGeometry ? "client-geometry-changed" :
         !double.IsFinite(NowMs) || !double.IsFinite(HeartbeatMs) ? "invalid-heartbeat-clock" :
-        NowMs < HeartbeatMs ? "future-heartbeat" : NowMs - HeartbeatMs > 1500 ? "message-loop-stalled" : OperatorPaused ? "operator-paused" : SwitchModifierHeld ? "window-switch-modifier-held" : "ready");
+        NowMs < HeartbeatMs ? "future-heartbeat" : NowMs - HeartbeatMs > 1500 ? "message-loop-stalled" :
+        OperatorPaused ? "operator-paused" : SwitchModifierHeld ? "window-switch-modifier-held" : "ready");
     internal bool Ready => Code == "ready";
     internal string Describe()
     {
@@ -43,6 +44,8 @@ internal sealed class W101ControlScope : IAsyncDisposable
     private readonly Size _geometry;
     private readonly CancellationToken _token;
     private readonly bool _keyboardOnly;
+    private readonly W101PlayerEmulationFocus? _emulation;
+    private readonly bool _countdownSound;
     private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Thread _thread;
@@ -54,11 +57,16 @@ internal sealed class W101ControlScope : IAsyncDisposable
     private double _heartbeat;
     private uint _threadId;
     private int _stopRequested;
+    private int _movementResumes;
+    private int _focusRequests;
     internal nuint Tag { get; }
 
-    private W101ControlScope(OperationContext context, GameWindow target, Size geometry, CancellationToken token, bool keyboardOnly)
+    private W101ControlScope(OperationContext context, GameWindow target, Size geometry, CancellationToken token,
+        AppPreferences preferences, bool resumable)
     {
-        _keyboardOnly = keyboardOnly;
+        _keyboardOnly = true;
+        _countdownSound = preferences.ActionCountdownSound;
+        if (resumable && preferences.W101PlayerEmulation) _emulation = new();
         _context = context; _target = target; _geometry = geometry; _token = token;
         Tag = (nuint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
         _thread = new Thread(Pump) { IsBackground = true, Name = "Maelstrom W101 control scope" };
@@ -74,25 +82,29 @@ internal sealed class W101ControlScope : IAsyncDisposable
         var dataRoot = Directory.GetParent(context.Directory)?.Parent?.FullName
             ?? throw new InvalidOperationException("Operation settings directory unavailable.");
         var preferences = AppPreferences.Load(dataRoot);
-        var scope = new W101ControlScope(context, target, clientGeometry, token, true);
+        var scope = new W101ControlScope(context, target, clientGeometry, token, preferences, resumable);
         scope._thread.Start();
         scope._cancel = token.Register(scope.RequestStop);
         try
         {
             await scope._started.Task.WaitAsync(TimeSpan.FromSeconds(3), token).ConfigureAwait(false);
-            if (activateWhenQuiet && scope.InspectReadiness().Code == "target-not-foreground")
+            if (scope._emulation is null && activateWhenQuiet && scope.InspectReadiness().Code == "target-not-foreground")
                 await scope.ActivateAfterQuietAsync(token).ConfigureAwait(false);
-            if (scope.InspectReadiness().Code == "target-not-foreground")
+            if (scope.CanWaitForFocus() && !scope.Ready())
                 await scope.WaitForFocusAsync(token).ConfigureAwait(false);
             var readiness = scope.InspectReadiness();
             if (!readiness.Ready) throw new InvalidOperationException("W101 control not ready: " + readiness.Describe());
             GameExperiments.WriteAtomic(Path.Combine(context.Directory, "control-policy.json"),
-                new { keyboardOnlyTakeover = true, keyboardTakeoverRequiresTargetFocus = true, escapeRequiresTargetFocus = true, foregroundRequired = true });
+                new { keyboardOnlyTakeover = true, keyboardTakeoverRequiresTargetFocus = true, escapeRequiresTargetFocus = true,
+                    foregroundRequired = true, playerEmulation = scope._emulation is not null });
             await ActionStartNotice.ShowAsync(target, scope.Ready,
-                preferences.ActionCountdownSound, token, context.Directory, () => FocusWaitAllowed(scope.InspectReadiness()), () => context.FocusBudget?.Pause()).ConfigureAwait(false);
+                preferences.ActionCountdownSound, token, context.Directory, scope.CountdownMayWait, () => context.FocusBudget?.Pause()).ConfigureAwait(false);
             if (!scope.Ready()) throw new InvalidOperationException("W101 changed during the start countdown.");
-            if (preferences.W101RunningCaption) scope._runningNotice = await W101RunningNotice.StartAsync(target, () => scope._operator.Stopped ? "Stopping" : scope.Ready() ? "Running" : "Paused", token,
-                resumable ? scope._operator.Resume : null, resumable ? scope._operator.Pause : null, scope._operator.Stop).ConfigureAwait(false);
+            if (preferences.W101RunningCaption || context.Request.PersistentFocusWait || scope._emulation is not null)
+                scope._runningNotice = await W101RunningNotice.StartAsync(target, () => scope._operator.Stopped ? "Stopping" :
+                    scope.Ready() ? "Running" : "Paused", token,
+                    resumable ? scope._operator.Resume : null, resumable ? scope._operator.Pause : null,
+                    scope._operator.Stop).ConfigureAwait(false);
             return scope;
         }
         catch
@@ -111,26 +123,60 @@ internal sealed class W101ControlScope : IAsyncDisposable
         !ReferenceEquals(context.Input, GameInputLease.Current) ? "input-owner-scope-mismatch" : null;
 
     internal bool Ready() => InspectReadiness().Ready;
+    internal static bool TargetHasFocus(GameWindow target) => GetForegroundWindow() == target.Handle &&
+        !GameWindows.Minimized(target);
+    internal static bool CanSendAddressedInput(WizwalkerTarget target, bool release) =>
+        target.IsCurrent() && (release || TargetHasFocus(target.Window));
     internal string ReadinessReason => InspectReadiness().Describe();
 
-    internal static bool FocusWaitAllowed(W101ControlReadiness state) => state.Code is "ready" or "target-not-foreground" or "operator-paused" or "window-switch-modifier-held";
+    internal static bool FocusWaitAllowed(W101ControlReadiness state, bool allowMinimized = false) =>
+        state.Code is "ready" or "target-not-foreground" or "operator-paused" or "window-switch-modifier-held" ||
+        allowMinimized && state.Code == "target-minimized" && state.MonitorInstalled &&
+        !state.EscapeRequested && state.ActivityRevision == state.Baseline;
+
+    internal bool CanWaitForFocus() => FocusWaitAllowed(InspectReadiness(), _context.Request.PersistentFocusWait);
+
+    private bool CountdownMayWait()
+    {
+        var state = InspectReadiness();
+        var canWait = FocusWaitAllowed(state, _context.Request.PersistentFocusWait);
+        if (canWait) TryRecoverAtCheckpoint(state, _token);
+        return canWait;
+    }
+
+    private void TryRecoverAtCheckpoint(W101ControlReadiness state, CancellationToken token)
+    {
+        if (_emulation is null || token.IsCancellationRequested || !W101PlayerEmulationFocus.Eligible(state)) return;
+        var monitor = Volatile.Read(ref _monitor);
+        if (monitor is null) return;
+        var contact = monitor.LastOperatorContactMs;
+        if (DesktopActivityMonitor.AnyKeyHeld() || !_emulation.Observe(state, contact, releasedCheckpoint: true)) return;
+        var current = InspectReadiness();
+        if (!W101PlayerEmulationFocus.Eligible(current) || current.ForegroundHandle != state.ForegroundHandle ||
+            current.SwitchModifierHeld || token.IsCancellationRequested || monitor.LastOperatorContactMs != contact) return;
+        var status = GameWindows.RequestAttachedForeground(_target);
+        var attempt = Interlocked.Increment(ref _focusRequests);
+        GameExperiments.WriteAtomic(Path.Combine(_context.Directory, $"player-emulation-focus-{attempt:D2}.json"),
+            new { status, target = state.TargetHandle, previousForeground = state.ForegroundHandle, quietMs = W101PlayerEmulationFocus.QuietMilliseconds });
+    }
 
     // Only call after input release; never replace the immediate Ready input guard.
     internal async Task<bool> WaitForFocusAsync(CancellationToken token)
     {
         var initial = InspectReadiness();
-        if (!FocusWaitAllowed(initial)) return false;
+        if (!FocusWaitAllowed(initial, _context.Request.PersistentFocusWait)) return false;
         IDisposable? pause = null;
         var timer = System.Diagnostics.Stopwatch.StartNew();
         double? stableSince = null;
         try
         {
-            while (timer.Elapsed.TotalSeconds < 300)
+            while (_context.Request.PersistentFocusWait || timer.Elapsed.TotalSeconds < 300)
             {
                 token.ThrowIfCancellationRequested();
                 var state = InspectReadiness();
-                if (!FocusWaitAllowed(state)) return false;
+                if (!FocusWaitAllowed(state, _context.Request.PersistentFocusWait)) return false;
                 if (!state.Ready) pause ??= _context.FocusBudget?.Pause();
+                if (!state.Ready) TryRecoverAtCheckpoint(state, token);
                 if (state.Ready && !DesktopActivityMonitor.AnyKeyHeld(true))
                 {
                     stableSince ??= timer.Elapsed.TotalMilliseconds;
@@ -143,6 +189,19 @@ internal sealed class W101ControlScope : IAsyncDisposable
         }
         finally { pause?.Dispose(); }
     }
+
+    internal async Task<bool> ResumeWithCountdownAsync(string directory, CancellationToken token)
+    {
+        if (!await WaitForFocusAsync(token).ConfigureAwait(false)) return false;
+        Directory.CreateDirectory(directory);
+        await ActionStartNotice.ShowAsync(_target, Ready, _countdownSound, token, directory, CountdownMayWait,
+            () => _context.FocusBudget?.Pause()).ConfigureAwait(false);
+        return Ready();
+    }
+
+    internal Task<bool> ResumeMovementAsync(CancellationToken token) => _emulation is null
+        ? WaitForFocusAsync(token)
+        : ResumeWithCountdownAsync(Path.Combine(_context.Directory, $"movement-resume-{++_movementResumes:D2}"), token);
 
     private async Task ActivateAfterQuietAsync(CancellationToken token)
     {
@@ -220,11 +279,14 @@ internal sealed class W101ControlScope : IAsyncDisposable
         // now first can misclassify a concurrent heartbeat update as future time.
         var heartbeat = Volatile.Read(ref _heartbeat);
         var now = FrameTimeline.TimestampMs();
-        return new(AdmissionFailure(_context, _target, _geometry), current, minimized,
+        var readiness = new W101ControlReadiness(AdmissionFailure(_context, _target, _geometry), current, minimized,
             _target.Handle.ToInt64(), foreground, _geometry, actual, monitor?.Installed == true,
             _token.IsCancellationRequested, Volatile.Read(ref _stopRequested) != 0, monitor?.EscapeRequested == true,
             monitor?.Revision, _baseline, now, heartbeat, failure, _operator.Paused, _operator.Stopped,
             DesktopActivityMonitor.WindowSwitchModifierHeld());
+        if (_emulation is not null && monitor is not null)
+            _emulation.Observe(readiness, monitor.LastOperatorContactMs);
+        return readiness;
     }
 
     /// <summary>Pure scope policy: changes to activity can never be acknowledged

@@ -45,6 +45,20 @@ internal static class GameWindows
     public static bool IsCurrent(GameWindow window) => SameIdentity(window, Read(window.Handle));
     public static bool Visible(GameWindow window) => IsWindowVisible(window.Handle);
     public static bool Minimized(GameWindow window) => IsIconic(window.Handle);
+    internal static string RequestAttachedForeground(GameWindow window) =>
+        RequestAttachedForeground(window, IsCurrent, WinAPI.GetForegroundWindow, handle => WinAPI.SetForegroundWindow(handle));
+
+    internal static string RequestAttachedForeground(GameWindow window, Func<GameWindow, bool> current,
+        Func<nint> foreground, Func<nint, bool> request)
+    {
+        if (window.Handle == 0 || window.ProcessName != "WizardGraphicalClient" || !current(window))
+            return "target-changed";
+        if (foreground() == window.Handle) return "foreground-verified";
+        var accepted = request(window.Handle);
+        if (!current(window)) return "target-changed";
+        if (foreground() == window.Handle) return "foreground-verified";
+        return accepted ? "foreground-requested" : "foreground-refused";
+    }
     public static Size ClientSize(GameWindow window)
     {
         if (!IsCurrent(window) || !GetClientRect(window.Handle, out var rect)) throw new InvalidOperationException("The selected game window is no longer available.");

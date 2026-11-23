@@ -8,13 +8,14 @@ namespace ProjectMaelstrom.Utilities;
 /// Completion requires uninterrupted readiness, cancellation and target checks.</summary>
 internal sealed class ActionStartNotice : Form
 {
+    internal const int DurationSeconds = 3;
     protected override bool ShowWithoutActivation => true;
     protected override CreateParams CreateParams
     {
         get { var value = base.CreateParams; value.ExStyle |= 0x08000000 | 0x20 | 0x80; return value; }
     }
 
-    internal static int Remaining(double seconds) => Math.Max(0, (int)Math.Ceiling(5 - seconds));
+    internal static int Remaining(double seconds) => Math.Max(0, (int)Math.Ceiling(DurationSeconds - seconds));
     internal static Rectangle BannerBounds(Rectangle client) => new(client.Left + 16, client.Top + 16,
         Math.Max(1, client.Width - 32), Math.Clamp(client.Height / 6, 80, 160));
 
@@ -45,9 +46,9 @@ internal sealed class ActionStartNotice : Form
                     try
                     {
                         token.ThrowIfCancellationRequested();
-                        if (!GameWindows.IsCurrent(target) || GameWindows.Minimized(target))
-                            throw new InvalidOperationException("Start countdown cancelled: target changed or minimized.");
-                        if (!ready())
+                        if (!GameWindows.IsCurrent(target))
+                            throw new InvalidOperationException("Start countdown cancelled: target changed.");
+                        if (!ready() || GameWindows.Minimized(target))
                         {
                             if (pauseAllowed?.Invoke() == true)
                             {
@@ -79,7 +80,7 @@ internal sealed class ActionStartNotice : Form
                             bitmap.Save(Path.Combine(evidenceDirectory, "countdown-render.png"));
                             GameExperiments.WriteAtomic(Path.Combine(evidenceDirectory, "countdown-placement.json"),
                                 new { target = target.Handle.ToInt64(), clientOrigin = new { origin.X, origin.Y }, banner,
-                                    visible = true, soundRequested = sound, renderOnly = true, desktopVisibilityConfirmed = false });
+                                    visible = true, durationSeconds = DurationSeconds, soundRequested = sound, renderOnly = true, desktopVisibilityConfirmed = false });
                             recorded = true;
                         }
                         if (remaining == 0) { completed = true; window.Close(); }

@@ -81,7 +81,26 @@ While playing, a stray mouse movement should not cancel a qualified long run. If
 
 If the user deliberately pauses before switching apps, keep that pause latched until they choose Play. Long-running cards need a pause-at-released-checkpoint capability for this control. The current Deckbook Pause after card holds the next card and does not immediately pause a running one.
 
-The deck builder can explicitly request Windows foreground for its attached Wizard101 instance. This request reports whether Windows actually brought the window forward. An opt-in unattended session may later reuse the existing quiet foreground admission after an unexpected focus change, such as an update popup. That recovery needs a bounded attempt, a fresh target and lease, sustained input quiet, and Pause/Stop precedence. A deliberate Alt-Tab waits for the user's return. Resume still requires the usual countdown, fresh observation and release checks. Qualify the checkpoint and the recovery trigger separately for each gameplay routine.
+Enable **W101 Player Emulation** in Maelstrom Settings before starting a supported
+routine. The CLI reads `"W101PlayerEmulation": true` from the selected data root's
+`settings.json`. The default is off. The setting applies to resumable scopes
+such as feedback navigation, Idle checks, and Fairgrounds visits. Feedback
+navigation waits at released checkpoints and makes new observations after the
+resume countdown.
+
+When a previously foregrounded Wizard101 window loses focus without recent
+operator activity, Maelstrom waits five quiet seconds and makes at most one normal
+Windows foreground request for that interruption. A denied request leaves the
+routine waiting for Wizard101. Alt-Tab, keyboard activity, a click near the focus
+change, or a change to the interrupting window leaves control with the user.
+Pointer movement alone does not cancel this mode. The separate **Request
+Wizard101 focus** command remains available for a deliberate request.
+
+The scope's own Play, Pause, and Stop buttons operate over the game. Pause
+releases input and waits for Play. Stop remains latched after release, including
+during cleanup. Normal completion still uses the routine's Idle finalizer.
+See [Player Emulation verification](coordination/results/W101-PLAYER-EMULATION-01.md)
+and [Spellbook and roadmap audit](coordination/results/MAELSTROM-UNFINISHED-DECISIONS-01.md).
 
 ## Repeatable offline command
 

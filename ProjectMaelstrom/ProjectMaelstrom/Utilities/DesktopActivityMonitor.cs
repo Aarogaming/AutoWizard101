@@ -13,9 +13,11 @@ internal sealed class DesktopActivityMonitor : IDisposable
     private nint _keyboardHook, _mouseHook;
     private long _revision;
     private double _lastActivity = FrameTimeline.TimestampMs();
+    private double _lastOperatorContact = double.MinValue;
     private bool _switchTabDown;
     public long Revision => Interlocked.Read(ref _revision);
     public double LastActivityMs => Volatile.Read(ref _lastActivity);
+    internal double LastOperatorContactMs => Volatile.Read(ref _lastOperatorContact);
     public bool EscapeRequested { get; private set; }
     public bool Installed => _keyboardHook != 0 && _mouseHook != 0;
 
@@ -45,6 +47,9 @@ internal sealed class DesktopActivityMonitor : IDisposable
         if (code >= 0 && (int)message is 0x100 or 0x101 or 0x104 or 0x105)
         {
             var value = Marshal.PtrToStructure<KeyboardData>(data);
+            if (_activityTarget != 0 && IsOperatorContact(true, (int)message) &&
+                IsTakeover((value.Flags & 0x10) != 0, value.ExtraInfo, _ownTag))
+                Volatile.Write(ref _lastOperatorContact, FrameTimeline.TimestampMs());
             var windowSwitch = _activityTarget != 0 && WindowSwitchEvent(value.VirtualKey, value.Flags, ref _switchTabDown);
             if (!windowSwitch && TargetActivityAllowed(_activityTarget, GetForegroundWindow()) &&
                 IsTakeover((value.Flags & 0x10) != 0, value.ExtraInfo, _ownTag))
@@ -60,6 +65,9 @@ internal sealed class DesktopActivityMonitor : IDisposable
         if (code >= 0)
         {
             var value = Marshal.PtrToStructure<MouseData>(data);
+            if (_activityTarget != 0 && IsOperatorContact(false, (int)message) &&
+                IsTakeover((value.Flags & 1) != 0, value.ExtraInfo, _ownTag))
+                Volatile.Write(ref _lastOperatorContact, FrameTimeline.TimestampMs());
             if (TargetActivityAllowed(_activityTarget, GetForegroundWindow()) && CountsActivity(false, _keyboardOnly) && IsTakeover((value.Flags & 1) != 0, value.ExtraInfo, _ownTag)) Activity();
         }
         return CallNextHookEx(_mouseHook, code, message, data);
@@ -82,6 +90,9 @@ internal sealed class DesktopActivityMonitor : IDisposable
     }
     internal static bool WindowSwitchModifierHeld() => (GetAsyncKeyState(0x12) & 0x8000) != 0;
     internal static bool CountsActivity(bool keyboard, bool keyboardOnly) => keyboard || !keyboardOnly;
+    internal static bool IsOperatorContact(bool keyboard, int message) => keyboard
+        ? message is 0x100 or 0x104
+        : message is 0x201 or 0x204 or 0x207 or 0x20B or 0x20A or 0x20E;
     internal static bool IncludesHeldKey(int key, bool keyboardOnly) => !keyboardOnly || key is not (1 or 2 or 4 or 5 or 6);
     internal static bool AnyKeyHeld(bool keyboardOnly = false) => Enumerable.Range(1, 254).Any(key => IncludesHeldKey(key, keyboardOnly) && (GetAsyncKeyState(key) & 0x8000) != 0);
     public void Dispose()
