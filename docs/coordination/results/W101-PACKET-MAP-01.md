@@ -31,13 +31,51 @@ block-level; no packet captured/decoded. A schema starter, not a decoder.
   `FirstTeamToAct`, `AltTurn`, `AltTurnTeam`, `WinningTeam`, `Results`, `EffectType`,
   `EffectAmount`, `DamageType`, `CloakEffectType`, `ShadowPactTarget`, `Confidence`.
 
-## 4. What it unlocks + next
+## 4. Per-message field attribution (item 1 — traced per handler)
+
+Extracted per-handler (`.local/attribute_msg_fields.py`, 55 handlers with fields). Key enemy/card messages:
+
+| Message | Fields | State |
+| --- | --- | --- |
+| `MSG_CombatHand` | DeckCount, TotalDeckCount, TreasureCardCount, ParticipantID, HandData | **cards in hand** |
+| `MSG_CombatHealth` | HealthData, CharacterID, NewHealth, NewHealthMax | **participant health** |
+| `MSG_CombatStats` | PartID, StatsData | **participant stats** |
+| `MSG_CombatPips` | PipData | **pips** |
+| `MSG_CombatAdd` | ParticipantData | **enemy added** |
+| `MSG_CombatLoaded` | RoundNum, FirstTeamToAct, ParticipantList, CharacterID, NewHealth, NewHealthMax | **combat init (all participants)** |
+| `MSG_CombatMoveSelection` | MoveType, SpellID, EnchantmentID, IsItemCard, IsTreasureCard, IsBattleCard, SpellTargetIndex, ShadowPactTarget | **card selection/move** |
+| `MSG_CombatRevealHanging` | SpellTemplateID, EffectType, DamageType, EffectAmount, CloakEffectType, ActNum | **effects** |
+| `MSG_DuelSimResult` | WinningTeamID, Confidence, Results, win, lose | **outcome** |
+| `MSG_CombatPhase` / `Actions` / `UpFirst` / `Remove` / `Flee` / `AFK` | NewPhase, ActionData, UpFirst, ParticipantID, IsCombatAFK | flow |
+
+All carry `DuelID` + `ClientDuel` context. (`MSG_SetDuelTimer` slice picked up adjacent-code noise — ignore.)
+
+**Key insight:** the feed gives **card data (SpellID/IsTreasureCard/DeckCount/HandData) directly** via
+`MSG_CombatHand`/`MSG_CombatMoveSelection` — bypassing the hard spell-side *memory-offset* recovery
+(item 3) entirely for cards. The feed is the higher-leverage path for enemy/card state.
+
+## 5. Decoder toolchain (item 2 — validated offline)
+
+`moonlight_adapter.py` runs **Moonlight 0.4.1** (in `.local/envs/moonlight`, Scapy installed — no new deps).
+CLI: `decode {pcap,live,packet}`, `pcap`. `decode pcap MESSAGE_DEF_DIR INPUT_F OUTPUT_F` → JSON.
+KI protocol magic = `\x0D\xF0` (little-endian F00D). `MESSAGE_DEF_DIR` = KI DML definitions — **this is
+exactly the packet-map being built**. Only `.local/artifacts/synthetic.pcap` (346 B test fixture) exists;
+no real traffic capture yet. **Real capture needs a live go**; `decode live` is the live path.
+
+**DML definition format** (from `.local/upstream/moonlight/test/fixtures/dml/messages/FakeMessages.xml`,
+a fake fixture — real W101 defs are NOT bundled): XML `<MSG_NAME><RECORD><Field TYPE="…"/></RECORD></MSG_NAME>`
+plus a `_ProtocolInfo` record (ServiceID/ProtocolType/ProtocolVersion). Field types: BOOL, INT8/16/32,
+UINT8/16/32/64, FLOAT32, BYT, UBYT, SHRT, USHRT, INT, UINT, FLT, DBL, GID, STR. To build a real
+`MESSAGE_DEF_DIR`: emit one XML record per `MSG_*` with the §4 fields and their types (types traced from
+how each handler reads the field — `ToStr`→STR, int read→INT, etc.).
+
+## 6. What it unlocks + next
 Enemies (Health/Stats/Pips/Participant) and cards (HandData/SpellID/IsTreasureCard) are on the
-feed as fixed-schema messages — decode them without chasing offsets. Next: (a) attribute fields
-to individual messages (finer trace), (b) capture a PCAP and decode with Moonlight (needs a
-capture go), (c) finish the memory-offset path in parallel.
+feed as fixed-schema messages — decode them without chasing offsets. Next: (a) build the DML
+`MESSAGE_DEF_DIR` from this schema, (b) capture a PCAP and decode (needs a capture go),
+(c) memory-offset path now lower priority for cards (feed covers them).
 
 ## Evidence
-Decompile `all-matched-decompiled.c` (ClientDuelManager MSG_ block ~45043–51400); handler list
-`ClientDuelManager::MSG_*`, `GameClient::MSG_*`; `tools/moonlight_adapter.py`;
-`W101_CLIENT_SIDE_EXCEPTION_20261110.md` §21.
+Decompile `all-matched-decompiled.c` (ClientDuelManager MSG_ block ~45043–51400);
+`.local/attribute_msg_fields.py` (per-handler extraction); `tools/moonlight_adapter.py` +
+`.local/envs/moonlight` (Moonlight 0.4.1 CLI validated); `W101_CLIENT_SIDE_EXCEPTION_20261110.md` §21.
