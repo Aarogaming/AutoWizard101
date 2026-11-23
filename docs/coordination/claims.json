@@ -5383,6 +5383,16 @@
         "docs/coordination/results/DECOMPILE-AUDIT-01.md"
       ],
       "notes": "Owner-directed 2026-11-21: audit AutoWizard101/Maelstrom claims against the Ghidra decompilation at C:\\Users\\aarog\\ghidra-tools\\projects (w101-client.rep + exported .c dumps; analyzed image = installed WizardGraphicalClient.exe SHA-256 818dbe66..., the registered facts build). Two parts: (a) audit the decompile artifacts themselves (provenance, coverage, reliability limits); (b) cross-check repo claims (combat/facts offsets, struct layouts, minigame DLL coverage, WorldBits, quest structures) against what the decompiled code actually shows. Follow-up on owner 'proceed': decompile of the 3 missing MG DLLs, ResolveCombatRound xref dump, CombatantDataControl offset probe (new files only under ghidra-tools). READ-ONLY against ghidra-tools pre-existing files and the repo except this result doc. AUTHORITY: docs/coordination/results/DECOMPILE-AUDIT-01.md only. NOT AUTHORIZED: editing code/docs based on findings (follow-up claims), live/game work, releasing."
+    },
+    {
+      "task_id": "GAME-AGNOSTIC-GAP-AUDIT-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/coordination/results/GAME-AGNOSTIC-GAP-AUDIT-01.md"
+      ],
+      "notes": "Owner-directed 2026-11-23: audit Maelstrom + autowizard101 repo for game-agnostic readiness — what tooling/utilities are missing so Wizard101 is an adapter, not the definition of Maelstrom. Read-only census (file counts, name searches, module headers, schema/validator code) cross-checked against ROADMAP, GAME_PLAYER_GAP_ANALYSIS, GAME_PACK_WORKSHOP, GAME_WORKSPACES, GAME_KNOWLEDGE_DATABASE, ONTOLOGY_NORMALIZATION, REPOSITORY_CENSUS. Output: gap register G1-G12 + recommended wrap-first sequence. AUTHORITY: the one result doc only. NOT AUTHORIZED: code/doc edits based on findings (follow-up claims), refactors, live work, releasing."
     }
   ]
 }
