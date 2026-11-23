@@ -182,11 +182,7 @@ Truth labels: `spell_pointer/grayed/participant_pointer` = **recovered CDC struc
 Remaining trace: spell-side (`spell_id`/`treasure`/`template_type`) via the spell-object reads +
 `checked`. Then Gate 2 (synthetic fixtures).
 
-**Spell-side trace (last gap):** GraphicalSpell/TieredSpellTemplate/SpellCheckBox have **no
-this-param methods** (`RecoverSpellStructs`: NO_METHODS ×3; SpellTemplate 1 field) — the spell
-object is read inline by other client code. To get 818dbe66 spell offsets: grep the decompile
-for reads deref-ing a Control at `+0x450` and reading id/treasure fields (deimos 0xCC/0xC5… as
-expected offsets); trace the read site to the function; record citations. Read-only bounded trace.
+**Spell-side trace (last gap) — concrete plan:** The client WRITES `CDC+0x450` (the reader reads it at runtime). The decompile's equivalent of the reader's `spell_id = get(spell + spell_id)` is a read of `*(uint*)(deref(CDC+0x450) + X)` — find the decompile function that derefs a CDC+0x450 pointer and reads the spell id/treasure. Steps: (1) `grep` the decompile for `*(longlong *)(<X> + 0x450)` (the CDC spell-pointer load) — several `+0x450` hits exist; (2) for the one in a combat-window function, read the function and find `*(uint*)(lVar + 0xNN)` reads from the deref'd spell; that `NN` = the 818dbe66 `spell_id`. Repeat for `treasure` (deimos 0xC5) and `template_type` (deimos 0x160); (3) cross-check the type-stub for the spell object (`typed(spell, ...)` in the reader → observed type) against the decompile's spelled struct. Fallback if empty: run FillOutStructureHelper on the spell-reading window function's spell param (many window methods take the spell as a param). Then `checked` (deimos 0x404): grep CDC struct for +0x404 / a bool read.
 
 ## 6. Status and handoff
 
