@@ -577,29 +577,73 @@ internal sealed class JobDeckHost : IAsyncDisposable
         return visit with { Request = visit.Request with { TimeoutSeconds = timeout } };
     }
 
+    private static double? GetDouble(JobFacts? facts, string name) =>
+        facts?.Values.TryGetValue(name, out var value) == true && value.TryGetDouble(out var number) && double.IsFinite(number) ? number : null;
+
     private string? PotionsBlock(JobCardSpec card, JobFacts? facts)
     {
         if (_session is null || _launch is null) return "Connect Wizard101 first.";
-        if (facts?.Values?.TryGetValue("potions", out var p) == true && p.TryGetInt32(out var count) && count == 0)
-            return "No potions available to consume.";
-        return null;
+        if (!_resourcesEnabled) return "Enable resource observation to read health and mana before using potions.";
+        if (!W101PotionsPolicy.TryThreshold(card.Settings?.GetValueOrDefault("healthThreshold"), out var healthThreshold) ||
+            !W101PotionsPolicy.TryThreshold(card.Settings?.GetValueOrDefault("manaThreshold"), out var manaThreshold))
+            return "Health and mana thresholds must be 0-100.";
+        if (facts?.TargetId != W101QuestStep.TargetBinding(_session.Target))
+            return "Potions requires a fresh observation of the connected window.";
+        var reading = Volatile.Read(ref _questReading);
+        return W101PotionsPolicy.ShouldBlock(GetDouble(facts, "health.percent"), GetDouble(facts, "mana.percent"), GetDouble(facts, "potions"),
+            healthThreshold, manaThreshold, reading?.Loading == true, reading?.StableStates.GetValueOrDefault("dialogue") == true,
+            reading?.CombatContext is { PlanningVisible: true });
     }
 
     private PreparedDeckJob PreparePotions(JobCardSpec card, JobFacts? facts)
     {
         if (PotionsBlock(card, facts) is { } reason) throw new InvalidOperationException(reason);
-        var target = W101QuestStep.TargetBinding(_session!.Target);
-        var request = new OperationRequest(Guid.NewGuid().ToString("N"), "deck.w101.potions", "1", 30, true,
-            target, new Dictionary<string, string>());
-        return new(request, async (_, token) =>
+        var session = _session!;
+        var launch = _launch!;
+        var target = W101QuestStep.TargetBinding(session.Target);
+        var admitted = W101IdleCycleOperation.Prepare(session, launch, true).Request;
+        var request = new OperationRequest(Guid.NewGuid().ToString("N"), "deck.w101.potions", "1", 30, true, target, admitted.Pins);
+        return new(request, async (opContext, token) =>
         {
             token.ThrowIfCancellationRequested();
-            await Task.Yield();
-            if (Volatile.Read(ref _facts)?.Values.TryGetValue("potions", out var reading) != true ||
-                !reading.TryGetDouble(out var count) || !double.IsFinite(count))
-                return new OperationOutcome(OperationState.Failed, "No verified potion telemetry is available. No consume action was dispatched.", []);
-            return new OperationOutcome(OperationState.Completed,
-                $"Potion telemetry verified: {count} potion(s) observed. No consume action was dispatched by this card.", []);
+            var before = Volatile.Read(ref _facts);
+            if (PotionsBlock(card, before) is { } blockedNow) return new OperationOutcome(OperationState.Failed, blockedNow, []);
+            var beforeHealth = GetDouble(before, "health.percent");
+            var beforeMana = GetDouble(before, "mana.percent");
+            var beforePotions = GetDouble(before, "potions")!.Value;
+
+            await using var observer = new WindowObserver(session.Target.Window);
+            using var frame = await observer.ReadAsync().ConfigureAwait(false);
+            if (frame is null) return new OperationOutcome(OperationState.Failed, "No window frame was captured. No click was dispatched.", []);
+            if (W101PotionsButtonVision.Find(frame) is not { } located)
+                return new OperationOutcome(OperationState.Failed, "The potion-flask control was not located on the HUD. No click was dispatched.", []);
+            var normalized = new RectangleF(located.X / frame.Width, located.Y / frame.Height, located.Width / frame.Width, located.Height / frame.Height);
+
+            var clientSize = GameWindows.ClientSize(session.Target.Window);
+            var input = W101PotionsInput.ForAddressedWindow(session.Target, clientSize,
+                () => DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerMillisecond);
+            var click = await input.ClickAsync(normalized, opContext, () => _session == session, token).ConfigureAwait(false);
+            if (!click.Accepted || !click.InputReleased)
+                return new OperationOutcome(OperationState.Failed, "The potion click was not confirmed.", []);
+
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                await Task.Delay(300, token).ConfigureAwait(false);
+                var after = await W101UiTreeOperation.ReadOwnedAsync(opContext, session.Target, launch, attempt, token,
+                    includePoseContext: false, includeResourceContext: true).ConfigureAwait(false);
+                if (!ObservationReady(session.Target, after, DateTime.UtcNow.Ticks)) continue;
+                var afterFacts = new Dictionary<string, JsonElement>();
+                W101ResourceFacts.Add(afterFacts, after.Resources, after.StatesObservedUtcTicks);
+                var afterHealth = afterFacts.TryGetValue("health.percent", out var hp) && hp.TryGetDouble(out var hpv) ? hpv : (double?)null;
+                var afterMana = afterFacts.TryGetValue("mana.percent", out var mp) && mp.TryGetDouble(out var mpv) ? mpv : (double?)null;
+                var afterPotions = afterFacts.TryGetValue("potions", out var pv) && pv.TryGetDouble(out var pvv) ? pvv : (double?)null;
+                if (afterHealth is >= 99.0 && afterMana is >= 99.0 && afterPotions is { } afterCount && afterCount <= beforePotions - .999)
+                    return new OperationOutcome(OperationState.Completed,
+                        $"Potion consumed: health {beforeHealth?.ToString("0.#") ?? "?"}->{afterHealth:0.#}%, " +
+                        $"mana {beforeMana?.ToString("0.#") ?? "?"}->{afterMana:0.#}%, flasks {beforePotions:0.##}->{afterCount:0.##}.", []);
+            }
+            return new OperationOutcome(OperationState.Failed,
+                "The potion click was sent, but health, mana and flask count did not verify afterward.", []);
         });
     }
 

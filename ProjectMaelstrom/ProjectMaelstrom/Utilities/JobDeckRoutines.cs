@@ -183,8 +183,11 @@ internal static class JobDeckRoutines
                     return adapter?.Invoke(card, facts) ?? throw new InvalidOperationException($"No trusted runtime connected for {id}.");
                 }, block));
 
-        RoutineModule("w101.potions", "Potions", "Maintenance", "potion", "Use a potion only with verified resources and outcome.",
-            potions, potionsBlock);
+        RoutineModule("w101.potions", "Potions", "Maintenance", "potion",
+            "Click the HUD potion flask to restore health and mana to full when either falls below the configured threshold. Live qualification required.",
+            potions, potionsBlock,
+            new("healthThreshold", "Health percent threshold (0-100)", "text", false, "50"),
+            new("manaThreshold", "Mana percent threshold (0-100)", "text", false, "50"));
         RoutineModule("w101.inventory", "Inventory", "Maintenance", "cards", "Protected-item selling and restocking; not enabled by this card.",
             inventory, inventoryBlock);
         RoutineModule("w101.farming", "Farming", "Farming", "shovel", "Resource-aware collection and farming. Configure allowed areas and targets.",
