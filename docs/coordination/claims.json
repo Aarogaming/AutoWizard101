@@ -5565,6 +5565,16 @@
         "docs/coordination/results/W101-COMBAT-LAYOUT-GATE1-818DBE66-01.md"
       ],
       "notes": "Owner-directed 2026-11-23 proceed on U1: read-only Gate-1 static evidence packet for an 818dbe66 combat layout. Evidenced participant-side offsets (health252/max256/owner112/pipState-ptr152/schoolPips@+0x48/pip cap7), candidate participant_pointer1888, new control member map; 6 card-field offsets UNKNOWN with precise xref extraction plan + Gate-2 synthetic test plan. Does NOT edit w101_combat_reader.py/tests (owned by active W101-COMBAT-PARTICIPANT-DIAGNOSTICS-01); feeds that owner. Flags d410a246 vs 818dbe66 build-pin discrepancy. Candidate-only, not qualified, no live read. AUTHORITY: the one result doc only. NOT AUTHORIZED: editing the reader/tests, live reads, qualification, releasing."
+    },
+    {
+      "task_id": "W101-LIVE-ENV-DECODER-SURVEY-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/coordination/results/W101-LIVE-ENV-DECODER-SURVEY-01.md"
+      ],
+      "notes": "Owner-directed 2026-11-23: read-only survey to decode the full live environment from the backend (R0). Maps the modular reader host (w101_ui_tree + combat/duel/pose/identity/zone/nav modules), the full decodable state surface by domain from the decompile class map (player/pets/inventory/spells/quests/world/gardening/fishing/minigames/client/FlexLogs/name codec), struct-recovery gaps (only combat/duel recovered), and the expansion path (per-domain struct recovery -> new decoder modules -> candidate facts -> qualification). Includes precise card-field xref trace plan for the 6 unknown 818dbe66 offsets. All R0 reads; position read authorized, coordinate injection/speed/fly stay R4; no live read, no edit to others-owned readers. AUTHORITY: the one result doc only. NOT AUTHORIZED: live reads, editing owned-by-others readers, qualification, releasing."
     }
   ]
 }
