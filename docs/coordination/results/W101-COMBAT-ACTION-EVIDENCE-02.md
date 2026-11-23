@@ -71,3 +71,26 @@ the reader found participant containers and entered the typed-read path.
 They cannot identify which of its control, participant or pips checks failed.
 The older `d410a246` observation did not admit combat bindings at all because
 its layout lacked reviewed field offsets. Keep those two cases separate.
+
+## Audit note (2026-11-23)
+
+Scope: the two non-native test-count claims only. Every other number checked
+-- the native `183 focused checks` and `3,805 full-suite checks` -- matches
+`.local/combat-action-evidence-02-final.trx` (total/passed `183`) and
+`.local/combat-action-evidence-02-full-final.trx` (total/passed `3805`)
+exactly. The two Python/Rust counts do not: "the combat replay and fixture
+builder checks passed 11 Python tests" -- running `tools/tests/test_build_
+combat_replay.py` and `test_build_combat_ui_fixture.py` together (the two
+files that name matches) gives 12 passing tests, not 11, and neither file
+was touched by this change (both predate it by a day or more, ruling out
+the organic-growth-since-the-receipt explanation used elsewhere in this
+log). "The existing Rust evaluator passed its 12 offline tests" could not
+be matched to any file: the only Rust source plausibly meant by "evaluator"
+in this combat context, `crates/maelstrom-core/tests/combat_turn_evaluator_
+tests.rs`, currently has 27 `#[test]` functions and all 27 pass -- not 12,
+and no feature gate or ignored subset narrows it to 12. A workspace-wide
+search for any `.rs` test file with exactly 12 `#[test]` attributes found
+only `crates/maelstrom-fallback/tests/native_bridge.rs`, which has no
+combat-evaluator relevance. Neither discrepancy is explained by drift; both
+read as either a miscount or a reference to something not locatable from
+the current tree. No code or further doc change made this pass.
