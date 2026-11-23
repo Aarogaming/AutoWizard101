@@ -9,7 +9,8 @@ namespace ProjectMaelstrom.Utilities;
 internal sealed record W101ControlReadiness(string? AdmissionFailure, bool TargetCurrent, bool Minimized,
     long TargetHandle, long ForegroundHandle, Size ExpectedGeometry, Size? ActualGeometry,
     bool MonitorInstalled, bool Cancelled, bool Stopping, bool EscapeRequested,
-    long? ActivityRevision, long Baseline, double NowMs, double HeartbeatMs, string? InspectionFailure = null, bool OperatorPaused = false, bool OperatorStopped = false)
+    long? ActivityRevision, long Baseline, double NowMs, double HeartbeatMs, string? InspectionFailure = null, bool OperatorPaused = false, bool OperatorStopped = false,
+    bool SwitchModifierHeld = false)
 {
     internal string Code => OperatorStopped ? "operator-stopped" : Cancelled ? "cancelled" : Stopping ? "scope-stopping" :
         AdmissionFailure ?? (InspectionFailure is not null ? "target-inspection-failed" :
@@ -18,7 +19,7 @@ internal sealed record W101ControlReadiness(string? AdmissionFailure, bool Targe
         ActivityRevision != Baseline ? "desktop-activity-takeover" : ForegroundHandle != TargetHandle ? "target-not-foreground" :
         ActualGeometry != ExpectedGeometry ? "client-geometry-changed" :
         !double.IsFinite(NowMs) || !double.IsFinite(HeartbeatMs) ? "invalid-heartbeat-clock" :
-        NowMs < HeartbeatMs ? "future-heartbeat" : NowMs - HeartbeatMs > 1500 ? "message-loop-stalled" : OperatorPaused ? "operator-paused" : "ready");
+        NowMs < HeartbeatMs ? "future-heartbeat" : NowMs - HeartbeatMs > 1500 ? "message-loop-stalled" : OperatorPaused ? "operator-paused" : SwitchModifierHeld ? "window-switch-modifier-held" : "ready");
     internal bool Ready => Code == "ready";
     internal string Describe()
     {
@@ -112,7 +113,7 @@ internal sealed class W101ControlScope : IAsyncDisposable
     internal bool Ready() => InspectReadiness().Ready;
     internal string ReadinessReason => InspectReadiness().Describe();
 
-    internal static bool FocusWaitAllowed(W101ControlReadiness state) => state.Code is "ready" or "target-not-foreground" or "operator-paused";
+    internal static bool FocusWaitAllowed(W101ControlReadiness state) => state.Code is "ready" or "target-not-foreground" or "operator-paused" or "window-switch-modifier-held";
 
     // Only call after input release; never replace the immediate Ready input guard.
     internal async Task<bool> WaitForFocusAsync(CancellationToken token)
@@ -222,7 +223,8 @@ internal sealed class W101ControlScope : IAsyncDisposable
         return new(AdmissionFailure(_context, _target, _geometry), current, minimized,
             _target.Handle.ToInt64(), foreground, _geometry, actual, monitor?.Installed == true,
             _token.IsCancellationRequested, Volatile.Read(ref _stopRequested) != 0, monitor?.EscapeRequested == true,
-            monitor?.Revision, _baseline, now, heartbeat, failure, _operator.Paused, _operator.Stopped);
+            monitor?.Revision, _baseline, now, heartbeat, failure, _operator.Paused, _operator.Stopped,
+            DesktopActivityMonitor.WindowSwitchModifierHeld());
     }
 
     /// <summary>Pure scope policy: changes to activity can never be acknowledged

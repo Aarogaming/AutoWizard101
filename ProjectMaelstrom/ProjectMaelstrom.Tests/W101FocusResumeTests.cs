@@ -4,6 +4,25 @@ namespace ProjectMaelstrom.Tests;
 
 public sealed class W101FocusResumeTests : IDisposable
 {
+    [Fact]
+    public void AltTabCanPauseWithoutMaskingOrdinaryTabOrHardStop()
+    {
+        var switching = false;
+        Assert.True(DesktopActivityMonitor.WindowSwitchEvent(0xA4, 0, ref switching));
+        Assert.True(DesktopActivityMonitor.WindowSwitchEvent(0x09, 0x20, ref switching));
+        Assert.False(DesktopActivityMonitor.WindowSwitchEvent(0x1B, 0x20, ref switching));
+        Assert.True(DesktopActivityMonitor.WindowSwitchEvent(0xA4, 0x80, ref switching));
+        Assert.True(DesktopActivityMonitor.WindowSwitchEvent(0x09, 0x80, ref switching));
+        Assert.False(DesktopActivityMonitor.WindowSwitchEvent(0x09, 0, ref switching));
+        var size = new Size(1280, 720);
+        var readiness = new W101ControlReadiness(null, true, false, 20, 20, size, size, true,
+            false, false, false, 1, 1, 300, 295, SwitchModifierHeld: true);
+        Assert.False(readiness.Ready);
+        Assert.True(W101ControlScope.FocusWaitAllowed(readiness));
+        Assert.False(W101ControlScope.FocusWaitAllowed(readiness with { EscapeRequested = true }));
+        Assert.True((readiness with { SwitchModifierHeld = false }).Ready);
+    }
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "focus-resume-" + Guid.NewGuid().ToString("N"));
 
     [Theory]

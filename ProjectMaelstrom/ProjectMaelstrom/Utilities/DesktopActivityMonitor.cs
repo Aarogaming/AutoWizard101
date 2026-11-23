@@ -13,6 +13,7 @@ internal sealed class DesktopActivityMonitor : IDisposable
     private nint _keyboardHook, _mouseHook;
     private long _revision;
     private double _lastActivity = FrameTimeline.TimestampMs();
+    private bool _switchTabDown;
     public long Revision => Interlocked.Read(ref _revision);
     public double LastActivityMs => Volatile.Read(ref _lastActivity);
     public bool EscapeRequested { get; private set; }
@@ -44,7 +45,9 @@ internal sealed class DesktopActivityMonitor : IDisposable
         if (code >= 0 && (int)message is 0x100 or 0x101 or 0x104 or 0x105)
         {
             var value = Marshal.PtrToStructure<KeyboardData>(data);
-            if (TargetActivityAllowed(_activityTarget, GetForegroundWindow()) && IsTakeover((value.Flags & 0x10) != 0, value.ExtraInfo, _ownTag))
+            var windowSwitch = _activityTarget != 0 && WindowSwitchEvent(value.VirtualKey, value.Flags, ref _switchTabDown);
+            if (!windowSwitch && TargetActivityAllowed(_activityTarget, GetForegroundWindow()) &&
+                IsTakeover((value.Flags & 0x10) != 0, value.ExtraInfo, _ownTag))
             {
                 if (value.VirtualKey == 0x1B) EscapeRequested = true;
                 Activity();
@@ -62,6 +65,22 @@ internal sealed class DesktopActivityMonitor : IDisposable
         return CallNextHookEx(_mouseHook, code, message, data);
     }
     internal static bool TargetActivityAllowed(nint target, nint foreground) => target == 0 || target == foreground;
+    // The shell chord starts before Windows changes foreground. Keep the Tab
+    // release paired with its switch press even if the Alt key was released first.
+    internal static bool WindowSwitchEvent(uint key, uint flags, ref bool switchTabDown)
+    {
+        if (key is 0x12 or 0xA4 or 0xA5) return true;
+        if (key != 0x09) return false;
+        if ((flags & 0x80) == 0)
+        {
+            switchTabDown = (flags & 0x20) != 0;
+            return switchTabDown;
+        }
+        var paired = switchTabDown;
+        switchTabDown = false;
+        return paired || (flags & 0x20) != 0;
+    }
+    internal static bool WindowSwitchModifierHeld() => (GetAsyncKeyState(0x12) & 0x8000) != 0;
     internal static bool CountsActivity(bool keyboard, bool keyboardOnly) => keyboard || !keyboardOnly;
     internal static bool IncludesHeldKey(int key, bool keyboardOnly) => !keyboardOnly || key is not (1 or 2 or 4 or 5 or 6);
     internal static bool AnyKeyHeld(bool keyboardOnly = false) => Enumerable.Range(1, 254).Any(key => IncludesHeldKey(key, keyboardOnly) && (GetAsyncKeyState(key) & 0x8000) != 0);
