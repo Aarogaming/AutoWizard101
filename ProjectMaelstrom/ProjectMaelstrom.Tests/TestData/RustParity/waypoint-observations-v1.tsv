@@ -2,6 +2,7 @@
 # Synthetic pose feedback conformance, not a route or live movement qualification.
 # case TAB id TAB destination-x TAB destination-y TAB destination-z TAB maximum-pulse-ms
 # obs TAB x TAB y TAB z TAB heading TAB timestamp TAB state TAB reason TAB pulse-ms TAB distance TAB heading-error
+# discard resets interrupted motion measurement and arrival evidence within the same waypoint.
 # Floating output tolerance: 1e-9; NaN/Infinity require matching special values.
 case	speed-03	0	-60	0	60
 obs	0	0	0	0	1	move	bounded-forward-correction	60	60	0
@@ -57,6 +58,20 @@ obs	0	-50	0	0	1	confirm	coordinate-arrival	0	10	0
 obs	0	-40	0	0	2	move	bounded-forward-correction	26	20	0
 obs	0	-54	0	0	3	confirm	coordinate-arrival	0	6	0
 obs	0	-54	0	0	4	arrived	coordinate-arrival	0	6	0
+case	resume-retains-chronology-speed-and-movement-budget	0	-90	0	100
+obs	0	0	0	0	1	move	bounded-forward-correction	100	90	0
+obs	0	-25	0	0	2	move	bounded-forward-correction	100	65	0
+discard
+obs	0	-70	0	0	2	stopped	pose-not-newer	0	20	0
+obs	0	-75	0	0	3	move	bounded-forward-correction	48	15	0
+discard
+obs	0	-60	0	0	4	stopped	movement-budget-exhausted	0	30	0
+case	resume-requires-two-new-arrival-observations	0	-60	0	60
+obs	0	-54	0	0	7	confirm	coordinate-arrival	0	6	0
+discard
+obs	0	-54	0	0	7	stopped	pose-not-newer	0	6	0
+obs	0	-54	0	0	8	confirm	coordinate-arrival	0	6	0
+obs	0	-54	0	0	9	arrived	coordinate-arrival	0	6	0
 case	upper-speed-clamp	0	-200	0	100
 obs	0	0	0	0	1	move	bounded-forward-correction	100	200	0
 obs	0	-120	0	0	2	move	bounded-forward-correction	53	80	0

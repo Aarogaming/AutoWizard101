@@ -965,7 +965,7 @@ fn test_archmastery_school_pips_and_spellement_costs() {
         3
     );
 
-    // 3. Spellement card requiring 1 Life school pip:
+    // 3. A dedicated Life pip leaves only two units for the regular cost.
     let lore_card = CombatCardCandidate::new(
         0,
         "Ratatoskr's Spin",
@@ -974,7 +974,10 @@ fn test_archmastery_school_pips_and_spellement_costs() {
         SpellCardType::DamageAoE,
     )
     .with_school_pip_cost(1);
-    assert!(pips.can_afford(&lore_card, MagicSchool::Fire));
+    assert!(!pips.can_afford(&lore_card, MagicSchool::Fire));
+    let mut matching_regular_cost = lore_card;
+    matching_regular_cost.pip_cost = 2;
+    assert!(pips.can_afford(&matching_regular_cost, MagicSchool::Fire));
 
     // 4. Spellement card requiring 2 Life school pips (only have 1) -> cannot afford
     let high_lore_card = CombatCardCandidate::new(
@@ -986,6 +989,36 @@ fn test_archmastery_school_pips_and_spellement_costs() {
     )
     .with_school_pip_cost(2);
     assert!(!pips.can_afford(&high_lore_card, MagicSchool::Fire));
+}
+
+#[test]
+fn test_evaluator_skips_a_lethal_card_that_double_counts_its_dedicated_pip() {
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let pips = CombatPips::new(1, 0, 1).with_school_pip(MagicSchool::Fire, 1);
+    let player = CombatantState::new(4, "Player", MagicSchool::Fire, 450.0);
+    let enemy = CombatantState::new(0, "Target", MagicSchool::Life, 100.0);
+    let high_damage = CombatCardCandidate::new(
+        0,
+        "Dual cost",
+        MagicSchool::Fire,
+        3,
+        SpellCardType::DamageSingle,
+    )
+    .with_school_pip_cost(1)
+    .with_damage(200.0);
+    let affordable = CombatCardCandidate::new(
+        1,
+        "Regular cost",
+        MagicSchool::Fire,
+        1,
+        SpellCardType::DamageSingle,
+    )
+    .with_damage(120.0);
+    assert!(matches!(
+        evaluator.evaluate_turn(&pips, &[high_damage, affordable], &player, &[enemy]),
+        CombatDecision::PlayCard { slot_index: 1, .. }
+    ));
+    assert_eq!(pips.get_school_pips(MagicSchool::Fire), 1);
 }
 
 #[test]

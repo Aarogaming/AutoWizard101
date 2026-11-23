@@ -1,10 +1,7 @@
-//! Staged pure port of native `WaypointFeedback.cs`; no OS, input, or clock access.
+//! Pure waypoint feedback with a caller-supplied observation clock.
 //!
-//! This module is intentionally not exported by the crate while shared runtime
-//! integration is under review. Integration tests import this exact source.
-//! A move is a bounded proposal, never proof of dispatch or arrival. The caller
-//! must stop on `stopped`; like the native reference, this object does not latch
-//! terminal decisions and cannot enforce target identity or input ownership.
+//! A move is a bounded proposal. The caller owns the target, stops on terminal
+//! decisions, and verifies dispatch, release and arrival.
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WaypointPose {
@@ -28,6 +25,7 @@ pub struct WaypointFeedback {
     destination: WaypointPose,
     maximum_pulse_ms: i32,
     previous: Option<WaypointPose>,
+    last_observed_timestamp: Option<i64>,
     last_pulse: i32,
     stalls: i32,
     arrivals: i32,
@@ -41,12 +39,22 @@ impl WaypointFeedback {
             destination,
             maximum_pulse_ms,
             previous: None,
+            last_observed_timestamp: None,
             last_pulse: 0,
             stalls: 0,
             arrivals: 0,
             moves: 0,
             speed: 0.6,
         }
+    }
+
+    /// Forget interrupted motion and incomplete arrival confirmation while
+    /// retaining chronology, the frozen destination and the pulse budget.
+    pub fn discard_interrupted_measurement(&mut self) {
+        self.previous = None;
+        self.last_pulse = 0;
+        self.stalls = 0;
+        self.arrivals = 0;
     }
 
     /// Consume a pose from the caller's observation clock and propose at most
@@ -96,10 +104,13 @@ impl WaypointFeedback {
         if (pose.z - self.destination.z).abs() > 10.0 {
             return stop("level-changed");
         }
+        if self
+            .last_observed_timestamp
+            .is_some_and(|timestamp| pose.timestamp <= timestamp)
+        {
+            return stop("pose-not-newer");
+        }
         if let Some(prior) = self.previous {
-            if pose.timestamp <= prior.timestamp {
-                return stop("pose-not-newer");
-            }
             let moved = ((pose.x - prior.x).powi(2) + (pose.y - prior.y).powi(2)).sqrt();
             if moved > 120.0 {
                 return stop("unexpected-displacement");
@@ -121,6 +132,7 @@ impl WaypointFeedback {
             }
         }
         self.previous = Some(pose);
+        self.last_observed_timestamp = Some(pose.timestamp);
         self.last_pulse = 0;
         if distance <= 10.0 {
             self.arrivals += 1;

@@ -31,6 +31,7 @@ pub mod quest_domain;
 pub mod quest_interpreter;
 pub mod spatial_index;
 pub mod steering;
+pub mod waypoint_feedback;
 
 /// School theme determining card frame styling, syntax accents, and IDE filtering.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

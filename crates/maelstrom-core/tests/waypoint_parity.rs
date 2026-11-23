@@ -1,9 +1,6 @@
-//! Test the staged module without modifying the concurrently owned crate root.
-#[path = "../src/waypoint_feedback.rs"]
-mod waypoint_feedback;
-
+//! Shared fixtures exercise the public pure waypoint kernel.
+use maelstrom_core::waypoint_feedback::{WaypointFeedback, WaypointPose};
 use std::collections::HashSet;
-use waypoint_feedback::{WaypointFeedback, WaypointPose};
 
 const CORPUS: &str = include_str!("../../../ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/RustParity/waypoint-observations-v1.tsv");
 
@@ -26,7 +23,7 @@ fn close(actual: f64, expected: &str, location: &str) {
 }
 
 #[test]
-fn shared_waypoint_observations_match_staged_rust_port() {
+fn shared_waypoint_observations_match_rust_kernel() {
     assert_eq!(
         CORPUS.lines().next(),
         Some("# maelstrom-waypoint-observations-v1")
@@ -88,10 +85,17 @@ fn shared_waypoint_observations_match_staged_rust_port() {
                 count += 1;
                 case_count += 1;
             }
+            "discard" => {
+                assert_eq!(row.len(), 1);
+                controller
+                    .as_mut()
+                    .expect("discard before case")
+                    .discard_interrupted_measurement();
+            }
             operation => panic!("unknown fixture operation: {operation}"),
         }
     }
     assert!(case_count > 0);
-    assert_eq!(ids.len(), 27);
-    assert_eq!(count, 59);
+    assert_eq!(ids.len(), 29);
+    assert_eq!(count, 68);
 }

@@ -36,6 +36,7 @@ internal static class W101FeedbackVisit
             // This stage owns its directory; pulse observations live in separate
             // child directories. Keep indexes inside the owned reader's 0..31 budget.
             W101UiTreeResult sample;
+            var readStarted = FrameTimeline.TimestampMs();
             try { sample = await W101UiTreeOperation.ReadOwnedAsync(owner, target, launch, i, token, true).ConfigureAwait(false); }
             catch (InvalidOperationException) when (!scope.Ready() && owner.Input is { CanDispatch: true })
             {
@@ -45,9 +46,11 @@ internal static class W101FeedbackVisit
                 controller?.DiscardInterruptedMeasurement();
                 evidence.Add(new { checkpoint = "observation-discarded-after-focus-loss" }); Save(); continue;
             }
+            var poseReadMs = FrameTimeline.TimestampMs() - readStarted;
+            var observedNow = DateTime.UtcNow.Ticks;
             if (sample.Target != target || !sample.CleanupConfirmed || !sample.HookRestored || sample.Loading != false ||
                 sample.PoseCandidate is not { Status: "candidate" } pose ||
-                !W101UiTreeOperation.ValidPose(pose, true, DateTime.UtcNow.Ticks) ||
+                !W101UiTreeOperation.ValidPose(pose, true, observedNow) ||
                 new[] { "nativeIdle", "menu", "dialogue" }.Any(key => sample.States?.GetValueOrDefault(key) != false || sample.StableStates?.GetValueOrDefault(key) != false))
             { reason = "fresh-awake-pose-required"; break; }
             var current = new WaypointPose(pose.Position!.X, pose.Position.Y, pose.Position.Z, pose.YawRadians!.Value, pose.ObservedUtcTicks);
@@ -57,8 +60,10 @@ internal static class W101FeedbackVisit
                 controller = new(destination, maximumPulseMs);
                 GameExperiments.WriteAtomic(Path.Combine(owner.Directory, "feedback-plan.json"), new { current, destination, radius = 10, maximumMoves = 3 });
             }
+            var plannerStarted = FrameTimeline.TimestampMs();
             var decision = controller.Observe(current);
-            evidence.Add(new { current, decision });
+            evidence.Add(new { current, decision, poseReadMs, poseAgeMs = (observedNow - pose.ObservedUtcTicks) / (double)TimeSpan.TicksPerMillisecond,
+                plannerMs = FrameTimeline.TimestampMs() - plannerStarted });
             Save();
             if (!scope.Ready())
             {

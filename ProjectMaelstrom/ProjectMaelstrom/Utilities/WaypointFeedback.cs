@@ -9,6 +9,7 @@ internal sealed record WaypointDecision(string State, string Reason, int PulseMs
 internal sealed class WaypointFeedback(WaypointPose destination, int maximumPulseMs)
 {
     private WaypointPose? _previous;
+    private long? _lastObservedTimestamp;
     private int _lastPulse, _stalls, _arrivals, _moves;
     private double _speed = 0.6;
     internal void DiscardInterruptedMeasurement()
@@ -26,9 +27,9 @@ internal sealed class WaypointFeedback(WaypointPose destination, int maximumPuls
         if (maximumPulseMs is < 20 or > 100 || !new[] { pose.X, pose.Y, pose.Z, pose.Heading, destination.X, destination.Y, destination.Z, distance, error }.All(double.IsFinite))
             return Stop("invalid-pose-or-budget");
         if (Math.Abs(pose.Z - destination.Z) > 10) return Stop("level-changed");
+        if (_lastObservedTimestamp is { } timestamp && pose.Timestamp <= timestamp) return Stop("pose-not-newer");
         if (_previous is { } prior)
         {
-            if (pose.Timestamp <= prior.Timestamp) return Stop("pose-not-newer");
             var moved = Math.Sqrt(Math.Pow(pose.X - prior.X, 2) + Math.Pow(pose.Y - prior.Y, 2));
             if (moved > 120) return Stop("unexpected-displacement");
             if (_lastPulse > 0)
@@ -41,6 +42,7 @@ internal sealed class WaypointFeedback(WaypointPose destination, int maximumPuls
             }
         }
         _previous = pose;
+        _lastObservedTimestamp = pose.Timestamp;
         _lastPulse = 0;
         if (distance <= 10)
             return new(++_arrivals >= 2 ? "arrived" : "confirm", "coordinate-arrival", 0, distance, error);

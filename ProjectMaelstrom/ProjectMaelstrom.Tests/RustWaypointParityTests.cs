@@ -48,13 +48,18 @@ public sealed class RustWaypointParityTests
                     count++;
                     caseCount++;
                     break;
+                case "discard":
+                    Assert.Single(row);
+                    Assert.NotNull(controller);
+                    controller.DiscardInterruptedMeasurement();
+                    break;
                 default:
                     throw new InvalidDataException($"Unknown fixture operation: {row[0]}");
             }
         }
         Assert.True(caseCount > 0);
-        Assert.Equal(27, ids.Count);
-        Assert.Equal(59, count);
+        Assert.Equal(29, ids.Count);
+        Assert.Equal(68, count);
     }
 
     private static void Close(double actual, string expectedText, string location)

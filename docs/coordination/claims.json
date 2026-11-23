@@ -6,6 +6,24 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-RUST-WAYPOINT-RESUME-01",
+      "workstream_id": "W101-NAVIGATION",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/WaypointFeedback.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FeedbackVisit.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/RustWaypointParityTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/RustParity/waypoint-observations-v1.tsv",
+        "crates/maelstrom-core/src/lib.rs",
+        "crates/maelstrom-core/src/waypoint_feedback.rs",
+        "crates/maelstrom-core/tests/waypoint_parity.rs",
+        "docs/coordination/results/W101-RUST-WAYPOINT-RESUME-01.md"
+      ],
+      "notes": "Expose the pure Rust waypoint kernel; keep chronological freshness and attempt limits across interruptions. Replay identical inputs in both languages. Measure existing observation/planner durations in navigation receipts without additional reads.",
+      "release_note": "Shared fixture covers 29 cases. Rust core passed 279 checks. Native passed 153 focused and 4,482 full checks. All exit codes 0. Receipts: .local/w101-rust-waypoint-resume-01/. Live movement qualification remains separate."
+    },
+    {
       "task_id": "W101-OWNER-CURRENT-01",
       "workstream_id": "W101-NAVIGATION",
       "owner": "root",

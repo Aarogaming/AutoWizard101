@@ -2157,7 +2157,7 @@
       "verification": {
         "review": "available",
         "code": "Bounded candidate continuous pose stream, canonical heading conversion, typed coordinate/prompt/portal arrival gates and scheduler handoff; persistent qualified live follower binding still pending.",
-        "offline": "2912 native tests and18 moving-pose Python tests passed. Installed readonly graphs contain candidate paths89->209 Commons and50->5 Pavilion; no connector/clearance/arrival proof. Final scheduler pause/stall correction6focused tests passed; scoped whitespace/analyzers and board validation passed.",
+        "offline": "Shared C# and Rust waypoint replay passed 29 cases covering freshness, arrival and the move budget after interruption. The native waypoint receipt records pose read, pose age and planner timings. All 4,482 native and 279 Rust core checks passed. See W101-RUST-WAYPOINT-RESUME-01. Seven earlier Safe Harbor policy checks passed. Commons and Pavilion connector clearance and arrival still require qualification.",
         "live": "The owner check on image 818dbe66 passed twice in the Bastion. Both readings matched the same opaque wizard, actor and stats owners; the second published a ready event and 24 owner-checked stationary pose samples. Hook cleanup and native Idle verified. Actual movement/recovery remains a separate trial.",
         "tests": "2941 native tests passed;83 UI reader,28 pure moving-reader and10 stream-owner Python checks tracked in task112; scoped formatting/analyzers verified."
       },
@@ -2464,7 +2464,7 @@
       "verification": {
         "review": "available",
         "code": "The native host collects candidate combat evidence under explicit session opt-in and exposes read-only combat-readiness. Battle requires an independently qualified live turn adapter. Amber workflow separates Standard solo combat, permitted Team Up training and noncombat sources.",
-        "offline": "2047_native_pass_43_observer_15_fields_14_duel_python_pass",
+        "offline": "The Rust evaluator reserves dedicated school pips before checking regular cost. The regression that rejects an unaffordable finisher passed in the 279-check Rust core suite. See W101-RUST-WAYPOINT-RESUME-01. Earlier paired replay preserves seat identity when indices change and excludes the cleared enemy seat.",
         "live": "three_second_idle_observation_clean_restore_no_combat_inputs"
       },
       "lineage": [

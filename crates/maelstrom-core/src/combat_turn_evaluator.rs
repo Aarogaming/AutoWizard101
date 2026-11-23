@@ -375,22 +375,31 @@ impl CombatPips {
             .total_school_pips()
             .saturating_sub(matching_school_pips);
 
-        if card_school == player_school || card_school == MagicSchool::Balance {
-            self.regular_pips + (self.power_pips + matching_school_pips) * 2 + other_school_pips
+        let power_value = if card_school == player_school || card_school == MagicSchool::Balance {
+            self.power_pips.saturating_mul(2)
         } else {
-            self.regular_pips + self.power_pips + other_school_pips + matching_school_pips * 2
-        }
+            self.power_pips
+        };
+        self.regular_pips
+            .saturating_add(power_value)
+            .saturating_add(other_school_pips)
+            .saturating_add(matching_school_pips * 2)
     }
 
     /// Evaluates if a candidate card can be afforded this turn.
     pub fn can_afford(&self, card: &CombatCardCandidate, player_school: MagicSchool) -> bool {
-        if card.shadow_pip_cost > self.shadow_pips {
+        if card.shadow_pip_cost > self.shadow_pips
+            || card.school_pip_cost > u32::from(self.get_school_pips(card.school))
+        {
             return false;
         }
-        if card.school_pip_cost > self.get_school_pips(card.school) as u32 {
-            return false;
+        let mut remaining = *self;
+        if let Some(index) = card.school.school_pip_index() {
+            // Reserve the dedicated school cost before valuing pips for the
+            // regular cost. A single pip cannot fund both requirements.
+            remaining.school_pips[index] -= card.school_pip_cost as u8;
         }
-        self.effective_pips(card.school, player_school) >= card.pip_cost
+        remaining.effective_pips(card.school, player_school) >= card.pip_cost
     }
 
     /// Evaluates pip conversion at capacity grounded in `Duel::UpdateOnePip` (0x1420c5c60).
