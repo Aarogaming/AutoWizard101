@@ -81,6 +81,18 @@ All reader-expected type names exist in the registered binary (`DECOMPILE-AUDIT-
 `PipCount` (3), `CombatantDataControl` (2). The `_verify_type` stub path (vtable → function →
 `48 8d 0d` LEA at +63 → name at +70) is the validation mechanism a reviewed layout must pass.
 
+## 4a. Card-field trace result (this pass)
+
+Decompiled all 20 `CombatPlanningPhaseWindow` methods (`classdump-CombatPlanningPhaseWindow.c`).
+**The 6 card fields are not raw control offsets findable by name or candidate-offset search.**
+`ShowSpellSelection` reads only window-`this` members (0x2f0/0x300/0x310/0x410/0x498).
+`EnablePlayers` (sets card enabled/grayed state) accesses card state via **vtable virtual calls**
+— `(**(code **)(*plVar22 + 0x10))(plVar22)` — and reads `lVar13 + 0x164`, not a spell/grayed/checked byte.
+Reader semantics (`w101_combat_reader.py:291–332`): `grayed`/`checked` = **1-byte flags on the control**,
+`spell_pointer` = 8-byte pointer on the control, `spell_id`/`treasure` = on the spell, `template_type` = on the template.
+Because the binding goes through virtual calls, static offset extraction needs a **vtable-slot trace**
+(decompile each card-control method, map which virtual slot reads which member) — the §4 plan refined below.
+
 ## 4. Precise remaining-work plan (to complete Gate 1)
 
 The 6 unknown offsets need a dedicated **xref trace** against `w101-client.rep` (read-only),
