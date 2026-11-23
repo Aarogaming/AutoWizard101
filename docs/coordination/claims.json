@@ -6,6 +6,45 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-OWNER-CURRENT-01",
+      "workstream_id": "W101-NAVIGATION",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "tools/w101_identity.py",
+        "tools/tests/test_w101_identity.py",
+        "docs/coordination/results/W101-OWNER-CURRENT-01.md"
+      ],
+      "notes": "Qualify exact-build identity against static evidence and owned read-only checks; preserve guards. Use existing root combat diagnostic claim for related pinned UI observer files.",
+      "release_note": "Current image live ownership matched twice, 24 streaming samples, native Idle and clean restore. Both CLI checks exit code 0; .local/w101-patch-history-01/qualification-1c2a3b59/."
+    },
+    {
+      "task_id": "W101-PATCH-HISTORY-01",
+      "workstream_id": "CORE-TRANSITIONS",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101PatchHistory.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/ToolCenterForm.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101PatchHistoryTests.cs",
+        "docs/coordination/results/W101-PATCH-HISTORY-01.md"
+      ],
+      "notes": "Read-only installed patch history, allowlisted launcher settings snapshot and Tool Center entry. Audited only known game metadata.",
+      "release_note": "Native Patch History integrated; 4458 native tests exit code 0; both installed read-only scans exited 0; .local/w101-patch-history-01/qualification-1c2a3b59/."
+    },
+    {
+      "task_id": "CORE-SPELLBOOK-VARIABLES-01",
+      "workstream_id": "CORE-TRANSITIONS",
+      "owner": "authoring_tools",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101SpellbookVariablesPanel.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101SpellbookVariablesTests.cs"
+      ],
+      "notes": "Native readonly watch controls from existing scoped alias snapshots. Coordinator owns testing.",
+      "release_note": "Scoped Variables panel and its four tests integrated; full 4458-test suite exit code 0, .local/w101-patch-history-01/full.trx. Live visual qualification is separate."
+    },
+    {
       "task_id": "W101-PATCH-SOCIAL-REVIEW-01",
       "workstream_id": "CORE-TRANSITIONS",
       "owner": "root",

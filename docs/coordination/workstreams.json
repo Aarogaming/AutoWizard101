@@ -641,7 +641,7 @@
       "owner": "root",
       "verification": {
         "review": "coordinator_reviewed_archived_and_current_Deimos_root_hook_scratch_restoration_current_text_layout_and_quest_dialogue_consequence_boundary",
-        "code": "Original-owner Player Emulation supports a single quiet popup foreground attempt, Alt-Tab wait, scoped Pause and Stop, and fresh feedback after resume. The shared card requirements editor normalizes registered aliases. Potions and Safe Harbor still require qualified world evidence.",
+        "code": "Native Deckbook opens Card Workshop at a released checkpoint and displays typed routine-scoped variables from the existing host. Patch History fingerprints installed W101 artifacts and saves allowlisted graphics settings through Tool Center and CLI.",
         "offline": "4,448 native checks passed in the full source checkout. Player Emulation policy, persistent focus accounting, alias authoring, and saved minigame replays passed. See W101-PLAYER-EMULATION-01 and MAELSTROM-UNFINISHED-DECISIONS-01.",
         "live": "November 22 Eastern: original Idle-only run survived two Alt-Tab intervals. A later Player Emulation Bastion trial independently verified native Idle. Movement was withheld because client 818dbe66 lacks a qualified moving-pose wizard owner. Popup and mid-movement resume are unqualified."
       },
@@ -2158,7 +2158,7 @@
         "review": "available",
         "code": "Bounded candidate continuous pose stream, canonical heading conversion, typed coordinate/prompt/portal arrival gates and scheduler handoff; persistent qualified live follower binding still pending.",
         "offline": "2912 native tests and18 moving-pose Python tests passed. Installed readonly graphs contain candidate paths89->209 Commons and50->5 Pavilion; no connector/clearance/arrival proof. Final scheduler pause/stall correction6focused tests passed; scoped whitespace/analyzers and board validation passed.",
-        "live": "141: one bounded39-unit step toward candidate113, Idle verified. 147: after restart, explicit windows enumeration/rebind to new PID/start ticks; two read-only observations found stable nativeIdle and candidate Commons pose/owner. Feedback waypoint moved ~96.2 planar units and returned Idle; coordinate-arrival only, arrivalVerified=false, routeQualified=false. Source review supports full-dimension BCD box construction as a candidate; collision role and player-body clearance remain unqualified. 148: desktop observer found W101 at Ravenwood/Golem Court with Idle banner and quest progress2/3. Maelstrom GUI selector found PID120576, but Observe failed out-of-bounds and repo-shell CLI returned no windows. A later screenshot showed Monstrology Tome open; cause and current Idle state unknown. No navigation input dispatched.",
+        "live": "The owner check on image 818dbe66 passed twice in the Bastion. Both readings matched the same opaque wizard, actor and stats owners; the second published a ready event and 24 owner-checked stationary pose samples. Hook cleanup and native Idle verified. Actual movement/recovery remains a separate trial.",
         "tests": "2941 native tests passed;83 UI reader,28 pure moving-reader and10 stream-owner Python checks tracked in task112; scoped formatting/analyzers verified."
       },
       "lineage": [
@@ -2463,7 +2463,7 @@
       "owner": "coordinator + Gemini",
       "verification": {
         "review": "available",
-        "code": "rooted_field_and_duel_candidates_bounded_battle_and_addressed_input_source",
+        "code": "The native host collects candidate combat evidence under explicit session opt-in and exposes read-only combat-readiness. Battle requires an independently qualified live turn adapter. Amber workflow separates Standard solo combat, permitted Team Up training and noncombat sources.",
         "offline": "2047_native_pass_43_observer_15_fields_14_duel_python_pass",
         "live": "three_second_idle_observation_clean_restore_no_combat_inputs"
       },

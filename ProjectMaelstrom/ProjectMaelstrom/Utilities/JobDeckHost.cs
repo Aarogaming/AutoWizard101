@@ -16,6 +16,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private readonly string _dataRoot;
     internal string DataRoot => _dataRoot;
     private readonly OperationScheduler _scheduler;
+    private readonly Func<(GameWindow? Window, bool Ready)> _deckbookWindow;
     private readonly object _gate = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _server;
@@ -40,9 +41,10 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private string? _learningRun;
     private bool Learning => _learningUntil > DateTime.UtcNow;
     internal JobDeckService Deck { get; }
-    internal JobDeckHost(string dataRoot, OperationScheduler scheduler)
+    internal JobDeckHost(string dataRoot, OperationScheduler scheduler, Func<(GameWindow? Window, bool Ready)>? deckbookWindow = null)
     {
         _dataRoot = Path.GetFullPath(dataRoot); _scheduler = scheduler;
+        _deckbookWindow = deckbookWindow ?? CurrentDeckbookWindow;
         var routines = JobDeckRoutines.Create(PrepareQuest, travel: PrepareTravel,
             dance: PrepareDance, danceBlock: (card, _) => W101PetDanceCard.Block(card, _danceEnabled && _session != null && _launch != null),
             battle: PrepareBattle, battleBlock: (card, facts) => BattleBlock(card, facts),
@@ -90,12 +92,15 @@ internal sealed class JobDeckHost : IAsyncDisposable
         {
             lock (_gate)
             {
-                if ((_stop.IsCancellationRequested || _draining) && request.Command is not ("state" or "catalog" or "snapshot" or "preview" or "validate-routine" or "capabilities"))
+                if ((_stop.IsCancellationRequested || _draining) && request.Command is not ("state" or "catalog" or "snapshot" or "preview" or "validate-routine" or "capabilities" or "deckbook" or "combat-readiness"))
                     throw new InvalidOperationException("The deck owner is draining work. New actions are blocked.");
                 var args = request.Arguments;
                 object? result = request.Command switch
                 {
                     "catalog" => Deck.Catalog,
+                    "combat-readiness" => CombatReadiness(),
+                    "deckbook" => ReadDeckbook(),
+                    "deckbook-command" => RunDeckbookCommand(request),
                     "facts" => new { schemaVersion = 1, facts = W101BackgroundFacts.Snapshot(), note = "Read-only candidate facts from the owned reader. Unknown means absent or expired; no fact here authorizes an action." },
                     "capabilities" => new { schemaVersion = 1, facts = JobFactCatalog.All, routineFacts = Deck.FactDefinitions.ToDictionary(p => p.Key, p => p.Value.Where(f => !JobFactCatalog.All.Any(shared => shared.Id == f.Id)).ToArray()), aliases = JobAliasRegister.Snapshot(null, DateTime.UtcNow), routines = Deck.Catalog, liveQualified = false, note = "Catalog availability is not session readiness or permission." },
                     "validate-routine" => ValidateRoutine(args),
@@ -127,6 +132,43 @@ internal sealed class JobDeckHost : IAsyncDisposable
     }
     /// <summary>Structural validation only, using the same reader as replay. This
     /// cannot connect a game, select trusted actions, submit work or qualify input.</summary>
+    private (GameWindow?, bool) CurrentDeckbookWindow()
+    {
+        var window = _session?.Target.Window;
+        return (window, window is not null && GameWindows.IsCurrent(window) && W101ControlScope.TargetHasFocus(window));
+    }
+
+    private W101DeckbookState ReadDeckbook()
+    {
+        var (window, ready) = _deckbookWindow();
+        var state = Deck.State;
+        // Advisory UI state only. Opening the editor reserves no input or host permission.
+        var authoringReady = window is not null && ready && _pendingStart is null && _observer is null &&
+            _scheduler.Pending == 0 && !Deck.IsBusy && state.PendingRunRequest is null && state.ActiveOperation is null &&
+            state.Status is "Stopped" or "Paused" or "Finished" or "Deferred" or "NoPlayableCards" or "BudgetReached";
+        var factsByRoutine = Deck.Routines.Where(pair => pair.Value.Facts is { Count: > 0 })
+            .ToDictionary(pair => pair.Key, pair => pair.Value.Facts!.ToArray(), StringComparer.Ordinal);
+        return new(window is not null ? W101DeckbookTarget.From(window) : null,
+            state, Deck.Preview(), Deck.Catalog, Deck.Facts, authoringReady, factsByRoutine);
+    }
+
+    private object RunDeckbookCommand(JobDeckRequest request)
+    {
+        var args = request.Arguments;
+        var (window, ready) = _deckbookWindow();
+        var expected = args.GetProperty("target").Deserialize<W101DeckbookTarget>(JobDeckRules.Json);
+        if (!ready || window is null || expected?.Matches(window) != true)
+            throw new InvalidOperationException("The Deckbook's selected Wizard101 window must still be in focus.");
+
+        return args.GetProperty("action").GetString() switch
+        {
+            "play" => Start(request.RequestId ?? "", true, args.GetProperty("revision").GetInt64()),
+            "pause" => Pause(),
+            "stop" => Stop(),
+            "deal" => Deal(args),
+            _ => throw new ArgumentException("Unknown Deckbook control.")
+        };
+    }
     private static JobRoutineValidation ValidateRoutine(JsonElement arguments)
     {
         if (arguments.ValueKind != JsonValueKind.Object || !arguments.TryGetProperty("graph", out var graph) ||
@@ -143,7 +185,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
         }
     }
     private W101QuestIntent CurrentIntent() => W101QuestIntent.Parse(Volatile.Read(ref _questReading)?.StableQuestContext?.ObjectiveText);
-    private object Start(string requestId, bool continuous)
+    private object Start(string requestId, bool continuous, long? expectedRevision = null)
     {
         if (!Guid.TryParseExact(requestId, "N", out var id)) throw new ArgumentException("A request ID (32 hex digits) is required.");
         requestId = id.ToString("N");
@@ -157,13 +199,13 @@ internal sealed class JobDeckHost : IAsyncDisposable
             state.Progress.GetValueOrDefault(c.Id, new()).Completed < c.Runs &&
             state.Progress.GetValueOrDefault(c.Id, new()).Attempts < c.AttemptLimit))
         {
-            var reserved = Deck.ReserveStart(requestId);
+            var reserved = Deck.ReserveStart(requestId, expectedRevision);
             if (reserved.PendingRunRequest != requestId) return reserved;
             _pendingStart = (requestId, continuous, state.Revision);
             try { return Observe(); }
             catch { _pendingStart = null; Deck.Stop(); throw; }
         }
-        return Deck.Start(requestId, continuous);
+        return Deck.Start(requestId, continuous, expectedRevision);
     }
 
     internal static bool UsesStartObservation(JobCardSpec card, bool questEnabled, bool fairgroundsEnabled, bool factsStale) =>
@@ -178,6 +220,13 @@ internal sealed class JobDeckHost : IAsyncDisposable
         _learningUntil = null; _learningRun = null;
         _observationGeneration++; _pendingStart = null; _observer?.Cancel();
         return new { state = Deck.Stop(), observerOperation = _observer?.Request.Id, cleanupPending = _observer != null };
+    }
+    private object Pause()
+    {
+        _learningUntil = null; _learningRun = null;
+        // A reserved start must not advance once the operator has paused.
+        _observationGeneration++; _pendingStart = null; _observer?.Cancel();
+        return new { state = Deck.Pause(), observerOperation = _observer?.Request.Id, cleanupPending = _observer != null };
     }
     private JobDeckState Deal(JsonElement args)
     {
@@ -358,7 +407,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
         if (_observer is not null || Deck.State.ActiveOperation is not null) throw new InvalidOperationException("An operation is already active.");
         Volatile.Write(ref _facts, null); Volatile.Write(ref _questReading, null);
         var ticket = W101UiTreeOperation.Submit(_scheduler, _session, _launch, true, 2, includeQuestContext: includeQuest,
-            includeResourceContext: includeResources && _resourcesEnabled);
+            includeCombatContext: _combatEnabled, includeResourceContext: includeResources && _resourcesEnabled);
         _observer = ticket;
         var state = Deck.State;
         var deadline = _pendingStart != null || state.Status is "Running" or "Waiting" ? state.StartedUtc?.AddSeconds(state.Deck.DurationSeconds) : null;
@@ -475,61 +524,27 @@ internal sealed class JobDeckHost : IAsyncDisposable
             JobDeckRules.FactBlock(card, "wizard101", UpdateFacts(reading), DateTime.UtcNow, true) is null,
             maximumPages: int.Parse(card.Settings?.GetValueOrDefault("maxPages", "12") ?? "12", System.Globalization.CultureInfo.InvariantCulture));
     }
-    private string? BattleBlock(JobCardSpec card, JobFacts? facts)
+    private W101CombatReadiness CombatReadiness()
+    {
+        var reading = Volatile.Read(ref _questReading);
+        return W101CombatRuntime.Assess(_combatEnabled && _session is { } session && reading?.Target == session.Target
+            ? reading : null, DateTime.UtcNow.Ticks);
+    }
+
+    private string BattleBlock(JobCardSpec card, JobFacts? facts)
     {
         if (_session is null || _launch is null || !_combatEnabled)
             return "Connect Wizard101 and explicitly enable Combat actions.";
         if (facts?.TargetId != W101QuestStep.TargetBinding(_session.Target))
             return "Combat requires a fresh observation of the connected window.";
-        var reading = Volatile.Read(ref _questReading);
-        if (reading is not null && reading.CombatContext is not { PlanningVisible: true })
-            return "Waiting for combat encounter circle.";
-        return null;
+        var readiness = CombatReadiness();
+        return readiness.Ready ? "Combat dispatch needs a qualified live turn adapter." :
+            "Combat is waiting for verified evidence: " + string.Join(", ", readiness.Missing) + ".";
     }
-    private PreparedDeckJob PrepareBattle(JobCardSpec card, JobFacts? facts)
-    {
-        if (_session is null || _launch is null || !_combatEnabled)
-            throw new InvalidOperationException("Connect W101 and explicitly enable Combat actions first.");
-        if (facts?.TargetId != W101QuestStep.TargetBinding(_session.Target))
-            throw new InvalidOperationException("Combat requires a fresh observation of the connected window.");
-        var maxTurns = int.Parse(card.Settings?.GetValueOrDefault("maxTurns", "6") ?? "6", System.Globalization.CultureInfo.InvariantCulture);
-        var timeout = int.Parse(card.Settings?.GetValueOrDefault("timeoutSeconds", "180") ?? "180", System.Globalization.CultureInfo.InvariantCulture);
-        var limits = new W101CombatBattleLimits(MaximumTurns: maxTurns, TimeoutSeconds: timeout);
-        var geometry = GameWindows.ClientSize(_session.Target.Window);
-        var geometryId = $"{geometry.Width}x{geometry.Height}.client";
-        var input = W101CombatInput.ForAddressedWindow(_session.Target, geometryId, geometry, () => DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerMillisecond);
-        var runtime = new W101CombatTurnRuntime(
-            target => target.IsCurrent(),
-            () => (uint)_scheduler.Pending,
-            (target, _) => target.IsCurrent(),
-            async (ctx, target, timeoutSec, token) =>
-            {
-                await Task.CompletedTask;
-                var readResult = Volatile.Read(ref _questReading);
-                return new W101CombatSnapshot(Guid.NewGuid().ToString("N"), target, "encounter-live", 1,
-                    geometryId, DateTime.UtcNow.Ticks,
-                    readResult?.CombatContext?.PlanningVisible == true ? W101CombatPhase.Planning : W101CombatPhase.Unknown,
-                    [], CleanupConfirmed: true);
-            },
-            async (snapshot, token) =>
-            {
-                await Task.CompletedTask;
-                var mode = card.Settings?.GetValueOrDefault("planMode", "mcts") ?? "mcts";
-                if (mode == "pass" || snapshot.Controls.All(c => c.Role != W101CombatControlRole.Card))
-                {
-                    var passCtrl = snapshot.Controls.FirstOrDefault(c => c.Role == W101CombatControlRole.Pass);
-                    return passCtrl != null ? new W101CombatTurnPlan(snapshot.Id, W101CombatPlanKind.Pass, passCtrl.SubjectId) : null;
-                }
-                var cardCtrl = snapshot.Controls.FirstOrDefault(c => c.Role == W101CombatControlRole.Card);
-                return cardCtrl != null ? new W101CombatTurnPlan(snapshot.Id, W101CombatPlanKind.Card, cardCtrl.SubjectId) : null;
-            },
-            (dispatch, ctx, gate, token) => input.DispatchAsync(dispatch, ctx, gate, token),
-            () => DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerMillisecond,
-            () => DateTime.UtcNow.Ticks,
-            Task.Delay);
-        return W101CombatBattleOperation.Prepare(_session.Target, _combatEnabled, runtime, limits,
-            scope: snapshot => snapshot.CleanupConfirmed && JobDeckRules.FactBlock(card, "wizard101", Volatile.Read(ref _facts), DateTime.UtcNow, true) is null);
-    }
+
+    private PreparedDeckJob PrepareBattle(JobCardSpec card, JobFacts? facts) =>
+        throw new InvalidOperationException(BattleBlock(card, facts));
+
     private string? FairgroundsBlock(JobCardSpec card, JobFacts? facts)
     {
         if (_session is null || _launch is null || !_fairgroundsEnabled)

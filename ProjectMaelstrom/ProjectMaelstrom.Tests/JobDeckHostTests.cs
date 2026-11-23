@@ -40,6 +40,20 @@ public sealed class JobDeckHostTests : IDisposable
     }
 
     [Fact]
+    public async Task CombatReadinessIsReadOnlyAndReportsMissingEvidence()
+    {
+        await using var scheduler = Scheduler();
+        await using var host = new JobDeckHost(_root, scheduler);
+        var revision = host.Deck.State.Revision;
+        var result = Result(await Call("combat-readiness"));
+        Assert.False(result.GetProperty("ready").GetBoolean());
+        Assert.Contains(result.GetProperty("missing").EnumerateArray(),
+            item => item.GetString() == "fresh-combat-observation");
+        Assert.Equal(0, scheduler.Pending);
+        Assert.Equal(revision, host.Deck.State.Revision);
+    }
+
+    [Fact]
     public async Task RapidSequentialCallsDoNotHitAPipeBindingGap()
     {
         await using var scheduler = Scheduler();

@@ -57,9 +57,9 @@ internal static class Program
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             return;
         }
-        if (args.Length > 0 && args[0] is "--deck-api" or "--deck-host" or "--render-job-deck" or "--render-card-workshop" or "--force-card")
+        if (args.Length > 0 && args[0] is "--deck-api" or "--deck-host" or "--render-job-deck" or "--render-card-workshop" or "--force-card" or "--deck-overlay")
         {
-            if (args[0] is "--deck-host" or "--force-card") Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            if (args[0] is "--deck-host" or "--force-card" or "--deck-overlay") Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             try { RunDeckCommandAsync(args).GetAwaiter().GetResult(); }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             return;
@@ -972,6 +972,37 @@ internal static class Program
                 host.Handle(new("stop", System.Text.Json.JsonSerializer.SerializeToElement(new { })));
                 host.Handle(new("disconnect", System.Text.Json.JsonSerializer.SerializeToElement(new { })));
             }
+            return;
+        }
+        if (args[0] == "--deck-overlay")
+        {
+            var rootIndex = Array.FindIndex(args, a => string.Equals(a, "--data-root", StringComparison.OrdinalIgnoreCase));
+            var dataRoot = rootIndex >= 0 && rootIndex + 1 < args.Length ? Path.GetFullPath(args[rootIndex + 1])
+                : WorkshopHost.DataRoot(AppContext.BaseDirectory);
+            using var overlayCancel = new CancellationTokenSource();
+            ConsoleCancelEventHandler overlayStop = (_, e) => { e.Cancel = true; overlayCancel.Cancel(); };
+            Console.CancelKeyPress += overlayStop;
+            try
+            {
+                var connection = new W101DeckbookConnection(dataRoot);
+                var state = await connection.ReadAsync(overlayCancel.Token).ConfigureAwait(false);
+                if (state.Target is not { } target || GameWindows.Read((nint)target.Handle) is not { } window ||
+                    !target.Matches(window))
+                    throw new InvalidOperationException("Select Wizard101 in the running Maelstrom deck first.");
+                var windowIndex = Array.FindIndex(args, a => string.Equals(a, "--window", StringComparison.OrdinalIgnoreCase));
+                if (windowIndex >= 0 && (windowIndex + 1 >= args.Length ||
+                    !long.TryParse(args[windowIndex + 1], out var requested) || requested != target.Handle))
+                    throw new InvalidOperationException("The requested window is not attached to the running deck.");
+                await using var overlay = await W101DeckbookOverlay.StartAsync(window, connection, overlayCancel.Token).ConfigureAwait(false);
+                await overlay.Completion.WaitAsync(overlayCancel.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (overlayCancel.IsCancellationRequested) { }
+            catch (TimeoutException)
+            {
+                Console.Error.WriteLine("Open the Maelstrom deck and connect Wizard101 before opening Deckbook.");
+                Environment.ExitCode = 2;
+            }
+            finally { Console.CancelKeyPress -= overlayStop; }
             return;
         }
         if (args[0] == "--deck-api")

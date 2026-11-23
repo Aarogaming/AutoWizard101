@@ -250,17 +250,17 @@ internal sealed class JobDeckService : IAsyncDisposable
         if (_storageFailed || _active != null || _continuous || _state.PendingRunRequest != null || revision != _state.Revision)
             throw new InvalidOperationException("Stop the deck and reload its current revision before editing or resetting.");
     }
-    internal JobDeckState Start(string requestId, bool continuous)
+    internal JobDeckState Start(string requestId, bool continuous, long? expectedRevision = null)
     {
         lock (_gate)
         {
             if ((_state.RunRequests ?? []).Contains(requestId, StringComparer.OrdinalIgnoreCase)) return State;
-            var state = ReserveStart(requestId);
+            var state = ReserveStart(requestId, expectedRevision);
             if (state.PendingRunRequest != requestId.ToLowerInvariant()) return state;
             return CompleteReservedStart(requestId, state.Revision, continuous);
         }
     }
-    internal JobDeckState ReserveStart(string requestId)
+    internal JobDeckState ReserveStart(string requestId, long? expectedRevision = null)
     {
         lock (_gate)
         {
@@ -268,6 +268,8 @@ internal sealed class JobDeckService : IAsyncDisposable
             if (!Guid.TryParseExact(requestId, "N", out _)) throw new ArgumentException("A new request ID (32 hex digits) is required.");
             requestId = Guid.ParseExact(requestId, "N").ToString("N");
             if ((_state.RunRequests ?? []).Contains(requestId, StringComparer.OrdinalIgnoreCase) || string.Equals(_state.LastRunRequest, requestId, StringComparison.OrdinalIgnoreCase)) return State;
+            if (expectedRevision is { } revision && revision != _state.Revision)
+                throw new InvalidOperationException("The deck changed. Review its current cards before starting.");
             if ((_state.RunRequests?.Length ?? 0) >= 1024) throw new InvalidOperationException("This deck session reached its request-history limit. Archive its saved state before creating a new session.");
             if (_storageFailed || _active != null || _continuous || _state.PendingRunRequest != null) throw new InvalidOperationException("The deck is busy or its storage needs attention.");
             if ((_state.Deck.AttemptLimit > 0 && _state.Progress.Values.Sum(p => p.Attempts) >= _state.Deck.AttemptLimit) ||
@@ -380,10 +382,20 @@ internal sealed class JobDeckService : IAsyncDisposable
                 Completed = progress.Completed + (receipt.State == OperationState.Completed ? 1 : 0) };
             _active = null;
             if (receipt.State != OperationState.Completed) _continuous = false;
-            _state = _state with { ActiveCard = null, ActiveOperation = null, Status = _storageFailed ? _state.Status : _continuous ? "Running" : receipt.State == OperationState.Completed && _state.Status != "Stopping" ? "Stopped" : "Paused" };
+            _state = _state with { ActiveCard = null, ActiveOperation = null, Status = _storageFailed ? _state.Status : _continuous ? "Running" : receipt.State == OperationState.Completed && _state.Status is not ("Stopping" or "Pausing") ? "Stopped" : "Paused" };
             try { Save(_state); }
             catch (IOException) { /* Storage failure is retained in memory and blocks all subsequent dispatch. */ }
             catch (UnauthorizedAccessException) { }
+        }
+    }
+    internal JobDeckState Pause()
+    {
+        lock (_gate)
+        {
+            if (_state.Status == "Stopping" || _storageFailed) return State;
+            _continuous = false;
+            Save(_state with { Status = _active is null ? "Paused" : "Pausing", PendingRunRequest = null });
+            return State;
         }
     }
     internal JobDeckState Stop()

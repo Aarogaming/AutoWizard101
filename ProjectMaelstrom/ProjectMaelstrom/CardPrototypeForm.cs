@@ -20,9 +20,11 @@ internal sealed class CardPrototypeForm : Form
     private JobCardView? _view;
     private bool _dirty, _busy;
     private readonly Button _test = new() { Text = "Test configured action", AutoSize = true };
+    protected override bool ShowWithoutActivation { get; }
 
-    internal CardPrototypeForm(string dataRoot, string gameId = "wizard101")
+    internal CardPrototypeForm(string dataRoot, string gameId = "wizard101", bool showWithoutActivation = false)
     {
+        ShowWithoutActivation = showWithoutActivation;
         _dataRoot = Path.GetFullPath(dataRoot); _gameId = gameId; _library = Path.Combine(_dataRoot, "card-prototypes");
         Text = "Card Workshop · create and test a prototype";
         var workingArea = Screen.FromPoint(Cursor.Position).WorkingArea.Size;
