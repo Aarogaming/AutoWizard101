@@ -39,13 +39,16 @@ inventory (+capacity/full), area, navigation.arrived, zone.candidate. These need
 
 ## 3. Discrepancy found (blocks current-build combat binding)
 The read returned **`layoutId: r15-archived`**, but `tools/w101_ui_tree.py:117–121` maps
-`818dbe66` (`REVIEWED_BUILD_20261118_SHA256`) → **`r13-current`**. The installed image IS `818dbe66`
-(verified). So the worker selected the archived profile despite the current-build image. Likely
-causes to investigate: the image hash passed to the worker differs from the on-disk hash, a stale
-worker/exe path, or a fallback. **Consequence:** the combat reader binds only for `r13-current`
-(`w101_ui_tree.py` combat gate), so this discrepancy is consistent with current-build combat field
-reading being locked. This is a concrete lead for the combat-layout work
-(`W101-COMBAT-LAYOUT-GATE1-818DBE66-01`).
+`818dbe66` (`REVIEWED_BUILD_20261118_SHA256`) → **`r13-current`**. Verified: the **running**
+process image (PID 15752, `MainModule.FileName`) hashes to **`818dbe66`** (PowerShell Get-FileHash),
+and `WizwalkerTarget.FromWindow` computes `GameExperiments.Digest(process.MainModule.FileName)` —
+so the C# *should* pass `818dbe66`. The Release exe was built **2026-11-23 12:29** (fresh, not stale).
+**Root cause unresolved:** despite a fresh exe and a confirmed `818dbe66` running image, the worker
+selected `r15-archived` (which `profile_for` only returns for `d410a246`). So either the hash passed
+to the worker differs from the computed digest, or a pinned-module/path mismatch. Needs a deeper
+trace of the C#→worker `imageSha256` hand-off. **Consequence:** the combat reader binds only for
+`r13-current`, so this is consistent with current-build combat field reading being locked — a concrete
+lead for `W101-COMBAT-LAYOUT-GATE1-818DBE66-01`.
 
 ## 4. What this establishes
 - Maelstrom's read-only backend path **works live** against the running client under the shared
