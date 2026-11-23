@@ -69,13 +69,29 @@ UINT8/16/32/64, FLOAT32, BYT, UBYT, SHRT, USHRT, INT, UINT, FLT, DBL, GID, STR. 
 `MESSAGE_DEF_DIR`: emit one XML record per `MSG_*` with the §4 fields and their types (types traced from
 how each handler reads the field — `ToStr`→STR, int read→INT, etc.).
 
-## 6. What it unlocks + next
+## 6. DML definitions generated + decoder validated offline (item 2)
+
+- `.local/gen_dml_defs.py` parses each handler's `FUN_141415d00(msg,"Field")` getter + the following
+  converter, maps converter→type (`141412080`→UBYT, `141412190`→USHRT, `1414122d0`→UINT,
+  `141412410`→UINT64, `141412560`→FLT, `1414126b0`→DBL, `1414127d0`/`c90`→STR), and emits
+  **45 typed message defs** → `.local/w101-dml-defs/W101Combat.xml` (one protocol: `_ProtocolInfo`
+  + all messages; ServiceID is a **placeholder**).
+- **Validated:** `moonlight_adapter.py decode pcap .local/w101-dml-defs synthetic.pcap out.json`
+  **loads the defs** (metadata accepted) and reads the KI framing (`\x0D\xF0`). It errors only because
+  `synthetic.pcap` is a fake fixture (`FOOBAR`/`abc123`), not real combat traffic — expected.
+- **Remaining for real decode:** (a) a real W101 traffic PCAP (live capture go), (b) the real
+  `ServiceID` + numeric `msg_id` mapping (names alone don't match packets), (c) refine fields that
+  defaulted to STR (nested records like HealthData/StatsData/PipData/DuelID).
+
+## 7. What it unlocks + next
 Enemies (Health/Stats/Pips/Participant) and cards (HandData/SpellID/IsTreasureCard) are on the
-feed as fixed-schema messages — decode them without chasing offsets. Next: (a) build the DML
-`MESSAGE_DEF_DIR` from this schema, (b) capture a PCAP and decode (needs a capture go),
-(c) memory-offset path now lower priority for cards (feed covers them).
+feed as fixed-schema messages — decode them without chasing offsets. Item 3 (spell-side memory
+offsets) is **deprioritized**: the feed covers cards directly. Next: capture a real PCAP (your go),
+resolve ServiceID/msg_id, refine nested-record fields.
 
 ## Evidence
 Decompile `all-matched-decompiled.c` (ClientDuelManager MSG_ block ~45043–51400);
-`.local/attribute_msg_fields.py` (per-handler extraction); `tools/moonlight_adapter.py` +
-`.local/envs/moonlight` (Moonlight 0.4.1 CLI validated); `W101_CLIENT_SIDE_EXCEPTION_20261110.md` §21.
+`.local/attribute_msg_fields.py` (per-handler fields); `.local/gen_dml_defs.py` +
+`.local/w101-dml-defs/W101Combat.xml` (45 typed defs); converter types from `classdump-141412.c`;
+`tools/moonlight_adapter.py` + `.local/envs/moonlight` (decode validated offline);
+`W101_CLIENT_SIDE_EXCEPTION_20261110.md` §21.
