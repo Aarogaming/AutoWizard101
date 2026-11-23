@@ -15,7 +15,7 @@ hand rectangles are relative to their container, and the hover state changes
 their bounds. At 64.32 seconds the tree still reports a visible hand, but the
 screen asks for a highlighted target. A visible planning container by itself
 cannot distinguish an unselected hand from targeting. The visible countdown
-is a timer, not the round number.
+supplies time left in the turn. The round requires separate evidence.
 
 The readable checked candidates were false in both of those frames. The four
 readable cards in the targeting frame were all grayed. The paired capture
