@@ -56,7 +56,7 @@ internal sealed record VideoCoverageSummary(double ObservedDurationMs, double Vi
 }
 
 /// <summary>Describes measured timings; signed values can reflect clock differences.</summary>
-internal sealed record TimingDistribution(int Samples, double MedianMs, double P95Ms, double MaximumMs)
+internal sealed record TimingDistribution(int Samples, double MedianMs, double P95Ms, double MaximumMs, double P99Ms)
 {
     public static TimingDistribution? Create(IReadOnlyList<double> values)
     {
@@ -64,6 +64,6 @@ internal sealed record TimingDistribution(int Samples, double MedianMs, double P
         if (values.Count == 0) return null;
         var sorted = values.OrderBy(value => value).ToArray();
         double percentile(double fraction) => sorted[(int)Math.Ceiling(sorted.Length * fraction) - 1];
-        return new(sorted.Length, percentile(.5), percentile(.95), sorted[^1]);
+        return new(sorted.Length, percentile(.5), percentile(.95), sorted[^1], percentile(.99));
     }
 }
