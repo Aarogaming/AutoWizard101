@@ -97,6 +97,26 @@ public sealed class CardPrototypeTests : IDisposable
         Assert.False(document.Card.InDeck);
         Assert.Null(GameInputLease.Current);
     }
+
+    [Fact]
+    public void RecordingFromAnotherDeclaredGameStaysUnqualifiedInWorkshopHistory()
+    {
+        var document = Replay();
+        var manifest = JsonNode.Parse(File.ReadAllText(Session))!.AsObject();
+        manifest["game_id"] = "wizard101";
+        File.WriteAllText(Session, manifest.ToJsonString());
+
+        var result = CardPrototype.Test(_root, document, _routines);
+
+        Assert.Equal(CardQualificationStage.Unqualified, result.Qualification.Stage);
+        Assert.Contains("session game_id does not match", result.Qualification.Reason, StringComparison.Ordinal);
+        Assert.False(result.Qualification.GrantsExecutionPermission);
+        Assert.Equal(result.Attempt.Id, Assert.Single(CardPrototype.History(_root, document.Card.Id)).Id);
+        Assert.False(File.Exists(Path.Combine(result.ReportDirectory, "replay.json")));
+        Assert.False(Directory.Exists(Path.Combine(result.ReportDirectory, "evidence")));
+        Assert.Null(GameInputLease.Current);
+    }
+
     [Fact]
     public void ChangedCardOrConfiguredGraphInvalidatesOldAttemptWithoutErasingIt()
     {
