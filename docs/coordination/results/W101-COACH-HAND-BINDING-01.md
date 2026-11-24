@@ -53,3 +53,29 @@ The live raid qualified observation and saved frame pairing. Continuous
 live turn model construction, display of actual advice, and solo casting
 still need qualification. Current evidence does not qualify a full set
 of live regular, school, and shadow pip costs or raid-specific rules.
+
+## Offline audit (2026-11-24)
+
+Re-ran this doc's own cited evidence: 4,493/10 native test totals match
+`native-full.trx`/`focused.trx` exactly; the 45-second capture's 46 trees
+and absent planning hand match `raid/backend/operations/553da299.../`
+`ui-result.json` (`TreeSamples: 46`, `PlanningVisible`/`HandVisible:
+false`) exactly; the 3,905 verified video frames and ~70-second duration
+match `raid-planning/video/result.json` (`verified_video_frames: 3905`,
+`verified_video_duration_seconds: 70.18`) exactly; and re-rendering
+`replay/frame-01.png` against `same-frame.png` and `frame-02.png`
+against `different-frame.png` reproduces the claimed 4,384-pixel diff
+(bbox `(1187,641)-(1284,766)`, the card edge) and the zero-pixel "no
+outline" case exactly, pixel for pixel.
+
+**Discrepancy:** the 70-second capture's own receipt
+(`raid-planning/backend/operations/64aff0c47e5c4701878ec42d0d696926/`
+`receipt.json`) reads "Observed **60** UI trees and 238 loading
+samples," and its `ui-result.json` has `TreeSamples: 60` — not the "70
+UI trees" this paragraph states. The 70 appears to be the capture's
+70-second duration carried into the tree-count sentence by mistake; the
+actual tree-sample count for that capture is 60. The "34 owner-matched
+planning samples across rounds 2 and 3" figure was not independently
+reproduced (the raw observation stream has no per-sample owner/round
+field to check it against without the binding tool's own pass) and is
+left unverified rather than corrected.
