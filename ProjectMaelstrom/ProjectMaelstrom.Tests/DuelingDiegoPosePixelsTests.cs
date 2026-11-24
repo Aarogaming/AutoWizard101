@@ -28,6 +28,28 @@ public sealed class DuelingDiegoPosePixelsTests
         Assert.Null(DuelingDiegoPosePixels.ReadMarkerY(pixels, Viewport, Stride));
     }
 
+    [Fact]
+    public void ReadsNativeCropInNormalizedPoseUnits()
+    {
+        var bounds = Assert.IsType<Rectangle>(DuelingDiegoPosePixels.LocateNativeMarker(new(2544, 1372)));
+        Assert.Equal(new Rectangle(944, 498, 150, 354), bounds);
+        Assert.Null(DuelingDiegoPosePixels.LocateNativeMarker(new(2542, 1333)));
+        const int stride = 150 * 4 + 20;
+        var pixels = new byte[bounds.Height * stride];
+        for (var y = 160; y < 180; y++)
+            for (var x = 70; x < 90; x++)
+            {
+                var offset = y * stride + x * 4;
+                pixels[offset] = 150;
+                pixels[offset + 1] = 70;
+                pixels[offset + 2] = 140;
+                pixels[offset + 3] = 255;
+            }
+        Assert.Equal(84.5, DuelingDiegoPosePixels.ReadNativeMarkerY(pixels, bounds.Size, stride));
+        Assert.Null(DuelingDiegoPosePixels.ReadNativeMarkerY(pixels, new(152, 354), stride));
+        Assert.Null(DuelingDiegoPosePixels.ReadNativeMarkerY(pixels.AsSpan(0, 512), bounds.Size, stride));
+    }
+
     private static void DrawCape(byte[] pixels, int top)
     {
         for (var y = 55 + top; y < 55 + top + 10; y++)
