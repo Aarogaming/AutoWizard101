@@ -54,3 +54,19 @@ claimed capability ("post-mortem replay evaluation" distinguishing planner regre
 poisoned anchors via `--batch`/`--batch-dir`) remains unwired; the `--batch-dir` flag name
 correction in item 5 is still accurate today. The 60 s default TTL and the hard-cutoff (not
 half-life) TTL behavior from item 2 are also unchanged in the current `ontology.rs`.
+
+## Source history correction (2026-11-24)
+
+Commit `7f9d9fac` introduced `ProvenanceTag` on November 19, before the
+November 20 audit. The ontology changes in `439be5ff` added connector
+spawn offset, yaw and landing-position calculations. `Entity` and
+`Manifold` own optional provenance. `ZoneInstanceKey` carries its
+zone-template ID and phase tag. A tagged entity increments its
+verification count on each observation, so that count measures calls
+and carries no evidence of independent sessions.
+
+The attached-tag tests cover metadata, verification counting and a
+tagged manifold retaining its zone key. `maelstrom-replay` in
+`maelstrom-fallback` still uses `--batch-dir`, and its replay evaluation
+does not consume the tag. The 60-second default and hard TTL cutoff
+remain as recorded above.
