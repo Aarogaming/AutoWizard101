@@ -34,9 +34,9 @@ absent from `_LAYOUTS`** — combat field reading is locked for the current buil
 | `spell_pointer` | control + off → spell | **1704 (0x450)** — **CDC struct field** (`CombatantDataControl_RuntimeFields`, recovered via FillOutStructureHelper; CDC methods don't read it, so the client reads it via its own path — deimos 1104 match) | **recovered struct (deimos-match semantics)** |
 | `grayed` | control + off (byte) | **1226 (0x4B8)** — CDC struct field; reader reads 1 byte (deimos 1208 match) | **recovered struct** |
 | `checked` | control + off (byte) | deimos 1028; not separately in CDC struct | **UNKNOWN** |
-| `spell_id` | spell + off | not located (spell struct unrecovered) | **UNKNOWN** |
-| `treasure` | spell + off | not located | **UNKNOWN** |
-| `template_type` | spell + off | not located | **UNKNOWN** |
+| `spell_id` | spell + off | not located; distinct from the `identity` blob's `template_id` at spell+128 | **UNKNOWN** |
+| `treasure` | spell + off (byte) | **0xC5 (197)** — `FUN_141b04a30`: `return *(byte*)(spell+0xc5);` direct on spell (deimos 0xC5 match) | **evidenced (§4e)** |
+| `template_type` | template + off (string) | **0x160 (352)** — `FUN_141b04700(spell)`: `template = *(longlong*)(spell+0x78)`, returns `template+0x160` as an address (string field) (deimos 0x160 match) | **evidenced (§4e)** |
 
 **PipState internal layout (this build, differs from deimos read order):** `schoolPips[7]`
 at **+0x48**, regular at **+0x50**, power at **+0x51**, struct size 82 (ends 0x52). The
@@ -169,28 +169,77 @@ _Layout(
     checked         = 0x404  (1028)   # deimos baseline; NOT recovered on 818dbe66 → confirm
     participant_pointer = 0x760 (1888)# CDC struct + live UpdateHealth; deimos=1888 ✓
     spell_id        = 0xCC   (204)    # deimos baseline; not recovered on 818dbe66 → trace
-    treasure        = 0xC5   (197)    # deimos baseline; not recovered → trace
-    template_type   = 0x160  (352)    # deimos baseline; not recovered → trace
+    treasure        = 0xC5   (197)    # §4e: FUN_141b04a30 direct on spell; deimos=0xC5 ✓
+    template_type   = 0x160  (352)    # §4e: FUN_141b04700 via spell+0x78 template ptr; deimos=0x160 ✓
     health          = 0xFC   (252)    # evidenced (ModifyHealth)
     pip_pointer     = True            # evidenced (pipState@152)
 )
 ```
-Truth labels: `spell_pointer/grayed/participant_pointer` = **recovered CDC struct (strong)**;
-`spell_id/treasure/template_type/checked` = **deimos baseline (uncertain, build may shift)**;
-`health/pip_pointer` = **evidenced**. Deimos values as baseline only — the pollState shift
-(+0x48) already proved fields shift between builds, so spell-side must be traced on 818dbe66.
-Remaining trace: spell-side (`spell_id`/`treasure`/`template_type`) via the spell-object reads +
-`checked`. Then Gate 2 (synthetic fixtures).
+Truth labels: `spell_pointer/grayed/participant_pointer/treasure/template_type` = **recovered/
+evidenced from the current-build decompile (strong)**; `spell_id/checked` = **deimos baseline
+only (uncertain, build may shift) — still need the 818dbe66 trace**; `health/pip_pointer` =
+**evidenced**. Deimos values are a baseline only where not yet independently confirmed — the
+pipState shift (+0x48) already proved fields shift between builds, so each spell-side offset
+needed its own 818dbe66 confirmation rather than assumed carry-over; `treasure`/`template_type`
+happened to land at the same offset as deimos, `spell_id` has not (yet) been found at all, so
+this is not assumed to hold for it. Remaining trace: `spell_id` (direct on spell, distinct from
+the `identity` blob) and `checked` (on the control, via the same CDC-struct search as
+`grayed`/`spell_pointer`). Then Gate 2 (synthetic fixtures).
 
 **Spell-side trace (last gap) — concrete plan:** The client WRITES `CDC+0x450` (the reader reads it at runtime). The decompile's equivalent of the reader's `spell_id = get(spell + spell_id)` is a read of `*(uint*)(deref(CDC+0x450) + X)` — find the decompile function that derefs a CDC+0x450 pointer and reads the spell id/treasure. Steps: (1) `grep` the decompile for `*(longlong *)(<X> + 0x450)` (the CDC spell-pointer load) — several `+0x450` hits exist; (2) for the one in a combat-window function, read the function and find `*(uint*)(lVar + 0xNN)` reads from the deref'd spell; that `NN` = the 818dbe66 `spell_id`. Repeat for `treasure` (deimos 0xC5) and `template_type` (deimos 0x160); (3) cross-check the type-stub for the spell object (`typed(spell, ...)` in the reader → observed type) against the decompile's spelled struct. Fallback if empty: run FillOutStructureHelper on the spell-reading window function's spell param (many window methods take the spell as a param). Then `checked` (deimos 0x404): grep CDC struct for +0x404 / a bool read.
+
+### 4e. Spell-side trace result (this pass) — treasure and template_type confirmed, spell_id and checked still open
+
+Found the `+0x450` deref in `classdump-CombatPlanningPhaseWindow.c:4411,4432`
+(`*(longlong *)(*(longlong *)(lVar13 + uVar20 * 0x10) + 0x450)`, a per-card-slot array
+indexed by `uVar20`), confirming the array-of-cards → CDC+0x450 → spell chain is real
+card-slot code, not a false positive. Rather than trace forward from there, decompiled
+all 34 functions in `GraphicalSpell`'s own address range (`141b04030`–`141b05bf0`, the
+same range `DumpGraphicalSpellMethods.java` already enumerated) directly with
+`DecompileAddress.java` and read every short (simple-accessor-shaped) one. Cross-checked
+every finding against `tools/w101_combat_reader.py`'s own `card()` method (lines
+~290-320), which is the ground truth for what each layout field means:
+
+- **`treasure` — confirmed `0xc5` (1 byte, direct on the spell).** `FUN_141b04a30`:
+  `return *(undefined1 *)(param_1 + 0xc5);`. **Exact match to the deimos baseline.**
+  Matches the reader's `treasure = get(spell + layout.treasure, 1)` exactly (treasure is
+  read directly on `spell`, not through the template pointer).
+- **`template_type` — confirmed `template+0x160` (a string, via the template pointer).**
+  `FUN_141b04700`: `if (*(longlong*)(param_1+0x78) == 0) return &DAT_14337fef8; return
+  (*(longlong*)(param_1+0x78) + 0x160);` — returns an address, not a dereferenced value,
+  consistent with `self.string(template + layout.template_type)`. **Exact match to the
+  deimos baseline**, and this independently proves the reader's own structural claim
+  `template = self.ptr(spell + 120)` (120 = 0x78) is correct on `818dbe66`: `FUN_141b04bf0`
+  (`return *(undefined8 *)(param_1 + 0x78);`) is that exact template-pointer accessor.
+- **Corroborating, not new-layout-field, finds:** `FUN_141b047a0` (`*(undefined1
+  *)(param_1 + 0x84)`) matches the reader's `accuracy = identity[4]` (`identity` starts at
+  `spell+128`, so `+4` = `spell+132` = `0x84`) exactly. `FUN_141b04790` (`*(undefined4
+  *)(param_1 + 0x88)`) lands just past `identity`'s 12-byte span and is a strong school-field
+  candidate, consistent in shape but not cross-checked against a second source this pass.
+  `FUN_141b04540`/`FUN_141b04660` return `template+0x60`/vtable-dispatched values
+  (name/other template strings) — context, not layout fields the reader exposes directly.
+  `FUN_141b04c00`/`FUN_141b04c20` are the `spell+0x58`/`+0x60` vector begin/end and indexer
+  — this is the reader's `effects = self.effects(spell + 88)` vector, already a known fixed
+  offset, not one of the 6 unknowns.
+- **`spell_id` and `checked` — still not located.** No function in GraphicalSpell's own
+  34-function range reads a bare 4-byte int directly on `spell` at an offset distinct from
+  the `identity` blob (`template_id`/`accuracy`/`school`) or the fields above; `spell_id` is
+  a separate field from `template_id` in the reader's own code, so it is not simply
+  `identity`'s first 4 bytes. `checked` lives on the *control* (not the spell) per the
+  reader, so it needs the same CDC-struct-offset search `grayed`/`spell_pointer` already
+  used in §4c, not a GraphicalSpell-range search — not yet attempted this pass.
+- Evidence: `decompile-graphicalspell-candidates.log` (34-function batch decompile),
+  cross-checked against `tools/w101_combat_reader.py:290-320` (`card()`).
 
 ## 6. Status and handoff
 
 - **Evidenced (participant-side):** health 252, max 256, owner 112, pipState-ptr 152,
   pip_pointer True, schoolPips@+0x48, pip cap 7. Solid Gate-1 partial.
+- **Evidenced (control/spell-side, §4c/§4e):** spell_pointer 0x450, grayed 0x4B8, treasure
+  0xC5, template_type 0x160 (via the spell+0x78 template pointer).
 - **Candidate:** participant_pointer 1888 (matches deimos; target-type confirmation pending).
-- **Unknown (6):** spell_pointer, grayed, checked, spell_id, treasure, template_type —
-  require the §4 xref trace.
+- **Unknown (2):** spell_id (direct on spell, distinct from the identity blob), checked (on
+  the control) — still require the §4/§4e xref trace.
 - **Not done:** no source edit (reader owned by `W101-COMBAT-PARTICIPANT-DIAGNOSTICS-01`),
   no Gate 2/3/4, no live read, no qualification.
 - **Handoff:** this packet + the §4 plan go to the reader-owner claim. Reconcile the
