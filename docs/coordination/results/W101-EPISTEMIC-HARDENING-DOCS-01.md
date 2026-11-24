@@ -39,3 +39,18 @@ Checked `docs/EPISTEMIC_RUNTIME_HARDENING.md` against `ontology.rs`, `goap.rs`, 
    no code reads a `ProvenanceTag`, so replay cannot distinguish planner regressions from poisoned anchors.
 6. **Gate lines held up.** On 2026-11-20 `check_project_board.py` reports 30 workstreams and `check_text_encoding.py` reports 0 violations,
    and `docs/INDEX.md` does list the document (its line now states what is implemented).
+
+## Follow-up (2026-11-24, Claude)
+
+Re-checked item 5 against current source: commit `439be5ff` (2026-11-21, one day after this
+audit) added `ProvenanceTag` to `crates/maelstrom-core/src/ontology.rs` with exactly the
+fields originally specified (`origin`, `build_hash`, `verification_count`, two epoch-ms
+timestamps), attached as `Option<ProvenanceTag>` to entity and zone-instance-key records via
+a `with_provenance` builder, and covered by `ontology_tests.rs`
+(`test_provenance_tagging_and_versioning`, `test_zone_instance_key_preservation`). The type
+itself is real and tested now, narrowing item 5's "no code reads a ProvenanceTag" — but
+`maelstrom-fallback`/`maelstrom-replay` still has zero references to it, so the originally
+claimed capability ("post-mortem replay evaluation" distinguishing planner regressions from
+poisoned anchors via `--batch`/`--batch-dir`) remains unwired; the `--batch-dir` flag name
+correction in item 5 is still accurate today. The 60 s default TTL and the hard-cutoff (not
+half-life) TTL behavior from item 2 are also unchanged in the current `ontology.rs`.
