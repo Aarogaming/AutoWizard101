@@ -95,3 +95,17 @@ Decompile `all-matched-decompiled.c` (ClientDuelManager MSG_ block ~45043–5140
 `.local/w101-dml-defs/W101Combat.xml` (45 typed defs); converter types from `classdump-141412.c`;
 `tools/moonlight_adapter.py` + `.local/envs/moonlight` (decode validated offline);
 `W101_CLIENT_SIDE_EXCEPTION_20261110.md` §21.
+
+## Offline audit (2026-11-24)
+
+Re-ran `.local/attribute_msg_fields.py` and the 45-def, 346-byte-fixture, and
+55-handler figures in §4/§6 all reproduce exactly against the cited decompile
+and generated files. Re-deriving the handler count independently (by the
+script's own header-comment pattern, by unique `MSG_` function signatures,
+and by every unique `MSG_` token anywhere in the file, including non-handler
+mentions) gives 55, 55, and 101 respectively across 15 classes — never 98.
+`classdump-141412.c` (the other cited evidence file) has zero `MSG_` tokens.
+The §2 heading's "98 `MSG_` handlers" does not match anything reproducible
+from this doc's own cited evidence; the correctly-evidenced figure is the 55
+handlers §4 and §6 already use. Treat "98" as unsupported pending a cited
+extraction that produces it.
