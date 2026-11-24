@@ -48,6 +48,8 @@ internal static class Program
             {
                 return 2;
             }
+            // Invariant (AUTOWIZARD-NEGATIVE-CONTRACTS-01): missing or whitespace-only
+            // --framework reports FRAMEWORK and returns exit 2 before any output is created.
             if (options is { Command: "ux", Subcommand: "init" } &&
                 (!options.Args.TryGetValue("framework", out var requiredFramework) || string.IsNullOrWhiteSpace(requiredFramework)))
             {
@@ -74,15 +76,10 @@ internal static class Program
                     CopyTemplate(root, "FEEDBACK_LOG.md", options, summary, warnings);
                     break;
                 case "ux" when options.Subcommand == "init":
-                    // Invariant (AUTOWIZARD-NEGATIVE-CONTRACTS-01): missing or whitespace-only
-                    // --framework reports FRAMEWORK and returns exit 2 without creating output.
-                    var framework = options.Args.TryGetValue("framework", out var fw) ? fw : null;
-                    if (string.IsNullOrWhiteSpace(framework))
-                    {
-                        Console.Error.WriteLine("ERROR: FRAMEWORK requires a nonempty --framework value for ux init.");
-                        Environment.ExitCode = 2;
-                        break;
-                    }
+                    // The nonempty---framework invariant (AUTOWIZARD-NEGATIVE-CONTRACTS-01) is
+                    // enforced earlier, before any output is created; framework is guaranteed
+                    // non-null and non-blank by the time this case runs.
+                    var framework = options.Args["framework"];
                     CopyTemplate(root, "UX_MAINTENANCE.md", options, summary, warnings);
                     CopyTemplate(root, "UX_STYLE_GUIDE.md", options, summary, warnings, framework);
                     CopyTemplate(root, "UX_CHANGELOG.md", options, summary, warnings, framework);
