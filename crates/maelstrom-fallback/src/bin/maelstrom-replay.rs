@@ -1,8 +1,8 @@
 //! Standalone offline replay verification CLI for the Maelstrom Autonomy Stack.
 //! Replays recorded session traces through MaelstromAutonomyBridge without live client interaction.
 
-use maelstrom_core::combat_coach::{suggest_card, CombatCoachSnapshot};
-use maelstrom_core::combat_turn_evaluator::CombatTurnEvaluator;
+use maelstrom_w101::combat_coach::{suggest_card, CombatCoachSnapshot};
+use maelstrom_w101::combat_turn_evaluator::CombatTurnEvaluator;
 use maelstrom_fallback::{AutonomyReplayHarness, AutonomyReplaySession, MaelstromAutonomyBridge};
 use serde::Deserialize;
 use std::env;

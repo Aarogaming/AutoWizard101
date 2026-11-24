@@ -2,7 +2,7 @@
 //! Validates pet energy scaling, zero-waste exit logic, Silver/Cantrip chest policies,
 //! and the exact Wizard101 damage stack calculation pipeline.
 
-use maelstrom_core::minigame_domain::*;
+use maelstrom_w101::minigame_domain::*;
 
 #[test]
 fn test_pet_age_energy_scaling_and_max_xp() {

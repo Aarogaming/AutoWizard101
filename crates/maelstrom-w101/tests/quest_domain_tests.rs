@@ -1,5 +1,5 @@
 use maelstrom_core::goap::GoapPlanner;
-use maelstrom_core::quest_domain::*;
+use maelstrom_w101::quest_domain::*;
 
 #[test]
 fn test_npc_interaction_anchors() {
@@ -453,7 +453,7 @@ fn test_travel_to_triton_avenue_via_olde_town() {
 
 #[test]
 fn test_quest_interpreter_anchor_resolution_pipeline() {
-    use maelstrom_core::quest_interpreter::*;
+    use maelstrom_w101::quest_interpreter::*;
 
     // Step 1: Parse live tracker string into generic quest fact
     let fact = W101QuestFact::parse_from_text(

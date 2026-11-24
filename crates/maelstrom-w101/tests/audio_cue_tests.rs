@@ -1,5 +1,6 @@
-use maelstrom_core::audio_cue::{AudioCueDetector, AudioCueType};
-use maelstrom_core::behavior_tree::{build_w101_canonical_tree, BtNode, BtStatus, W101Blackboard};
+use maelstrom_w101::audio_cue::{AudioCueDetector, AudioCueType};
+use maelstrom_core::behavior_tree::{BtNode, BtStatus};
+use maelstrom_w101::behavior_tree_w101::{build_w101_canonical_tree, W101Blackboard};
 
 #[test]
 fn test_integration_fishing_splash_in_ambient_river_noise() {

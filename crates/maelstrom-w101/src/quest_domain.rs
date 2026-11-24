@@ -9,7 +9,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
-use crate::goap::{GoapAction, WorldState};
+use maelstrom_core::goap::{GoapAction, WorldState};
 
 // ---------------------------------------------------------------------------
 // World State Key Constants

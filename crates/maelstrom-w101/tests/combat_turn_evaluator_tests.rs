@@ -2,7 +2,7 @@
 //! Validates pip calculations (regular vs. power pips), blade/trap multiplier damage calculations,
 //! lethal kill threshold priority, AoE preference in multi-mob encounters, and critical health healing.
 
-use maelstrom_core::combat_turn_evaluator::*;
+use maelstrom_w101::combat_turn_evaluator::*;
 
 #[test]
 fn test_power_pip_accounting_same_school_vs_off_school() {

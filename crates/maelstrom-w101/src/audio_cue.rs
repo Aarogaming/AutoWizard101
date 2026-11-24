@@ -4,7 +4,7 @@
 //! using single-bin Goertzel spectral energy filters and in-band SNR ratios.
 //! Adheres strictly to `Facts ≠ Authority ≠ Actions`.
 
-use crate::behavior_tree::W101Blackboard;
+use crate::behavior_tree_w101::W101Blackboard;
 use alloc::string::String;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};

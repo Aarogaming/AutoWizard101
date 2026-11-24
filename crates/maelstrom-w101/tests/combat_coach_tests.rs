@@ -1,8 +1,8 @@
-use maelstrom_core::combat_coach::{
+use maelstrom_w101::combat_coach::{
     suggest_card, CombatCoachCard, CombatCoachContext, CombatCoachParticipant, CombatCoachSnapshot,
     CombatCoachTarget,
 };
-use maelstrom_core::combat_turn_evaluator::{
+use maelstrom_w101::combat_turn_evaluator::{
     CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState, MagicSchool,
     SpellCardType,
 };

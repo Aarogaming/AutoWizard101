@@ -270,7 +270,7 @@ fn test_autonomy_bridge_combat_dueling_play_card_intent() {
 
 #[test]
 fn test_autonomy_bridge_combat_dueling_viewport_targets() {
-    use maelstrom_core::combat_geometry::CombatGeometry;
+    use maelstrom_w101::combat_geometry::CombatGeometry;
 
     // Test 1: Hand card coordinates in 720p
     let (c0_x, c0_y) = CombatGeometry::get_hand_card_coordinates_720p(0, 4).unwrap();

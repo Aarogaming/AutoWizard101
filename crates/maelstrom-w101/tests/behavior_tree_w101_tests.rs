@@ -1,7 +1,8 @@
 use maelstrom_core::behavior_tree::{
-    build_w101_canonical_tree, ActionNode, BtNode, BtStatus, ConditionNode, ForceSuccess, Inverter,
-    Parallel, ParallelPolicy, Retry, Selector, Sequence, W101Blackboard,
+    ActionNode, BtNode, BtStatus, ConditionNode, ForceSuccess, Inverter, Parallel, ParallelPolicy,
+    Retry, Selector, Sequence,
 };
+use maelstrom_w101::behavior_tree_w101::{build_w101_canonical_tree, W101Blackboard};
 
 #[test]
 fn test_integration_complex_questing_and_nested_recovery_pipeline() {

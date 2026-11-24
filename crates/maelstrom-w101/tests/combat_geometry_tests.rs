@@ -2,7 +2,7 @@
 //! Validates coordinate transformations, hand card spacing, target pedestal alignment,
 //! and spellbook deck-switch UI resolution scaling across 800x600, 1280x720, and 1920x1080 viewports.
 
-use maelstrom_core::combat_geometry::*;
+use maelstrom_w101::combat_geometry::*;
 
 #[test]
 fn test_combat_geometry_target_pedestal_mapping() {

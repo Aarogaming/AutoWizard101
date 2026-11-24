@@ -1,8 +1,8 @@
 //! Shared, synthetic native/Rust conformance corpus. No input or game access.
 #![cfg(feature = "deck_codec")]
 
-use maelstrom_core::combat_geometry::{CombatCardGeometry, CombatGeometry, Point};
-use maelstrom_core::deck_encoder::DeckEncoder;
+use maelstrom_w101::combat_geometry::{CombatCardGeometry, CombatGeometry, Point};
+use maelstrom_w101::deck_encoder::DeckEncoder;
 use std::collections::{HashMap, HashSet};
 
 const CORPUS: &str = include_str!(

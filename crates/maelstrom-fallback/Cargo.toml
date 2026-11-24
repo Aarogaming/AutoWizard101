@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 tokio = { version = "1", features = ["full"] }
 maelstrom-core = { path = "../maelstrom-core" }
+maelstrom-w101 = { path = "../maelstrom-w101" }
 flate2 = "1.0"
 thiserror = "2.0"
 uuid = { version = "1.10", features = ["v4"] }

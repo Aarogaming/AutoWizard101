@@ -1,7 +1,7 @@
 //! Integration tests for Acoustic Fishing Reflex Engine (`fishing_domain`).
 
-use maelstrom_core::audio_cue::{AudioCueEvent, AudioCueType};
-use maelstrom_core::fishing_domain::{
+use maelstrom_w101::audio_cue::{AudioCueEvent, AudioCueType};
+use maelstrom_w101::fishing_domain::{
     CastPlanner, CaughtFish, FishEntity, FishSchool, FishingOutcome, FishingProposal, FishingSpell,
     FishingState, FishingStateMachine, PondSurface, Vector3D,
 };

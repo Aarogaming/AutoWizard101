@@ -1,8 +1,9 @@
 //! Integration tests for Goal-Oriented Action Planning (GOAP).
-//! Tests complex multi-zone prerequisite chaining, dynamic replanning upon state disruption,
-//! and coordination with W101 Behavior Tree Blackboard.
+//! Tests complex multi-zone prerequisite chaining and dynamic replanning upon state
+//! disruption. The GOAP-feeds-behavior-tree-blackboard coordination test moved to
+//! `maelstrom-w101/tests/goap_behavior_tree_integration_tests.rs` (G8 core/domain split):
+//! GOAP itself is generic, the W101 canonical tree it was coordinating with is not.
 
-use maelstrom_core::behavior_tree::{build_w101_canonical_tree, BtNode, BtStatus, W101Blackboard};
 use maelstrom_core::goap::*;
 
 #[test]
@@ -145,39 +146,6 @@ fn test_integration_dynamic_replanning_on_state_disruption() {
     assert_eq!(recovery_plan[1].name, "WalkToRavenwood");
     assert_eq!(recovery_plan[2].name, "EnterDungeon");
     assert_eq!(recovery_plan[3].name, "DefeatBoss");
-}
-
-#[test]
-fn test_integration_goap_feeds_behavior_tree_blackboard() {
-    let planner = GoapPlanner::default();
-
-    let mut current = WorldState::new();
-    current.set("at", "Commons");
-
-    let mut goal = WorldState::new();
-    goal.set("at", "Ravenwood");
-
-    let actions = vec![GoapAction::new("WalkToRavenwoodTunnel", 10.0)
-        .require("at", "Commons")
-        .effect("at", "Ravenwood")];
-
-    let plan = planner.plan(&current, &goal, &actions).unwrap();
-    assert_eq!(plan.len(), 1);
-
-    // Feed GOAP planned action into Behavior Tree Blackboard
-    let mut bb = W101Blackboard::new();
-    bb.active_goal = Some(plan[0].name.clone());
-    bb.active_waypoints = vec![(150.0, 200.0, 0.0)];
-
-    let mut tree = build_w101_canonical_tree();
-    let status = tree.tick(&mut bb);
-
-    assert_eq!(status, BtStatus::Running);
-    assert_eq!(
-        bb.proposal_channel.as_deref(),
-        Some("PROPOSAL:StepWaypoint"),
-        "Behavior tree must execute navigation step for GOAP-directed action"
-    );
 }
 
 #[test]
