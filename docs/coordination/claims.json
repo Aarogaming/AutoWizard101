@@ -5688,6 +5688,16 @@
         "docs/coordination/results/W101-LIVE-BACKEND-READ-01.md"
       ],
       "notes": "Owner-authorized 2026-11-23 live read-only backend observation of running W101 (PID15752, image 818dbe66). facts-watch 2 bounded cycles, exit0: nativeIdle=true, interactionPrompt=true, dialogue/menu=false (candidate facts, no input, no focus pull needed). Richer state unavailable (producers not enabled). Found discrepancy: layoutId r15-archived despite 818dbe66 image (source maps r13-current) — lead for combat-layout lock. AUTHORITY: the one result doc only. NOT AUTHORIZED: input dispatch, traffic manipulation, editing owned readers, releasing."
+    },
+    {
+      "task_id": "W101-TOOLKIT-UX-INIT-FRAMEWORK-GUARD-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "MaelstromToolkit/Program.cs"
+      ],
+      "notes": "Owner-directed 2026-11-23: fix the Toolkit ux-init required-framework invariant (AUTOWIZARD-NEGATIVE-CONTRACTS-01, Toolkit invar #3). Previously: absent/empty --framework -> exit 0 + output created; contract: exit 2 + report FRAMEWORK + no output. Fix: framework guard in Program.cs (ux-init case + check). Verified via fresh exe: exit2/no-outdir/report-FRAMEWORK for absent+empty, exit0+files for valid. AUTHORITY: the fix. NOT AUTHORIZED: other Program.cs changes, toolkit tests (dir structure has no toolkit test project), releasing."
     }
   ]
 }

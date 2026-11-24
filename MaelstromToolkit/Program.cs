@@ -48,6 +48,12 @@ internal static class Program
             {
                 return 2;
             }
+            if (options is { Command: "ux", Subcommand: "init" } &&
+                (!options.Args.TryGetValue("framework", out var requiredFramework) || string.IsNullOrWhiteSpace(requiredFramework)))
+            {
+                Console.Error.WriteLine("ERROR: FRAMEWORK requires a nonempty --framework value for ux init.");
+                return 2;
+            }
 
             Console.WriteLine($"MaelstromToolkit {GetVersion()} | command={options.Command} {options.Subcommand}".Trim());
 
@@ -68,7 +74,15 @@ internal static class Program
                     CopyTemplate(root, "FEEDBACK_LOG.md", options, summary, warnings);
                     break;
                 case "ux" when options.Subcommand == "init":
-                    var framework = options.Args.TryGetValue("framework", out var fw) ? fw : "winforms";
+                    // Invariant (AUTOWIZARD-NEGATIVE-CONTRACTS-01): missing or whitespace-only
+                    // --framework reports FRAMEWORK and returns exit 2 without creating output.
+                    var framework = options.Args.TryGetValue("framework", out var fw) ? fw : null;
+                    if (string.IsNullOrWhiteSpace(framework))
+                    {
+                        Console.Error.WriteLine("ERROR: FRAMEWORK requires a nonempty --framework value for ux init.");
+                        Environment.ExitCode = 2;
+                        break;
+                    }
                     CopyTemplate(root, "UX_MAINTENANCE.md", options, summary, warnings);
                     CopyTemplate(root, "UX_STYLE_GUIDE.md", options, summary, warnings, framework);
                     CopyTemplate(root, "UX_CHANGELOG.md", options, summary, warnings, framework);
@@ -237,6 +251,12 @@ internal static class Program
         }
 
         var tempDir = Path.Combine(Path.GetTempPath(), $"maelstromtoolkit_selftest_{Guid.NewGuid():N}");
+        if (Main(["ux", "init", "--out", tempDir]) != 2 || Directory.Exists(tempDir) ||
+            Main(["ux", "init", "--framework", " ", "--out", tempDir]) != 2 || Directory.Exists(tempDir))
+        {
+            Console.Error.WriteLine("SELFTEST FAIL: a missing FRAMEWORK must exit 2 before creating any output.");
+            return 4;
+        }
         Directory.CreateDirectory(tempDir);
         var testOptions = options with { Force = false };
         CopyTemplate(tempDir, "POLICY_BOUNDARY.md", testOptions, summary, warnings);
