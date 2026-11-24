@@ -124,8 +124,8 @@
       "state": "released",
       "owned_paths": [
         "crates/maelstrom-core/src/lib.rs",
-        "crates/maelstrom-core/src/combat_coach.rs",
-        "crates/maelstrom-core/tests/combat_coach_tests.rs",
+        "crates/maelstrom-w101/src/combat_coach.rs",
+        "crates/maelstrom-w101/tests/combat_coach_tests.rs",
         "crates/maelstrom-fallback/src/bin/maelstrom-replay.rs",
         "docs/coordination/results/W101-COMBAT-COACH-01.md"
       ],
@@ -263,12 +263,12 @@
       "owner": "coordinator",
       "notes": "Self-audit corrections across core runtime: (1) enemy boost/negative resistance preservation in minigame_domain.rs, (2) vertical bridge/elevation separation in predictive_rollout.rs, and (3) optimal buff/DoT magnitude sorting in combat_turn_evaluator.rs.",
       "owned_paths": [
-        "crates/maelstrom-core/src/minigame_domain.rs",
+        "crates/maelstrom-w101/src/minigame_domain.rs",
         "crates/maelstrom-core/src/predictive_rollout.rs",
-        "crates/maelstrom-core/src/combat_turn_evaluator.rs",
-        "crates/maelstrom-core/tests/minigame_domain_tests.rs",
+        "crates/maelstrom-w101/src/combat_turn_evaluator.rs",
+        "crates/maelstrom-w101/tests/minigame_domain_tests.rs",
         "crates/maelstrom-core/tests/predictive_rollout_tests.rs",
-        "crates/maelstrom-core/tests/combat_turn_evaluator_tests.rs",
+        "crates/maelstrom-w101/tests/combat_turn_evaluator_tests.rs",
         "docs/coordination/results/CORE-SELF-AUDIT-REPAIRS-01.md"
       ],
       "workstream_id": "W101-COMBAT",
@@ -295,9 +295,9 @@
       "owned_paths": [
         "docs/W101_ONBOARDING_CONTEXT_CORPUS.md",
         "docs/INDEX.md",
-        "crates/maelstrom-core/src/minigame_domain.rs",
+        "crates/maelstrom-w101/src/minigame_domain.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "crates/maelstrom-core/tests/minigame_domain_tests.rs",
+        "crates/maelstrom-w101/tests/minigame_domain_tests.rs",
         "docs/coordination/results/W101-ONBOARDING-CORPUS-01.md"
       ],
       "workstream_id": "CORE-REFERENCES",
@@ -309,8 +309,8 @@
       "owner": "coordinator",
       "notes": "Implementation of Boss Cheat Schema (TriggerCondition, InterruptPhase, Effect, CounterConstraint) in combat_turn_evaluator.rs, enforcing boss action counter-constraints (ForbidTraps, ForbidBlades, RequireDamageOverTime, CapDamagePerHit) during turn evaluation.",
       "owned_paths": [
-        "crates/maelstrom-core/src/combat_turn_evaluator.rs",
-        "crates/maelstrom-core/tests/combat_turn_evaluator_tests.rs",
+        "crates/maelstrom-w101/src/combat_turn_evaluator.rs",
+        "crates/maelstrom-w101/tests/combat_turn_evaluator_tests.rs",
         "docs/coordination/results/W101-CHEAT-SCHEMA-CORE-02.md"
       ],
       "workstream_id": "W101-COMBAT",
@@ -388,9 +388,9 @@
       "owner": "coordinator",
       "notes": "Implementation of Acoustic Fishing Reflex Engine in fishing_domain.rs: energy budget checks, lead-cast kinematics, acoustic splash reflex strike gating (<= 150ms), fishing state machine, and catch telemetry.",
       "owned_paths": [
-        "crates/maelstrom-core/src/fishing_domain.rs",
+        "crates/maelstrom-w101/src/fishing_domain.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "crates/maelstrom-core/tests/fishing_domain_tests.rs",
+        "crates/maelstrom-w101/tests/fishing_domain_tests.rs",
         "docs/coordination/results/W101-FISHING-CORE-02.md"
       ],
       "workstream_id": "W101-ENERGY",
@@ -415,9 +415,9 @@
       "owner": "coordinator",
       "notes": "Implementation of turn-by-turn combat decision engine (pip calculations, blade/trap damage multiplier estimation, card scoring, lethal kill thresholding, and target selection) in combat_turn_evaluator.rs.",
       "owned_paths": [
-        "crates/maelstrom-core/src/combat_turn_evaluator.rs",
+        "crates/maelstrom-w101/src/combat_turn_evaluator.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "crates/maelstrom-core/tests/combat_turn_evaluator_tests.rs",
+        "crates/maelstrom-w101/tests/combat_turn_evaluator_tests.rs",
         "docs/coordination/results/W101-COMBAT-EVAL-CORE-02.md"
       ],
       "workstream_id": "W101-COMBAT",
@@ -470,11 +470,11 @@
       "owner": "coordinator",
       "notes": "Implementation of pre-battle deck profile switching in goap.rs (DeckProfileTag, safe-zone preconditions, EnsureDeckProfile action) and SpellbookGeometry in combat_geometry.rs.",
       "owned_paths": [
-        "crates/maelstrom-core/src/combat_geometry.rs",
+        "crates/maelstrom-w101/src/combat_geometry.rs",
         "crates/maelstrom-core/src/goap.rs",
         "crates/maelstrom-core/src/lib.rs",
         "crates/maelstrom-core/tests/goap_tests.rs",
-        "crates/maelstrom-core/tests/combat_geometry_tests.rs",
+        "crates/maelstrom-w101/tests/combat_geometry_tests.rs",
         "docs/coordination/results/W101-DECK-SWITCH-CORE-02.md"
       ],
       "workstream_id": "W101-COMBAT",
@@ -504,7 +504,7 @@
         "crates/maelstrom-core/src/behavior_tree.rs",
         "crates/maelstrom-core/src/lib.rs",
         "crates/maelstrom-core/tests/costmap_tests.rs",
-        "crates/maelstrom-core/tests/behavior_tree_tests.rs",
+        "crates/maelstrom-w101/tests/behavior_tree_w101_tests.rs",
         "docs/coordination/results/W101-DETOUR-FILTER-CORE-02.md"
       ],
       "workstream_id": "CORE-TRANSITIONS",
@@ -559,10 +559,10 @@
       "owner": "coordinator",
       "notes": "Implementation of Data-Driven Quest Interpreter in quest_interpreter.rs (6 canonical objective archetypes, universal dialogue state machine, Quest Helper compass vector) and decoupled world topology for Olde Town and Triton Avenue in quest_domain.rs.",
       "owned_paths": [
-        "crates/maelstrom-core/src/quest_interpreter.rs",
-        "crates/maelstrom-core/src/quest_domain.rs",
+        "crates/maelstrom-w101/src/quest_interpreter.rs",
+        "crates/maelstrom-w101/src/quest_domain.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "crates/maelstrom-core/tests/quest_domain_tests.rs",
+        "crates/maelstrom-w101/tests/quest_domain_tests.rs",
         "docs/coordination/results/W101-QUEST-INTERPRETER-CORE-02.md"
       ],
       "workstream_id": "CORE-TRANSITIONS",
@@ -643,7 +643,7 @@
       "owner": "coordinator",
       "notes": "Implementation of end-to-end combat dueling loop: CombatGeometry viewport scaling and card/target/pass resolution, MaelstromAutonomyBridge combat turn intent generation, and DesktopInputActuator end-to-end dueling click verification.",
       "owned_paths": [
-        "crates/maelstrom-core/src/combat_geometry.rs",
+        "crates/maelstrom-w101/src/combat_geometry.rs",
         "crates/maelstrom-fallback/src/maelstrom_bridge.rs",
         "crates/maelstrom-fallback/tests/autonomy_bridge_tests.rs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/DesktopInputActuatorTests.cs",
@@ -672,8 +672,8 @@
       "owner": "coordinator",
       "notes": "Implementation of Unicorn Way questline action repertoire (Private O'Ryan, Grim Tales, Lost Soul and Skeletal Pirate combat encounters), dialogue geometries, and pre-combat health replenishment tests.",
       "owned_paths": [
-        "crates/maelstrom-core/src/quest_domain.rs",
-        "crates/maelstrom-core/tests/quest_domain_tests.rs",
+        "crates/maelstrom-w101/src/quest_domain.rs",
+        "crates/maelstrom-w101/tests/quest_domain_tests.rs",
         "docs/coordination/results/W101-QUEST-UNICORN-CORE-02.md"
       ],
       "workstream_id": "W101-QUESTS",
@@ -812,9 +812,9 @@
       "owner": "coordinator",
       "notes": "Wizard City starter questline GOAP action repertoire (Lore of Magic, Enrollment, Golem Court), zone transitions, and potion checkpoint restoration.",
       "owned_paths": [
-        "crates/maelstrom-core/src/quest_domain.rs",
+        "crates/maelstrom-w101/src/quest_domain.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "crates/maelstrom-core/tests/quest_domain_tests.rs",
+        "crates/maelstrom-w101/tests/quest_domain_tests.rs",
         "docs/coordination/results/W101-QUEST-REPERTOIRE-CORE-02.md"
       ],
       "workstream_id": "W101-QUESTS",
@@ -2805,7 +2805,7 @@
       "owner": "root/rust_audit",
       "state": "released",
       "owned_paths": [
-        "crates/maelstrom-core/src/deck_encoder.rs",
+        "crates/maelstrom-w101/src/deck_encoder.rs",
         "crates/maelstrom-fallback/src/pet_dance.rs",
         "docs/coordination/results/RUST-PARITY-31.md"
       ],
@@ -2830,7 +2830,7 @@
       "owner": "root/rust_audit",
       "state": "released",
       "owned_paths": [
-        "crates/maelstrom-core/tests/native_parity.rs",
+        "crates/maelstrom-w101/tests/native_parity.rs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/RustComponentParityTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/RustParity/component-parity-v1.tsv",
         "docs/coordination/results/RUST-CONFORMANCE-32.md"
@@ -5400,7 +5400,7 @@
       "owned_paths": [
         "crates/maelstrom-core/src/behavior_tree.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "crates/maelstrom-core/tests/behavior_tree_tests.rs",
+        "crates/maelstrom-w101/tests/behavior_tree_w101_tests.rs",
         "docs/coordination/results/W101-BEHAVIOR-TREE-02.md"
       ],
       "notes": "Owner-directed 2026-11-18: implement Option 2 - Native Behavior Tree Engine in crates/maelstrom-core/src/behavior_tree.rs. Implements BtStatus (Success, Failure, Running), BtNode trait (tick, reset), Composites (Selector, Sequence, Parallel), Decorators (Inverter, Retry, ForceSuccess, ForceFailure), Leaves (ConditionNode, ActionNode), and typed Blackboard for W101 state facts. Implements priority preemption (Combat > Vital Recovery > Stuck Recovery > Quest Navigation > Idle), unit tests, and integration tests with Red Team/Blue Team adversarial verification. AUTHORITY: source edits on the 4 owned paths plus build/test in serialized slot. NOT AUTHORIZED: live hooks, input dispatch, touching other agents' claims.",
@@ -5440,9 +5440,9 @@
       "owner": "coordinator",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "crates/maelstrom-core/src/audio_cue.rs",
+        "crates/maelstrom-w101/src/audio_cue.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "crates/maelstrom-core/tests/audio_cue_tests.rs",
+        "crates/maelstrom-w101/tests/audio_cue_tests.rs",
         "docs/coordination/results/W101-AUDIO-CORE-02.md"
       ],
       "notes": "Owner-directed 2026-11-18: implement native Zero-Memory, Zero-OCR Audio-Cue Event Detection in crates/maelstrom-core/src/audio_cue.rs. Implements Goertzel single-bin spectral filters, RMS signal energy, in-band SNR ratio estimation, and pre-calibrated acoustic signature profiles (FishingBobberSplash, CombatInitiationFanfare, TurnTimerWarningChime, DialogueAdvanceChime). Evaluates over PCM f32/i16 audio sample buffers, routes events into W101Blackboard facts, and verifies with unit/integration tests and Red Team/Blue Team audit. AUTHORITY: source edits on the 4 owned paths plus build/test in serialized slot. NOT AUTHORIZED: live hooks, input dispatch, touching other agents' claims.",
@@ -5471,7 +5471,7 @@
       "owned_paths": [
         "crates/maelstrom-core/src/kinematics.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "crates/maelstrom-core/tests/kinematics_tests.rs",
+        "crates/maelstrom-w101/tests/kinematics_tests.rs",
         "docs/coordination/results/W101-KINEMATICS-CORE-02.md"
       ],
       "notes": "Owner-directed 2026-11-18: implement native Humanized Kinematic Input Profiles in crates/maelstrom-core/src/kinematics.rs. Implements WindMouse physics simulation (gravitational pull, Ornstein-Uhlenbeck wind drift, deceleration damping), cubic Bézier trajectories with minimum-jerk velocity profiles, Fitts's law acquisition timing, and log-normal dwell time jitter. Strictly adheres to Facts != Authority != Actions by outputting immutable KinematicPlan waypoints without direct OS actuation. Evidenced via unit/integration tests and Red Team/Blue Team audit. AUTHORITY: source edits on the 4 owned paths plus build/test in serialized slot. NOT AUTHORIZED: live hooks, input dispatch, touching other agents' claims.",
