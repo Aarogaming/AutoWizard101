@@ -34,6 +34,15 @@ internal static class RoutineReplay
             string.IsNullOrWhiteSpace(root.GetProperty("session_id").GetString()) ||
             string.IsNullOrWhiteSpace(root.GetProperty("clock_origin").GetString()))
             throw new InvalidDataException("Unsupported or incomplete session manifest.");
+        string? sessionGameId = null;
+        if (root.TryGetProperty("game_id", out var declaredGame))
+        {
+            if (declaredGame.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(declaredGame.GetString()))
+                throw new InvalidDataException("Session game_id must be a nonempty string.");
+            sessionGameId = declaredGame.GetString();
+            if (!string.Equals(sessionGameId, graph.GameId, StringComparison.Ordinal))
+                throw new InvalidDataException("The session game_id does not match the routine game_id.");
+        }
         var filename = root.GetProperty("events_file").GetString();
         if (string.IsNullOrWhiteSpace(filename) || filename is "." or ".." ||
             filename.IndexOfAny(['/', '\\', ':']) >= 0 || Path.GetFileName(filename) != filename)
@@ -108,7 +117,7 @@ internal static class RoutineReplay
         var sessionId = root.GetProperty("session_id").GetString()!;
         var report = new
         {
-            schema_version = 1, routine_id = graph.Id, game_id = graph.GameId,
+            schema_version = 1, routine_id = graph.Id, game_id = graph.GameId, session_game_id = sessionGameId,
             session_id = sessionId, evidence_mode = "labelled-state-replay",
             completed, stopped, reason,
             card_hash = card == null ? null : RecordedCardReview.Hash(card), conditions_checked = card != null,

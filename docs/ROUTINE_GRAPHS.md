@@ -120,6 +120,10 @@ The second fixture is `TestData/Routines/dodge/session.json` with the Dodge draf
 
 The manifest and JSONL events use the existing `tools/game_session.py` v1 envelope (`event_id`, `sequence`, `time_ms`, `kind`, `payload`). Add `routine_binding` to the manifest. Observation/outcome payloads contain `routine_observation`; receipts contain `routine_receipt`. Ordinary markers/proposals and unrelated payloads are counted but cannot advance the runner. The envelope timestamp is authoritative. Replay never manufactures an acknowledgement for a proposed action.
 
+When the session manifest declares `game_id`, it must match the routine's
+`game_id`. Older manifests still replay without a game declaration. The
+report's `session_game_id` records the declared value or null.
+
 For deterministic replay, proposal IDs are `<session_id>/<routine_id>/<ordinal>`. Live runs use a fresh nonce instead, preventing a receipt from another run from matching. Reports include input hashes, a decision trace, proposal/receipt counts, explicit zero desktop dispatch, and `live_qualified: false`. Missing receipts and incomplete traces remain incomplete, not successes.
 
 ## Current qualification limits

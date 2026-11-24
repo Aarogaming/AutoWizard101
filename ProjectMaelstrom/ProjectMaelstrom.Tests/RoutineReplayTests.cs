@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ProjectMaelstrom.Utilities;
 
 namespace ProjectMaelstrom.Tests;
@@ -36,8 +37,35 @@ public class RoutineReplayTests : IDisposable
         Assert.Equal(actions, data.GetProperty("receipt_count").GetInt32());
         Assert.Equal(0, data.GetProperty("desktop_dispatch_count").GetInt32());
         Assert.False(data.GetProperty("live_qualified").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, data.GetProperty("session_game_id").ValueKind);
         Assert.Equal(64, data.GetProperty("sha256_graph").GetString()!.Length);
         Assert.Throws<IOException>(() => RoutineReplay.Run(files.Graph, files.Manifest, first));
+    }
+
+    [Theory]
+    [InlineData("\"wizard101\"", true)]
+    [InlineData("\"dodge-the-creeps\"", false)]
+    [InlineData("\" \"", false)]
+    [InlineData("7", false)]
+    public void DeclaredSessionGameMustMatchTheRoutine(string gameIdJson, bool matches)
+    {
+        var files = Prepare("dance");
+        var manifest = JsonNode.Parse(File.ReadAllText(files.Manifest))!.AsObject();
+        manifest["game_id"] = JsonNode.Parse(gameIdJson);
+        File.WriteAllText(files.Manifest, manifest.ToJsonString());
+        var output = Path.Combine(_directory, "declared-game.json");
+
+        if (!matches)
+        {
+            Assert.Contains("game_id", Assert.Throws<InvalidDataException>(() =>
+                RoutineReplay.Run(files.Graph, files.Manifest, output)).Message);
+            Assert.False(File.Exists(output));
+            return;
+        }
+
+        Assert.True(RoutineReplay.Run(files.Graph, files.Manifest, output));
+        using var result = JsonDocument.Parse(File.ReadAllText(output));
+        Assert.Equal("wizard101", result.RootElement.GetProperty("session_game_id").GetString());
     }
 
     [Fact]
