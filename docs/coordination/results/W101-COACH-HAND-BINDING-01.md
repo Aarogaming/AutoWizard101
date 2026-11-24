@@ -68,14 +68,16 @@ against `different-frame.png` reproduces the claimed 4,384-pixel diff
 (bbox `(1187,641)-(1284,766)`, the card edge) and the zero-pixel "no
 outline" case exactly, pixel for pixel.
 
-**Discrepancy:** the 70-second capture's own receipt
-(`raid-planning/backend/operations/64aff0c47e5c4701878ec42d0d696926/`
-`receipt.json`) reads "Observed **60** UI trees and 238 loading
-samples," and its `ui-result.json` has `TreeSamples: 60` — not the "70
-UI trees" this paragraph states. The 70 appears to be the capture's
-70-second duration carried into the tree-count sentence by mistake; the
-actual tree-sample count for that capture is 60. The "34 owner-matched
-planning samples across rounds 2 and 3" figure was not independently
-reproduced (the raw observation stream has no per-sample owner/round
-field to check it against without the binding tool's own pass) and is
-left unverified rather than corrected.
+The 70-second encounter lists two observer windows. The first
+(`64aff0c47e5c4701878ec42d0d696926`) contains 60 UI trees and 238
+loading samples. The second (`574c502aee604fc0abd3a4baddc821c3`)
+contains 10 UI trees and 40 loading samples. The second observer
+confirmed cleanup and hook restoration at the recording boundary.
+
+Matching the reviewed wizard from `raid-replay/binding-commands.json`
+against each complete visible planning hand confirmed 19 matching
+samples in round 2 and 15 in round 3, all in one duel. The saved
+visual replay separately bound two five-card hands and withheld two
+ambiguous frames. See the two raw `ui-observations.jsonl` streams
+under `raid-planning/backend/operations/` and the generated
+`raid-planning/aggregate-audit-20261124.json`.
