@@ -54,8 +54,26 @@ and test results are **pending**, not claimed by this report. Relevant test
 filter: `FullyQualifiedName~GameCredentialStoreTests`. Unit tests supply inert
 buffers and injected delegates; none calls real Credential Manager APIs.
 
-Remaining: coordinator settings integration, offline checks, UI qualification,
+Remaining: coordinator settings integration, UI qualification,
 packaging/installation if assigned, and a separately reviewed/qualified bounded
 auto-submit adapter. WinForms entry strings cannot be guaranteed to disappear
 immediately from managed memory; no stronger erasure claim is made. See
 `docs/W101_SIGN_IN.md` for the user flow and future adapter gates.
+
+## Offline checks (2026-11-24, run against this report's pending items)
+
+The "pending" build/test/format/analyzer gates named above were not pending
+when checked: `dotnet test ... --filter "FullyQualifiedName~GameCredentialStoreTests"`
+passes 26/26; `dotnet format whitespace`/`analyzers --verify-no-changes` on
+`GameCredentialStore.cs`, `GameSignInForm.cs` and `GameCredentialStoreTests.cs`
+report no changes needed. Spot-checked the two security-sensitive claims
+directly in source rather than trusting the prose: `FreeOwned` calls a
+byte-by-byte `Zero(pointer, bytes)` before `_native.FreeMemory(pointer)` on
+every owned buffer (secret, username, target), matching "zeroed before
+release"; and the save path's own comment reads "Never propagate provider
+exception text: it may contain submitted values," matching "fixed error
+messages never echo ... provider exception details" exactly, with every
+catch block in this file raising a fixed message or setting a status enum,
+never surfacing `ex.Message`. This does not qualify the UI, the dialog, or
+the auto-submit adapter -- only the offline build/test/format/analyzer gates
+this report itself marked pending.
