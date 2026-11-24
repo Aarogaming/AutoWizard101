@@ -103,7 +103,7 @@ internal static class TeacherActionReplay
         GameExperiments.WriteAtomic(Path.Combine(outputDirectory, "provenance.json"), new { teacher = teacherPath, sha256_teacher = GameExperiments.Digest(teacherPath),
             input = inputPath, sha256_input = GameExperiments.Digest(inputPath), source_proposal_id = linked.OriginalProposalId,
             replay_proposal_id = proposal, input_source = "window-message-dispatch-receipt", actor = "bounded-scripted-teacher", live_qualified = false });
-        File.WriteAllText(Path.Combine(outputDirectory, "session.json"), JsonSerializer.Serialize(new { schema_version = 1, session_id = sessionId,
+        File.WriteAllText(Path.Combine(outputDirectory, "session.json"), JsonSerializer.Serialize(new { schema_version = 1, session_id = sessionId, game_id = graph.GameId,
             clock_origin = "video-QPC-origin", events_file = "events.jsonl", routine_binding = linked.Before.Binding }, RoutineGraphs.Json));
         var json = new JsonSerializerOptions(RoutineGraphs.Json) { WriteIndented = false };
         File.WriteAllLines(Path.Combine(outputDirectory, "events.jsonl"), new[]

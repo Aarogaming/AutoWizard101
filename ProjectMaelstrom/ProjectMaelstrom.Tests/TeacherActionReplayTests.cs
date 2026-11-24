@@ -161,8 +161,11 @@ public sealed class TeacherActionReplayTests
             Assert.Equal(Path.GetFullPath(Path.Combine(output, "session.json")), prototype.Card.Settings["sessionFile"]);
             Assert.Empty(CardPrototype.History(folder, prototype.Card.Id));
             _ = CardPrototype.ReplayBinding(prototype, routines);
+            using var session = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "session.json")));
+            Assert.Equal("wizard101", session.RootElement.GetProperty("game_id").GetString());
             using var replay = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "replay.json")));
             Assert.True(replay.RootElement.GetProperty("completed").GetBoolean());
+            Assert.Equal("wizard101", replay.RootElement.GetProperty("session_game_id").GetString());
             Assert.Equal(1, replay.RootElement.GetProperty("receipt_count").GetInt32());
             Assert.False(replay.RootElement.GetProperty("live_qualified").GetBoolean());
             Assert.Contains("original", File.ReadAllText(Path.Combine(output, "provenance.json")));
