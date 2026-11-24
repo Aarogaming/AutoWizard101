@@ -25,6 +25,11 @@ internal static class CardScanDemand
                 groups.Add("quest");
                 foreach (var id in new[] { "dialogue", "quest.objective", "quest.action", "quest.area", "quest.target" }) requested.Add(id);
             }
+            if (JobDeckRoutines.FairgroundsGame(card) is not null)
+            {
+                groups.Add("fairgrounds");
+                requested.UnionWith(["nativeIdle", "interactionPrompt"]);
+            }
         }
         // Prediction changes demand only. No facts or action authority are synthesized.
         var clock = now ?? DateTime.UtcNow;
