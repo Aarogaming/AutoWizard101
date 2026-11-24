@@ -48,3 +48,19 @@ These values corroborate the earlier dorm observation recorded in `docs/coordina
 3. Only after that, a separately authorized and bounded movement experiment with countdown, takeover and Idle finalization.
 
 **Live work stops here** under the current authorization; any further live action requires fresh owner scope.
+
+## Audit note (2026-11-23)
+
+Scope: the "26 records" total only. Every other number in this document, including every
+candidate reading in §3, was independently re-derived from the real artifacts and matches
+exactly: `ui-result.json` (`DurationMs: 7782`, `LoadingSamples: 20`, `TreeSamples: 5`,
+`TreeFailures: 0`) and its `PoseCandidate` object (`Position.X/Y/Z`, `YawRadians`,
+`ZoneCandidate.zoneName`, `ownerBinding`, `wizardOwnership` with 58 reads/596 bytes,
+`bodyDimensionsCandidate` with `heightField: 164.0888671875`, and 8 stationary
+`MovingWindowCandidate` samples all at the identical pose). The itemized breakdown this
+section gives (1 ready + 20 loading + 5 tree + 1 pose-window-ready) sums to **27**, and
+`ui-observations.jsonl` has exactly 27 non-blank lines -- not 26. The headline total
+undercounts its own itemized list by one, the same pattern as the "roughly 27 GB" vs.
+31 GB itemized total found and corrected in `W101-INSTALL-BLACKBOX-SURVEY-01.md` -- every
+individual figure is independently exact, so this reads as an unreconciled off-by-one in
+the headline, not a fabricated number.
