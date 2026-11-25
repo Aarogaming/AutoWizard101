@@ -42,4 +42,17 @@ public class W101AdapterAdmissionTests
         Assert.False(receipt.Sent);
         Assert.Empty(events);
     }
+
+    [Fact]
+    public async Task W101Adapter_AttachesAndReadsThroughProviders()
+    {
+        var adapter = new W101Adapter(workspace: "/tmp/ws", dataRoot: "/tmp/data");
+        Assert.False(adapter.Actions.CanDispatch); // no attached target / no lease yet
+        var window = new GameWindow(12345, 65432, TimeSpan.TicksPerSecond, "WizardGraphicalClient", "Wizard101");
+        var identity = adapter.Attach(window);
+        Assert.Equal("WizardGraphicalClient", identity.ProcessName);
+        var outcome = await W101AdapterOperation.RunAsync(adapter, Ctx(), default).ConfigureAwait(false);
+        Assert.Equal(OperationState.Completed, outcome.State);
+        Assert.StartsWith("adapter-read:w101.ui-tree", outcome.Message);
+    }
 }
