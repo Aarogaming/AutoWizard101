@@ -103,3 +103,12 @@ Next: Phase 1 (needs owner approval for the Cargo.toml first-party dep).
 - Grouped handoff work also committed: `f7608cb5` (combat vision/deck/farming/goal-plan +
   platform wiring), `ba52881c` (Cargo.lock).
 - Limits: saved snapshots only (no live pipe), no yaw invented from position, no live step.
+
+## Phase 3 status — offline prep DONE (2026-11-25)
+
+Runbook: `docs/PHASE3_12FE6958_QUALIFICATION_RUNBOOK.md`. Offline evidence: draft 30/30,
+Python PE pre-screen `signatures-match`, Rust preflight parity (exit 0), ledger 458 holds /
+10 broken / 4 investigating, current pin `2c4047bc…` matches. Exact coordinator steps:
+apply 50-line patch → update `W101CombatRuntime.FieldReaderSha256` → reviewed UI-tree layout
+selection (lines 617/1584) → rebuild in build slot → owner-scoped paired observation →
+resolve hypotheses → promotion decision. No live/build-slot work by root.
