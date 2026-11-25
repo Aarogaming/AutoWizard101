@@ -143,5 +143,37 @@ class ReportIngestTests(unittest.TestCase):
             self.assertEqual(registry.get("observation.cleanup_confirmed"), True)
 
 
+class EnvironmentSnapshotTests(unittest.TestCase):
+    def test_ingests_isolated_environment_inventory(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "environment-snapshot.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "environments": {
+                            ".local/envs/dance": [{"name": "pillow"}, {"name": "cv2"}]
+                        },
+                        "sources": {
+                            "deimos": {"containing_repository_commit": "abc123"}
+                        },
+                        "tools": [{"name": "a"}, {"name": "b"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            registry = Registry("w101")
+            events = apply(registry, Path(tmp), "b", environment_snapshot=path)
+            keys = {e["key"] for e in events}
+            self.assertIn("environment.python_environments", keys)
+            self.assertIn("environment.source_commits", keys)
+            self.assertIn("environment.tool_count", keys)
+            self.assertEqual(registry.get("environment.tool_count"), 2)
+            self.assertEqual(
+                registry.get("environment.python_environments")[".local/envs/dance"], 2
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,53 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_REPORT_BYTES = 1_048_576
+MAX_ENVIRONMENT_BYTES = 4 * 1024 * 1024
+
+
+def collect_environment_snapshot(path, build="unknown-build"):
+    """Qualified entries from tools/record_wizard101_environments.py's saved snapshot."""
+    if not path:
+        return {}
+    snapshot_path = Path(path)
+    if (
+        not snapshot_path.is_file()
+        or snapshot_path.stat().st_size > MAX_ENVIRONMENT_BYTES
+    ):
+        return {}
+    try:
+        report = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(report, dict):
+        return {}
+    out = {}
+    environments = report.get("environments")
+    if isinstance(environments, dict):
+        out["environment.python_environments"] = _entry(
+            {
+                name: len(packages) if isinstance(packages, list) else 0
+                for name, packages in environments.items()
+            },
+            "environment-snapshot",
+            build,
+        )
+    sources = report.get("sources")
+    if isinstance(sources, dict):
+        out["environment.source_commits"] = _entry(
+            {
+                name: value.get("containing_repository_commit")
+                for name, value in sources.items()
+                if isinstance(value, dict)
+            },
+            "environment-snapshot",
+            build,
+        )
+    tools = report.get("tools")
+    if isinstance(tools, list):
+        out["environment.tool_count"] = _entry(
+            len(tools), "environment-snapshot", build
+        )
+    return out
 
 
 def collect_reports(paths, build="unknown-build"):
@@ -89,11 +136,18 @@ def _entry(value, source, build, qualification="observed"):
     }
 
 
-def collect(root=ROOT, build="unknown-build", extra=None, reports=None):
+def collect(
+    root=ROOT,
+    build="unknown-build",
+    extra=None,
+    reports=None,
+    environment_snapshot=None,
+):
     """Return a snapshot of every locally available backend context kind."""
     root = Path(root)
     out = {}
     out.update(collect_reports(reports, build))
+    out.update(collect_environment_snapshot(environment_snapshot, build))
 
     # environments — observed from the real local state
     out["environment.python"] = _entry(
@@ -142,10 +196,19 @@ def collect(root=ROOT, build="unknown-build", extra=None, reports=None):
     return out
 
 
-def apply(registry, root=ROOT, build="unknown-build", extra=None, reports=None):
+def apply(
+    registry,
+    root=ROOT,
+    build="unknown-build",
+    extra=None,
+    reports=None,
+    environment_snapshot=None,
+):
     """Collect + ingest; return the change events (the broadcast payload)."""
     return registry.ingest(
-        collect(root, build, extra, reports), "backend_adapter", build
+        collect(root, build, extra, reports, environment_snapshot),
+        "backend_adapter",
+        build,
     )
 
 
@@ -166,6 +229,12 @@ def main() -> int:
         type=Path,
         help="saved operation report JSONs to ingest",
     )
+    ap.add_argument(
+        "--environment-snapshot",
+        type=Path,
+        default=None,
+        help="environment-snapshot.json from record_wizard101_environments.py",
+    )
     args = ap.parse_args()
     from backend_registry import Registry
 
@@ -173,7 +242,9 @@ def main() -> int:
         Registry.load(args.registry) if args.registry.is_file() else Registry("w101")
     )
     extra = json.loads(args.extra.read_text(encoding="utf-8")) if args.extra else None
-    events = apply(registry, args.root, args.build, extra, args.reports)
+    events = apply(
+        registry, args.root, args.build, extra, args.reports, args.environment_snapshot
+    )
     registry.save(args.registry)
     print(
         json.dumps(
