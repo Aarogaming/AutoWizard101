@@ -100,6 +100,8 @@ nothing to apply to yet.
 fallback entered by a single drift fault (there is no hook-failure input), "sub-millimeter precision" is invented, and Tier 2's "emergency stop, key release and recovery hold" is only intended: the code comment
 says nothing does any of that and nothing reads the tier (the rollout engine widens hazard margins by 1.5x and 2.0x per tier, but nothing calls it). Per `AGENTS.md`, mouse movement pauses dispatch and resume needs
 a countdown and fresh verification; that "preempts" or "releases the lease" instantly was not checked.
+Update 2026-11-24: Rust Tier 2 now latches (a NaN drift or tolerance counts as out of tolerance, and only `release_safe_halt()` clears it), but the rollout engine is still its only reader. A separate C# ladder,
+`W101FallbackController`, exists with tests (see `docs/coordination/results/W101-FALLBACK-AUDIT-01.md`); it is not wired to the CLI or to the Rust tier, and nothing was run against a live client.
 
 ### Workflow 5: Versioned World & Asset Evolution
 - **Immutable Provenance**: Extracted navigation meshes (ZoneNavMesh), POI registries, NPC dialogue trees, and reagent spawn nodes are stored as versioned, content-hashed data artifacts.

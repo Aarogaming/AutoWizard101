@@ -105,3 +105,24 @@ Tests: 6 Python, 14 C# (including a shared wire-format string that both language
   5 s facts-cycle cadence, not from measurement.
 - **Unproven assumption:** that the UI tree's loading flag is true during `zone-transition`. If wrong, the live outcome would be a contested fact. Never
   run live; Gate 1-3 only. Nothing calls these adapters from the runtime yet.
+
+## Follow-up: loader validation, graceful perception rejection, startup self-check, hypothesis ledger
+
+All offline, synthetic tests only; nothing here touches a live client. Commits `3bd69de7` (C#) and `984c53e4` (Python).
+
+- `W101PackAdapterLoader.ParseActions` validates the pack action table itself (schema 2, exactly `id/title/key/duration_ms`, id and key patterns, 1-1000 ms,
+  1 MiB and 128-action limits) and throws `InvalidDataException` instead of skipping bad entries. It mirrors only the action rules of
+  `tools/game_packs.py validate_pack`; other manifest fields remain the Python validator's job. A string `schema_version` used to throw the wrong exception type; fixed.
+- `W101PerceptionProvider.ReadFromAsync` turns the six fixed compatibility codes (`client-build-unreviewed`, `root-signature-unavailable`,
+  `root-instruction-changed`, `scratch-signature-unavailable`, `dependency-unavailable`, `ui-observation-unavailable`) into a rejected perception result so
+  `verify-ui` and the ladder can act on it. Every other exception, including other `InvalidOperationException` messages, still propagates.
+- `W101StartupSelfCheck.RunAsync` composes check-hash, verify-settings, verify-ui and an optional injected verify-memory into `W101FallbackController`. A step
+  that throws is recorded and treated as not verified, never healthy; the later steps still run. **It is not wired to the CLI** (`MaelstromCli.cs` carries
+  other agents' uncommitted changes), so nothing calls it at startup yet. Memory verification stays unverified until a caller injects the Python reader.
+- `tools/w101_hypothesis_ledger.py`: each changed, removed or added function in the update-hash diff becomes an open hypothesis. It never runs an investigation,
+  offers work only when the caller says investigations are permitted, and never promotes a build. `holds` needs a recorded falsification attempt and
+  evidence; settled results can be reopened; a hand-edited file cannot claim a refused result; a build with no hypotheses is reported as not clear.
+  `update_hash_pipeline.pending` omits `added` findings, so feed the ledger the full `diff_builds` output.
+
+Still open: Ghidra analysis of the patched client had not produced a decompile when this was written, so no real diff or ledger entries exist for build
+`12fe6958...`; that build remains owner-accepted, not reviewed.
