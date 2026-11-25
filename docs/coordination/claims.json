@@ -6088,6 +6088,16 @@
         "docs/W101_REACTION_LATENCY_HARNESS.md"
       ],
       "notes": "2026-11-23 rolling G6: reaction-latency harness spec (capture→perception→decision→input→observed-response p50/p95/p99 + worst; controlled targets Dodge + Reflex). AUTHORITY: doc. NOT AUTHORIZED: implementing the measurement driver, live runs, releasing."
+    },
+    {
+      "task_id": "CORE-G5-PERCEPTION-CALIBRATION-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-VISION",
+      "owned_paths": [
+        "docs/G5_PERCEPTION_CALIBRATION_FIXTURE_TOOLING.md"
+      ],
+      "notes": "2026-11-23 rolling G5: perception calibration + fixture tooling (Q1 calibrator skeleton, Q2 negatives/unknowns, Q3 P/R harness). DoD: versioned datasets, independent checks, per-class P/R on held-out games. AUTHORITY: doc. NOT AUTHORIZED: live calibration, releasing."
     }
   ]
 }
