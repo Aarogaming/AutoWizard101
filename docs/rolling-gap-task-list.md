@@ -8,7 +8,7 @@
 | G2 | Executable pack contract + loader | ✅ (spec + binder/loader/op + gate runner) | G2/G3 acceptance gates continue |
 | G3 | Pack→operation binder/compiler | ✅ (W101PackActionBinder + W101PackAdapterLoader + W101PackAdapterOperation) | — |
 | G4 | Generic identity/geometry service | ✅ service (`W101IdentityService`) + provider port + **adapter facade done** (`5a644f6d`: `Target` + fail-closed `IsTargetCurrent`; 11/11 tests) | — |
-| G5 | Perception calibration + fixtures | ⏳ Q1 calibrator (`perception_calibrator.py`); Q2 negatives start doc; **Q3 P/R harness done** (`8cc8459a`: `eval_reader_precision_recall.py`, per-class P/R/F1 + abstention discipline, 7/7 tests) | fill calib params via G6 live runs; grow negative datasets |
+| G5 | Perception calibration + fixtures | ⏳ Q1 calibrator (`perception_calibrator.py`); **Q2 dataset v1 done** (`be8ad197`: `tools/fixtures/reader_negatives/v1/` golden labels, states/objects/actions/outcomes, 4/domain; 4 tests); Q3 P/R harness (`8cc8459a`, 7/7) | fill calib params via G6 live runs; grow negative datasets |
 | G6 | ⏳ spec + driver skeleton (smoke passes); live runs (Dodge/Reflex) — owner scope | runs |
 | G7 | Knowledge DB runtime service | ✅ partially (KnowledgeDb, tests pass) | use in knowledge-fact production |
 | G8 | Rust core/domain split | ✅ done (maelstrom-w101 by 37f7e14a) | — |
