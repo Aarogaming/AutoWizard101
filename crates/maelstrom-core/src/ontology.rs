@@ -780,8 +780,8 @@ pub enum DegradationTier {
     /// Tier 1: Memory offset shift / hook failure (Compass bearing vector + OCR HUD + audio cues). Entered by a single drift fault;
     /// there is no hook-failure input.
     Tier1VisualAcoustic,
-    /// Tier 2: Double residual drift threshold fault. Intended: release the input lease, dump a replay trace, safe park. Nothing in
-    /// the crate does any of that, and nothing reads the tier.
+    /// Tier 2: Double residual drift threshold fault; latched until `release_safe_halt`. Intended: release the input lease, dump a
+    /// replay trace, safe park. Nothing in the crate does any of that, and nothing reads the tier.
     Tier2SafeHalt,
 }
 
@@ -849,18 +849,26 @@ impl RealityWorldModel {
     /// Evaluates drift between expected pose and observed pose against tolerance.
     /// Manages the tiered degradation ladder (Tier 0 -> Tier 1 -> Tier 2).
     ///
-    /// Tier 2 is not latched: a clean observation keeps it but resets the fault count, and the next fault sets Tier 1. A `NaN` drift or
-    /// tolerance compares false and counts as a clean observation.
+    /// Fails closed: only a finite drift that is provably within a finite, non-negative tolerance counts as clean. A `NaN` or infinite
+    /// drift, or a `NaN`, infinite or negative tolerance, is a fault.
+    ///
+    /// Tier 2 is latched: once reached, no observation (clean or faulty) leaves it. Only [`Self::release_safe_halt`], an explicit
+    /// operator action, returns to Tier 0. A clean observation still resets the consecutive-fault count and still restores Tier 0 from
+    /// Tier 1 immediately (no hysteresis yet).
     pub fn record_drift_observation(
         &mut self,
         drift_magnitude: f64,
         tolerance: f64,
     ) -> DegradationTier {
-        if drift_magnitude > tolerance {
-            self.consecutive_drift_faults += 1;
+        let within_tolerance = drift_magnitude.is_finite()
+            && tolerance.is_finite()
+            && tolerance >= 0.0
+            && drift_magnitude <= tolerance;
+        if !within_tolerance {
+            self.consecutive_drift_faults = self.consecutive_drift_faults.saturating_add(1);
             if self.consecutive_drift_faults >= 2 {
                 self.degradation_tier = DegradationTier::Tier2SafeHalt;
-            } else {
+            } else if self.degradation_tier != DegradationTier::Tier2SafeHalt {
                 self.degradation_tier = DegradationTier::Tier1VisualAcoustic;
             }
         } else {
@@ -868,6 +876,16 @@ impl RealityWorldModel {
             if self.degradation_tier == DegradationTier::Tier1VisualAcoustic {
                 self.degradation_tier = DegradationTier::Tier0FullOntology;
             }
+        }
+        self.degradation_tier
+    }
+
+    /// Explicit operator acknowledgement of a Tier 2 safe halt: clears the latch and the fault count. It does nothing at Tier 0 or 1.
+    /// The caller is responsible for deciding that releasing is safe; nothing in this crate checks lease, cleanup or takeover state.
+    pub fn release_safe_halt(&mut self) -> DegradationTier {
+        if self.degradation_tier == DegradationTier::Tier2SafeHalt {
+            self.degradation_tier = DegradationTier::Tier0FullOntology;
+            self.consecutive_drift_faults = 0;
         }
         self.degradation_tier
     }

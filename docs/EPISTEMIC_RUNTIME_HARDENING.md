@@ -252,11 +252,13 @@ stateDiagram-v2
 diagram (probe, 2026-11-20):
 - The only trigger is `drift > tolerance`. There is no memory-hook, patch-day, lease-conflict or hazard input, so the
   `Tier0 -> Tier2` edge and the "memory restored and verified" condition do not exist; one clean observation leaves Tier 1.
-- Tier 2 is not a halt state. A clean observation leaves it at Tier 2 with the fault count back at 0, the next single fault sets
-  Tier 1 (a downgrade), and one clean observation after that returns to Tier 0, with no takeover or release in between. The test
-  reaches "Tier 2 -> Tier 0" only by assigning `degradation_tier = Tier1VisualAcoustic` by hand.
-- A `NaN` drift or a `NaN` tolerance compares false and counts as a clean observation, which resets the fault count and restores
-  Tier 0 from Tier 1. Even a drift of 1e9 only reaches Tier 1 on the first fault.
+- Tier 2 is a latched state (changed 2026-11-24; before that it was not). No observation leaves it; only
+  `RealityWorldModel::release_safe_halt`, an explicit operator call that checks nothing about lease, cleanup or takeover, returns to Tier 0.
+  The older test reaches "Tier 2 -> Tier 0" by assigning `degradation_tier = Tier1VisualAcoustic` by hand, and still passes. A
+  drift of 1e9 still only reaches Tier 1 on the first fault; one clean observation still restores Tier 0 from Tier 1 (no hysteresis).
+- A `NaN` or infinite drift, or a `NaN`, infinite or negative tolerance, is now a fault, not a clean read (changed 2026-11-24;
+  before that `NaN` compared false and counted as clean). The C# `W101FallbackController` already behaved this way and adds
+  hysteresis; the two ladders are still separate definitions.
 - Nothing implements the Tier 1 sources (the compass bearing, OCR HUD and audio cues feed no tier logic; there is no `ocrs`
   dependency in the Rust workspace), the lease release, the move to a safe wall, or the replay-trace snapshot. Moving the character
   after a halt would be live game input and needs its own scoped authorization.

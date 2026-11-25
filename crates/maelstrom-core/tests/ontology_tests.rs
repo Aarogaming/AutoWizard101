@@ -476,3 +476,92 @@ fn test_teleport_transition_spawn_offset_and_landing_position() {
     // Effective landing position clears portal trigger volume
     assert_eq!(door.effective_landing_position(), (245.0, -150.0, 10.0));
 }
+
+#[test]
+fn test_non_finite_or_invalid_drift_is_a_fault_not_a_clean_read() {
+    for (drift, tolerance) in [
+        (f64::NAN, 5.0),
+        (1.0, f64::NAN),
+        (f64::INFINITY, 5.0),
+        (1.0, f64::INFINITY),
+        (1.0, -1.0),
+    ] {
+        let mut world = RealityWorldModel::new();
+        let tier = world.record_drift_observation(drift, tolerance);
+        assert_eq!(
+            tier,
+            DegradationTier::Tier1VisualAcoustic,
+            "{drift} vs {tolerance}"
+        );
+        assert_eq!(world.consecutive_drift_faults, 1);
+    }
+}
+
+#[test]
+fn test_nan_cannot_restore_tier0_from_tier1() {
+    let mut world = RealityWorldModel::new();
+    world.record_drift_observation(15.0, 5.0);
+    assert_eq!(world.degradation_tier, DegradationTier::Tier1VisualAcoustic);
+    let tier = world.record_drift_observation(f64::NAN, 5.0);
+    assert_eq!(tier, DegradationTier::Tier2SafeHalt);
+}
+
+#[test]
+fn test_tier2_is_latched_against_clean_and_single_fault_observations() {
+    let mut world = RealityWorldModel::new();
+    world.record_drift_observation(15.0, 5.0);
+    world.record_drift_observation(15.0, 5.0);
+    assert_eq!(world.degradation_tier, DegradationTier::Tier2SafeHalt);
+
+    for _ in 0..5 {
+        assert_eq!(
+            world.record_drift_observation(0.0, 5.0),
+            DegradationTier::Tier2SafeHalt
+        );
+    }
+    // A single fault after clean reads must not downgrade the halt to Tier 1.
+    assert_eq!(
+        world.record_drift_observation(15.0, 5.0),
+        DegradationTier::Tier2SafeHalt
+    );
+    assert_eq!(world.consecutive_drift_faults, 1);
+}
+
+#[test]
+fn test_release_safe_halt_is_the_only_way_out_and_is_a_noop_elsewhere() {
+    let mut world = RealityWorldModel::new();
+    assert_eq!(
+        world.release_safe_halt(),
+        DegradationTier::Tier0FullOntology
+    );
+
+    world.record_drift_observation(15.0, 5.0);
+    assert_eq!(
+        world.release_safe_halt(),
+        DegradationTier::Tier1VisualAcoustic
+    );
+    assert_eq!(world.consecutive_drift_faults, 1);
+
+    world.record_drift_observation(15.0, 5.0);
+    assert_eq!(world.degradation_tier, DegradationTier::Tier2SafeHalt);
+    assert_eq!(
+        world.release_safe_halt(),
+        DegradationTier::Tier0FullOntology
+    );
+    assert_eq!(world.consecutive_drift_faults, 0);
+    assert_eq!(
+        world.record_drift_observation(0.0, 5.0),
+        DegradationTier::Tier0FullOntology
+    );
+}
+
+#[test]
+fn test_fault_counter_saturates_instead_of_overflowing() {
+    let mut world = RealityWorldModel::new();
+    world.consecutive_drift_faults = u32::MAX;
+    assert_eq!(
+        world.record_drift_observation(f64::NAN, 5.0),
+        DegradationTier::Tier2SafeHalt
+    );
+    assert_eq!(world.consecutive_drift_faults, u32::MAX);
+}
