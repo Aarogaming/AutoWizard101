@@ -1,3 +1,4 @@
+using System.Text.Json;
 namespace ProjectMaelstrom.Utilities;
 
 /// <summary>G2/G3 slice: load a validated game pack (schema 2, tools/game_packs.py: id,
@@ -22,6 +23,6 @@ internal static class W101PackAdapterLoader
             }
         }
         var binder = new W101PackActionBinder(adapter.Actions);
-        return new W101AdapterBinding(adapter, binder, binder.Bind(actions));
+        return new W101AdapterBinding(adapter, binder, binder.Bind(actions.Select(a => (a.Id, a.Key, a.DurationMs))));
     }
 }
