@@ -12,6 +12,16 @@ internal static class W101PackAdapterOperation
     internal const string Id = "w101.pack-adapter";
     internal const string Version = "w101-pack-adapter-v1";
 
+    internal static async Task<OperationReceipt> RunOnceAsync(
+        W101Adapter adapter, W101PackActionBinder binder, string directory, CancellationToken token)
+    {
+        var request = new OperationRequest(Guid.NewGuid().ToString("N"), Id, Version, 10,
+            WritesGame: false, Target: "Wizard101", Pins: new Dictionary<string, string>());
+        await using var scheduler = new OperationScheduler(directory);
+        var ticket = scheduler.Submit(request, (ctx, t) => RunAsync(adapter, binder, ctx, t));
+        return await ticket.Completion.ConfigureAwait(false);
+    }
+
     internal static async Task<OperationOutcome> RunAsync(
         W101Adapter adapter, W101PackActionBinder binder, OperationContext context, CancellationToken token)
     {
