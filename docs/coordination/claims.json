@@ -6,15 +6,39 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "CORE-TRAINING-FRAME-ALIGNMENT-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/TrainingFrameAlignment.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/TrainingFrameAlignmentTests.cs",
+        "docs/TRAINING_EVIDENCE_REPOSITORY.md"
+      ],
+      "notes": "Offline alignment study for pairs of saved captures. Reuse the root-owned saved-frame template search. Fit from two independently located reference anchors and check additional held-out anchors. Publish hash-addressed positive and negative reports with optional parents for the same study. Program.cs dispatch uses existing root ownership. No changes to source recordings, live calibration selection, gameplay, or installed app."
+    },
+    {
+      "task_id": "CORE-DEMONSTRATION-DRAFTS-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/TeachingDemonstrationDrafts.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/TeachingDemonstrationDraftsTests.cs"
+      ],
+      "notes": "Offline automatic review of one completed teaching chunk. Pair isolated human press/release events, preserve source timestamps and client pixels, correlate bounded same-context state evidence, and create undealt Workshop drafts for observed transitions. Command registration uses existing root ownership of Program.cs. No new controller, qualification or live gameplay."
+    },
+    {
       "task_id": "CORE-SAVED-FRAME-SEARCH-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
       "state": "active",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/SavedFrameSearch.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Modules/ImageRecognition/TemplateMatcher.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/SavedFrameSearchTests.cs"
       ],
-      "notes": "Offline first slice of Image Search. Reuse the capture grid and Windows OCR to find exact text on saved PNGs. Return source hash, regions, search passes and distinct candidates without input. Program.cs command registration uses the existing root claim. Test search geometry and the retained Options frame. No live client or installed app changes."
+      "notes": "Offline Image Search for saved PNGs. Reuse the capture grid, Windows OCR and existing OpenCV matcher. Add a bounded ranked template method without changing legacy matching behavior. Return source hashes, regions, search passes and distinct candidates without input. Program.cs command registration uses the existing root claim. Test geometry, synthetic duplicate templates and the retained Options frame. No live client or installed app changes."
     },
     {
       "task_id": "W101-INSPECT-CURRENT-WIZARD-01",
@@ -6044,6 +6068,16 @@
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/IGameAdapter.cs"
       ],
       "notes": "Owner-directed 2026-11-23 gap-sweep start (G10): define the game-neutral observation + action adapter seams (IGamePerceptionProvider, IGameActionProvider, IGameAdapter) for the generic engine so W101 is an adapter, not the definition. Interfaces written; W101 impls already exist (W101IdentityProvider, W101KnowledgeProvider, w101_ui_tree readers, DesktopInputActuator); G8 split done (maelstrom-w101). AUTHORITY: the 3 interface files. NOT AUTHORIZED: implementing consumers, MCP changes, live work, releasing. TODO: adopt one provider pair first (FakeClient tests)."
+    },
+    {
+      "task_id": "CORE-CATALOG-PARITY-AUDIT-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/coordination/results/CORE-CATALOG-PARITY-AUDIT-01.md"
+      ],
+      "notes": "Owner-directed 2026-11-23 rolling-task-list item (G12): MCP-vs-native catalog parity audit. Focused reads: JobFactCatalog IDs/producers (live), MCP TOOL_CLASSES map. Findings (P1 MCP=3-class-minimal, P2 native~30 facts w/ producers; asymmetries noted). AUTHORITY: the one doc. NOT AUTHORIZED: refactor catalogs, implement the missing mapping (follow-up claims), live work, releasing."
     }
   ]
 }
