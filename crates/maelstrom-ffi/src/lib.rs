@@ -86,6 +86,23 @@ pub unsafe extern "C" fn maelstrom_execute_cli(
         .unwrap_or(std::ptr::null_mut())
 }
 
+/// Advances the runtime by one tick and returns `1` if actuator latches are clean, `0` otherwise.
+///
+/// # Safety
+/// `handle` must be a valid pointer from `maelstrom_create_offline`.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_tick_and_is_clean(
+    handle: *mut MaelstromHandle,
+    now_ms: f64,
+) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    let h = &mut *handle;
+    let rep = h.runner.tick(now_ms, None, &[], None, None, None, None, false, true);
+    if rep.is_clean { 1 } else { 0 }
+}
+
 /// Frees a C string allocated by `maelstrom_execute_cli`.
 ///
 /// # Safety

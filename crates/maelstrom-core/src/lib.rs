@@ -52,7 +52,7 @@ pub use normalized_interaction::{
     InteractionError, InteractionViewport, MotionProfile, NormalizedInteractionScaler,
 };
 pub use primitives::{
-    InteractFilter, InteractPhase, InteractPrimitive, ObservePredicate, PathTarget,
+    EventBuffer, InteractFilter, InteractPhase, InteractPrimitive, ObservePredicate, PathTarget,
     PrimitiveCommand, SoftPathTo,
 };
 pub use routine_graph::{

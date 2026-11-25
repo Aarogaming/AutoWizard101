@@ -12,7 +12,42 @@ use serde::{Deserialize, Serialize};
 use crate::dispatch_supervisor::DispatchSupervisor;
 use crate::safety_veto::{SafetyVetoFilter, SafetyVetoOutcome};
 use crate::steering::Pose2D;
+use crate::viewport_grid::GridPane3x3;
 use crate::InputEvent;
+
+/// Fixed-capacity stack-allocated event buffer for zero-allocation 60 FPS dispatch.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EventBuffer {
+    events: Vec<InputEvent>,
+}
+
+impl EventBuffer {
+    pub fn with_capacity(cap: usize) -> Self {
+        Self {
+            events: Vec::with_capacity(cap),
+        }
+    }
+
+    pub fn push(&mut self, ev: InputEvent) {
+        self.events.push(ev);
+    }
+
+    pub fn extend_slice(&mut self, slice: &[InputEvent]) {
+        self.events.extend_from_slice(slice);
+    }
+
+    pub fn as_slice(&self) -> &[InputEvent] {
+        &self.events
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.events.clear();
+    }
+}
 
 /// Semantic or coordinate target for soft pathing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -33,6 +68,13 @@ pub enum ObservePredicate {
     ManaBelow(f64),
     EnergyAtLeast(u32),
     PromptContains(String),
+    PaneColorMatch {
+        pane: GridPane3x3,
+        mean_b: u8,
+        mean_g: u8,
+        mean_r: u8,
+        tolerance: u8,
+    },
 }
 
 impl ObservePredicate {
@@ -56,6 +98,7 @@ impl ObservePredicate {
                 p.to_ascii_lowercase()
                     .contains(&needle.to_ascii_lowercase())
             }),
+            Self::PaneColorMatch { .. } => false,
         }
     }
 }

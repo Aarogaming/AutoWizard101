@@ -16,7 +16,7 @@ use maelstrom_core::steering::Pose2D;
 use maelstrom_core::InputEvent;
 
 use crate::autonomous_game_engine::VisualReflexInput;
-use crate::spellbook_controller_schema::{CardSchool, SpellbookCard};
+use crate::spellbook_controller_schema::{CardSchool, SpellbookCard, SpellbookFolio};
 
 /// Converts a W101 `VisualReflexInput` + pose/zone into a game-agnostic `ObservationSnapshot`.
 pub fn to_observation_snapshot(
@@ -109,6 +109,16 @@ impl AutoCardSynthesizer {
                 )
             })
             .collect()
+    }
+
+    /// Synthesizes cards from `trace` and registers them directly into `folio`.
+    pub fn populate_folio(trace: &DemonstrationTrace, folio: &mut SpellbookFolio) -> usize {
+        let cards = Self::synthesize_cards(trace);
+        let count = cards.len();
+        for card in cards {
+            folio.cards.push(card);
+        }
+        count
     }
 }
 
