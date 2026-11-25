@@ -71,3 +71,20 @@ Mirror `W101-FEED-CAPTURE-01` + the intellect-actions pattern:
 - Existing: `tools/game_packs.py` (schema 1+2, `load_pack`), `tools/game_pack_workshop.py`,
   `tools/evaluate_game_pack.py`, `tools/fixtures/game_packs/`, `ProjectMaelstrom/Utilities/
   W101PackAdapterLoader.cs`, `W101PackActionBinder.cs`, `W101AdapterOperation.cs`.
+
+## Audit note (pass 154, 2026-11-24, verified against code)
+
+Checked offline; nothing here was run live. Three statements above overreach:
+
+1. **The bounds in §1 are enforced only by the Python validator.** The key pattern `[A-Z0-9_]{1,32}` and the 1–1000 ms duration are
+   real, but they live in `tools/game_packs.py` `validate_pack` (lines 211–218). `W101PackAdapterLoader.Bind` never calls it. It re-parses the
+   JSON itself, silently skips any action missing `id`/`key`/`duration_ms`, and does no key or duration check; `GetInt32()` throws on a non-integer.
+   §2 ("binds a validated pack") is therefore a precondition on the caller, not something the loader enforces, so "fail-closed" does not hold
+   at the C# boundary.
+2. **"Slice 1 done: `2abcfe21`" cites the wrong commit.** `2abcfe21` is a 3-line tweak (2 insertions, 1 deletion) to the loader. The loader was
+   added in `b52c77a2` and the binder in `0232663d`.
+3. **The loader has no test.** No test references `W101PackAdapterLoader`; `a7f4e6ea` removed the one loader test as "covered by admission/binder
+   tests", but those exercise the binder and adapter, not `Bind(packPath, …)` or its malformed-pack behaviour. Gates G1–G3 in §3 are not evidenced
+   for the loader.
+
+Not checked: that `evaluate_game_pack.py` and the replayer implement G3 as described.
