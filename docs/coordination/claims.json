@@ -6078,6 +6078,16 @@
         "docs/coordination/results/CORE-CATALOG-PARITY-AUDIT-01.md"
       ],
       "notes": "Owner-directed 2026-11-23 rolling-task-list item (G12): MCP-vs-native catalog parity audit. Focused reads: JobFactCatalog IDs/producers (live), MCP TOOL_CLASSES map. Findings (P1 MCP=3-class-minimal, P2 native~30 facts w/ producers; asymmetries noted). AUTHORITY: the one doc. NOT AUTHORIZED: refactor catalogs, implement the missing mapping (follow-up claims), live work, releasing."
+    },
+    {
+      "task_id": "CORE-REACTION-LATENCY-HARNESS-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/W101_REACTION_LATENCY_HARNESS.md"
+      ],
+      "notes": "2026-11-23 rolling G6: reaction-latency harness spec (capture→perception→decision→input→observed-response p50/p95/p99 + worst; controlled targets Dodge + Reflex). AUTHORITY: doc. NOT AUTHORIZED: implementing the measurement driver, live runs, releasing."
     }
   ]
 }
