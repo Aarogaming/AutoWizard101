@@ -44,11 +44,12 @@ public class W101AdapterAdmissionTests
     }
 
     [Fact]
-    public void W101Adapter_ComposesProviderSeams()
+    public void PackActionBinder_BindsAndAdmits()
     {
-        var adapter = new W101Adapter(workspace: "/tmp/ws", dataRoot: "/tmp/data");
-        Assert.IsAssignableFrom<IGameIdentityProvider>(adapter.Identity);
-        Assert.IsAssignableFrom<IGameKnowledgeProvider>(adapter.Knowledge);
-        Assert.NotEmpty(adapter.Knowledge.Facts); // target-gated: Perception/Actions need Attach + lease
+        var binder = new W101PackActionBinder(new W101ActionProvider(Identity(), DesktopInputActuator.CreateSimulation(out var _e)));
+        var bound = binder.Bind([("walk", "W", 50), ("turn", "A", 100)]);
+        Assert.Equal(2, bound.Count);
+        var receipt = binder.DispatchAsync(bound[0], Ctx(), default).GetAwaiter().GetResult();
+        Assert.False(receipt.Sent); // no lease admitted yet
     }
 }
