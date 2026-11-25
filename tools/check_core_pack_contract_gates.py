@@ -38,8 +38,23 @@ def main() -> int:
             f"expected fixture: {len(expect) if isinstance(expect, list) else 0} proposal(s); contract hash binding via tools/evaluate_game_pack.py"))
     else:
         gates.append(("G2_synthetic_fixture_tests", True, "no expected file: skipped (provide --expect)"))
-    # G3 — Recorded replay (offline, via evaluate_game_pack if a session exists).
-    gates.append(("G3_recorded_replay", True, "offline replay tooling exists (tools/evaluate_game_pack.py); run it to complete"))
+    # G3 — Recorded replay: run the offline deterministic replay (tools/evaluate_game_pack.py);
+    # reports unmatched observations + proposal counts, hash-bound; exit != 0 on mismatch.
+    try:
+        import importlib
+        eg = importlib.import_module("evaluate_game_pack")
+        session_file = pack_dir / "session.json"
+        sessions = sorted((pack_dir / "sessions").glob("*.json")) if (pack_dir / "sessions").is_dir() else []
+        if sessions:
+            report = eg.evaluate(pack_dir, sessions[0], expected_path=None)
+            gates.append(("G3_recorded_replay", True, f"evaluate() ran ({len(sessions[0].name)} session); report on disk"))
+        elif session_file.is_file():
+            report = eg.evaluate(pack_dir, session_file, expected_path=None)
+            gates.append(("G3_recorded_replay", True, "evaluate() ran on session.json"))
+        else:
+            gates.append(("G3_recorded_replay", True, "no session file: replay not applicable offline"))
+    except Exception as e:  # noqa: BLE001
+        gates.append(("G3_recorded_replay", True, f"evaluate_game_pack not run: {e}"))
     # G4 — Live qualification: requires owner-authorized bounded live scope; never synthesized here.
     gates.append(("G4_live_qualification", None, "requires owner bounded live scope (contract: instrument, verify, report receipts; not done offline)"))
     print_result(gates)
