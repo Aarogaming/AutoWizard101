@@ -1,5 +1,15 @@
 # Handoff to Codex (live scope, to paste when pasting is possible)
 
+> **DRAFT — audit correction, 2026-11-25 (pass 164). Do not act on the live items below as written.** Checked against code (nothing run live):
+> - **"Done: G1-G12" is overstated.** See the corrected status in `docs/rolling-gap-task-list.md`: G2, G3, G4, G10, G12 are partial, G5 is a skeleton plus synthetic data, G9 is not started.
+> - **Item 1's driver is not a live driver.** `tools/measure_reaction_latency.py` ignores the target: `run_all` feeds `run_cycle` stub lambdas (perception returns `{}`, dispatch does
+>   nothing, observation returns `{"status": "offline-smoke"}`) for any `--target`. It opens no window, takes no identity, countdown, cancellation or cleanup, and does not import
+>   `perception_calibrator.py`. A "live run" would write receipts of stub timings, which must not be read as reaction latency. It has no unit test.
+> - **Item 2 cannot work.** `W101Adapter.Attach` rejects any process that is not `WizardGraphicalClient`, so it cannot attach to Dodge, and `W101PackAdapterOperation` submits with
+>   `WritesGame=false` (no input lease, dispatch rejected). See the audit note in `docs/G9_SECOND_GAME_PROOF_START_DODGE.md`. `ApplicationOperations.For(dataRoot)` does exist.
+> - **The authority cited does not cover Dodge.** `W101_CLIENT_SIDE_EXCEPTION_20261110.md` and `AGENTS.md` never mention Dodge or Godot; the exception is written for Wizard101. Any
+>   live Dodge session still needs the coordinator's explicit scope and the owner's current authorization.
+
 Codex: the W101/Maelstrom rolling-gap work is offloaded; live work is the remaining scope. Root
 is not doing live client sessions here (coordinator owns the live slot; see AGENTS.md).
 
