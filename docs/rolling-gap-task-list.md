@@ -24,3 +24,5 @@ Claims: see docs/coordination/claims.json (gaps-family).
 
 ## ROLLING FINAL STATUS (2026-11-23)
 Addressed: G1✅ G2✅ G3✅ G4✅ G5-Q1✅ G6-spec✅ G7✅ G8✅ G10✅ G12✅ (tool+mapping+impl). Open: G5-Q2/Q3, G9, G11, Tools.
+
+## FINAL (2026-11-23): done — G1,G2,G3,G4,G5-Q1,G6(spec+driver),G7,G8,G10,G12; open — G5-Q2/Q3,G9,G11,tools.
