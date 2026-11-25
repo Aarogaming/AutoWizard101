@@ -33,23 +33,23 @@ public class W101AdapterAdmissionTests
     }
 
     [Fact]
-    public void Action_DispatchKeyRejectedWithoutLease_SentFalse()
+    public async Task Action_DispatchKeyRejectedWithoutLease_SentFalse()
     {
         var actuator = DesktopInputActuator.CreateSimulation(out var events);
         var provider = new W101ActionProvider(Identity(), actuator);
         Assert.False(provider.CanDispatch);
-        var receipt = provider.DispatchKeyAsync(Ctx(), "W", 50, default).GetAwaiter().GetResult();
+        var receipt = await provider.DispatchKeyAsync(Ctx(), "W", 50, default);
         Assert.False(receipt.Sent);
         Assert.Empty(events);
     }
 
     [Fact]
-    public void PackActionBinder_BindsAndAdmits()
+    public async Task PackActionBinder_BindsAndAdmits()
     {
         var binder = new W101PackActionBinder(new W101ActionProvider(Identity(), DesktopInputActuator.CreateSimulation(out var _e)));
         var bound = binder.Bind([("walk", "W", 50), ("turn", "A", 100)]);
         Assert.Equal(2, bound.Count);
-        var receipt = binder.DispatchAsync(bound[0], Ctx(), default).GetAwaiter().GetResult();
+        var receipt = await binder.DispatchAsync(bound[0], Ctx(), default);
         Assert.False(receipt.Sent); // no lease admitted yet
     }
 }
