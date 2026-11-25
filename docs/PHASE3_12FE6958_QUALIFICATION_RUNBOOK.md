@@ -67,3 +67,17 @@ No live run, no build-slot invocation, no patch applied, no installed-file write
 no allowlist/promotion decision. All five offline checks above are the prepared evidence.
 
 Claims: `RUST-INTEGRATION-PLAN-01` (plan) / `RUST-PHASE3-PREP-01` (this runbook).
+
+## One-command evidence gate (2026-11-25)
+
+`python tools/post_patch_gate.py --exe <client.exe> --build <sha256> --ledger
+.local/hypothesis-ledger-12fe6958.json --environment-snapshot
+.local/artifacts/environment-snapshot.json --registry <registry> --output <report>`
+composes: image hash, `w101_hook_signature_scan.py`, the prebuilt Rust `--preflight`,
+hypothesis-ledger blockers, optional `wizdiff` patch-XML diff, optional update-hash report,
+and backend-registry ingest. Never runs live, installs a hook, triggers a build or changes a
+pin/allowlist; absent inputs are `skip`, not `fail`.
+
+Verified on the installed client: image/pre-screen/Rust preflight `ok`, ledger `fail`
+(458 holds, 10 broken, 4 investigating), overall `ok: false` — correctly not promotable.
+`tools/tests/test_post_patch_gate.py`: 4/4.
