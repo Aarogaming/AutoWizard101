@@ -329,3 +329,18 @@ no cutscene, no zone change, no teaching recorder.
   10 windows. Phase 3 (an after-walk confirmation) was not separately reported; the walk through the door stands in for it.
 - **Status of the hard stop:** narrowed, not lifted by Claude: pose context may be used again only in supervised runs the owner approves per run, never
   cycled during scripted dialogue or cutscenes, and never unattended, until more cycles accumulate without incident.
+
+### 2026-11-25 - step 7, instruction-level fingerprints for the 35 still-open hypotheses (offline, during server maintenance)
+
+- **Method:** read-only Ghidra script `DumpFunctionFingerprints.java` (both projects, `-noanalysis -readOnly`): each instruction with every address replaced
+  by what it references (literal text, import name read from the IAT hint/name entry, callee identified by its first 16 instructions, data bytes, or a
+  local offset). `compare_fingerprints.py` and `check_data_bases.py` in `.local/claude-runs/20261125-all-review/`.
+- **Results:** 12 identical at the instruction level; 9 with identical instructions whose differing data references hold the same literal (up to its NUL),
+  constant or pointer, i.e. only the string pool was reordered; 3 more equivalent modulo string-pool tails, an undefined 10-byte zero-init constructor and
+  a demangled-vs-mangled import name -> 24 `holds`. `CombatPlanningPhaseWindow::SendCombatMove` -> `broken` (field 0x40c -> 0x414, the same +8 control-base
+  growth). The three "removed" functions are not removed: they sit unnamed at the addresses the code shift predicts and their jump tables moved by exactly
+  the region delta, but the new project stops disassembling at their switch (switch analysis off), so they stay `investigating`.
+- **Ledger now:** 453 `holds`, 9 `broken`, 10 `investigating`, 0 `open`; 19 of 472 block promotion. Still investigating: `ClientCinematicActor::ProcessDamageEvent`,
+  `GameClient::AppCloseConnection`, `PermanentShop::Exit`, `ResourceManager::Load`, `WizardNameCodec::UnpackName` (large instruction differences),
+  `WizardGraphicalClient::CommandTestZone` (a table base and one import unresolved), `WizardGraphicalClient::SetServerNameInWindowTitle` (a one-byte load reads
+  ':' vs 'r'), and the three switch functions. Resolving most of these needs switch recovery in the new project, which crashed the original analysis.
