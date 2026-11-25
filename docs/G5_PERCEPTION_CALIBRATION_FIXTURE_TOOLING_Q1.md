@@ -29,10 +29,11 @@ def load_calib(game_id) -> ReaderCalib | None
 - **No calibration data exists.** There is no `games/` directory and no `calib.json` for any game, so `list` prints nothing and `show w101` prints
   `null`. The heading "Live calib params (W101)" and the table below it are a to-do list, not measured values; the pose and combat rows say TBD.
 - **Nothing uses it.** `load_calib` / `perception_calibrator` appear nowhere in `tools/` except the module itself, so no reader reads these params.
-- **No test.** The DoD says "tested by a unit test"; there is none (`tools/tests` has no calibrator test).
-- **"Typed access" and "versioned" are not delivered.** The file has no version field. Running the loader on test files: a wrong-typed value
-  (`"pose_gain": "fast"`) is accepted silently; `[1, 100]` for a tuple field stays a list; a JSON file that is a list raises `AttributeError`; a key
-  named `__init__` raises `TypeError` (the `hasattr` filter lets dunder names through). Unknown keys are silently dropped, so a misspelled param is ignored.
+- **Test and loader (updated in pass 161).** When this note was written there was no test, and the loader accepted a wrong-typed value
+  (`"pose_gain": "fast"`), left `[1, 100]` as a list, dropped misspelled keys, and raised `AttributeError` / `TypeError` on a list file or an `__init__` key.
+  Pass 161 made the loader strict (`CalibError` for a non-object, unknown key, wrong type, bad range, non-finite number, bad game id, or oversize file;
+  tuples normalized) and added `tools/tests/test_perception_calibrator.py` (17 tests, temp files only). Still true: **no version field**, so "versioned"
+  is not delivered, and there is no data and no consumer.
 - **The `layout_id` row is mislabeled.** `ReaderCalib.layout_id` is described in the code as a "pose/combat reader profile override", while the table
   attributes it to `w101_ui_tree.py`'s `profile_for(image)`. `profile_for` does exist and returns `r13-current` / `r15-archived`, but it selects by the
   client image hash inside the worker; it does not read any calibration file.
