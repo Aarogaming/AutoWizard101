@@ -45,6 +45,7 @@ G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f
 - Remaining: G5 calib params + negative datasets (need G6 live runs), G6 live runs + G9 Dodge proof (Codex — `docs/ROLLING_LIVE_CODEX_HANDOFF.md`), G11 packaging script-list addition + in-app UI integration (packaging owner / native follow-up).
 
 ## COMBAT ROLLING (2026-11-25, W101-DUELING-DIEGO)
+- Rust vision fusion (root, 2026-11-25): `combat_fusion::fuse` — host telemetry + pixel-first hand vision, qualification preserved and conflicts reported; 4/4 tests incl. recorded-snapshot offline tick.
 - Post-patch gate (root, 2026-11-25): `tools/post_patch_gate.py` — one offline command composing hash/PE/Rust preflight/ledger/wizdiff/update-hash/registry; 4/4 tests; real run on 12fe6958 correctly reports not promotable.
 - Rust integration Phase 3 (root, 2026-11-25): `docs/PHASE3_12FE6958_QUALIFICATION_RUNBOOK.md` — offline prep done (draft 30/30, PE pre-screen pass, ledger 458/10/4); coordinator build-slot + owner-scoped paired observation still pending.
 - Wizard auto-populate (root, 2026-11-25): `tools/wizard_onboarding.py` — fills WizardProfile only when reviewed identity + backend stats exist (Id/Name/VerifiedCharacterId from characterKey, School/Level from backend); fails closed with a reason otherwise; 4/4 tests.

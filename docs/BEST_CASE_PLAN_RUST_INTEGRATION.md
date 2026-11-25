@@ -112,3 +112,13 @@ Python PE pre-screen `signatures-match`, Rust preflight parity (exit 0), ledger 
 apply 50-line patch → update `W101CombatRuntime.FieldReaderSha256` → reviewed UI-tree layout
 selection (lines 617/1584) → rebuild in build slot → owner-scoped paired observation →
 resolve hypotheses → promotion decision. No live/build-slot work by root.
+
+## Vision fusion — DONE (commit above)
+
+`maelstrom-platform::combat_fusion::fuse(host, frame, rects)` combines qualified host facts
+(`HostTelemetry`) with `maelstrom-reflex::combat_hand_vision` candidates. Occupancy/castability
+stay visual candidates; host `in_combat`/`native_idle` stay observed; disagreements become
+reported conflicts (`visual-occupied-but-host-not-in-combat`, `native-idle-but-visual-occupied`,
+`host-in-combat-but-no-visual-slots`) and are never silently resolved. 4/4 tests, including a
+recorded-snapshot + synthetic-frame offline tick; workspace check clean. No live frame, hook
+or input; wizard school remains engine config.
