@@ -6335,6 +6335,65 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatEngineComparisonTests.cs"
       ],
       "notes": "2026-11-25 M3 engine settle: S1/S3 agree (60.0 dmg, unaffordable card), S2 diverges 100x on blade units (Rust fractional 0.35 vs C# percent 35.0). Pin tests on both sides assert 60->81. Canonical= C# for live path (receipts), Rust retained for actuation. Boundary rule: rust = csharp_percent/100. AUTHORITY: doc+tests. NOT AUTHORIZED: cross-engine refactor, live dispatch."
+    },
+    {
+      "task_id": "COMBAT-READER-JOIN-M4",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "W101-DUELING-DIEGO",
+      "owned_paths": [
+        "tools/verify_combat_decision.py",
+        "tools/tests/test_verify_combat_decision.py"
+      ],
+      "notes": "2026-11-25 M4: offline verification join — engine decision (Rust PlayCard or C# SimulationTurnResult shape) cross-checked against w101_combat_reader observation (slot observed, name match, castable, qualification present). 11/11 stdlib tests, black clean, CLI smoke exit 0. AUTHORITY: tool+tests. NOT AUTHORIZED: live capture, touching SHA-pinned readers."
+    },
+    {
+      "task_id": "WIZARD-PROFILE-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "W101-DUELING-DIEGO",
+      "owned_paths": [
+        "docs/WIZARD_ONBOARDING.md",
+        "tools/wizard_profile.py",
+        "tools/tests/test_wizard_profile.py"
+      ],
+      "notes": "2026-11-25: wizard profile + onboarding naming. WizardProfile (SchemaVersion/Id/Name/School/LastKnownLevel/VerifiedCharacterId/Houses) exists in WizardProfileStore; VerifiedCharacterId IS the \"wizard owner ID\" the battle visit needs. tools/wizard_profile.py mirrors WizardProfileStore.Validate bounds + the 7 schools; 6/6 tests, black clean, CLI smoke ok. AUTHORITY: doc+tool+tests. NOT AUTHORIZED: live reads."
+    },
+    {
+      "task_id": "WIZARD-LIVE-IDENTITY-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "W101-DUELING-DIEGO",
+      "owned_paths": [
+        "docs/WIZARD_LIVE_IDENTITY_ATTEMPT.md",
+        "tools/probe_wizard_identity_live.py"
+      ],
+      "notes": "2026-11-25: memory-only live identity probe (no UI/capture). Running build digest d69eb1bb/00fbb2ad matches neither reviewed w101_identity profile -> reader fails closed, no characterKey. Digest of live module memory changed between reads; pin on-disk digest instead. AUTHORITY: read-only probe+doc. NOT AUTHORIZED: hook activation, live dispatch, adding new reviewed profiles."
+    },
+    {
+      "task_id": "WIZARD-AUTOPOPULATE-01",
+      "state": "released",
+      "owner": "root",
+      "workstream_id": "W101-DUELING-DIEGO",
+      "owned_paths": [
+        "tools/wizard_onboarding.py",
+        "tools/tests/test_wizard_onboarding.py"
+      ],
+      "notes": "2026-11-25: auto-populate WizardProfile from reviewed identity (characterKey) + backend stats (school/level) when available; fails closed with reason otherwise (no invented values). 4/4 stdlib tests, black clean, CLI smoke ok + written profile validates. AUTHORITY: tool+tests. NOT AUTHORIZED: live extraction, hooks, fabricating backend data. | 2026-11-25: superseded by BACKEND-REGISTRY-01 (auto-populate now ingests into registry)."
+    },
+    {
+      "task_id": "BACKEND-REGISTRY-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/BACKEND_CONTEXT_REGISTRY.md",
+        "tools/backend_registry.py",
+        "tools/tests/test_backend_registry.py",
+        "tools/wizard_onboarding.py",
+        "tools/tests/test_wizard_onboarding.py"
+      ],
+      "notes": "2026-11-25: backend context registry core — qualified/build-pinned entries, version, events, atomic save; wizard auto-populate ingests into wizard.profile. 5+5 stdlib tests, black clean, CLI smoke verified. AUTHORITY: tool+tests+doc. NOT AUTHORIZED: pipe transport, consumer migration, live memory reads."
     }
   ]
 }
