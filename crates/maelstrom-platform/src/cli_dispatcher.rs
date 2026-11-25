@@ -12,6 +12,9 @@ pub enum CliCommand {
     Primitive(PrimitiveCommand),
     RecordStart(String),
     RecordStop,
+    RecordSave(String),
+    RecordLoad(String),
+    Intent(String),
     Replay,
     Pause,
     Resume,
@@ -95,11 +98,32 @@ pub fn parse_cli_command(line: &str) -> Result<CliCommand, String> {
                 Ok(CliCommand::RecordStart(final_name.to_string()))
             } else if rest.eq_ignore_ascii_case("stop") {
                 Ok(CliCommand::RecordStop)
+            } else if let Some(path) = rest.strip_prefix("save") {
+                let p = path.trim().trim_matches('"');
+                if p.is_empty() {
+                    Err("Usage: record save <path>".to_string())
+                } else {
+                    Ok(CliCommand::RecordSave(p.to_string()))
+                }
+            } else if let Some(path) = rest.strip_prefix("load") {
+                let p = path.trim().trim_matches('"');
+                if p.is_empty() {
+                    Err("Usage: record load <path>".to_string())
+                } else {
+                    Ok(CliCommand::RecordLoad(p.to_string()))
+                }
             } else {
-                Err("Usage: record start <name> | record stop".to_string())
+                Err("Usage: record start <name> | record stop | record save <path> | record load <path>".to_string())
             }
         }
         "replay" => Ok(CliCommand::Replay),
+        "intent" => {
+            if rest.is_empty() {
+                Err("Usage: intent <amber|...>".to_string())
+            } else {
+                Ok(CliCommand::Intent(rest.trim_matches('"').to_string()))
+            }
+        }
         "stop" | "quit" | "exit" => Ok(CliCommand::Stop),
         "status" => Ok(CliCommand::Status),
         "help" | "?" => Ok(CliCommand::Help),

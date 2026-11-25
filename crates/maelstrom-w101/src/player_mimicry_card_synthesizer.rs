@@ -120,6 +120,36 @@ impl AutoCardSynthesizer {
         }
         count
     }
+
+    /// Compiles a `DecomposedIntentPlan` directly into playable `SpellbookCard`s in `folio`.
+    pub fn populate_folio_from_intent(
+        plan: &crate::intent_decomposer::DecomposedIntentPlan,
+        folio: &mut SpellbookFolio,
+    ) -> usize {
+        let count = plan.commands.len();
+        for (idx, prim) in plan.commands.iter().enumerate() {
+            let (title, school) = match prim {
+                PrimitiveCommand::SoftPath(_) => (
+                    alloc::format!("Intent Path #{}", idx + 1),
+                    CardSchool::Balance,
+                ),
+                PrimitiveCommand::Interact(_) => (
+                    alloc::format!("Intent Interact #{}", idx + 1),
+                    CardSchool::Myth,
+                ),
+                PrimitiveCommand::RunCard(name) => (name.clone(), CardSchool::Fire),
+                _ => (alloc::format!("Intent Step #{}", idx + 1), CardSchool::Sun),
+            };
+            folio.cards.push(SpellbookCard::new(
+                alloc::format!("intent_card_{}", idx + 1),
+                &title,
+                0,
+                100,
+                school,
+            ));
+        }
+        count
+    }
 }
 
 #[cfg(test)]

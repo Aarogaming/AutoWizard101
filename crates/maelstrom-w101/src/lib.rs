@@ -26,6 +26,7 @@ pub mod domain_subsystem;
 pub mod fishing_domain;
 pub mod fishing_session_orchestrator;
 pub mod gardening_session_orchestrator;
+pub mod intent_decomposer;
 pub mod ladder_interlock_engine;
 pub mod minigame_domain;
 pub mod navigation_session_orchestrator;

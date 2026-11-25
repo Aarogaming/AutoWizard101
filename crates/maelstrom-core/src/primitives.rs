@@ -16,36 +16,62 @@ use crate::viewport_grid::GridPane3x3;
 use crate::InputEvent;
 
 /// Fixed-capacity stack-allocated event buffer for zero-allocation 60 FPS dispatch.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct EventBuffer {
-    events: Vec<InputEvent>,
+    events: [Option<InputEvent>; 16],
+    len: usize,
+}
+
+impl Default for EventBuffer {
+    fn default() -> Self {
+        Self {
+            events: [
+                None, None, None, None, None, None, None, None,
+                None, None, None, None, None, None, None, None,
+            ],
+            len: 0,
+        }
+    }
 }
 
 impl EventBuffer {
-    pub fn with_capacity(cap: usize) -> Self {
-        Self {
-            events: Vec::with_capacity(cap),
-        }
+    pub fn with_capacity(_cap: usize) -> Self {
+        Self::default()
     }
 
     pub fn push(&mut self, ev: InputEvent) {
-        self.events.push(ev);
+        if self.len < 16 {
+            self.events[self.len] = Some(ev);
+            self.len += 1;
+        }
     }
 
     pub fn extend_slice(&mut self, slice: &[InputEvent]) {
-        self.events.extend_from_slice(slice);
+        for ev in slice {
+            self.push(ev.clone());
+        }
     }
 
-    pub fn as_slice(&self) -> &[InputEvent] {
-        &self.events
+    pub fn len(&self) -> usize {
+        self.len
     }
 
     pub fn is_empty(&self) -> bool {
-        self.events.is_empty()
+        self.len == 0
     }
 
     pub fn clear(&mut self) {
-        self.events.clear();
+        for slot in &mut self.events[..self.len] {
+            *slot = None;
+        }
+        self.len = 0;
+    }
+
+    pub fn to_vec(&self) -> Vec<InputEvent> {
+        self.events[..self.len]
+            .iter()
+            .filter_map(|e| e.clone())
+            .collect()
     }
 }
 

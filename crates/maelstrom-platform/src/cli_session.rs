@@ -100,6 +100,46 @@ impl CliSessionExecutor {
                     cycle_report: None,
                 })
             }
+            CliCommand::RecordSave(path) => {
+                let mut lines = Vec::with_capacity(self.last_synthesized_cards.len());
+                for c in &self.last_synthesized_cards {
+                    match c {
+                        PrimitiveCommand::SoftPath(maelstrom_core::primitives::PathTarget::Zone(z)) => {
+                            lines.push(format!("goto \"{}\"", z));
+                        }
+                        PrimitiveCommand::Interact(_) => lines.push("interact".to_string()),
+                        PrimitiveCommand::RunCard(name) => lines.push(format!("card run \"{}\"", name)),
+                        _ => {}
+                    }
+                }
+                std::fs::write(&path, lines.join("\n")).map_err(|e| format!("Write error: {}", e))?;
+                Ok(CliExecutionReport {
+                    output_text: format!(
+                        "Saved {} synthesized card(s) to '{}'.",
+                        lines.len(),
+                        path
+                    ),
+                    should_exit: false,
+                    cycle_report: None,
+                })
+            }
+            CliCommand::RecordLoad(path) => {
+                let data = std::fs::read_to_string(&path)
+                    .map_err(|e| format!("Read error: {}", e))?;
+                let mut cards = Vec::new();
+                for l in data.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                    if let Ok(CliCommand::Primitive(p)) = parse_cli_command(l) {
+                        cards.push(p);
+                    }
+                }
+                let count = cards.len();
+                self.last_synthesized_cards = cards;
+                Ok(CliExecutionReport {
+                    output_text: format!("Loaded {} synthesized card(s) from '{}'.", count, path),
+                    should_exit: false,
+                    cycle_report: None,
+                })
+            }
             CliCommand::Replay => {
                 if self.last_synthesized_cards.is_empty() {
                     return Err("No synthesized cards available to replay.".to_string());
@@ -112,6 +152,24 @@ impl CliSessionExecutor {
                     out.output_text
                 );
                 Ok(out)
+            }
+            CliCommand::Intent(goal) => {
+                if goal.eq_ignore_ascii_case("amber") {
+                    let profile = maelstrom_w101::intent_decomposer::WizardProfile::default();
+                    let plan = maelstrom_w101::intent_decomposer::IntentDecomposer::decompose_amber(&profile);
+                    let count = plan.commands.len();
+                    self.last_synthesized_cards = plan.commands;
+                    Ok(CliExecutionReport {
+                        output_text: format!(
+                            "Intent 'amber' decomposed to {:?} ({} step(s) queued; run 'replay' to start).",
+                            plan.selected_tier, count
+                        ),
+                        should_exit: false,
+                        cycle_report: None,
+                    })
+                } else {
+                    Err(format!("Unknown intent '{}'. Try 'intent amber'.", goal))
+                }
             }
             CliCommand::Stop => {
                 let ev = runner.engine_mut().emergency_stop(now_ms);
