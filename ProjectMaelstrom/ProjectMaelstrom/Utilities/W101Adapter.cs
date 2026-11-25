@@ -9,16 +9,16 @@ internal sealed class W101Adapter : IGameAdapter
 {
     private readonly string _workspace;
     private readonly string _dataRoot;
-    private readonly DesktopInputActuator _actuator = DesktopInputActuator.CreateSimulation(out var _simEvents);
+    private readonly DesktopInputActuator _actuator;
+    private volatile GameTargetIdentity? _target;
     private readonly Lazy<W101PerceptionProvider> _perception;
     private readonly Lazy<W101ActionProvider> _actions;
-    private volatile GameTargetIdentity? _target;
 
     internal W101Adapter(string workspace, string dataRoot)
     {
         _workspace = workspace;
         _dataRoot = dataRoot;
-        _actuator = new Lazy<DesktopInputActuator>(DesktopInputActuator.CreateSimulation);
+        _actuator = DesktopInputActuator.CreateSimulation(out var _simEvents);
         Identity = new W101IdentityProvider();
         Knowledge = new W101KnowledgeProvider();
         _perception = new Lazy<W101PerceptionProvider>(
