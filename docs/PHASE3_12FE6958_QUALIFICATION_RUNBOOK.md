@@ -31,8 +31,10 @@ game files. Coordinator owns the build slot; Claude owns the live session. Backe
    to `tools/w101_combat_reader.py`. Review the 50-line diff; do not hand-edit the file.
 2. **Update the native pin** — recompute SHA-256 of the patched reader and replace
    `W101CombatRuntime.FieldReaderSha256` in `ProjectMaelstrom/Utilities/W101CombatRuntime.cs:34`
-   (current `2c4047bc…`). This pin also guards pose-context runs via `W101CombatEntry.cs`,
-   `W101LiveBattleVisit.cs` and `W101NavigationVisit.cs` — a partial update breaks those.
+   (current `2c4047bc…`). The same constant is checked in `W101UiTreeOperation.cs` (lines ~123 and
+   ~136: every `ui-tree-watch` with pose or combat context), `W101CombatEntry.cs`, `W101LiveBattleVisit.cs`
+   and `W101NavigationVisit.cs` — a partial update breaks those. (Pass 174: `W101UiTreeOperation.cs` was
+   missing from this list.)
 3. **Reviewed UI-tree layout selection** — change `tools/w101_ui_tree.py:617,1584` so the
    `deimos-12fe6958-draft` layout is selected only on build `12fe6958…`, with the other builds
    unchanged. This is a separate reviewed change, not part of the reader patch.
