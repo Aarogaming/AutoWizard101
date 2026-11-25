@@ -104,4 +104,17 @@ public class W101CombatEngineComparisonTests
             Assert.Equal(expected, value, 3);
         }
     }
+
+    // M3 DoT comparison: C# reports initial hit and DoT sum separately; DoTRounds is not applied.
+    [Fact]
+    public void M3_DumpDotScenarioForComparison()
+    {
+        var card = new CombatCardState("Fire Dragon", "Fire", "Attack", PipCost: 7,
+            BaseDamage: 0, DoTDamage: 100, DoTRounds: 3, HandIndex: 1);
+        var values = ModernCombatCalculator.CalculateDetailedDamage(Player(), Enemy(), card);
+        Console.WriteLine($"M3-CSHARP dot_initial={values.InitialHit:F1} dot_sum={values.TotalDotDamage:F1} total={values.FinalTotalDamage:F1}");
+        Assert.Equal(0.0, values.InitialHit, 3);
+        Assert.Equal(100.0, values.TotalDotDamage, 3);
+        Assert.Equal(100.0, values.FinalTotalDamage, 3);
+    }
 }

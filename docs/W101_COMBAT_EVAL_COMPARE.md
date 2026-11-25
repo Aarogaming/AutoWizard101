@@ -87,9 +87,22 @@ C#-only mechanics: gear soft cap above 150%, pierce/shields, flat damage/resist,
 Rust-only: depleting wards, boss damage-cap cheats, resist curve above 0.5, shadow transformations.
 Neither set has been cross-validated; do not assume parity outside the table above.
 
+### M3 DoT comparison (2026-11-25)
+
+| Scenario | Rust | C# | Verdict |
+| --- | --- | --- | --- |
+| Boss requires DoT, hand has Big Hit 500 + Fire Dragon 100 | selects `Fire Dragon`, `estimated_damage=100.0` | `InitialHit=0`, `TotalDotDamage=100`, `FinalTotalDamage=100` | totals agree |
+
+Structural difference: Rust folds the whole DoT into `base_damage` and reports one number; it
+cannot separate initial hit from over-time damage. C# reports the two components but its
+`CalculateDetailedDamage` does **not** apply `DoTRounds` (declared at `CombatCardState:25` and
+used only as a filter in `W101CombatPlanning.cs:105`) — so "3 rounds of 100" is not modeled as
+300. Neither engine's DoT timing is validated against the installed client.
+
 ### Still not compared
 
-DoT paths and the C#-only/Rust-only mechanics listed above remain open.
+The C#-only/Rust-only mechanics listed above have no counterpart to compare against; they stay
+documented, not assumed equivalent.
 
 ## Claims
 

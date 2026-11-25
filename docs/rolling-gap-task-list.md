@@ -45,6 +45,7 @@ G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f
 - Remaining: G5 calib params + negative datasets (need G6 live runs), G6 live runs + G9 Dodge proof (Codex — `docs/ROLLING_LIVE_CODEX_HANDOFF.md`), G11 packaging script-list addition + in-app UI integration (packaging owner / native follow-up).
 
 ## COMBAT ROLLING (2026-11-25, W101-DUELING-DIEGO)
+- M3 DoT check (root, 2026-11-25): Rust selects DoT card with total=100; C# reports initial=0 + dot=100 but does not apply DoTRounds; totals agree, timing semantics not client-validated.
 - Diego second-game data slice (root, 2026-11-25): `tools/diego_game_pack.py` — schema-2 pack from owner's saved Diego replay with documented A/S/D/W actions; held-out proposals resolved; 4/4 tests; candidate facts in backend registry. Live proof still pending.
 - M3 follow-up (root, 2026-11-25): gear/trap/resist/critical dumps + unit pins on both engines — numeric parity at 100/125/125/80/125, but percent-vs-fraction units and expected-vs-roll critical semantics differ; boundary rule generalized in `docs/W101_COMBAT_EVAL_COMPARE.md`.
 - Rust vision fusion (root, 2026-11-25): `combat_fusion::fuse` — host telemetry + pixel-first hand vision, qualification preserved and conflicts reported; 4/4 tests incl. recorded-snapshot offline tick.

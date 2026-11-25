@@ -1355,3 +1355,34 @@ fn m3_dump_defense_scenarios_for_comparison() {
         assert!((value - expected).abs() < 1e-6, "{name}: {value} != {expected}");
     }
 }
+
+// M3 DoT comparison: a boss requiring DoT must select the DoT card. Rust models the whole
+// DoT as base damage; C# separates initial hit from DoT sum. See docs/W101_COMBAT_EVAL_COMPARE.md.
+#[test]
+fn m3_dump_dot_scenario_for_comparison() {
+    let cheat = BossCheatRule::new(
+        "DoT only",
+        CheatTriggerCondition::SpellCastType(SpellCardType::DamageSingle),
+        CheatInterruptPhase::ImmediateReaction,
+        CheatEffect::RemoveWards,
+    )
+    .with_counter_constraint(CounterConstraint::RequireDamageOverTime);
+    let enemy = CombatantState::new(0, "Boss", MagicSchool::Death, 10000.0).with_cheat(cheat);
+    let hand = vec![
+        CombatCardCandidate::new(0, "Big Hit", MagicSchool::Fire, 8, SpellCardType::DamageSingle)
+            .with_damage(500.0),
+        CombatCardCandidate::new(1, "Fire Dragon", MagicSchool::Fire, 7, SpellCardType::DamageOverTime)
+            .with_damage(100.0),
+    ];
+    let decision = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0)
+        .evaluate_turn(&CombatPips::new(10, 0, 0), &hand,
+                       &CombatantState::new(4, "Hero", MagicSchool::Fire, 1000.0), &[enemy]);
+    match decision {
+        CombatDecision::PlayCard { spell_name, estimated_damage, .. } => {
+            println!("M3-RUST dot_selected={spell_name} total={estimated_damage:.1}");
+            assert_eq!(spell_name, "Fire Dragon");
+            assert_eq!(estimated_damage, 100.0);
+        }
+        other => panic!("expected DoT card, got {other:?}"),
+    }
+}
