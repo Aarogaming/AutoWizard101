@@ -2,8 +2,8 @@
 
 > **Status (audited 2026-11-20):** design specification with a small tested data model behind it. `crates/maelstrom-core/src/ontology.rs`
 > implements `ProvenanceTag`, `EntityEpistemicState` with TTL decay and a negative-evidence counter, fast-travel `Connector`
-> constructors, `MultiClientSigilBarrier`, `ZoneInstanceKey` and a drift counter that sets a `DegradationTier`, covered by 14 tests in
-> `tests/ontology_tests.rs`. Nothing outside those tests calls any of these features: no planner, actuator or host reads an entity's
+> constructors, `MultiClientSigilBarrier`, `ZoneInstanceKey` and a drift counter that sets a `DegradationTier`, covered by tests in
+> `tests/ontology_tests.rs` (14 when audited on 2026-11-20; 23 `#[test]` functions on 2026-11-25, all passing offline, including the NaN and Tier 2 latch tests added 2026-11-24). Nothing outside those tests calls any of these features: no planner, actuator or host reads an entity's
 > state, a connector, the barrier or the world model's tier, and no `RealityWorldModel` query looks at entities. There is no half-life or Bayesian arithmetic,
 > no IPC or SQLite bus, no countdown or timing rule, no safe halt and no code that reads provenance. The shortcut keys `Home`, `End`,
 > `Page Down`, `Page Up`, `Ctrl+O`, `Ctrl+T` and `Ctrl+Shift+Q` are documented game defaults (see
