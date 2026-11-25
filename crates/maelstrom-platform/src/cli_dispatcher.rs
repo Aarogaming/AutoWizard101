@@ -15,6 +15,8 @@ pub enum CliCommand {
     RecordSave(String),
     RecordLoad(String),
     Intent(String),
+    CombatDeckBuild(String),
+    JobDeckBuild(String),
     Replay,
     Pause,
     Resume,
@@ -81,11 +83,13 @@ pub fn parse_cli_command(line: &str) -> Result<CliCommand, String> {
             let inner_str = lparts.next().unwrap_or("").trim();
             let inner_cmd = parse_cli_command(inner_str)?;
             match inner_cmd {
-                CliCommand::Primitive(p) => Ok(CliCommand::Primitive(PrimitiveCommand::LoopUntil {
-                    condition: ObservePredicate::AlwaysTrue,
-                    max_iterations: max_iters,
-                    body: vec![p],
-                })),
+                CliCommand::Primitive(p) => {
+                    Ok(CliCommand::Primitive(PrimitiveCommand::LoopUntil {
+                        condition: ObservePredicate::AlwaysTrue,
+                        max_iterations: max_iters,
+                        body: vec![p],
+                    }))
+                }
                 _ => Err("Loop body must be a primitive or card command".to_string()),
             }
         }
@@ -94,7 +98,11 @@ pub fn parse_cli_command(line: &str) -> Result<CliCommand, String> {
         "record" => {
             if let Some(name) = rest.strip_prefix("start") {
                 let session = name.trim().trim_matches('"');
-                let final_name = if session.is_empty() { "default" } else { session };
+                let final_name = if session.is_empty() {
+                    "default"
+                } else {
+                    session
+                };
                 Ok(CliCommand::RecordStart(final_name.to_string()))
             } else if rest.eq_ignore_ascii_case("stop") {
                 Ok(CliCommand::RecordStop)
@@ -123,6 +131,30 @@ pub fn parse_cli_command(line: &str) -> Result<CliCommand, String> {
             } else {
                 Ok(CliCommand::Intent(rest.trim_matches('"').to_string()))
             }
+        }
+        "combat-deck" => {
+            let arg = rest
+                .strip_prefix("build")
+                .unwrap_or(rest)
+                .trim()
+                .trim_matches('"');
+            Ok(CliCommand::CombatDeckBuild(if arg.is_empty() {
+                "mob".into()
+            } else {
+                arg.to_string()
+            }))
+        }
+        "job-deck" => {
+            let arg = rest
+                .strip_prefix("build")
+                .unwrap_or(rest)
+                .trim()
+                .trim_matches('"');
+            Ok(CliCommand::JobDeckBuild(if arg.is_empty() {
+                "amber".into()
+            } else {
+                arg.to_string()
+            }))
         }
         "stop" | "quit" | "exit" => Ok(CliCommand::Stop),
         "status" => Ok(CliCommand::Status),

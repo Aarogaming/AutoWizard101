@@ -145,7 +145,10 @@ fn test_deckbook_overlay_lifecycle_and_hit_testing() {
 
     // 4. Click dock to expand book
     let ev1 = coord.handle_click(dock.x + 10, dock.y + 10);
-    assert_eq!(ev1, DeckbookOverlayEvent::ToggleBookRequested { expanded: true });
+    assert_eq!(
+        ev1,
+        DeckbookOverlayEvent::ToggleBookRequested { expanded: true }
+    );
     assert!(coord.is_book_expanded);
 
     // 5. Verify book bounds calculation

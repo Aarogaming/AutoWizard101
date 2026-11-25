@@ -18,8 +18,7 @@
 
 use maelstrom_core::viewport_grid::NormalizedPoint;
 use maelstrom_w101::{
-    CardFace, CardSchool, PageSide, SpellbookCard, SpellbookFolio,
-    SpellbookHitTarget, SpellbookTab,
+    CardFace, CardSchool, PageSide, SpellbookCard, SpellbookFolio, SpellbookHitTarget, SpellbookTab,
 };
 
 /// Win32 window extended style flags required for non-invasive, focus-preserving HUD overlay.
@@ -169,10 +168,7 @@ impl DeckbookVisibilityPolicy {
         target_hwnd: u64,
         foreground_hwnd: u64,
     ) -> bool {
-        target_is_current
-            && !is_minimized
-            && target_hwnd != 0
-            && target_hwnd == foreground_hwnd
+        target_is_current && !is_minimized && target_hwnd != 0 && target_hwnd == foreground_hwnd
     }
 }
 
@@ -188,10 +184,7 @@ pub enum DeckbookOverlayEvent {
         slot_index: usize,
     },
     /// Settings gear button clicked on a card: toggled front/back face.
-    CardFlipped {
-        card_id: String,
-        new_face: CardFace,
-    },
+    CardFlipped { card_id: String, new_face: CardFace },
     /// Category navigation tab switched.
     TabSwitched(SpellbookTab),
     /// Previous spread page navigation clicked.
@@ -318,7 +311,10 @@ impl DeckbookOverlayCoordinator {
                     let left_cards = self.folio.left_page_cards().to_vec();
                     let right_cards = self.folio.right_page_cards().to_vec();
 
-                    let hit = self.folio.layout.hit_test(norm_pt, &left_cards, &right_cards);
+                    let hit = self
+                        .folio
+                        .layout
+                        .hit_test(norm_pt, &left_cards, &right_cards);
                     return match hit {
                         SpellbookHitTarget::CardBody {
                             card_id,
@@ -451,9 +447,7 @@ mod tests {
         assert!(!DeckbookVisibilityPolicy::should_show(
             true, false, target, 0x9999
         ));
-        assert!(!DeckbookVisibilityPolicy::should_show(
-            true, false, 0, 0
-        ));
+        assert!(!DeckbookVisibilityPolicy::should_show(true, false, 0, 0));
     }
 
     #[test]
@@ -484,12 +478,18 @@ mod tests {
         // Click dock button
         let dock = coord.dock_bounds();
         let ev = coord.handle_click(dock.x + 5, dock.y + 5);
-        assert_eq!(ev, DeckbookOverlayEvent::ToggleBookRequested { expanded: true });
+        assert_eq!(
+            ev,
+            DeckbookOverlayEvent::ToggleBookRequested { expanded: true }
+        );
         assert!(coord.is_book_expanded);
 
         // Click dock button again collapses
         let ev2 = coord.handle_click(dock.x + 5, dock.y + 5);
-        assert_eq!(ev2, DeckbookOverlayEvent::ToggleBookRequested { expanded: false });
+        assert_eq!(
+            ev2,
+            DeckbookOverlayEvent::ToggleBookRequested { expanded: false }
+        );
         assert!(!coord.is_book_expanded);
     }
 
@@ -512,7 +512,10 @@ mod tests {
             book,
         );
         let tab_ev = coord.handle_click(tab_x, tab_y);
-        assert_eq!(tab_ev, DeckbookOverlayEvent::TabSwitched(SpellbookTab::Sensory));
+        assert_eq!(
+            tab_ev,
+            DeckbookOverlayEvent::TabSwitched(SpellbookTab::Sensory)
+        );
         assert_eq!(coord.folio.active_tab, SpellbookTab::Sensory);
 
         // 2. Click Close 'X' button

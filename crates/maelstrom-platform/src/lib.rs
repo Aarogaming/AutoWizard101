@@ -8,9 +8,9 @@
 //! 4. UI/visual operations remain independently usable as a fallback and ground truth.
 
 pub mod calibration;
-pub mod client_preflight;
 pub mod cli_dispatcher;
 pub mod cli_session;
+pub mod client_preflight;
 pub mod deckbook_overlay;
 pub mod focus_supervisor;
 pub mod overlay_renderer;
@@ -23,29 +23,27 @@ pub use deckbook_overlay::{
     screen_to_normalized, win32_overlay_flags, DeckbookOverlayCoordinator, DeckbookOverlayEvent,
     DeckbookVisibilityPolicy, PhysicalRect,
 };
-pub use overlay_renderer::{
-    color_bgra, hex_to_bgra, school_to_bgra, OverlayFrameBuffer, SoftwareOverlayRenderer,
-};
-pub use overlay_window::{
-    DeckbookOverlayManager, MockOverlayWindow, OverlayWindowBackend,
-};
 #[cfg(windows)]
-pub use overlay_window::Win32LayeredWindow;
+pub use focus_supervisor::WindowsFocusController;
 pub use focus_supervisor::{
     EvasiveAction, FocusState, FocusStepOutput, FocusSupervisor, FocusSupervisorConfig,
     InvertedSafetyPolicy, MockFocusController, WindowFocusController,
 };
+pub use overlay_renderer::{
+    color_bgra, hex_to_bgra, school_to_bgra, OverlayFrameBuffer, SoftwareOverlayRenderer,
+};
 #[cfg(windows)]
-pub use focus_supervisor::WindowsFocusController;
+pub use overlay_window::Win32LayeredWindow;
+pub use overlay_window::{DeckbookOverlayManager, MockOverlayWindow, OverlayWindowBackend};
 pub use platform_runner::{
     MockScreenCapturer, MockWindowTracker, PlatformCycleReport, PlatformRunnerConfig,
     PlatformRuntimeRunner,
 };
+#[cfg(windows)]
+pub use safe_input_actuator::WindowsRawBackend;
 pub use safe_input_actuator::{
     FailSafeInputActuator, MockRawBackend, MockRawEvent, RawInputBackend, SafeActuatorConfig,
 };
-#[cfg(windows)]
-pub use safe_input_actuator::WindowsRawBackend;
 
 use maelstrom_core::InputEvent;
 use thiserror::Error;

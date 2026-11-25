@@ -56,7 +56,11 @@ fn test_cross_game_headless_mimicry_and_pixel_matching() {
         InputEvent::KeyDown { key_code: 0x57 },
         ObservationSnapshot {
             timestamp_ms: 100.0,
-            pose: Some(Pose2D { x: 0.0, y: 0.0, yaw_rad: 0.0 }),
+            pose: Some(Pose2D {
+                x: 0.0,
+                y: 0.0,
+                yaw_rad: 0.0,
+            }),
             zone: "Town".into(),
             ..Default::default()
         },
@@ -66,7 +70,11 @@ fn test_cross_game_headless_mimicry_and_pixel_matching() {
         InputEvent::KeyUp { key_code: 0x57 },
         ObservationSnapshot {
             timestamp_ms: 500.0,
-            pose: Some(Pose2D { x: 20.0, y: 5.0, yaw_rad: 0.0 }),
+            pose: Some(Pose2D {
+                x: 20.0,
+                y: 5.0,
+                yaw_rad: 0.0,
+            }),
             prompt_text: Some("Enter Dungeon".into()),
             zone: "Town".into(),
             ..Default::default()
@@ -77,7 +85,11 @@ fn test_cross_game_headless_mimicry_and_pixel_matching() {
         InputEvent::KeyDown { key_code: 0x58 },
         ObservationSnapshot {
             timestamp_ms: 600.0,
-            pose: Some(Pose2D { x: 20.0, y: 5.0, yaw_rad: 0.0 }),
+            pose: Some(Pose2D {
+                x: 20.0,
+                y: 5.0,
+                yaw_rad: 0.0,
+            }),
             prompt_text: Some("Enter Dungeon".into()),
             zone: "Town".into(),
             ..Default::default()
@@ -87,7 +99,10 @@ fn test_cross_game_headless_mimicry_and_pixel_matching() {
     // 3. Auto-decompose into PrimitiveCommands and execute InteractPrimitive
     let prims = GenericAutoCardSynthesizer::decompose_to_primitives(&trace);
     assert_eq!(prims.len(), 2);
-    assert!(matches!(prims[0], PrimitiveCommand::SoftPath(PathTarget::Coord { x: 20.0, .. })));
+    assert!(matches!(
+        prims[0],
+        PrimitiveCommand::SoftPath(PathTarget::Coord { x: 20.0, .. })
+    ));
 
     let mut interact = InteractPrimitive::new(InteractFilter::Contains("Dungeon".into()));
     let ev = interact.step(Some("Enter Dungeon"), &sup, &mut veto, true);

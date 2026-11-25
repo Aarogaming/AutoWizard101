@@ -21,8 +21,8 @@
 
 use std::sync::Mutex;
 
-use maelstrom_core::dispatch_supervisor::{DispatchSupervisor, PauseTrigger};
 use crate::PlatformError;
+use maelstrom_core::dispatch_supervisor::{DispatchSupervisor, PauseTrigger};
 
 /// Safe abstraction for window focus inspection, snapping, and activation.
 pub trait WindowFocusController: Send + Sync {
@@ -380,7 +380,9 @@ impl FocusSupervisor {
                             remaining_duration_ms: remaining,
                         }),
                         should_release_all: false,
-                        reason: format!("Executing hazard evasive retreat: {remaining:.1}ms remaining"),
+                        reason: format!(
+                            "Executing hazard evasive retreat: {remaining:.1}ms remaining"
+                        ),
                     };
                 } else {
                     // Retreat complete -> Transition to safe halt
@@ -391,7 +393,8 @@ impl FocusSupervisor {
                         may_actuate: false,
                         evasive_action: None,
                         should_release_all: true,
-                        reason: "Hazard evasive retreat completed safely; entering safe halt".into(),
+                        reason: "Hazard evasive retreat completed safely; entering safe halt"
+                            .into(),
                     };
                 }
             }
@@ -638,6 +641,8 @@ mod tests {
         let out = focus_sup.step(1200.0, false, true, &controller, &mut supervisor);
         assert_eq!(out.state, FocusState::SafeHalt);
         assert!(out.should_release_all);
-        assert!(out.reason.contains("Session pre-established budget reached"));
+        assert!(out
+            .reason
+            .contains("Session pre-established budget reached"));
     }
 }

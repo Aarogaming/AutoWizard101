@@ -15,9 +15,7 @@
 //!    - Folio Two-Page Spread: leather cover binding, center spine shadow, category navigation tabs
 //!      (`Deck`, `Routines`, `Sensory`, `Locomotion`, `Supervisor`), pagination footer, and close button.
 
-use maelstrom_w101::{
-    CardFace, CardSchool, SpellbookCard, SpellbookFolio, SpellbookTab,
-};
+use maelstrom_w101::{CardFace, CardSchool, SpellbookCard, SpellbookFolio, SpellbookTab};
 
 use crate::deckbook_overlay::{DeckbookOverlayCoordinator, PhysicalRect};
 
@@ -29,12 +27,12 @@ pub mod color_bgra {
 
     // Leather Book Cover
     pub const LEATHER_COVER: [u8; 4] = [25, 34, 59, 255]; // #3B2219
-    pub const LEATHER_DARK: [u8; 4] = [14, 20, 35, 255];  // #23140E
+    pub const LEATHER_DARK: [u8; 4] = [14, 20, 35, 255]; // #23140E
     pub const LEATHER_SPINE: [u8; 4] = [37, 51, 86, 255]; // #563325
 
     // Gold Trim & Filigree
     pub const GOLD_FILIGREE: [u8; 4] = [55, 175, 212, 255]; // #D4AF37
-    pub const GOLD_BRIGHT: [u8; 4] = [15, 196, 241, 255];   // #F1C40F
+    pub const GOLD_BRIGHT: [u8; 4] = [15, 196, 241, 255]; // #F1C40F
     pub const GOLD_HOVER: [u8; 4] = [100, 215, 255, 255];
 
     // Parchment Pages
@@ -233,15 +231,7 @@ impl OverlayFrameBuffer {
     }
 
     /// Draws a line segment using Bresenham's line algorithm with thickness.
-    pub fn draw_line(
-        &mut self,
-        x0: i32,
-        y0: i32,
-        x1: i32,
-        y1: i32,
-        stroke_w: u32,
-        color: [u8; 4],
-    ) {
+    pub fn draw_line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, stroke_w: u32, color: [u8; 4]) {
         let dx = (x1 - x0).abs();
         let dy = -(y1 - y0).abs();
         let sx = if x0 < x1 { 1 } else { -1 };
@@ -386,12 +376,7 @@ impl SoftwareOverlayRenderer {
         buffer.stroke_rect(gear_rect, 1, color_bgra::GOLD_FILIGREE);
 
         // 5. Accuracy pill (top-right near gear)
-        let acc_rect = PhysicalRect::new(
-            gear_rect.x - 36,
-            rect.y + 6,
-            32,
-            14,
-        );
+        let acc_rect = PhysicalRect::new(gear_rect.x - 36, rect.y + 6, 32, 14);
         buffer.fill_rect(acc_rect, color_bgra::LEATHER_DARK);
         buffer.stroke_rect(acc_rect, 1, color_bgra::PARCHMENT_BORDER);
 
@@ -409,12 +394,7 @@ impl SoftwareOverlayRenderer {
         // 7. Center artwork preview area
         let art_top = banner_rect.bottom() + 4;
         let art_h = (rect.height / 3).max(20).min(60);
-        let art_rect = PhysicalRect::new(
-            rect.x + 8,
-            art_top,
-            rect.width.saturating_sub(16),
-            art_h,
-        );
+        let art_rect = PhysicalRect::new(rect.x + 8, art_top, rect.width.saturating_sub(16), art_h);
         buffer.fill_rect(art_rect, [180, 210, 225, 255]); // Subtle parchment contrast
         buffer.stroke_rect(art_rect, 1, color_bgra::PARCHMENT_BORDER);
         // Center emblem diamond
@@ -425,12 +405,8 @@ impl SoftwareOverlayRenderer {
         // 8. Description runes text box
         let desc_top = art_rect.bottom() + 4;
         let desc_h = (rect.bottom() - desc_top - 6).max(10) as u32;
-        let desc_rect = PhysicalRect::new(
-            rect.x + 6,
-            desc_top,
-            rect.width.saturating_sub(12),
-            desc_h,
-        );
+        let desc_rect =
+            PhysicalRect::new(rect.x + 6, desc_top, rect.width.saturating_sub(12), desc_h);
         buffer.fill_rect(desc_rect, color_bgra::PARCHMENT_TEXT_BOX);
         buffer.stroke_rect(desc_rect, 1, color_bgra::PARCHMENT_BORDER);
     }
@@ -453,13 +429,19 @@ impl SoftwareOverlayRenderer {
         buffer.stroke_rect(rect, border_stroke, border_color);
 
         // 2. Blueprint header bar
-        let header_rect = PhysicalRect::new(rect.x + 4, rect.y + 4, rect.width.saturating_sub(8), 20);
+        let header_rect =
+            PhysicalRect::new(rect.x + 4, rect.y + 4, rect.width.saturating_sub(8), 20);
         buffer.fill_rect(header_rect, [75, 45, 20, 255]);
         buffer.stroke_rect(header_rect, 1, color_bgra::BLUEPRINT_BORDER);
 
         // 3. Flip button on top-right of header
         let flip_w = 40;
-        let flip_rect = PhysicalRect::new(header_rect.right() - flip_w - 2, header_rect.y + 2, flip_w as u32, 16);
+        let flip_rect = PhysicalRect::new(
+            header_rect.right() - flip_w - 2,
+            header_rect.y + 2,
+            flip_w as u32,
+            16,
+        );
         buffer.fill_rect(flip_rect, [185, 128, 41, 255]);
         buffer.stroke_rect(flip_rect, 1, color_bgra::WHITE);
 
@@ -471,10 +453,24 @@ impl SoftwareOverlayRenderer {
 
         if rail_bottom > rail_top + 10 && l2_x > l1_x + 20 {
             // Left Rail (L1 24VDC, energized emerald green)
-            buffer.draw_line(l1_x, rail_top, l1_x, rail_bottom, 3, color_bgra::POWER_RAIL_L1);
+            buffer.draw_line(
+                l1_x,
+                rail_top,
+                l1_x,
+                rail_bottom,
+                3,
+                color_bgra::POWER_RAIL_L1,
+            );
 
             // Right Rail (L2 COM, neutral slate gray)
-            buffer.draw_line(l2_x, rail_top, l2_x, rail_bottom, 3, color_bgra::RETURN_RAIL_L2);
+            buffer.draw_line(
+                l2_x,
+                rail_top,
+                l2_x,
+                rail_bottom,
+                3,
+                color_bgra::RETURN_RAIL_L2,
+            );
 
             // 5. Ladder Rungs
             let rung_count = card.ladder_rungs.len().max(1).min(4);
@@ -487,7 +483,11 @@ impl SoftwareOverlayRenderer {
 
                 // Contact glyph indicator near left rail
                 let contact_x = l1_x + 25;
-                buffer.stroke_rect(PhysicalRect::new(contact_x - 6, rung_y - 6, 12, 12), 2, color_bgra::POWER_RAIL_L1);
+                buffer.stroke_rect(
+                    PhysicalRect::new(contact_x - 6, rung_y - 6, 12, 12),
+                    2,
+                    color_bgra::POWER_RAIL_L1,
+                );
 
                 // Coil glyph indicator near right rail
                 let coil_x = l2_x - 25;
@@ -512,7 +512,14 @@ impl SoftwareOverlayRenderer {
 
         // Center spine line
         let center_x = bounds.x + (bounds.width as i32) / 2;
-        buffer.draw_line(center_x, bounds.y + 4, center_x, bounds.bottom() - 4, 3, color_bgra::LEATHER_SPINE);
+        buffer.draw_line(
+            center_x,
+            bounds.y + 4,
+            center_x,
+            bounds.bottom() - 4,
+            3,
+            color_bgra::LEATHER_SPINE,
+        );
 
         // 2. Header Bar with Tabs
         let header_rect = PhysicalRect::new(
@@ -620,8 +627,10 @@ impl SoftwareOverlayRenderer {
         rows: usize,
     ) {
         let margin = 6;
-        let slot_w = ((page.width as i32 - (margin * (cols as i32 + 1))) / cols as i32).max(10) as u32;
-        let slot_h = ((page.height as i32 - (margin * (rows as i32 + 1))) / rows as i32).max(10) as u32;
+        let slot_w =
+            ((page.width as i32 - (margin * (cols as i32 + 1))) / cols as i32).max(10) as u32;
+        let slot_h =
+            ((page.height as i32 - (margin * (rows as i32 + 1))) / rows as i32).max(10) as u32;
 
         for (i, card) in cards.iter().enumerate() {
             let r = i / cols;
@@ -685,14 +694,20 @@ mod tests {
 
         fb.fill_rect(rect, color_bgra::LEATHER_COVER);
         let inside_offset = (25 * 200 + 25) * 4;
-        assert_eq!(fb.pixels[inside_offset..inside_offset + 4], color_bgra::LEATHER_COVER);
+        assert_eq!(
+            fb.pixels[inside_offset..inside_offset + 4],
+            color_bgra::LEATHER_COVER
+        );
 
         let outside_offset = (10 * 200 + 10) * 4;
         assert_eq!(fb.pixels[outside_offset..outside_offset + 4], [0, 0, 0, 0]);
 
         fb.stroke_rect(rect, 2, color_bgra::GOLD_FILIGREE);
         let border_offset = (20 * 200 + 20) * 4;
-        assert_eq!(fb.pixels[border_offset..border_offset + 4], color_bgra::GOLD_FILIGREE);
+        assert_eq!(
+            fb.pixels[border_offset..border_offset + 4],
+            color_bgra::GOLD_FILIGREE
+        );
     }
 
     #[test]
@@ -701,11 +716,17 @@ mod tests {
         fb.fill_circle(50, 50, 20, color_bgra::POWER_RAIL_L1);
 
         let center_offset = (50 * 100 + 50) * 4;
-        assert_eq!(fb.pixels[center_offset..center_offset + 4], color_bgra::POWER_RAIL_L1);
+        assert_eq!(
+            fb.pixels[center_offset..center_offset + 4],
+            color_bgra::POWER_RAIL_L1
+        );
 
         fb.draw_line(10, 10, 90, 10, 2, color_bgra::GOLD_BRIGHT);
         let line_offset = (10 * 100 + 50) * 4;
-        assert_eq!(fb.pixels[line_offset..line_offset + 4], color_bgra::GOLD_BRIGHT);
+        assert_eq!(
+            fb.pixels[line_offset..line_offset + 4],
+            color_bgra::GOLD_BRIGHT
+        );
     }
 
     #[test]

@@ -2,9 +2,7 @@
 //! `PrimitiveCommand`s directly to `PlatformRuntimeRunner`.
 
 use maelstrom_core::mimicry::{GenericAutoCardSynthesizer, GenericDemonstrationTrace};
-use maelstrom_core::primitives::{
-    InteractPrimitive, PrimitiveCommand, SoftPathTo,
-};
+use maelstrom_core::primitives::{InteractPrimitive, PrimitiveCommand, SoftPathTo};
 use maelstrom_core::safety_veto::SafetyVetoFilter;
 
 use crate::cli_dispatcher::{cli_help_text, parse_cli_command, CliCommand};
@@ -104,15 +102,20 @@ impl CliSessionExecutor {
                 let mut lines = Vec::with_capacity(self.last_synthesized_cards.len());
                 for c in &self.last_synthesized_cards {
                     match c {
-                        PrimitiveCommand::SoftPath(maelstrom_core::primitives::PathTarget::Zone(z)) => {
+                        PrimitiveCommand::SoftPath(
+                            maelstrom_core::primitives::PathTarget::Zone(z),
+                        ) => {
                             lines.push(format!("goto \"{}\"", z));
                         }
                         PrimitiveCommand::Interact(_) => lines.push("interact".to_string()),
-                        PrimitiveCommand::RunCard(name) => lines.push(format!("card run \"{}\"", name)),
+                        PrimitiveCommand::RunCard(name) => {
+                            lines.push(format!("card run \"{}\"", name))
+                        }
                         _ => {}
                     }
                 }
-                std::fs::write(&path, lines.join("\n")).map_err(|e| format!("Write error: {}", e))?;
+                std::fs::write(&path, lines.join("\n"))
+                    .map_err(|e| format!("Write error: {}", e))?;
                 Ok(CliExecutionReport {
                     output_text: format!(
                         "Saved {} synthesized card(s) to '{}'.",
@@ -124,8 +127,8 @@ impl CliSessionExecutor {
                 })
             }
             CliCommand::RecordLoad(path) => {
-                let data = std::fs::read_to_string(&path)
-                    .map_err(|e| format!("Read error: {}", e))?;
+                let data =
+                    std::fs::read_to_string(&path).map_err(|e| format!("Read error: {}", e))?;
                 let mut cards = Vec::new();
                 for l in data.lines().map(str::trim).filter(|l| !l.is_empty()) {
                     if let Ok(CliCommand::Primitive(p)) = parse_cli_command(l) {
@@ -156,7 +159,9 @@ impl CliSessionExecutor {
             CliCommand::Intent(goal) => {
                 if goal.eq_ignore_ascii_case("amber") {
                     let profile = maelstrom_w101::intent_decomposer::WizardProfile::default();
-                    let plan = maelstrom_w101::intent_decomposer::IntentDecomposer::decompose_amber(&profile);
+                    let plan = maelstrom_w101::intent_decomposer::IntentDecomposer::decompose_amber(
+                        &profile,
+                    );
                     let count = plan.commands.len();
                     self.last_synthesized_cards = plan.commands;
                     Ok(CliExecutionReport {
@@ -167,8 +172,40 @@ impl CliSessionExecutor {
                         should_exit: false,
                         cycle_report: None,
                     })
+                } else if goal.eq_ignore_ascii_case("spellements") {
+                    let profile = maelstrom_w101::intent_decomposer::WizardProfile::default();
+                    let (tier, cmds) =
+                        maelstrom_w101::intent_decomposer::IntentDecomposer::decompose_spellements(
+                            &profile,
+                        );
+                    let count = cmds.len();
+                    self.last_synthesized_cards = cmds;
+                    Ok(CliExecutionReport {
+                        output_text: format!(
+                            "Intent 'spellements' decomposed to {:?} ({} step(s) queued; run 'replay' to start).",
+                            tier, count
+                        ),
+                        should_exit: false,
+                        cycle_report: None,
+                    })
+                } else if goal.eq_ignore_ascii_case("combat-farm") {
+                    let profile = maelstrom_w101::intent_decomposer::WizardProfile::default();
+                    let cmds = maelstrom_w101::intent_decomposer::IntentDecomposer::decompose(
+                        &maelstrom_w101::intent_decomposer::GoalIntent::CombatFarm,
+                        &profile,
+                    );
+                    let count = cmds.len();
+                    self.last_synthesized_cards = cmds;
+                    Ok(CliExecutionReport {
+                        output_text: format!(
+                            "Intent 'combat-farm' decomposed ({} step(s) queued; run 'replay' to start).",
+                            count
+                        ),
+                        should_exit: false,
+                        cycle_report: None,
+                    })
                 } else {
-                    Err(format!("Unknown intent '{}'. Try 'intent amber'.", goal))
+                    Err(format!("Unknown intent '{}'. Try 'intent amber', 'intent spellements', or 'intent combat-farm'.", goal))
                 }
             }
             CliCommand::Stop => {
@@ -197,6 +234,42 @@ impl CliSessionExecutor {
                     output_text: msg,
                     should_exit: false,
                     cycle_report: Some(rep),
+                })
+            }
+            CliCommand::CombatDeckBuild(tag_str) => {
+                use maelstrom_core::goap::DeckProfileTag;
+                use maelstrom_w101::combat_deck_builder::CombatDeckBuilder;
+                use maelstrom_w101::intent_decomposer::WizardProfile;
+                let tag = match tag_str.to_ascii_lowercase().as_str() {
+                    "boss" => DeckProfileTag::BossFeint,
+                    "prism" => DeckProfileTag::SchoolPrism,
+                    _ => DeckProfileTag::MobAoE,
+                };
+                let deck = CombatDeckBuilder::build_for(&WizardProfile::default(), tag);
+                Ok(CliExecutionReport {
+                    output_text: format!(
+                        "Combat deck '{:?}' built ({} card entries).",
+                        tag,
+                        deck.main_deck.len()
+                    ),
+                    should_exit: false,
+                    cycle_report: None,
+                })
+            }
+            CliCommand::JobDeckBuild(goal) => {
+                use maelstrom_w101::intent_decomposer::{
+                    GoalIntent, IntentDecomposer, WizardProfile,
+                };
+                let cmds = IntentDecomposer::decompose(
+                    &GoalIntent::Custom(goal.clone()),
+                    &WizardProfile::default(),
+                );
+                let count = cmds.len();
+                self.last_synthesized_cards = cmds;
+                Ok(CliExecutionReport {
+                    output_text: format!("Job deck '{}' built ({} card(s)).", goal, count),
+                    should_exit: false,
+                    cycle_report: None,
                 })
             }
             CliCommand::Primitive(prim) => self.execute_primitive(runner, prim, now_ms),
@@ -252,13 +325,20 @@ impl CliSessionExecutor {
                 {
                     if let Some(cmd) = self.last_synthesized_cards.get(idx).cloned() {
                         let mut out = self.execute_primitive(runner, cmd, now_ms)?;
-                        out.output_text = format!("Executed synthesized card '{}': {}", name, out.output_text);
+                        out.output_text =
+                            format!("Executed synthesized card '{}': {}", name, out.output_text);
                         return Ok(out);
                     }
                 }
+                if name == "combat_farming_loop" {
+                    runner.start_combat_farming(None);
+                }
                 let rep = runner.tick(now_ms, None, &[], None, None, None, None, false, true);
                 Ok(CliExecutionReport {
-                    output_text: format!("Card '{}' dispatched (state={:?}).", name, rep.engine_state),
+                    output_text: format!(
+                        "Card '{}' dispatched (state={:?}).",
+                        name, rep.engine_state
+                    ),
                     should_exit: false,
                     cycle_report: Some(rep),
                 })
@@ -292,16 +372,16 @@ impl CliSessionExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     use maelstrom_core::dispatch_supervisor::OperatingMode;
-    use maelstrom_core::normalized_interaction::{InteractionViewport, NormalizedInteractionScaler};
+    use maelstrom_core::normalized_interaction::{
+        InteractionViewport, NormalizedInteractionScaler,
+    };
     use maelstrom_w101::autonomous_game_engine::AutonomousEngineConfig;
     use maelstrom_w101::combat_turn_evaluator::{CombatTurnEvaluator, MagicSchool};
+    use std::sync::Arc;
 
     use crate::platform_runner::{MockScreenCapturer, MockWindowTracker, PlatformRunnerConfig};
-    use crate::safe_input_actuator::{
-        FailSafeInputActuator, RawInputBackend, SafeActuatorConfig,
-    };
+    use crate::safe_input_actuator::{FailSafeInputActuator, RawInputBackend, SafeActuatorConfig};
 
     #[derive(Default)]
     struct NoopRawBackend;
@@ -312,13 +392,30 @@ mod tests {
         fn post_key_up(&self, _hwnd: u64, _key_code: u32) -> Result<(), crate::PlatformError> {
             Ok(())
         }
-        fn post_mouse_move(&self, _hwnd: u64, _x: i32, _y: i32) -> Result<(), crate::PlatformError> {
+        fn post_mouse_move(
+            &self,
+            _hwnd: u64,
+            _x: i32,
+            _y: i32,
+        ) -> Result<(), crate::PlatformError> {
             Ok(())
         }
-        fn post_mouse_down(&self, _hwnd: u64, _button: u8, _x: i32, _y: i32) -> Result<(), crate::PlatformError> {
+        fn post_mouse_down(
+            &self,
+            _hwnd: u64,
+            _button: u8,
+            _x: i32,
+            _y: i32,
+        ) -> Result<(), crate::PlatformError> {
             Ok(())
         }
-        fn post_mouse_up(&self, _hwnd: u64, _button: u8, _x: i32, _y: i32) -> Result<(), crate::PlatformError> {
+        fn post_mouse_up(
+            &self,
+            _hwnd: u64,
+            _button: u8,
+            _x: i32,
+            _y: i32,
+        ) -> Result<(), crate::PlatformError> {
             Ok(())
         }
         fn is_window_foreground(&self, _hwnd: u64) -> bool {
@@ -426,9 +523,67 @@ mod tests {
         let stop_rep = session
             .execute_line(&mut runner, "record stop", 200.0)
             .unwrap();
-        assert!(stop_rep.output_text.contains("synthesized 1 primitive card(s)"));
+        assert!(stop_rep
+            .output_text
+            .contains("synthesized 1 primitive card(s)"));
 
         let replay_rep = session.execute_line(&mut runner, "replay", 300.0).unwrap();
         assert!(replay_rep.output_text.contains("Replaying 1 card(s)"));
+    }
+
+    #[test]
+    fn test_cli_session_intent_combat_farm_registers_and_runs_subsystem() {
+        let (mut runner, wt, cap) = make_runner();
+        wt.register_window("WizardGraphicalClient", 0xABCD, (0, 0, 1280, 720));
+        wt.set_foreground(Some(0xABCD));
+        cap.set_scene_frame(1280, 720, false, false, 1.0, 1.0);
+        runner.engine_mut().supervisor_mut().start(0.0);
+
+        let mut session = CliSessionExecutor::new();
+        let intent_rep = session
+            .execute_line(&mut runner, "intent combat-farm", 50.0)
+            .unwrap();
+        assert!(intent_rep.output_text.contains("combat-farm"));
+
+        let replay_rep = session.execute_line(&mut runner, "replay", 100.0).unwrap();
+        assert!(replay_rep.output_text.contains("Replaying 1 card(s)"));
+        assert!(runner
+            .engine()
+            .subsystem_telemetry()
+            .iter()
+            .any(|t| t.subsystem_name == "combat_farming_loop" && t.is_active));
+
+        // Transition scene to active duel and verify pixel-driven hand inspection drives combat turn to submission
+        cap.set_scene_frame(1280, 720, true, false, 0.9, 0.9);
+        let tick1 = runner.tick(200.0, None, &[], None, None, None, None, false, true);
+        assert_eq!(
+            tick1.engine_state,
+            maelstrom_w101::autonomous_game_engine::EngineState::TurnBasedCombat
+        );
+        let tick2 = runner.tick(900.0, None, &[], None, None, None, None, false, true);
+        assert_eq!(
+            tick2.engine_state,
+            maelstrom_w101::autonomous_game_engine::EngineState::TurnBasedCombat
+        );
+        let _tick3 = runner.tick(950.0, None, &[], None, None, None, None, false, true);
+
+        let mut saw_dispatch = false;
+        let mut saw_submission = false;
+        for step_idx in 0..30 {
+            let t = 1000.0 + (step_idx as f64) * 50.0;
+            let rep = runner.tick(t, None, &[], None, None, None, None, false, true);
+            if rep.dispatched_events_count > 0 {
+                saw_dispatch = true;
+            }
+            if rep.combat_action_submitted {
+                saw_submission = true;
+                break;
+            }
+        }
+        assert!(saw_dispatch, "Expected pixel-driven card cast mouse events");
+        assert!(
+            saw_submission,
+            "Expected pixel-driven combat turn to commit"
+        );
     }
 }

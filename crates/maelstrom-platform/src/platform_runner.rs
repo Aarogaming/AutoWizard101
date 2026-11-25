@@ -15,11 +15,12 @@ use std::sync::{Arc, Mutex};
 
 use maelstrom_core::costmap::Vec2D;
 use maelstrom_core::dispatch_supervisor::{DispatchState, OperatingMode};
-use maelstrom_core::normalized_interaction::NormalizedInteractionScaler;
+use maelstrom_core::normalized_interaction::{InteractionViewport, NormalizedInteractionScaler};
 use maelstrom_core::steering::Pose2D;
 use maelstrom_core::viewport_grid::{GridPane3x3, NormalizedRect};
 use maelstrom_core::InputEvent;
 
+use maelstrom_reflex::combat_hand_vision::{inspect_combat_hand_slots, HandSlotObservation};
 use maelstrom_reflex::pane_subscription::{PaneSlice, PixelFormat};
 use maelstrom_reflex::visual_reflex::VisualReflexEngine;
 
@@ -27,33 +28,34 @@ use maelstrom_w101::autonomous_game_engine::{
     AutonomousEngineConfig, AutonomousGameEngine, CombatDecision, CombatSessionPhase,
     DeckProfileTag, DialogueState, EngineCycleOutput, EngineState, VisualReflexInput,
 };
+use maelstrom_w101::bazaar_and_crafting_orchestrator::{
+    BazaarAndCraftingPhase, CraftingRecipe, CraftingStationKind,
+};
+use maelstrom_w101::castle_housing_and_plot_engine::{HousingSessionPhase, SeedSpecification};
+use maelstrom_w101::castle_magic_and_estate_orchestrator::CastleMagicPhase;
+use maelstrom_w101::combat_farming_loop::{CombatFarmingLoop, FarmingTargetMode};
+use maelstrom_w101::combat_session_orchestrator::{
+    CombatOrchestratorConfig, CombatSessionOrchestrator,
+};
+use maelstrom_w101::combat_turn_evaluator::{
+    CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState, MagicSchool,
+    SpellCardType,
+};
 use maelstrom_w101::fishing_domain::FishingSessionStats;
 use maelstrom_w101::fishing_session_orchestrator::{
     FishingSessionOrchestrator, FishingSessionPhase,
 };
-use maelstrom_w101::pet_pavilion_orchestrator::{
-    PetPavilionOrchestrator, PetTrainingPhase,
-};
-use maelstrom_w101::silver_chest_orchestrator::{
-    SilverChestOrchestrator, SilverChestPhase,
-};
+use maelstrom_w101::gardening_session_orchestrator::GardeningSessionPhase;
 use maelstrom_w101::minigame_domain::SilverChestPuzzleType;
-use maelstrom_w101::pet_and_cantrip_arbiter::PetAndCantripArbiter;
-use maelstrom_w101::treasure_card_quiver::{SideboardQuiver, TcCategory};
-use maelstrom_w101::combat_turn_evaluator::{
-    CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState,
-};
 use maelstrom_w101::navigation_session_orchestrator::MobHazard;
+use maelstrom_w101::normalized_combat_layout::NormalizedCombatLayout;
+use maelstrom_w101::pet_and_cantrip_arbiter::PetAndCantripArbiter;
+use maelstrom_w101::pet_pavilion_orchestrator::{PetPavilionOrchestrator, PetTrainingPhase};
 use maelstrom_w101::quest_interpreter::W101QuestFact;
 use maelstrom_w101::quest_route_synthesizer::{QuestChain, QuestRoute};
-use maelstrom_w101::bazaar_and_crafting_orchestrator::{
-    BazaarAndCraftingPhase, CraftingRecipe, CraftingStationKind,
-};
-use maelstrom_w101::gardening_session_orchestrator::GardeningSessionPhase;
-use maelstrom_w101::castle_housing_and_plot_engine::{
-    HousingSessionPhase, SeedSpecification,
-};
-use maelstrom_w101::castle_magic_and_estate_orchestrator::CastleMagicPhase;
+use maelstrom_w101::silver_chest_orchestrator::{SilverChestOrchestrator, SilverChestPhase};
+use maelstrom_w101::treasure_card_quiver::{SideboardQuiver, TcCategory};
+use maelstrom_w101::vitals_recovery_manager::{VitalsRecoveryConfig, VitalsRecoveryManager};
 use maelstrom_w101::RungEvaluationResult;
 
 use crate::deckbook_overlay::{DeckbookOverlayCoordinator, DeckbookOverlayEvent, PhysicalRect};
@@ -76,10 +78,7 @@ impl MockWindowTracker {
     }
 
     pub fn register_window(&self, title: &str, hwnd: u64, bounds: (i32, i32, u32, u32)) {
-        self.windows
-            .lock()
-            .unwrap()
-            .insert(title.to_string(), hwnd);
+        self.windows.lock().unwrap().insert(title.to_string(), hwnd);
         self.bounds.lock().unwrap().insert(hwnd, bounds);
     }
 
@@ -171,9 +170,9 @@ impl MockScreenCapturer {
         // Background scenery
         for i in 0..(width * height) as usize {
             let offset = i * 4;
-            buf[offset] = 120;     // B
+            buf[offset] = 120; // B
             buf[offset + 1] = 100; // G
-            buf[offset + 2] = 80;  // R
+            buf[offset + 2] = 80; // R
             buf[offset + 3] = 255;
         }
 
@@ -193,7 +192,7 @@ impl MockScreenCapturer {
         for y in dlg_y_start..dlg_y_end {
             for x in dlg_x_start..dlg_x_end {
                 let offset = ((y * width + x) * 4) as usize;
-                buf[offset] = 120;     // B
+                buf[offset] = 120; // B
                 buf[offset + 1] = 175; // G
                 buf[offset + 2] = 210; // R (dialogue parchment)
                 buf[offset + 3] = 255;
@@ -222,7 +221,7 @@ impl MockScreenCapturer {
         for y in adv_y_start..adv_y_end {
             for x in adv_x_start..adv_x_end {
                 let offset = ((y * width + x) * 4) as usize;
-                buf[offset] = 50;      // B
+                buf[offset] = 50; // B
                 buf[offset + 1] = 180; // G
                 buf[offset + 2] = 220; // R (gold cue)
             }
@@ -237,9 +236,9 @@ impl MockScreenCapturer {
         // Scenery background
         for i in 0..(width * height) as usize {
             let offset = i * 4;
-            buf[offset] = 120;     // B
+            buf[offset] = 120; // B
             buf[offset + 1] = 100; // G
-            buf[offset + 2] = 80;  // R
+            buf[offset + 2] = 80; // R
             buf[offset + 3] = 255;
         }
 
@@ -260,7 +259,7 @@ impl MockScreenCapturer {
         for y in prompt_y_start..prompt_y_end {
             for x in prompt_x_start..prompt_x_end {
                 let offset = ((y * width + x) * 4) as usize;
-                buf[offset] = 100;     // B
+                buf[offset] = 100; // B
                 buf[offset + 1] = 160; // G
                 buf[offset + 2] = 200; // R (parchment ribbon)
                 buf[offset + 3] = 255;
@@ -276,7 +275,7 @@ impl MockScreenCapturer {
         for y in badge_y_start..badge_y_end {
             for x in badge_x_start..badge_x_end {
                 let offset = ((y * width + x) * 4) as usize;
-                buf[offset] = 40;      // B
+                buf[offset] = 40; // B
                 buf[offset + 1] = 180; // G
                 buf[offset + 2] = 230; // R (vibrant gold badge)
             }
@@ -319,9 +318,9 @@ impl MockScreenCapturer {
         let mut buf = vec![0u8; (width * height * 4) as usize];
         for i in 0..(width * height) as usize {
             let offset = i * 4;
-            buf[offset] = 120;     // B
+            buf[offset] = 120; // B
             buf[offset + 1] = 100; // G
-            buf[offset + 2] = 80;  // R
+            buf[offset + 2] = 80; // R
             buf[offset + 3] = 255;
         }
 
@@ -335,8 +334,8 @@ impl MockScreenCapturer {
         for y in fluid_y_start..height {
             for x in 0..bl_x_end {
                 let offset = ((y * width + x) * 4) as usize;
-                buf[offset] = 30;      // B
-                buf[offset + 1] = 30;  // G
+                buf[offset] = 30; // B
+                buf[offset + 1] = 30; // G
                 buf[offset + 2] = 220; // R (dominant red)
             }
         }
@@ -349,9 +348,9 @@ impl MockScreenCapturer {
         for y in mana_fluid_y_start..height {
             for x in br_x_start..width {
                 let offset = ((y * width + x) * 4) as usize;
-                buf[offset] = 220;     // B (dominant blue)
-                buf[offset + 1] = 30;  // G
-                buf[offset + 2] = 30;  // R
+                buf[offset] = 220; // B (dominant blue)
+                buf[offset + 1] = 30; // G
+                buf[offset + 2] = 30; // R
             }
         }
 
@@ -362,7 +361,7 @@ impl MockScreenCapturer {
             for y in bottom_y_start..height {
                 for x in bc_x_start..bc_x_end {
                     let offset = ((y * width + x) * 4) as usize;
-                    buf[offset] = 80;      // B
+                    buf[offset] = 80; // B
                     buf[offset + 1] = 160; // G
                     buf[offset + 2] = 210; // R (parchment)
                 }
@@ -725,7 +724,9 @@ impl PlatformRuntimeRunner {
     }
 
     #[inline]
-    pub fn teleport_gatekeeper_mut(&mut self) -> &mut maelstrom_w101::teleport_gatekeeper::TeleportGatekeeper {
+    pub fn teleport_gatekeeper_mut(
+        &mut self,
+    ) -> &mut maelstrom_w101::teleport_gatekeeper::TeleportGatekeeper {
         self.engine.teleport_gatekeeper_mut()
     }
 
@@ -805,7 +806,11 @@ impl PlatformRuntimeRunner {
     }
 
     #[inline]
-    pub fn start_silver_chest(&mut self, puzzle_hint: Option<SilverChestPuzzleType>, now_ms: f64) -> Result<(), &'static str> {
+    pub fn start_silver_chest(
+        &mut self,
+        puzzle_hint: Option<SilverChestPuzzleType>,
+        now_ms: f64,
+    ) -> Result<(), &'static str> {
         self.engine.start_silver_chest(puzzle_hint, now_ms)
     }
 
@@ -914,6 +919,87 @@ impl PlatformRuntimeRunner {
         self.engine.total_tapestry_teleports()
     }
 
+    /// Registers and starts an end-to-end `CombatFarmingLoop` subsystem if not already active.
+    pub fn start_combat_farming(&mut self, max_battles: Option<u32>) {
+        if self
+            .engine
+            .subsystem_telemetry()
+            .iter()
+            .any(|t| t.subsystem_name == "combat_farming_loop" && t.is_active)
+        {
+            return;
+        }
+        let w = self.client_bounds.2.max(1);
+        let h = self.client_bounds.3.max(1);
+        let combat = CombatSessionOrchestrator::new(
+            CombatOrchestratorConfig::default(),
+            CombatTurnEvaluator::new(MagicSchool::Fire, 1.0),
+            NormalizedInteractionScaler::new(InteractionViewport::new(w, h)),
+            0x20261124,
+        );
+        let vitals = VitalsRecoveryManager::new(VitalsRecoveryConfig::default());
+        let mut loop_eng = CombatFarmingLoop::new(
+            FarmingTargetMode::StreetMobPatrol {
+                patrol_point: (0.0, 0.0),
+                radius: 5.0,
+            },
+            max_battles,
+            combat,
+            vitals,
+        );
+        loop_eng.start();
+        self.engine.register_subsystem(Box::new(loop_eng));
+    }
+
+    /// Evaluates the 7 canonical Wizard101 combat hand slots from a BGRA8 frame.
+    pub fn inspect_combat_hand_from_frame(
+        buffer: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Vec<HandSlotObservation> {
+        let mut rects = Vec::with_capacity(7);
+        for slot in 0..7 {
+            if let Ok(r) = NormalizedCombatLayout::card_bounds(slot, 7) {
+                rects.push(r);
+            }
+        }
+        inspect_combat_hand_slots(buffer, width, height, &rects)
+    }
+
+    /// Synthesizes fallback `CombatCardCandidate`s from occupied BGRA8 hand slots when memory
+    /// telemetry is absent. Only `is_castable` slots carry `pip_cost = 0` so grayed-out slots are
+    /// skipped while keeping `slot_index < hand.len()` valid for `NormalizedCombatLayout`.
+    pub fn inspect_castable_hand_candidates(
+        buffer: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Vec<CombatCardCandidate> {
+        let obs = Self::inspect_combat_hand_from_frame(buffer, width, height);
+        let Some(last_occupied) = obs.iter().rposition(|o| o.is_occupied) else {
+            return Vec::new();
+        };
+        obs.into_iter()
+            .take(last_occupied + 1)
+            .map(|slot| {
+                let (card_type, dmg, cost) = if !slot.is_occupied || !slot.is_castable {
+                    (SpellCardType::DamageSingle, 1.0, 99)
+                } else if slot.is_enchanted {
+                    (SpellCardType::DamageAoE, 350.0, 0)
+                } else {
+                    (SpellCardType::DamageSingle, 200.0, 0)
+                };
+                CombatCardCandidate::new(
+                    slot.slot_index,
+                    format!("PixelSlot{}", slot.slot_index),
+                    MagicSchool::Fire,
+                    cost,
+                    card_type,
+                )
+                .with_damage(dmg)
+            })
+            .collect()
+    }
+
     /// Performs zero-copy 3x3 pane analysis on a raw BGRA8 frame buffer.
     pub fn extract_visual_observation(
         &mut self,
@@ -944,7 +1030,10 @@ impl PlatformRuntimeRunner {
         // 1. Center pane: Loading screen, visual quietness/motion, and interact prompt ("Press X to Talk")
         let center_slice = make_slice(GridPane3x3::Center);
         let (is_loading, _, _) = self.reflex_engine.loading_detector.evaluate(&center_slice);
-        let motion = self.reflex_engine.quiet_estimator.compute_motion(&center_slice);
+        let motion = self
+            .reflex_engine
+            .quiet_estimator
+            .compute_motion(&center_slice);
         let interact_prompt = self
             .reflex_engine
             .interact_detector
@@ -968,17 +1057,17 @@ impl PlatformRuntimeRunner {
 
         // 3. BottomLeft pane: Health globe fill ratio
         let bottom_left_slice = make_slice(GridPane3x3::BottomLeft);
-        let health_reading = self.reflex_engine.health_gauge.estimate_fill(
-            &bottom_left_slice,
-            NormalizedRect::new(0.1, 0.1, 0.9, 0.9),
-        );
+        let health_reading = self
+            .reflex_engine
+            .health_gauge
+            .estimate_fill(&bottom_left_slice, NormalizedRect::new(0.1, 0.1, 0.9, 0.9));
 
         // 4. BottomRight pane: Mana globe fill ratio
         let bottom_right_slice = make_slice(GridPane3x3::BottomRight);
-        let mana_reading = self.reflex_engine.mana_gauge.estimate_fill(
-            &bottom_right_slice,
-            NormalizedRect::new(0.1, 0.1, 0.9, 0.9),
-        );
+        let mana_reading = self
+            .reflex_engine
+            .mana_gauge
+            .estimate_fill(&bottom_right_slice, NormalizedRect::new(0.1, 0.1, 0.9, 0.9));
 
         let health_ratio = if health_reading.confidence >= 0.5 {
             Some(health_reading.fill_ratio as f64)
@@ -1097,9 +1186,15 @@ impl PlatformRuntimeRunner {
                     fishing_phase: output.fishing_phase,
                     fishing_stats: self.engine.fishing_stats().clone(),
                     pet_training_phase: output.pet_training_phase,
-                    pet_pavilion_runs_completed: self.engine.pet_pavilion_orchestrator().total_runs_completed(),
+                    pet_pavilion_runs_completed: self
+                        .engine
+                        .pet_pavilion_orchestrator()
+                        .total_runs_completed(),
                     silver_chest_phase: output.silver_chest_phase,
-                    silver_chests_opened: self.engine.silver_chest_orchestrator().total_chests_opened(),
+                    silver_chests_opened: self
+                        .engine
+                        .silver_chest_orchestrator()
+                        .total_chests_opened(),
                     total_reagents_harvested: self.engine.total_reagents_harvested(),
                     total_wooden_chests_opened: self.engine.total_wooden_chests_opened(),
                     total_crown_purchases_blocked: self.engine.total_crown_purchases_blocked(),
@@ -1164,6 +1259,47 @@ impl PlatformRuntimeRunner {
             Err(_) => (VisualReflexInput::default(), false),
         };
 
+        let pixel_hand = if hand.is_none() && visual.in_combat {
+            if let Ok(ref buf) = capture_res {
+                let w = self.client_bounds.2.max(1);
+                let h = self.client_bounds.3.max(1);
+                let cands = Self::inspect_castable_hand_candidates(buf, w, h);
+                if cands.iter().any(|c| c.pip_cost == 0) {
+                    cands
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+        let has_pixel_hand = !pixel_hand.is_empty();
+        let pixel_pips = if has_pixel_hand && pips.is_none() {
+            Some(CombatPips::new(4, 0, 0))
+        } else {
+            None
+        };
+        let pixel_player = if has_pixel_hand && player.is_none() {
+            let hp = 1000.0 * visual.health_ratio.unwrap_or(1.0);
+            let mut st = CombatantState::new(0, "Wizard", MagicSchool::Fire, 1000.0);
+            st.current_health = hp;
+            Some(st)
+        } else {
+            None
+        };
+        let pixel_enemies = if has_pixel_hand && enemies.is_none() {
+            Some(vec![CombatantState::new(
+                4,
+                "TargetMob",
+                MagicSchool::Storm,
+                1000.0,
+            )])
+        } else {
+            None
+        };
+
         // 4. Executive game autonomy step
         let effective_focus = is_focused && capture_ok;
         let output: EngineCycleOutput = self.engine.step(
@@ -1171,10 +1307,14 @@ impl PlatformRuntimeRunner {
             visual,
             current_pose,
             hazards,
-            pips,
-            hand,
-            player,
-            enemies,
+            pips.or(pixel_pips.as_ref()),
+            hand.or(if has_pixel_hand {
+                Some(pixel_hand.as_slice())
+            } else {
+                None
+            }),
+            player.or(pixel_player.as_ref()),
+            enemies.or(pixel_enemies.as_deref()),
             effective_focus,
             human_mouse_moved,
             verified,
@@ -1217,13 +1357,9 @@ impl PlatformRuntimeRunner {
             let foreground_hwnd = if effective_focus { hwnd } else { 0 };
             manager.coordinator_mut().target_hwnd = hwnd;
             let dpi = manager.coordinator().dpi;
-            manager.coordinator_mut().tick(
-                true,
-                is_minimized,
-                foreground_hwnd,
-                client_rect,
-                dpi,
-            );
+            manager
+                .coordinator_mut()
+                .tick(true, is_minimized, foreground_hwnd, client_rect, dpi);
             overlay_surface_rendered = manager.sync_and_render().unwrap_or(false);
             overlay_dock_visible = manager.coordinator().is_dock_visible;
             overlay_book_expanded = manager.coordinator().is_book_expanded;
@@ -1266,9 +1402,15 @@ impl PlatformRuntimeRunner {
             fishing_phase: output.fishing_phase,
             fishing_stats: self.engine.fishing_stats().clone(),
             pet_training_phase: output.pet_training_phase,
-            pet_pavilion_runs_completed: self.engine.pet_pavilion_orchestrator().total_runs_completed(),
+            pet_pavilion_runs_completed: self
+                .engine
+                .pet_pavilion_orchestrator()
+                .total_runs_completed(),
             silver_chest_phase: output.silver_chest_phase,
-            silver_chests_opened: self.engine.silver_chest_orchestrator().total_chests_opened(),
+            silver_chests_opened: self
+                .engine
+                .silver_chest_orchestrator()
+                .total_chests_opened(),
             total_reagents_harvested: self.engine.total_reagents_harvested(),
             total_wooden_chests_opened: self.engine.total_wooden_chests_opened(),
             total_crown_purchases_blocked: self.engine.total_crown_purchases_blocked(),
@@ -1304,8 +1446,7 @@ mod tests {
         window_tracker: Arc<MockWindowTracker>,
         capturer: Arc<MockScreenCapturer>,
     ) -> (PlatformRuntimeRunner, Arc<FailSafeInputActuator>) {
-        let (actuator_instance, _) =
-            FailSafeInputActuator::new_mock(SafeActuatorConfig::default());
+        let (actuator_instance, _) = FailSafeInputActuator::new_mock(SafeActuatorConfig::default());
         let actuator = Arc::new(actuator_instance);
 
         let config = PlatformRunnerConfig {
@@ -1341,9 +1482,7 @@ mod tests {
 
         // Unattached state
         assert!(!runner.is_attached());
-        let report0 = runner.tick(
-            0.0, None, &[], None, None, None, None, false, false,
-        );
+        let report0 = runner.tick(0.0, None, &[], None, None, None, None, false, false);
         assert_eq!(report0.hwnd, None);
         assert_eq!(report0.engine_state, EngineState::SupervisorPaused);
 
@@ -1353,9 +1492,7 @@ mod tests {
         capturer.set_solid_color(1280, 720, 100, 150, 200); // normal non-loading frame
 
         // Tick at 100ms
-        let report1 = runner.tick(
-            100.0, None, &[], None, None, None, None, false, true,
-        );
+        let report1 = runner.tick(100.0, None, &[], None, None, None, None, false, true);
         assert!(runner.is_attached());
         assert_eq!(report1.hwnd, Some(0x7007));
         assert_eq!(report1.client_bounds, (100, 100, 1280, 720));
@@ -1380,10 +1517,30 @@ mod tests {
         runner.set_navigation_path(vec![Vec2D::new(100.0, 0.0)], 0.0);
 
         // Establish quiet baseline at t=0
-        runner.tick(0.0, Some(&Pose2D::new(0.0, 0.0, 0.0)), &[], None, None, None, None, false, true);
+        runner.tick(
+            0.0,
+            Some(&Pose2D::new(0.0, 0.0, 0.0)),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            false,
+            true,
+        );
 
         // Advance to t=3000ms: quiet window satisfied -> begins countdown
-        runner.tick(3000.0, Some(&Pose2D::new(0.0, 0.0, 0.0)), &[], None, None, None, None, false, true);
+        runner.tick(
+            3000.0,
+            Some(&Pose2D::new(0.0, 0.0, 0.0)),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            false,
+            true,
+        );
 
         // Advance past resume countdown to t=6100ms
         let pose = Pose2D::new(0.0, 0.0, 0.0);
@@ -1425,9 +1582,7 @@ mod tests {
         runner.start(0.0);
 
         // Tick runner: should detect combat UI
-        let report = runner.tick(
-            100.0, None, &[], None, None, None, None, false, true,
-        );
+        let report = runner.tick(100.0, None, &[], None, None, None, None, false, true);
         assert!(report.visual.in_combat);
         assert_eq!(report.engine_state, EngineState::TurnBasedCombat);
         assert!(actuator.is_clean());
@@ -1446,9 +1601,7 @@ mod tests {
         // Window loses foreground focus
         window_tracker.set_foreground(Some(0x9999));
 
-        let report = runner.tick(
-            500.0, None, &[], None, None, None, None, false, true,
-        );
+        let report = runner.tick(500.0, None, &[], None, None, None, None, false, true);
 
         assert!(!report.is_focused);
         assert_eq!(report.engine_state, EngineState::SupervisorPaused);
@@ -1469,9 +1622,7 @@ mod tests {
         // Black screen (loading / zone transition)
         capturer.set_solid_color(1280, 720, 0, 0, 0);
 
-        let report = runner.tick(
-            200.0, None, &[], None, None, None, None, false, true,
-        );
+        let report = runner.tick(200.0, None, &[], None, None, None, None, false, true);
 
         assert!(report.visual.is_loading);
         assert_eq!(report.engine_state, EngineState::SupervisorPaused);
@@ -1490,9 +1641,7 @@ mod tests {
         // Inject capture failure (e.g. window minimizing/closing)
         capturer.set_fail_capture(true);
 
-        let report = runner.tick(
-            300.0, None, &[], None, None, None, None, false, true,
-        );
+        let report = runner.tick(300.0, None, &[], None, None, None, None, false, true);
 
         assert!(!report.is_focused);
         assert_eq!(report.engine_state, EngineState::SupervisorPaused);
@@ -1523,7 +1672,10 @@ mod tests {
         let rep2 = runner.tick(150.0, None, &[], None, None, None, None, false, true);
         assert_eq!(rep2.focus_state, Some(FocusState::ActiveLocked));
         assert!(rep2.is_focused);
-        assert_eq!(window_tracker.foreground_hwnd.lock().unwrap().unwrap(), 0x7007);
+        assert_eq!(
+            window_tracker.foreground_hwnd.lock().unwrap().unwrap(),
+            0x7007
+        );
     }
 
     #[test]
@@ -1658,7 +1810,17 @@ mod tests {
         // Advance quiet baseline
         let pose = Pose2D::new(0.0, 48.0, 0.0);
         runner.tick(0.0, Some(&pose), &[], None, None, None, None, false, true);
-        runner.tick(3000.0, Some(&pose), &[], None, None, None, None, false, true);
+        runner.tick(
+            3000.0,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            false,
+            true,
+        );
 
         // Tick at 6100ms when resumed
         let report = runner.tick(
@@ -1706,9 +1868,7 @@ mod tests {
         runner.engine_mut().set_active_quest(quest);
         runner.start(0.0);
 
-        let report = runner.tick(
-            100.0, None, &[], None, None, None, None, false, true,
-        );
+        let report = runner.tick(100.0, None, &[], None, None, None, None, false, true);
 
         assert!(report.visual.in_dialogue);
         assert_eq!(report.engine_state, EngineState::NpcDialogueInteraction);
@@ -1718,10 +1878,7 @@ mod tests {
         ));
         assert!(report.active_quest.is_some());
         assert_eq!(
-            report
-                .active_quest
-                .unwrap()
-                .target_entity_or_landmark,
+            report.active_quest.unwrap().target_entity_or_landmark,
             "Headmaster Ambrose"
         );
         assert!(actuator.is_clean());
@@ -1812,7 +1969,10 @@ mod tests {
         assert!(rep4.visual.in_combat);
         assert_eq!(rep4.engine_state, EngineState::TurnBasedCombat);
         assert_eq!(rep4.combat_round, 1);
-        assert_eq!(rep4.combat_phase, Some(CombatSessionPhase::ExecutingActuation));
+        assert_eq!(
+            rep4.combat_phase,
+            Some(CombatSessionPhase::ExecutingActuation)
+        );
         assert!(rep4.combat_decision.is_some());
     }
 
@@ -1837,7 +1997,9 @@ mod tests {
         let rep1 = runner.tick(10.0, None, &[], None, None, None, None, false, true);
         assert_eq!(rep1.current_zone, "HeadmasterOffice");
         assert_eq!(
-            rep1.active_quest.as_ref().map(|q| q.target_entity_or_landmark.as_str()),
+            rep1.active_quest
+                .as_ref()
+                .map(|q| q.target_entity_or_landmark.as_str()),
             Some("Merle Ambrose")
         );
         assert!(rep1.active_route.is_some());
@@ -1848,7 +2010,10 @@ mod tests {
             .engine_mut()
             .dialogue_machine_mut()
             .on_prompt_detected("Press X to Talk");
-        let _ = runner.engine_mut().dialogue_machine_mut().dispatch_interact();
+        let _ = runner
+            .engine_mut()
+            .dialogue_machine_mut()
+            .dispatch_interact();
         let _ = runner.engine_mut().on_dialogue_page(
             "Greetings young wizard! Speak with Bartleby in Ravenwood.",
             true,
@@ -1860,10 +2025,15 @@ mod tests {
         // 3. Dialogue completion automatically advanced chain and planned multi-zone route
         let rep2 = runner.tick(20.0, None, &[], None, None, None, None, false, true);
         assert_eq!(
-            rep2.active_quest.as_ref().map(|q| q.target_entity_or_landmark.as_str()),
+            rep2.active_quest
+                .as_ref()
+                .map(|q| q.target_entity_or_landmark.as_str()),
             Some("Bartleby")
         );
-        let route = rep2.active_route.as_ref().expect("Route to Bartleby should exist");
+        let route = rep2
+            .active_route
+            .as_ref()
+            .expect("Route to Bartleby should exist");
         assert_eq!(route.destination_zone, "WizardCity_Ravenwood");
         assert_eq!(
             route.zone_hops,
@@ -1880,10 +2050,15 @@ mod tests {
         runner.engine_mut().finish_dialogue();
         let rep4 = runner.tick(40.0, None, &[], None, None, None, None, false, true);
         assert_eq!(
-            rep4.active_quest.as_ref().map(|q| q.target_entity_or_landmark.as_str()),
+            rep4.active_quest
+                .as_ref()
+                .map(|q| q.target_entity_or_landmark.as_str()),
             Some("Merle Ambrose")
         );
-        let return_route = rep4.active_route.as_ref().expect("Return route should exist");
+        let return_route = rep4
+            .active_route
+            .as_ref()
+            .expect("Return route should exist");
         assert_eq!(return_route.destination_zone, "HeadmasterOffice");
         assert_eq!(
             return_route.zone_hops,
@@ -1959,7 +2134,10 @@ mod tests {
                 .map(|q| q.target_entity_or_landmark.as_str()),
             Some("Private Stillson")
         );
-        let route = rep3.active_route.as_ref().expect("Route to Stillson should be planned");
+        let route = rep3
+            .active_route
+            .as_ref()
+            .expect("Route to Stillson should be planned");
         assert_eq!(route.target_anchor_name, "Private Stillson");
     }
 
@@ -1982,7 +2160,9 @@ mod tests {
         .expect("Valid quest fact");
 
         let pose = Pose2D::new(0.0, 0.0, 0.0);
-        let _ = runner.load_quest_route(&quest, Some(&pose), 0.0).expect("Route loaded");
+        let _ = runner
+            .load_quest_route(&quest, Some(&pose), 0.0)
+            .expect("Route loaded");
 
         assert_eq!(runner.available_potions(), 2);
 
@@ -1996,14 +2176,34 @@ mod tests {
 
         // Frame 2: Vitals restore -> returns to free roam
         capturer.set_scene_frame(1280, 720, false, false, 0.90, 1.0);
-        let rep2 = runner.tick(1500.0, Some(&pose), &[], None, None, None, None, false, true);
+        let rep2 = runner.tick(
+            1500.0,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            false,
+            true,
+        );
         assert_eq!(rep2.engine_state, EngineState::FreeRoamNavigation);
         assert!(!rep2.is_vitals_recovering);
 
         // Frame 3: Potions exhausted -> low health triggers diversion to Commons Potion Vendor
         runner.set_available_potions(0);
         capturer.set_scene_frame(1280, 720, false, false, 0.15, 1.0);
-        let rep3 = runner.tick(2000.0, Some(&pose), &[], None, None, None, None, false, true);
+        let rep3 = runner.tick(
+            2000.0,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            false,
+            true,
+        );
         assert_eq!(rep3.engine_state, EngineState::VitalRecoveryGated);
         assert!(rep3.is_vitals_recovering);
         assert_eq!(
@@ -2013,13 +2213,33 @@ mod tests {
 
         // Frame 4: Arrive at Commons Potion Vendor (120.0, -80.0) -> interact refill
         let vendor_pose = Pose2D::new(120.0, -80.0, 0.0);
-        let rep4 = runner.tick(3000.0, Some(&vendor_pose), &[], None, None, None, None, false, true);
+        let rep4 = runner.tick(
+            3000.0,
+            Some(&vendor_pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            false,
+            true,
+        );
         assert_eq!(rep4.engine_state, EngineState::VitalRecoveryGated);
         assert!(rep4.is_vitals_recovering);
 
         // Frame 5: Vitals restore -> automatic resume of Arthur Wethersfield route
         capturer.set_scene_frame(1280, 720, false, false, 0.90, 1.0);
-        let rep5 = runner.tick(4000.0, Some(&vendor_pose), &[], None, None, None, None, false, true);
+        let rep5 = runner.tick(
+            4000.0,
+            Some(&vendor_pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            false,
+            true,
+        );
         assert_eq!(rep5.engine_state, EngineState::FreeRoamNavigation);
         assert!(!rep5.is_vitals_recovering);
         assert_eq!(rep5.available_potions, 2);
@@ -2049,7 +2269,9 @@ mod tests {
         .expect("Valid quest fact");
 
         let pose = Pose2D::new(100.0, 100.0, 0.0);
-        let route = runner.load_quest_route(&quest, Some(&pose), 0.0).expect("Route planned");
+        let route = runner
+            .load_quest_route(&quest, Some(&pose), 0.0)
+            .expect("Route planned");
         assert_eq!(route.zone_hops[0], "fast_travel_recall_to_commons");
 
         // Tick 1: Fast travel actuation dispatches 'C' keypress
@@ -2076,10 +2298,7 @@ mod tests {
             .expect("Mark placed");
 
         let rep2 = runner.tick(100.0, Some(&pose), &[], None, None, None, None, false, true);
-        assert_eq!(
-            rep2.active_mark_zone.as_deref(),
-            Some("HeadmasterOffice")
-        );
+        assert_eq!(rep2.active_mark_zone.as_deref(), Some("HeadmasterOffice"));
     }
 
     #[test]
@@ -2150,10 +2369,14 @@ mod tests {
         let mut player = CombatantState::new(7, "Hero", MagicSchool::Fire, 500.0);
         player.current_health = 50.0;
         let enemies = vec![CombatantState::new(0, "Mob", MagicSchool::Ice, 300.0)];
-        let hand = vec![
-            CombatCardCandidate::new(0, "Firecat", MagicSchool::Fire, 1, SpellCardType::DamageSingle)
-                .with_damage(100.0),
-        ];
+        let hand = vec![CombatCardCandidate::new(
+            0,
+            "Firecat",
+            MagicSchool::Fire,
+            1,
+            SpellCardType::DamageSingle,
+        )
+        .with_damage(100.0)];
 
         let rep2 = runner.tick(
             100.0,
@@ -2172,14 +2395,18 @@ mod tests {
         assert_eq!(rep2.tc_demand, Some(TcCategory::EmergencyHeal));
 
         // Draw emergency heal TC
-        let drawn = runner.quiver_mut().draw_card_for_demand(TcCategory::EmergencyHeal, 2);
+        let drawn = runner
+            .quiver_mut()
+            .draw_card_for_demand(TcCategory::EmergencyHeal, 2);
         assert!(drawn.is_some());
         assert_eq!(runner.sideboard_tc_count(), 10);
     }
 
     #[test]
     fn test_platform_runner_pet_will_cast_and_cantrip() {
-        use maelstrom_w101::pet_and_cantrip_arbiter::{CantripChestType, CantripDispatchDecision, PetCombatState};
+        use maelstrom_w101::pet_and_cantrip_arbiter::{
+            CantripChestType, CantripDispatchDecision, PetCombatState,
+        };
 
         let window_tracker = Arc::new(MockWindowTracker::new());
         let capturer = Arc::new(MockScreenCapturer::new());
@@ -2201,10 +2428,14 @@ mod tests {
         let pips = CombatPips::new(2, 0, 0);
         let player = CombatantState::new(7, "Hero", MagicSchool::Fire, 500.0);
         let enemies = vec![CombatantState::new(0, "Mob", MagicSchool::Ice, 300.0)];
-        let hand = vec![
-            CombatCardCandidate::new(0, "Firecat", MagicSchool::Fire, 1, SpellCardType::DamageSingle)
-                .with_damage(100.0),
-        ];
+        let hand = vec![CombatCardCandidate::new(
+            0,
+            "Firecat",
+            MagicSchool::Fire,
+            1,
+            SpellCardType::DamageSingle,
+        )
+        .with_damage(100.0)];
 
         // Tick 1: Enters combat -> WaitingForTurn
         let _rep1 = runner.tick(
@@ -2258,7 +2489,10 @@ mod tests {
             1,
             150.0,
         );
-        assert!(matches!(chest_decision, CantripDispatchDecision::UnlockChest { .. }));
+        assert!(matches!(
+            chest_decision,
+            CantripDispatchDecision::UnlockChest { .. }
+        ));
         assert_eq!(runner.cantrip_energy(), (45, 50));
 
         capturer.set_scene_frame(1280, 720, false, false, 1.0, 1.0);
@@ -2286,12 +2520,18 @@ mod tests {
         capturer.set_scene_frame(1280, 720, false, false, 1.0, 1.0);
         let rep1 = runner.tick(50.0, None, &[], None, None, None, None, false, true);
         assert_eq!(rep1.engine_state, EngineState::AcousticFishing);
-        assert_eq!(rep1.fishing_phase, Some(FishingSessionPhase::AimingAndCasting));
+        assert_eq!(
+            rep1.fishing_phase,
+            Some(FishingSessionPhase::AimingAndCasting)
+        );
 
         // Tick 2 (100ms): Dispatches mouse cast into pond
         let rep2 = runner.tick(100.0, None, &[], None, None, None, None, false, true);
         assert_eq!(rep2.engine_state, EngineState::AcousticFishing);
-        assert_eq!(rep2.fishing_phase, Some(FishingSessionPhase::WaitingForBobberLand));
+        assert_eq!(
+            rep2.fishing_phase,
+            Some(FishingSessionPhase::WaitingForBobberLand)
+        );
 
         // Stop fishing safely
         let stop_events = runner.stop_fishing();
@@ -2319,7 +2559,10 @@ mod tests {
         capturer.set_scene_frame(1280, 720, false, false, 1.0, 1.0);
         let rep1 = runner.tick(50.0, None, &[], None, None, None, None, false, true);
         assert_eq!(rep1.engine_state, EngineState::PetPavilionTraining);
-        assert_eq!(rep1.pet_training_phase, Some(PetTrainingPhase::EnteringKiosk));
+        assert_eq!(
+            rep1.pet_training_phase,
+            Some(PetTrainingPhase::EnteringKiosk)
+        );
         assert_eq!(rep1.pet_pavilion_runs_completed, 0);
 
         // Stop pet training safely
@@ -2344,13 +2587,19 @@ mod tests {
         runner
             .start_silver_chest(Some(SilverChestPuzzleType::CatchAKey), 0.0)
             .expect("Start silver chest should succeed");
-        assert_eq!(*runner.silver_chest_phase(), SilverChestPhase::InteractingWithChest);
+        assert_eq!(
+            *runner.silver_chest_phase(),
+            SilverChestPhase::InteractingWithChest
+        );
 
         // Tick 1 (150ms): Emits interact key 'X' (0x58)
         capturer.set_scene_frame(1280, 720, false, false, 1.0, 1.0);
         let rep1 = runner.tick(150.0, None, &[], None, None, None, None, false, true);
         assert_eq!(rep1.engine_state, EngineState::SilverChestPuzzle);
-        assert_eq!(rep1.silver_chest_phase, Some(SilverChestPhase::InteractingWithChest));
+        assert_eq!(
+            rep1.silver_chest_phase,
+            Some(SilverChestPhase::InteractingWithChest)
+        );
         assert_eq!(rep1.silver_chests_opened, 0);
 
         // Stop silver chest safely
@@ -2371,21 +2620,52 @@ mod tests {
 
         // 1. Reagent collection tick
         capturer.set_scene_frame(1280, 720, false, false, 1.0, 1.0);
-        let mut visual = runner.extract_visual_observation(&capturer.buffer.lock().unwrap(), 1280, 720);
+        let mut visual =
+            runner.extract_visual_observation(&capturer.buffer.lock().unwrap(), 1280, 720);
         visual = visual.with_prompt_text("Press X to Collect Frost Flower");
 
-        let rep1 = runner.engine_mut().step(100.0, visual, None, &[], None, None, None, None, true, false, true);
+        let rep1 = runner.engine_mut().step(
+            100.0,
+            visual,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(runner.total_reagents_harvested(), 1);
-        assert!(rep1.events.contains(&InputEvent::KeyDown { key_code: 0x58 }));
+        assert!(rep1
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x58 }));
 
         // 2. Crown Shop purchase attempt tick: MUST BE HARD BLOCKED and dispatch VK_ESCAPE
         let visual_crowns = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0))
             .with_prompt_text("Buy with Crowns (1250 Crowns)");
-        let rep2 = runner.engine_mut().step(500.0, visual_crowns, None, &[], None, None, None, None, true, false, true);
+        let rep2 = runner.engine_mut().step(
+            500.0,
+            visual_crowns,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert!(rep2.crown_purchase_blocked);
         assert_eq!(runner.total_crown_purchases_blocked(), 1);
-        assert!(rep2.events.contains(&InputEvent::KeyDown { key_code: 0x1B })); // VK_ESCAPE
-        assert!(!rep2.events.contains(&InputEvent::KeyDown { key_code: 0x58 }));
+        assert!(rep2
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x1B })); // VK_ESCAPE
+        assert!(!rep2
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x58 }));
     }
 
     #[test]
@@ -2401,8 +2681,14 @@ mod tests {
         runner.engine_mut().supervisor_mut().start(0.0);
 
         let ring = starter_novice_ring();
-        runner.engine_mut().bazaar_crafting_orchestrator_mut().add_reagents("Cat Tail", 2);
-        runner.engine_mut().bazaar_crafting_orchestrator_mut().add_reagents("Stone Block", 4);
+        runner
+            .engine_mut()
+            .bazaar_crafting_orchestrator_mut()
+            .add_reagents("Cat Tail", 2);
+        runner
+            .engine_mut()
+            .bazaar_crafting_orchestrator_mut()
+            .add_reagents("Stone Block", 4);
 
         runner.start_crafting(ring, CraftingStationKind::Basic);
 
@@ -2410,7 +2696,10 @@ mod tests {
         let rep = runner.tick(100.0, None, &[], None, None, None, None, false, true);
 
         assert_eq!(rep.engine_state, EngineState::BazaarAndCrafting);
-        assert_eq!(rep.bazaar_crafting_phase, Some(BazaarAndCraftingPhase::AtCraftingStation));
+        assert_eq!(
+            rep.bazaar_crafting_phase,
+            Some(BazaarAndCraftingPhase::AtCraftingStation)
+        );
         assert_eq!(runner.total_items_crafted(), 1);
 
         runner.stop_crafting();
@@ -2430,7 +2719,10 @@ mod tests {
 
         let mut elder = GardenPlant::new(50, "Couch Potatoes", (0.0, 0.0, 0.0));
         elder.stage = PlantGrowthStage::Elder;
-        runner.engine_mut().gardening_orchestrator_mut().upsert_plant(elder);
+        runner
+            .engine_mut()
+            .gardening_orchestrator_mut()
+            .upsert_plant(elder);
 
         runner.start_gardening();
 
@@ -2438,7 +2730,10 @@ mod tests {
         let rep = runner.tick(100.0, None, &[], None, None, None, None, false, true);
 
         assert_eq!(rep.engine_state, EngineState::GardeningMaintenance);
-        assert_eq!(rep.gardening_phase, Some(GardeningSessionPhase::HarvestingCrops));
+        assert_eq!(
+            rep.gardening_phase,
+            Some(GardeningSessionPhase::HarvestingCrops)
+        );
         assert_eq!(runner.total_elder_harvests(), 1);
 
         runner.stop_gardening();

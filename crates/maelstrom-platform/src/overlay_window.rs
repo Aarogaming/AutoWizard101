@@ -131,9 +131,8 @@ impl Win32LayeredWindow {
         }
 
         unsafe {
-            let hinstance = GetModuleHandleW(None).map_err(|e| {
-                PlatformError::Generic(format!("GetModuleHandleW failed: {}", e))
-            })?;
+            let hinstance = GetModuleHandleW(None)
+                .map_err(|e| PlatformError::Generic(format!("GetModuleHandleW failed: {}", e)))?;
 
             let wc = WNDCLASSW {
                 style: CS_HREDRAW | CS_VREDRAW,
@@ -168,7 +167,11 @@ impl Win32LayeredWindow {
                 hwnd: Some(hwnd),
                 visible: false,
                 bounds: PhysicalRect::default(),
-                hdc_mem: if hdc_mem.0.is_null() { None } else { Some(hdc_mem) },
+                hdc_mem: if hdc_mem.0.is_null() {
+                    None
+                } else {
+                    Some(hdc_mem)
+                },
                 hbitmap: None,
                 old_hbitmap: None,
                 allocated_size: (0, 0),
@@ -216,15 +219,11 @@ impl Win32LayeredWindow {
             };
 
             let mut bits_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
-            let hbitmap = CreateDIBSection(
-                Some(hdc_mem),
-                &bmi,
-                DIB_RGB_COLORS,
-                &mut bits_ptr,
-                None,
-                0,
-            )
-            .map_err(|e| PlatformError::Generic(format!("CreateDIBSection failed: {}", e)))?;
+            let hbitmap =
+                CreateDIBSection(Some(hdc_mem), &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0)
+                    .map_err(|e| {
+                        PlatformError::Generic(format!("CreateDIBSection failed: {}", e))
+                    })?;
 
             let old_obj = SelectObject(hdc_mem, hbitmap.into());
             self.hbitmap = Some(hbitmap);
@@ -577,7 +576,9 @@ mod tests {
         assert!(!manager.backend().is_visible());
 
         // Tick when target gains focus
-        manager.coordinator_mut().tick(true, false, 0x1001, client, 96);
+        manager
+            .coordinator_mut()
+            .tick(true, false, 0x1001, client, 96);
         let visible2 = manager.sync_and_render().unwrap();
         assert!(visible2);
         assert!(manager.backend().is_visible());
@@ -588,12 +589,17 @@ mod tests {
         // Click dock button to open book
         let dock = manager.coordinator().dock_bounds();
         let ev = manager.dispatch_click(dock.x + 5, dock.y + 5).unwrap();
-        assert_eq!(ev, DeckbookOverlayEvent::ToggleBookRequested { expanded: true });
+        assert_eq!(
+            ev,
+            DeckbookOverlayEvent::ToggleBookRequested { expanded: true }
+        );
         assert!(manager.coordinator().is_book_expanded);
         assert!(manager.backend().is_visible());
 
         // Target window loses focus -> should hide automatically
-        manager.coordinator_mut().tick(true, false, 0x9999, client, 96);
+        manager
+            .coordinator_mut()
+            .tick(true, false, 0x9999, client, 96);
         let visible3 = manager.sync_and_render().unwrap();
         assert!(!visible3);
         assert!(!manager.backend().is_visible());
@@ -607,14 +613,20 @@ mod tests {
         let mut manager = DeckbookOverlayManager::with_mock(coord);
 
         let client = PhysicalRect::new(0, 0, 1920, 1080);
-        manager.coordinator_mut().tick(true, false, 0x2002, client, 96);
+        manager
+            .coordinator_mut()
+            .tick(true, false, 0x2002, client, 96);
         manager.coordinator_mut().expand_book();
         manager.sync_and_render().unwrap();
 
         let book = manager.coordinator().book_bounds();
 
         // Click Sensory tab
-        let tab_bounds = manager.coordinator().folio.layout.tab_bounds(SpellbookTab::Sensory);
+        let tab_bounds = manager
+            .coordinator()
+            .folio
+            .layout
+            .tab_bounds(SpellbookTab::Sensory);
         let (tab_x, tab_y) = crate::deckbook_overlay::normalized_to_screen(
             maelstrom_core::viewport_grid::NormalizedPoint::new_clamped(
                 (tab_bounds.u_min + tab_bounds.u_max) * 0.5,
@@ -624,7 +636,10 @@ mod tests {
         );
         let ev = manager.dispatch_click(tab_x, tab_y).unwrap();
         assert_eq!(ev, DeckbookOverlayEvent::TabSwitched(SpellbookTab::Sensory));
-        assert_eq!(manager.coordinator().folio.active_tab, SpellbookTab::Sensory);
+        assert_eq!(
+            manager.coordinator().folio.active_tab,
+            SpellbookTab::Sensory
+        );
 
         // Click close button
         let close_bounds = manager.coordinator().folio.layout.close_button_bounds();

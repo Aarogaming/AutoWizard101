@@ -28,7 +28,9 @@ use maelstrom_platform::focus_supervisor::{
 use maelstrom_platform::platform_runner::{
     MockScreenCapturer, MockWindowTracker, PlatformRunnerConfig, PlatformRuntimeRunner,
 };
-use maelstrom_platform::safe_input_actuator::{FailSafeInputActuator, MockRawBackend, SafeActuatorConfig};
+use maelstrom_platform::safe_input_actuator::{
+    FailSafeInputActuator, MockRawBackend, SafeActuatorConfig,
+};
 
 #[cfg(windows)]
 use maelstrom_platform::{WinScreenCapturer, WinWindowTracker};
@@ -45,7 +47,8 @@ OPTIONS:
     --mode <normal|safe>       Supervisory dispatch mode (default: normal).
     --ticks <COUNT>            Number of perception-decision cycles to run (default: 10 in dry-run).
     --dry-run                  Run offline using mock window tracking and simulated frame capture.
-    --repl                     Launch interactive CLI command/card REPL (use with --dry-run offline).
+    --repl                     Launch interactive CLI command/card REPL (supported offline and live).
+    --combat-farm              Register and start the CombatFarmingLoop subsystem immediately.
     --focus-lock <BOOL>        Enable or disable active window focus snap-and-hold (default: true).
     --inverted-safety <BOOL>   Enable or disable hazard evasive retreat on focus loss (default: true).
     --overlay <BOOL>           Enable secondary Wizard101 Deckbook HUD overlay (default: true).
@@ -96,6 +99,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         print_status();
         return Ok(());
     }
+
     if let Some(position) = args.iter().position(|a| a == "--preflight") {
         let path = args
             .get(position + 1)
@@ -135,11 +139,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-
     let mut target_title = "WizardGraphicalClient".to_string();
     let mut mode = OperatingMode::Normal;
     let mut dry_run = false;
     let mut repl_mode = false;
+    let mut combat_farm = false;
     let mut ticks: Option<usize> = None;
     let mut focus_lock = true;
     let mut inverted_safety = true;
@@ -178,6 +182,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "--repl" => {
                 repl_mode = true;
             }
+            "--combat-farm" => {
+                combat_farm = true;
+            }
             "--focus-lock" => {
                 i += 1;
                 if i >= args.len() {
@@ -209,8 +216,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let max_ticks = ticks.unwrap_or(if dry_run { 10 } else { 100 });
 
     println!(
-        "[MaelstromRunner] Starting platform runner (title='{}', mode={:?}, dry_run={}, max_ticks={})",
-        target_title, mode, dry_run, max_ticks
+        "[MaelstromRunner] Starting platform runner (title='{}', mode={:?}, dry_run={}, combat_farm={}, max_ticks={})",
+        target_title, mode, dry_run, combat_farm, max_ticks
     );
 
     let runner_cfg = PlatformRunnerConfig {
@@ -270,19 +277,111 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             runner = runner.with_deckbook_overlay(overlay);
         }
 
-        if repl_mode {
-            run_interactive_repl(&mut runner)?;
-            runner.detach();
-            return Ok(());
+        if !repl_mode {
+            runner.start(0.0);
+        }
+        run_runner_session(&mut runner, repl_mode, combat_farm, max_ticks, true)?;
+        println!(
+            "[MaelstromRunner] Dry-run complete. Actuator clean: {}",
+            actuator.is_clean()
+        );
+        return Ok(());
+    }
+
+    #[cfg(windows)]
+    {
+        let window_tracker = Arc::new(WinWindowTracker);
+        let capturer = Arc::new(WinScreenCapturer);
+        let actuator = Arc::new(FailSafeInputActuator::new_native(
+            SafeActuatorConfig::default(),
+        ));
+
+        let mut runner = PlatformRuntimeRunner::new(
+            runner_cfg,
+            window_tracker.clone(),
+            capturer,
+            actuator.clone(),
+            AutonomousEngineConfig::default(),
+            evaluator,
+            scaler,
+            mode,
+            0x20261124,
+        );
+
+        match runner.attach() {
+            Ok(hwnd) => {
+                println!("[MaelstromRunner] Attached to HWND 0x{:X}", hwnd);
+                let focus_sup = FocusSupervisor::new(hwnd, focus_config, 0.0);
+                runner = runner.with_focus_supervisor(focus_sup, window_tracker);
+                if overlay_enabled {
+                    let overlay = DeckbookOverlayCoordinator::with_default_folio(hwnd);
+                    match maelstrom_platform::overlay_window::DeckbookOverlayManager::new_native(
+                        overlay,
+                    ) {
+                        Ok(mgr) => {
+                            runner = runner.with_overlay_manager(mgr);
+                            println!(
+                                "[MaelstromRunner] Attached native Win32 layered overlay window"
+                            );
+                        }
+                        Err(e) => {
+                            println!("[MaelstromRunner] Fallback to mock overlay window: {}", e);
+                            runner = runner.with_deckbook_overlay(
+                                DeckbookOverlayCoordinator::with_default_folio(hwnd),
+                            );
+                        }
+                    }
+                }
+                runner.start(0.0);
+            }
+            Err(e) => {
+                println!(
+                    "[MaelstromRunner] Notice: Target window '{}' not yet active: {}",
+                    target_title, e
+                );
+            }
         }
 
-        runner.start(0.0);
+        run_runner_session(&mut runner, repl_mode, combat_farm, max_ticks, false)?;
+        println!("[MaelstromRunner] Execution finished.");
+        Ok(())
+    }
 
-        for tick in 1..=max_ticks {
-            let now_ms = (tick as f64) * 50.0;
-            let report = runner.tick(now_ms, None, &[], None, None, None, None, false, true);
+    #[cfg(not(windows))]
+    {
+        println!("[MaelstromRunner] Non-Windows OS detected. Live desktop attachment requires Windows. Use --dry-run.");
+        Ok(())
+    }
+}
 
-            if tick == 1 || tick == max_ticks || tick % 5 == 0 {
+fn run_runner_session(
+    runner: &mut PlatformRuntimeRunner,
+    repl_mode: bool,
+    combat_farm: bool,
+    max_ticks: usize,
+    verbose_dry_run: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if combat_farm {
+        runner.start_combat_farming(None);
+        println!("[MaelstromRunner] CombatFarmingLoop registered and started.");
+    }
+
+    if repl_mode {
+        run_interactive_repl(runner)?;
+        runner.detach();
+        return Ok(());
+    }
+
+    for tick in 1..=max_ticks {
+        let now_ms = (tick as f64) * 50.0;
+        let report = runner.tick(now_ms, None, &[], None, None, None, None, false, true);
+
+        let should_log = tick == 1
+            || tick == max_ticks
+            || (verbose_dry_run && tick % 5 == 0)
+            || (!verbose_dry_run && tick % 10 == 0);
+        if should_log {
+            if verbose_dry_run {
                 let diag_str = report
                     .dialogue_state
                     .as_ref()
@@ -305,92 +404,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     diag_str,
                     combat_str,
                 );
-            }
-        }
-
-        runner.detach();
-        println!(
-            "[MaelstromRunner] Dry-run complete. Actuator clean: {}",
-            actuator.is_clean()
-        );
-        return Ok(());
-    }
-
-    #[cfg(windows)]
-    {
-        let window_tracker = Arc::new(WinWindowTracker);
-        let capturer = Arc::new(WinScreenCapturer);
-        let actuator = Arc::new(FailSafeInputActuator::new_native(SafeActuatorConfig::default()));
-
-        let mut runner = PlatformRuntimeRunner::new(
-            runner_cfg,
-            window_tracker.clone(),
-            capturer,
-            actuator.clone(),
-            AutonomousEngineConfig::default(),
-            evaluator,
-            scaler,
-            mode,
-            0x20261124,
-        );
-
-        match runner.attach() {
-            Ok(hwnd) => {
-                println!("[MaelstromRunner] Attached to HWND 0x{:X}", hwnd);
-                let focus_sup = FocusSupervisor::new(hwnd, focus_config, 0.0);
-                runner = runner.with_focus_supervisor(focus_sup, window_tracker);
-                if overlay_enabled {
-                    let overlay = DeckbookOverlayCoordinator::with_default_folio(hwnd);
-                    match maelstrom_platform::overlay_window::DeckbookOverlayManager::new_native(overlay) {
-                        Ok(mgr) => {
-                            runner = runner.with_overlay_manager(mgr);
-                            println!("[MaelstromRunner] Attached native Win32 layered overlay window");
-                        }
-                        Err(e) => {
-                            println!("[MaelstromRunner] Fallback to mock overlay window: {}", e);
-                            runner = runner.with_deckbook_overlay(DeckbookOverlayCoordinator::with_default_folio(hwnd));
-                        }
-                    }
-                }
-                runner.start(0.0);
-            }
-            Err(e) => {
+            } else {
                 println!(
-                    "[MaelstromRunner] Notice: Target window '{}' not yet active: {}",
-                    target_title, e
-                );
-            }
-        }
-
-        for tick in 1..=max_ticks {
-            let now_ms = (tick as f64) * 50.0;
-            let report = runner.tick(now_ms, None, &[], None, None, None, None, false, true);
-
-            if tick == 1 || tick == max_ticks || tick % 10 == 0 {
-                println!(
-                    "  [Cycle {:03}] hwnd={:?} focused={} state={:?} supervisor={:?}",
+                    "  [Cycle {:03}] hwnd={:?} focused={} state={:?} supervisor={:?} clean={}",
                     report.cycle_number,
                     report.hwnd,
                     report.is_focused,
                     report.engine_state,
-                    report.supervisor_state
+                    report.supervisor_state,
+                    report.is_clean
                 );
             }
         }
-
-        runner.detach();
-        println!("[MaelstromRunner] Execution finished.");
-        Ok(())
     }
 
-    #[cfg(not(windows))]
-    {
-        println!("[MaelstromRunner] Non-Windows OS detected. Live desktop attachment requires Windows. Use --dry-run.");
-        Ok(())
-    }
+    runner.detach();
+    Ok(())
 }
 
-fn run_interactive_repl(runner: &mut PlatformRuntimeRunner) -> Result<(), Box<dyn std::error::Error>> {
+fn run_interactive_repl(
+    runner: &mut PlatformRuntimeRunner,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut session = CliSessionExecutor::new();
     let stdin = io::stdin();
     let mut now_ms = 100.0;

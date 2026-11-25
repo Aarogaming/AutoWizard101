@@ -76,8 +76,9 @@ impl RawInputBackend for WindowsRawBackend {
         let hwnd_val = HWND(hwnd as usize as _);
         let lparam = ((y as isize) << 16) | ((x as isize) & 0xFFFF);
         unsafe {
-            PostMessageW(Some(hwnd_val), WM_MOUSEMOVE, WPARAM(0), LPARAM(lparam))
-                .map_err(|e| PlatformError::ActuationFailed(format!("PostMessageW WM_MOUSEMOVE: {e}")))?;
+            PostMessageW(Some(hwnd_val), WM_MOUSEMOVE, WPARAM(0), LPARAM(lparam)).map_err(|e| {
+                PlatformError::ActuationFailed(format!("PostMessageW WM_MOUSEMOVE: {e}"))
+            })?;
         }
         Ok(())
     }
@@ -91,8 +92,9 @@ impl RawInputBackend for WindowsRawBackend {
             _ => (WM_LBUTTONDOWN, 0x0001usize), // MK_LBUTTON (default)
         };
         unsafe {
-            PostMessageW(Some(hwnd_val), msg, WPARAM(wparam), LPARAM(lparam))
-                .map_err(|e| PlatformError::ActuationFailed(format!("PostMessageW mouse down: {e}")))?;
+            PostMessageW(Some(hwnd_val), msg, WPARAM(wparam), LPARAM(lparam)).map_err(|e| {
+                PlatformError::ActuationFailed(format!("PostMessageW mouse down: {e}"))
+            })?;
         }
         Ok(())
     }
@@ -106,8 +108,9 @@ impl RawInputBackend for WindowsRawBackend {
             _ => WM_LBUTTONUP,
         };
         unsafe {
-            PostMessageW(Some(hwnd_val), msg, WPARAM(0), LPARAM(lparam))
-                .map_err(|e| PlatformError::ActuationFailed(format!("PostMessageW mouse up: {e}")))?;
+            PostMessageW(Some(hwnd_val), msg, WPARAM(0), LPARAM(lparam)).map_err(|e| {
+                PlatformError::ActuationFailed(format!("PostMessageW mouse up: {e}"))
+            })?;
         }
         Ok(())
     }
@@ -121,11 +124,31 @@ impl RawInputBackend for WindowsRawBackend {
 /// Recorded raw OS event for mock inspection and offline replay testing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MockRawEvent {
-    KeyDown { hwnd: u64, key_code: u32 },
-    KeyUp { hwnd: u64, key_code: u32 },
-    MouseMove { hwnd: u64, x: i32, y: i32 },
-    MouseDown { hwnd: u64, button: u8, x: i32, y: i32 },
-    MouseUp { hwnd: u64, button: u8, x: i32, y: i32 },
+    KeyDown {
+        hwnd: u64,
+        key_code: u32,
+    },
+    KeyUp {
+        hwnd: u64,
+        key_code: u32,
+    },
+    MouseMove {
+        hwnd: u64,
+        x: i32,
+        y: i32,
+    },
+    MouseDown {
+        hwnd: u64,
+        button: u8,
+        x: i32,
+        y: i32,
+    },
+    MouseUp {
+        hwnd: u64,
+        button: u8,
+        x: i32,
+        y: i32,
+    },
 }
 
 /// Thread-safe in-memory mock backend for offline testing, verification, and headless environments.
@@ -161,7 +184,9 @@ impl MockRawBackend {
         let mut fail_lock = self.fail_next_dispatch.lock().unwrap();
         if *fail_lock {
             *fail_lock = false;
-            Err(PlatformError::ActuationFailed("Injected mock dispatch failure".into()))
+            Err(PlatformError::ActuationFailed(
+                "Injected mock dispatch failure".into(),
+            ))
         } else {
             Ok(())
         }
@@ -215,7 +240,10 @@ impl RawInputBackend for MockRawBackend {
     }
 
     fn is_window_foreground(&self, hwnd: u64) -> bool {
-        self.foreground_hwnd.lock().unwrap().map_or(true, |f| f == hwnd)
+        self.foreground_hwnd
+            .lock()
+            .unwrap()
+            .map_or(true, |f| f == hwnd)
     }
 }
 
@@ -260,10 +288,7 @@ pub struct FailSafeInputActuator {
 
 impl FailSafeInputActuator {
     /// Creates a new `FailSafeInputActuator` with a custom OS message backend.
-    pub fn new_with_backend(
-        backend: Arc<dyn RawInputBackend>,
-        config: SafeActuatorConfig,
-    ) -> Self {
+    pub fn new_with_backend(backend: Arc<dyn RawInputBackend>, config: SafeActuatorConfig) -> Self {
         Self {
             backend,
             config,
@@ -306,12 +331,24 @@ impl FailSafeInputActuator {
 
     /// Returns a snapshot of all currently latched virtual key codes.
     pub fn held_keys(&self) -> Vec<u32> {
-        self.state.lock().unwrap().held_keys.iter().copied().collect()
+        self.state
+            .lock()
+            .unwrap()
+            .held_keys
+            .iter()
+            .copied()
+            .collect()
     }
 
     /// Returns a snapshot of all currently latched mouse buttons.
     pub fn held_buttons(&self) -> Vec<u8> {
-        self.state.lock().unwrap().held_mouse_buttons.iter().copied().collect()
+        self.state
+            .lock()
+            .unwrap()
+            .held_mouse_buttons
+            .iter()
+            .copied()
+            .collect()
     }
 
     /// Returns the last known cursor client position.
@@ -542,12 +579,7 @@ impl InputActuator for FailSafeInputActuator {
     }
 
     fn release_all_keys(&self) -> Result<(), PlatformError> {
-        let hwnd = self
-            .state
-            .lock()
-            .unwrap()
-            .last_target_hwnd
-            .unwrap_or(0);
+        let hwnd = self.state.lock().unwrap().last_target_hwnd.unwrap_or(0);
         let _ = self.release_all_held(hwnd);
         Ok(())
     }
@@ -556,12 +588,7 @@ impl InputActuator for FailSafeInputActuator {
 impl Drop for FailSafeInputActuator {
     fn drop(&mut self) {
         if !self.is_clean() {
-            let hwnd = self
-                .state
-                .lock()
-                .unwrap()
-                .last_target_hwnd
-                .unwrap_or(0);
+            let hwnd = self.state.lock().unwrap().last_target_hwnd.unwrap_or(0);
             let _ = self.release_all_held(hwnd);
         }
     }
@@ -714,12 +741,8 @@ mod tests {
         ];
 
         // First two succeed; third will fail
-        actuator
-            .dispatch_event(0x3003, &batch[0])
-            .unwrap();
-        actuator
-            .dispatch_event(0x3003, &batch[1])
-            .unwrap();
+        actuator.dispatch_event(0x3003, &batch[0]).unwrap();
+        actuator.dispatch_event(0x3003, &batch[1]).unwrap();
 
         assert_eq!(actuator.held_key_count(), 2);
 
@@ -760,7 +783,10 @@ mod tests {
             Err(PlatformError::AccessDenied(msg)) => {
                 assert!(msg.contains("does not hold OS foreground focus"));
             }
-            _ => panic!("Expected AccessDenied error when foreground focus lost, got: {:?}", res),
+            _ => panic!(
+                "Expected AccessDenied error when foreground focus lost, got: {:?}",
+                res
+            ),
         }
 
         // Keys were automatically cleaned up
