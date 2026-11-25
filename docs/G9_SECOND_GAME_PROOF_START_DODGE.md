@@ -55,3 +55,20 @@ Facts ingested into the backend registry as **candidate** entries
 
 This is a data/contract slice only. It does not dispatch input, attach a client or qualify a
 game outcome; the live G9 DoD (Dodge adapter + write-capable operation) remains unstarted.
+
+## Offline adapter seams — Dodge (2026-11-25, backend only)
+
+`ProjectMaelstrom/Utilities/DodgeAdapter.cs` implements `IGameIdentityProvider`,
+`IGamePerceptionProvider`, `IGameActionProvider` and `IGameAdapter` for Dodge with injected
+trusted bindings (`DodgeAdapterRuntime`): Dodge window recognition reuses
+`GameWorkspaceCatalog.IsDodgeWindow`; SHA-256 digest is supplied by the host; perception reads
+candidate facts from a supplied replay/snapshot reader; keys are bounded to <=200 ms pulses.
+It never auto-discovers, installs a hook, or acquires an input lease itself.
+
+`DodgeAdapterTests`: 5/5 (reject W101/explorer windows, resolve Dodge, fail closed on bad
+digest, reject stale perception, no dispatch without lease, binder sees the rejection, four
+seams composed). Whitespace + analyzer format checks clean.
+
+Still live-only: a write-capable operation with an admitted `GameInputLease`, client attach,
+and the owner-scoped survivability outcome. The seams are now ready for that step; nothing
+here claims a gameplay outcome or dispatches input.
