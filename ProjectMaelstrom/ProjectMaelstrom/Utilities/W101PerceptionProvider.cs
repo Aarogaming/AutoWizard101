@@ -30,7 +30,32 @@ internal sealed class W101PerceptionProvider : IGamePerceptionProvider
         var launch = WizwalkerLaunch.FromWorkspace(_workspace);
         await using var scheduler = new OperationScheduler(_dataRoot);
         var read = W101FactsCycle.Create(scheduler, target, launch, includePoseContext: false);
-        var result = await read(cancellation).ConfigureAwait(false);
+        return await ReadFromAsync(read, cancellation).ConfigureAwait(false);
+    }
+
+    /// <summary>The fixed diagnostic codes W101FactsCycle raises when the client no longer matches what the worker was
+    /// reviewed against. They mean "this channel cannot speak", not "something crashed", so they become a rejected
+    /// perception result the caller can act on (fallback ladder, verify-ui) instead of an exception that stops the caller.
+    /// Any other exception still propagates.</summary>
+    internal static readonly IReadOnlySet<string> CompatibilityCodes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "client-build-unreviewed", "root-signature-unavailable", "root-instruction-changed",
+        "scratch-signature-unavailable", "dependency-unavailable", "ui-observation-unavailable",
+    };
+
+    internal static async Task<GamePerceptionResult> ReadFromAsync(
+        Func<CancellationToken, Task<W101UiTreeResult?>> read, CancellationToken cancellation)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        W101UiTreeResult? result;
+        try
+        {
+            result = await read(cancellation).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex) when (ex.Message is { } code && CompatibilityCodes.Contains(code))
+        {
+            return new GamePerceptionResult(Source: "w101.ui-tree", Facts: new Dictionary<string, string>(), RejectedReason: code);
+        }
         var facts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (result != null)
         {
