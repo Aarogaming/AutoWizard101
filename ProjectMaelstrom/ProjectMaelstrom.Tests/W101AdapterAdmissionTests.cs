@@ -52,4 +52,20 @@ public class W101AdapterAdmissionTests
         var receipt = binder.DispatchAsync(bound[0], Ctx(), default).GetAwaiter().GetResult();
         Assert.False(receipt.Sent); // no lease admitted yet
     }
+
+    [Fact]
+    public void PackAdapterLoader_BindsPackActions()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "w101-pack-bind-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            var packPath = Path.Combine(dir.FullName, "pack.json");
+            File.WriteAllText(packPath, "{\"id\":\"test\",\"title\":\"T\",\"gameId\":\"Wizard101\",\"actions\":[{\"id\":\"walk\",\"title\":\"Walk\",\"key\":\"W\",\"duration_ms\":50}]}");
+            var adapter = new W101Adapter(workspace: "/tmp/ws", dataRoot: "/tmp/data");
+            var binding = W101PackAdapterLoader.Bind(packPath, adapter);
+            var act = Assert.Single(binding.Actions);
+            Assert.Equal(("walk", "W", 50), (act.Id, act.Key, act.DurationMs));
+        }
+        finally { Directory.Delete(dir.FullName, true); }
+    }
 }
