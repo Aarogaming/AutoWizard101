@@ -10,7 +10,17 @@ import unittest
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 
-from post_patch_gate import check_image, check_ledger, main  # noqa: E402
+from post_patch_gate import check_image, check_ledger, check_smoke, main  # noqa: E402
+
+
+class SmokeTests(unittest.TestCase):
+    def test_no_selection_is_skipped_not_failed(self):
+        self.assertEqual(check_smoke([])["status"], "skip")
+
+    def test_unknown_environment_is_skipped(self):
+        self.assertEqual(
+            check_smoke(["no-such-env"])["tools"]["no-such-env"]["status"], "skip"
+        )
 
 
 class GateTests(unittest.TestCase):

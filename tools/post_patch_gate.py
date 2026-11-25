@@ -149,6 +149,44 @@ def check_update_hash(
     }
 
 
+def check_smoke(tools: list[str]) -> dict:
+    """Optional offline smoke per isolated reviewed-tool environment."""
+    if not tools:
+        return {"status": "skip", "detail": "no --smoke-tools selected"}
+    results = {}
+    for name in tools:
+        python = ROOT / ".local" / "envs" / name / "Scripts" / "python.exe"
+        if not python.is_file():
+            results[name] = {
+                "status": "skip",
+                "detail": "isolated environment unavailable",
+            }
+            continue
+        try:
+            result = subprocess.run(
+                [str(python), str(ROOT / "tools/smoke_wizard101_tool.py"), name],
+                capture_output=True,
+                text=True,
+                timeout=90,
+                cwd=ROOT,
+                shell=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            results[name] = {"status": "fail", "detail": type(error).__name__}
+            continue
+        line = (
+            result.stdout.strip().splitlines()[-1]
+            if result.stdout.strip()
+            else result.stderr.strip()
+        )
+        results[name] = {
+            "status": "ok" if result.returncode == 0 else "fail",
+            "detail": line[:300],
+        }
+    failed = [name for name, value in results.items() if value["status"] == "fail"]
+    return {"status": "fail" if failed else "ok", "tools": results, "failed": failed}
+
+
 def ingest_registry(
     registry_path: Path | None, environment_snapshot: Path | None, build: str
 ) -> dict:
@@ -191,6 +229,12 @@ def main() -> int:
     ap.add_argument("--decompile-old", type=Path, default=None)
     ap.add_argument("--decompile-new", type=Path, default=None)
     ap.add_argument("--registry", type=Path, default=None)
+    ap.add_argument(
+        "--smoke-tools",
+        nargs="*",
+        default=[],
+        help="optional offline smoke in isolated envs: companion dance deimos legacy moonlight",
+    )
     ap.add_argument("--output", type=Path, default=None)
     args = ap.parse_args()
 
@@ -211,6 +255,7 @@ def main() -> int:
         "update_hash": check_update_hash(
             args.decompile_old, args.decompile_new, build, args.reviewed
         ),
+        "isolated_smoke": check_smoke(args.smoke_tools),
     }
     if not args.environment_snapshot:
         default = ROOT / ".local/artifacts/environment-snapshot.json"

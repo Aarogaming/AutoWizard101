@@ -80,4 +80,6 @@ pin/allowlist; absent inputs are `skip`, not `fail`.
 
 Verified on the installed client: image/pre-screen/Rust preflight `ok`, ledger `fail`
 (458 holds, 10 broken, 4 investigating), overall `ok: false` — correctly not promotable.
-`tools/tests/test_post_patch_gate.py`: 4/4.
+`tools/tests/test_post_patch_gate.py`: 6/6. An isolated-env pass with
+`--smoke-tools deimos legacy dance moonlight` returned all `ok` (legacy honestly reports its
+`move_lock`/`set_yaw` API gaps; no client attached, no input sent).
