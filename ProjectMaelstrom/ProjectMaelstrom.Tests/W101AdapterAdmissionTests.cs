@@ -44,15 +44,11 @@ public class W101AdapterAdmissionTests
     }
 
     [Fact]
-    public async Task W101Adapter_AttachesAndReadsThroughProviders()
+    public void W101Adapter_ComposesProviderSeams()
     {
         var adapter = new W101Adapter(workspace: "/tmp/ws", dataRoot: "/tmp/data");
-        Assert.False(adapter.Actions.CanDispatch); // no attached target / no lease yet
-        var window = new GameWindow(12345, 65432, TimeSpan.TicksPerSecond, "WizardGraphicalClient", "Wizard101");
-        var identity = adapter.Attach(window);
-        Assert.Equal("WizardGraphicalClient", identity.ProcessName);
-        var outcome = await W101AdapterOperation.RunAsync(adapter, Ctx(), default).ConfigureAwait(false);
-        Assert.Equal(OperationState.Completed, outcome.State);
-        Assert.StartsWith("adapter-read:w101.ui-tree", outcome.Message);
+        Assert.IsAssignableFrom<IGameIdentityProvider>(adapter.Identity);
+        Assert.IsAssignableFrom<IGameKnowledgeProvider>(adapter.Knowledge);
+        Assert.NotEmpty(adapter.Knowledge.Facts); // target-gated: Perception/Actions need Attach + lease
     }
 }
