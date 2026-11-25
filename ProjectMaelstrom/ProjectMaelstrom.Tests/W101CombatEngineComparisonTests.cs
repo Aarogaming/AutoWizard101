@@ -79,4 +79,29 @@ public class W101CombatEngineComparisonTests
         Assert.Equal(60.0, baseDamage, 3);
         Assert.Equal(81.0, withBlade, 3);
     }
+
+    // M3 follow-up: same defense scenarios as the Rust dump, for side-by-side comparison.
+    [Fact]
+    public void M3_DumpDefenseScenariosForComparison()
+    {
+        var card = new CombatCardState("Firecat", "Fire", "Attack", PipCost: 4, BaseDamage: 100, HandIndex: 0);
+        var player = Player();
+        var enemy = Enemy();
+        var geared = player with { GearDamageBonus = 25.0 };
+        var trapped = enemy with { ActiveTraps = new[] { new CombatModifier("TrapA", "Fire", 25.0, "Trap") } };
+        var resisted = enemy with { ResistPercent = 20.0 };
+        var values = new[]
+        {
+            ("base", ModernCombatCalculator.CalculateDetailedDamage(player, enemy, card).FinalTotalDamage, 100.0),
+            ("gear_25", ModernCombatCalculator.CalculateDetailedDamage(geared, enemy, card).FinalTotalDamage, 125.0),
+            ("trap_25", ModernCombatCalculator.CalculateDetailedDamage(player, trapped, card).FinalTotalDamage, 125.0),
+            ("resist_20", ModernCombatCalculator.CalculateDetailedDamage(player, resisted, card).FinalTotalDamage, 80.0),
+            ("crit_true", ModernCombatCalculator.CalculateDetailedDamage(player, enemy, card, isCritical: true).FinalTotalDamage, 125.0),
+        };
+        foreach (var (name, value, expected) in values)
+        {
+            Console.WriteLine($"M3-CSHARP {name}={value:F1}");
+            Assert.Equal(expected, value, 3);
+        }
+    }
 }

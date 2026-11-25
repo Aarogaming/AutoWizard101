@@ -67,10 +67,29 @@ conversion is a **100× error**. Pinned by tests on both sides:
 - **Mandatory boundary rule:** any value crossing Rust↔C# (FFI, JSON, blackboard) converts
   blades/traps/gear explicitly: `rust = csharp_percent / 100.0`.
 
-### Not yet compared (open)
+### M3 follow-up — gear / traps / resist / critical (2026-11-25)
 
-Only affordability (S1/S3) and blade units (S2) were compared. Gear damage, traps, resist,
-critical and DoT paths are **not** yet cross-checked — that is the remaining M3 work.
+Dumps (`m3_dump_defense_scenarios_for_comparison` on both sides) with a 100-damage Firecat:
+
+| Scenario | Rust | C# | Verdict |
+| --- | --- | --- | --- |
+| baseline | 100.0 | 100.0 | agree |
+| gear +25% | `0.25` → 125.0 | `25.0` → 125.0 | numeric agree, **unit differs** (fraction vs percent) |
+| trap +25% | `0.25` → 125.0 | `25.0` → 125.0 | numeric agree, **unit differs** |
+| resist 20% | `0.2` → 80.0 | `20.0` → 80.0 | numeric agree, **unit differs**; Rust's StatRebalance curve only bends above 0.5 |
+| critical | chance `0.5` × bonus `0.5` → 125.0 | `isCritical=true` → 125.0 | numeric coincidence, **semantics differ**: expected value vs deterministic roll |
+
+Boundary rule (generalizes the S2 blade finding): **every** percent-valued field crossing
+Rust↔C# converts as `rust = csharp_percent / 100.0`. Critical must never be treated as equivalent
+— an expected value is not a rolled hit.
+
+C#-only mechanics: gear soft cap above 150%, pierce/shields, flat damage/resist, weaknesses.
+Rust-only: depleting wards, boss damage-cap cheats, resist curve above 0.5, shadow transformations.
+Neither set has been cross-validated; do not assume parity outside the table above.
+
+### Still not compared
+
+DoT paths and the C#-only/Rust-only mechanics listed above remain open.
 
 ## Claims
 

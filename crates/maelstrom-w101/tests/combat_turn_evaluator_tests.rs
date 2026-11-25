@@ -1320,3 +1320,38 @@ fn m3_pinning_blade_unit_is_fractional() {
     assert!((base - 60.0).abs() < 1e-6, "no-blade baseline: {base}");
     assert!((one_blade - 81.0).abs() < 1e-6, "0.35 blade must be +35%: {one_blade}");
 }
+
+// M3 follow-up: gear/trap/resist/critical models dumped for cross-engine comparison
+// (docs/W101_COMBAT_EVAL_COMPARE.md). All values are expected-value estimates, not rolls.
+#[test]
+fn m3_dump_defense_scenarios_for_comparison() {
+    let card =
+        CombatCardCandidate::new(0, "Firecat", MagicSchool::Fire, 4, SpellCardType::DamageSingle)
+            .with_damage(100.0);
+    let plain = CombatantState::new(0, "Hubert", MagicSchool::Life, 100000.0);
+    let base = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let gear = CombatTurnEvaluator::new(MagicSchool::Fire, 0.25);
+    let crit = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0)
+        .with_critical_hit(0.5, 0.5);
+    let trapped = plain.clone().with_traps(vec![0.25]);
+    let resisted = plain.clone().with_resistance(0.2);
+    let gear_base = base.estimate_damage(&card, &[], &plain);
+    let gear_025 = gear.estimate_damage(&card, &[], &plain);
+    let trap_025 = base.estimate_damage(&card, &[], &trapped);
+    let resist_020 = base.estimate_damage(&card, &[], &resisted);
+    let crit_50x50 = crit.estimate_damage(&card, &[], &plain);
+    println!("M3-RUST gear_base={gear_base:.1}");
+    println!("M3-RUST gear_025={gear_025:.1}");
+    println!("M3-RUST trap_025={trap_025:.1}");
+    println!("M3-RUST resist_020={resist_020:.1}");
+    println!("M3-RUST crit_50x50={crit_50x50:.1}");
+    for (name, value, expected) in [
+        ("gear_base", gear_base, 100.0),
+        ("gear_025", gear_025, 125.0),
+        ("trap_025", trap_025, 125.0),
+        ("resist_020", resist_020, 80.0),
+        ("crit_50x50", crit_50x50, 125.0),
+    ] {
+        assert!((value - expected).abs() < 1e-6, "{name}: {value} != {expected}");
+    }
+}
