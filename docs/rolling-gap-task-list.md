@@ -15,7 +15,7 @@
 | G9 | Second-game proof via same contract | open | validate on Dodge first |
 | G10 | Unified obs→propose→dispatch→outcome interface | ✅ (W101Adapter + W101PackAdapterOperation.RunOnceAsync) | bind to scheduler (open) |
 | G11 | One navigable authoring flow + packaging | open | package the above |
-| G12 | Catalog parity (native vs MCP) | ⏳ (CORE-CATALOG-PARITY-AUDIT-01, live findings: MCP=3-class, native~30 w/ producers) | implement missing ID mapping (follow-up) |
+| G12 | Catalog parity (native vs MCP) | ⏳ live diff: native 29 facts (`JobFactCatalog`: area, dialogue, energy, health, interactionPrompt, inventory, …) vs MCP 24 tools — **MCP-only**: get_w101_facts, maelstrom_* (connect/observe/deal_job_card/propose_bazaar/read_circuit…); **native-only**: health/health.max/health.percent, mana…, energy…, potions…, gold.current, wizard.level, interactionPrompt… (name-asymmetry). Follow-up: implement missing ID mapping. | Implement missing ID mapping (follow-up claim) |
 | Tools | Diego fixtures, pet-dance audio | open | start Diego fixtures importer |
 
 Rolling register of issues found → fix as owners get to them (see gaps results docs).
