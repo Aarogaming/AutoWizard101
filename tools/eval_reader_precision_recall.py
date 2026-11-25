@@ -61,21 +61,16 @@ def score(samples: list[dict]) -> dict:
             "recall": recall,
             "f1": f1,
         }
-    scored = [
-        c
-        for c in per_class.values()
-        if c["precision"] is not None and c["recall"] is not None
+    precisions = [
+        c["precision"] for c in per_class.values() if c["precision"] is not None
     ]
+    recalls = [c["recall"] for c in per_class.values() if c["recall"] is not None]
     return {
         "samples": len(samples),
         "abstained": abstained,
         "classes": per_class,
-        "macro_precision": (
-            sum(c["precision"] for c in scored) / len(scored) if scored else None
-        ),
-        "macro_recall": (
-            sum(c["recall"] for c in scored) / len(scored) if scored else None
-        ),
+        "macro_precision": (sum(precisions) / len(precisions) if precisions else None),
+        "macro_recall": (sum(recalls) / len(recalls) if recalls else None),
         "scope": "Saved predictions vs golden labels only; not a live reader run or a gameplay outcome.",
     }
 
