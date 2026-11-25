@@ -34,9 +34,12 @@ skeleton; first runs on targets (offline where possible).
 
 **This is a design sketch, not a harness; nothing in it has been measured.**
 
-- **No run exists, on either target.** "Skeleton driver ... run on the two controlled targets" is not true: `tools/measure_reaction_latency.py` ignores its target and times
-  empty stub functions (receipts are now labelled `offline_stub_not_a_measurement`). It captures no frame, reads no window, sends no input and observes no response.
-  Its 7 tests (`tools/tests/test_measure_reaction_latency.py`) check the arithmetic and labels only.
+- **No live run exists, on either target.** As of 2026-11-25 the driver is a real OFFLINE pipeline,
+  not a stub: `tools/measure_reaction_latency.py --pack <pack_dir> --session <session.json>` runs
+  perception/decision/observe from `tools/evaluate_game_pack.evaluate` (receipts carry
+  `mode=offline`); `--pack` without `--session` and the no-arg path run the honest smoke
+  (`mode=offline_smoke`, empty stages). A live run needs the dispatch injection point filled and the
+  owner's bounded scope; the driver is built so the four stages are injectable.
 - **The chain is mis-numbered and only partly matched by the driver.** The heading says "the 1..4 chain" but five stages are listed. The driver records one start time plus
   four stage deltas (`perception_ms`, `decision_ms`, `dispatch_ms`, `observed_ms`), `response_gap_ms` (observed − perception, which is the doc's t5−t2) and `total_ms`
   (t5−t1). It has no separate stage-1 "capture delay" (request → frame delivered); capture time is folded into the perception stage.

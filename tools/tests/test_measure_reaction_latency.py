@@ -78,39 +78,22 @@ class StatsTests(unittest.TestCase):
         )
 
 
-class StubLabelTests(unittest.TestCase):
-    def test_every_run_all_receipt_is_labelled_a_stub_and_names_the_unused_target(self):
+class SmokeLabelTests(unittest.TestCase):
+    """Smoke path: empty stages, honest offline_smoke mode, target named, never a game measurement."""
+
+    def test_every_run_all_receipt_is_labelled_smoke_and_names_the_unused_target(self):
         receipts = list(m.run_all("Some Window", 3))
         self.assertEqual(len(receipts), 3)
         for receipt in receipts:
-            self.assertEqual(receipt["mode"], m.STUB_MODE)
+            self.assertEqual(receipt["mode"], m.SMOKE_MODE)
             self.assertEqual(receipt["target_requested"], "Some Window")
             self.assertEqual(receipt["observed"], {"status": "offline-smoke"})
 
-    def test_main_without_a_target_exits_3_and_writes_nothing(self):
+    def test_main_without_pack_or_session_runs_smoke(self):
         with tempfile.TemporaryDirectory() as directory:
             receipt = Path(directory) / "r.jsonl"
             out, err = io.StringIO(), io.StringIO()
             with mock.patch.object(sys, "argv", ["x", "--receipt", str(receipt)]):
-                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                    code = m.main()
-            self.assertEqual(code, 3)
-            self.assertFalse(receipt.exists())
-
-    def test_main_with_a_target_labels_the_receipts_and_the_summary_as_a_stub(self):
-        with tempfile.TemporaryDirectory() as directory:
-            receipt = Path(directory) / "nested" / "r.jsonl"
-            out, err = io.StringIO(), io.StringIO()
-            argv = [
-                "x",
-                "--target",
-                "Some Window",
-                "--runs",
-                "2",
-                "--receipt",
-                str(receipt),
-            ]
-            with mock.patch.object(sys, "argv", argv):
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                     code = m.main()
             self.assertEqual(code, 0)
@@ -118,12 +101,83 @@ class StubLabelTests(unittest.TestCase):
                 json.loads(line)
                 for line in receipt.read_text(encoding="utf-8").splitlines()
             ]
+            self.assertTrue(lines)
+            self.assertTrue(all(line["mode"] == m.SMOKE_MODE for line in lines))
+            self.assertIn('"mode": "offline_smoke"', out.getvalue())
+
+    def test_main_with_only_pack_warns_and_runs_smoke(self):
+        with tempfile.TemporaryDirectory() as directory:
+            receipt = Path(directory) / "r.jsonl"
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(
+                sys,
+                "argv",
+                ["x", "--pack", str(Path(directory)), "--receipt", str(receipt)],
+            ):
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = m.main()
+            self.assertEqual(code, 0)
+            self.assertIn("must be given together", err.getvalue())
+            lines = [
+                json.loads(line)
+                for line in receipt.read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertTrue(all(line["mode"] == m.SMOKE_MODE for line in lines))
+
+
+class RealPipelineTests(unittest.TestCase):
+    """Real offline pipeline: perception/decision/observe from tools/evaluate_game_pack.evaluate."""
+
+    FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "game_packs"
+
+    def test_default_execution_from_saved_fixtures_runs_cycles(self):
+        execution = m.default_execution(
+            self.FIXTURES / "potion-motion", self.FIXTURES / "session.json"
+        )
+        receipts = list(m.run_all(None, 2, execution=execution))
+        self.assertEqual(len(receipts), 2)
+        for receipt in receipts:
+            self.assertEqual(receipt["mode"], m.OFF_MODE)
+            self.assertEqual(receipt["pipeline"], "offline_replay_read_only")
+            for key in (
+                "perception_ms",
+                "decision_ms",
+                "dispatch_ms",
+                "observed_ms",
+                "total_ms",
+            ):
+                self.assertGreaterEqual(receipt[key], 0.0, key)
+            self.assertEqual(receipt["observed"]["source"], "offline_replay_read_only")
+            self.assertGreater(receipt["observed"]["observations"], 0)
+
+    def test_main_with_pack_and_session_writes_real_receipts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            receipt = Path(directory) / "nested" / "r.jsonl"
+            out = io.StringIO()
+            argv = [
+                "x",
+                "--pack",
+                str(self.FIXTURES / "potion-motion"),
+                "--session",
+                str(self.FIXTURES / "session.json"),
+                "--runs",
+                "2",
+                "--receipt",
+                str(receipt),
+            ]
+            with mock.patch.object(sys, "argv", argv):
+                with contextlib.redirect_stdout(out):
+                    code = m.main()
+            self.assertEqual(code, 0)
+            lines = [
+                json.loads(line)
+                for line in receipt.read_text(encoding="utf-8").splitlines()
+            ]
             self.assertEqual(len(lines), 2)
-            self.assertTrue(all(line["mode"] == m.STUB_MODE for line in lines))
+            self.assertTrue(all(line["mode"] == m.OFF_MODE for line in lines))
             summary = json.loads(out.getvalue())
-            self.assertEqual(summary["mode"], m.STUB_MODE)
-            self.assertEqual(summary["runs"], 2)
-            self.assertIn("not the game", err.getvalue())
+            self.assertEqual(summary["mode"], m.OFF_MODE)
+            self.assertEqual(summary["pipeline"], "offline_replay_read_only")
 
 
 if __name__ == "__main__":

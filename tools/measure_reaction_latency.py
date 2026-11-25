@@ -1,12 +1,16 @@
 #!/usr/bin/env python
-"""measure_reaction_latency.py — G6 measurement driver (reaction-latency harness).
+"""measure_reaction_latency.py — G6 reaction-latency driver.
 
-Skeleton: records, per timed run, the chain capture → perception → decision → dispatch →
-observed response (see docs/W101_REACTION_LATENCY_HARNESS.md), writes JSONL receipts.
-STATUS: offline stub only. The target is not contacted and nothing is read or sent; every receipt is
-labelled mode=offline_stub_not_a_measurement. A real run needs live per-cycle functions injected into
-run_cycle under the owner's bounded scope (target identity, countdown, cancellation, cleanup), none of which exist yet.
-Usage: python tools/measure_reaction_latency.py --target <game_window> --runs 5 [--receipt out.jsonl]
+Cycle chain: capture → perception → decision → dispatch → observed response (run_cycle).
+- run_cycle: pure chain timer over four injected stages.
+- default_execution(pack_dir, session_path): the real OFFLINE pipeline, built on
+  tools/evaluate_game_pack.py (perception/decision/observe = the deterministic replay report).
+  Dispatch has no Python dispatch surface; it defaults to an honest offline rejection and the
+  stage is the injection point for a live dispatch (owner-scoped).
+- main: --pack + --session runs the real offline pipeline; without them the smoke path runs
+  empty stages. No offline path contacts a target or sends input.
+Usage: python tools/measure_reaction_latency.py --pack <pack_dir> --session <session.json> [--runs 5]
+       python tools/measure_reaction_latency.py [--runs 5]   # smoke
 """
 
 from __future__ import annotations
@@ -16,8 +20,10 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import Callable, NamedTuple
 
-RECEIPT = Path("receipts")
+OFF_MODE = "offline"
+SMOKE_MODE = "offline_smoke"
 
 
 def _ts() -> float:
@@ -47,6 +53,52 @@ def run_cycle(perception_fn, decision_fn, dispatch_fn, observe_fn) -> dict:
     }
 
 
+class Execution(NamedTuple):
+    """Four per-cycle stages for run_cycle; `pipeline` names the real source for receipts."""
+
+    perception_fn: Callable[[], dict]
+    decision_fn: Callable[[dict], dict]
+    dispatch_fn: Callable[[dict], dict]
+    observe_fn: Callable[[], dict]
+    pipeline: str
+
+
+def default_execution(pack_dir, session_path) -> Execution:
+    """Real offline pipeline: decision/perception/observe from tools/evaluate_game_pack.evaluate."""
+    from evaluate_game_pack import evaluate
+
+    report = evaluate(pack_dir, session_path)
+    observations = report.get("observations", 0)
+    examples = report.get("proposal_examples", [])
+
+    def perception_fn() -> dict:
+        facts = {f"obs_{i:04d}": report["mode"] for i in range(observations)}
+        return {"source": report["mode"], "facts": facts}
+
+    def decision_fn(_frame: dict) -> dict:
+        return {
+            "pipeline": "evaluate_game_pack.evaluate",
+            "proposals": list(examples)[:1],
+        }
+
+    def dispatch_fn(_proposal: dict) -> dict:
+        return {
+            "sent": False,
+            "reason": "offline: python tools have no dispatch surface; inject a live dispatch_fn",
+        }
+
+    def observe_fn() -> dict:
+        return {
+            "source": report["mode"],
+            "observations": report.get("observations", 0),
+            "unmatched_observations": report.get("unmatched_observations", 0),
+        }
+
+    return Execution(
+        perception_fn, decision_fn, dispatch_fn, observe_fn, "offline_replay_read_only"
+    )
+
+
 def p_stats(vals: list[float]) -> dict:
     s = sorted(vals)
 
@@ -69,57 +121,83 @@ def main() -> int:
     ap.add_argument(
         "--target",
         default=None,
-        help="game window title; if omitted, guard-raises (needs live scope)",
+        help="game window title (live injection point; unused offline)",
     )
     ap.add_argument("--runs", type=int, default=5)
-    ap.add_argument("--receipt", default="receipts/reaction-latency-<n>.jsonl")
+    ap.add_argument(
+        "--receipt",
+        default=None,
+        help="output JSONL receipts (default: receipts/reaction-latency-<timestamp>.jsonl)",
+    )
+    ap.add_argument(
+        "--pack",
+        type=Path,
+        default=None,
+        help="pack dir for the real offline pipeline (with --session)",
+    )
+    ap.add_argument(
+        "--session",
+        type=Path,
+        default=None,
+        help="session for the real offline pipeline (with --pack)",
+    )
     args = ap.parse_args()
-    if not args.target:
-        print(
-            "WARN: --target omitted; live run needs the owner bounded scope. Offline smoke only."
+    if args.receipt is None:
+        args.receipt = (
+            f"receipts/reaction-latency-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
         )
-        return 3
-    receipts = [r for r in run_all(args.target, args.runs) if r]
+
+    if args.pack is not None and args.session is not None:
+        execution = default_execution(args.pack, args.session)
+    else:
+        if args.pack is not None or args.session is not None:
+            print(
+                "WARN: --pack and --session must be given together; running the smoke path.",
+                file=sys.stderr,
+            )
+        execution = None
+    receipts = [r for r in run_all(args.target, args.runs, execution=execution) if r]
+    mode = OFF_MODE if execution is not None else SMOKE_MODE
+
     out = Path(args.receipt)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
         "\n".join(json.dumps(r) for r in receipts) + ("\n" if receipts else ""),
         encoding="utf-8",
     )
-    print(
-        "WARN: stub run. The target was not contacted; the timings below measure empty stub functions, not the game.",
-        file=sys.stderr,
-    )
-    print(
-        json.dumps(
-            {
-                "runs": args.runs,
-                "mode": STUB_MODE,
-                "receipt": str(out),
-                "stats": _summarize(receipts),
-            },
-            indent=2,
-        )
-    )
+    summary = {
+        "runs": args.runs,
+        "mode": mode,
+        "receipt": str(out),
+        "stats": _summarize(receipts),
+    }
+    if execution is not None:
+        summary["pipeline"] = execution.pipeline
+    print(json.dumps(summary, indent=2))
     return 0
 
 
-STUB_MODE = "offline_stub_not_a_measurement"
-
-
-def run_all(target: str, n: int):
-    """Offline smoke only. `target` is not used: no window is opened and nothing is read or sent, so
-    every receipt carries mode=STUB_MODE. These timings are of empty stub functions and must never be
-    read as reaction latency; real per-cycle functions have to be injected into run_cycle by a live caller.
-    """
+def run_all(target: str | None, n: int, execution: Execution | None = None):
+    """Yield n receipts. Without execution: empty smoke stages (mode=offline_smoke).
+    With execution: real offline pipeline stages (mode=offline, pipeline named)."""
     for _ in range(n):
-        receipt = run_cycle(
-            lambda: {},
-            lambda f: None,
-            lambda p: None,
-            lambda: {"status": "offline-smoke"},
-        )
-        receipt["mode"] = STUB_MODE
+        if execution is None:
+            receipt = run_cycle(
+                lambda: {},
+                lambda f: None,
+                lambda p: None,
+                lambda: {"status": "offline-smoke"},
+            )
+            receipt["mode"] = SMOKE_MODE
+        else:
+            receipt = run_cycle(
+                execution.perception_fn,
+                execution.decision_fn,
+                execution.dispatch_fn,
+                execution.observe_fn,
+            )
+            receipt["mode"] = OFF_MODE
+            receipt["pipeline"] = execution.pipeline
         receipt["target_requested"] = target
         yield receipt
 

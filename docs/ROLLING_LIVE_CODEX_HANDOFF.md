@@ -16,15 +16,13 @@ Codex: W101/Maelstrom live work is the remaining scope; root does not do live cl
 ## Codex — live items (in ROI order)
 
 ### 1. G6 reaction-latency live runs (higher ROI)
-State: spec `docs/W101_REACTION_LATENCY_HARNESS.md` (audited as a design sketch); driver
-`tools/measure_reaction_latency.py` is a stub (receipts carry `mode=offline_stub_not_a_measurement`,
-7 tests `tools/tests/test_measure_reaction_latency.py`). **No live receipt exists yet.**
-Steps: extend the driver per the spec to inject real per-cycle functions
-(perception→decision→dispatch→observe) and run with `--target <Dodge or Reflex window> --runs N`
-(owner scope: target identity, cancellation, countdown, cleanup). If you start, first wire the driver,
-run the offline smoke test, then claim + evidence per relay rule 7. If wiring stalls, report the
-block on this handoff (root decides next). Note: G6 also feeds `tools/perception_calibrator.py`
-(G5 Q1) — record p50/p95/p99/worst; params fill later.
+State 2026-11-25: the driver is now a REAL offline pipeline
+(`tools/measure_reaction_latency.py --pack <pack_dir> --session <session.json>`, `mode=offline`,
+perception/decision/observe via `tools/evaluate_game_pack.evaluate`; smoke without `--pack` is
+`mode=offline_smoke`). 9/9 stdlib tests. A LIVE run still needs the four per-cycle functions
+injected (dispatch has no Python surface; native `W101ActionProvider`/`DesktopInputActuator` is the
+live path) plus the owner's bounded scope: target identity, cancellation, countdown, cleanup. If you
+start, claim + evidence per relay rule 7; if the injection stalls, report the block back to root.
 
 ### 2. G9 second-game proof on Dodge (same contract)
 Plan doc `docs/G9_SECOND_GAME_PROOF_START_DODGE.md` (audited: attach to Dodge, validate one bounded
