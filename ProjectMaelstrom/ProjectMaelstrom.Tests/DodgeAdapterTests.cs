@@ -23,6 +23,7 @@ public class DodgeAdapterTests
         => new(
             window => GameWorkspaceCatalog.IsDodgeWindow(window),
             _ => current,
+            _ => "DodgeGame.exe",
             _ => Digest,
             (_, _) => Task.FromResult<IReadOnlyDictionary<string, string>>(
                 new Dictionary<string, string> { ["survival"] = "candidate" }),

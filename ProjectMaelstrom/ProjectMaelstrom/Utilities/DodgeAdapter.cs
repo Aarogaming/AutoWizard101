@@ -11,29 +11,28 @@ namespace ProjectMaelstrom.Utilities;
 internal sealed record DodgeAdapterRuntime(
     Func<GameWindow, bool> IsDodgeWindow,
     Func<GameWindow, bool> IsCurrent,
-    Func<GameWindow, string> ImageDigest,
+    Func<GameWindow, string> ImagePath,
+    Func<string, string> ImageDigest,
     Func<OperationContext, CancellationToken, Task<IReadOnlyDictionary<string, string>>> ReadFacts,
     Action<string, int> RecordPulse,
     GameTargetIdentity? Target = null);
 
 internal sealed class DodgeIdentityProvider(DodgeAdapterRuntime runtime) : IGameIdentityProvider
 {
-    public GameTargetIdentity Resolve(GameWindow window)
-    {
-        ArgumentNullException.ThrowIfNull(window);
-        if (!runtime.IsDodgeWindow(window))
-            throw new InvalidOperationException("Select a current Dodge the Creeps window.");
-        var digest = runtime.ImageDigest(window);
-        if (digest.Length != 64 || !digest.All(Uri.IsHexDigit))
-            throw new InvalidDataException("The Dodge client image digest is not SHA-256.");
-        return new(window.Handle.ToInt64(), window.ProcessId, window.StartedUtcTicks,
-            window.ProcessName, window.Title, digest);
-    }
+    private GameIdentityRules RulesFor(GameTargetIdentity? identity) => new(
+        runtime.IsDodgeWindow,
+        runtime.ImagePath,
+        runtime.ImageDigest,
+        candidate => new((nint)candidate.Handle, candidate.ProcessId, candidate.StartedUtcTicks,
+            candidate.ProcessName, "Dodge the Creeps"),
+        _ => identity is not null && runtime.IsCurrent(new((nint)identity.Handle, identity.ProcessId,
+            identity.StartedUtcTicks, identity.ProcessName, "Dodge the Creeps")));
+
+    public GameTargetIdentity Resolve(GameWindow window) => GameIdentityService.Resolve(RulesFor(null), window);
 
     public bool IsCurrent(GameTargetIdentity identity)
         => identity is not null && identity.ProcessName is not "WizardGraphicalClient" &&
-           runtime.IsCurrent(new((nint)identity.Handle, identity.ProcessId, identity.StartedUtcTicks,
-               identity.ProcessName, "Dodge the Creeps"));
+           GameIdentityService.IsCurrent(RulesFor(identity), identity);
 }
 
 internal sealed class DodgePerceptionProvider(DodgeAdapterRuntime runtime, GameTargetIdentity identity)
