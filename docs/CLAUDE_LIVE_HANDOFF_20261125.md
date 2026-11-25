@@ -87,3 +87,12 @@ preflight + host telemetry + vision fusion, engine parity pins (units/critical/D
 profile + auto-populate, Diego pack from owner replay, Dodge adapter seams, qualification
 runbook, identity-profile gap audit. Claims: see `docs/coordination/claims.json`.
 Root will not do live work while the owner is in-game; flag anything blocked back here.
+
+## Audit note (pass 175, 2026-11-25, checked against the live run log)
+
+Two facts this handoff omits, from `docs/coordination/CLAUDE_LIVE_RND_HANDLING_GUIDE.md` section 7:
+- **Pose context is a movement-code hook, supervised only.** `--include-pose-context` installs wizwalker's `PlayerHook` in movement code. W/S movement
+  broke during a pose-cycling recording on 12fe6958 (cause not proven; a 7-cycle walk test afterwards was clean). Pose reads now need a per-run owner go,
+  never during dialogue or cutscenes, never unattended. Add this to the hard stops.
+- **The input path is no longer untested on 12fe6958.** `idle-cycle` idle mode (0 inputs) and round-trip (2 inputs), the catalog primitive `w101.escape`
+  and an X/Escape/Idle sequence all completed with independent verification (commit `3f8075bd` adds the primitive catalog and executor).
