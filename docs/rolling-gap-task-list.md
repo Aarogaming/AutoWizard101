@@ -7,7 +7,7 @@
 | G1 | Adapter seams | ✅ (IGameAdapter + W101Perception/Action + W101Adapter) | — |
 | G2 | Executable pack contract + loader | ✅ (spec + binder/loader/op + gate runner) | G2/G3 acceptance gates continue |
 | G3 | Pack→operation binder/compiler | ✅ (W101PackActionBinder + W101PackAdapterLoader + W101PackAdapterOperation) | — |
-| G4 | Generic identity/geometry service | open (SHA-256 allowlists live in readers) | extract from W101IdentityProvider |
+| G4 | Generic identity/geometry service | ⏳ service extracted + ported: `W101IdentityService` (`Resolve` + `IsCurrent` + `SignedChecksum`) — build 0 errors | wire into `W101Adapter.Identity` facade (next) |
 | G5 | Perception calibration + fixture tooling | open | calibration harness start |
 | G6 | Reaction-latency harness | open | measure capture→perception→decision→input→outcome p50/p95/p99 |
 | G7 | Knowledge DB runtime service | ✅ partially (KnowledgeDb, tests pass) | use in knowledge-fact production |
