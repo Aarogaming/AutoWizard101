@@ -10,6 +10,7 @@ internal sealed class W101PackActionBinder
 {
     private readonly IGameActionProvider _actions;
     internal W101PackActionBinder(IGameActionProvider actions) => _actions = actions;
+    internal IReadOnlyList<PackBoundAction> Bound { get; init; } = Array.Empty<PackBoundAction>();
 
     /// <summary>Bind a pack action list to dispatch handles (id → bounds). Pure mapping; no dispatch.</summary>
     internal IReadOnlyList<PackBoundAction> Bind(IEnumerable<(string Id, string Key, int DurationMs)> packActions)

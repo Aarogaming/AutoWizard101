@@ -16,7 +16,7 @@ internal static class W101PackAdapterOperation
         W101Adapter adapter, W101PackActionBinder binder, OperationContext context, CancellationToken token)
     {
         var perception = await adapter.Perception.ReadAsync(context, token).ConfigureAwait(false);
-        var first = binder.Actions.FirstOrDefault();
+        var first = binder.Bound.FirstOrDefault();
         var dispatch = first is null ? null : await binder.DispatchAsync(first, context, token).ConfigureAwait(false);
         return new OperationOutcome(OperationState.Completed,
             $"adapter-read:{perception.Source} facts={perception.Facts.Count}; dispatched={dispatch?.Sent}",
