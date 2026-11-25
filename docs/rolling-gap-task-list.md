@@ -13,7 +13,7 @@
 | G3 | Pack→operation binder/compiler | ⏳ `W101PackActionBinder` + `W101PackAdapterLoader` + `W101PackAdapterOperation` exist; the operation submits with `WritesGame=false`, so dispatch is rejected (no lease). Recorded replay (`evaluate_game_pack.py`) is pure Python and never uses the loader/binder (`CORE-PACK-CONTRACTS-02.md` notes) | write-capable operation under owner scope; replay through the C# path |
 | G4 | Generic identity/geometry service | ⏳ `W101IdentityService` is a static, W101-specific move of existing code (not generic; `SignedChecksum` unused; no geometry); provider port + adapter facade (`5a644f6d`: `Target` + `IsTargetCurrent`) exist. See `results/G4_GENERIC_IDENTITY_GEOMETRY_SERVICE.md` | a game-neutral identity service and a second game using it |
 | G5 | Perception calibration + fixtures | ⏳ Q1 calibrator skeleton (`perception_calibrator.py`; strict loader + 17 tests since `3a410d98`, but no `calib.json` for any game and no reader uses it); Q2 starter dataset (`be8ad197`: 16 **synthetic** golden labels, 4/domain; 4 tests; no reader predictions exist for them); Q3 P/R harness (`8cc8459a`, 7/7) | fill calib params via G6 live runs; real captures + reader predictions |
-| G6 | Reaction-latency / live driver | ⏳ spec + **real offline pipeline** (driver → `evaluate_game_pack.evaluate`; 9/9 tests); live runs (Dodge/Reflex) not done — owner scope | live runs |
+| G6 | Reaction-latency / live driver | ⏳ spec + offline driver that reads a real pack/session (`evaluate_game_pack.evaluate` runs once before timing; the timed stages only build dicts, so its timings are not latency; 9/9 tests); live runs (Dodge/Reflex) not done — owner scope (pass 173 correction) | live runs |
 | G7 | Knowledge DB runtime service | ✅ partially (KnowledgeDb, tests pass) | use in knowledge-fact production |
 | G8 | Rust core/domain split | ✅ done (maelstrom-w101 by 37f7e14a) | — |
 | G9 | Second-game proof via same contract | open — not started in code. The W101 adapter cannot attach to Dodge (process must be `WizardGraphicalClient`) and the pack operation takes no lease; see `docs/G9_SECOND_GAME_PROOF_START_DODGE.md` audit note | Dodge identity/perception/action providers + a write-capable operation (owner scope) |
@@ -32,7 +32,7 @@ Claims: see docs/coordination/claims.json (gaps-family).
 
 ~~FINAL (2026-11-23): done — G1,G2,G3,G4,G5-Q1,G6(spec+driver),G7,G8,G10,G12; open — G5-Q2/Q3,G9,G11,tools.~~
 
-Current reading (2026-11-25): code exists for G1, G2, G3, G4, G5 (Q1-Q3), G10, G11, G12, but none of those meets its DoD (see table). G6 has a spec and skeleton only,
+Current reading (2026-11-25): code exists for G1, G2, G3, G4, G5 (Q1-Q3), G10, G11, G12, but none of those meets its DoD (see table). G6 has a spec and an offline driver that measures no latency yet,
 G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f7e14a`) were not re-checked in this pass; the G8 crate exists.
 
 ## PASS 2026-11-24 (offline, ROI order)
