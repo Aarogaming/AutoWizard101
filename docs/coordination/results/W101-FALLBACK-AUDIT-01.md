@@ -90,3 +90,18 @@ noisy-OR over independent supporters capped at 0.99; `TrustedValue` expires afte
 `W101FallbackController.RecordFault()` lets a contested or refuted verdict count as a drift fault.
 
 Limit: independence is only as good as the declared dependencies. Two channels that both rely on something nobody declared will still look independent.
+
+## Follow-up: first real two-channel fact (`client.loading`)
+
+`tools/w101_memory_claims.py` (memory side, from `read_game_client_lifecycle_state`) and `W101ChannelClaims.cs` (UI-tree side, from
+`W101UiTreeResult.Loading`) emit claims for one shared fact, `client.loading`, so `W101RecognitionChallenger` has two real channels to cross-check.
+Tests: 6 Python, 14 C# (including a shared wire-format string that both languages assert), all synthetic.
+
+- Memory speaks only for unambiguous states (`in-zone` → not loading; `loading`, `zone-transition` → loading). Every other state gives no claim.
+- Each channel stays silent when its own preconditions fail (UI: not observed, cleanup/hook unconfirmed, or no loading value).
+- Malformed JSON claim lists throw; they are not skipped.
+- Dependencies are declared per channel (`memory.gameclient-state-offset`, `ui-tree.root-signature`). Build identity is left to the fallback ladder.
+- Confidence 0.8 on both channels is an uncalibrated placeholder, not a measurement. Staleness (2 cycles) and trust lifetime (3 cycles) come from the
+  5 s facts-cycle cadence, not from measurement.
+- **Unproven assumption:** that the UI tree's loading flag is true during `zone-transition`. If wrong, the live outcome would be a contested fact. Never
+  run live; Gate 1-3 only. Nothing calls these adapters from the runtime yet.
