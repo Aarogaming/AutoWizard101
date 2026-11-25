@@ -85,3 +85,8 @@ Verified on the installed client: image/pre-screen/Rust preflight `ok`, ledger `
 `tools/tests/test_post_patch_gate.py`: 6/6. An isolated-env pass with
 `--smoke-tools deimos legacy dance moonlight` returned all `ok` (legacy honestly reports its
 `move_lock`/`set_yaw` API gaps; no client attached, no input sent).
+
+Read-only ledger queries: `python tools/hypothesis_ledger_cli.py status <ledger> --build <sha>`
+(total/status counts/promotion blockers) and `... investigations <ledger> --build <sha>
+[--permitted]` (open candidates only when the caller explicitly asserts permission; the
+ledger never promotes or authorises anything). 3/3 CLI tests.
