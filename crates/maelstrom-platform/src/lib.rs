@@ -9,6 +9,7 @@
 
 pub mod calibration;
 pub mod cli_dispatcher;
+pub mod combat_fusion;
 pub mod cli_session;
 pub mod client_preflight;
 pub mod deckbook_overlay;
