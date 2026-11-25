@@ -129,3 +129,23 @@ All offline, synthetic tests only; nothing here touches a live client. Commits `
 
 Still open: Ghidra analysis of the patched client had not produced a decompile when this was written, so no real diff or ledger entries exist for build
 `12fe6958...`; that build remains owner-accepted, not reviewed.
+
+## Follow-up: patched-client Ghidra import and first diff (build `12fe6958...`, 2026-11-25)
+
+The earlier "failed, not retried" status above is superseded. A third attempt split the work: import with no analysis (succeeded and saved), then
+analysis with three stock analyzers off (`Demangler Microsoft`, `Create Address Tables`, `Decompiler Switch Analysis`, named from the program's own
+analyzer list; the previous attempt's name for the address-table analyzer was wrong), then a decompile of the qualified functions (3,085 functions,
+24 MB, saved outside the repo in the Ghidra tools projects folder). The cause of the earlier crash is not proven; disabling the switch analyzer is the
+change that coincided with success.
+
+Research diff against the old reviewed exports (1,029 functions): `w101_update_hash_pipeline.py` reports 0 matched, 1,026 changed, 3 not in the new
+export, which is not meaningful: the differ compares raw text, and Ghidra names functions and data by address (`FUN_...`, `DAT_...`), so nothing can
+match across two real builds. A throwaway comparison that normalizes those names and addresses gave **557 structurally identical, 469 changed, 3 not
+in the new export**. Treat that as evidence only: the analysis settings differ from the old run (switch analysis is off now), so some of the 469 may be
+noise, and "not in the new export" may only mean outside that export's function set. Among the changed functions are 41 `GameClient` methods, the
+class the lifecycle-state memory offset is read from, so keeping memory telemetry off for this build is supported.
+
+Not done: the 472 changed or missing functions are open hypotheses in a local ledger (`.local/hypothesis-ledger-12fe6958.json`, git-ignored); none is
+investigated. `tools/w101_build_diff.py` has another agent's uncommitted edits that remove its address normalization, so it was left alone; whether
+`matched` should mean normalized-identical is that agent's call. Build `12fe6958...` remains owner-accepted, not reviewed. Cleanup: the four failed
+Ghidra projects were deleted (about 1 MB each, no saved program); project `patch-12fe6958-e` (1.7 GB, analyzed program) is kept.
