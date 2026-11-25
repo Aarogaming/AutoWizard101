@@ -1,7 +1,8 @@
-# Handoff to Codex (live scope, to paste when pasting is possible) — 2026-11-25
+# Live scope handoff — 2026-11-25
 
-Codex: W101/Maelstrom live work is the remaining scope; root does not do live client sessions
+Claude: W101/Maelstrom live work is the remaining scope; root does not do live client sessions
 (coordinator owns the live slot, AGENTS.md). Check `docs/rolling-gap-task-list.md` for current status.
+(The prior Codex-facing version of this note is in git history.)
 
 ## What root owns offline (all committed, 2026-11-25) — see rolling list
 - G10: `W101PackAdapterOperation.Submit(scheduler, IGameAdapter, binder)` (shared scheduler binding).
@@ -13,7 +14,7 @@ Codex: W101/Maelstrom live work is the remaining scope; root does not do live cl
 - Open offline: G5 calib params + negative growth (needs G6 live), G11 packaging additions to
   `scripts/build_desktop.ps1` (file is another agent's in-progress work).
 
-## Codex — live items (in ROI order)
+## Claude — live items (ROI order, live-scope)
 
 ### 1. G6 reaction-latency live runs (higher ROI)
 State 2026-11-25: the driver is now a REAL offline pipeline
@@ -31,7 +32,7 @@ pack action, then the DoD). Known constraints today: `W101Adapter.Attach` requir
 `WritesGame:false` (no lease). Root does not own widening the W101 adapter to another game — flag
 to root/coordinator first; do not guess.
 
-### 3. Codex, if you take live scope generally
+### 3. Claude, if you take the live scope generally
 Live items (read-only, R0, per W101_CLIENT_SIDE_EXCEPTION_20261110.md; coordinator gates):
 - 1 (above): G6 driver extension + live latency runs.
 - 2 (above): G9 Dodge proof.
