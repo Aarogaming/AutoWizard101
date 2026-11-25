@@ -22,4 +22,15 @@ internal static class W101PackAdapterOperation
             $"adapter-read:{perception.Source} facts={perception.Facts.Count}; dispatched={dispatch?.Sent}",
             Array.Empty<string>());
     }
+
+    /// <summary>Scheduler binding (G2 runtime home): submit the pack-adapter op through the
+    /// shared scheduler (OperationScheduler.Submit). The op runs via the adapter's providers
+    /// and the pack binder; no input dispatched outside the verified lease.</summary>
+    internal static OperationTicket Submit(W101Adapter adapter, W101PackActionBinder binder, string directory, CancellationToken token)
+    {
+        var request = new OperationRequest(Guid.NewGuid().ToString("N"), Id, Version, 10,
+            WritesGame: false, Target: adapter.Identity.ProcessName, Pins: new Dictionary<string, string>());
+        using var scheduler = new OperationScheduler(directory);
+        return scheduler.Submit(request, (ctx, t) => RunAsync(adapter, binder, ctx, t));
+    }
 }
