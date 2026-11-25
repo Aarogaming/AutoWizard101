@@ -1,0 +1,75 @@
+# Best-case plan — Rust runner ↔ C# telemetry integration (2026-11-25)
+
+Owner/scope: root (offline `crates/` + `tools/` work); coordinator owns the build slot and
+all live runs. Live authority: Claude's `ProjectMaelstrom.exe --cli` session is the **sole
+hook/controller** on build `12fe6958…`. Backend reference: `tools/backend_brief.py` on the
+current registry reports build `12fe6958…` (owner-accepted, unreviewed), last observation
+`inputCount=0`, `liveQualified=false`, `cleanupConfirmed=true`.
+
+## Decision: sequence 2 → 1 → 3(offline prep), not 1 first
+
+Option 2 is the fail-closed prerequisite: it needs no Cargo change, no hook, no live contact,
+and tells us *before* any integration whether the installed build is the accepted one. Option 1
+then consumes read-only host telemetry without ever becoming a second hook owner. Option 3's
+combat qualification stays entirely in the coordinator build slot.
+
+## Phase 2 — passive Rust PE / process diagnostics (`maelstrom-platform`)
+
+- **What:** port `tools/w101_hook_signature_scan.py`'s read-only checks into
+  `crates/maelstrom-platform`: read-only process/module metadata (`OpenProcess` query rights),
+  on-disk SHA-256, and the three hook-signature checks (root pattern unique, entry bytes equal,
+  scratch pattern unique non-overlapping). Expose a `fail-closed` preflight used by
+  `maelstrom-runner --status`/startup.
+- **Why first:** no Cargo.toml edit, no new dependency, no hook, no client write; makes every
+  later live step conditional on an accepted build. The Python scanner's stated limits carry
+  over unchanged (file image ≠ loaded image; byte-identical signature ≠ same semantics).
+- **Paths:** `crates/maelstrom-platform/src/` (new module + runner wiring), tests. `tools/`
+  scanner stays the reference oracle.
+- **Safeguards:** Compare against the backend registry's `environment.client_build` via
+  `context()`; refuse on mismatch or unknown hash. No `WriteProcessMemory`, no hook install,
+  no `OpenProcess` all-access.
+- **Verify:** Rust unit tests on synthetic PE bytes (match/no-match/duplicate/overlap); parity
+  against `w101_hook_signature_scan.py` on the installed binary; `--status` output.
+- **DoD:** runner refuses an unreviewed build before any tick; zero live calls in tests.
+
+## Phase 1 — fusion telemetry bridge (`crates/` only)
+
+- **What:** add existing workspace crate `maelstrom-fallback` as a dep of `maelstrom-platform`
+  (verified **no cycle**: fallback → core+w101 only) and wire `MaelstromNativeBridge` /
+  `NativeHostState::from_snapshot_json` into `PlatformRuntimeRunner`. Add CLI
+  `--host-root <dir>` / `--snapshot-file <path>` so ticks ingest C# `JobDeckHost` snapshots
+  read-only, populating `current_pose`, `zone_name`, `wizard_school`, `potions`, `native_idle`,
+  `combat_active`. Fuse with `VisualReflexEngine` + `combat_hand_vision` as candidate facts.
+- **Why:** closes the observed gap without a second hook. `ProjectMaelstrom.exe` stays sole
+  owner; Rust only reads a fresh, schema-1, identity-gated snapshot.
+- **Preconditions:** Phase 2 passes; owner approves the Cargo.toml change (first-party dep,
+  no new external dependency).
+- **Safeguards:** strict `schemaVersion==1`, freshness window, `wizard_subject` identity gate;
+  snapshot JSON bounded; no auto-start of a controller; SAFE mode respected.
+- **Verify:** offline replay (`autonomy_replay.rs`) with recorded snapshots; parity test that
+  the same snapshot yields identical fields in C# and Rust; `--dry-run` ticks.
+- **DoD:** a recorded C# snapshot drives a Rust tick with populated pose/zone/school/potions;
+  no live hook was created.
+
+## Phase 3 — offline qualification prep (deliverable only, no live/build-slot work)
+
+- **What:** run `test_combat_layout_draft.py` + `w101_hook_signature_scan.py` offline, then
+  write the exact paired-qualification runbook for the coordinator/Claude: which pin set,
+  which build slot, which paired observations, which report fields prove qualification.
+- **Why:** combat memory + pose telemetry cannot go live until the `deimos-12fe6958-draft`
+  patch is reviewed/built/paired-qualified. We prepare; the coordinator decides and executes.
+- **DoD:** runbook with commands, expected hashes, stop conditions and evidence template.
+
+## Backend integration (all phases)
+
+Bridge snapshots and preflight results feed `backend_adapter` → registry (`version` + events)
+→ `context()` consumers. This keeps one source of truth; after a patch we update the adapter,
+not each consumer. Broadcast stays the existing file-watch channel — no second IPC surface.
+
+## Explicit exclusions
+
+No second native hook or controller; no edit to the six SHA-256-pinned readers without a C#
+rebuild in the coordinator slot; no live combat field reads; no unattended jobs; no packet/
+network manipulation; no modification of installed game files; no live run without owner go.
+
+Claims: `RUST-INTEGRATION-PLAN-01`.
