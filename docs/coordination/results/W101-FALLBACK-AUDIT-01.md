@@ -76,6 +76,9 @@ Tests: `W101FallbackLadderTests.cs`, 21 cases, all synthetic. Format and analyze
 - A Ghidra re-analysis of the patched client was attempted for the patch differ and **failed**: the headless import aborted with
   `AssertException: Can't checkpoint with locked buffers` after the `DemangledVariable` errors, no program was saved, and the decompile stage then
   aborted with "program file(s) not found". No new-build decompile exists, so no diff against the new build has been produced.
+  A retry on 2026-11-24 with the Microsoft demangler disabled (Java prescript) ran about 50 minutes and failed with the same
+  `Can't checkpoint with locked buffers` error. The prescript also logged `Address Table Analyzer could not be found for this program`, so the
+  address-table disable did not take effect and cannot be ruled in or out as the cause. No program was saved. Not retried again.
 
 ## Follow-up: self-challenging recognition (`W101RecognitionChallenger`)
 
