@@ -1175,3 +1175,104 @@ fn test_spellement_tier_path_and_serialization_metadata() {
         SpellementPath::PathB
     );
 }
+
+// ---------------------------------------------------------------------------
+// M1 parity scenarios (docs/W101_COMBAT_EVAL_COMPARE.md): shared with the C#
+// engine comparison tests in ProjectMaelstrom.Tests/W101CombatEngineComparisonTests.cs.
+// ---------------------------------------------------------------------------
+
+fn s1_firecat_card() -> CombatCardCandidate {
+    CombatCardCandidate::new(
+        0,
+        "Firecat",
+        MagicSchool::Fire,
+        4,
+        SpellCardType::DamageSingle,
+    )
+    .with_damage(60.0)
+}
+
+fn s1_setup() -> (
+    CombatPips,
+    CombatantState,
+    Vec<CombatantState>,
+    Vec<CombatCardCandidate>,
+) {
+    let pips = CombatPips::new(5, 1, 0); // 6 effective pips
+    let player = CombatantState::new(4, "Pyromancer", MagicSchool::Fire, 100.0);
+    let enemies = vec![CombatantState::new(0, "Hubert", MagicSchool::Life, 120.0)];
+    let hand = vec![s1_firecat_card()];
+    (pips, player, enemies, hand)
+}
+
+#[test]
+fn test_parity_scenario_s1_firecat_is_castable_and_picked() {
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let (pips, player, enemies, hand) = s1_setup();
+    match evaluator.evaluate_turn(&pips, &hand, &player, &enemies) {
+        CombatDecision::PlayCard {
+            slot_index,
+            total_cards,
+            spell_name,
+            estimated_damage,
+            ..
+        } => {
+            assert_eq!(slot_index, 0);
+            assert_eq!(total_cards, 1);
+            assert_eq!(spell_name, "Firecat");
+            assert!(
+                estimated_damage >= 60.0,
+                "Firecat base damage should be present: {estimated_damage}"
+            );
+        }
+        other => panic!("S1 expected PlayCard on Firecat, got: {other:?}"),
+    }
+}
+
+#[test]
+fn test_parity_scenario_s3_high_cost_card_rejected() {
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let (pips, player, enemies, _hand) = s1_setup();
+    let expensive = CombatCardCandidate::new(
+        0,
+        "Disintegrate",
+        MagicSchool::Fire,
+        10,
+        SpellCardType::DamageSingle,
+    )
+    .with_damage(400.0);
+    match evaluator.evaluate_turn(&pips, &[expensive], &player, &enemies) {
+        CombatDecision::Pass { .. } => {}
+        other => panic!("S3 expected Pass (card unaffordable), got: {other:?}"),
+    }
+}
+
+#[test]
+fn test_parity_scenario_s2_blades_boost_estimated_damage() {
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let (pips, _player, enemies, hand) = s1_setup();
+    let without = match evaluator.evaluate_turn(&pips, &hand, &players_no_blades(), &enemies) {
+        CombatDecision::PlayCard {
+            estimated_damage, ..
+        } => estimated_damage,
+        other => panic!("S2 expected a card play without blades, got: {other:?}"),
+    };
+    let with = match evaluator.evaluate_turn(&pips, &hand, &players_with_blades(), &enemies) {
+        CombatDecision::PlayCard {
+            estimated_damage, ..
+        } => estimated_damage,
+        other => panic!("S2 expected a card play with blades, got: {other:?}"),
+    };
+    assert!(
+        with > without,
+        "player blades should multiply spell damage: {without} -> {with}"
+    );
+}
+
+fn players_no_blades() -> CombatantState {
+    CombatantState::new(4, "Pyromancer", MagicSchool::Fire, 100.0)
+}
+
+fn players_with_blades() -> CombatantState {
+    CombatantState::new(4, "Pyromancer", MagicSchool::Fire, 100.0).with_blades(vec![2.0])
+}
