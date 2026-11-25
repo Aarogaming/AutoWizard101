@@ -14,7 +14,7 @@
 | G8 | Rust core/domain split | ✅ done (maelstrom-w101 by 37f7e14a) | — |
 | G9 | Second-game proof via same contract | open | validate on Dodge first |
 | G10 | Unified obs→propose→dispatch→outcome interface | ✅ (W101Adapter + W101PackAdapterOperation.RunOnceAsync; **scheduler binding done** `77fd9c87`: `Submit(scheduler, IGameAdapter, binder)` + binder `Bind` populates `Bound`; 9/9 tests) | — |
-| G11 | One navigable authoring flow + packaging | open | package the above |
+| G11 | One navigable authoring flow + packaging | ⏳ **flow CLI + map done** (`ccc5f014`: `pack_authoring_flow.py` guide/new/check, `docs/AUTHORING_FLOW.md`, 5/5 tests); packaging gap recorded (gate runner not in `build_desktop.ps1` script list — owner's in-progress file) | packaging owner adds gate runner to script list; in-app UI integration |
 | G12 | Catalog parity | ✅ tool+diff+**derived map done** (`503e1140`: `catalog_parity_map.py` v2 — 29 IDs, 25 aliases, 5 unavailable producers, 2 unwired circuit tools; 5/5 tests; claim `G12_PARITY_MAP_IMPL_04`) | — |
 | Tools | Diego fixtures, pet-dance audio | ✅ env routing done (`757c98f7`: `.local/envs/dance` has PIL+cv2+numpy; fixtures generate + match committed v1 structure; diego 19/19, pet-dance audio 15/15 + 25/25 tests) | — |
 
@@ -33,4 +33,5 @@ Addressed: G1✅ G2✅ G3✅ G4✅ G5-Q1✅ G6-spec✅ G7✅ G8✅ G10✅ G12✅
 - G12 derived parity map ✅ `503e1140` — `catalog_parity_map.py` v2 from real sources: 29 IDs, 25 aliases, 5 unavailable producers, 2 unwired circuit tools; 5/5 tests.
 - G5-Q3 P/R harness ✅ `8cc8459a` — per-class P/R/F1, abstention=miss not FP, negatives/unknowns scored; 7/7 tests.
 - Tools env routing ✅ `757c98f7` — dance env runs Diego fixtures + pet-dance audio (19/15/25 tests); committed fixtures stay pinned.
-- Remaining: G5 calib params + negative datasets (need G6 live runs), G6 live runs + G9 Dodge proof (Codex — `docs/ROLLING_LIVE_CODEX_HANDOFF.md`), G11 authoring flow + packaging.
+- G11 authoring flow slice ✅ `ccc5f014` — `pack_authoring_flow.py` (guide/new/check) + `docs/AUTHORING_FLOW.md`; packaging gap recorded for the script-list owner.
+- Remaining: G5 calib params + negative datasets (need G6 live runs), G6 live runs + G9 Dodge proof (Codex — `docs/ROLLING_LIVE_CODEX_HANDOFF.md`), G11 packaging script-list addition + in-app UI integration (packaging owner / native follow-up).
