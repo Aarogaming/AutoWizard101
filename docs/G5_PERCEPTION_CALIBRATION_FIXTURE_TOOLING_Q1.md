@@ -22,5 +22,24 @@ def load_calib(game_id) -> ReaderCalib | None
 ## Next (rolling)
 - Q1 skeleton (this doc + `perception_calibrator.py`), Q2 negatives, Q3 P/R harness.
 
+## Audit note (pass 160, 2026-11-25, checked by running the tool and searching `tools/`)
+
+**This is a skeleton and a draft; the DoD above is not met.**
+
+- **No calibration data exists.** There is no `games/` directory and no `calib.json` for any game, so `list` prints nothing and `show w101` prints
+  `null`. The heading "Live calib params (W101)" and the table below it are a to-do list, not measured values; the pose and combat rows say TBD.
+- **Nothing uses it.** `load_calib` / `perception_calibrator` appear nowhere in `tools/` except the module itself, so no reader reads these params.
+- **No test.** The DoD says "tested by a unit test"; there is none (`tools/tests` has no calibrator test).
+- **"Typed access" and "versioned" are not delivered.** The file has no version field. Running the loader on test files: a wrong-typed value
+  (`"pose_gain": "fast"`) is accepted silently; `[1, 100]` for a tuple field stays a list; a JSON file that is a list raises `AttributeError`; a key
+  named `__init__` raises `TypeError` (the `hasattr` filter lets dunder names through). Unknown keys are silently dropped, so a misspelled param is ignored.
+- **The `layout_id` row is mislabeled.** `ReaderCalib.layout_id` is described in the code as a "pose/combat reader profile override", while the table
+  attributes it to `w101_ui_tree.py`'s `profile_for(image)`. `profile_for` does exist and returns `r13-current` / `r15-archived`, but it selects by the
+  client image hash inside the worker; it does not read any calibration file.
+- **The cited claim ID does not exist.** `G5-CALIB-01` is not in `docs/coordination/claims.json`. The claim registered for this work is
+  `CORE-G5-PERCEPTION-CALIBRATION-01`, which owns `docs/G5_PERCEPTION_CALIBRATION_FIXTURE_TOOLING.md`, not this `_Q1` file.
+- The `W101IdentityService`-style wording in the DoD is not meaningful: that class is a static W101 helper (see `G4_GENERIC_IDENTITY_GEOMETRY_SERVICE.md`).
+- Q2 (`tools/fixtures/reader_negatives/v1`) and Q3 (`tools/eval_reader_precision_recall.py`) now exist; see `G5_NEGATIVES_DATASET_START.md` for their limits.
+
 ## Claim(s)
-- CORE-VISION: `G5-CALIB-01`
+- CORE-VISION: ~~`G5-CALIB-01`~~ not registered; see `CORE-G5-PERCEPTION-CALIBRATION-01` above.
