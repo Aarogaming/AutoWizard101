@@ -30,5 +30,25 @@ skeleton; first runs on targets (offline where possible).
 ## Rolling — next
 - G5 (perception calibration), G9 (second-game proof), G4 (identity service).
 
+## Audit note (pass 166, 2026-11-25, checked against code; nothing run live)
+
+**This is a design sketch, not a harness; nothing in it has been measured.**
+
+- **No run exists, on either target.** "Skeleton driver ... run on the two controlled targets" is not true: `tools/measure_reaction_latency.py` ignores its target and times
+  empty stub functions (receipts are now labelled `offline_stub_not_a_measurement`). It captures no frame, reads no window, sends no input and observes no response.
+  Its 7 tests (`tools/tests/test_measure_reaction_latency.py`) check the arithmetic and labels only.
+- **The chain is mis-numbered and only partly matched by the driver.** The heading says "the 1..4 chain" but five stages are listed. The driver records one start time plus
+  four stage deltas (`perception_ms`, `decision_ms`, `dispatch_ms`, `observed_ms`), `response_gap_ms` (observed − perception, which is the doc's t5−t2) and `total_ms`
+  (t5−t1). It has no separate stage-1 "capture delay" (request → frame delivered); capture time is folded into the perception stage.
+- **Percentiles on 5-10 runs are not meaningful.** With n between 5 and 10 the driver's index rule makes p95 and p99 the same value, the second-largest sample (checked by running `p_stats` on 1..5 and 1..10: 4.0/4.0 and 9.0/9.0, with worst 5.0 and 10.0).
+  Report n and the raw values; do not quote p99 until there are far more runs than the doc plans.
+- **Undefined terms.** "DODETERM" (title) and "DOOM-score" (stage 5) appear nowhere else in the repo's docs, so their meaning is not recorded.
+- **Observed response is unspecified for Dodge.** The native Dodge live run (`DodgeLiveRun`) states that inferred movement "does not prove survival, game success, or
+  causation", so "survival score as observed response" is not something that run provides. Whether another Dodge reader supplies a score was not checked.
+- **Authority.** Any live measurement needs the coordinator's scope and the owner's current authorization; the W101 client-side exception does not mention Dodge
+  (see `ROLLING_LIVE_CODEX_HANDOFF.md`). The harness must not claim a reaction-time result without a verified independent observation.
+- Verified true: Windows Graphics Capture is used for window capture (`WindowObserver.cs`: `GraphicsCaptureSession`); a Reflex reaction-time game is listed in
+  `docs/EXISTING_TEST_GAMES.md`; the claim `CORE-REACTION-LATENCY-HARNESS-01` is registered.
+
 ## Claim(s)
 - `CORE-REACTION-LATENCY-HARNESS-01` (extend later).
