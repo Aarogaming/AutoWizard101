@@ -73,3 +73,17 @@ so the registry file itself is the notification channel:
   no event for a missing file).
 
 Consumers in any language watch the same file the adapter writes — no duplicated IPC surface.
+
+## Adapter + consumer accessor (2026-11-25, servers-down backend pass)
+
+- `tools/backend_adapter.py`: collects every locally available kind — `environment.*`
+  (python, git branch, game-pack library) plus caller-supplied `variables/counters/timers/
+  profiles` — into qualified entries and ingests them through one adapter
+  (`tools/tests/test_backend_adapter.py`: 3/3).
+- `tools/backend_context.py`: `context(key, default, path, require_observed)` — thin consumer
+  read over `Registry` (no duplicate store), candidate values gated by default
+  (`tools/tests/test_backend_context.py`: 2/2).
+- CLI smoke: adapter -> registry file -> `context('environment.branch')` =
+  `refs/heads/maelstrom/rust-architecture-v1`, `context('environment.python')` = `3.12.10`.
+
+After a patch, update the adapter; consumers keep reading via `context()`.
