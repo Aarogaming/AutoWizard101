@@ -18,7 +18,8 @@ internal static class W101ModuleInput
         var action = proposal.Action;
         var allowed = action == W101CharacterOperation.CharacterInfo || action == W101CharacterOperation.GoHome || action == W101CharacterOperation.GoCommons || action == W101IdleCycle.Wake || action == W101IdleCycle.CloseMenu ||
             action == new ModuleAction("game.interact", "keyboard-pulse", "X", 40, "w101.interaction") ||
-            action == new ModuleAction("game.open-menu", "keyboard-pulse", "ESCAPE", 40, "outside-menu-command");
+            action == new ModuleAction("game.open-menu", "keyboard-pulse", "ESCAPE", 40, "outside-menu-command") ||
+            action is not null && context.Request.Operation == W101PrimitiveOperation.Id && W101PrimitiveOperation.IsCatalogAction(action);
         if (!proposal.IsProposal || proposal.Stopped || proposal.Completed || action is null || !allowed ||
             proposal.ActionId != action.ActionId || !Owned())
             return new(proposal.ProposalId ?? "invalid", proposal.ActionId ?? "invalid", clock(), false, true);
