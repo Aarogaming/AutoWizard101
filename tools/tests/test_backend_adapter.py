@@ -53,6 +53,11 @@ class AdapterTests(unittest.TestCase):
             root = Path(tmp)
             (root / ".git").mkdir()
             (root / ".git" / "HEAD").write_text("ref: refs/heads/test\n")
+            ref = root / ".git" / "refs" / "heads"
+            ref.mkdir(parents=True)
+            (ref / "test").write_text("a" * 40 + "\n")
+            (root / "games" / "w101").mkdir(parents=True)
+            (root / "games" / "w101" / "calib.json").write_text("{}")
             (root / ".local" / "game-packs").mkdir(parents=True)
             events = apply(registry, root, "b1", {"counter.round": 3})
             self.assertGreaterEqual(len(events), 4)
@@ -60,10 +65,14 @@ class AdapterTests(unittest.TestCase):
             for key in (
                 "environment.python",
                 "environment.branch",
+                "environment.workspace",
+                "environment.git_head",
+                "environment.calib_games",
                 "environment.game_packs",
                 "counter.round",
             ):
                 self.assertIn(key, keys)
+            self.assertEqual(registry.get("environment.calib_games"), ["w101"])
             self.assertEqual(registry.get("counter.round"), 3)
             self.assertEqual(registry.version, 1)
             self.assertEqual(registry.last_events[0]["key"], sorted(keys)[0])

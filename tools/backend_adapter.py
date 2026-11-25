@@ -36,6 +36,7 @@ def collect(root=ROOT, build="unknown-build", extra=None):
     out["environment.python"] = _entry(
         ".".join(map(str, sys.version_info[:3])), "python-runtime", build
     )
+    out["environment.workspace"] = _entry(str(root), "local-filesystem", build)
     head = root / ".git" / "HEAD"
     if head.is_file() and head.stat().st_size < 4096:
         text = head.read_text(encoding="utf-8", errors="replace").strip()
@@ -43,6 +44,16 @@ def collect(root=ROOT, build="unknown-build", extra=None):
         out["environment.branch"] = _entry(
             match.group(1) if match else text[:120], "git-head", build
         )
+        if match:
+            ref = root / ".git" / match.group(1)
+            if ref.is_file() and ref.stat().st_size < 4096:
+                sha = ref.read_text(encoding="utf-8", errors="replace").strip()[:40]
+                if re.fullmatch(r"[0-9a-f]{40}", sha):
+                    out["environment.git_head"] = _entry(sha, "git-ref", build)
+    calib = root / "games"
+    if calib.is_dir():
+        games = sorted(p.parent.name for p in calib.glob("*/calib.json"))
+        out["environment.calib_games"] = _entry(games, "calibration-files", build)
     library = root / ".local" / "game-packs"
     if library.is_dir():
         versions = sum(1 for child in library.iterdir() if child.is_dir())
