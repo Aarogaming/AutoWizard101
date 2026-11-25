@@ -62,10 +62,27 @@ internal static class W101CombatShimmer
         PointF PointAt(float x, float y) => new(arrow.Left + x * arrow.Width, arrow.Top + y * arrow.Height);
         PointF[] points = [PointAt(.33f, .08f), PointAt(.67f, .08f), PointAt(.67f, .46f), PointAt(.90f, .46f),
             PointAt(.50f, .91f), PointAt(.10f, .46f), PointAt(.33f, .46f)];
-        using var gold = new SolidBrush(Color.FromArgb(255, 211, 78));
-        using var outline = new Pen(Color.FromArgb(44, 29, 12), Math.Max(1, arrow.Height / 12f)) { LineJoin = LineJoin.Round };
+        using var gold = new LinearGradientBrush(arrow, Color.FromArgb(255, 245, 179), Color.FromArgb(164, 86, 28),
+            LinearGradientMode.Vertical)
+        {
+            InterpolationColors = new ColorBlend
+            {
+                Colors = [Color.FromArgb(255, 245, 179), Color.FromArgb(241, 185, 72), Color.FromArgb(191, 114, 31),
+                    Color.FromArgb(255, 222, 113), Color.FromArgb(164, 86, 28)],
+                Positions = [0, .31f, .54f, .82f, 1]
+            }
+        };
+        using var outline = new Pen(Color.FromArgb(61, 31, 20), Math.Max(1, arrow.Height / 12f)) { LineJoin = LineJoin.Round };
         graphics.FillPolygon(gold, points);
         graphics.DrawPolygon(outline, points);
+        if (arrow.Height >= 18)
+        {
+            PointF[] gem = [PointAt(.50f, .13f), PointAt(.57f, .28f), PointAt(.50f, .43f), PointAt(.43f, .28f)];
+            using var amethyst = new SolidBrush(Color.FromArgb(119, 57, 148));
+            using var facet = new SolidBrush(Color.FromArgb(224, 174, 245));
+            graphics.FillPolygon(amethyst, gem);
+            graphics.FillPolygon(facet, [gem[0], PointAt(.50f, .28f), gem[3]]);
+        }
     }
 
     /// <summary>Render a previously reviewed frame without opening the game or sending input.</summary>
