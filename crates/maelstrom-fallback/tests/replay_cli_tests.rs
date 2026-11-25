@@ -534,3 +534,169 @@ fn test_run_batch_only_removes_its_own_scratch_directories() {
 
     fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn test_cli_routine_verify_and_replay_execution() {
+    let temp_dir = env::temp_dir().join(format!("maelstrom_routine_cli_{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&temp_dir).unwrap();
+
+    let routine_json = r#"{
+        "schema_version": 1,
+        "id": "routine-cli-test",
+        "game_id": "test_game",
+        "start_node": "init",
+        "timeout_ms": 10000.0,
+        "max_actions": 5,
+        "pause_scenes": ["loading"],
+        "nodes": [
+            {
+                "id": "init",
+                "edges": [
+                    {
+                        "id": "edge-1",
+                        "scene": "commons",
+                        "action_id": "interact",
+                        "expected_scenes": ["dialog"],
+                        "next_node": "done",
+                        "timeout_ms": 3000.0,
+                        "requires_control": false,
+                        "requires_outcome_binding": false
+                    }
+                ]
+            },
+            {
+                "id": "done",
+                "edges": [],
+                "complete_scene": "dialog"
+            }
+        ]
+    }"#;
+
+    let routine_path = temp_dir.join("routine.json");
+    fs::write(&routine_path, routine_json).unwrap();
+
+    let verify_report_path = temp_dir.join("verify_report.json");
+
+    // 1. Test --verify-routine CLI
+    let verify_output = Command::new(env!("CARGO_BIN_EXE_maelstrom-replay"))
+        .arg("--verify-routine")
+        .arg(&routine_path)
+        .arg(&verify_report_path)
+        .output()
+        .expect("Failed to execute maelstrom-replay --verify-routine");
+
+    assert!(verify_output.status.success());
+    let verify_report: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&verify_report_path).unwrap()).unwrap();
+    assert_eq!(verify_report["valid"], true);
+    assert_eq!(verify_report["routine_id"], "routine-cli-test");
+
+    // 2. Prepare session manifest and events file for --replay-routine CLI
+    let events_path = temp_dir.join("events.jsonl");
+    let event1 = json!({
+        "event_id": "ev-1",
+        "sequence": 1,
+        "time_ms": 100.0,
+        "kind": "observation",
+        "payload": {
+            "routine_observation": {
+                "scene": "commons",
+                "time_ms": 100.0,
+                "binding": {
+                    "target_id": "target-1",
+                    "geometry_id": "geom-1",
+                    "context_id": "ctx-1"
+                },
+                "fresh": true,
+                "target_ready": true,
+                "context_verified": true,
+                "input_owned": true,
+                "control_verified": true
+            }
+        }
+    });
+    let event2 = json!({
+        "event_id": "ev-2",
+        "sequence": 2,
+        "time_ms": 120.0,
+        "kind": "action_receipt",
+        "payload": {
+            "routine_receipt": {
+                "action_id": "interact",
+                "proposal_id": "sess-cli-test/routine-cli-test/1",
+                "accepted": true,
+                "input_released": true,
+                "time_ms": 120.0
+            }
+        }
+    });
+    let event3 = json!({
+        "event_id": "ev-3",
+        "sequence": 3,
+        "time_ms": 150.0,
+        "kind": "observation",
+        "payload": {
+            "routine_observation": {
+                "scene": "dialog",
+                "time_ms": 150.0,
+                "binding": {
+                    "target_id": "target-1",
+                    "geometry_id": "geom-1",
+                    "context_id": "ctx-1"
+                },
+                "fresh": true,
+                "target_ready": true,
+                "context_verified": true,
+                "input_owned": true,
+                "control_verified": true
+            }
+        }
+    });
+    fs::write(
+        &events_path,
+        format!(
+            "{}\n{}\n{}\n",
+            serde_json::to_string(&event1).unwrap(),
+            serde_json::to_string(&event2).unwrap(),
+            serde_json::to_string(&event3).unwrap()
+        ),
+    )
+    .unwrap();
+
+    let manifest_json = json!({
+        "schema_version": 1,
+        "session_id": "sess-cli-test",
+        "clock_origin": "2026-11-24T00:00:00Z",
+        "events_file": "events.jsonl",
+        "routine_binding": {
+            "target_id": "target-1",
+            "geometry_id": "geom-1",
+            "context_id": "ctx-1"
+        }
+    });
+    let manifest_path = temp_dir.join("session.json");
+    fs::write(&manifest_path, serde_json::to_string_pretty(&manifest_json).unwrap()).unwrap();
+
+    let replay_report_path = temp_dir.join("replay_report.json");
+
+    // 3. Test --replay-routine CLI
+    let replay_output = Command::new(env!("CARGO_BIN_EXE_maelstrom-replay"))
+        .arg("--replay-routine")
+        .arg(&routine_path)
+        .arg(&manifest_path)
+        .arg(&replay_report_path)
+        .output()
+        .expect("Failed to execute maelstrom-replay --replay-routine");
+
+    assert!(replay_output.status.success());
+    let replay_report: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&replay_report_path).unwrap()).unwrap();
+    assert_eq!(replay_report["completed"], true);
+    assert_eq!(replay_report["stopped"], false);
+    assert_eq!(replay_report["proposal_count"], 1);
+    assert_eq!(replay_report["receipt_count"], 1);
+    assert_eq!(replay_report["desktop_dispatch_count"], 0);
+    assert_eq!(replay_report["live_qualified"], false);
+
+    fs::remove_dir_all(&temp_dir).ok();
+}

@@ -13,6 +13,23 @@ use uuid::Uuid;
 mod native_poll;
 use native_poll::NativePoll;
 
+pub mod combat_queue_sequencer;
+pub mod duel_circle_painter;
+pub mod ladder_logic_inspector;
+pub mod spellbook_painter;
+pub use combat_queue_sequencer::{
+    CombatActionReceipt, CombatExecutionAction, CombatQueueSequencer, DamageEstimator,
+    PipCalculator, SchoolAffinity,
+};
+pub use duel_circle_painter::{
+    DuelCircleArenaState, DuelCircleCombatant, DuelCirclePainter, DuelCircleResponse,
+};
+pub use ladder_logic_inspector::{
+    CoilKindChoice, ContactKindChoice, InstructionSelection, LadderLogicInspector,
+    LadderLogicInspectorState,
+};
+pub use spellbook_painter::SpellbookPainter;
+
 /// Configuration for the IDE workspace.
 #[derive(Debug, Clone)]
 pub struct IdeWorkspaceConfig {
@@ -94,6 +111,7 @@ pub struct IdeState {
     pub active_deck: Deck,
     pub card_library: Vec<MacroCard>,
     pub selected_card_id: Option<Uuid>,
+    pub selected_card_string_id: Option<String>,
     pub attached_client_title: String,
     pub is_running: bool,
     pub confidence_score: f32,
@@ -104,6 +122,9 @@ pub struct IdeState {
     pub native_data_root: String,
     pub telemetry_visible: bool,
     pub is_polling: bool,
+    pub spellbook_folio: maelstrom_w101::SpellbookFolio,
+    pub duel_circle_arena: DuelCircleArenaState,
+    pub ladder_inspector: LadderLogicInspectorState,
 }
 
 impl Default for IdeState {
@@ -178,10 +199,13 @@ impl Default for IdeState {
             loop_count: Some(50),
         };
 
+        let spellbook_folio = maelstrom_w101::SpellbookFolio::from_deck(&active_deck);
+
         Self {
             active_deck,
             card_library: sample_cards,
             selected_card_id: None,
+            selected_card_string_id: None,
             attached_client_title: "Simulated Wizard101 workspace (not connected)".to_string(),
             is_running: false,
             confidence_score: 0.94,
@@ -194,6 +218,9 @@ impl Default for IdeState {
             native_data_root: String::new(),
             telemetry_visible: false,
             is_polling: false,
+            spellbook_folio,
+            duel_circle_arena: DuelCircleArenaState::default(),
+            ladder_inspector: LadderLogicInspectorState::default(),
         }
     }
 }
@@ -215,6 +242,7 @@ impl IdeState {
         let deck: Deck = toml::from_str(&content)
             .map_err(|e| format!("Failed to deserialize deck from TOML: {}", e))?;
         self.active_deck = deck;
+        self.spellbook_folio = maelstrom_w101::SpellbookFolio::from_deck(&self.active_deck);
         self.client_state_log.push(format!(
             "[Spellbook] Loaded deck: {}",
             self.active_deck.name
@@ -295,6 +323,47 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                     }
                 });
                 ui.separator();
+
+                // Interactive Duel Circle Combat Arena
+                let avail_rect = ui.available_rect_before_wrap();
+                if avail_rect.height() > 220.0 {
+                    let arena_h = (avail_rect.height() - 110.0).max(220.0);
+                    let arena_rect = egui::Rect::from_min_size(
+                        avail_rect.min,
+                        egui::vec2(avail_rect.width(), arena_h),
+                    );
+                    let duel_res = DuelCirclePainter::paint(
+                        ui,
+                        &mut self.state.duel_circle_arena,
+                        arena_rect,
+                    );
+                    if let Some(card_idx) = duel_res.card_clicked_index {
+                        self.state
+                            .client_state_log
+                            .push(format!("[DuelCircle] Selected hand card slot {}", card_idx));
+                    }
+                    if let Some(ped_idx) = duel_res.pedestal_clicked_index {
+                        self.state
+                            .client_state_log
+                            .push(format!("[DuelCircle] Targeted pedestal {}", ped_idx));
+                    }
+                    if duel_res.pass_clicked {
+                        self.state
+                            .client_state_log
+                            .push("[DuelCircle] Pass turn committed".to_string());
+                    }
+                    if duel_res.flee_clicked {
+                        self.state
+                            .client_state_log
+                            .push("[DuelCircle] Flee combat requested".to_string());
+                    }
+                    ui.allocate_rect(arena_rect, egui::Sense::hover());
+                }
+
+                ui.add_space(4.0);
+                CombatQueueSequencer::render_queue_controls(ui, &mut self.state.duel_circle_arena);
+
+                ui.separator();
                 ui.label("Active Deck Queue (MCP & Macro Cards):");
                 let mut card_to_select = None;
                 for (idx, card) in self.state.active_deck.cards.iter().enumerate() {
@@ -326,10 +395,35 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                 }
                 if let Some(id) = card_to_select {
                     self.state.selected_card_id = Some(id);
+                    self.state.selected_card_string_id = Some(id.to_string());
                 }
             }
             IdePane::SpellbookLibrary => {
-                ui.heading("Spellbook Library");
+                ui.heading("Spellbook Library & Folio Controller");
+                ui.separator();
+
+                // Interactive W101 Spellbook Folio Overlay
+                let avail_rect = ui.available_rect_before_wrap();
+                if avail_rect.height() > 220.0 {
+                    let folio_height = (avail_rect.height() - 110.0).max(200.0);
+                    let folio_rect = egui::Rect::from_min_size(
+                        avail_rect.min,
+                        egui::vec2(avail_rect.width(), folio_height),
+                    );
+                    let folio_res = SpellbookPainter::paint_folio(
+                        ui,
+                        &mut self.state.spellbook_folio,
+                        folio_rect,
+                    );
+                    if let Some(card_id) = folio_res.selected_card_id {
+                        self.state.selected_card_string_id = Some(card_id.clone());
+                        if let Ok(uuid) = uuid::Uuid::parse_str(&card_id) {
+                            self.state.selected_card_id = Some(uuid);
+                        }
+                    }
+                    ui.allocate_rect(folio_rect, egui::Sense::hover());
+                }
+
                 ui.separator();
                 ui.label("Available Macro & MCP Cards:");
                 let mut card_to_add = None;
@@ -344,18 +438,30 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                 }
                 if let Some(new_card) = card_to_add {
                     self.state.active_deck.cards.push(new_card);
+                    self.state.spellbook_folio =
+                        maelstrom_w101::SpellbookFolio::from_deck(&self.state.active_deck);
                 }
             }
             IdePane::EnchantmentInspector => {
                 ui.heading("Enchantment & Macro Inspector");
                 ui.separator();
-                if let Some(selected_id) = self.state.selected_card_id {
+
+                let current_selected_string_id = self
+                    .state
+                    .selected_card_string_id
+                    .clone()
+                    .or_else(|| self.state.selected_card_id.map(|u| u.to_string()));
+
+                if let Some(ref card_str_id) = current_selected_string_id {
+                    let parsed_uuid = uuid::Uuid::parse_str(card_str_id).ok();
+
+                    // 1. Render MacroCard properties if present in active_deck
                     if let Some(card) = self
                         .state
                         .active_deck
                         .cards
                         .iter_mut()
-                        .find(|c| c.id == selected_id)
+                        .find(|c| parsed_uuid.map_or(false, |u| c.id == u))
                     {
                         ui.label(format!("Card Name: {}", card.name));
                         ui.label(format!("School: {:?}", card.school));
@@ -400,12 +506,40 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                             egui::Slider::new(&mut card.default_enchantment.jitter_px, 0..=20)
                                 .text("Click Jitter (px)"),
                         );
+                    }
+
+                    // 2. Render Studio 5000 Ladder Logic Inspector for the SpellbookCard
+                    ui.add_space(8.0);
+                    ui.separator();
+                    if let Some(spell_card) = self
+                        .state
+                        .spellbook_folio
+                        .cards
+                        .iter_mut()
+                        .find(|c| &c.id == card_str_id)
+                    {
+                        LadderLogicInspector::ui(ui, &mut self.state.ladder_inspector, spell_card);
+                    } else if let Some(card) = self
+                        .state
+                        .active_deck
+                        .cards
+                        .iter()
+                        .find(|c| parsed_uuid.map_or(false, |u| c.id == u))
+                    {
+                        let mut new_spell_card =
+                            maelstrom_w101::SpellbookCard::from_macro_card(card);
+                        LadderLogicInspector::ui(
+                            ui,
+                            &mut self.state.ladder_inspector,
+                            &mut new_spell_card,
+                        );
+                        self.state.spellbook_folio.cards.push(new_spell_card);
                     } else {
-                        ui.label("Selected card not found in active deck.");
+                        ui.label("Card not found in Spellbook Folio or Active Deck.");
                     }
                 } else {
                     ui.label(
-                        "Click any card in the Duel Circle to inspect or enchant its properties.",
+                        "Click any card in the Duel Circle or Spellbook Library to inspect or enchant its properties and Studio 5000 Ladder Logic.",
                     );
                 }
             }
@@ -758,5 +892,66 @@ mod tests {
         let app = MaelstromIdeApp::new();
         assert!(!app.state.is_polling);
         assert!(app.state.native_data_root.is_empty());
+    }
+
+    #[test]
+    fn test_ide_duel_circle_arena_state() {
+        let app = MaelstromIdeApp::new();
+        assert_eq!(app.state.duel_circle_arena.round, 1);
+        assert_eq!(app.state.duel_circle_arena.enemies.len(), 2);
+        assert_eq!(app.state.duel_circle_arena.allies.len(), 1);
+        assert_eq!(app.state.duel_circle_arena.hand_cards.len(), 4);
+    }
+
+    #[test]
+    fn test_ide_ladder_logic_inspector_integration() {
+        let mut app = MaelstromIdeApp::new();
+        assert_eq!(app.state.spellbook_folio.cards.len(), 5);
+        let first_card_id = app.state.spellbook_folio.cards[0].id.clone();
+
+        app.state.selected_card_string_id = Some(first_card_id.clone());
+        assert!(app.state.ladder_inspector.simulated_tags.contains_key("target.foreground"));
+
+        let card = app
+            .state
+            .spellbook_folio
+            .cards
+            .iter_mut()
+            .find(|c| c.id == first_card_id)
+            .expect("first card exists");
+
+        // Verify default safety rung was initialized
+        assert!(!card.ladder_rungs.is_empty());
+        assert_eq!(card.ladder_rungs[0].contacts.len(), 2);
+        assert_eq!(card.ladder_rungs[0].coils.len(), 1);
+
+        // Run scan cycle through inspector state
+        let results = card.scan_ladder_logic(&mut app.state.ladder_inspector.simulated_tags, 50.0);
+        assert_eq!(results.len(), 1);
+        assert!(results[0].energized);
+    }
+
+    #[test]
+    fn test_ide_combat_queue_sequencer_integration() {
+        let mut app = MaelstromIdeApp::new();
+        assert_eq!(app.state.duel_circle_arena.round, 1);
+        assert!(app.state.duel_circle_arena.committed_action.is_none());
+
+        // Queue card cast from slot 0 to enemy pedestal 0
+        let res = CombatQueueSequencer::queue_card_cast(
+            &mut app.state.duel_circle_arena,
+            0,
+            0,
+        );
+        assert!(res.is_ok());
+        assert!(app.state.duel_circle_arena.committed_action.is_some());
+        assert_eq!(app.state.duel_circle_arena.targeted_pedestal, Some(0));
+
+        // Resolve turn
+        let receipt = CombatQueueSequencer::resolve_round(&mut app.state.duel_circle_arena)
+            .expect("turn resolution produces receipt");
+        assert_eq!(receipt.round, 1);
+        assert_eq!(app.state.duel_circle_arena.round, 2);
+        assert_eq!(app.state.duel_circle_arena.action_history.len(), 1);
     }
 }

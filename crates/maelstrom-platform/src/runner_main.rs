@@ -1,0 +1,396 @@
+//! `maelstrom-runner`: Native platform runtime runner and client autonomy daemon.
+//!
+//! # Safety & Operating Boundaries (`docs/W101_CLIENT_SIDE_EXCEPTION_20261110.md`)
+//! 1. November 10 W101 Client Exception:
+//!    - Process memory reads and user input dispatch are authorized strictly under the single scheduler/input owner lease.
+//!    - Network manipulation (packet crafting/injection/interception) is EXCLUDED.
+//!    - Installed on-disk game files remain strictly READ-ONLY.
+//! 2. Inverted Safety & Focus Snap-and-Hold:
+//!    - Enforces window focus lock; if focus is lost in open roam, executes bounded hazard evasive retreat before halting.
+//!    - Yields immediately upon sustained user takeover.
+
+use std::env;
+use std::io::{self, BufRead, Write};
+use std::sync::Arc;
+
+use maelstrom_core::dispatch_supervisor::OperatingMode;
+use maelstrom_core::normalized_interaction::{InteractionViewport, NormalizedInteractionScaler};
+use maelstrom_w101::autonomous_game_engine::AutonomousEngineConfig;
+use maelstrom_w101::combat_turn_evaluator::{CombatTurnEvaluator, MagicSchool};
+
+use maelstrom_platform::cli_session::CliSessionExecutor;
+
+use maelstrom_platform::deckbook_overlay::DeckbookOverlayCoordinator;
+use maelstrom_platform::focus_supervisor::{
+    FocusSupervisor, FocusSupervisorConfig, InvertedSafetyPolicy,
+};
+use maelstrom_platform::platform_runner::{
+    MockScreenCapturer, MockWindowTracker, PlatformRunnerConfig, PlatformRuntimeRunner,
+};
+use maelstrom_platform::safe_input_actuator::{FailSafeInputActuator, MockRawBackend, SafeActuatorConfig};
+
+#[cfg(windows)]
+use maelstrom_platform::{WinScreenCapturer, WinWindowTracker};
+
+fn print_help() {
+    println!(
+        r#"maelstrom-runner: Native Maelstrom Platform Runtime & Autonomy Daemon
+
+USAGE:
+    maelstrom-runner [OPTIONS]
+
+OPTIONS:
+    --title <TITLE>            Window title to track (default: WizardGraphicalClient).
+    --mode <normal|safe>       Supervisory dispatch mode (default: normal).
+    --ticks <COUNT>            Number of perception-decision cycles to run (default: 10 in dry-run).
+    --dry-run                  Run offline using mock window tracking and simulated frame capture.
+    --repl                     Launch interactive CLI command/card REPL (use with --dry-run offline).
+    --focus-lock <BOOL>        Enable or disable active window focus snap-and-hold (default: true).
+    --inverted-safety <BOOL>   Enable or disable hazard evasive retreat on focus loss (default: true).
+    --overlay <BOOL>           Enable secondary Wizard101 Deckbook HUD overlay (default: true).
+    --status                   Display platform capabilities and W101 client exception authorization status.
+    --help                     Print this help message.
+
+EXAMPLES:
+    maelstrom-runner --dry-run --ticks 25
+    maelstrom-runner --title WizardGraphicalClient --mode normal --ticks 50
+"#
+    );
+}
+
+fn print_status() {
+    println!("=== Maelstrom Platform Status & Qualification ===");
+    println!("Architecture: Rust Native Autonomy Core (crates/maelstrom-*)");
+    println!("Authorization: W101 Client-Side Exception (2026-11-10)");
+    println!("Invariants:");
+    println!("  - Passive Memory Reads: AUTHORIZED");
+    println!("  - Single-Lease Input Dispatch: AUTHORIZED (FailSafeInputActuator)");
+    println!("  - Packet Injection/Interception: EXCLUDED / STRICTLY PROHIBITED");
+    println!("  - On-Disk Game File Modification: EXCLUDED / READ-ONLY");
+    println!("  - Window Focus Lock & Inverted Safety: ENABLED");
+    println!("  - Secondary Deckbook Overlay: ENABLED (WS_EX_NOACTIVATE Layered HUD)");
+    #[cfg(windows)]
+    println!("Host Backend: Native Win32 (GDI Screen Capture, PostMessageW Actuation)");
+    #[cfg(not(windows))]
+    println!("Host Backend: Non-Windows (Offline Mock / Replay Harness)");
+}
+
+fn main() {
+    if let Err(err) = run() {
+        eprintln!("Error: {}", err);
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = env::args().skip(1).collect();
+
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print_help();
+        return Ok(());
+    }
+
+    if args.iter().any(|a| a == "--status") {
+        print_status();
+        return Ok(());
+    }
+
+    let mut target_title = "WizardGraphicalClient".to_string();
+    let mut mode = OperatingMode::Normal;
+    let mut dry_run = false;
+    let mut repl_mode = false;
+    let mut ticks: Option<usize> = None;
+    let mut focus_lock = true;
+    let mut inverted_safety = true;
+    let mut overlay_enabled = true;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--title" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err("Missing argument for --title".into());
+                }
+                target_title = args[i].clone();
+            }
+            "--mode" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err("Missing argument for --mode".into());
+                }
+                mode = match args[i].to_lowercase().as_str() {
+                    "safe" => OperatingMode::Safe,
+                    _ => OperatingMode::Normal,
+                };
+            }
+            "--ticks" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err("Missing argument for --ticks".into());
+                }
+                ticks = Some(args[i].parse()?);
+            }
+            "--dry-run" => {
+                dry_run = true;
+            }
+            "--repl" => {
+                repl_mode = true;
+            }
+            "--focus-lock" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err("Missing argument for --focus-lock".into());
+                }
+                focus_lock = args[i].parse().unwrap_or(true);
+            }
+            "--inverted-safety" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err("Missing argument for --inverted-safety".into());
+                }
+                inverted_safety = args[i].parse().unwrap_or(true);
+            }
+            "--overlay" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err("Missing argument for --overlay".into());
+                }
+                overlay_enabled = args[i].parse().unwrap_or(true);
+            }
+            unknown => {
+                return Err(format!("Unknown option: {}", unknown).into());
+            }
+        }
+        i += 1;
+    }
+
+    let max_ticks = ticks.unwrap_or(if dry_run { 10 } else { 100 });
+
+    println!(
+        "[MaelstromRunner] Starting platform runner (title='{}', mode={:?}, dry_run={}, max_ticks={})",
+        target_title, mode, dry_run, max_ticks
+    );
+
+    let runner_cfg = PlatformRunnerConfig {
+        target_title: target_title.clone(),
+        auto_attach: true,
+        fallback_dimensions: (1280, 720),
+    };
+
+    let focus_config = FocusSupervisorConfig {
+        focus_lock_enabled: focus_lock,
+        snap_grace_ms: 500.0,
+        user_takeover_threshold_ms: 400.0,
+        inverted_safety: if inverted_safety {
+            InvertedSafetyPolicy::HazardEvasiveRetreat {
+                retreat_key_code: 0x53, // 'S' key
+                retreat_duration_ms: 300.0,
+            }
+        } else {
+            InvertedSafetyPolicy::ImmediateSafeStop
+        },
+        session_budget_ms: None,
+        runaway_cycle_threshold: 15,
+    };
+
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 1.25);
+    let scaler = NormalizedInteractionScaler::new(InteractionViewport::new(1280, 720));
+
+    if dry_run {
+        let window_tracker = Arc::new(MockWindowTracker::new());
+        let capturer = Arc::new(MockScreenCapturer::new());
+        let actuator = Arc::new(FailSafeInputActuator::new_with_backend(
+            Arc::new(MockRawBackend::new()),
+            SafeActuatorConfig::default(),
+        ));
+
+        // Pre-register synthetic window for dry-run
+        window_tracker.register_window(&target_title, 0x1001, (0, 0, 1280, 720));
+        window_tracker.set_foreground(Some(0x1001));
+        capturer.set_scene_frame(1280, 720, false, false, 1.0, 1.0);
+
+        let focus_sup = FocusSupervisor::new(0x1001, focus_config, 0.0);
+        let mut runner = PlatformRuntimeRunner::new(
+            runner_cfg,
+            window_tracker.clone(),
+            capturer.clone(),
+            actuator.clone(),
+            AutonomousEngineConfig::default(),
+            evaluator,
+            scaler,
+            mode,
+            0x20261124,
+        )
+        .with_focus_supervisor(focus_sup, window_tracker.clone());
+
+        if overlay_enabled {
+            let overlay = DeckbookOverlayCoordinator::with_default_folio(0x1001);
+            runner = runner.with_deckbook_overlay(overlay);
+        }
+
+        if repl_mode {
+            run_interactive_repl(&mut runner)?;
+            runner.detach();
+            return Ok(());
+        }
+
+        runner.start(0.0);
+
+        for tick in 1..=max_ticks {
+            let now_ms = (tick as f64) * 50.0;
+            let report = runner.tick(now_ms, None, &[], None, None, None, None, false, true);
+
+            if tick == 1 || tick == max_ticks || tick % 5 == 0 {
+                let diag_str = report
+                    .dialogue_state
+                    .as_ref()
+                    .map_or(String::new(), |d| format!(" dialogue={:?}", d));
+                let combat_str = report
+                    .combat_phase
+                    .as_ref()
+                    .map_or(String::new(), |p| format!(" combat_phase={:?}", p));
+                println!(
+                    "  [Cycle {:03}] time={:.0}ms state={:?} supervisor={:?} focused={} focus_state={:?} overlay_dock={} overlay_render={} clean={}{}{}",
+                    report.cycle_number,
+                    report.timestamp_ms,
+                    report.engine_state,
+                    report.supervisor_state,
+                    report.is_focused,
+                    report.focus_state,
+                    report.overlay_dock_visible,
+                    report.overlay_surface_rendered,
+                    report.is_clean,
+                    diag_str,
+                    combat_str,
+                );
+            }
+        }
+
+        runner.detach();
+        println!(
+            "[MaelstromRunner] Dry-run complete. Actuator clean: {}",
+            actuator.is_clean()
+        );
+        return Ok(());
+    }
+
+    #[cfg(windows)]
+    {
+        let window_tracker = Arc::new(WinWindowTracker);
+        let capturer = Arc::new(WinScreenCapturer);
+        let actuator = Arc::new(FailSafeInputActuator::new_native(SafeActuatorConfig::default()));
+
+        let mut runner = PlatformRuntimeRunner::new(
+            runner_cfg,
+            window_tracker.clone(),
+            capturer,
+            actuator.clone(),
+            AutonomousEngineConfig::default(),
+            evaluator,
+            scaler,
+            mode,
+            0x20261124,
+        );
+
+        match runner.attach() {
+            Ok(hwnd) => {
+                println!("[MaelstromRunner] Attached to HWND 0x{:X}", hwnd);
+                let focus_sup = FocusSupervisor::new(hwnd, focus_config, 0.0);
+                runner = runner.with_focus_supervisor(focus_sup, window_tracker);
+                if overlay_enabled {
+                    let overlay = DeckbookOverlayCoordinator::with_default_folio(hwnd);
+                    match maelstrom_platform::overlay_window::DeckbookOverlayManager::new_native(overlay) {
+                        Ok(mgr) => {
+                            runner = runner.with_overlay_manager(mgr);
+                            println!("[MaelstromRunner] Attached native Win32 layered overlay window");
+                        }
+                        Err(e) => {
+                            println!("[MaelstromRunner] Fallback to mock overlay window: {}", e);
+                            runner = runner.with_deckbook_overlay(DeckbookOverlayCoordinator::with_default_folio(hwnd));
+                        }
+                    }
+                }
+                runner.start(0.0);
+            }
+            Err(e) => {
+                println!(
+                    "[MaelstromRunner] Notice: Target window '{}' not yet active: {}",
+                    target_title, e
+                );
+            }
+        }
+
+        for tick in 1..=max_ticks {
+            let now_ms = (tick as f64) * 50.0;
+            let report = runner.tick(now_ms, None, &[], None, None, None, None, false, true);
+
+            if tick == 1 || tick == max_ticks || tick % 10 == 0 {
+                println!(
+                    "  [Cycle {:03}] hwnd={:?} focused={} state={:?} supervisor={:?}",
+                    report.cycle_number,
+                    report.hwnd,
+                    report.is_focused,
+                    report.engine_state,
+                    report.supervisor_state
+                );
+            }
+        }
+
+        runner.detach();
+        println!("[MaelstromRunner] Execution finished.");
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    {
+        println!("[MaelstromRunner] Non-Windows OS detected. Live desktop attachment requires Windows. Use --dry-run.");
+        Ok(())
+    }
+}
+
+fn run_interactive_repl(runner: &mut PlatformRuntimeRunner) -> Result<(), Box<dyn std::error::Error>> {
+    let mut session = CliSessionExecutor::new();
+    let stdin = io::stdin();
+    let mut now_ms = 100.0;
+    println!("[MaelstromREPL] Interactive CLI active. Type 'help' for commands, 'stop' to exit.");
+
+    loop {
+        print!("maelstrom> ");
+        io::stdout().flush()?;
+        let mut line = String::new();
+        if stdin.lock().read_line(&mut line)? == 0 {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match session.execute_line(runner, trimmed, now_ms) {
+            Ok(rep) => {
+                println!("{}", rep.output_text);
+                if rep.should_exit {
+                    break;
+                }
+            }
+            Err(e) => eprintln!("Error: {}", e),
+        }
+        now_ms += 100.0;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_print_status_does_not_panic() {
+        print_status();
+    }
+
+    #[test]
+    fn test_print_help_does_not_panic() {
+        print_help();
+    }
+}

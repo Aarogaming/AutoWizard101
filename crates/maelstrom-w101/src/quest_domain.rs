@@ -145,10 +145,489 @@ pub const ANCHORS_OLDE_TOWN_AND_TRITON: &[SpatialAnchor] = &[
     },
 ];
 
+pub const ANCHORS_WIZARD_CITY_STARTER: &[SpatialAnchor] = &[
+    SpatialAnchor {
+        name: "Merle Ambrose",
+        zone: ZONE_HEADMASTER_OFFICE,
+        x: 0.0,
+        y: 50.0,
+        z: 0.0,
+        is_npc: true,
+    },
+    SpatialAnchor {
+        name: "Bartleby",
+        zone: ZONE_RAVENWOOD,
+        x: 0.0,
+        y: 150.0,
+        z: 0.0,
+        is_npc: true,
+    },
+    SpatialAnchor {
+        name: "Professor Dalia Falmea",
+        zone: ZONE_RAVENWOOD,
+        x: 220.0,
+        y: 180.0,
+        z: 5.0,
+        is_npc: true,
+    },
+    SpatialAnchor {
+        name: "Professor Lydia Greyrose",
+        zone: ZONE_RAVENWOOD,
+        x: -220.0,
+        y: 180.0,
+        z: 5.0,
+        is_npc: true,
+    },
+    SpatialAnchor {
+        name: "Professor Halston Balestrom",
+        zone: ZONE_RAVENWOOD,
+        x: 300.0,
+        y: -50.0,
+        z: 5.0,
+        is_npc: true,
+    },
+    SpatialAnchor {
+        name: "Professor Cyrus Drake",
+        zone: ZONE_RAVENWOOD,
+        x: -300.0,
+        y: -50.0,
+        z: 5.0,
+        is_npc: true,
+    },
+    SpatialAnchor {
+        name: "Professor Moolinda Wu",
+        zone: ZONE_RAVENWOOD,
+        x: 150.0,
+        y: -250.0,
+        z: 5.0,
+        is_npc: true,
+    },
+    SpatialAnchor {
+        name: "Malorn Ashthorn",
+        zone: ZONE_RAVENWOOD,
+        x: -150.0,
+        y: -250.0,
+        z: 5.0,
+        is_npc: true,
+    },
+    SpatialAnchor {
+        name: "Mr. Lincoln",
+        zone: ZONE_GOLEM_COURT,
+        x: 0.0,
+        y: 100.0,
+        z: 0.0,
+        is_npc: true,
+    },
+    SpatialAnchor {
+        name: "Commons Potion Vendor",
+        zone: ZONE_COMMONS,
+        x: 120.0,
+        y: -80.0,
+        z: 0.0,
+        is_npc: true,
+    },
+    SpatialAnchor {
+        name: "Commons Center",
+        zone: ZONE_COMMONS,
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+        is_npc: false,
+    },
+    SpatialAnchor {
+        name: "Private O'Ryan",
+        zone: ZONE_UNICORN_WAY,
+        x: 50.0,
+        y: -100.0,
+        z: 0.0,
+        is_npc: true,
+    },
+    SpatialAnchor {
+        name: "Private Stillson",
+        zone: ZONE_UNICORN_WAY,
+        x: 180.0,
+        y: 250.0,
+        z: 5.0,
+        is_npc: true,
+    },
+    SpatialAnchor {
+        name: "Lady Oriel",
+        zone: ZONE_UNICORN_WAY,
+        x: 300.0,
+        y: 600.0,
+        z: 20.0,
+        is_npc: true,
+    },
+    SpatialAnchor {
+        name: "Fireglobe Theatre",
+        zone: ZONE_FIRECAT_ALLEY,
+        x: 650.0,
+        y: -120.0,
+        z: 10.0,
+        is_npc: false,
+    },
+    SpatialAnchor {
+        name: "Lost Souls",
+        zone: ZONE_UNICORN_WAY,
+        x: 120.0,
+        y: 150.0,
+        z: 0.0,
+        is_npc: false,
+    },
+    SpatialAnchor {
+        name: "Skeletal Pirates",
+        zone: ZONE_UNICORN_WAY,
+        x: 220.0,
+        y: 420.0,
+        z: 10.0,
+        is_npc: false,
+    },
+    SpatialAnchor {
+        name: "Dark Fairies",
+        zone: ZONE_UNICORN_WAY,
+        x: 250.0,
+        y: 300.0,
+        z: 5.0,
+        is_npc: false,
+    },
+    SpatialAnchor {
+        name: "Rotting Fodder",
+        zone: ZONE_TRITON_AVENUE,
+        x: 400.0,
+        y: -300.0,
+        z: 15.0,
+        is_npc: false,
+    },
+    SpatialAnchor {
+        name: "Scarlet Screamers",
+        zone: ZONE_TRITON_AVENUE,
+        x: 500.0,
+        y: -450.0,
+        z: 20.0,
+        is_npc: false,
+    },
+    SpatialAnchor {
+        name: "Field Guards",
+        zone: ZONE_FIRECAT_ALLEY,
+        x: 300.0,
+        y: -100.0,
+        z: 5.0,
+        is_npc: false,
+    },
+    SpatialAnchor {
+        name: "Golem Tower",
+        zone: ZONE_GOLEM_COURT,
+        x: 0.0,
+        y: 250.0,
+        z: 0.0,
+        is_npc: false,
+    },
+    SpatialAnchor {
+        name: "Hedge Maze",
+        zone: ZONE_UNICORN_WAY,
+        x: 280.0,
+        y: 550.0,
+        z: 15.0,
+        is_npc: false,
+    },
+    SpatialAnchor {
+        name: "Triton Waterfall",
+        zone: ZONE_TRITON_AVENUE,
+        x: 600.0,
+        y: -600.0,
+        z: 25.0,
+        is_npc: false,
+    },
+    SpatialAnchor {
+        name: "Commons Library",
+        zone: ZONE_COMMONS,
+        x: -120.0,
+        y: 180.0,
+        z: 0.0,
+        is_npc: false,
+    },
+    SpatialAnchor {
+        name: "Zeke Stray Cat",
+        zone: ZONE_COMMONS,
+        x: -80.0,
+        y: -150.0,
+        z: 0.0,
+        is_npc: false,
+    },
+];
+
+pub const ANCHORS_ZONE_PORTALS: &[(&str, SpatialAnchor)] = &[
+    (
+        "travel_office_to_commons",
+        SpatialAnchor {
+            name: "Office to Commons Door",
+            zone: ZONE_HEADMASTER_OFFICE,
+            x: 0.0,
+            y: -120.0,
+            z: 0.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_commons_to_office",
+        SpatialAnchor {
+            name: "Commons to Office Door",
+            zone: ZONE_COMMONS,
+            x: 0.0,
+            y: -300.0,
+            z: 0.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_commons_to_ravenwood",
+        SpatialAnchor {
+            name: "Commons to Ravenwood Tunnel",
+            zone: ZONE_COMMONS,
+            x: 250.0,
+            y: 480.0,
+            z: 0.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_ravenwood_to_commons",
+        SpatialAnchor {
+            name: "Ravenwood to Commons Tunnel",
+            zone: ZONE_RAVENWOOD,
+            x: 0.0,
+            y: -350.0,
+            z: 0.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_commons_to_golem_court",
+        SpatialAnchor {
+            name: "Commons to Golem Court Arch",
+            zone: ZONE_COMMONS,
+            x: -300.0,
+            y: 150.0,
+            z: 0.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_golem_court_to_commons",
+        SpatialAnchor {
+            name: "Golem Court to Commons Arch",
+            zone: ZONE_GOLEM_COURT,
+            x: 0.0,
+            y: -200.0,
+            z: 0.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_commons_to_shopping_district",
+        SpatialAnchor {
+            name: "Commons to Shopping District Gate",
+            zone: ZONE_COMMONS,
+            x: 450.0,
+            y: 50.0,
+            z: 0.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_shopping_district_to_commons",
+        SpatialAnchor {
+            name: "Shopping District to Commons Gate",
+            zone: ZONE_SHOPPING_DISTRICT,
+            x: -350.0,
+            y: 0.0,
+            z: 0.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_commons_to_unicorn_way",
+        SpatialAnchor {
+            name: "Commons to Unicorn Way Gate",
+            zone: ZONE_COMMONS,
+            x: -150.0,
+            y: 520.0,
+            z: 0.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_unicorn_way_to_commons",
+        SpatialAnchor {
+            name: "Unicorn Way to Commons Gate",
+            zone: ZONE_UNICORN_WAY,
+            x: 0.0,
+            y: -300.0,
+            z: 0.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_commons_to_olde_town",
+        SpatialAnchor {
+            name: "Commons to Olde Town Gate",
+            zone: ZONE_COMMONS,
+            x: 500.0,
+            y: 320.0,
+            z: 0.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_olde_town_to_commons",
+        SpatialAnchor {
+            name: "Olde Town to Commons Gate",
+            zone: ZONE_OLDE_TOWN,
+            x: -400.0,
+            y: 0.0,
+            z: 0.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_olde_town_to_triton",
+        SpatialAnchor {
+            name: "Olde Town to Triton Avenue Gate",
+            zone: ZONE_OLDE_TOWN,
+            x: 120.0,
+            y: -450.0,
+            z: 15.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_triton_to_olde_town",
+        SpatialAnchor {
+            name: "Triton Avenue to Olde Town Gate",
+            zone: ZONE_TRITON_AVENUE,
+            x: 0.0,
+            y: -50.0,
+            z: 0.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_olde_town_to_firecat",
+        SpatialAnchor {
+            name: "Olde Town to Firecat Alley Gate",
+            zone: ZONE_OLDE_TOWN,
+            x: -200.0,
+            y: 100.0,
+            z: 10.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_firecat_to_olde_town",
+        SpatialAnchor {
+            name: "Firecat Alley to Olde Town Gate",
+            zone: ZONE_FIRECAT_ALLEY,
+            x: 0.0,
+            y: -50.0,
+            z: 0.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_olde_town_to_cyclops",
+        SpatialAnchor {
+            name: "Olde Town to Cyclops Lane Gate",
+            zone: ZONE_OLDE_TOWN,
+            x: 350.0,
+            y: 100.0,
+            z: 10.0,
+            is_npc: false,
+        },
+    ),
+    (
+        "travel_cyclops_to_olde_town",
+        SpatialAnchor {
+            name: "Cyclops Lane to Olde Town Gate",
+            zone: ZONE_CYCLOPS_LANE,
+            x: 0.0,
+            y: -50.0,
+            z: 0.0,
+            is_npc: false,
+        },
+    ),
+];
+
 pub fn find_spatial_anchor(name: &str) -> Option<&'static SpatialAnchor> {
+    let normalized = name.trim();
+
+    // Canonical alias mappings
+    let resolved_name = match normalized.to_ascii_lowercase().as_str() {
+        "headmaster ambrose" | "merle ambrose" | "ambrose" => "Merle Ambrose",
+        "bartleby" | "grandfather tree" => "Bartleby",
+        "falmea" | "professor falmea" | "professor dalia falmea" => "Professor Dalia Falmea",
+        "greyrose" | "professor greyrose" | "professor lydia greyrose" => "Professor Lydia Greyrose",
+        "balestrom" | "professor balestrom" | "professor halston balestrom" => "Professor Halston Balestrom",
+        "drake" | "professor drake" | "professor cyrus drake" => "Professor Cyrus Drake",
+        "wu" | "professor wu" | "professor moolinda wu" => "Professor Moolinda Wu",
+        "ashthorn" | "malorn" | "malorn ashthorn" => "Malorn Ashthorn",
+        "lincoln" | "mr. lincoln" | "mr lincoln" => "Mr. Lincoln",
+        "private o'ryan" | "o'ryan" | "private oryan" | "oryan" => "Private O'Ryan",
+        "private stillson" | "stillson" => "Private Stillson",
+        "lady oriel" | "oriel" => "Lady Oriel",
+        "susie gryphonbane" | "susie" => "Susie Gryphonbane",
+        "duncan grimwater" | "duncan" => "Duncan Grimwater",
+        "artur wethersfield" | "artur" | "arthur wethersfield" | "arthur" => "Artur Wethersfield",
+        "sergeant muldoon" | "muldoon" => "Sergeant Muldoon",
+        "fireglobe theatre" | "fireglobe theater" => "Fireglobe Theatre",
+        "lost souls" | "lost soul" => "Lost Souls",
+        "skeletal pirates" | "skeletal pirate" => "Skeletal Pirates",
+        "dark fairies" | "dark fairy" => "Dark Fairies",
+        "rotting fodder" => "Rotting Fodder",
+        "scarlet screamers" | "scarlet screamer" => "Scarlet Screamers",
+        "field guards" | "field guard" => "Field Guards",
+        "golem tower" => "Golem Tower",
+        "hedge maze" => "Hedge Maze",
+        "triton waterfall" => "Triton Waterfall",
+        "commons library" | "library" => "Commons Library",
+        "zeke stray cat" | "stray cat" => "Zeke Stray Cat",
+        "commons potion vendor" | "potion vendor" | "potion fountain" | "fountain" => {
+            "Commons Potion Vendor"
+        }
+        "commons center" | "commons spawn" | "commons pond" => "Commons Center",
+        _ => normalized,
+    };
+
     ANCHORS_OLDE_TOWN_AND_TRITON
         .iter()
-        .find(|a| a.name.eq_ignore_ascii_case(name))
+        .chain(ANCHORS_WIZARD_CITY_STARTER.iter())
+        .find(|a| a.name.eq_ignore_ascii_case(resolved_name))
+}
+
+pub fn find_zone_portal_anchor(transition_action: &str) -> Option<&'static SpatialAnchor> {
+    ANCHORS_ZONE_PORTALS
+        .iter()
+        .find(|(action, _)| *action == transition_action)
+        .map(|(_, anchor)| anchor)
+}
+
+/// Resolves user-facing or HUD zone aliases to the canonical GOAP zone identifier constant.
+pub fn resolve_canonical_zone(name: &str) -> &'static str {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "headmasteroffice" | "headmaster office" | "office" | "headmaster's office"
+        | "wizardcity_headmastersoffice" => ZONE_HEADMASTER_OFFICE,
+        "wizardcity_commons" | "commons" | "the commons" => ZONE_COMMONS,
+        "wizardcity_ravenwood" | "ravenwood" => ZONE_RAVENWOOD,
+        "wizardcity_golemcourt" | "golem court" | "golemcourt" => ZONE_GOLEM_COURT,
+        "wizardcity_shoppingdistrict" | "shopping district" | "shoppingdistrict" => {
+            ZONE_SHOPPING_DISTRICT
+        }
+        "wizardcity_unicornway" | "unicorn way" | "unicornway" => ZONE_UNICORN_WAY,
+        "wizardcity_oldetown" | "olde town" | "oldetown" => ZONE_OLDE_TOWN,
+        "wizardcity_tritonavenue" | "triton avenue" | "triton" => ZONE_TRITON_AVENUE,
+        "wizardcity_firecatalley" | "firecat alley" | "firecat" => ZONE_FIRECAT_ALLEY,
+        "wizardcity_cyclopslane" | "cyclops lane" | "cyclops" => ZONE_CYCLOPS_LANE,
+        _ => ZONE_COMMONS,
+    }
 }
 
 // ---------------------------------------------------------------------------

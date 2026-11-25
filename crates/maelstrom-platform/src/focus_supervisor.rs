@@ -1,0 +1,643 @@
+//! `focus_supervisor`: Window focus lock, focus snap-and-hold, and inverted safety manager.
+//!
+//! # Architecture & Safety Invariants (`docs/W101_CLIENT_SIDE_EXCEPTION_20261110.md` & Game Domain)
+//! 1. Window Snap & Hold:
+//!    - Actively tracks the target client window (`WizardGraphicalClient.exe`).
+//!    - Enforces focus lock during active automation, preventing uncommanded focus loss from interrupting navigation.
+//! 2. Inverted Safety Policy:
+//!    - In Wizard101, an abrupt dead-stop in open roam is a critical hazard: roaming mobs will intercept the idle player,
+//!      or combat planning timers will expire causing round forfeiture.
+//!    - Rather than an immediate dead-drop abort, when an unexpected interruption or navigation timeout occurs,
+//!      the inverted safety manager executes a bounded evasive retreat maneuver (e.g. stepping back out of mob paths)
+//!      before safely halting and releasing all keys.
+//! 3. Graceful User Takeover:
+//!    - If sustained user interaction is detected (e.g. mouse moved away or manual alt-tab for > threshold), the
+//!      supervisor yields ownership immediately without fighting the user, entering a gentle paused state.
+//! 4. Abort Authorization:
+//!    - Complete hard-stops/aborts are strictly restricted to:
+//!      - Runaway bot watchdog trigger (erratic motion, stuck odometry, consecutive unverified frames).
+//!      - Explicit user command (emergency stop hotkey, pause button).
+//!      - Pre-established session budget expiration.
+
+use std::sync::Mutex;
+
+use maelstrom_core::dispatch_supervisor::{DispatchSupervisor, PauseTrigger};
+use crate::PlatformError;
+
+/// Safe abstraction for window focus inspection, snapping, and activation.
+pub trait WindowFocusController: Send + Sync {
+    /// Returns true if the target HWND is the currently active foreground window.
+    fn is_foreground(&self, hwnd: u64) -> bool;
+
+    /// Attempts to bring the target HWND to the foreground and set active input focus.
+    fn snap_foreground(&self, hwnd: u64) -> Result<bool, PlatformError>;
+
+    /// Returns true if the window handle is valid and still exists in the OS.
+    fn is_valid_window(&self, hwnd: u64) -> bool;
+}
+
+/// Native Windows focus controller using Win32 window management APIs.
+#[cfg(windows)]
+pub struct WindowsFocusController;
+
+#[cfg(windows)]
+impl WindowFocusController for WindowsFocusController {
+    fn is_foreground(&self, hwnd: u64) -> bool {
+        unsafe {
+            let current = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
+            current.0 as usize as u64 == hwnd
+        }
+    }
+
+    fn snap_foreground(&self, hwnd: u64) -> Result<bool, PlatformError> {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            BringWindowToTop, GetForegroundWindow, SetForegroundWindow,
+        };
+
+        let target_hwnd = HWND(hwnd as isize as *mut std::ffi::c_void);
+
+        unsafe {
+            let fg_hwnd = GetForegroundWindow();
+            if fg_hwnd.0 as usize as u64 == hwnd {
+                return Ok(true);
+            }
+
+            let _ = BringWindowToTop(target_hwnd);
+            let set_result = SetForegroundWindow(target_hwnd);
+
+            Ok(set_result.as_bool())
+        }
+    }
+
+    fn is_valid_window(&self, hwnd: u64) -> bool {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+        let target_hwnd = HWND(hwnd as isize as *mut std::ffi::c_void);
+        unsafe { IsWindow(Some(target_hwnd)).as_bool() }
+    }
+}
+
+/// Mock focus controller for offline simulation, unit testing, and determinism.
+#[derive(Debug)]
+pub struct MockFocusController {
+    pub target_hwnd: Mutex<u64>,
+    pub current_foreground: Mutex<u64>,
+    pub snap_success: Mutex<bool>,
+    pub snap_call_count: Mutex<usize>,
+    pub valid_window: Mutex<bool>,
+}
+
+impl Default for MockFocusController {
+    fn default() -> Self {
+        Self {
+            target_hwnd: Mutex::new(0x1001),
+            current_foreground: Mutex::new(0x1001),
+            snap_success: Mutex::new(true),
+            snap_call_count: Mutex::new(0),
+            valid_window: Mutex::new(true),
+        }
+    }
+}
+
+impl MockFocusController {
+    pub fn new(target_hwnd: u64) -> Self {
+        Self {
+            target_hwnd: Mutex::new(target_hwnd),
+            current_foreground: Mutex::new(target_hwnd),
+            snap_success: Mutex::new(true),
+            snap_call_count: Mutex::new(0),
+            valid_window: Mutex::new(true),
+        }
+    }
+
+    pub fn set_foreground(&self, hwnd: u64) {
+        *self.current_foreground.lock().unwrap() = hwnd;
+    }
+
+    pub fn set_snap_success(&self, success: bool) {
+        *self.snap_success.lock().unwrap() = success;
+    }
+
+    pub fn set_valid_window(&self, valid: bool) {
+        *self.valid_window.lock().unwrap() = valid;
+    }
+
+    pub fn snap_calls(&self) -> usize {
+        *self.snap_call_count.lock().unwrap()
+    }
+}
+
+impl WindowFocusController for MockFocusController {
+    fn is_foreground(&self, hwnd: u64) -> bool {
+        *self.current_foreground.lock().unwrap() == hwnd
+    }
+
+    fn snap_foreground(&self, hwnd: u64) -> Result<bool, PlatformError> {
+        let mut count = self.snap_call_count.lock().unwrap();
+        *count += 1;
+        let success = *self.snap_success.lock().unwrap();
+        if success {
+            *self.current_foreground.lock().unwrap() = hwnd;
+        }
+        Ok(success)
+    }
+
+    fn is_valid_window(&self, _hwnd: u64) -> bool {
+        *self.valid_window.lock().unwrap()
+    }
+}
+
+/// State of the Window Focus and Inverted Safety Supervisor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusState {
+    /// Window is in foreground; active automation permitted.
+    ActiveLocked,
+    /// Window lost foreground temporarily; actively re-snapping within grace tolerance.
+    SnapHolding,
+    /// User intentionally interacted; gentled pause granted without fighting the user.
+    UserTakeover,
+    /// Inverted safety active: executing retreat pulse away from hazards before stopping.
+    EvasiveRetreat,
+    /// Safe terminal halt; all held keys released and supervisor explicitly latched.
+    SafeHalt,
+}
+
+/// Policy for handling safety interruptions and focus loss.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InvertedSafetyPolicy {
+    /// Traditional fail-stop: immediate halt and key release.
+    ImmediateSafeStop,
+    /// Inverted safety: executes an evasive retreat pulse (e.g. S key) for duration before halting.
+    HazardEvasiveRetreat {
+        retreat_key_code: u32,
+        retreat_duration_ms: f64,
+    },
+}
+
+/// Configuration parameters for the Focus Supervisor.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FocusSupervisorConfig {
+    /// Whether to actively hold focus on the target client window.
+    pub focus_lock_enabled: bool,
+    /// Grace period (in ms) allowed to re-snap focus before declaring focus lost.
+    pub snap_grace_ms: f64,
+    /// Duration of sustained user interaction (in ms) required to confirm intentional takeover.
+    pub user_takeover_threshold_ms: f64,
+    /// Inverted safety policy when unexpected interruption occurs.
+    pub inverted_safety: InvertedSafetyPolicy,
+    /// Optional pre-established session budget (in ms).
+    pub session_budget_ms: Option<f64>,
+    /// Number of consecutive unverified or failed cycles before runaway watchdog triggers.
+    pub runaway_cycle_threshold: usize,
+}
+
+impl Default for FocusSupervisorConfig {
+    fn default() -> Self {
+        Self {
+            focus_lock_enabled: true,
+            snap_grace_ms: 750.0,
+            user_takeover_threshold_ms: 400.0,
+            inverted_safety: InvertedSafetyPolicy::HazardEvasiveRetreat {
+                retreat_key_code: 0x53, // 'S' key (backward movement)
+                retreat_duration_ms: 350.0,
+            },
+            session_budget_ms: None,
+            runaway_cycle_threshold: 20,
+        }
+    }
+}
+
+/// Evasive action instruction emitted during Inverted Safety retreat.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EvasiveAction {
+    pub key_code: u32,
+    pub remaining_duration_ms: f64,
+}
+
+/// Output decision returned on each supervisor evaluation cycle.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FocusStepOutput {
+    pub state: FocusState,
+    pub may_actuate: bool,
+    pub evasive_action: Option<EvasiveAction>,
+    pub should_release_all: bool,
+    pub reason: String,
+}
+
+/// Focus Supervisor managing window focus lock, user takeover, and inverted safety evasive actions.
+#[derive(Debug)]
+pub struct FocusSupervisor {
+    config: FocusSupervisorConfig,
+    target_hwnd: u64,
+    state: FocusState,
+    session_start_ms: f64,
+    focus_lost_at_ms: Option<f64>,
+    user_active_since_ms: Option<f64>,
+    evasive_started_at_ms: Option<f64>,
+    consecutive_runaway_cycles: usize,
+    snap_attempts: usize,
+    successful_snaps: usize,
+    evasive_retreats_count: usize,
+    user_takeovers_count: usize,
+}
+
+impl FocusSupervisor {
+    pub fn new(target_hwnd: u64, config: FocusSupervisorConfig, start_time_ms: f64) -> Self {
+        Self {
+            config,
+            target_hwnd,
+            state: FocusState::ActiveLocked,
+            session_start_ms: start_time_ms,
+            focus_lost_at_ms: None,
+            user_active_since_ms: None,
+            evasive_started_at_ms: None,
+            consecutive_runaway_cycles: 0,
+            snap_attempts: 0,
+            successful_snaps: 0,
+            evasive_retreats_count: 0,
+            user_takeovers_count: 0,
+        }
+    }
+
+    pub fn state(&self) -> FocusState {
+        self.state
+    }
+
+    pub fn config(&self) -> &FocusSupervisorConfig {
+        &self.config
+    }
+
+    pub fn snap_attempts(&self) -> usize {
+        self.snap_attempts
+    }
+
+    pub fn successful_snaps(&self) -> usize {
+        self.successful_snaps
+    }
+
+    pub fn evasive_retreats_count(&self) -> usize {
+        self.evasive_retreats_count
+    }
+
+    pub fn user_takeovers_count(&self) -> usize {
+        self.user_takeovers_count
+    }
+
+    /// Primary evaluation step called each engine cycle.
+    pub fn step(
+        &mut self,
+        now_ms: f64,
+        user_active: bool,
+        is_verified: bool,
+        controller: &dyn WindowFocusController,
+        supervisor: &mut DispatchSupervisor,
+    ) -> FocusStepOutput {
+        // 1. Check window validity
+        if !controller.is_valid_window(self.target_hwnd) {
+            self.state = FocusState::SafeHalt;
+            supervisor.explicit_pause(now_ms);
+            return FocusStepOutput {
+                state: self.state,
+                may_actuate: false,
+                evasive_action: None,
+                should_release_all: true,
+                reason: "Target window handle is invalid or closed".into(),
+            };
+        }
+
+        // 2. Check session budget expiration (if set)
+        if let Some(budget) = self.config.session_budget_ms {
+            if now_ms - self.session_start_ms >= budget {
+                self.state = FocusState::SafeHalt;
+                supervisor.explicit_pause(now_ms);
+                return FocusStepOutput {
+                    state: self.state,
+                    may_actuate: false,
+                    evasive_action: None,
+                    should_release_all: true,
+                    reason: "Session pre-established budget reached".into(),
+                };
+            }
+        }
+
+        // 3. Runaway bot watchdog check
+        if !is_verified {
+            self.consecutive_runaway_cycles += 1;
+            if self.consecutive_runaway_cycles >= self.config.runaway_cycle_threshold {
+                self.state = FocusState::SafeHalt;
+                supervisor.stop(now_ms);
+                return FocusStepOutput {
+                    state: self.state,
+                    may_actuate: false,
+                    evasive_action: None,
+                    should_release_all: true,
+                    reason: "Runaway bot watchdog triggered: consecutive unverified cycles".into(),
+                };
+            }
+        } else {
+            self.consecutive_runaway_cycles = 0;
+        }
+
+        // 4. User Takeover detection
+        if user_active {
+            if let Some(start) = self.user_active_since_ms {
+                if now_ms - start >= self.config.user_takeover_threshold_ms {
+                    self.state = FocusState::UserTakeover;
+                    self.user_takeovers_count += 1;
+                    supervisor.explicit_pause(now_ms);
+                    return FocusStepOutput {
+                        state: self.state,
+                        may_actuate: false,
+                        evasive_action: None,
+                        should_release_all: true,
+                        reason: "User intentional takeover detected".into(),
+                    };
+                }
+            } else {
+                self.user_active_since_ms = Some(now_ms);
+            }
+        } else {
+            self.user_active_since_ms = None;
+        }
+
+        // 5. Handle Evasive Retreat state if currently active
+        if self.state == FocusState::EvasiveRetreat {
+            if let InvertedSafetyPolicy::HazardEvasiveRetreat {
+                retreat_key_code,
+                retreat_duration_ms,
+            } = self.config.inverted_safety
+            {
+                let start = self.evasive_started_at_ms.unwrap_or(now_ms);
+                let elapsed = now_ms - start;
+                if elapsed < retreat_duration_ms {
+                    let remaining = retreat_duration_ms - elapsed;
+                    return FocusStepOutput {
+                        state: self.state,
+                        may_actuate: false,
+                        evasive_action: Some(EvasiveAction {
+                            key_code: retreat_key_code,
+                            remaining_duration_ms: remaining,
+                        }),
+                        should_release_all: false,
+                        reason: format!("Executing hazard evasive retreat: {remaining:.1}ms remaining"),
+                    };
+                } else {
+                    // Retreat complete -> Transition to safe halt
+                    self.state = FocusState::SafeHalt;
+                    supervisor.explicit_pause(now_ms);
+                    return FocusStepOutput {
+                        state: self.state,
+                        may_actuate: false,
+                        evasive_action: None,
+                        should_release_all: true,
+                        reason: "Hazard evasive retreat completed safely; entering safe halt".into(),
+                    };
+                }
+            }
+        }
+
+        // 6. Check Foreground state
+        let is_fg = controller.is_foreground(self.target_hwnd);
+
+        if is_fg {
+            self.focus_lost_at_ms = None;
+            self.state = FocusState::ActiveLocked;
+
+            FocusStepOutput {
+                state: self.state,
+                may_actuate: supervisor.may_dispatch(is_verified, false),
+                evasive_action: None,
+                should_release_all: false,
+                reason: "Window active and locked in foreground".into(),
+            }
+        } else {
+            // Target is NOT foreground
+            supervisor.implicit_pause(PauseTrigger::FocusLost, now_ms);
+
+            if self.config.focus_lock_enabled {
+                let lost_time = *self.focus_lost_at_ms.get_or_insert(now_ms);
+                let elapsed = now_ms - lost_time;
+
+                if elapsed <= self.config.snap_grace_ms {
+                    // Attempt focus snap
+                    self.snap_attempts += 1;
+                    if let Ok(true) = controller.snap_foreground(self.target_hwnd) {
+                        self.successful_snaps += 1;
+                        self.focus_lost_at_ms = None;
+                        self.state = FocusState::ActiveLocked;
+
+                        return FocusStepOutput {
+                            state: self.state,
+                            may_actuate: supervisor.may_dispatch(is_verified, false),
+                            evasive_action: None,
+                            should_release_all: false,
+                            reason: "Focus re-snapped successfully".into(),
+                        };
+                    } else {
+                        // Snap failed but still within grace period
+                        self.state = FocusState::SnapHolding;
+                        return FocusStepOutput {
+                            state: self.state,
+                            may_actuate: false,
+                            evasive_action: None,
+                            should_release_all: false,
+                            reason: format!(
+                                "Focus lost; snap-holding grace active ({:.1}ms elapsed)",
+                                elapsed
+                            ),
+                        };
+                    }
+                }
+            }
+
+            // Grace period expired or focus lock disabled -> Inverted Safety trigger
+            match self.config.inverted_safety {
+                InvertedSafetyPolicy::HazardEvasiveRetreat {
+                    retreat_key_code,
+                    retreat_duration_ms,
+                } => {
+                    self.state = FocusState::EvasiveRetreat;
+                    self.evasive_started_at_ms = Some(now_ms);
+                    self.evasive_retreats_count += 1;
+
+                    FocusStepOutput {
+                        state: self.state,
+                        may_actuate: false,
+                        evasive_action: Some(EvasiveAction {
+                            key_code: retreat_key_code,
+                            remaining_duration_ms: retreat_duration_ms,
+                        }),
+                        should_release_all: false,
+                        reason: "Focus lost beyond grace; triggering hazard evasive retreat".into(),
+                    }
+                }
+                InvertedSafetyPolicy::ImmediateSafeStop => {
+                    self.state = FocusState::SafeHalt;
+                    supervisor.explicit_pause(now_ms);
+
+                    FocusStepOutput {
+                        state: self.state,
+                        may_actuate: false,
+                        evasive_action: None,
+                        should_release_all: true,
+                        reason: "Focus lost beyond grace; entering immediate safe stop".into(),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use maelstrom_core::dispatch_supervisor::OperatingMode;
+
+    #[test]
+    fn test_active_locked_foreground_execution() {
+        let controller = MockFocusController::new(0x1001);
+        let config = FocusSupervisorConfig::default();
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        supervisor.start(100.0);
+
+        let mut focus_sup = FocusSupervisor::new(0x1001, config, 100.0);
+
+        let out = focus_sup.step(100.0, false, true, &controller, &mut supervisor);
+        assert_eq!(out.state, FocusState::ActiveLocked);
+        assert!(out.may_actuate);
+        assert!(!out.should_release_all);
+        assert_eq!(out.evasive_action, None);
+    }
+
+    #[test]
+    fn test_snap_and_hold_recovers_focus() {
+        let controller = MockFocusController::new(0x1001);
+        let config = FocusSupervisorConfig {
+            snap_grace_ms: 500.0,
+            ..Default::default()
+        };
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        supervisor.start(100.0);
+
+        let mut focus_sup = FocusSupervisor::new(0x1001, config, 100.0);
+
+        // Target loses foreground temporarily to another window 0x9999
+        controller.set_foreground(0x9999);
+        controller.set_snap_success(true);
+
+        let out = focus_sup.step(150.0, false, true, &controller, &mut supervisor);
+        // Successfully re-snaps foreground on first attempt
+        assert_eq!(out.state, FocusState::ActiveLocked);
+        assert_eq!(focus_sup.snap_attempts(), 1);
+        assert_eq!(focus_sup.successful_snaps(), 1);
+        assert!(controller.is_foreground(0x1001));
+    }
+
+    #[test]
+    fn test_inverted_safety_triggers_evasive_retreat_on_persistent_focus_loss() {
+        let controller = MockFocusController::new(0x1001);
+        let config = FocusSupervisorConfig {
+            snap_grace_ms: 300.0,
+            inverted_safety: InvertedSafetyPolicy::HazardEvasiveRetreat {
+                retreat_key_code: 0x53,
+                retreat_duration_ms: 200.0,
+            },
+            ..Default::default()
+        };
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        supervisor.start(100.0);
+
+        let mut focus_sup = FocusSupervisor::new(0x1001, config, 100.0);
+
+        // Window loses focus and cannot re-snap
+        controller.set_foreground(0x9999);
+        controller.set_snap_success(false);
+
+        // 1. Within grace period -> SnapHolding
+        let out1 = focus_sup.step(200.0, false, true, &controller, &mut supervisor);
+        assert_eq!(out1.state, FocusState::SnapHolding);
+        assert!(!out1.may_actuate);
+        assert!(!out1.should_release_all);
+
+        // 2. Beyond grace period (100ms -> 550ms = 450ms > 300ms) -> Triggers EvasiveRetreat
+        let out2 = focus_sup.step(550.0, false, true, &controller, &mut supervisor);
+        assert_eq!(out2.state, FocusState::EvasiveRetreat);
+        assert_eq!(focus_sup.evasive_retreats_count(), 1);
+        assert!(out2.evasive_action.is_some());
+        let evasive = out2.evasive_action.unwrap();
+        assert_eq!(evasive.key_code, 0x53);
+        assert!(evasive.remaining_duration_ms > 0.0);
+
+        // 3. Evasive retreat completes (550ms + 250ms = 800ms > 200ms duration) -> SafeHalt
+        let out3 = focus_sup.step(800.0, false, true, &controller, &mut supervisor);
+        assert_eq!(out3.state, FocusState::SafeHalt);
+        assert!(out3.should_release_all);
+        assert_eq!(out3.evasive_action, None);
+    }
+
+    #[test]
+    fn test_user_takeover_detection_and_gentle_yield() {
+        let controller = MockFocusController::new(0x1001);
+        let config = FocusSupervisorConfig {
+            user_takeover_threshold_ms: 300.0,
+            ..Default::default()
+        };
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        supervisor.start(100.0);
+
+        let mut focus_sup = FocusSupervisor::new(0x1001, config, 100.0);
+
+        // User moves mouse at 100.0
+        let out1 = focus_sup.step(100.0, true, true, &controller, &mut supervisor);
+        assert_eq!(out1.state, FocusState::ActiveLocked);
+
+        // User keeps moving mouse through 450.0 (350ms elapsed > 300ms threshold)
+        let out2 = focus_sup.step(450.0, true, true, &controller, &mut supervisor);
+        assert_eq!(out2.state, FocusState::UserTakeover);
+        assert!(out2.should_release_all);
+        assert!(!out2.may_actuate);
+        assert_eq!(focus_sup.user_takeovers_count(), 1);
+        assert!(supervisor.explicit_latch());
+    }
+
+    #[test]
+    fn test_runaway_bot_watchdog_hard_stop() {
+        let controller = MockFocusController::new(0x1001);
+        let config = FocusSupervisorConfig {
+            runaway_cycle_threshold: 3,
+            ..Default::default()
+        };
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        supervisor.start(100.0);
+
+        let mut focus_sup = FocusSupervisor::new(0x1001, config, 100.0);
+
+        // Cycles without verification
+        focus_sup.step(110.0, false, false, &controller, &mut supervisor);
+        focus_sup.step(120.0, false, false, &controller, &mut supervisor);
+        let out3 = focus_sup.step(130.0, false, false, &controller, &mut supervisor);
+
+        assert_eq!(out3.state, FocusState::SafeHalt);
+        assert!(out3.should_release_all);
+        assert!(out3.reason.contains("Runaway bot watchdog triggered"));
+    }
+
+    #[test]
+    fn test_session_budget_orderly_completion() {
+        let controller = MockFocusController::new(0x1001);
+        let config = FocusSupervisorConfig {
+            session_budget_ms: Some(1000.0),
+            ..Default::default()
+        };
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        supervisor.start(100.0);
+
+        let mut focus_sup = FocusSupervisor::new(0x1001, config, 100.0);
+
+        let out = focus_sup.step(1200.0, false, true, &controller, &mut supervisor);
+        assert_eq!(out.state, FocusState::SafeHalt);
+        assert!(out.should_release_all);
+        assert!(out.reason.contains("Session pre-established budget reached"));
+    }
+}

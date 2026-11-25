@@ -1,36 +1,70 @@
 //! `maelstrom-reflex`: Lightweight local policy inference and DAgger telemetry ring buffer.
 
+pub mod audio_reflex;
+pub mod conjuration;
+pub mod frame_ring;
+pub mod pane_signature;
+pub mod pane_subscription;
+pub mod reflex_coordinator;
+pub mod replay_ring;
+pub mod visual_reflex;
+
+pub use frame_ring::{FrameRingConfig, FrameRingError, FrameSlot, SpatialFrameRing};
+pub use pane_subscription::{
+    BrokerMetrics, PaneDelivery, PaneSlice, PaneSubscription, PaneSubscriptionBroker, PixelFormat,
+    RawCaptureFrame,
+};
+pub use reflex_coordinator::{ReflexCoordinator, ReflexCoordinatorConfig, ReflexCycleOutput};
+pub use replay_ring::{
+    InterventionReason, PolicyTransition, ReplayError, ReplayMetrics, TakeoverReplayRing,
+};
+pub use visual_reflex::{
+    rgb_to_luminance, sample_slice_rgb, CombatUiDetector, CombatVisualState, DialogueVisualState,
+    DialogueWindowDetector, GaugeKind, GaugeReading, GlobeGaugeEstimator, InteractPromptDetector,
+    InteractPromptVisualState, LoadingScreenDetector, MotionMetric, PaneVisualObservation,
+    VisualQuietEstimator, VisualReflexEngine,
+};
+
 use maelstrom_core::{ControlAction, Intent, ObservationFrame, PolicyController};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub struct TakeoverReplayBuffer {
-    capacity: usize,
-    count: AtomicUsize,
+    ring: TakeoverReplayRing,
 }
 
 impl TakeoverReplayBuffer {
     pub fn new(capacity: usize) -> Self {
         Self {
-            capacity,
-            count: AtomicUsize::new(0),
+            ring: TakeoverReplayRing::new(capacity),
         }
     }
 
     pub fn record_takeover_tick(
         &self,
-        _intent: &Intent,
-        _obs: &ObservationFrame,
-        _action: &ControlAction,
+        intent: &Intent,
+        obs: &ObservationFrame,
+        action: &ControlAction,
     ) {
-        let _ = self.count.fetch_add(1, Ordering::Relaxed);
+        let _ = self.ring.record(
+            obs.timestamp_ms * 1000,
+            intent.clone(),
+            obs.clone(),
+            None,
+            action.clone(),
+            1.0,
+            InterventionReason::HumanTakeover,
+        );
     }
 
     pub fn len(&self) -> usize {
-        self.count.load(Ordering::Relaxed).min(self.capacity)
+        self.ring.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.ring.is_empty()
+    }
+
+    pub fn ring(&self) -> &TakeoverReplayRing {
+        &self.ring
     }
 }
 

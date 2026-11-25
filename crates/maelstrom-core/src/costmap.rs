@@ -28,7 +28,7 @@ pub const COST_LETHAL_OBSTACLE: u8 = 254;
 pub const COST_NO_INFORMATION: u8 = 255;
 
 /// 2D geometric vector and coordinate primitive.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Vec2D {
     pub x: f64,
     pub y: f64,

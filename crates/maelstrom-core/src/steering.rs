@@ -5,9 +5,10 @@
 //! Adheres strictly to `Facts ≠ Authority ≠ Actions`.
 
 use crate::costmap::Vec2D;
+use serde::{Deserialize, Serialize};
 
 /// 2D pose with orientation (position and heading angle).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Pose2D {
     pub x: f64,
     pub y: f64,

@@ -50,6 +50,16 @@ pub struct CombatCoachSnapshot {
     pub pips: CombatPips,
 }
 
+/// The identity and hand shared by live advice and saved planning evidence.
+pub struct CombatCoachView<'a> {
+    pub context: &'a CombatCoachContext,
+    pub planning: bool,
+    pub card_selected: bool,
+    pub player: &'a CombatCoachParticipant,
+    pub enemies: &'a [CombatCoachParticipant],
+    pub hand: &'a [CombatCoachCard],
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "subject_id", rename_all = "snake_case")]
 pub enum CombatCoachTarget {
@@ -125,7 +135,7 @@ fn valid_participant(member: &CombatCoachParticipant) -> bool {
             .all(|v| v.is_finite())
 }
 
-fn unambiguous(snapshot: &CombatCoachSnapshot) -> bool {
+fn unambiguous(snapshot: &CombatCoachView<'_>) -> bool {
     let mut subjects = BTreeSet::from([snapshot.player.subject_id.as_str()]);
     let mut seats = BTreeSet::from([snapshot.player.model.pedestal_index]);
     let mut slots = BTreeSet::new();
@@ -157,8 +167,35 @@ pub fn suggest_card(
     snapshot: &CombatCoachSnapshot,
     now_ms: u64,
 ) -> Option<CombatCoachSuggestion> {
-    let context = &snapshot.context;
-    let player = &snapshot.player;
+    let view = CombatCoachView {
+        context: &snapshot.context,
+        planning: snapshot.planning,
+        card_selected: snapshot.card_selected,
+        player: &snapshot.player,
+        enemies: &snapshot.enemies,
+        hand: &snapshot.hand,
+    };
+    suggest(evaluator, &view, now_ms, Some(&snapshot.pips))
+}
+
+/// Evaluate a saved hand when only observed card enablement is known.
+/// Numeric pip balances and costs are unnecessary on this path.
+pub fn suggest_observed_card(
+    evaluator: &CombatTurnEvaluator,
+    snapshot: &CombatCoachView<'_>,
+    now_ms: u64,
+) -> Option<CombatCoachSuggestion> {
+    suggest(evaluator, snapshot, now_ms, None)
+}
+
+fn suggest(
+    evaluator: &CombatTurnEvaluator,
+    snapshot: &CombatCoachView<'_>,
+    now_ms: u64,
+    pips: Option<&CombatPips>,
+) -> Option<CombatCoachSuggestion> {
+    let context = snapshot.context;
+    let player = snapshot.player;
     if !snapshot.planning
         || snapshot.card_selected
         || !fresh(context, now_ms)
@@ -202,6 +239,10 @@ pub fn suggest_card(
         .map(|enemy| enemy.model.clone())
         .collect();
     enemies.sort_unstable_by_key(|enemy| enemy.pedestal_index);
+    let decision = match pips {
+        Some(pips) => evaluator.evaluate_turn(pips, &hand, &player.model, &enemies),
+        None => evaluator.evaluate_observed_castable_hand(&hand, &player.model, &enemies),
+    };
     let CombatDecision::PlayCard {
         slot_index,
         target_index,
@@ -209,7 +250,7 @@ pub fn suggest_card(
         estimated_damage,
         is_lethal,
         ..
-    } = evaluator.evaluate_turn(&snapshot.pips, &hand, &player.model, &enemies)
+    } = decision
     else {
         return None;
     };

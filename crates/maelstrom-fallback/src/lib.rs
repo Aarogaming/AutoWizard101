@@ -5,6 +5,7 @@ pub mod bazaar_bot;
 pub mod maelstrom_bridge;
 pub mod pet_dance;
 pub mod player_controller;
+pub mod routine_replay;
 pub mod wad_reader;
 
 pub use autonomy_replay::{
@@ -15,6 +16,11 @@ pub use maelstrom_bridge::{
     compute_pipe_name, normalize_data_root, AutonomyCycleResult, BridgeError, BridgeReply,
     BridgeRequest, KinematicPlanSummary, MaelstromAutonomyBridge, MaelstromNativeBridge,
     NativeHostState, SteeringCommandSummary, MAXIMUM_BYTES,
+};
+pub use routine_replay::{
+    replay_routine_in_memory, replay_routine_session, verify_routine_structure,
+    verify_routine_structure_file, RoutineReplayError, RoutineReplaySummary,
+    RoutineStructuralVerificationReport, SessionEvent, SessionManifest,
 };
 
 use maelstrom_core::{CardPayload, Deck, ExecutionMode, FailPolicy, MacroCard};

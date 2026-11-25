@@ -10,13 +10,144 @@
 extern crate alloc;
 
 pub mod audio_cue;
+pub mod autonomous_game_engine;
+pub mod bazaar_and_crafting_orchestrator;
 pub mod behavior_tree_w101;
+pub mod castle_housing_and_plot_engine;
+pub mod castle_magic_and_estate_orchestrator;
 pub mod combat_coach;
 pub mod combat_geometry;
+pub mod combat_session_orchestrator;
 pub mod combat_turn_evaluator;
 #[cfg(feature = "deck_codec")]
 pub mod deck_encoder;
+pub mod deck_profile_manager;
+pub mod domain_subsystem;
 pub mod fishing_domain;
+pub mod fishing_session_orchestrator;
+pub mod gardening_session_orchestrator;
+pub mod ladder_interlock_engine;
 pub mod minigame_domain;
+pub mod navigation_session_orchestrator;
+pub mod normalized_combat_layout;
+pub mod pet_and_cantrip_arbiter;
+pub mod pet_pavilion_orchestrator;
+pub mod player_mimicry_card_synthesizer;
 pub mod quest_domain;
 pub mod quest_interpreter;
+pub mod quest_objective_executor;
+pub mod quest_route_synthesizer;
+pub mod reagent_and_loot_collector;
+pub mod silver_chest_orchestrator;
+pub mod spellbook_controller_schema;
+pub mod teleport_gatekeeper;
+pub mod treasure_card_quiver;
+pub mod vitals_recovery_manager;
+
+pub use autonomous_game_engine::{
+    AutonomousEngineConfig, AutonomousGameEngine, EngineCycleOutput, EngineState,
+    VisualReflexInput,
+};
+pub use combat_session_orchestrator::{
+    CombatOrchestratorConfig, CombatOrchestratorStep, CombatSessionOrchestrator,
+    CombatSessionPhase, RoundActionReceipt,
+};
+pub use combat_turn_evaluator::{
+    CombatCardCandidate, CombatDecision, CombatPips, CombatTurnEvaluator, CombatantState,
+    MagicSchool,
+};
+pub use navigation_session_orchestrator::{
+    MobHazard, NavigationOrchestratorConfig, NavigationPhase, NavigationSessionOrchestrator,
+    NavigationStepResult,
+};
+pub use normalized_combat_layout::{CombatActuator, NormalizedCombatLayout};
+pub use ladder_interlock_engine::{
+    InterlockDecision, LadderInterlockEngine, TagDatabase, TagKind,
+    TAG_CMD_EVASIVE_RETREAT, TAG_CMD_FLEE, TAG_CMD_HEAL_POTION, TAG_CMD_PAUSE,
+    TAG_COMBAT_PIPS, TAG_COMBAT_ROUND, TAG_NAV_ARRIVED, TAG_NAV_HAZARD_COUNT,
+    TAG_SYS_HEALTH_PCT, TAG_SYS_IN_COMBAT, TAG_SYS_IN_DIALOGUE, TAG_SYS_INTERACT_PROMPT,
+    TAG_SYS_IS_FOCUSED, TAG_SYS_IS_LOADING, TAG_SYS_MANA_PCT,
+};
+pub use quest_interpreter::{
+    DialogueState, DialogueStateMachine, QuestAcceptPolicy, QuestArchetype, W101QuestFact,
+};
+pub use quest_objective_executor::{
+    MobEngagementPolicy, ObjectiveStatus, QuestObjectiveExecutor,
+};
+pub use quest_route_synthesizer::{
+    enrollment_chain, good_impression_chain, lore_of_magic_chain, unicorn_way_chain,
+    QuestChain, QuestRoute, QuestRouteSynthesizer,
+};
+pub use spellbook_controller_schema::{
+    CardFace, CardRuneToken, CardSchool, CompareOp, LadderCoil, LadderContact, LadderRung,
+    PageSide, RungEvaluationResult, SpellbookCard, SpellbookFolio, SpellbookFolioLayout,
+    SpellbookHitTarget, SpellbookTab,
+};
+pub use deck_profile_manager::{
+    starter_boss_feint_profile, starter_mob_aoe_profile, starter_school_prism_profile,
+    DeckCardEntry, DeckProfile, DeckProfileConfig, DeckProfileManager, DeckSwapDecision,
+};
+pub use maelstrom_core::goap::DeckProfileTag;
+pub use teleport_gatekeeper::{
+    MarkedLocation, TeleportConfig, TeleportDecision, TeleportGatekeeper, TeleportRejectionReason,
+    TeleportType,
+};
+pub use vitals_recovery_manager::{
+    RecoveryCycleAction, RecoveryState, VitalsRecoveryConfig, VitalsRecoveryManager,
+};
+pub use treasure_card_quiver::{
+    DiscardSelector, SideboardQuiver, TcCategory, TcDemandReason, TcDrawDemand, TcDrawEvaluator,
+    TcDrawPlan, TcDrawPolicyConfig, TreasureCard,
+};
+pub use pet_and_cantrip_arbiter::{
+    CantripArbiterConfig, CantripCategory, CantripChestType, CantripDispatchDecision,
+    CantripEnergyPool, CantripSpell, PetAndCantripArbiter, PetCombatState, PetWillCastDecision,
+    PetWillCastTalent,
+};
+pub use fishing_session_orchestrator::{
+    FishingOrchestratorConfig, FishingOrchestratorStep, FishingSessionOrchestrator,
+    FishingSessionPhase, FishingStepReceipt,
+};
+pub use fishing_domain::{
+    CaughtFish, FishEntity, FishSchool, FishingOutcome, FishingProposal, FishingSessionStats,
+    FishingSpell, FishingSpellKind, FishingState, FishingStateMachine, LureRank, PondSurface,
+    Vector3D,
+};
+pub use pet_pavilion_orchestrator::{
+    DanceArrow, PetPavilionConfig, PetPavilionOrchestrator, PetSnack, PetStatType,
+    PetTrainingOrchestratorStep, PetTrainingPhase, PetTrainingStepReceipt, SnackAffinity,
+    SnackFeedingPolicy,
+};
+pub use silver_chest_orchestrator::{
+    ShockALockState, ShockALockTile, ShockALockTileType, SilverChestConfig,
+    SilverChestOrchestrator, SilverChestPhase, SilverChestStepReceipt,
+};
+pub use reagent_and_loot_collector::{
+    classify_reagent, parse_interact_prompt, PurchaseGuardDecision, ReagentAndLootCollector,
+    ReagentCollectorConfig, ReagentCollectorStats, ReagentRarity, WorldInteractKind,
+};
+pub use bazaar_and_crafting_orchestrator::{
+    starter_novice_dagger, starter_novice_ring, transmute_black_pearl, transmute_diamond,
+    BazaarAndCraftingConfig, BazaarAndCraftingOrchestrator, BazaarAndCraftingPhase,
+    BazaarCraftingStats, BazaarCraftingStepReceipt, BazaarPolicy, BazaarTransaction, CrafterRank,
+    CraftingRecipe, CraftingSlot, CraftingStationKind, CraftingSynthesisDecision, RecipeIngredient,
+};
+pub use gardening_session_orchestrator::{
+    GardenPlant, GardeningActionProposal, GardeningConfig, GardeningPolicy,
+    GardeningSessionOrchestrator, GardeningSessionPhase, GardeningSpell, GardeningStats,
+    GardeningStepReceipt, PestRank, PlantGrowthStage, PlantNeed,
+};
+pub use castle_housing_and_plot_engine::{
+    seed_couch_potatoes, seed_evil_magma_peas, seed_king_parsley, CastleHousingAndPlotEngine,
+    CastleHousingConfig, CastleHousingStats, GardenPlot, HousingActionProposal, HousingCategory,
+    HousingItem, HousingSessionPhase, HousingStepReceipt, PlotSize, SeedSpecification,
+};
+pub use castle_magic_and_estate_orchestrator::{
+    CastleMagicAndEstateOrchestrator, CastleMagicConfig, CastleMagicPhase, CastleMagicStats,
+    CastleMagicStepReceipt, EstateZone, MagicActionKind, MagicItemEntity, MagicTriggerType,
+    TapestryTeleport,
+};
+pub use domain_subsystem::{
+    CompositeDomainSubsystem, DomainSubsystem, PerceptionContext, SubsystemPriority,
+    SubsystemRegistry, SubsystemStepResult, SubsystemTelemetry,
+};

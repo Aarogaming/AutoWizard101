@@ -53,6 +53,15 @@ Observe → understand state → select a skill → propose a bounded action →
 through one input owner → verify the result. Recording and the overlay expose this
 loop. A game pack supplies controls, detectors, skills, fixtures and outcome checks.
 
+## Rust Native Engine & CLI (`crates/`)
+
+The native Rust workspace (`Cargo.toml`) provides the zero-copy perception, kinematics,
+safety veto, FFI (`maelstrom-ffi`), and CLI player-emulator runtime:
+
+- **Verify workspace**: `cargo check --workspace --all-targets && cargo test --workspace`
+- **Interactive CLI REPL (offline)**: `cargo run -p maelstrom-platform --bin maelstrom-runner -- --dry-run --repl`
+- **REPL commands**: `attach`, `goto <zone>`, `interact`, `card run <name>`, `loop <N> <cmd>`, `record start <name>`, `record stop`, `replay`, `status`, `pause`, `resume`, `stop`
+
 The initial candidates are Pet Dance, Home Navigation and Potion Motion, followed
 by Diego's real-time challenges. Exact order depends on readiness; foundations and
 pack authoring come first. Later stages cover multi-screen routines, standalone

@@ -18,11 +18,17 @@ USAGE:
     maelstrom-replay <TRACE_JSON> [OPTIONS]
     maelstrom-replay --batch-dir <DIR> [OPTIONS]
     maelstrom-replay --combat-coach <TURN_JSON>
+    maelstrom-replay --verify-routine <ROUTINE_JSON> <OUTPUT_REPORT_JSON>
+    maelstrom-replay --replay-routine <ROUTINE_JSON> <SESSION_JSON> <OUTPUT_REPORT_JSON>
 
 ARGUMENTS:
     <TRACE_JSON>               Path to single serialized AutonomyReplaySession JSON file.
 
 OPTIONS:
+    --verify-routine <ROUTINE_JSON> <OUTPUT_REPORT_JSON>
+                               Verifies routine graph structure without execution and writes report.
+    --replay-routine <ROUTINE_JSON> <SESSION_JSON> <OUTPUT_REPORT_JSON>
+                               Replays an offline session event stream against a routine graph.
     --batch-dir <DIR>          Scan directory recursively for traces and run batch evaluation.
     --combat-coach <TURN_JSON> Read a saved planning snapshot and print one advisory suggestion.
     --matrix-out <OUTPUT_MD>   Path to output Markdown benchmark matrix report (batch mode).
@@ -36,6 +42,8 @@ OPTIONS:
 EXAMPLES:
     maelstrom-replay trace.json --markdown report.md --json report.json
     maelstrom-replay --batch-dir .local/quest-step-check --matrix-out matrix.md
+    maelstrom-replay --verify-routine routine.json report.json
+    maelstrom-replay --replay-routine routine.json session.json report.json
 "#
     );
 }
@@ -58,6 +66,39 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if option == "--combat-coach" {
             return replay_combat_coach(Path::new(path));
         }
+    }
+    if args.len() == 3 && args[0] == "--verify-routine" {
+        let routine_path = Path::new(&args[1]);
+        let report_path = Path::new(&args[2]);
+        let valid = maelstrom_fallback::verify_routine_structure_file(routine_path, report_path)?;
+        if !valid {
+            eprintln!("Routine structural verification failed.");
+            std::process::exit(2);
+        }
+        println!(
+            "Routine structural verification PASSED. Report written to {}",
+            report_path.display()
+        );
+        return Ok(());
+    }
+    if args.len() == 4 && args[0] == "--replay-routine" {
+        let routine_path = Path::new(&args[1]);
+        let session_path = Path::new(&args[2]);
+        let report_path = Path::new(&args[3]);
+        let summary = maelstrom_fallback::replay_routine_session(routine_path, session_path, report_path)?;
+        println!(
+            "Routine replay completed: completed={}, stopped={}, proposals={}, receipts={}, report={}",
+            summary.completed,
+            summary.stopped,
+            summary.proposal_count,
+            summary.receipt_count,
+            report_path.display()
+        );
+        if summary.stopped && !summary.completed {
+            eprintln!("Routine replay finished in stopped state: {:?}", summary.reason);
+            std::process::exit(2);
+        }
+        return Ok(());
     }
 
     let mut batch_dir: Option<PathBuf> = None;

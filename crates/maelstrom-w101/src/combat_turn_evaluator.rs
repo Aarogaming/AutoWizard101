@@ -753,6 +753,29 @@ impl CombatTurnEvaluator {
         player: &CombatantState,
         enemies: &[CombatantState],
     ) -> CombatDecision {
+        self.evaluate_with_eligibility(hand, player, enemies, |card| {
+            pips.can_afford(card, self.player_school)
+        })
+    }
+
+    /// Ranks an already filtered hand when the observation supplies castability but not numeric costs.
+    /// The caller must withhold cards whose castability or effects are unresolved.
+    pub fn evaluate_observed_castable_hand(
+        &self,
+        hand: &[CombatCardCandidate],
+        player: &CombatantState,
+        enemies: &[CombatantState],
+    ) -> CombatDecision {
+        self.evaluate_with_eligibility(hand, player, enemies, |_| true)
+    }
+
+    fn evaluate_with_eligibility(
+        &self,
+        hand: &[CombatCardCandidate],
+        player: &CombatantState,
+        enemies: &[CombatantState],
+        is_eligible: impl Fn(&CombatCardCandidate) -> bool,
+    ) -> CombatDecision {
         let total_cards = hand.len();
         if total_cards == 0 {
             return CombatDecision::Pass {
@@ -790,10 +813,8 @@ impl CombatTurnEvaluator {
         }
 
         // 1. Filter affordable cards
-        let affordable: Vec<&CombatCardCandidate> = hand
-            .iter()
-            .filter(|c| pips.can_afford(c, self.player_school))
-            .collect();
+        let affordable: Vec<&CombatCardCandidate> =
+            hand.iter().filter(|card| is_eligible(card)).collect();
 
         if affordable.is_empty() {
             return CombatDecision::Pass {

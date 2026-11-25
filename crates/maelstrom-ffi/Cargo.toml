@@ -1,0 +1,12 @@
+[package]
+name = "maelstrom-ffi"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+maelstrom-core = { path = "../maelstrom-core" }
+maelstrom-w101 = { path = "../maelstrom-w101" }
+maelstrom-platform = { path = "../maelstrom-platform" }

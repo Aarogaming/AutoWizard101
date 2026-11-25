@@ -195,6 +195,7 @@ struct SearchNode {
 }
 
 /// Goal-Oriented Action Planner utilizing A* state-space search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GoapPlanner {
     pub max_iterations: usize,
 }

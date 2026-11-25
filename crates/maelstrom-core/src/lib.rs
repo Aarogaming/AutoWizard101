@@ -10,19 +10,58 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
+pub use uuid::Uuid;
 
 pub mod behavior_tree;
 pub mod capability_token;
+pub mod combat_round;
 pub mod costmap;
+pub mod costmap_kinematics;
+pub mod dispatch_supervisor;
 pub mod goap;
 pub mod kinematics;
+pub mod locomotion_streamer;
+pub mod mimicry;
 pub mod mission;
+pub mod normalized_interaction;
 pub mod ontology;
 pub mod predictive_rollout;
+pub mod primitives;
+pub mod routine_graph;
+pub mod safety_veto;
 pub mod spatial_index;
 pub mod steering;
+pub mod trajectory_streamer;
+pub mod viewport_grid;
 pub mod waypoint_feedback;
+
+pub use costmap_kinematics::{
+    CostmapKinematicConfig, CostmapKinematicPlanner, KinematicLimits, KinematicTrajectory,
+    TrajectoryEvaluation,
+};
+pub use dispatch_supervisor::{
+    DispatchSnapshot, DispatchState, DispatchSupervisor, OperatingMode, PauseTrigger,
+};
+pub use locomotion_streamer::{
+    LocomotionKey, LocomotionPhase, LocomotionStep, LocomotionStreamer,
+};
+pub use mimicry::{
+    GenericAutoCardSynthesizer, GenericDemoSample, GenericDemonstrationTrace, ObservationSnapshot,
+};
+pub use normalized_interaction::{
+    InteractionError, InteractionViewport, MotionProfile, NormalizedInteractionScaler,
+};
+pub use primitives::{
+    InteractFilter, InteractPhase, InteractPrimitive, ObservePredicate, PathTarget,
+    PrimitiveCommand, SoftPathTo,
+};
+pub use routine_graph::{
+    RoutineBinding, RoutineDecision, RoutineEdge, RoutineError, RoutineGraph, RoutineNode,
+    RoutineObservation, RoutineReceipt, RoutineRunner,
+};
+pub use safety_veto::{SafetyVetoFilter, SafetyVetoOutcome, SafetyVetoReason, SafetyVetoStats};
+pub use trajectory_streamer::{MotionIntent, StreamStep, StreamerPhase, TrajectoryStreamer};
+pub use viewport_grid::{GridPane3x3, NormalizedPoint, NormalizedRect, ViewFidelity, ViewportScaler};
 
 /// School theme determining card frame styling, syntax accents, and IDE filtering.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

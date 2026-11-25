@@ -8,6 +8,43 @@
 //! 4. UI/visual operations remain independently usable as a fallback and ground truth.
 
 pub mod calibration;
+pub mod cli_dispatcher;
+pub mod cli_session;
+pub mod deckbook_overlay;
+pub mod focus_supervisor;
+pub mod overlay_renderer;
+pub mod overlay_window;
+pub mod platform_runner;
+pub mod safe_input_actuator;
+
+pub use deckbook_overlay::{
+    calculate_book_bounds, calculate_dock_bounds, dpi_scale_factor, normalized_to_screen,
+    screen_to_normalized, win32_overlay_flags, DeckbookOverlayCoordinator, DeckbookOverlayEvent,
+    DeckbookVisibilityPolicy, PhysicalRect,
+};
+pub use overlay_renderer::{
+    color_bgra, hex_to_bgra, school_to_bgra, OverlayFrameBuffer, SoftwareOverlayRenderer,
+};
+pub use overlay_window::{
+    DeckbookOverlayManager, MockOverlayWindow, OverlayWindowBackend,
+};
+#[cfg(windows)]
+pub use overlay_window::Win32LayeredWindow;
+pub use focus_supervisor::{
+    EvasiveAction, FocusState, FocusStepOutput, FocusSupervisor, FocusSupervisorConfig,
+    InvertedSafetyPolicy, MockFocusController, WindowFocusController,
+};
+#[cfg(windows)]
+pub use focus_supervisor::WindowsFocusController;
+pub use platform_runner::{
+    MockScreenCapturer, MockWindowTracker, PlatformCycleReport, PlatformRunnerConfig,
+    PlatformRuntimeRunner,
+};
+pub use safe_input_actuator::{
+    FailSafeInputActuator, MockRawBackend, MockRawEvent, RawInputBackend, SafeActuatorConfig,
+};
+#[cfg(windows)]
+pub use safe_input_actuator::WindowsRawBackend;
 
 use maelstrom_core::InputEvent;
 use thiserror::Error;
@@ -170,7 +207,10 @@ pub use windows_job::ProcessInfo;
 // ---------------------------------------------------------------------------
 #[cfg(windows)]
 mod windows_impl {
-    use super::{InputActuator, PlatformError, ScreenCapturer, WindowTracker};
+    use super::{
+        focus_supervisor::WindowFocusController, InputActuator, PlatformError, ScreenCapturer,
+        WindowTracker,
+    };
     use maelstrom_core::InputEvent;
     use std::ffi::OsStr;
     use std::iter::once;
@@ -183,8 +223,8 @@ mod windows_impl {
         SRCCOPY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, GetClientRect, GetForegroundWindow, PostMessageW, WM_KEYDOWN, WM_KEYUP,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+        BringWindowToTop, FindWindowW, GetClientRect, GetForegroundWindow, IsWindow, PostMessageW,
+        SetForegroundWindow, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     };
 
     pub struct WinWindowTracker;
@@ -217,6 +257,27 @@ mod windows_impl {
         fn is_in_foreground(&self, hwnd: u64) -> bool {
             let current = unsafe { GetForegroundWindow() };
             current.0 as usize as u64 == hwnd
+        }
+    }
+
+    impl WindowFocusController for WinWindowTracker {
+        fn is_foreground(&self, hwnd: u64) -> bool {
+            let current = unsafe { GetForegroundWindow() };
+            current.0 as usize as u64 == hwnd
+        }
+
+        fn snap_foreground(&self, hwnd: u64) -> Result<bool, PlatformError> {
+            let target_hwnd = HWND(hwnd as isize as *mut std::ffi::c_void);
+            unsafe {
+                let _ = BringWindowToTop(target_hwnd);
+                let set_result = SetForegroundWindow(target_hwnd);
+                Ok(set_result.as_bool())
+            }
+        }
+
+        fn is_valid_window(&self, hwnd: u64) -> bool {
+            let target_hwnd = HWND(hwnd as isize as *mut std::ffi::c_void);
+            unsafe { IsWindow(Some(target_hwnd)).as_bool() }
         }
     }
 
@@ -431,7 +492,10 @@ mod windows_impl {
 
 #[cfg(not(windows))]
 mod windows_impl {
-    use super::{InputActuator, PlatformError, ScreenCapturer, WindowTracker};
+    use super::{
+        focus_supervisor::WindowFocusController, InputActuator, PlatformError, ScreenCapturer,
+        WindowTracker,
+    };
     use maelstrom_core::InputEvent;
     #[derive(Debug, Default)]
     pub struct DummyTracker;
@@ -491,6 +555,9 @@ mod windows_impl {
 }
 
 #[cfg(windows)]
-pub use windows_impl::{Platform, INPUT_ACTUATOR, SCREEN_CAPTURER, WINDOW_TRACKER};
+pub use windows_impl::{
+    Platform, WinInputActuator, WinScreenCapturer, WinWindowTracker, INPUT_ACTUATOR,
+    SCREEN_CAPTURER, WINDOW_TRACKER,
+};
 #[cfg(not(windows))]
 pub use windows_impl::{Platform, INPUT_ACTUATOR, SCREEN_CAPTURER, WINDOW_TRACKER};

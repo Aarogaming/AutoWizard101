@@ -1,0 +1,721 @@
+//! Read-only projection of hash-pinned Wizard101 replay evidence. Invoked by the native scheduler.
+
+use maelstrom_core::combat_round::{
+    resolve_round, Combatant, PlayerAction, RoundEffect, RoundRemainder, RoundState,
+    ScheduledDamage,
+};
+use maelstrom_w101::combat_coach::{
+    suggest_observed_card, CombatCoachCard, CombatCoachContext, CombatCoachParticipant,
+    CombatCoachTarget, CombatCoachView,
+};
+use maelstrom_w101::combat_turn_evaluator::{
+    CombatCardCandidate, CombatTurnEvaluator, CombatantState, MagicSchool, SpellCardType,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{collections::BTreeSet, error::Error, fs::File, io::Read as _};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Read {
+    target: Value,
+    observed_utc_ticks: u64,
+    cleanup_confirmed: bool,
+    combat_context: Context,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Context {
+    planning_visible: bool,
+    hand_visible: bool,
+    duel_candidates: Duel,
+    field_candidates: Fields,
+    controls: Vec<Control>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Duel {
+    #[serde(rename = "DuelId")]
+    id: String,
+    status: String,
+    phase: String,
+    round: u32,
+    participant_owner_ids: BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Fields {
+    cards: Vec<Card>,
+    participants: Vec<Participant>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Control {
+    index: u32,
+    visible: Option<bool>,
+    enabled: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Card {
+    control_index: u32,
+    spell_id: u32,
+    template_id: u32,
+    template_name: String,
+    school_id: u32,
+    checked_candidate: Option<bool>,
+    castable_candidate: Option<bool>,
+    grayed_candidate: Option<bool>,
+    effects: Vec<Effect>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Effect {
+    effect_type: u32,
+    target: u32,
+    school_id: u32,
+    parameter: i32,
+    rounds: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Participant {
+    owner_id: String,
+    template_id: String,
+    team_id: i32,
+    is_player: bool,
+    school_id: u32,
+    health: Option<u32>,
+    max_health: Option<u32>,
+    health_hidden: bool,
+    pips: Value,
+}
+
+fn parse(value: &Value) -> Result<Read> {
+    let read: Read = serde_json::from_value(value.clone())?;
+    let ctx = &read.combat_context;
+    let owners: BTreeSet<_> = ctx
+        .field_candidates
+        .participants
+        .iter()
+        .map(|p| p.owner_id.clone())
+        .collect();
+    if !read.cleanup_confirmed
+        || !ctx.planning_visible
+        || !ctx.hand_visible
+        || ctx.duel_candidates.status != "matched"
+        || ctx.duel_candidates.phase != "planning"
+        || ctx.duel_candidates.id.is_empty()
+        || ctx.duel_candidates.round == 0
+        || read.observed_utc_ticks == 0
+        || owners != ctx.duel_candidates.participant_owner_ids
+        || owners.len() != ctx.field_candidates.participants.len()
+        || ctx
+            .field_candidates
+            .participants
+            .iter()
+            .filter(|p| p.is_player)
+            .count()
+            != 1
+        || ctx.field_candidates.cards.len() > 16
+        || ctx
+            .field_candidates
+            .cards
+            .iter()
+            .map(|card| card.spell_id)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != ctx.field_candidates.cards.len()
+    {
+        return Err("Recorded planning context is incomplete or ambiguous".into());
+    }
+    Ok(read)
+}
+
+impl Read {
+    fn duel(&self) -> &Duel {
+        &self.combat_context.duel_candidates
+    }
+
+    fn player(&self) -> &Participant {
+        self.combat_context
+            .field_candidates
+            .participants
+            .iter()
+            .find(|p| p.is_player)
+            .expect("validated planning roster")
+    }
+
+    fn state(&self) -> Value {
+        json!({
+            "duelId": self.duel().id, "round": self.duel().round,
+            "observedUtcTicks": self.observed_utc_ticks.to_string(),
+            "wizard": self.player().owner_id, "phase": "planning", "source": "saved-client-candidates",
+            "participants": self.combat_context.field_candidates.participants.iter().map(|p| json!({
+                "subjectId": p.owner_id, "templateId": p.template_id, "team": p.team_id, "schoolId": p.school_id,
+                "health": p.visible_health(), "maxHealth": p.max_health.filter(|_| !p.health_hidden),
+                "pips": p.pips, "activeEffects": null
+            })).collect::<Vec<_>>(),
+            "hand": self.combat_context.field_candidates.cards.iter().map(|c| json!({
+                "instanceId": c.spell_id, "templateId": c.template_id, "name": c.template_name,
+                "castabilityObserved": c.castable_candidate, "numericPipCost": null
+            })).collect::<Vec<_>>(),
+            "encounterCheats": null,
+        })
+    }
+}
+
+fn school(id: u32) -> Option<MagicSchool> {
+    match id {
+        2343174 => Some(MagicSchool::Fire),
+        72777 => Some(MagicSchool::Ice),
+        83375795 => Some(MagicSchool::Storm),
+        2448141 => Some(MagicSchool::Myth),
+        2330892 => Some(MagicSchool::Life),
+        78318724 => Some(MagicSchool::Death),
+        1027491821 => Some(MagicSchool::Balance),
+        _ => None,
+    }
+}
+
+impl Participant {
+    fn visible_health(&self) -> Option<u32> {
+        self.health.filter(|_| !self.health_hidden)
+    }
+
+    fn base_model(&self, seat: usize) -> Option<CombatantState> {
+        let (health, max) = (self.visible_health()?, self.max_health?);
+        if health > max || max == 0 {
+            return None;
+        }
+        let mut model = CombatantState::new(
+            seat,
+            self.owner_id.clone(),
+            school(self.school_id)?,
+            f64::from(health),
+        );
+        model.max_health = f64::from(max);
+        Some(model)
+    }
+}
+
+impl Card {
+    fn model(&self, slot: usize, player_school_id: u32) -> Option<CombatCardCandidate> {
+        let spell_school = school(self.school_id)?;
+        // Costs are unused in evaluate_observed_castable_hand and remain unknown in the report.
+        let model = |kind| {
+            CombatCardCandidate::new(slot, self.template_name.clone(), spell_school, 0, kind)
+        };
+        let effects = self.effects.as_slice();
+        if let [effect] = effects {
+            if effect.effect_type == 1
+                && effect.target == 8
+                && effect.school_id == self.school_id
+                && effect.rounds == 0
+                && effect.parameter > 0
+            {
+                return Some(
+                    model(SpellCardType::DamageSingle).with_damage(f64::from(effect.parameter)),
+                );
+            }
+        }
+        if let [direct, dot] = effects {
+            if direct.effect_type == 1
+                && direct.target == 5
+                && direct.school_id == self.school_id
+                && direct.rounds == 0
+                && direct.parameter > 0
+                && dot.effect_type == 76
+                && dot.target == 5
+                && dot.rounds > 0
+            {
+                return Some(
+                    model(SpellCardType::DamageAoE).with_damage(f64::from(direct.parameter)),
+                );
+            }
+        }
+        if !effects.is_empty()
+            && effects
+                .iter()
+                .all(|e| e.effect_type == 28 && e.target == 9 && e.rounds == 0 && e.parameter > 0)
+        {
+            let buff = effects.iter().find(|e| e.school_id == player_school_id)?;
+            return Some(
+                model(SpellCardType::BladeSelf).with_buff(f64::from(buff.parameter) / 100.0),
+            );
+        }
+        None
+    }
+}
+
+fn forecast(read: &Read) -> Value {
+    let ctx = &read.combat_context;
+    let fields = &ctx.field_candidates;
+    let wait = |reason| json!({"support": "waiting", "reason": reason, "proposal": null});
+    let Some(player) = read.player().base_model(4) else {
+        return wait("player-state-unmodeled");
+    };
+    let player = CombatCoachParticipant {
+        subject_id: read.player().owner_id.clone(),
+        model: player,
+    };
+    let foes: Vec<_> = fields
+        .participants
+        .iter()
+        .filter(|p| p.team_id != read.player().team_id)
+        .collect();
+    let Some(enemies) = foes
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            Some(CombatCoachParticipant {
+                subject_id: p.owner_id.clone(),
+                model: p.base_model(i)?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return wait("opponent-state-unmodeled");
+    };
+    if foes.len() + 1 != fields.participants.len() {
+        return wait("solo-policy-only");
+    }
+    if foes.is_empty() || foes.len() > 4 || !player.model.is_alive {
+        return wait("roster-unmodeled");
+    }
+    let hand: Vec<_> = fields
+        .cards
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, c)| {
+            if c.spell_id == 0
+                || c.checked_candidate != Some(false)
+                || c.castable_candidate != Some(true)
+                || c.grayed_candidate != Some(false)
+            {
+                return None;
+            }
+            let mut matching = ctx
+                .controls
+                .iter()
+                .filter(|control| control.index == c.control_index);
+            let control = matching.next()?;
+            if matching.next().is_some()
+                || control.visible != Some(true)
+                || control.enabled != Some(true)
+            {
+                return None;
+            }
+            Some(CombatCoachCard {
+                subject_id: format!("spell:{}", c.spell_id),
+                enabled: true,
+                model: c.model(slot, read.player().school_id)?,
+            })
+        })
+        .collect();
+    let context = CombatCoachContext {
+        snapshot_id: format!("{}-{}", read.duel().id, read.observed_utc_ticks),
+        encounter_id: read.duel().id.clone(),
+        wizard_id: player.subject_id.clone(),
+        round: read.duel().round,
+        observed_ms: read.observed_utc_ticks / 10_000,
+    };
+    let view = CombatCoachView {
+        context: &context,
+        planning: ctx.planning_visible && ctx.hand_visible,
+        card_selected: fields
+            .cards
+            .iter()
+            .any(|card| card.checked_candidate == Some(true)),
+        player: &player,
+        enemies: &enemies,
+        hand: &hand,
+    };
+    let evaluator = CombatTurnEvaluator::new(player.model.school, 0.0);
+    let Some(advice) = suggest_observed_card(&evaluator, &view, context.observed_ms) else {
+        return wait("no-supported-observed-castable-play");
+    };
+    let chosen = hand
+        .iter()
+        .find(|c| c.subject_id == advice.card_subject_id)
+        .expect("coach selected the supplied hand");
+    let target = match &advice.target {
+        CombatCoachTarget::AllEnemies => {
+            json!({"kind":"all-enemies", "subjects": enemies.iter()
+            .filter(|foe| foe.model.is_alive).map(|foe| &foe.subject_id).collect::<Vec<_>>() })
+        }
+        CombatCoachTarget::Caster(id) => json!({"kind":"self", "subject":id}),
+        CombatCoachTarget::Enemy(id) => json!({"kind":"enemy", "subject":id}),
+    };
+    json!({
+        "support": "base-model-advisory", "castability": "recorded-candidate",
+        "coach": {"context": advice.context, "actorSubjectId": advice.actor_subject_id,
+            "cardSubjectId": advice.card_subject_id},
+        "unknownModifiers": ["wards", "charms", "resistance", "critical", "gear", "cheats", "numericPipCost"],
+        "proposal": {"instanceId": fields.cards[chosen.model.slot_index].spell_id, "name": advice.spell_name, "target": target}
+    })
+}
+
+fn project(bundle: &Value) -> Result<Value> {
+    let cast = &bundle["cast"];
+    let turn = &bundle["turn"];
+    let before = parse(&bundle["before"])?;
+    let after = parse(&bundle["after"])?;
+    let later = (!bundle["later"].is_null())
+        .then(|| parse(&bundle["later"]))
+        .transpose()?;
+    let opening = bundle["openings"]
+        .as_array()
+        .ok_or("Missing opening hands")?;
+    let same_duel = |read: &Read| {
+        read.target == before.target
+            && read.duel().id == before.duel().id
+            && read.player().owner_id == before.player().owner_id
+    };
+    if cast["schemaVersion"] != 1
+        || cast["duelId"] != before.duel().id
+        || cast["round"] != before.duel().round
+        || cast["clientBuild"] != before.target["ImageSha256"]
+        || opening.is_empty()
+        || opening.len() > 16
+        || !same_duel(&after)
+        || before.duel().round.checked_add(1) != Some(after.duel().round)
+        || before.observed_utc_ticks >= after.observed_utc_ticks
+        || later.as_ref().is_some_and(|read| {
+            !same_duel(read)
+                || after.duel().round.checked_add(1) != Some(read.duel().round)
+                || after.observed_utc_ticks >= read.observed_utc_ticks
+        })
+    {
+        return Err("Round evidence belongs to a different context".into());
+    }
+    let (released_selection, damage_over_time) = reconcile_cast(cast, turn, &before, &after)?;
+    let mut duels = BTreeSet::new();
+    let openings: Vec<_> = opening.iter().map(|entry| -> Result<Value> {
+        let read = parse(&entry["read"])?;
+        if read.duel().round != 1 || read.duel().id != entry["duelId"]
+            || read.target["ImageSha256"] != before.target["ImageSha256"]
+            || read.player().owner_id != before.player().owner_id
+            || !duels.insert(read.duel().id.clone())
+        {
+            return Err("Opening does not match a distinct round-one encounter".into());
+        }
+        Ok(json!({"present": read.state(), "future": forecast(&read), "evidence": entry["evidence"]}))
+    }).collect::<Result<_>>()?;
+    Ok(json!({
+        "schemaVersion": 1, "mode": "offline-replay", "liveQualified": false, "dispatches": 0,
+        "past": {
+            "round": before.duel().round, "cast": cast["maelstromCast"], "releasedSelection": released_selection,
+            "beforeUtcTicks": before.observed_utc_ticks.to_string(), "afterUtcTicks": after.observed_utc_ticks.to_string(),
+            "enemyAnimation": cast["enemyAnimation"], "duelLogMatched": cast["duelLogMatched"]
+        },
+        "present": after.state(),
+        "future": {"nextPlay": forecast(&after), "damageOverTime": damage_over_time},
+        "holdout": later.as_ref().map(|read| json!({"observation": read.state(), "effectAttribution": null})),
+        "openingHands": openings, "sources": bundle["sources"],
+        "roundComparison": compare_round(cast, turn, &before, &after, &bundle["openingSnapshot"])?,
+    }))
+}
+
+fn compare_round(
+    cast: &Value,
+    turn: &Value,
+    before: &Read,
+    after: &Read,
+    snapshot: &Value,
+) -> Result<Value> {
+    let actor = &before.player().owner_id;
+    let initial = RoundState {
+        round: before.duel().round,
+        combatants: before
+            .combat_context
+            .field_candidates
+            .participants
+            .iter()
+            .map(|p| Combatant {
+                id: p.owner_id.clone(),
+                health: p.visible_health(),
+            })
+            .collect(),
+        // Effects already active at capture time are unknown.
+        scheduled: Vec::new(),
+    };
+    let resolve = |action| {
+        resolve_round(&initial, actor, action, RoundRemainder::Unknown)
+            .map_err(|failure| format!("Round evidence cannot be applied: {failure:?}"))
+    };
+    let pass = if observed_pass(turn, before, snapshot) {
+        json!({"action": "pass", "playerPipSpend": 0, "result": resolve(PlayerAction::Pass)?})
+    } else {
+        json!({"action": "pass", "status": "unverified-control", "result": null})
+    };
+
+    let fact = &cast["maelstromCast"];
+    let mut recorded = Value::Null;
+    let mut base_cast = Value::Null;
+    if let Some(instance) = fact["spell"]["instanceId"].as_u64() {
+        let card = before
+            .combat_context
+            .field_candidates
+            .cards
+            .iter()
+            .find(|card| u64::from(card.spell_id) == instance)
+            .ok_or("Missing cast card")?;
+        let targets = fact["targets"].as_array().ok_or("Missing cast targets")?;
+        let mut observed = Vec::new();
+        let mut seen = BTreeSet::new();
+        for target in targets {
+            let id = target["subjectId"]
+                .as_str()
+                .ok_or("Missing cast target identity")?;
+            if !seen.insert(id) {
+                return Err("Duplicate cast target".into());
+            }
+            let amount =
+                u32::try_from(target["damage"].as_u64().ok_or("Missing observed damage")?)?;
+            observed.push(RoundEffect::Damage { target: id, amount });
+        }
+        recorded = json!({"action": &fact["spell"], "basis": "corroborated-health-deltas",
+            "result": resolve(PlayerAction::Effects(&observed))?, "nextRoundObserved": after.duel().round});
+
+        if let (Some(model), Some(player_school)) = (
+            card.model(0, before.player().school_id),
+            school(before.player().school_id),
+        ) {
+            if matches!(
+                model.card_type,
+                SpellCardType::DamageSingle | SpellCardType::DamageAoE
+            ) {
+                let evaluator = CombatTurnEvaluator::new(player_school, 0.0);
+                let mut effects = Vec::new();
+                for target in seen {
+                    let subject = before
+                        .combat_context
+                        .field_candidates
+                        .participants
+                        .iter()
+                        .find(|p| p.owner_id == target)
+                        .and_then(|p| p.base_model(0))
+                        .ok_or("Missing modeled opponent")?;
+                    let amount = evaluator.estimate_damage(&model, &[], &subject) as u32;
+                    effects.push(RoundEffect::Damage { target, amount });
+                    if let [_, delayed] = card.effects.as_slice() {
+                        if delayed.effect_type == 76 && delayed.parameter > 0 {
+                            effects.push(RoundEffect::Schedule(ScheduledDamage {
+                                id: format!("{instance}:{target}"),
+                                target: target.to_owned(),
+                                total_remaining: u32::try_from(delayed.parameter)?,
+                                ticks_remaining: u16::try_from(delayed.rounds)?,
+                            }));
+                        }
+                    }
+                }
+                base_cast = json!({"action": &fact["spell"], "basis": "base-effects-only",
+                    "result": resolve(PlayerAction::Effects(&effects))?});
+            }
+        }
+    }
+    Ok(json!({
+        "initial": initial, "recordedCast": recorded, "baseCast": base_cast, "pass": pass,
+        "unknownBefore": ["active-effects", "turn-order"],
+        "unresolvedRemainder": ["enemy-action", "effect-tick-order-and-amounts", "next-hand", "next-pip-pool"],
+        "counterfactualNextRound": null,
+    }))
+}
+
+fn observed_pass(turn: &Value, before: &Read, snapshot: &Value) -> bool {
+    snapshot["Id"]
+        .as_str()
+        .is_some_and(|id| turn["openingSnapshotId"] == id)
+        && snapshot["Target"] == before.target
+        && snapshot["EncounterId"] == before.duel().id
+        && snapshot["PlayerSubjectId"] == before.player().owner_id
+        && snapshot["Round"] == before.duel().round
+        && snapshot["Phase"] == 2
+        && snapshot["CleanupConfirmed"] == true
+        && snapshot["SelectedCardSubjectId"].is_null()
+        && snapshot["Controls"].as_array().is_some_and(|controls| {
+            controls
+                .iter()
+                .filter(|control| control["Role"] == 3 && control["Enabled"] == true)
+                .count()
+                == 1
+        })
+}
+
+fn reconcile_cast(
+    cast: &Value,
+    turn: &Value,
+    before: &Read,
+    after: &Read,
+) -> Result<(Value, Value)> {
+    if turn["target"] != before.target {
+        return Err("Turn receipt refers to a different target".into());
+    }
+    let fact = &cast["maelstromCast"];
+    if fact.is_null() {
+        return Ok((Value::Null, Value::Null));
+    }
+    let card_id = fact["spell"]["instanceId"]
+        .as_u64()
+        .ok_or("Missing cast instance")?;
+    let archived_card = before
+        .combat_context
+        .field_candidates
+        .cards
+        .iter()
+        .find(|card| {
+            u64::from(card.spell_id) == card_id
+                && fact["spell"]["templateId"] == card.template_id
+                && fact["spell"]["name"] == card.template_name
+        })
+        .ok_or("Cast card missing from the archived hand")?;
+    let subject = format!("spell:{card_id}");
+    let events = turn["events"].as_array().ok_or("Missing turn events")?;
+    let release = events
+        .iter()
+        .find(|e| {
+            e["kind"] == "input-receipt"
+                && e["receipt"]["Accepted"] == true
+                && e["receipt"]["InputReleased"] == true
+                && e["action"]["Control"]["SubjectId"] == subject
+        })
+        .ok_or("Missing matching released selection")?;
+    if turn["plan"]["ControlSubjectId"] != subject
+        || fact["actor"]["subjectId"] != before.player().owner_id
+        || fact["runtimeActionVerified"] != turn["actionVerified"]
+        || cast["enemyAnimation"]["playerHealthBeforeRound"].as_u64()
+            != before.player().visible_health().map(u64::from)
+        || cast["enemyAnimation"]["playerHealthAfterRound"].as_u64()
+            != after.player().visible_health().map(u64::from)
+    {
+        return Err("Cast or player health disagrees with paired observations".into());
+    }
+    let targets = fact["targets"].as_array().ok_or("Missing cast targets")?;
+    if targets.is_empty()
+        || targets.iter().any(|target| {
+            let health_at = |read: &Read| {
+                read.combat_context
+                    .field_candidates
+                    .participants
+                    .iter()
+                    .find(|p| {
+                        target["subjectId"] == p.owner_id && p.team_id != read.player().team_id
+                    })
+                    .and_then(Participant::visible_health)
+            };
+            match (health_at(before), health_at(after)) {
+                (Some(a), Some(b)) if a >= b => {
+                    target["healthBefore"] != a
+                        || target["healthAfter"] != b
+                        || target["damage"] != a - b
+                }
+                _ => true,
+            }
+        })
+    {
+        return Err("Cast target health disagrees with paired observations".into());
+    }
+    let damage_over_time: Vec<_> = archived_card.effects.iter().filter(|effect| effect.effect_type == 76 && effect.rounds > 0)
+        .map(|effect| json!({"baseTotal": effect.parameter, "durationRounds": effect.rounds, "schoolId": effect.school_id,
+            "status": "expected-from-template", "observedTicks": null})).collect();
+    Ok((release["receipt"].clone(), json!(damage_over_time)))
+}
+
+fn main() -> Result<()> {
+    let path = std::env::args_os()
+        .nth(1)
+        .ok_or("Expected one saved evidence bundle")?;
+    let mut data = Vec::new();
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    File::open(path)?.take(LIMIT + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > LIMIT {
+        return Err("Saved evidence exceeded 8 MiB".into());
+    }
+    let report = project(&serde_json::from_slice(&data)?)?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn planning_read(castable: Value) -> Value {
+        json!({
+            "Target": {}, "ObservedUtcTicks": 1, "CleanupConfirmed": true,
+            "CombatContext": {
+                "PlanningVisible": true, "HandVisible": true,
+                "DuelCandidates": {"DuelId": "duel", "Status": "matched", "Phase": "planning",
+                    "Round": 1, "ParticipantOwnerIds": ["wizard", "enemy"]},
+                "FieldCandidates": {
+                    "Participants": [
+                        {"OwnerId": "wizard", "IsPlayer": true, "TemplateId": "a", "TeamId": 0,
+                            "SchoolId": 2343174, "Health": 100, "MaxHealth": 100, "HealthHidden": false, "Pips": null},
+                        {"OwnerId": "enemy", "IsPlayer": false, "TemplateId": "b", "TeamId": 1,
+                            "SchoolId": 2330892, "Health": 200, "MaxHealth": 200, "HealthHidden": false, "Pips": null}
+                    ],
+                    "Cards": [{"ControlIndex": 1, "SpellId": 42, "TemplateId": 84, "TemplateName": "Hit", "SchoolId": 2343174,
+                        "CheckedCandidate": false, "CastableCandidate": castable, "GrayedCandidate": false,
+                        "Effects": [{"EffectType": 1, "Target": 8, "SchoolId": 2343174, "Parameter": 100, "Rounds": 0}]}]
+                },
+                "Controls": [{"Index": 1, "Visible": true, "Enabled": true}]
+            }
+        })
+    }
+
+    #[test]
+    fn incomplete_castability_waits_without_losing_the_observed_card() {
+        for value in [json!(false), Value::Null] {
+            let read = parse(&planning_read(value.clone())).unwrap();
+            assert_eq!(read.state()["hand"][0]["castabilityObserved"], value);
+            assert!(read.state()["hand"][0]["numericPipCost"].is_null());
+            assert_eq!(forecast(&read)["support"], "waiting");
+            assert!(forecast(&read)["proposal"].is_null());
+        }
+    }
+
+    #[test]
+    fn observed_castability_supports_advice_without_filling_in_cost() {
+        let read = parse(&planning_read(json!(true))).unwrap();
+        let proposal = forecast(&read);
+        assert_eq!(proposal["support"], "base-model-advisory");
+        assert_eq!(proposal["proposal"]["instanceId"], 42);
+        assert_eq!(proposal["proposal"]["target"]["subject"], "enemy");
+        assert_eq!(proposal["coach"]["context"]["round"], 1);
+        assert_eq!(proposal["coach"]["actorSubjectId"], "wizard");
+        assert_eq!(proposal["coach"]["cardSubjectId"], "spell:42");
+        assert!(read.state()["hand"][0]["numericPipCost"].is_null());
+        assert!(read.state()["participants"][0]["pips"].is_null());
+    }
+
+    #[test]
+    fn progress_without_a_cast_record_preserves_unknowns() {
+        let before = planning_read(json!(true));
+        let mut after = before.clone();
+        after["ObservedUtcTicks"] = json!(2);
+        after["CombatContext"]["DuelCandidates"]["Round"] = json!(2);
+        let mut bundle = json!({
+            "cast": {"schemaVersion": 1, "duelId": "duel", "round": 1, "clientBuild": null},
+            "turn": {"target": {}},
+            "before": before, "after": after,
+            "openings": [{"duelId": "duel", "read": before}]
+        });
+        let replay = project(&bundle).unwrap();
+        assert_eq!(replay["present"]["round"], 2);
+        assert!(replay["past"]["cast"].is_null());
+        assert!(replay["future"]["damageOverTime"].is_null());
+        assert!(replay["holdout"].is_null());
+        bundle["after"]["CombatContext"]["DuelCandidates"]["DuelId"] = json!("another-duel");
+        assert!(project(&bundle).is_err());
+    }
+}

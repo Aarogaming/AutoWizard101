@@ -318,6 +318,32 @@ impl PondSurface {
             )
         }
     }
+
+    /// Pre-configured standard Wizard City Commons pond geometry.
+    pub fn commons_pond() -> Self {
+        Self::new(Vector3D::new(0.0, 0.0, 0.0), 250.0, 0.0)
+    }
+
+    /// Pre-configured Cyclops Lane Festival Park pond geometry.
+    pub fn cyclops_lane_pond() -> Self {
+        Self::new(Vector3D::new(150.0, -80.0, -10.0), 180.0, -10.0)
+    }
+
+    /// Pre-configured Unicorn Way Hedge Maze pond geometry.
+    pub fn unicorn_way_pond() -> Self {
+        Self::new(Vector3D::new(50.0, 300.0, 5.0), 120.0, 5.0)
+    }
+
+    /// Pre-configured Dragonspyre Atheneum lava pool geometry.
+    pub fn dragonspyre_lava_pool() -> Self {
+        Self::new(Vector3D::new(-200.0, 100.0, 20.0), 200.0, 20.0)
+    }
+}
+
+impl Default for PondSurface {
+    fn default() -> Self {
+        Self::commons_pond()
+    }
 }
 
 /// Kinematic lead-cast calculation for moving fish targets.
