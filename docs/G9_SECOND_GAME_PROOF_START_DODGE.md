@@ -14,6 +14,26 @@ retire the parallel Dodge controller (DodgeLiveRun/Pack/InputPulse) into the sha
    `dispatched=True` + receipt shape matches (key/duration) + no suspension of lease.
 3. Then the full G9 DoD: survive a game or use a seed, observe survivability, retire DodgeLive*.
 
+## Audit note (pass 162, 2026-11-25, verified against code; nothing run live)
+
+**The plan above is a draft, and steps 1 and 2 cannot work as written.**
+
+- **Step 1 fails by design.** `W101Adapter.Attach(window)` calls `Identity.Resolve`, which ends in `WizwalkerTarget.FromWindow`, and that throws
+  `Select a current Wizard101 window.` unless the process name is `WizardGraphicalClient`. Dodge windows are recognised by `GameWorkspaceCatalog.IsDodgeWindow`
+  (title "Dodge the Creeps" and process `Godot*` or `dodge_the_creeps`), so a Dodge window can never be attached to the W101 adapter. `W101IdentityService`
+  is W101-specific (see `results/G4_GENERIC_IDENTITY_GEOMETRY_SERVICE.md`), so it is not a generic identity check for a second game either.
+- **Step 2's pass condition is unreachable.** `W101PackAdapterOperation.RunOnceAsync` exists, but `Submit` builds the request with `WritesGame: false`
+  and `Target: "Wizard101"`; its own comment says no input lease is acquired, "so dispatch stays rejected (Sent=false)". The result string is
+  `adapter-read:... dispatched=<Sent>`, so `dispatched=True` is not expected from this operation. Its perception read is the W101 UI-tree provider,
+  which also cannot read Dodge.
+- **What step 1-2 actually need:** a Dodge implementation of `IGameIdentityProvider`, `IGamePerceptionProvider` and `IGameActionProvider`, and a write-capable
+  operation that takes the lease under an owner-authorized live scope. None exists; the existing `DodgeLive*` code is a separate controller, which is exactly
+  what G9 says must be retired. So this is "second-game proof not started", not a start of one.
+- **Step 3 / DoD:** nothing retires `DodgeLiveRun` / `DodgeLivePack` / `DodgeInputPulse`; they remain in use.
+- Verified true: the Dodge facts in "Live surface today" match the code. Pulses are limited to 1-200 ms (`DodgeInputPulse`), `DodgeLiveRun` defaults to 8 s and
+  10 actions and rejects larger values, the pinned game archive SHA-256 is in `EXISTING_TEST_GAMES.md`, and `tools/measure_reaction_latency.py` exists. The
+  "Private WSL lab" class names (`DodgeExperimentRunner`, `DodgeLearnedPolicy`) exist. Focus/identity gates and the "survive a game" goal were not checked.
+
 ## Roll items
 - `tools/measure_reaction_latency.py --target Dodge` (needs owner scope).
 - `tools/eval_reader_precision_recall.py` — add a Dodge pose-reader baseline run.
