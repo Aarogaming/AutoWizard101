@@ -54,6 +54,7 @@ OPTIONS:
     --overlay <BOOL>           Enable secondary Wizard101 Deckbook HUD overlay (default: true).
     --status                   Display platform capabilities and W101 client exception authorization status.
     --preflight <EXE>          Read-only PE/hash pre-screen; fails closed on patch mismatch. Optional --expect-hash <SHA256>.
+    --snapshot-file <PATH>     Ingest a saved C# host snapshot read-only (no pipe/hook/input). Optional --host-root <DIR>.
     --help                     Print this help message.
 
 EXAMPLES:
@@ -136,6 +137,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if !scan.ok || !hash_ok {
             return Err("client preflight failed; no live step is authorized".into());
         }
+        return Ok(());
+    }
+
+    if let Some(position) = args.iter().position(|a| a == "--snapshot-file") {
+        let snapshot = Path::new(
+            args.get(position + 1)
+                .ok_or("Missing argument for --snapshot-file")?,
+        );
+        let host_root = args
+            .iter()
+            .position(|a| a == "--host-root")
+            .and_then(|index| args.get(index + 1))
+            .map(Path::new)
+            .unwrap_or_else(|| snapshot.parent().unwrap_or_else(|| Path::new(".")));
+        let telemetry = maelstrom_platform::host_telemetry::from_snapshot_file(host_root, snapshot)?;
+        println!("host telemetry: {telemetry:?}");
         return Ok(());
     }
 

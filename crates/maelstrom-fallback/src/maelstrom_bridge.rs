@@ -9,6 +9,7 @@
 //! - Safety Guarantee: Read-only; no actions dispatched; no state simulated.
 
 use serde::{Deserialize, Serialize};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -725,6 +726,32 @@ pub struct AutonomyCycleResult {
     pub has_potion: Option<bool>,
     pub in_combat: Option<bool>,
     pub status_log: Vec<String>,
+}
+
+/// Offline, read-only result of ingesting a saved host snapshot. No pipe, hook or input.
+#[derive(Debug)]
+pub struct HostSnapshotResult {
+    pub state: NativeHostState,
+    pub cycle: AutonomyCycleResult,
+}
+
+/// Ingest a saved host snapshot JSON file through the reviewed host-state qualification and
+/// the pure autonomy bridge. Never connects to a pipe, opens a client or dispatches input.
+pub fn ingest_snapshot_file<R: AsRef<Path>, P: AsRef<Path>>(
+    data_root: R,
+    snapshot_path: P,
+) -> Result<HostSnapshotResult, BridgeError> {
+    const MAX_SNAPSHOT_BYTES: u64 = 4 * 1024 * 1024;
+    let metadata = fs::metadata(snapshot_path.as_ref())?;
+    if metadata.len() > MAX_SNAPSHOT_BYTES {
+        return Err(BridgeError::SizeBudgetExceeded(metadata.len() as usize));
+    }
+    let text = fs::read_to_string(snapshot_path.as_ref())?;
+    let value: serde_json::Value = serde_json::from_str(&text)?;
+    let state = NativeHostState::from_snapshot_json(&value);
+    let mut bridge = MaelstromAutonomyBridge::new(data_root)?;
+    let cycle = bridge.process_state(&state);
+    Ok(HostSnapshotResult { state, cycle })
 }
 
 /// High-performance autonomy bridge coupling the named-pipe client to the native Behavior Tree,

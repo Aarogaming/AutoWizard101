@@ -13,6 +13,7 @@ pub mod cli_session;
 pub mod client_preflight;
 pub mod deckbook_overlay;
 pub mod focus_supervisor;
+pub mod host_telemetry;
 pub mod overlay_renderer;
 pub mod overlay_window;
 pub mod platform_runner;
