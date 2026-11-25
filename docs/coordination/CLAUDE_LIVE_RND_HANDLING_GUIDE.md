@@ -344,3 +344,17 @@ no cutscene, no zone change, no teaching recorder.
   `GameClient::AppCloseConnection`, `PermanentShop::Exit`, `ResourceManager::Load`, `WizardNameCodec::UnpackName` (large instruction differences),
   `WizardGraphicalClient::CommandTestZone` (a table base and one import unresolved), `WizardGraphicalClient::SetServerNameInWindowTitle` (a one-byte load reads
   ':' vs 'r'), and the three switch functions. Resolving most of these needs switch recovery in the new project, which crashed the original analysis.
+
+### 2026-11-25 - step 8, switch recovery for the three unnamed functions (offline)
+
+- `RecoverSwitchBodies.java` (read-only project, nothing saved) disassembled each jump table's targets and linked them as computed jumps, so the new
+  project's bodies cover the switch cases: `Patcher::ProcessTransition`, `PetGameSiege::SetSiegeState`, `QuestInfoWindow::GetRewardInfo`.
+- Result: instruction counts equal (588, 1,887, 1,752), mnemonic multisets equal, every reference-free instruction of the old build present in the new; the
+  remaining differences are how the two analyses print references. -> `holds`.
+- **Ledger now:** 456 `holds`, 9 `broken`, 7 `investigating`; 16 of 472 block promotion. Open: `ClientCinematicActor::ProcessDamageEvent`,
+  `GameClient::AppCloseConnection`, `PermanentShop::Exit`, `ResourceManager::Load`, `WizardNameCodec::UnpackName`, `WizardGraphicalClient::CommandTestZone`,
+  `WizardGraphicalClient::SetServerNameInWindowTitle`. The same switch-recovery method may resolve the large ones next.
+- **Same method on the remaining seven:** `ProcessDamageEvent` and `AppCloseConnection` match after switch recovery -> `holds`; `PermanentShop::Exit` is a real
+  change (frame 0x210 -> 0x1f0, 8 fewer instructions, the "CameraZoom" string argument dropped) -> `broken`, likely benign; `ResourceManager::Load` and
+  `WizardNameCodec::UnpackName` roughly doubled because a helper is now inlined (manual read needed); `CommandTestZone` and `SetServerNameInWindowTitle` have
+  identical instructions and one data question each. **Ledger: 458 `holds`, 10 `broken`, 4 `investigating`; 14 of 472 block promotion.**
