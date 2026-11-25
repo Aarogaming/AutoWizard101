@@ -8,7 +8,7 @@
 | G2 | Executable pack contract + loader | ✅ (spec + binder/loader/op + gate runner) | G2/G3 acceptance gates continue |
 | G3 | Pack→operation binder/compiler | ✅ (W101PackActionBinder + W101PackAdapterLoader + W101PackAdapterOperation) | — |
 | G4 | Generic identity/geometry service | ⏳ service extracted + ported: `W101IdentityService` (`Resolve` + `IsCurrent` + `SignedChecksum`) — build 0 errors | wire into `W101Adapter.Identity` facade (next) |
-| G5 | Perception calibration + fixtures | ⏳ Q1 skeleton spec (`G5_PERCEPTION_CALIBRATION_FIXTURE_TOOLING_Q1.md`, claim `G5_CALIB_01`); Q2/Q3 next | calibrator skeleton (done); negatives; P/R harness |
+| G5 | Perception calibration + fixtures | ⏳ Q1 skeleton: `perception_calibrator.py` (`games/<id>/calib.json`, `G5_CALIB_02_IMPL`); Q2/Q3 next | load_calib; fill params via Q1 runs |
 | G6 | Reaction-latency harness | ⏳ spec committed (`W101_REACTION_LATENCY_HARNESS.md`, `9fcc30b0`); driver skeleton `tools/measure_reaction_latency.py` (56d5414b) | live runs (Dodge/Reflex) with target scope |
 | G7 | Knowledge DB runtime service | ✅ partially (KnowledgeDb, tests pass) | use in knowledge-fact production |
 | G8 | Rust core/domain split | ✅ done (maelstrom-w101 by 37f7e14a) | — |
