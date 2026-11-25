@@ -11,6 +11,15 @@ Limits, stated plainly:
     these normally agree, but agreement is assumed, not proven; a passing scan is a pre-screen, not qualification.
   * It does not check that the matched code still means the same thing (same field offsets, same semantics).
     A byte-identical signature in changed code is the residual risk this cannot rule out.
+  * The scanned region differs from the live scan. The worker's pattern_scan walks every committed memory
+    region of the loaded module (data pages included) and handles each region separately; this module joins
+    the file's executable sections into one blob. So a match that exists only in a non-code section is not
+    seen here, and a match spanning two sections could be reported here that no live scan would find.
+  * Reason codes are finer than the worker's. The worker maps both "no match" and "several matches" (wizwalker
+    raises PatternMultipleResults) to root-signature-unavailable / scratch-signature-unavailable; this module
+    reports root-pattern-not-unique and scratch-pattern-not-unique separately. The pass/fail verdict agrees.
+  * The constants are the r13-current profile only (entry bytes, 4100-byte scratch); the archived r15 layout
+    (3900 bytes, different entry) is not scanned.
 """
 
 from __future__ import annotations
