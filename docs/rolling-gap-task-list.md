@@ -45,6 +45,7 @@ G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f
 - Remaining: G5 calib params + negative datasets (need G6 live runs), G6 live runs + G9 Dodge proof (Codex — `docs/ROLLING_LIVE_CODEX_HANDOFF.md`), G11 packaging script-list addition + in-app UI integration (packaging owner / native follow-up).
 
 ## COMBAT ROLLING (2026-11-25, W101-DUELING-DIEGO)
+- Wizard auto-populate (root, 2026-11-25): `tools/wizard_onboarding.py` — fills WizardProfile only when reviewed identity + backend stats exist (Id/Name/VerifiedCharacterId from characterKey, School/Level from backend); fails closed with a reason otherwise; 4/4 tests.
 - Wizard profile & onboarding naming (root, 2026-11-25): `docs/WIZARD_ONBOARDING.md` + `tools/wizard_profile.py` — the `WizardProfile` + registration is the set-up department; its `VerifiedCharacterId` is the "wizard owner ID"; 6/6 tests.
 - M4 reader join (root, 2026-11-25): `tools/verify_combat_decision.py` — decision x reader-observation cross-check (slot/name/castable/qualification), 11/11 tests; reader stays SHA-pinned and untouched.
 - M2 C# e2e on the bounded path (live, owner scope): Program.cs -> W101LiveBattleVisit.RunAsync -> W101CombatBattleOperation (verified: deadline, budgets, scope, terminal verification, per-turn receipts); claims: COMBAT-C#-E2E-M2-01.
