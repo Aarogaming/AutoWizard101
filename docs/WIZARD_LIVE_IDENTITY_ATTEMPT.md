@@ -51,4 +51,24 @@ needs owner/coordinator direction before any hook activation.
 2. If it differs, stop: the build needs a reviewed identity profile (separate task).
 3. Do not enable hooks or UI/capture reads without an owner-scoped task for that build.
 
+### Profile gap audit (2026-11-25, backend only)
+
+What `tools/w101_identity.py` needs for a new `12fe6958…` profile: exact `SizeOfImage`, the
+client/sentinel/buckets/mask RVAs, and seven instruction signatures with expected bytes from
+the client's object-registry lookup path. All are enforced before any dependent read.
+
+What exists offline: the decompile docs (`W101_CLIENT_DECOMPILATION_20261121.md`, phase 2/3,
+learnings), the `gameclient_review2.py`/`gameclient_callees.py` static-equivalence method, a
+`shift_profile.py` method that derives address deltas from paired decompile exports, and 11
+identity-related hypotheses in `.local/hypothesis-ledger-12fe6958.json` (all `holds`).
+
+What is **missing**: those 11 hypotheses cover `CharacterBody*`, `GameClient::MSG_Character*`
+and character-selection functions — **not** the `client-object-registry` lookup itself. No
+offline artifact gives the new build's registry RVAs or instruction bytes. A shift-only guess
+would be a hypothesis, not a reviewed profile.
+
+Decision: **do not add a profile**. Memory-only wizard-ID extraction stays blocked until a
+reviewer supplies those addresses/bytes and the owner approves the profile. No hook or capture
+was used to reach this conclusion.
+
 Claim: `WIZARD-LIVE-IDENTITY-01`.
