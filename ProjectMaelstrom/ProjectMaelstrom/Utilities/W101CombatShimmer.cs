@@ -14,7 +14,7 @@ internal sealed record W101CoachCardRect(string SubjectId, bool Enabled, Rectang
 internal sealed record W101CoachFrame(int SchemaVersion, W101CoachContext Context, long NowMs, string ActorSubjectId,
     bool Planning, bool CardSelected, int ClientWidth, int ClientHeight, string FrameSha256, W101CoachCardRect[] Cards);
 
-/// <summary>Read-only highlight for a recommendation tied to one confirmed client frame.
+/// <summary>Read-only arrow for a recommendation tied to one confirmed client frame.
 /// The source layout coordinates from the UI-tree observer are not client fractions.</summary>
 internal static class W101CombatShimmer
 {
@@ -46,20 +46,26 @@ internal static class W101CombatShimmer
             bounds.Width * frame.ClientWidth, bounds.Height * frame.ClientHeight);
     }
 
-    internal static void Draw(Graphics graphics, RectangleF card, float sheen)
+    internal static Rectangle ArrowBounds(RectangleF card, Size client)
     {
-        var width = Math.Clamp(card.Width / 24, 1.5f, 5);
-        graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using var halo = new Pen(Color.FromArgb(128, 218, 144, 25), width * 3) { LineJoin = LineJoin.Round };
-        using var gradient = new LinearGradientBrush(card, Color.FromArgb(197, 118, 25), Color.FromArgb(255, 213, 98), 35);
-        gradient.InterpolationColors = new ColorBlend
-        {
-            Colors = [Color.Goldenrod, Color.FromArgb(255, 251, 194), Color.FromArgb(235, 170, 51)],
-            Positions = [0, Math.Clamp(sheen, .12f, .88f), 1]
-        };
-        using var edge = new Pen(gradient, width) { LineJoin = LineJoin.Round };
-        graphics.DrawRectangle(halo, card.X, card.Y, card.Width, card.Height);
-        graphics.DrawRectangle(edge, card.X, card.Y, card.Width, card.Height);
+        var width = Math.Clamp((int)MathF.Round(client.Height * .036f), 14, 56);
+        var height = (int)MathF.Round(width * .55f);
+        var gap = Math.Max(3, width / 12);
+        var center = (int)MathF.Round(card.X + card.Width / 2);
+        var arrow = new Rectangle(center - width / 2, (int)MathF.Floor(card.Top) - gap - height, width, height);
+        return new Rectangle(Point.Empty, client).Contains(arrow) ? arrow : Rectangle.Empty;
+    }
+
+    internal static void Draw(Graphics graphics, Rectangle arrow)
+    {
+        if (arrow.IsEmpty) return;
+        PointF PointAt(float x, float y) => new(arrow.Left + x * arrow.Width, arrow.Top + y * arrow.Height);
+        PointF[] points = [PointAt(.33f, .08f), PointAt(.67f, .08f), PointAt(.67f, .46f), PointAt(.90f, .46f),
+            PointAt(.50f, .91f), PointAt(.10f, .46f), PointAt(.33f, .46f)];
+        using var gold = new SolidBrush(Color.FromArgb(255, 211, 78));
+        using var outline = new Pen(Color.FromArgb(44, 29, 12), Math.Max(1, arrow.Height / 12f)) { LineJoin = LineJoin.Round };
+        graphics.FillPolygon(gold, points);
+        graphics.DrawPolygon(outline, points);
     }
 
     /// <summary>Render a previously reviewed frame without opening the game or sending input.</summary>
@@ -79,7 +85,7 @@ internal static class W101CombatShimmer
         if (Resolve(suggestion, frame) is { } bounds)
         {
             using var graphics = Graphics.FromImage(preview);
-            Draw(graphics, bounds, .52f);
+            Draw(graphics, ArrowBounds(bounds, preview.Size));
         }
         using var output = new FileStream(outputPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         preview.Save(output, ImageFormat.Png);

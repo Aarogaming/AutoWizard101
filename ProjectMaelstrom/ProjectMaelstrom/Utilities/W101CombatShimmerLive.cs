@@ -34,7 +34,7 @@ internal static class W101CombatShimmerLive
         }
         var thread = new Thread(() => Pump(target, () => Volatile.Read(ref latest), lifetime, finished,
             () => Interlocked.Increment(ref shown), () => Interlocked.Increment(ref focusChanged)))
-        { IsBackground = true, Name = "Maelstrom combat shimmer" };
+        { IsBackground = true, Name = "Maelstrom combat arrow" };
         thread.SetApartmentState(ApartmentState.STA);
         capture.Start();
         thread.Start();
@@ -97,9 +97,8 @@ internal static class W101CombatShimmerLive
         try
         {
             using var context = new ApplicationContext();
-            using var overlay = new ShimmerWindow();
+            using var overlay = new ArrowWindow();
             using var timer = new System.Windows.Forms.Timer { Interval = 100 };
-            double lastHoverMs = -1;
             timer.Tick += (_, _) =>
             {
                 try
@@ -110,19 +109,24 @@ internal static class W101CombatShimmerLive
                     if (current is null || !Fresh(current.CapturedMs) || !Foreground(target) ||
                         !TryBounds(target, out var window, out var client) || window != current.WindowBounds || client != current.ClientBounds)
                     { overlay.Hide(); return; }
-                    var marker = current.Hand.Cards[0].Bounds;
-                    marker.Offset(window.Location);
-                    if (Rectangle.Inflate(marker, 5, 5).Contains(Cursor.Position)) lastHoverMs = FrameTimeline.TimestampMs();
-                    if (current.CapturedMs <= lastHoverMs) { overlay.Hide(); return; }
-                    var outline = Rectangle.Inflate(marker, 5, 5);
-                    outline.Y -= 16;
-                    outline.Height += 16;
-                    if (!client.Contains(outline)) { overlay.Hide(); return; }
-                    overlay.Bounds = outline;
-                    overlay.Card = new(5, 21, marker.Width, marker.Height);
+                    // Keep testing the same slot if a hovered card's edges lose support.
+                    var card = Array.Find(current.Hand.Cards, candidate => candidate.SlotFromRight == 1);
+                    if (card is null) { overlay.Hide(); return; }
+                    var marker = card.Bounds;
+                    marker.Offset(window.X - client.X, window.Y - client.Y);
+                    var arrow = W101CombatShimmer.ArrowBounds(marker, client.Size);
+                    if (arrow.IsEmpty) { overlay.Hide(); return; }
+                    arrow.Offset(client.Location);
+                    const int labelHeight = 16;
+                    var width = Math.Max(arrow.Width, 76);
+                    var bounds = new Rectangle(arrow.Left - (width - arrow.Width) / 2, arrow.Top - labelHeight,
+                        width, arrow.Height + labelHeight);
+                    if (!client.Contains(bounds)) { overlay.Hide(); return; }
+                    overlay.Bounds = bounds;
+                    overlay.Arrow = new(arrow.Left - bounds.Left, labelHeight, arrow.Width, arrow.Height);
                     if (!overlay.Visible) overlay.Show();
-                    if (!SetWindowPos(overlay.Handle, new nint(-1), outline.X, outline.Y, outline.Width, outline.Height, 0x0050))
-                        throw new InvalidOperationException("The shimmer window could not be placed.");
+                    if (!SetWindowPos(overlay.Handle, new nint(-1), bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x0050))
+                        throw new InvalidOperationException("The combat arrow window could not be placed.");
                     if (!Foreground(target))
                     { focusChanged(); overlay.Hide(); return; }
                     overlay.Invalidate();
@@ -157,10 +161,10 @@ internal static class W101CombatShimmerLive
         return !window.IsEmpty && !client.IsEmpty && window.Contains(client);
     }
 
-    private sealed class ShimmerWindow : Form
+    private sealed class ArrowWindow : Form
     {
-        internal RectangleF Card;
-        internal ShimmerWindow()
+        internal Rectangle Arrow;
+        internal ArrowWindow()
         {
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
@@ -183,10 +187,9 @@ internal static class W101CombatShimmerLive
         }
         protected override void OnPaint(PaintEventArgs e)
         {
-            if (Card.IsEmpty) return;
-            var sheen = .5f + .33f * (float)Math.Sin(FrameTimeline.TimestampMs() / 235);
-            W101CombatShimmer.Draw(e.Graphics, Card, sheen);
-            TextRenderer.DrawText(e.Graphics, "Alignment", SystemFonts.CaptionFont!, new Rectangle(0, 0, Width, 16),
+            if (Arrow.IsEmpty) return;
+            W101CombatShimmer.Draw(e.Graphics, Arrow);
+            TextRenderer.DrawText(e.Graphics, "Alignment", SystemFonts.CaptionFont!, new Rectangle(0, 0, Width, Arrow.Top),
                 Color.Gold, Color.FromArgb(39, 31, 22), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
     }

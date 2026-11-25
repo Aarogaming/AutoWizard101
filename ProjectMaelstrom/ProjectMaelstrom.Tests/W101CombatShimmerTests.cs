@@ -36,17 +36,41 @@ public sealed class W101CombatShimmerTests
     }
 
     [Fact]
-    public void GoldShimmerLeavesTheCardCenterAndOtherCardsUntouched()
+    public void GoldArrowPointsDownAtTheCardAndStaysOutsideItsArtwork()
     {
-        using var image = new Bitmap(240, 160);
+        using var image = new Bitmap(240, 180);
+        var card = new RectangleF(30, 65, 75, 90);
+        var arrow = W101CombatShimmer.ArrowBounds(card, image.Size);
+        Assert.Equal((int)MathF.Round(card.X + card.Width / 2), arrow.X + arrow.Width / 2);
+        Assert.True(arrow.Bottom < card.Top);
         using (var graphics = Graphics.FromImage(image))
         {
             graphics.Clear(Color.Black);
-            W101CombatShimmer.Draw(graphics, new(30, 30, 75, 90), .52f);
+            W101CombatShimmer.Draw(graphics, arrow);
         }
-        var edge = image.GetPixel(30, 65);
-        Assert.True(edge.R > 180 && edge.G > edge.B);
-        Assert.Equal(Color.Black.ToArgb(), image.GetPixel(65, 65).ToArgb());
-        Assert.Equal(Color.Black.ToArgb(), image.GetPixel(180, 65).ToArgb());
+        var shaft = image.GetPixel(arrow.X + arrow.Width / 2, arrow.Y + arrow.Height / 3);
+        Assert.True(shaft.R > 180 && shaft.G > shaft.B);
+        for (var y = (int)card.Top; y < card.Bottom; y++)
+            for (var x = 0; x < image.Width; x++)
+                Assert.Equal(Color.Black.ToArgb(), image.GetPixel(x, y).ToArgb());
+    }
+
+    [Fact]
+    public void ArrowKeepsItsSizeWhenTheCardGrowsAroundItsSlot()
+    {
+        var client = new Size(1280, 720);
+        var normal = W101CombatShimmer.ArrowBounds(new(480, 290, 80, 120), client);
+        var hovered = W101CombatShimmer.ArrowBounds(new(455, 245, 130, 190), client);
+        Assert.Equal(normal.Size, hovered.Size);
+        Assert.Equal(normal.X, hovered.X);
+        Assert.Equal(45, normal.Y - hovered.Y);
+        var largerClient = W101CombatShimmer.ArrowBounds(new(960, 580, 160, 240), new(2560, 1440));
+        Assert.Equal(normal.Width * 2, largerClient.Width);
+    }
+
+    [Fact]
+    public void WithholdsAnArrowThatWouldBeClippedByTheClient()
+    {
+        Assert.Equal(Rectangle.Empty, W101CombatShimmer.ArrowBounds(new(40, 5, 80, 120), new(1280, 720)));
     }
 }
