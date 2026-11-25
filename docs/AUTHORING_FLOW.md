@@ -22,6 +22,25 @@ Single entry point: `python tools/pack_authoring_flow.py guide | new | check`.
 `new` writes an immutable draft version; `check` runs the offline gates and prints the next
 step. Neither attaches, captures nor dispatches.
 
+## Audit note (pass 159, 2026-11-25, checked by running the committed code in a temp copy)
+
+Treat step 6 as a **draft** until the gate script is fixed. At commit `ccc5f014` and at `HEAD`:
+
+- **`pack_authoring_flow.py check` crashes.** It calls `gate_main(argv)`, but the committed `check_core_pack_contract_gates.py` defines `main()` with no
+  parameters, so every `check` run raises `TypeError: main() takes 0 positional arguments but 1 was given`. The 5 tests in
+  `tools/tests/test_pack_authoring_flow.py` pass only against the working-tree gate script, which is another agent's uncommitted rewrite
+  (`main(argv=None)`, real G2/G3 comparison); they do not cover the committed one.
+- **The committed gates are mostly vacuous.** Run directly on `pet-dance` with a nonsense `--expect` file (one proposal with a made-up event and
+  skill), G1, G2 and G3 all print PASS and the exit code is 0. G2 passes whenever the expected file is a non-empty list; it replays and compares
+  nothing. G3 passes with no session ("not applicable"), and turns any exception into a pass ("evaluate_game_pack not run"). Only G1 (the pack
+  validates) is a real check. So "offline gates G1-G3" over-describes what the committed script verifies.
+- G3 in any form replays the Python proposal engine, not the C# loader/binder (see `CORE-PACK-CONTRACTS-02.md`, pass 155 note).
+- Not checked: the Workshop "review", "rule editor" and "report view" surfaces named in steps 4, 5 and 7 (the Workshop is
+  `tools/game_pack_workshop.py`, launched by `WorkshopHost.cs`); the step table takes them from the commit, not from running the app.
+
+Verified true: the tools named in the table exist; `W101Adapter.Attach` and `IsTargetCurrent` exist; the packaging gap below is real
+(`scripts/build_desktop.ps1` lists neither `check_core_pack_contract_gates.py` nor `pack_authoring_flow.py`).
+
 ## Packaging state (follow-up for the packaging owner)
 
 - `scripts/build_desktop.ps1` copies an explicit Workshop script set (workshop, game_packs,
