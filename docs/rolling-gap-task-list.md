@@ -45,5 +45,8 @@ G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f
 - Remaining: G5 calib params + negative datasets (need G6 live runs), G6 live runs + G9 Dodge proof (Codex — `docs/ROLLING_LIVE_CODEX_HANDOFF.md`), G11 packaging script-list addition + in-app UI integration (packaging owner / native follow-up).
 
 ## COMBAT ROLLING (2026-11-25, W101-DUELING-DIEGO)
+- M2 C# e2e on the bounded path (live, owner scope): Program.cs -> W101LiveBattleVisit.RunAsync -> W101CombatBattleOperation (verified: deadline, budgets, scope, terminal verification, per-turn receipts); claims: COMBAT-C#-E2E-M2-01.
+- Robustness baseline (offline, done): Rust combat lib tests 28/28 green (orchestrator lifecycle, emergency flee, single-use commitments); C# combat tests 345/345 green.
+
 - M0 wire audit (root): Rust FFI surface (`MaelstromRustBridge`, 0 C# users); C# live path `Program.cs` → `W101LiveBattleVisit.RunAsync`; `w101.battle` routine unconnected (`battle:` null) — findings in the earlier audit reply + `docs/W101_COMBAT_E2E_AUDIT.md` (claim).
 - M1 engine comparison (root, `7228165e`): `docs/W101_COMBAT_EVAL_COMPARE.md` + C# `W101CombatEngineComparisonTests` (4/4) + Rust parity tests (30/30) — canonical engine still undecided; scenarios S1–S3 shared.
