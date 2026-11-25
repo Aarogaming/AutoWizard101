@@ -87,3 +87,19 @@ Claims: `RUST-INTEGRATION-PLAN-01`.
   hunks were staged/committed (verified 373 insertions, 0 deletions in the commit).
 
 Next: Phase 1 (needs owner approval for the Cargo.toml first-party dep).
+
+## Phase 1 status — DONE (commit 7ed47ece)
+
+- `maelstrom-platform` depends on the first-party workspace crate `maelstrom-fallback`
+  (verified no cycle); no new external dependency.
+- `maelstrom-fallback::maelstrom_bridge::ingest_snapshot_file` — bounded, read-only JSON
+  ingestion through `NativeHostState` qualification + the pure `MaelstromAutonomyBridge`.
+- `maelstrom-platform::host_telemetry` — `HostTelemetry` with zone/position/potions/native_idle/
+  in_combat/proposed_intent; `apply(&mut PlatformRuntimeRunner)` sets only qualified fields
+  (zone, potions). Wizard school remains engine config, never inferred.
+- CLI: `maelstrom-runner --snapshot-file <path> [--host-root <dir>]`, no pipe/hook/input.
+- Verification: 2/2 telemetry tests, full platform suite green, `cargo check --workspace` clean;
+  CLI smoke populated zone=TheCommons, position=[10,20,30], potions=3, proposed_intent.
+- Grouped handoff work also committed: `f7608cb5` (combat vision/deck/farming/goal-plan +
+  platform wiring), `ba52881c` (Cargo.lock).
+- Limits: saved snapshots only (no live pipe), no yaw invented from position, no live step.
