@@ -23,12 +23,15 @@
       "state": "active",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatLogReplay.cs",
+        "scripts/build_desktop.ps1",
+        "PACKAGING.md",
         "crates/maelstrom-core/src/combat_round.rs",
         "crates/maelstrom-core/src/lib.rs",
+        "crates/maelstrom-w101/src/combat_coach.rs",
         "crates/maelstrom-w101/src/combat_turn_evaluator.rs",
         "crates/maelstrom-fallback/src/bin/maelstrom-combat-log.rs"
       ],
-      "notes": "Implement read-only native scheduler combat replay and generic round effects, then compare the saved Fire Dragon action with a Pass branch that preserves unknown enemy behavior. Existing saved observations, turn receipts, and opening hands are read-only inputs. Scope includes one core module registration and the borrowed Program.cs CLI registration under root's W101-INSPECT-CURRENT-WIZARD-01 claim. No live binding, client interaction or unrelated changes."
+      "notes": "Implement read-only native scheduler combat replay and generic round effects, then compare the saved Fire Dragon action with Pass and send the saved hands through the existing Rust coach. Expose the same prepared operation as a read-only Review card. Add the reviewer to the optional Rust payload and check the staged offline card. Existing evidence is read-only. Borrow only the scoped Program.cs and JobDeckRoutines.cs registrations under root's W101-INSPECT-CURRENT-WIZARD-01 ownership. No installation, live binding, client interaction or unrelated changes."
     },
     {
       "task_id": "CORE-PACK-REPLAY-GATE-FAILURE-01",
@@ -6165,6 +6168,66 @@
         "tools/measure_reaction_latency.py"
       ],
       "notes": "2026-11-23 rolling G6: measurement driver skeleton (capture→perception→decision→dispatch→observed-response; p50/p95/p99+worst). Offline smoke passes; live runs need owner scope. AUTHORITY: tool+doc. NOT AUTHORIZED: live runs, releasing."
+    },
+    {
+      "task_id": "G5_CALIB_01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-VISION",
+      "owned_paths": [
+        "docs/G5_PERCEPTION_CALIBRATION_FIXTURE_TOOLING_Q1.md"
+      ],
+      "notes": "2026-11-23 rolling G5 Q1: perception calibrator skeleton spec (per-game reader calib params, versioned). Fill TBD. AUTHORITY: doc. NOT AUTHORIZED: live, releasing."
+    },
+    {
+      "task_id": "CORE-CATALOG-PARITY-IMPL-03",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/catalog_parity_map.py"
+      ],
+      "notes": "2026-11-23 rolling G12 impl: catalog_parity_map.py — native↔MCP ID mapping skeleton (NATIVE_MIRRORS). 2026-11-23: 3 unimplemented slots TODO(Q1). AUTHORITY: tool. NOT AUTHORIZED: full catalog refactor, live, releasing."
+    },
+    {
+      "task_id": "G5_CALIB_02_IMPL",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-VISION",
+      "owned_paths": [
+        "tools/perception_calibrator.py"
+      ],
+      "notes": "2026-11-23 rolling G5 Q1 impl: perception_calibrator.py (ReaderCalib dataclass; load_calib from games/<id>/calib.json). Fills params by Q1 runs (G6 driver). AUTHORITY: tool. NOT AUTHORIZED: releasing."
+    },
+    {
+      "task_id": "G5_NEGATIVES_01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-VISION",
+      "owned_paths": [
+        "docs/G5_NEGATIVES_DATASET_START.md"
+      ],
+      "notes": "2026-11-23 rolling G5 Q2: negatives/unknown category skeleton start doc. AUTHORITY: doc. NOT AUTHORIZED: live, releasing."
+    },
+    {
+      "task_id": "G5_PRR_01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-VISION",
+      "owned_paths": [
+        "tools/eval_reader_precision_recall.py"
+      ],
+      "notes": "2026-11-23 rolling G5 Q3: per-class precision/recall harness skeleton (readers → states; golden/expected fixtures). AUTHORITY: tool. NOT AUTHORIZED: filling measurements, live, releasing."
+    },
+    {
+      "task_id": "G9_SECOND_GAME_START_01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/G9_SECOND_GAME_PROOF_START_DODGE.md"
+      ],
+      "notes": "2026-11-23 rolling G9 start: second-game proof plan through the G10 adapter contract (attach Dodge → validate bounded pack action). Live-scope. AUTHORITY: doc. NOT AUTHORIZED: retiring DodgeLive*, releasing."
     }
   ]
 }
