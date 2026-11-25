@@ -73,3 +73,17 @@ rebuild in the coordinator slot; no live combat field reads; no unattended jobs;
 network manipulation; no modification of installed game files; no live run without owner go.
 
 Claims: `RUST-INTEGRATION-PLAN-01`.
+
+## Phase 2 status — DONE (commit a4a64b7e)
+
+- `crates/maelstrom-platform/src/client_preflight.rs`: pure-Rust PE section parser, wildcard
+  pattern matcher, three signature checks, pure-Rust SHA-256 (no new dependency).
+- `maelstrom-runner --preflight <exe> [--expect-hash <sha256>]` prints and fails closed.
+- Verification: 4/4 module tests + 71/71 platform lib tests; parity with
+  `w101_hook_signature_scan.py` on the installed client (`signatures-match`, 1/1 matches);
+  good hash exit 0, wrong hash exit 1.
+- Limits unchanged: file image ≠ loaded image; signature equality ≠ semantics; r13 profile only.
+- Note: `cargo fmt -p maelstrom-platform` touched other agents' in-progress files; only my
+  hunks were staged/committed (verified 373 insertions, 0 deletions in the commit).
+
+Next: Phase 1 (needs owner approval for the Cargo.toml first-party dep).
