@@ -71,8 +71,22 @@ Tests: `W101FallbackLadderTests.cs`, 21 cases, all synthetic. Format and analyze
 - No live check. All inputs are fabricated records.
 - The Rust `DegradationTier` and the C# `W101FallbackTier` are separate; porting the controller into `maelstrom-core` (the preferred home for decision
   logic) is deferred because `crates/maelstrom-core/src/lib.rs` carries other agents' uncommitted module registrations.
-- The full test project does not currently pass `-warnaserror`: `W101AdapterAdmissionTests.cs` (committed in `ef82d780` / `a7f4e6ea`, not part of this change)
-  raises xUnit1031 at lines 41 and 52 (blocking `.GetAwaiter().GetResult()`). The filtered run above still executed.
+- The test project's `-warnaserror` build was red from two xUnit1031 errors in `W101AdapterAdmissionTests.cs` (blocking `.GetAwaiter().GetResult()`
+  at lines 41 and 52). Fixed in a separate commit by making those two tests async; the filtered run is now green with `-warnaserror`.
 - A Ghidra re-analysis of the patched client was attempted for the patch differ and **failed**: the headless import aborted with
   `AssertException: Can't checkpoint with locked buffers` after the `DemangledVariable` errors, no program was saved, and the decompile stage then
   aborted with "program file(s) not found". No new-build decompile exists, so no diff against the new build has been produced.
+
+## Follow-up: self-challenging recognition (`W101RecognitionChallenger`)
+
+Added on request ("challenge its findings, try to prove itself wrong, always checking"). Pure policy, synthetic tests only (22), not wired to any
+live recognizer, because no recognizer other than the UI tree exists behind the perception contract yet.
+
+Each evaluation re-runs every challenge from scratch: stale or future-dated readings are discarded; implausible values are discarded (all implausible is
+Refuted); any disagreement between fresh channels is Contested and no value is picked; an illegal transition from the last corroborated value is
+Contested; a false implied consequence is Refuted, and an uncheckable one is reported as untested rather than passed; agreement counts only across
+channels with disjoint declared dependencies (one channel reporting twice, or two channels sharing a layout profile, is Unverified); confidence is a
+noisy-OR over independent supporters capped at 0.99; `TrustedValue` expires after `ReverifyAfterMs` unless re-corroborated.
+`W101FallbackController.RecordFault()` lets a contested or refuted verdict count as a drift fault.
+
+Limit: independence is only as good as the declared dependencies. Two channels that both rely on something nobody declared will still look independent.

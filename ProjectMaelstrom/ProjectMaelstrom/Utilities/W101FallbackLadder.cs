@@ -74,6 +74,14 @@ internal sealed class W101FallbackController
         if (_driftFaults >= DriftFaultLimit) _latches.Add("drift-fault-limit");
     }
 
+    /// <summary>One contested or refuted recognition (see <see cref="W101RecognitionChallenger"/>) counts as a drift
+    /// fault: the model and the world disagree, and agreement must be re-earned.</summary>
+    internal void RecordFault()
+    {
+        _driftFaults++;
+        if (_driftFaults >= DriftFaultLimit) _latches.Add("drift-fault-limit");
+    }
+
     /// <summary>Explicit human/operator acknowledgement. Clears the latch and the drift counter and forces
     /// the next evaluations to re-earn their tier from fresh checks. It cannot clear a signal that is still
     /// asserted (a held hard-stop or uncertain cleanup latches again on the next evaluation).</summary>
