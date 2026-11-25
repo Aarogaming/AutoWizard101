@@ -10,11 +10,15 @@ internal sealed class W101PackActionBinder
 {
     private readonly IGameActionProvider _actions;
     internal W101PackActionBinder(IGameActionProvider actions) => _actions = actions;
-    internal IReadOnlyList<PackBoundAction> Bound { get; init; } = Array.Empty<PackBoundAction>();
+    internal IReadOnlyList<PackBoundAction> Bound { get; private set; } = Array.Empty<PackBoundAction>();
 
-    /// <summary>Bind a pack action list to dispatch handles (id → bounds). Pure mapping; no dispatch.</summary>
+    /// <summary>Bind a pack action list to dispatch handles (id → bounds). Pure mapping; no dispatch.
+    /// Sets Bound so the scheduler-bound operation (W101PackAdapterOperation) dispatches what was bound.</summary>
     internal IReadOnlyList<PackBoundAction> Bind(IEnumerable<(string Id, string Key, int DurationMs)> packActions)
-        => packActions.Select(a => new PackBoundAction(a.Id, a.Key, a.DurationMs)).ToList();
+    {
+        Bound = packActions.Select(a => new PackBoundAction(a.Id, a.Key, a.DurationMs)).ToList();
+        return Bound;
+    }
 
     /// <summary>Dispatch one bound action via the adapter (guarded by CanDispatch).</summary>
     internal Task<ActionReceipt> DispatchAsync(PackBoundAction action, OperationContext context, CancellationToken token)
