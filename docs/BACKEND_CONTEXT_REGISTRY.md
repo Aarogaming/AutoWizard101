@@ -87,3 +87,15 @@ Consumers in any language watch the same file the adapter writes — no duplicat
   `refs/heads/maelstrom/rust-architecture-v1`, `context('environment.python')` = `3.12.10`.
 
 After a patch, update the adapter; consumers keep reading via `context()`.
+
+## Saved-report ingestion + build reference (2026-11-25)
+
+- `backend_adapter.collect_reports(paths)` ingests saved operation reports (wrapper ->
+  receipt artifacts) into qualified entries: `environment.client_build/client_pid/
+  client_start_ticks`, `observation.input_count/live_qualified/cleanup_confirmed/state`.
+  Facts from a `liveQualified: false` report stay candidate; report metadata is observed.
+- `tools/backend_brief.py --registry <path>` prints a concise, qualification-gated context
+  brief. **Use this as the reference before building** — no hardcoded build/pid/branch.
+  `tools/tests/test_backend_brief.py`: 1/1.
+- Verified against Claude's real `module-observe.json`: client_build `12fe6958...`,
+  input_count 0, liveQualified false, cleanupConfirmed true, state Completed.

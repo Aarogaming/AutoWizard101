@@ -15,6 +15,68 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+MAX_REPORT_BYTES = 1_048_576
+
+
+def collect_reports(paths, build="unknown-build"):
+    """Qualified entries from saved operation reports (wrapper JSON -> receipt artifacts)."""
+    out = {}
+    for raw_path in paths or []:
+        wrapper_path = Path(raw_path)
+        if not wrapper_path.is_file() or wrapper_path.stat().st_size > MAX_REPORT_BYTES:
+            continue
+        try:
+            wrapper = json.loads(wrapper_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(wrapper, dict):
+            continue
+        attachment = wrapper.get("attachment")
+        if isinstance(attachment, dict) and attachment.get("processId"):
+            out["environment.client_pid"] = _entry(
+                attachment["processId"], "operation-report", build
+            )
+            out["environment.client_start_ticks"] = _entry(
+                attachment.get("startedUtcTicks"), "operation-report", build
+            )
+        receipt = wrapper.get("receipt")
+        artifacts = receipt.get("artifacts") if isinstance(receipt, dict) else None
+        for artifact in artifacts or []:
+            report_path = Path(artifact)
+            if (
+                not report_path.is_file()
+                or report_path.stat().st_size > MAX_REPORT_BYTES
+            ):
+                continue
+            try:
+                report = json.loads(report_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(report, dict):
+                continue
+            for key in ("inputCount", "liveQualified", "cleanupConfirmed", "state"):
+                if key in report:
+                    snake = re.sub(r"(?<!^)(?=[A-Z])", "_", key).lower()
+                    out["observation." + snake] = _entry(
+                        report[key], "operation-report", build
+                    )
+            observation = report.get("observation")
+            reading = None
+            if isinstance(observation, dict):
+                sample = observation.get("Sample")
+                if isinstance(sample, dict):
+                    reading = sample.get("Reading")
+                if not isinstance(reading, dict):
+                    reading = observation.get("Reading")
+            if isinstance(reading, dict):
+                target = reading.get("Target")
+                if isinstance(target, dict) and isinstance(
+                    target.get("ImageSha256"), str
+                ):
+                    out["environment.client_build"] = _entry(
+                        target["ImageSha256"], "operation-report", build
+                    )
+    return out
 
 
 def _entry(value, source, build, qualification="observed"):
@@ -27,10 +89,11 @@ def _entry(value, source, build, qualification="observed"):
     }
 
 
-def collect(root=ROOT, build="unknown-build", extra=None):
+def collect(root=ROOT, build="unknown-build", extra=None, reports=None):
     """Return a snapshot of every locally available backend context kind."""
     root = Path(root)
     out = {}
+    out.update(collect_reports(reports, build))
 
     # environments — observed from the real local state
     out["environment.python"] = _entry(
@@ -79,9 +142,11 @@ def collect(root=ROOT, build="unknown-build", extra=None):
     return out
 
 
-def apply(registry, root=ROOT, build="unknown-build", extra=None):
+def apply(registry, root=ROOT, build="unknown-build", extra=None, reports=None):
     """Collect + ingest; return the change events (the broadcast payload)."""
-    return registry.ingest(collect(root, build, extra), "backend_adapter", build)
+    return registry.ingest(
+        collect(root, build, extra, reports), "backend_adapter", build
+    )
 
 
 def main() -> int:
@@ -94,6 +159,13 @@ def main() -> int:
     ap.add_argument(
         "--extra", type=Path, default=None, help="JSON snapshot of extra kinds"
     )
+    ap.add_argument(
+        "--reports",
+        nargs="*",
+        default=[],
+        type=Path,
+        help="saved operation report JSONs to ingest",
+    )
     args = ap.parse_args()
     from backend_registry import Registry
 
@@ -101,7 +173,7 @@ def main() -> int:
         Registry.load(args.registry) if args.registry.is_file() else Registry("w101")
     )
     extra = json.loads(args.extra.read_text(encoding="utf-8")) if args.extra else None
-    events = apply(registry, args.root, args.build, extra)
+    events = apply(registry, args.root, args.build, extra, args.reports)
     registry.save(args.registry)
     print(
         json.dumps(

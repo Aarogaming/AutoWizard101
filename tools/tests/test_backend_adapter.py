@@ -8,7 +8,7 @@ import unittest
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 
-from backend_adapter import apply, collect
+from backend_adapter import apply, collect, collect_reports
 from backend_registry import Registry
 
 
@@ -76,6 +76,71 @@ class AdapterTests(unittest.TestCase):
             self.assertEqual(registry.get("counter.round"), 3)
             self.assertEqual(registry.version, 1)
             self.assertEqual(registry.last_events[0]["key"], sorted(keys)[0])
+
+
+class ReportIngestTests(unittest.TestCase):
+    def test_collects_qualified_entries_from_saved_operation_report(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifact = root / "module-observation.json"
+            wrapper = root / "module-observe.json"
+            artifact.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": 1,
+                        "inputCount": 0,
+                        "liveQualified": False,
+                        "cleanupConfirmed": True,
+                        "state": "Completed",
+                        "observation": {
+                            "Reading": {"Target": {"ImageSha256": "b" * 64}}
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            wrapper.write_text(
+                json.dumps(
+                    {
+                        "attachment": {"processId": 65248, "startedUtcTicks": 123},
+                        "receipt": {"artifacts": [str(artifact)]},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            snapshot = collect_reports([wrapper], "b")
+            self.assertEqual(snapshot["environment.client_pid"]["value"], 65248)
+            self.assertEqual(snapshot["environment.client_build"]["value"], "b" * 64)
+            self.assertEqual(snapshot["observation.input_count"]["value"], 0)
+            self.assertFalse(snapshot["observation.live_qualified"]["value"])
+            self.assertTrue(snapshot["observation.cleanup_confirmed"]["value"])
+            self.assertEqual(
+                snapshot["observation.cleanup_confirmed"]["qualification"], "observed"
+            )
+
+    def test_apply_ingests_report_entries(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifact = root / "module-observation.json"
+            wrapper = root / "module-observe.json"
+            artifact.write_text(
+                json.dumps({"inputCount": 0, "cleanupConfirmed": True}),
+                encoding="utf-8",
+            )
+            wrapper.write_text(
+                json.dumps({"receipt": {"artifacts": [str(artifact)]}}),
+                encoding="utf-8",
+            )
+            registry = Registry("w101")
+            events = apply(registry, root, "b", reports=[wrapper])
+            keys = {e["key"] for e in events}
+            self.assertIn("observation.input_count", keys)
+            self.assertIn("observation.cleanup_confirmed", keys)
+            self.assertEqual(registry.get("observation.cleanup_confirmed"), True)
 
 
 if __name__ == "__main__":
