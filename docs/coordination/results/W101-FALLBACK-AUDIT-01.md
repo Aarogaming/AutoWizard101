@@ -1,0 +1,78 @@
+# W101-FALLBACK-AUDIT-01 — graceful fallback / degradation: what exists, what is missing
+
+Date: 2026-11-24. Scope: offline code and doc audit plus one new pure-policy component. No live gameplay, no game input,
+no memory reads. Nothing here was exercised against a running Wizard101; the new component is tested with synthetic signals only.
+
+## Trigger
+
+The client was patched (new image hash `12fe6958…`, not in any reviewed set). The question "does Maelstrom degrade gracefully
+when its memory/UI profile no longer applies" had no single answer in the repo, so this audit collects it.
+
+## What exists (verified in code)
+
+| Piece | Where | What it really does |
+|---|---|---|
+| Three-tier enum + drift counter | `crates/maelstrom-core/src/ontology.rs` (`DegradationTier`, `record_drift_observation`) | One input only: drift > tolerance. 1 fault → Tier 1, 2 faults → Tier 2. Tier 2 is **not** latched; one clean read resets the count; NaN counts as clean. Nothing reads the tier. |
+| Rollout hazard margin per tier | `predictive_rollout.rs` | Widens margins 1.0/1.5/2.0 by a tier the **caller sets by hand**. No caller derives it from health. |
+| Null telemetry provider | `W101TelemetryProvider.cs` | `NullW101TelemetryProvider` is the default; `TryGetTelemetry` returns false when observation is not allowed, stale, or invalid. This is a real "memory off → UI only" seam, but it is toggled by policy (`W101InteractionPolicy.IsProcessObservationAllowed`), never by build identity. |
+| Build allowlist, fail-closed | `tools/w101_ui_tree.py` `profile_for()`, C# `W101BuildHashCheck` | Unknown hash → `client-build-unreviewed`. The two lists are drift-checked by `tools/w101_ui_profile_self_check.py`. |
+| Idle failsafe / input recovery | `W101IdleFailsafe.cs`, `GameInputRecovery.cs` | Real, tested cleanup-and-latch for owned routines. Cleanup concern, not perception fallback. |
+| Pause/resume, user takeover | `maelstrom-core/dispatch_supervisor.rs`, `AGENTS.md` NORMAL/SAFE modes | Real dispatch gating. Independent of the tier ladder. |
+| Startup self-checks | `W101BuildHashCheck`, `W101ClientSettings`, `W101VerifyUiCommand`, `tools/w101_verify_memory_outbound.py` | Produce the facts a ladder would need. Not wired to the CLI yet (MaelstromCli.cs carries others' uncommitted work). |
+
+## What the docs claim that the code does not do
+
+1. `docs/W101_MEMORY_AND_SCREEN_TRANSLATION_20261110.md` ("Fallback Invariant"): "If a game patch updates memory offsets before they
+   are remapped, Maelstrom gracefully falls back to template matching … without breaking routine execution."
+   - **Not true today.** On an unreviewed build `W101FactsCycle` throws `InvalidOperationException("client-build-unreviewed")` and
+     `W101PerceptionProvider.ReadAsync` has no catch. The result is a hard stop of that observation, not a switch of method.
+   - `CombatUtils.cs` (legacy screenshot template matching via `ImageFinder`) does exist, but it is a legacy `Util` used from
+     `HalfangFarmingBot.cs`; it is not behind `IGamePerceptionProvider`. `tools/vision_combat_adapter.py` is referenced only by its own test.
+2. `docs/architecture/LANGUAGE_ALLOCATION_AND_WORKFLOWS.md` and `docs/EPISTEMIC_RUNTIME_HARDENING.md` §6 already carry honest "Today"
+   notes; this audit agrees with them and adds the build-hash and perception-wiring gaps above.
+
+## Gap matrix
+
+| Capability | State |
+|---|---|
+| Tier type | have (Rust enum) |
+| Tier derived from build identity | **missing → added in C# by this change (policy only, not wired)** |
+| Tier derived from memory verification | **missing → added (same)** |
+| Tier derived from UI / client-settings verification | **missing → added (same)** |
+| Latch on hard-stop / uncertain cleanup / repeated drift until operator release | **missing → added (same)**; Rust ladder still does not latch |
+| Hysteresis (several clean evaluations before restoring Full) | **missing → added (same)** |
+| Non-finite drift treated as a fault | **missing → added in the controller**; Rust `record_drift_observation` still treats NaN as clean |
+| Perception provider that **switches** to a template/visual path on an unreviewed build | **missing** (hard fail today) |
+| Anything that consumes the tier to restrict action | **missing** (no host code reads either the Rust tier or the new C# decision) |
+| Tier 2 side effects (lease release, replay-trace snapshot, safe park) | **missing**; safe-park would be live game input and needs its own scope |
+| Startup sequence that runs the checks and feeds the controller | **missing** (blocked on CLI wiring) |
+| Rust/C# single source of truth for the ladder | **missing**; two definitions now exist and are not drift-checked |
+
+## What this change adds
+
+`ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FallbackLadder.cs`: `W101FallbackController`, `W101FallbackSignals`, `W101FallbackDecision`,
+`W101FallbackTier` (Full / Degraded / SafeHalt). Pure policy: takes the self-check results and runtime safety state, returns a tier and what each
+subsystem may still rely on (`MemoryTelemetryAllowed`, `UiPerceptionUsable`, `DispatchAllowed`). It grants nothing; `GameInputLease` and the dispatch
+supervisor still gate every action, and this can only make them stricter.
+
+Design choices worth reviewing:
+
+- Unchecked is not healthy: a fresh controller with no checks run is SafeHalt (`no-verified-perception`), not Full. That is the "validate on summons" behaviour.
+- A reviewed build hash does **not** imply verified memory (`W101BuildHashCheck` says so itself), so Full also needs `MemoryVerified == true`.
+- No verified perception channel at all is SafeHalt, not "best effort".
+- `Degraded` with a broken UI but verified memory sets `DispatchAllowed = false`, because click targets come from the UI path.
+- Hard-stop, uncertain cleanup and two drift faults latch until `OperatorRelease()`; release cannot clear a signal that is still asserted.
+- Improving takes 3 consecutive better evaluations and lands on the worst reading in the window; worsening is immediate.
+
+Tests: `W101FallbackLadderTests.cs`, 21 cases, all synthetic. Format and analyzers clean for the two new files.
+
+## Not verified / open
+
+- No live check. All inputs are fabricated records.
+- The Rust `DegradationTier` and the C# `W101FallbackTier` are separate; porting the controller into `maelstrom-core` (the preferred home for decision
+  logic) is deferred because `crates/maelstrom-core/src/lib.rs` carries other agents' uncommitted module registrations.
+- The full test project does not currently pass `-warnaserror`: `W101AdapterAdmissionTests.cs` (committed in `ef82d780` / `a7f4e6ea`, not part of this change)
+  raises xUnit1031 at lines 41 and 52 (blocking `.GetAwaiter().GetResult()`). The filtered run above still executed.
+- A Ghidra re-analysis of the patched client was attempted for the patch differ and **failed**: the headless import aborted with
+  `AssertException: Can't checkpoint with locked buffers` after the `DemangledVariable` errors, no program was saved, and the decompile stage then
+  aborted with "program file(s) not found". No new-build decompile exists, so no diff against the new build has been produced.

@@ -73,3 +73,5 @@ Maelstrom integrates memory data using a **Sensor Fusion** model:
 
 3. **Fallback Invariant (UI-Only Baseline):**
    If a game patch updates memory offsets before they are remapped, Maelstrom gracefully falls back to template matching (e.g. `CombatUtils.cs` and `vision_combat_adapter.py`) without breaking routine execution.
+
+   **Today (audited 2026-11-24, [W101-FALLBACK-AUDIT-01](coordination/results/W101-FALLBACK-AUDIT-01.md)): this is a design goal, not behavior.** On an unreviewed build `W101FactsCycle` throws `client-build-unreviewed` and the perception provider does not catch it, so the observation stops rather than switching method. `CombatUtils.cs` is a legacy screenshot matcher used by `HalfangFarmingBot.cs`, not an `IGamePerceptionProvider`, and `vision_combat_adapter.py` is referenced only by its own test. `W101FallbackController` now computes which tier applies, but nothing consumes it yet.
