@@ -11,6 +11,7 @@
 
 use std::env;
 use std::io::{self, BufRead, Write};
+use std::path::Path;
 use std::sync::Arc;
 
 use maelstrom_core::dispatch_supervisor::OperatingMode;
@@ -49,6 +50,7 @@ OPTIONS:
     --inverted-safety <BOOL>   Enable or disable hazard evasive retreat on focus loss (default: true).
     --overlay <BOOL>           Enable secondary Wizard101 Deckbook HUD overlay (default: true).
     --status                   Display platform capabilities and W101 client exception authorization status.
+    --preflight <EXE>          Read-only PE/hash pre-screen; fails closed on patch mismatch. Optional --expect-hash <SHA256>.
     --help                     Print this help message.
 
 EXAMPLES:
@@ -94,6 +96,45 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         print_status();
         return Ok(());
     }
+    if let Some(position) = args.iter().position(|a| a == "--preflight") {
+        let path = args
+            .get(position + 1)
+            .ok_or("Missing argument for --preflight")?;
+        let file = Path::new(path);
+        let scan = maelstrom_platform::client_preflight::scan_file(file)?;
+        let expected = args
+            .iter()
+            .position(|a| a == "--expect-hash")
+            .and_then(|index| args.get(index + 1));
+        let hash = if let Some(want) = expected {
+            let bytes = std::fs::read(file)?;
+            Some((
+                want.to_string(),
+                maelstrom_platform::client_preflight::sha256_hex(&bytes),
+            ))
+        } else {
+            None
+        };
+        let hash_ok = hash
+            .as_ref()
+            .map_or(true, |(want, actual)| actual.eq_ignore_ascii_case(want));
+        println!(
+            "preflight: ok={} reason={} root_matches={} scratch_matches={} hash_ok={} hash={}",
+            scan.ok,
+            scan.reason,
+            scan.root_matches,
+            scan.scratch_matches,
+            hash_ok,
+            hash.as_ref()
+                .map(|(_, value)| value.as_str())
+                .unwrap_or("<not checked>")
+        );
+        if !scan.ok || !hash_ok {
+            return Err("client preflight failed; no live step is authorized".into());
+        }
+        return Ok(());
+    }
+
 
     let mut target_title = "WizardGraphicalClient".to_string();
     let mut mode = OperatingMode::Normal;

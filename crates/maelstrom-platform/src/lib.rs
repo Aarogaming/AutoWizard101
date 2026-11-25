@@ -8,6 +8,7 @@
 //! 4. UI/visual operations remain independently usable as a fallback and ground truth.
 
 pub mod calibration;
+pub mod client_preflight;
 pub mod cli_dispatcher;
 pub mod cli_session;
 pub mod deckbook_overlay;
