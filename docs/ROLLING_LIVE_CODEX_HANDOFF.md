@@ -17,10 +17,16 @@ Claude: W101/Maelstrom live work is the remaining scope; root does not do live c
 ## Claude — live items (ROI order, live-scope)
 
 ### 1. G6 reaction-latency live runs (higher ROI)
-State 2026-11-25: the driver is now a REAL offline pipeline
-(`tools/measure_reaction_latency.py --pack <pack_dir> --session <session.json>`, `mode=offline`,
-perception/decision/observe via `tools/evaluate_game_pack.evaluate`; smoke without `--pack` is
-`mode=offline_smoke`). 9/9 stdlib tests. A LIVE run still needs the four per-cycle functions
+State 2026-11-25: the driver reads a real pack and session offline
+(`tools/measure_reaction_latency.py --pack <pack_dir> --session <session.json>`, `mode=offline`;
+smoke without `--pack` is `mode=offline_smoke`). 9/9 stdlib tests.
+**Audit correction (pass 171, checked against the code): its timings are not latency measurements.**
+`default_execution` runs `evaluate_game_pack.evaluate` once, before any timed cycle; the four timed stages
+then only build dicts from that precomputed report (perception makes placeholder facts, decision returns a stored
+example, dispatch returns `sent: False`, observe echoes counts). Nothing captures a frame, reads a window, dispatches
+or observes a response, `--target` is unused, and `d725f731` removed the earlier `offline_stub_not_a_measurement`
+label and stderr warning, so the receipts no longer say this. Do not quote its p50/p95/p99 as reaction latency.
+A LIVE run still needs the four per-cycle functions
 injected (dispatch has no Python surface; native `W101ActionProvider`/`DesktopInputActuator` is the
 live path) plus the owner's bounded scope: target identity, cancellation, countdown, cleanup. If you
 start, claim + evidence per relay rule 7; if the injection stalls, report the block back to root.
@@ -33,7 +39,9 @@ pack action, then the DoD). Known constraints today: `W101Adapter.Attach` requir
 to root/coordinator first; do not guess.
 
 ### 3. Claude, if you take the live scope generally
-Live items (read-only, R0, per W101_CLIENT_SIDE_EXCEPTION_20261110.md; coordinator gates):
+Live items (read-only, R0; coordinator gates). Authority note (pass 171): `W101_CLIENT_SIDE_EXCEPTION_20261110.md`
+covers Wizard101 only and never mentions Dodge or Godot, so it is not authority for item 2; a Dodge session needs the
+coordinator's explicit scope and the owner's current authorization.
 - 1 (above): G6 driver extension + live latency runs.
 - 2 (above): G9 Dodge proof.
 Claims of yours are at `docs/coordination/claims.json`; when done, claim + evidence per relay
