@@ -8,7 +8,7 @@
 | G2 | Executable pack contract + loader | ✅ (spec + binder/loader/op + gate runner) | G2/G3 acceptance gates continue |
 | G3 | Pack→operation binder/compiler | ✅ (W101PackActionBinder + W101PackAdapterLoader + W101PackAdapterOperation) | — |
 | G4 | Generic identity/geometry service | ⏳ service extracted + ported: `W101IdentityService` (`Resolve` + `IsCurrent` + `SignedChecksum`) — build 0 errors | wire into `W101Adapter.Identity` facade (next) |
-| G5 | Perception calibration + fixture tooling | open | calibration harness start |
+| G5 | Perception calibration + fixture tooling | ⏳ spec committed (`G5_PERCEPTION_CALIBRATION_FIXTURE_TOOLING.md`): Q1 calibrator skeleton, Q2 negatives/unknowns, Q3 per-class P/R harness — claim `CORE-G5-PERCEPTION-CALIBRATION-01` | Q1 calibrator skeleton next |
 | G6 | Reaction-latency harness | open | measure capture→perception→decision→input→outcome p50/p95/p99 |
 | G7 | Knowledge DB runtime service | ✅ partially (KnowledgeDb, tests pass) | use in knowledge-fact production |
 | G8 | Rust core/domain split | ✅ done (maelstrom-w101 by 37f7e14a) | — |
