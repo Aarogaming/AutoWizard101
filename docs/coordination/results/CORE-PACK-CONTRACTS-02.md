@@ -87,4 +87,18 @@ Checked offline; nothing here was run live. Three statements above overreach:
    tests", but those exercise the binder and adapter, not `Bind(packPath, …)` or its malformed-pack behaviour. Gates G1–G3 in §3 are not evidenced
    for the loader.
 
-Not checked: that `evaluate_game_pack.py` and the replayer implement G3 as described.
+## Audit note (pass 155, 2026-11-24, verified against code)
+
+1. **Items 1 and 3 above are partly resolved.** Commit `3bd69de7` added `W101PackAdapterLoader.ParseActions`, which now checks the action table itself
+   (schema 2, exactly `id/title/key/duration_ms`, id and key patterns, 1-1000 ms, size and count limits) and throws instead of skipping, with
+   `W101PackAdapterLoaderTests`. Only the action table is covered; other manifest fields are still the Python validator's job.
+2. **G3 as written ("replay ... through the loader/binder") is not what the existing tools do.** `tools/evaluate_game_pack.py` and
+   `tools/replay_session.py` are pure Python: they use `game_packs.validate_pack` / `propose_for_observation` and never call `W101PackAdapterLoader`
+   or `W101PackActionBinder`. `evaluate_game_pack.py` is read-only (report says `dispatches: 0`, `qualification: draft_replay_evidence_only`) and
+   deterministic on its face (no clock or randomness), but it replays the Python rule engine, not the C# binding path.
+3. **No gate evidence exists for the C# path.** No test or tool replays recorded receipts through the loader/binder, and nothing in the repo
+   mentions or tests "staged updates" for packs. The Python side has one evaluator test (`tools/tests/test_pack_evaluation.py`, 1 test, passes) and
+   `test_action_registry.py` (3 tests, pass).
+4. **Net:** G3 is met, at most, for the Python proposal engine. It is open for the loader/binder, and "staged updates tested" is unsupported.
+
+Not checked: whether the evaluator is byte-for-byte deterministic across runs (not run twice and diffed here).
