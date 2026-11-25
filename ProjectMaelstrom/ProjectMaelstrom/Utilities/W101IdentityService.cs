@@ -7,8 +7,11 @@ internal static class W101IdentityService
 {
     internal static string SignedChecksum(string imagePath) => GameExperiments.Digest(imagePath);
 
-    internal static GameTargetIdentity Resolve(GameWindow window) =>
-        new(WizwalkerTarget.FromWindow(window));
+    internal static GameTargetIdentity Resolve(GameWindow window)
+    {
+        var t = WizwalkerTarget.FromWindow(window);
+        return new(t.Handle, t.ProcessId, t.StartedUtcTicks, t.ProcessName, t.ImagePath, t.ImageSha256);
+    }
 
     internal static bool IsCurrent(GameTargetIdentity identity) =>
         GameWindows.IsCurrent(new((nint)identity.Handle, identity.ProcessId, identity.StartedUtcTicks, identity.ProcessName, identity.ImagePath));
