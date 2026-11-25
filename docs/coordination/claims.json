@@ -6,6 +6,31 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "CORE-SAVED-FRAME-SEARCH-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/SavedFrameSearch.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/SavedFrameSearchTests.cs"
+      ],
+      "notes": "Offline first slice of Image Search. Reuse the capture grid and Windows OCR to find exact text on saved PNGs. Return source hash, regions, search passes and distinct candidates without input. Program.cs command registration uses the existing root claim. Test search geometry and the retained Options frame. No live client or installed app changes."
+    },
+    {
+      "task_id": "W101-INSPECT-CURRENT-WIZARD-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101InspectCurrentWizard.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeck.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckRoutines.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckHost.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101InspectCurrentWizardTests.cs"
+      ],
+      "notes": "Add the interactive Inspect Current Wizard deck card and use the same scheduler routine for its CLI shortcut. Own only the selected-window eligibility seam in JobDeck.cs, coordinated with the existing root DANCE-CAPTURE-82 claim. Program changes use the existing root claim. Options recognition changes use the root W101-OPTIONS-RECOVERY-CROP-01 claim. UI-only at the calibrated sigil with verified native Idle, visible countdown, and same-owner cleanup. No backend profile bypass, movement, spell or battle entry."
+    },
+    {
       "task_id": "CORE-BORDERED-WINDOW-CHECKPOINT-01",
       "workstream_id": "CORE-CLEANUP",
       "owner": "root",
