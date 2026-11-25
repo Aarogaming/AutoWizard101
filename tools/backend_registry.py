@@ -27,19 +27,22 @@ class Registry:
         self.build_sha256 = build_sha256
         self.entries = dict(entries or {})
         self.updated_utc = updated_utc
+        self.last_events = []
 
     @classmethod
     def load(cls, path):
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         if data.get("schemaVersion") != 1 or not isinstance(data.get("entries"), dict):
             raise ValueError("Unsupported registry")
-        return cls(
+        registry = cls(
             data["gameId"],
             data.get("version", 0),
             data.get("buildSha256"),
             data["entries"],
             data.get("updatedUtc"),
         )
+        registry.last_events = data.get("lastEvents", [])
+        return registry
 
     def to_dict(self):
         return {
@@ -49,6 +52,7 @@ class Registry:
             "buildSha256": self.build_sha256,
             "updatedUtc": self.updated_utc,
             "entries": self.entries,
+            "lastEvents": self.last_events,
         }
 
     def save(self, path):
@@ -133,4 +137,5 @@ class Registry:
         if events:
             self.version += 1
             self.updated_utc = now
+            self.last_events = events
         return events

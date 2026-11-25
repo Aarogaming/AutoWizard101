@@ -59,3 +59,17 @@ Claims: `BACKEND-REGISTRY-01` (root).
 - CLI smoke: auto-populate -> registry file -> `Registry.get('wizard.profile')` verified.
 - Not implemented yet: pipe broadcast transport, consumer migration, other entry kinds
   (counters/timers/environments). Those need owner direction per the rollout above.
+
+## Broadcast transport implemented (2026-11-25)
+
+No new pipe/server was added — the repo already exchanges JSON through files (`--deck-api`),
+so the registry file itself is the notification channel:
+
+- `Registry` now persists `lastEvents` with the incremented `version` (atomic replace).
+- `tools/backend_registry_watch.py changes(path, timeout, interval)` watches the file and
+  yields one notice per version increase (version, gameId, buildSha256, events). The first
+  observation establishes a baseline without broadcasting. CLI supports `--events-out` JSONL.
+- `tools/tests/test_backend_registry_watch.py`: 3/3 (change notice, no duplicate,
+  no event for a missing file).
+
+Consumers in any language watch the same file the adapter writes — no duplicated IPC surface.
