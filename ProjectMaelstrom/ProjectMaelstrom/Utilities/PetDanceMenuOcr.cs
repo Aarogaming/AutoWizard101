@@ -57,7 +57,7 @@ internal static class PetDanceMenuOcrRegions
     }
 }
 
-internal enum PetDanceTextContrast { Color, DarkText, YellowText }
+internal enum PetDanceTextContrast { Color, DarkText, YellowText, BlackInk }
 
 /// <summary>Preprocessing only, never control identity. Regular graphics-menu
 /// labels are yellow on a red/purple button; the former dark-text threshold
@@ -75,7 +75,10 @@ internal static class PetDanceMenuOcrContrast
     internal static bool IsIdleGlyphInk(Color color) => color.R >= 200 && color.G >= 200 &&
         (color.B < 120 || color.B >= 200 && Math.Max(color.R, Math.Max(color.G, color.B)) - Math.Min(color.R, Math.Min(color.G, color.B)) <= 35);
 
-    internal static Rectangle? MatchIdleGlyph(byte[] mask, int width, int height)
+    internal static Rectangle? MatchIdleGlyph(byte[] mask, int width, int height) =>
+        MatchGlyph(mask, width, height, IdleGlyph, 37, 37d / 16);
+
+    private static Rectangle? MatchGlyph(byte[] mask, int width, int height, string template, int columns, double expectedAspect)
     {
         if (width <= 0 || height <= 0 || (long)width * height > 100000 || mask.Length != width * height) return null;
         var left = width; var right = -1; var top = height; var bottom = -1;
@@ -83,14 +86,15 @@ internal static class PetDanceMenuOcrContrast
             for (var x = 0; x < width; x++)
                 if (mask[y * width + x] != 0) { left = Math.Min(left, x); right = Math.Max(right, x); top = Math.Min(top, y); bottom = Math.Max(bottom, y); }
         var w = right - left + 1; var h = bottom - top + 1;
-        if (h < 8 || w < 18 || Math.Abs((double)w / h - 37d / 16) > .25) return null;
-        var expected = Convert.FromBase64String(IdleGlyph);
+        if (h < 8 || w < 18 || Math.Abs((double)w / h - expectedAspect) > .25) return null;
+        var expected = Convert.FromBase64String(template);
+        var stride = (columns + 7) / 8;
         var mismatch = 0; var intersection = 0; var union = 0;
         for (var y = 0; y < 16; y++)
-            for (var x = 0; x < 37; x++)
+            for (var x = 0; x < columns; x++)
             {
-                var actual = mask[(top + Math.Min(h - 1, (int)((y + .5) * h / 16))) * width + left + Math.Min(w - 1, (int)((x + .5) * w / 37))] != 0;
-                var reference = (expected[y * 5 + x / 8] & (128 >> (x % 8))) != 0;
+                var actual = mask[(top + Math.Min(h - 1, (int)((y + .5) * h / 16))) * width + left + Math.Min(w - 1, (int)((x + .5) * w / columns))] != 0;
+                var reference = (expected[y * stride + x / 8] & (128 >> (x % 8))) != 0;
                 if (actual != reference) mismatch++;
                 if (actual && reference) intersection++;
                 if (actual || reference) union++;
@@ -98,7 +102,10 @@ internal static class PetDanceMenuOcrContrast
         return mismatch <= 47 && union > 0 && (double)intersection / union >= .85 ? new(left, top, w, h) : null;
     }
 
-    internal static Rectangle? FindIdleGlyph(Bitmap image, Rectangle region)
+    internal static Rectangle? FindIdleGlyph(Bitmap image, Rectangle region) =>
+        FindButtonGlyph(image, region, IdleGlyph, 37, 37d / 16);
+
+    internal static Rectangle? FindButtonGlyph(Bitmap image, Rectangle region, string template, int columns, double expectedAspect)
     {
         if ((long)region.Width * region.Height > 100000) return null;
         var mask = new byte[region.Width * region.Height];
@@ -111,7 +118,7 @@ internal static class PetDanceMenuOcrContrast
         // Hover also lights the button's vertical rails. Remove only columns
         // spanning the entire padded text row; glyphs retain whitespace above/below.
         RemoveFullHeightRails(mask, region.Width, region.Height);
-        if (MatchIdleGlyph(mask, region.Width, region.Height) is not { } match) return null;
+        if (MatchGlyph(mask, region.Width, region.Height, template, columns, expectedAspect) is not { } match) return null;
         match.Offset(region.Location);
         return match;
     }
@@ -164,11 +171,13 @@ internal static class PetDanceMenuOcrContrast
         for (var offset = 0; offset < pixels.Length; offset += 4)
         {
             var b = pixels[offset]; var g = pixels[offset + 1]; var r = pixels[offset + 2];
-            var ink = contrast == PetDanceTextContrast.YellowText
-                // Saved Regular-UI pixels have bright yellow glyphs but darker gold
-                // borders. Keeping both makes OCR group each label into its frame.
-                ? r >= 200 && g >= 200 && b < 120
-                : b + g + r < 270;
+            var ink = contrast switch
+            {
+                // Saved Regular-UI pixels have bright yellow glyphs but darker gold borders.
+                PetDanceTextContrast.YellowText => r >= 200 && g >= 200 && b < 120,
+                PetDanceTextContrast.BlackInk => 299 * r + 587 * g + 114 * b < 52000,
+                _ => b + g + r < 270
+            };
             pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = ink ? (byte)0 : (byte)255;
         }
     }
@@ -248,18 +257,24 @@ internal sealed class PetDanceMenuOcr
         return new(image.Size, distinct);
     }
 
-    private async Task<IReadOnlyList<PetDanceMenuWord>> ReadRegionAsync(Bitmap image, Rectangle region, int scale, CancellationToken token,
-        PetDanceTextContrast contrast = PetDanceTextContrast.Color)
+    internal async Task<IReadOnlyList<PetDanceMenuWord>> ReadRegionAsync(Bitmap image, Rectangle region, int scale, CancellationToken token,
+        PetDanceTextContrast contrast = PetDanceTextContrast.Color, int whitePadding = 0)
     {
         token.ThrowIfCancellationRequested();
         var raster = PetDanceOcrRaster.Create(region.Size, scale, (int)OcrEngine.MaxImageDimension);
+        var width = raster.Size.Width + 2 * whitePadding;
+        var height = raster.Size.Height + 2 * whitePadding;
+        if (whitePadding is < 0 or > 32 || (long)width * height > PetDanceOcrRaster.MaximumPixels ||
+            width > (int)OcrEngine.MaxImageDimension || height > (int)OcrEngine.MaxImageDimension)
+            throw new ArgumentOutOfRangeException(nameof(whitePadding), "The padded crop exceeds the OCR raster budget.");
         // Centered menus and the Idle/sigil banners use small decorative text.
         // Enlarge a broad center region instead of relying on tiny fixed buttons.
-        using var copy = new Bitmap(raster.Size.Width, raster.Size.Height, PixelFormat.Format32bppArgb);
+        using var copy = new Bitmap(width, height, PixelFormat.Format32bppArgb);
         using (var graphics = Graphics.FromImage(copy))
         {
+            if (whitePadding > 0) graphics.Clear(Color.White);
             graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-            graphics.DrawImage(image, new Rectangle(Point.Empty, copy.Size), region, GraphicsUnit.Pixel);
+            graphics.DrawImage(image, new Rectangle(new Point(whitePadding, whitePadding), raster.Size), region, GraphicsUnit.Pixel);
         }
         var data = copy.LockBits(new Rectangle(Point.Empty, copy.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         var pixels = new byte[checked(copy.Width * copy.Height * 4)];
@@ -278,7 +293,8 @@ internal sealed class PetDanceMenuOcr
         return result.Lines.SelectMany(line => line.Words).Select(word =>
         {
             var box = word.BoundingRect;
-            return new PetDanceMenuWord(word.Text, new(region.X + (float)(box.X / raster.ScaleX), region.Y + (float)(box.Y / raster.ScaleY),
+            return new PetDanceMenuWord(word.Text, new(region.X + (float)((box.X - whitePadding) / raster.ScaleX),
+                region.Y + (float)((box.Y - whitePadding) / raster.ScaleY),
                 (float)(box.Width / raster.ScaleX), (float)(box.Height / raster.ScaleY)));
         }).ToArray();
     }
