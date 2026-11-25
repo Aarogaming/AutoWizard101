@@ -40,6 +40,13 @@ internal sealed class W101Adapter : IGameAdapter
         return identity;
     }
 
+    /// <summary>The attached target identity, or null before Attach (G4 facade over the identity service).</summary>
+    internal GameTargetIdentity? Target => _target;
+
+    /// <summary>Fail-closed freshness re-check of the attached target via the identity service;
+    /// false when unattached or stale. Hosts re-verify this before resume/dispatch.</summary>
+    internal bool IsTargetCurrent => _target is { } target && Identity.IsCurrent(target);
+
     private GameTargetIdentity RequireTarget()
     {
         var identity = _target ?? throw new InvalidOperationException(
