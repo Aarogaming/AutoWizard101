@@ -6,6 +6,318 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "CORE-BORDERED-WINDOW-CHECKPOINT-01",
+      "workstream_id": "CORE-CLEANUP",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/GameWindows.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ControlScope.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101VisitPolicy.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101RoutineControl.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101RunningNotice.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ControlScopeTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ForegroundAdmissionTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101RoutineControlTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101RunningNoticeTests.cs"
+      ],
+      "notes": "Checkpoint the existing same-window identity, bordered layout preservation and explicit Idle refresh controls as one compatible group. Ownership of six paths transferred from W101-CHARACTER-27. Verify with offline tests only.",
+      "release_note": "Local commit abbe6f8. All 141 focused tests passed in the isolated candidate. Scoped format, analyzers and warnings-as-errors build passed. The updated clean candidate resolves GameWindows.DescribeAll and retains 10 unrelated compile diagnostics. No live control changes, install, or push."
+    },
+    {
+      "task_id": "CORE-ENCOUNTER-RECORDING-CHECKPOINT-01",
+      "workstream_id": "CORE-CLEANUP",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/GpuSurfaceVideoProbe.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/GpuVideoRecording.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/VideoFileInspection.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101EncounterRecording.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/VideoFileInspectionTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101EncounterRecordingTests.cs"
+      ],
+      "notes": "Qualify and checkpoint the read-only capture pipeline already referenced by the committed CLI. Verify duration bounds, single observer lifetime, old output protection, and media verification offline. Do not open a live capture or change the active game's window.",
+      "release_note": "Local commit ca403b8. All 24 focused tests passed in the isolated app candidate. A separate saved-video count verified 16129 frames over 275.096 seconds. Scoped formatting, analyzers and warnings-as-errors build passed. The clean candidate resolves three more compiler diagnostics and retains 11. No live recording, install or push."
+    },
+    {
+      "task_id": "CORE-CAPTURE-OCR-CHECKPOINT-01",
+      "workstream_id": "CORE-CLEANUP",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/CaptureOcrFeed.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDanceMenuOcr.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/CaptureFramePublisherTests.cs"
+      ],
+      "notes": "Qualify the existing shared OCR feed, reusable crop API and saved frame tests offline. PetDanceMenuOcr transferred from W101-OPTIONS-RECOVERY-CROP-01 for this dependency checkpoint. The pending Idle caller and its classifier remain in the original claim.",
+      "release_note": "Local commit a281ad5. The isolated build, scoped formatting and analyzers passed. All 31 focused tests passed with both archived battles and the two Options/Idle recordings enabled. The clean candidate resolves the OCR feed options and crop access diagnostics and retains 14 unrelated compile errors. No game input, capture, install or push."
+    },
+    {
+      "task_id": "CORE-WORKSPACE-CAPTURE-CHECKPOINT-01",
+      "workstream_id": "CORE-CLEANUP",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/WorkspaceCapture.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/OperationPerformance.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/VideoTimingSummary.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/WorkspaceCaptureTests.cs"
+      ],
+      "notes": "Checkpoint the existing selected-window source and timing helpers. Replay both archived battles, exercise ownership and freshness, and verify the clean-checkout compiler impact. Do not start capture on a live window.",
+      "release_note": "Commit a14e2d0. All 25 focused tests passed against the isolated candidate with both archive replays enabled. Scoped format, analyzers and warnings-as-errors build passed. Candidate overlay on the clean archive removes the WorkspaceCapture compiler error and leaves 17 existing diagnostics. No live capture, input, install or push."
+    },
+    {
+      "task_id": "CORE-FAIRGROUNDS-VISIT-INTEGRATION-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FairgroundsVisit.cs"
+      ],
+      "notes": "Retain the original pending Fairgrounds visit after the descriptor extraction. Integrate with its runtime dependencies as a separate tested checkpoint. No live operation is authorized by this source claim."
+    },
+    {
+      "task_id": "CORE-FAIRGROUNDS-CATALOG-CHECKPOINT-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/CardScanDemand.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FairgroundsGame.cs"
+      ],
+      "notes": "Extract the existing Fairgrounds game descriptors to their own file without changing IDs or the pending visit. Pair the descriptors with the existing scan-demand block required by the already-committed Fairgrounds handoff test. Test offline and commit the catalog and scan demand.",
+      "release_note": "Local commit a4e2a54 includes the game descriptor and scan demand. The extracted visit remains pending. All 83 focused tests passed on the prepared candidate; scoped format, analyzers and warnings-as-errors build passed. Fresh Git archive builds past the original missing FairgroundsGame type, then reports 18 remaining diagnostics. No installation, live game activity or push."
+    },
+    {
+      "task_id": "CORE-CAPTURE-PRIMITIVES-CHECKPOINT-01",
+      "workstream_id": "CORE-CLEANUP",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/CaptureFramePublisher.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/CaptureCadenceReview.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/ScreenSearchGrid.cs"
+      ],
+      "notes": "Review and checkpoint the shared capture primitives already referenced by committed CLI and parity tests. Verify native publisher and cadence from the isolated app candidate. No live input, installation or OCR integration edits.",
+      "release_note": "Committed 780ac324. The isolated warnings-as-errors build, scoped whitespace and analyzers passed. All 17 focused tests passed with the saved battle recordings enabled. The archived cadence CLI read 3530 source records and exited successfully. Receipts are in .local/fairgrounds-clean-closure-20261124/. No gameplay, install or push."
+    },
+    {
+      "task_id": "W101-DIEGO-NATIVE-CROP-01",
+      "workstream_id": "W101-DUELING-DIEGO",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/DuelingDiegoPosePixels.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/DuelingDiegoPosePixelsTests.cs"
+      ],
+      "notes": "Locate and read the calibrated Diego color marker from the small native bitmap crop. Preserve the normalized API and replay classifications. Offline tests only. No capture ownership, scheduler wiring or live activity.",
+      "release_note": "Local commit ef907a6. Isolated warnings-as-errors build and scoped whitespace verification passed. The harness invoked three native test methods directly and replayed 557 archived crops, delivering six confirmations and one withheld jump. Receipt .local/diego-native-crop-20261124/native-crop-parity.json. No live changes or push."
+    },
+    {
+      "task_id": "W101-DIEGO-POSE-PIXELS-01",
+      "workstream_id": "W101-DUELING-DIEGO",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/DuelingDiegoPosePixels.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/DuelingDiegoPosePixelsTests.cs"
+      ],
+      "notes": "Read the previously calibrated Diego pose marker from borrowed BGRA pixels. This is an offline reader with no new capture or input owner.",
+      "release_note": "Local commit 62c1cad0. Three isolated tests, scoped formatting and analyzers passed. A combined replay covered 557 recorded frames and reproduced six confirmed landings and one withheld window. Receipt .local/diego-native-pose-pixels-20261124/diego-native-pixels-and-landing.trx. No live changes or push."
+    },
+    {
+      "task_id": "W101-DIEGO-LANDING-REPLAY-01",
+      "workstream_id": "W101-DUELING-DIEGO",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/DuelingDiegoLandingReplay.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/DuelingDiegoLandingReplayTests.cs"
+      ],
+      "notes": "Verify Diego landing from typed, source-clock vision evidence and explicit calibration. Use the existing module frame contract. No live activity.",
+      "release_note": "Local commit bfe17123. All nine synthetic cases and one isolated recording test passed, with six confirmations and one withheld result across the two recordings. Scoped whitespace and analyzers passed. Receipt .local/diego-landing-native-20261124/diego-landing-native.trx. Offline evidence only. No push."
+    },
+    {
+      "task_id": "W101-HOT-SHOTS-REPLAY-CHECKPOINT-01",
+      "workstream_id": "W101-HOT-SHOTS",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/HotShotsReplay.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/HotShotsReplayTests.cs"
+      ],
+      "notes": "Verify and checkpoint the offline Hot Shots replay planner and receipt tests against the committed shared data contracts. No live activity.",
+      "release_note": "Local commit a727cc22. All 63 isolated Hot Shots checks passed along with scoped format and analyzers. Receipt .local/action-minigame-replay-checkpoint-20261124/action-minigame-module-checkpoint.trx. No live changes or push."
+    },
+    {
+      "task_id": "W101-SKULL-RIDERS-REPLAY-CHECKPOINT-01",
+      "workstream_id": "W101-SKULL-RIDERS",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/SkullRidersFlight.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/SkullRidersFlightTests.cs"
+      ],
+      "notes": "Verify and checkpoint the offline Skull Riders movement and pickup replay against the committed shared data contracts. No live activity.",
+      "release_note": "Local commit a426fd52. All 67 isolated Skull Riders checks passed along with scoped format and analyzers. Receipt .local/action-minigame-replay-checkpoint-20261124/action-minigame-module-checkpoint.trx. No live changes or push."
+    },
+    {
+      "task_id": "W101-DOODLE-REPLAY-CHECKPOINT-01",
+      "workstream_id": "W101-DOODLE-DOUG",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/DoodleDougMaze.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/DoodleDougMazeTests.cs"
+      ],
+      "notes": "Verify the Doodle Doug maze planner and replay tests against the committed visual, module and routine contracts. No live activity.",
+      "release_note": "Local commit 5f506553 contains the maze planner and its tests. All 73 isolated module tests, scoped formatting and analyzers passed. Receipt .local/doodle-doug-module-checkpoint-20261124/doodle-doug-module-checkpoint.trx. No live changes or push."
+    },
+    {
+      "task_id": "W101-PROVENANCE-AUDIT-CORRECTION-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "docs/coordination/results/W101-EPISTEMIC-HARDENING-DOCS-01.md"
+      ],
+      "notes": "Append source and Git corrections to the provenance audit. Preserve the prior note and its verified replay limitation. Documentation only.",
+      "release_note": "Local commit 845ab1ce. The liaison and coordinator verified Git introduction history and tag attachment, plus the missing replay reader. Strict board, encoding and diff checks passed. No live changes or push."
+    },
+    {
+      "task_id": "W101-CHOO-CAPTURE-JITTER-01",
+      "workstream_id": "W101-CHOO-CHOO-ZOO",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/ChooChooZooTrack.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/ChooChooZooTrackTests.cs"
+      ],
+      "notes": "Account for bounded observation-delay variation in the train motion consistency check, preserving the earliest-arrival margin. No live activity.",
+      "release_note": "Local commit 02367fc5. All 99 module tests passed in an isolated project using the committed module and routine contracts. All 217 shared Choo-Choo and Fairgrounds checks and scoped formatting and analyzers passed earlier. Receipt .local/choo-choo-module-checkpoint-20261124/choo-choo-module-checkpoint.trx. The existing clean app build blocker remains separate. No push."
+    },
+    {
+      "task_id": "W101-POTION-TERMINAL-HUD-01",
+      "workstream_id": "W101-POTION-MOTION",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "tools/replay_potion_motion_scores.py",
+        "tools/tests/test_replay_potion_motion_scores.py"
+      ],
+      "notes": "Offline score replay retains post-drag HUD evidence apart from settled boards. No live activity.",
+      "release_note": "Local commit 4958e0c3 contains exactly the score replay and its tests. All 24 shared-checkout tests and 19 isolated tests against the committed planner and fixtures passed, along with scoped Black and compileall. The isolated CLI replay exited 0 for both long natural-result receipts. See .local/potion-replay-checkpoint-20261124/clean-baseline-tests.log and real-score-replay.json in the same directory. The separate uncommitted planner is preserved. No push."
+    },
+    {
+      "task_id": "CORE-TEACHER-REPLAY-GAME-ID-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/TeacherActionReplay.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/TeacherActionReplayTests.cs"
+      ],
+      "notes": "Include the compiled routine's game ID in its exported replay manifest and verify it with existing synthetic teacher evidence. Preserve unrelated in-flight teaching changes. No live activity.",
+      "release_note": "Local commit 3b0f8438. All 42 focused native teacher and routine replay tests passed, along with scoped formatting and analyzers. Receipt .local/routine-checkpoint-20261124-072601/teacher-game-id-focused.trx. Unrelated teaching changes remain unstaged. No live activity or push."
+    },
+    {
+      "task_id": "CORE-ROUTINE-REPLAY-GAME-ID-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/RoutineReplay.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/RoutineReplayTests.cs",
+        "docs/ROUTINE_GRAPHS.md"
+      ],
+      "notes": "Check a declared replay session game ID against the routine before processing events. Preserve legacy manifests, test the native file verification path and make no live dispatch changes. Preserve existing changes in the replay files.",
+      "release_note": "Local commit cd8f5fc6. Native format and analyzer checks and all 38 focused tests passed. CLI accepted matching and legacy manifests with exit 0, and rejected mismatched and non-string IDs with exit 1 and no report. Receipts .local/routine-checkpoint-20261124-072601/replay-game-id-focused.trx and identity-command-results.json. Prior verifier changes remain unstaged. No live input or push."
+    },
+    {
+      "task_id": "W101-WINDOW-LAYOUT-PROBE-01",
+      "workstream_id": "CORE-VISION",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "tools/read_w101_window_layout.ps1"
+      ],
+      "notes": "Retain a read-only DPI-aware diagnostic for the exact window selected by a Maelstrom windows report. Verify valid and stale identities without foreground changes, captures or game input.",
+      "release_note": "Local commit d39cf450. PowerShell parse and positive layout read exit 0; stale, duplicate and unsupported-schema fixtures rejected before any report was created. PSScriptAnalyzer unavailable. Receipts .local/window-layout-probe-20261124-verification.json and .local/heartbeat-20261124-070642-layout-dpi.json. No capture, focus change, input or push."
+    },
+    {
+      "task_id": "W101-COACH-RAID-AGGREGATE-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "docs/coordination/results/W101-COACH-HAND-BINDING-01.md"
+      ],
+      "notes": "Correct the offline audit using both retained raid observer windows and the reviewed owner from the saved binding commands. Documentation and replay receipts only.",
+      "release_note": "Local commit e5b06850. Independent raw-event recount exit 0 and board validation exit 0. Verified 70 UI trees, 278 loading samples and 34 owner-matched samples across rounds 2 and 3. Receipt .local/w101-coach-hand-binding-01/raid-planning/aggregate-audit-20261124.json. No live access or source changes."
+    },
+    {
+      "task_id": "CORE-CAPTURE-PANE-PARITY-FIXTURES-01",
+      "workstream_id": "CORE-VISION",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "tools/fixtures/capture_sector_parity_v1.json",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/CaptureSectorParityTests.cs"
+      ],
+      "notes": "Export exact native sector and supported profile rectangles for offline C#/Rust parity. Verify deterministic seam coverage and add focused native replay tests for the shared fixture. Scope includes a compact set of source-clock cadence fixtures and the native test consuming them. No source edits in the in-flight Rust prototype or live capture.",
+      "release_note": "Local checkpoint 45b32a0b. Focused native exit 0 with 17 passing tests. The isolated Rust comparison matched all seven shared cadence fixtures. Native format and analyzer checks and Rust format and Clippy passed. Receipts .local/capture-sector-rust-qualification-20261123/clock-fixture-focused.trx and .local/capture-sector-rust-qualification-20261123/clock-shared-fixture-report.json. Rust runtime integration remains a separate task."
+    },
+    {
+      "task_id": "W101-COMBAT-RECEIPT-AUDIT-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "tools/audit_combat_turn_receipts.py",
+        "tools/tests/test_audit_combat_turn_receipts.py"
+      ],
+      "notes": "Turn the retained solo receipt audit into a repeatable offline command. Validate linked snapshots, separate round advancement and cast attribution, and write a new evidence report without runtime changes, game access, or dispatch authority."
+    },
+    {
+      "task_id": "W101-OPTIONS-RECOVERY-CROP-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101IdleCycleOperation.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101MenuRecognition.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101OptionsRecoveryTests.cs"
+      ],
+      "notes": "Qualify focused Options title and Idle row OCR against the recorded 1440p recovery failure and a negative Idle frame. Reuse the existing classifier, scheduler and visual controls. No relaxed control or ownership gates."
+    },
+    {
+      "task_id": "W101-BATTLE-LOADOUT-CAPTURE-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Program.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ModuleInput.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101DeckEvidenceVisit.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101DeckEvidenceVisitTests.cs"
+      ],
+      "notes": "Add a one-owner capture of the current Deck page from a verified Bastion sigil and close the book before verified Idle. No deck changes, battle entry, or automated slot inference. Use current pinned readers, countdown and inert offline tests before the authorized live probe."
+    },
+    {
+      "task_id": "W101-LIVE-BATTLE-PROGRESS-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveBattleVisit.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101LiveBattleVisitTests.cs",
+        "docs/coordination/results/W101-LIVE-BATTLE-VISIT-01.md"
+      ],
+      "notes": "Own the supervised visit and focused tests. Publish entry, battle and return checkpoints and preserve pending work when interrupted. Record current character-sheet evidence and verify with offline scheduler tests. No other live clients or cards are in this claim."
+    },
+    {
       "task_id": "W101-COMBAT-ENTRY-OWNERSHIP-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",
@@ -2777,14 +3089,11 @@
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/AppPreferences.cs",
         "ProjectMaelstrom/ProjectMaelstrom/ResearchSettingsForm.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/AppPreferencesTests.cs",
-        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ControlScopeTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDanceLifecycle.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101TravelCardTests.cs",
         "docs/coordination/results/W101-COOLDOWN-33.md",
         "docs/coordination/results/W101-CONTROL-34.md",
-        "docs/coordination/results/W101-CONTROL-35.md",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101RoutineControl.cs",
-        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101RoutineControlTests.cs"
+        "docs/coordination/results/W101-CONTROL-35.md"
       ],
       "notes": "W101-TRAVEL-30 slice complete: reusable configured Travel card in deck/API/CLI; one Zafaria/Home/Idle run verified with countdown. 2478 native/64 reader tests and scoped checks pass. Live paging/cooldown waits remain qualification limits. No active processes or installation; original character-switch orchestration remains pending. Root transferred overlapping current integration paths to tasks80/82 on 2026-11-14; other reservations preserved. Path transfer 2026-11-16: 5 paths moved to TEXT-ENCODING-REPAIR-01 for coordinator encoding repair (character-level only); this claim remains active for its remaining paths and must not re-edit the transferred files until TEXT-ENCODING-REPAIR-01 is released. Path transfer 2026-11-16: ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDanceMenuInput.cs transferred to DANCE-PRODUCTION-RUNTIME-01 (owner approved) for the offline Dance runtime slice."
     },
@@ -5698,6 +6007,18 @@
         "MaelstromToolkit/Program.cs"
       ],
       "notes": "Owner-directed 2026-11-23: fix the Toolkit ux-init required-framework invariant (AUTOWIZARD-NEGATIVE-CONTRACTS-01, Toolkit invar #3). Previously: absent/empty --framework -> exit 0 + output created; contract: exit 2 + report FRAMEWORK + no output. Fix: framework guard in Program.cs (ux-init case + check). Verified via fresh exe: exit2/no-outdir/report-FRAMEWORK for absent+empty, exit0+files for valid. AUTHORITY: the fix. NOT AUTHORIZED: other Program.cs changes, toolkit tests (dir structure has no toolkit test project), releasing."
+    },
+    {
+      "task_id": "CORE-G10-ADAPTER-INTERFACES-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/IGamePerceptionProvider.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/IGameActionProvider.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/IGameAdapter.cs"
+      ],
+      "notes": "Owner-directed 2026-11-23 gap-sweep start (G10): define the game-neutral observation + action adapter seams (IGamePerceptionProvider, IGameActionProvider, IGameAdapter) for the generic engine so W101 is an adapter, not the definition. Interfaces written; W101 impls already exist (W101IdentityProvider, W101KnowledgeProvider, w101_ui_tree readers, DesktopInputActuator); G8 split done (maelstrom-w101). AUTHORITY: the 3 interface files. NOT AUTHORIZED: implementing consumers, MCP changes, live work, releasing. TODO: adopt one provider pair first (FakeClient tests)."
     }
   ]
 }
