@@ -15,7 +15,7 @@
 | G9 | Second-game proof via same contract | open | validate on Dodge first |
 | G10 | Unified obs→propose→dispatch→outcome interface | ✅ (W101Adapter + W101PackAdapterOperation.RunOnceAsync) | bind to scheduler (open) |
 | G11 | One navigable authoring flow + packaging | open | package the above |
-| G12 | Catalog parity | ⏳ tool+diff+mapping done (`check_catalog_parity.py`, `CORE-CATALOG-PARITY-TOOLS-01`, `..._MAP.md`, claim `CORE-CATALOG-PARITY-MAP-02`) | implement the native↔MCP mapping mirror table |
+| G12 | Catalog parity | ⏳ tool+diff+map done (`check_catalog_parity.py`, `catalog_parity_map.py`, claims `CORE-CATALOG-PARITY-TOOLS-01`, `CORE-CATALOG-PARITY-IMPL-03`); mapping impl rolling (2026-11-23 skeleton, TODOs open) | implement missing ID mirrors |
 | Tools | Diego fixtures, pet-dance audio | open | start Diego fixtures importer |
 
 Rolling register of issues found → fix as owners get to them (see gaps results docs).
