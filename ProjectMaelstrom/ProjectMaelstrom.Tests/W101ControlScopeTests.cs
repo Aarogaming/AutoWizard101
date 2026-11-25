@@ -31,8 +31,58 @@ public sealed class W101ControlScopeTests
         Assert.Equal("escape-takeover", (Valid() with { EscapeRequested = true }).Code);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LayoutRecoveryWaitsAtLeastFifteenSecondsAndEmulationHasNoDeadline(bool emulation)
+    {
+        var wait = new W101LayoutRecovery(emulation);
+        var moved = Valid() with { ActualGeometry = new(1920, 1080) };
+        Assert.False(moved.Ready);
+        Assert.True(wait.CanWait(moved, captureSizeMatches: false, allowMinimized: false));
+        var withinBudget = moved with { NowMs = 15999, HeartbeatMs = 15999 };
+        Assert.True(wait.CanWait(withinBudget, captureSizeMatches: false, allowMinimized: false));
+        var expired = withinBudget with { NowMs = withinBudget.NowMs + 1 };
+        Assert.Equal(emulation, wait.CanWait(expired, captureSizeMatches: false, allowMinimized: false));
+        Assert.Equal(emulation, wait.CanWait(expired with { NowMs = 600000, HeartbeatMs = 600000 }, false, false));
+        Assert.False(wait.CanWait(expired with { OperatorStopped = true }, false, false));
+    }
+
+    [Fact]
+    public void LayoutRecoveryWaitsForTheOriginalClientAndCaptureAndRejectsTakeover()
+    {
+        var wait = new W101LayoutRecovery(playerEmulation: false);
+        var moved = Valid() with { ActualGeometry = new(1920, 1080) };
+        Assert.True(wait.CanWait(moved, captureSizeMatches: false, allowMinimized: false));
+        Assert.False(wait.CanWait(moved with { ActivityRevision = 8 }, captureSizeMatches: false, allowMinimized: false));
+        Assert.False(wait.CanWait(moved with { OperatorStopped = true }, captureSizeMatches: false, allowMinimized: false));
+        Assert.False(wait.CanWait(moved with { TargetCurrent = false }, captureSizeMatches: false, allowMinimized: false));
+        Assert.False(wait.CanWait(moved with { ForegroundHandle = 99, HeartbeatMs = -1000 }, false, false));
+        var restored = Valid() with { NowMs = 4000, HeartbeatMs = 4000 };
+        Assert.True(wait.CanWait(restored, captureSizeMatches: false, allowMinimized: false));
+        Assert.True(wait.CanWait(restored, captureSizeMatches: true, allowMinimized: false));
+        Assert.True(restored.Ready);
+    }
+
     private static W101ControlReadiness Valid() => new(null, true, false, 42, 42,
         new(1280, 720), new(1280, 720), true, false, false, false, 7, 7, 1000, 900);
+
+    [Fact]
+    public void SameSizeWindowStyleChangePausesDispatchUntilRestored()
+    {
+        var wait = new W101LayoutRecovery(playerEmulation: false);
+        var changed = Valid() with { LayoutStyleMatches = false };
+        Assert.Equal(changed.ExpectedGeometry, changed.ActualGeometry);
+        Assert.Equal("client-window-style-changed", changed.Code);
+        Assert.False(changed.Ready);
+        Assert.True(wait.CanWait(changed, captureSizeMatches: true, allowMinimized: false));
+        Assert.False(wait.CanWait(changed with { OperatorStopped = true }, true, false));
+        Assert.False(wait.CanWait(changed with { ActivityRevision = 8 }, true, false));
+        Assert.False(wait.CanWait(changed with { NowMs = 16000, HeartbeatMs = 16000 }, true, false));
+        var restored = changed with { LayoutStyleMatches = true, NowMs = 16001, HeartbeatMs = 16001 };
+        Assert.True(wait.CanWait(restored, captureSizeMatches: true, allowMinimized: false));
+        Assert.True(restored.Ready);
+    }
 
     [Theory]
     [InlineData("owner", "input-owner-scope-mismatch")]

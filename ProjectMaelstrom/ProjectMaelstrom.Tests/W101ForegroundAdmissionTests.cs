@@ -30,21 +30,48 @@ public sealed class W101ForegroundAdmissionTests
     public void NeedsFiveQuietSecondsAndDoesNotRequireExistingFocus()
     {
         var gate = new W101ForegroundQuietGate();
-        Assert.False(gate.Observe(State(1000), false));
-        Assert.False(gate.Observe(State(5999), false));
-        Assert.True(gate.Observe(State(6000), false));
+        Assert.False(gate.Observe(State(1000), false, 123));
+        Assert.False(gate.Observe(State(5999), false, 123));
+        Assert.True(gate.Observe(State(6000), false, 123));
     }
 
     [Fact]
     public void ActivityAndOtherGuardsCannotBeAcknowledgedAway()
     {
         var gate = new W101ForegroundQuietGate();
-        gate.Observe(State(1000), false);
+        gate.Observe(State(1000), false, 123);
         foreach (var state in new[] { State(6000) with { ActivityRevision = 8 }, State(6000) with { Cancelled = true },
             State(6000) with { TargetCurrent = false }, State(6000) with { EscapeRequested = true },
             State(6000) with { AdmissionFailure = "owner-lost" }, State(6000) with { Minimized = true } })
-            Assert.False(gate.Observe(state, false));
-        Assert.False(gate.Observe(State(6000), true));
+            Assert.False(gate.Observe(state, false, 123));
+        Assert.False(gate.Observe(State(6000), true, 123));
+    }
+
+    [Fact]
+    public void MissingOrChangedDesktopActivityAndThirdWindowPreventTheRequest()
+    {
+        var gate = new W101ForegroundQuietGate();
+        Assert.False(gate.Observe(State(1000), false, 123));
+        Assert.False(gate.Observe(State(6000), false, null));
+        Assert.False(gate.Observe(State(6000), false, 124));
+        Assert.False(gate.Observe(State(6000) with { ForegroundHandle = 77 }, false, 123));
+        Assert.True(gate.Observe(State(6000), false, 123));
+        Assert.False(gate.CanRequest(State(6100), false, 125));
+    }
+
+    [Fact]
+    public void FinalForegroundRequestRechecksReadinessAfterTheQuietPeriod()
+    {
+        var gate = new W101ForegroundQuietGate();
+        Assert.False(gate.Observe(State(1000), false, 123));
+        Assert.True(gate.Observe(State(6000), false, 123));
+
+        var current = State(6100);
+        Assert.False(gate.CanRequest(current with { OperatorPaused = true }, false, 123));
+        Assert.False(gate.CanRequest(current with { ActualGeometry = new(1920, 1080) }, false, 123));
+        Assert.False(gate.CanRequest(current with { HeartbeatMs = 4000 }, false, 123));
+        Assert.False(gate.CanRequest(current with { SwitchModifierHeld = true }, false, 123));
+        Assert.True(gate.CanRequest(current, false, 123));
     }
 
     [Fact]

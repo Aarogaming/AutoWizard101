@@ -53,7 +53,7 @@ public sealed class W101RunningNoticeTests
     public void OnlyEnabledCircleInteriorsAreInteractive()
     {
         var size = new Size(102, 28);
-        foreach (var button in Enum.GetValues<W101RunningNotice.ControlButton>())
+        foreach (var button in W101RunningNotice.Buttons(retry: false))
         {
             var bounds = W101RunningNotice.ControlBounds(size, button);
             var center = Point.Round(new(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2));
@@ -75,7 +75,7 @@ public sealed class W101RunningNoticeTests
         using var bitmap = new Bitmap(306, 84);
         using (var graphics = Graphics.FromImage(bitmap)) W101RunningNotice.DrawControls(graphics, bitmap.Size, status, true, true, true);
         var colors = new[] { Color.LimeGreen, Color.Yellow, Color.Red };
-        foreach (var button in Enum.GetValues<W101RunningNotice.ControlButton>())
+        foreach (var button in W101RunningNotice.Buttons(retry: false))
         {
             var region = Rectangle.Ceiling(W101RunningNotice.ControlBounds(bitmap.Size, button));
             Assert.Equal((int)button == active, Count(bitmap, colors[(int)button], region) > 100);
@@ -89,6 +89,19 @@ public sealed class W101RunningNoticeTests
             Directory.CreateDirectory(preview);
             bitmap.Save(Path.Combine(preview, status.ToLowerInvariant() + ".png"), System.Drawing.Imaging.ImageFormat.Png);
         }
+    }
+
+    [Fact]
+    public void RetryCircleOnlyAcceptsClicksWhileIdleRefreshIsPending()
+    {
+        var size = new Size(136, 28);
+        var control = W101RunningNotice.ControlButton.Retry;
+        var bounds = W101RunningNotice.ControlBounds(size, control, retry: true);
+        var center = Point.Round(new(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2));
+        Assert.Equal(control, W101RunningNotice.ActiveControl("Retry Idle"));
+        Assert.Equal(control, W101RunningNotice.HitControl(size, center, true, true, true, retry: true, retryEnabled: true));
+        Assert.Null(W101RunningNotice.HitControl(size, center, true, true, true, retry: true, retryEnabled: false));
+        Assert.True(W101RunningNotice.ControlBounds(size, control).IsEmpty);
     }
 
     [Fact]
@@ -113,7 +126,7 @@ public sealed class W101RunningNoticeTests
         Assert.False(region.IsVisible(0, 0));
         Assert.False(region.IsVisible(width / 3f, height / 2f));
         Assert.False(region.IsVisible(width * 2 / 3f, height / 2f));
-        foreach (var button in Enum.GetValues<W101RunningNotice.ControlButton>())
+        foreach (var button in W101RunningNotice.Buttons(retry: false))
         {
             var bounds = W101RunningNotice.ControlBounds(size, button);
             Assert.True(region.IsVisible(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2));

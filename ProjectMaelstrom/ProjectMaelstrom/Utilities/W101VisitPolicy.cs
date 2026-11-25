@@ -20,9 +20,44 @@ internal sealed record W101VisitPolicy(int IdleRetries = 2, bool ResumeAfterQuie
 internal sealed class W101ForegroundQuietGate
 {
     private readonly W101QuietPeriod _quiet = new();
-    internal static bool Eligible(W101ControlReadiness state) => state.Code is "ready" or "target-not-foreground";
-    internal bool Observe(W101ControlReadiness state, bool keysHeld) => Eligible(state) &&
-        _quiet.Observe(state with { ForegroundHandle = state.TargetHandle }, keysHeld, 5);
+    private (long Foreground, uint LastInput)? _initial;
+    // Evaluate every readiness guard other than the current foreground, including
+    // guards whose diagnostic would otherwise be hidden by target-not-foreground.
+    internal static bool Eligible(W101ControlReadiness state) =>
+        (state with { ForegroundHandle = state.TargetHandle }).Ready;
+    internal bool CanRequest(W101ControlReadiness state, bool inputHeld, uint? lastInput)
+    {
+        if (!Eligible(state) || inputHeld || lastInput is not { } tick) return false;
+        var sample = (state.ForegroundHandle, tick);
+        _initial ??= sample;
+        return _initial == sample;
+    }
+
+    internal bool Observe(W101ControlReadiness state, bool inputHeld, uint? lastInput) => CanRequest(state, inputHeld, lastInput) &&
+        _quiet.Observe(state with { ForegroundHandle = state.TargetHandle }, false, 5);
+}
+
+/// <summary>Waits for the layout originally admitted by the input owner.</summary>
+internal sealed class W101LayoutRecovery(bool playerEmulation)
+{
+    internal const int MinimumMilliseconds = 15_000;
+    private double? _changedAt;
+
+    internal bool CanWait(W101ControlReadiness state, bool captureSizeMatches, bool allowMinimized)
+    {
+        // Focus and layout can mask monitor or heartbeat diagnostics. A wait
+        // may tolerate window changes while all ownership guards still hold.
+        var unchanged = state with { ForegroundHandle = state.TargetHandle, ActualGeometry = state.ExpectedGeometry,
+            LayoutStyleMatches = true, Minimized = false };
+        if (!W101ControlScope.FocusWaitAllowed(unchanged) || state.Minimized && !allowMinimized) return false;
+        if (state.ActualGeometry == state.ExpectedGeometry && state.LayoutStyleMatches && captureSizeMatches)
+        {
+            _changedAt = null;
+            return W101ControlScope.FocusWaitAllowed(state, allowMinimized);
+        }
+        _changedAt ??= state.NowMs;
+        return state.NowMs >= _changedAt.Value && (playerEmulation || state.NowMs - _changedAt.Value < MinimumMilliseconds);
+    }
 }
 
 /// <summary>Pure quiet detector. All non-activity scope checks remain mandatory;

@@ -4,6 +4,20 @@ namespace ProjectMaelstrom.Tests;
 public class W101RoutineControlTests
 {
     [Fact]
+    public void RetryRequestsARefreshWithoutClearingPauseOrStop()
+    {
+        var signals = new W101RoutineControl();
+        signals.Pause();
+        signals.RequestRetry();
+        Assert.True(signals.Paused);
+        Assert.Equal(1, signals.RetryVersion);
+        signals.Stop();
+        signals.RequestRetry();
+        Assert.True(signals.Stopped);
+        Assert.Equal(1, signals.RetryVersion);
+    }
+
+    [Fact]
     public void PauseResumesButStopCannotBeCleared()
     {
         var signals = new W101RoutineControl();

@@ -10,7 +10,7 @@ internal sealed record W101ControlReadiness(string? AdmissionFailure, bool Targe
     long TargetHandle, long ForegroundHandle, Size ExpectedGeometry, Size? ActualGeometry,
     bool MonitorInstalled, bool Cancelled, bool Stopping, bool EscapeRequested,
     long? ActivityRevision, long Baseline, double NowMs, double HeartbeatMs, string? InspectionFailure = null, bool OperatorPaused = false, bool OperatorStopped = false,
-    bool SwitchModifierHeld = false)
+    bool SwitchModifierHeld = false, bool LayoutStyleMatches = true)
 {
     internal string Code => OperatorStopped ? "operator-stopped" : Cancelled ? "cancelled" : Stopping ? "scope-stopping" :
         AdmissionFailure ?? (InspectionFailure is not null ? "target-inspection-failed" :
@@ -18,6 +18,7 @@ internal sealed record W101ControlReadiness(string? AdmissionFailure, bool Targe
         !MonitorInstalled ? "activity-monitor-unavailable" : EscapeRequested ? "escape-takeover" :
         ActivityRevision != Baseline ? "desktop-activity-takeover" : ForegroundHandle != TargetHandle ? "target-not-foreground" :
         ActualGeometry != ExpectedGeometry ? "client-geometry-changed" :
+        !LayoutStyleMatches ? "client-window-style-changed" :
         !double.IsFinite(NowMs) || !double.IsFinite(HeartbeatMs) ? "invalid-heartbeat-clock" :
         NowMs < HeartbeatMs ? "future-heartbeat" : NowMs - HeartbeatMs > 1500 ? "message-loop-stalled" :
         OperatorPaused ? "operator-paused" : SwitchModifierHeld ? "window-switch-modifier-held" : "ready");
@@ -42,10 +43,13 @@ internal sealed class W101ControlScope : IAsyncDisposable
     private readonly OperationContext _context;
     private readonly GameWindow _target;
     private readonly Size _geometry;
+    private readonly uint? _layoutStyle;
     private readonly CancellationToken _token;
     private readonly bool _keyboardOnly;
     private readonly W101PlayerEmulationFocus? _emulation;
     private readonly bool _countdownSound;
+    private readonly bool _restoreLayoutWhenQuiet;
+    private readonly GameWindows.WindowPlacement? _originalPlacement;
     private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Thread _thread;
@@ -57,16 +61,20 @@ internal sealed class W101ControlScope : IAsyncDisposable
     private double _heartbeat;
     private uint _threadId;
     private int _stopRequested;
+    private int _idleRetryAvailable;
     private int _movementResumes;
     private int _focusRequests;
     internal nuint Tag { get; }
 
     private W101ControlScope(OperationContext context, GameWindow target, Size geometry, CancellationToken token,
-        AppPreferences preferences, bool resumable)
+        AppPreferences preferences, bool resumable, bool activateWhenQuiet)
     {
         _keyboardOnly = true;
         _countdownSound = preferences.ActionCountdownSound;
         if (resumable && preferences.W101PlayerEmulation) _emulation = new();
+        _restoreLayoutWhenQuiet = activateWhenQuiet || _emulation is not null;
+        _originalPlacement = _restoreLayoutWhenQuiet ? GameWindows.ReadPlacement(target) : null;
+        _layoutStyle = GameWindows.ReadLayoutStyle(target);
         _context = context; _target = target; _geometry = geometry; _token = token;
         Tag = (nuint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
         _thread = new Thread(Pump) { IsBackground = true, Name = "Maelstrom W101 control scope" };
@@ -82,7 +90,7 @@ internal sealed class W101ControlScope : IAsyncDisposable
         var dataRoot = Directory.GetParent(context.Directory)?.Parent?.FullName
             ?? throw new InvalidOperationException("Operation settings directory unavailable.");
         var preferences = AppPreferences.Load(dataRoot);
-        var scope = new W101ControlScope(context, target, clientGeometry, token, preferences, resumable);
+        var scope = new W101ControlScope(context, target, clientGeometry, token, preferences, resumable, activateWhenQuiet);
         scope._thread.Start();
         scope._cancel = token.Register(scope.RequestStop);
         try
@@ -102,9 +110,12 @@ internal sealed class W101ControlScope : IAsyncDisposable
             if (!scope.Ready()) throw new InvalidOperationException("W101 changed during the start countdown.");
             if (preferences.W101RunningCaption || context.Request.PersistentFocusWait || scope._emulation is not null)
                 scope._runningNotice = await W101RunningNotice.StartAsync(target, () => scope._operator.Stopped ? "Stopping" :
-                    scope.Ready() ? "Running" : "Paused", token,
-                    resumable ? scope._operator.Resume : null, resumable ? scope._operator.Pause : null,
-                    scope._operator.Stop).ConfigureAwait(false);
+                    Volatile.Read(ref scope._idleRetryAvailable) != 0 ? "Retry Idle" : scope.Ready() ? "Running" : "Paused", token,
+                    resumable ? scope._operator.Resume : null, resumable ? scope._operator.Pause : null, scope._operator.Stop,
+                    context.Request.PersistentFocusWait ? () =>
+                    {
+                        if (Volatile.Read(ref scope._idleRetryAvailable) != 0) scope._operator.RequestRetry();
+                    } : null).ConfigureAwait(false);
             return scope;
         }
         catch
@@ -161,10 +172,14 @@ internal sealed class W101ControlScope : IAsyncDisposable
     }
 
     // Only call after input release; never replace the immediate Ready input guard.
-    internal async Task<bool> WaitForFocusAsync(CancellationToken token)
+    internal Task<bool> WaitForFocusAsync(CancellationToken token) => WaitForFocusAsync(token, recoverLayout: false);
+
+    private async Task<bool> WaitForFocusAsync(CancellationToken token, bool recoverLayout, Func<bool>? captureSizeMatches = null)
     {
-        var initial = InspectReadiness();
-        if (!FocusWaitAllowed(initial, _context.Request.PersistentFocusWait)) return false;
+        var layout = recoverLayout ? new W101LayoutRecovery(_emulation is not null) : null;
+        var quiet = new W101ForegroundQuietGate();
+        var nextFocusRequest = double.NegativeInfinity;
+        var nextPlacementRequest = double.NegativeInfinity;
         IDisposable? pause = null;
         var timer = System.Diagnostics.Stopwatch.StartNew();
         double? stableSince = null;
@@ -174,13 +189,43 @@ internal sealed class W101ControlScope : IAsyncDisposable
             {
                 token.ThrowIfCancellationRequested();
                 var state = InspectReadiness();
-                if (!FocusWaitAllowed(state, _context.Request.PersistentFocusWait)) return false;
-                if (!state.Ready) pause ??= _context.FocusBudget?.Pause();
-                if (!state.Ready) TryRecoverAtCheckpoint(state, token);
-                if (state.Ready && !DesktopActivityMonitor.AnyKeyHeld(true))
+                var captureMatches = !state.Ready || captureSizeMatches?.Invoke() != false;
+                var layoutChanged = state.ActualGeometry != state.ExpectedGeometry || !state.LayoutStyleMatches || !captureMatches;
+                if (!(layout?.CanWait(state, captureMatches, _context.Request.PersistentFocusWait) ??
+                    FocusWaitAllowed(state, _context.Request.PersistentFocusWait))) return false;
+                if (!state.Ready || layoutChanged) pause ??= _context.FocusBudget?.Pause();
+                if (layout is not null && layoutChanged && _restoreLayoutWhenQuiet)
+                {
+                    var activity = ReadDesktopActivity();
+                    var held = DesktopActivityMonitor.AnyKeyHeld();
+                    var eligible = state with { ActualGeometry = state.ExpectedGeometry, LayoutStyleMatches = true };
+                    if (!quiet.CanRequest(eligible, held, activity)) quiet = new();
+                    else if (quiet.Observe(eligible, held, activity))
+                    {
+                        var current = InspectReadiness();
+                        if (quiet.CanRequest(current with { ActualGeometry = current.ExpectedGeometry, LayoutStyleMatches = true },
+                            DesktopActivityMonitor.AnyKeyHeld(), ReadDesktopActivity()))
+                        {
+                            var nextRequest = _emulation is null ? double.PositiveInfinity :
+                                current.NowMs + W101PlayerEmulationFocus.QuietMilliseconds;
+                            if (current.NowMs >= nextFocusRequest && current.ForegroundHandle != current.TargetHandle)
+                            {
+                                nextFocusRequest = nextRequest;
+                                GameWindows.RequestAttachedForeground(_target);
+                            }
+                            else if (current.NowMs >= nextPlacementRequest && _originalPlacement is { } placement && current.ForegroundHandle == current.TargetHandle)
+                            {
+                                nextPlacementRequest = nextRequest;
+                                GameWindows.RequestRestorePlacement(_target, placement);
+                            }
+                        }
+                    }
+                }
+                else if (!state.Ready) TryRecoverAtCheckpoint(state, token);
+                if (state.Ready && !layoutChanged && !DesktopActivityMonitor.AnyKeyHeld(true))
                 {
                     stableSince ??= timer.Elapsed.TotalMilliseconds;
-                    if (timer.Elapsed.TotalMilliseconds - stableSince >= 500) return Ready();
+                    if (timer.Elapsed.TotalMilliseconds - stableSince >= 500) return Ready() && captureSizeMatches?.Invoke() != false;
                 }
                 else stableSince = null;
                 await Task.Delay(100, token).ConfigureAwait(false);
@@ -190,18 +235,73 @@ internal sealed class W101ControlScope : IAsyncDisposable
         finally { pause?.Dispose(); }
     }
 
-    internal async Task<bool> ResumeWithCountdownAsync(string directory, CancellationToken token)
+    internal async Task<bool> WaitForIdleRetryAsync(string directory, CancellationToken token)
     {
-        if (!await WaitForFocusAsync(token).ConfigureAwait(false)) return false;
+        const string message = "Return focus to Wizard101 or select Retry Idle to refresh cleanup.";
         Directory.CreateDirectory(directory);
-        await ActionStartNotice.ShowAsync(_target, Ready, _countdownSound, token, directory, CountdownMayWait,
+        var status = Path.Combine(directory, "idle-pending.json");
+        var retryVersion = _operator.RetryVersion;
+        bool focusWasAway = false;
+        using var pause = _context.FocusBudget?.Pause();
+        Volatile.Write(ref _idleRetryAvailable, 1);
+        try
+        {
+            GameExperiments.WriteAtomic(status, new { state = "pending", message });
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                var readiness = InspectReadiness();
+                if (!FocusWaitAllowed(readiness, allowMinimized: true)) return false;
+                if (!readiness.Ready) TryRecoverAtCheckpoint(readiness, token);
+                focusWasAway |= readiness.Code is "target-not-foreground" or "target-minimized";
+                if (readiness.Ready && (focusWasAway || _operator.RetryVersion != retryVersion) &&
+                    await ResumeWithCountdownAsync(directory, token).ConfigureAwait(false))
+                {
+                    GameExperiments.WriteAtomic(status, new { state = "refreshing", message = "Reading fresh Wizard101 state before Idle." });
+                    return Ready();
+                }
+                await Task.Delay(150, token).ConfigureAwait(false);
+            }
+        }
+        finally { Volatile.Write(ref _idleRetryAvailable, 0); }
+    }
+
+    internal async Task<bool> ResumeWithCountdownAsync(string directory, CancellationToken token, Func<bool>? captureSizeMatches = null)
+    {
+        Directory.CreateDirectory(directory);
+        var initial = InspectReadiness();
+        var restored = await WaitForFocusAsync(token, recoverLayout: true, captureSizeMatches).ConfigureAwait(false);
+        var final = InspectReadiness();
+        GameExperiments.WriteAtomic(Path.Combine(directory, "window-recovery.json"), new
+        {
+            initial = initial.Code, final = final.Code, restored,
+            initialLayoutStyleMatches = initial.LayoutStyleMatches, finalLayoutStyleMatches = final.LayoutStyleMatches,
+            elapsedMs = final.NowMs - initial.NowMs, playerEmulation = _emulation is not null
+        });
+        if (!restored) return false;
+        bool ReadyWithLayout() => Ready() && captureSizeMatches?.Invoke() != false;
+        var layout = new W101LayoutRecovery(_emulation is not null);
+        bool CountdownMayRecover()
+        {
+            var state = InspectReadiness();
+            var canWait = layout.CanWait(state, captureSizeMatches?.Invoke() != false, _context.Request.PersistentFocusWait);
+            if (canWait) TryRecoverAtCheckpoint(state, token);
+            return canWait;
+        }
+        await ActionStartNotice.ShowAsync(_target, ReadyWithLayout, _countdownSound, token, directory, CountdownMayRecover,
             () => _context.FocusBudget?.Pause()).ConfigureAwait(false);
-        return Ready();
+        return ReadyWithLayout();
     }
 
     internal Task<bool> ResumeMovementAsync(CancellationToken token) => _emulation is null
-        ? WaitForFocusAsync(token)
+        ? WaitForFocusAsync(token, recoverLayout: true)
         : ResumeWithCountdownAsync(Path.Combine(_context.Directory, $"movement-resume-{++_movementResumes:D2}"), token);
+
+    private static uint? ReadDesktopActivity()
+    {
+        try { return W101DialogueInput.Activity(); }
+        catch (InvalidOperationException) { return null; }
+    }
 
     private async Task ActivateAfterQuietAsync(CancellationToken token)
     {
@@ -212,11 +312,13 @@ internal sealed class W101ControlScope : IAsyncDisposable
         {
             token.ThrowIfCancellationRequested();
             var state = InspectReadiness();
-            if (!W101ForegroundQuietGate.Eligible(state) || DesktopActivityMonitor.AnyKeyHeld(_keyboardOnly)) break;
-            if (gate.Observe(state, false))
+            var held = DesktopActivityMonitor.AnyKeyHeld();
+            var activity = ReadDesktopActivity();
+            if (!gate.CanRequest(state, held, activity)) break;
+            if (gate.Observe(state, held, activity))
             {
                 // Recheck immediately before the single OS activation request.
-                if (!W101ForegroundQuietGate.Eligible(InspectReadiness()) || DesktopActivityMonitor.AnyKeyHeld(_keyboardOnly)) break;
+                if (!gate.CanRequest(InspectReadiness(), DesktopActivityMonitor.AnyKeyHeld(), ReadDesktopActivity())) break;
                 attempted = true;
                 _ = SetForegroundWindow(_target.Handle);
                 for (var i = 0; i < 10; i++)
@@ -260,7 +362,7 @@ internal sealed class W101ControlScope : IAsyncDisposable
     internal W101ControlReadiness InspectReadiness()
     {
         var monitor = Volatile.Read(ref _monitor);
-        bool current = false, minimized = false;
+        bool current = false, minimized = false, layoutStyleMatches = false;
         long foreground = 0;
         Size? actual = null;
         string? failure = null;
@@ -272,6 +374,7 @@ internal sealed class W101ControlScope : IAsyncDisposable
             {
                 minimized = GameWindows.Minimized(_target);
                 actual = GameWindows.ClientSize(_target);
+                layoutStyleMatches = _layoutStyle.HasValue && GameWindows.ReadLayoutStyle(_target) == _layoutStyle;
             }
         }
         catch (Exception error) { failure = error.GetType().Name; }
@@ -283,7 +386,7 @@ internal sealed class W101ControlScope : IAsyncDisposable
             _target.Handle.ToInt64(), foreground, _geometry, actual, monitor?.Installed == true,
             _token.IsCancellationRequested, Volatile.Read(ref _stopRequested) != 0, monitor?.EscapeRequested == true,
             monitor?.Revision, _baseline, now, heartbeat, failure, _operator.Paused, _operator.Stopped,
-            DesktopActivityMonitor.WindowSwitchModifierHeld());
+            DesktopActivityMonitor.WindowSwitchModifierHeld(), layoutStyleMatches);
         if (_emulation is not null && monitor is not null)
             _emulation.Observe(readiness, monitor.LastOperatorContactMs);
         return readiness;
