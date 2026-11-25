@@ -6,6 +6,53 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-PATCH-EMPTY-EVIDENCE-GATE-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "tools/w101_update_hash_pipeline.py",
+        "tools/tests/test_w101_update_hash_pipeline.py"
+      ],
+      "notes": "Ensure the new patch review command signals failure with no usable baseline. Read-only inputs are synthetic exports and the existing differ. Test empty, added-only, changed-constant and matched inputs. No layout promotion or live operation."
+    },
+    {
+      "task_id": "W101-COMBAT-TIMELINE-REPLAY-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatLogReplay.cs",
+        "crates/maelstrom-core/src/combat_round.rs",
+        "crates/maelstrom-core/src/lib.rs",
+        "crates/maelstrom-w101/src/combat_turn_evaluator.rs",
+        "crates/maelstrom-fallback/src/bin/maelstrom-combat-log.rs"
+      ],
+      "notes": "Implement read-only native scheduler combat replay and generic round effects, then compare the saved Fire Dragon action with a Pass branch that preserves unknown enemy behavior. Existing saved observations, turn receipts, and opening hands are read-only inputs. Scope includes one core module registration and the borrowed Program.cs CLI registration under root's W101-INSPECT-CURRENT-WIZARD-01 claim. No live binding, client interaction or unrelated changes."
+    },
+    {
+      "task_id": "CORE-PACK-REPLAY-GATE-FAILURE-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "tools/check_core_pack_contract_gates.py",
+        "tools/tests/test_check_core_pack_contract_gates.py"
+      ],
+      "notes": "Fix offline acceptance gate reporting PASS and exiting zero on invalid replay or ignored expectations. Read-only inputs: existing pack evaluator and Potion Motion fixture. Verify matching, mismatching, malformed and missing-session cases. Scope excludes native actions and live testing."
+    },
+    {
+      "task_id": "W101-COMBAT-BUILD-DIFF-LITERALS-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "W101-COMBAT",
+      "owned_paths": [
+        "tools/w101_build_diff.py",
+        "tools/tests/test_w101_build_diff.py"
+      ],
+      "notes": "Preserve numeric literals in decompile bodies. Read-only inputs: existing synthetic fixtures and archived Twoface planning evidence. Verify with focused stdlib tests and the project board. Scope excludes client attachment and layout promotion."
+    },
+    {
       "task_id": "CORE-TRAINING-FRAME-ALIGNMENT-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
@@ -6098,6 +6145,26 @@
         "docs/G5_PERCEPTION_CALIBRATION_FIXTURE_TOOLING.md"
       ],
       "notes": "2026-11-23 rolling G5: perception calibration + fixture tooling (Q1 calibrator skeleton, Q2 negatives/unknowns, Q3 P/R harness). DoD: versioned datasets, independent checks, per-class P/R on held-out games. AUTHORITY: doc. NOT AUTHORIZED: live calibration, releasing."
+    },
+    {
+      "task_id": "CORE-CATALOG-PARITY-MAP-02",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/coordination/results/CORE-CATALOG-PARITY-AUDIT-01_MAP.md"
+      ],
+      "notes": "2026-11-23 rolling G12 follow-up: implement the native↔MCP ID mapping (edits JobFactCatalog + tests). Inputs: check_catalog_parity.py diff (native 29 vs MCP 24, 0 shared). AUTHORITY: the MAP doc. NOT AUTHORIZED: catalog refactor beyond mapping, live, releasing."
+    },
+    {
+      "task_id": "G6_REACTION_LATENCY_DRIVER_01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/measure_reaction_latency.py"
+      ],
+      "notes": "2026-11-23 rolling G6: measurement driver skeleton (capture→perception→decision→dispatch→observed-response; p50/p95/p99+worst). Offline smoke passes; live runs need owner scope. AUTHORITY: tool+doc. NOT AUTHORIZED: live runs, releasing."
     }
   ]
 }
