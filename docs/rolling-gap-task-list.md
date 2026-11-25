@@ -8,8 +8,8 @@
 | G2 | Executable pack contract + loader | ✅ (spec + binder/loader/op + gate runner) | G2/G3 acceptance gates continue |
 | G3 | Pack→operation binder/compiler | ✅ (W101PackActionBinder + W101PackAdapterLoader + W101PackAdapterOperation) | — |
 | G4 | Generic identity/geometry service | ⏳ service extracted + ported: `W101IdentityService` (`Resolve` + `IsCurrent` + `SignedChecksum`) — build 0 errors | wire into `W101Adapter.Identity` facade (next) |
-| G5 | Perception calibration + fixtures | ⏳ Q1 skeleton: `perception_calibrator.py` (`games/<id>/calib.json`, `G5_CALIB_02_IMPL`); Q2/Q3 next | load_calib; fill params via Q1 runs |
-| G6 | ⏳ spec + driver skeleton done (`measure_reaction_latency.py`; offline smoke warns on live scope); live runs (Dodge/Reflex) — owner scope | runs |
+| G5 | ⏳ Q1 skeleton+impl (`perception_calibrator.py`, claim `G5_CALIB_02_IMPL`); Q2 negatives + Q3 P/R harness start next | fill via G6 runs |
+| G6 | ⏳ spec + driver skeleton (smoke passes); live runs (Dodge/Reflex) — owner scope | runs |
 | G7 | Knowledge DB runtime service | ✅ partially (KnowledgeDb, tests pass) | use in knowledge-fact production |
 | G8 | Rust core/domain split | ✅ done (maelstrom-w101 by 37f7e14a) | — |
 | G9 | Second-game proof via same contract | open | validate on Dodge first |
