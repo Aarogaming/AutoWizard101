@@ -1,0 +1,89 @@
+# HANDOFF TO CLAUDE — live work (2026-11-25)
+
+Paste this whole file. Owner is currently in-game: **do not start any live step until they
+give an explicit go for that specific run.** Single hook/controller owner rule always applies.
+
+## State of the world (verified offline by root)
+
+- Client build `12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960`
+  (file dated 2026-11-24). **Owner-accepted, NOT reviewed, Degraded.** All of today's live runs
+  used it. The last reviewed build is `818dbe66…`.
+- The client has restarted at least once during the session. Re-read PID/handle/start ticks
+  before every run; never reuse the values below without re-verifying identity.
+- Your detailed handling guide: `docs/coordination/CLAUDE_LIVE_RND_HANDLING_GUIDE.md`.
+  Owner's plain-language guide: `docs/MAELSTROM_OPERATIONS_FOR_DUMMIES.md` (now committed).
+- Pre-screen status (root, offline, 2026-11-25): `signatures-match` (root=1, scratch=1) from both
+  `tools/w101_hook_signature_scan.py` and the prebuilt Rust `maelstrom-runner --preflight`.
+- Ledger: 472 hypotheses — 458 `holds`, 10 `broken`, 4 `investigating`. Build is **not**
+  promotable. Query: `python tools/hypothesis_ledger_cli.py status .local/hypothesis-ledger-12fe6958.json --build 12fe…`.
+
+## Live items in ROI order
+
+### 1. Combat qualification for `12fe6958` (highest ROI; build slot + paired observation)
+Runbook: `docs/PHASE3_12FE6958_QUALIFICATION_RUNBOOK.md`. Coordinator owns the build slot.
+
+1. Apply the reviewable draft: `docs/coordination/drafts/combat-layout-12fe6958/w101_combat_reader.patch`
+   (50 lines; participant pointer `0x768`, spell `0x458`, grayed `0x4C0`; build gate added).
+2. Update `W101CombatRuntime.FieldReaderSha256` (`ProjectMaelstrom/Utilities/W101CombatRuntime.cs:34`,
+   current `2c4047bc…`) to the patched file's SHA-256. It also guards pose-context runs via
+   `W101CombatEntry.cs`, `W101LiveBattleVisit.cs`, `W101NavigationVisit.cs`, `W101UiTreeOperation.cs`
+   — a partial update breaks pose observations that work today.
+3. `tools/w101_ui_tree.py:617,1584` still hard-code the 818dbe66 layout id; selecting the draft
+   layout needs a separate reviewed change.
+4. Rebuild in coordinator slot, rerun draft tests 30/30 + reader suite + black + both PE scans,
+   then `python tools/post_patch_gate.py …` (one-command offline evidence; currently `ok:false`).
+5. Only then, owner-scoped paired observation: UI tree + frame + visible HUD health from one
+   duel, no input, one input owner, verify identity/hash/pins, guard `0`, `HookRestored: true`.
+   Disagreements go to the hypothesis ledger, not into facts. Promotion remains a human decision.
+
+### 2. G6 reaction-latency live runs
+Driver is offline-ready: `tools/measure_reaction_latency.py --pack <pack_dir> --session <session.json>`
+(runs `evaluate_game_pack.evaluate` once before timing; **not** a live measurement). Live runs
+still need the four per-cycle functions injected (dispatch has no Python surface — native
+`W101ActionProvider`/`DesktopInputActuator` is the live path) plus target identity, countdown,
+cancellation, takeover and cleanup. Do not report stub timings as reaction latency.
+
+### 3. G9 second-game proof (Dodge)
+Root added offline adapter seams: `ProjectMaelstrom/Utilities/DodgeAdapter.cs` implements
+identity/perception/action/adapter with injected bindings (5/5 tests, no client contact).
+Still needed: a write-capable operation taking an admitted `GameInputLease` under owner scope,
+client attach, bounded pulses (≤200 ms), survivability outcome from independent observation,
+and retirement of the parallel `DodgeLiveRun`/`DodgeLivePack`/`DodgeInputPulse` controller.
+Diego data slice (from owner's saved replay): `tools/diego_game_pack.py` — candidate-only, no live proof.
+
+### 4. Memory-only wizard ID — blocked, do not force
+`tools/w101_identity.py` refuses build `12fe6958…` (`owner-profile-unreviewed`). No offline
+artifact supplies the registry RVAs/instruction bytes (gap audit: `docs/WIZARD_LIVE_IDENTITY_ATTEMPT.md`).
+Get a reviewed profile + owner approval first; never enable hooks/capture to work around it.
+
+### 5. G5 calibration params + negative datasets
+Downstream of G6 live measurements. `tools/perception_calibrator.py` has no `calib.json` yet.
+
+## Shared backend (use it, don't duplicate it)
+
+- Registry brief: `python tools/backend_brief.py --registry .local/live/backend-registry-from-claude.json`
+  (current: build `12fe…`, `inputCount=0`, `liveQualified=false`, `cleanupConfirmed=true`).
+- One offline evidence command: `python tools/post_patch_gate.py --exe <client.exe> --build 12fe…`
+  (add `--ledger`, `--environment-snapshot`, `--registry`, optional `--smoke-tools`).
+- Candidate entries gated at read time: `context(key, path=..., require_observed=False)`.
+- Bridge/report outputs from live runs should be fed through `tools/backend_adapter.py`, not
+  written into the registry by hand.
+
+## Evidence per run (relay rule 7)
+Command, exit code, log/report path, SHA-256 of artifacts. Receipt words that matter:
+`Completed`, `cleanupConfirmed: true`, `HookRestored: true`, `inputCount: 0` for look/watch,
+`liveQualified: false` for candidates. Never infer success from an operation no longer active.
+
+## Hard stops (handling guide §6)
+More than one candidate window; PID/start-tick/hash/pin change; recovery warning or non-zero
+input guard; loading or disconnect; unexpected foreground change; refused frame; unverified
+cleanup; anything needing coordinate/speed/movement-state mutation or server-bound data.
+No snacks, client restart, volume, Crown Shop, or unattended background jobs. Owner takeover
+(stop / mouse movement / Escape) always wins.
+
+## Root's offline work (committed, no live)
+Adapter seams + scheduler binding, backend registry/adapter/watch/brief/gate/ledger CLI, PE
+preflight + host telemetry + vision fusion, engine parity pins (units/critical/DoT), wizard
+profile + auto-populate, Diego pack from owner replay, Dodge adapter seams, qualification
+runbook, identity-profile gap audit. Claims: see `docs/coordination/claims.json`.
+Root will not do live work while the owner is in-game; flag anything blocked back here.
