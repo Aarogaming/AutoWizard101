@@ -40,3 +40,18 @@ retire the parallel Dodge controller (DodgeLiveRun/Pack/InputPulse) into the sha
 
 ## Claim(s)
 - Register on first concrete slice.
+
+## Offline second-game data slice — Dueling Diego (2026-11-25, no live)
+
+`tools/diego_game_pack.py` builds a schema-2 data-only pack from the **owner's saved guided-burst
+replay** (`.local/diego-observer/reduced-cues-20261122/four-poses/replay.json`), not tutorial
+stills. Training labels (Diego, Barrel) become states; actions use the documented native
+player keys A/S/D (attack heights, 143 ms) and W (forward jump, 100 ms) from
+`W101DuelingDiegoPlay.cs` / `DodgeInputPulse.cs`. Held-out `diegoOK`/`barrelOK` observations
+produce resolved `action` proposals through `game_packs.propose_for_observation`.
+4/4 tests; pack written to `.local/diego-observer/diego-game-pack/pack.json`.
+Facts ingested into the backend registry as **candidate** entries
+(`context(..., require_observed=False)` to read them) — qualification is not live proof.
+
+This is a data/contract slice only. It does not dispatch input, attach a client or qualify a
+game outcome; the live G9 DoD (Dodge adapter + write-capable operation) remains unstarted.
