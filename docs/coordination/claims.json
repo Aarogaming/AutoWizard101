@@ -6306,11 +6306,13 @@
     },
     {
       "task_id": "COMBAT-ENGINE-RECON-M1",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "W101-DUELING-DIEGO",
-      "owned_paths": [],
-      "notes": "2026-11-25 M1: combat audit + engine comparison/reconciliation. | 2026-11-25: comparison test file handed to COMBAT-ENGINE-SETTLE-M3 (M3 supersedes M1 on that path). | comparison doc handed to M3."
+      "owned_paths": [
+        "docs/W101_COMBAT_EVAL_COMPARE.md"
+      ],
+      "notes": "2026-11-25 M1: combat audit + engine comparison/reconciliation. | 2026-11-25: comparison test file handed to COMBAT-ENGINE-SETTLE-M3 (M3 supersedes M1 on that path). | comparison doc handed to M3. | Released 2026-11-25: superseded by COMBAT-ENGINE-SETTLE-M3 (doc+tests now owned there)."
     },
     {
       "task_id": "COMBAT-M2-OBSERVE-01",
