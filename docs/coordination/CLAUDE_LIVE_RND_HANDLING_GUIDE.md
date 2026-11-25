@@ -235,3 +235,97 @@ a server. I do not feed snacks, restart the client, change volume, touch the Cro
   (old participant pointer, old spell pointer, reading `checked`) each fail the tests.
 - **Not done, needs owners:** apply the patch and update `W101CombatRuntime.FieldReaderSha256` plus rebuild (coordinator); change the hard-coded layout
   selection in `w101_ui_tree.py` (reviewed change); a paired live combat observation on 12fe6958 under explicit owner scope. Combat context stays off.
+
+### 2026-11-25 - step 6, follow-up on the 76 open hypotheses (offline; a screen-only recording of the owner's Morganthe fight ran meanwhile)
+
+- **Callee flags (3):** `QuestHelperThread::FindPathToClosestGoal` and two `WhirlyBurlyBehavior` methods call a different new function than the code shift predicts.
+  Byte comparison in the installed client: both candidates are MSVC one-node allocators whose reachable path (count 1) is identical; the differences sit on the
+  over-maximum error path. -> `holds`.
+- **String flags (10):** 3 empty-string recovery artifacts with length argument 0 -> `holds`; 2 string-relative pointer expressions and 5 functions that grew
+  in ways that look like different inlining or merged function boundaries stay `investigating`.
+- **Residual 50 (read-only subagent, 4 verdicts spot-checked by me, all agreed):** 34 artifact, 10 real, 6 unsure. Real and behavioural ->
+  `broken`: `PotionButton::HandleOnZoneLoaded` (members moved one 8-byte slot, same base-class growth) and `SettingsWindow::HandleSoundEnabledChanged`
+  (locale loop now 7 iterations, was 4). Real but log-line-number only (7 `PermanentShop` methods) -> `holds`; `PermanentShop::Exit` stays open (a call lost
+  its "CameraZoom" string argument). 29 artifacts -> `holds`; 5 artifacts resting on indirect evidence and the 6 unsure stay `investigating`.
+- **Ledger now:** 429 `holds`, 32 `investigating`, 8 `broken`, 3 `open`; 43 of 472 block promotion. Backups `.local/hypothesis-ledger-12fe6958.before-*-20261125.json`.
+  Verdicts and evidence: `.local/claude-runs/20261125-all-review/residual50/verdicts.json`.
+
+### 2026-11-25 - INCIDENT: forward/back movement stopped working during the loading-bracketed quest recording (run stopped; owner restarted the client)
+
+- **What ran:** `.local/claude-runs/quest-segments/run-segments.ps1` (run dir `20261125-run1`): sequential `ui-tree-watch --include-pose-context
+  --include-quest-context` windows (8 windows, 2:54:26-2:56:32 PM) plus `--teaching-record` (video + observed keys, telemetry off). No input was sent.
+- **Symptom (owner):** after the load from `WC_Headmistress_House` into `WC_Hub`, W/S did nothing while A/D, Space and Escape worked. It persisted after every
+  Maelstrom process had exited (stop at 2:56:31; all 8 windows `CleanupConfirmed`/`HookRestored`; input guard `0`; no keys held at OS level). The owner
+  restarted the client.
+- **Most likely cause (not proven):** `--include-pose-context` installs wizwalker's `PlayerHook` (`w101_ui_tree.py` `pose()`, body in `w101_pose_reader.py`
+  `player_hook`): a 5-byte jump over `movsd xmm0,[rax+0x58]` in a position-copy routine. On 12fe6958 the single match is at `0x1417a11aa`, inside an
+  unexported function just before `NetworkMovementBehavior::UpdateBehavior`, in the code stretch this patch changed (+0x10c0 insertion region). The controller
+  hooked and unhooked it every window while the owner walked. Restoration was verified each time, so if the hook caused this it did so by game state set
+  while it was active (or a race at install/remove), not by leftover code. Coincidence (a game bug after the zone transition, remote-desktop input) is not
+  ruled out. Movement worked inside the house with the same hooks active, which also argues against a simple permanent patch.
+- **Earlier evidence did not cover this:** my step-2 pose read on 12fe6958 was taken while the wizard stood idle, and Codex's pose work was on 818dbe66.
+- **Hard stops added:** no `--include-pose-context`, `navigation-visit` with pose, moving-pose streams, or any other `PlayerHook` (movement-code hook) on
+  12fe6958 until the hooked function is decompiled in both builds and reviewed. No repeated hook cycling while the owner is moving. Observation that hooks
+  only the UI root window (module-observe, quest-only ui-tree-watch, teaching telemetry) is a separate hook site and is not covered by this incident, but
+  any live observation now needs the owner's go per run again.
+
+#### Incident follow-up: offline review of the hooked function (2026-11-25)
+
+- **Method:** read-only Ghidra script `DecompileHookSite.java` (in `C:\Users\aarog\ghidra-tools\scripts\`, run with `-noanalysis -readOnly`) on both projects;
+  output `hook-site-patch-12fe6958-e.txt` and `hook-site-w101-client.txt` in `C:\Users\aarog\ghidra-tools\projects\`. The old project's program is
+  818dbe66 (SHA-256 printed by the script).
+- **The hooked function did not change.** 818dbe66 `FUN_1417a0090` and 12fe6958 `FUN_1417a1150`: same 0xd9-byte body and instruction sequence, hook site
+  at +0x5a in both, decompiled C identical after removing addresses; the function moved +0x10c0 with its region. It is a virtual position getter referenced
+  only from 9 vtables: copy position from `[this+0x1b8]`'s body (+0x58/+0x60, under a shared-pointer reference) or from its own fields (+0xa8..+0xb0).
+- **The hook is register- and flag-transparent:** `pushfq; push rcx; mov ecx,[rax+0x474]; cmp ecx,8; jne; mov [export],rax; pop rcx; popfq;` then the
+  displaced `movsd xmm0,[rax+0x58]` and a jump back. No calls; only the export slot is written. Statically it cannot change what the getter returns.
+- **Timeline from the run's own recordings (UTC):** W held 19:54:48-49; X then 11 Space presses (a quest dialogue) 19:54:50-52; pose jumped about 557 units
+  between 19:54:43 and 19:55:01 (more than the single 0.9 s W press explains); position then frozen through windows 2-4 despite W/S/arrow taps from
+  19:55:13; X on a door 19:55:21 and a load into WC_Hub about 19:55:37-55; frozen again in the Commons. Every W/S key-down has a matching key-up at the
+  OS-hook level, no injected events, nothing held at the end. So movement broke inside the house, before the zone load, somewhere in 19:54:49-19:55:13.
+- **Verdict:** the "hook changed movement code" mechanism is not supported statically. Two candidates remain in the failure interval: the scripted quest
+  dialogue (with an apparent relocation; game-side movement locks after scripted sequences are a known class of client bug) and window 2's pose-hook
+  cycle (install/remove race; low probability, no crash observed). The data cannot separate them. The hard stop stays (fail closed) until a controlled,
+  owner-supervised test exercises pose reads while walking with no dialogue or cutscene.
+
+## 8. Planned: supervised pose walk test (not run; needs the owner present and a go in chat)
+
+**Question it answers:** did the pose-context `PlayerHook` break W/S movement on 2026-11-25, or did the quest dialogue? It isolates the hook: no dialogue,
+no cutscene, no zone change, no teaching recorder.
+
+- **Who:** the owner plays (walks); Claude runs one controller and watches; nobody else drives the client. **Where:** a quiet spot in a single zone with
+  no NPC prompts nearby (for example the owner's dorm or an empty Wizard City side street), out of combat. **Client:** current build `12fe6958`, freshly
+  restarted is fine; identity is re-read at start.
+- **Controller:** `.local/claude-runs/quest-segments/pose-walk-test.ps1 -RunDir <new dir> -Windows 10 -Seconds 15` (about 3 minutes). Sequential
+  `ui-tree-watch --include-pose-context` windows, one owner at a time, no input sent, no recorder. Each window logs exit, cleanup, loading, dialogue/menu
+  state, position, zone and distance moved since the previous window.
+- **Phases:**
+  1. *Baseline (no Maelstrom running):* the owner walks forward/back for about 20 s and confirms W/S work.
+  2. *Hook test:* Claude starts the controller; the owner keeps walking continuously (W, S, turning) in the quiet spot for the whole run and reports at
+     once if W or S stop responding.
+  3. *After:* with the controller finished, the owner walks again for about 20 s and confirms W/S.
+- **Stop rules:** the owner says stop (Claude writes `stop.request`; the running window cancels with hook restoration) or the controller stops itself on a
+  non-zero exit, unconfirmed cleanup, a busy input guard, a client change, any loading screen, or any dialogue/menu state. If movement breaks, no further
+  window runs; the owner restarts the client if needed.
+- **Reading the result:**
+  - *Movement breaks during phase 2* (owner report, plus positions that stop changing while the owner holds W): the hook is implicated. Pose context stays
+    banned on 12fe6958 and the hook mechanism gets a deeper review (install/remove race, the +0x474 marker read on non-ActorBody objects).
+  - *All 10 windows complete, positions keep changing, W/S fine in phases 2 and 3:* the hook is unlikely to be the cause (10 hook cycles while walking,
+    versus the 2 that preceded the original failure). Pose context can be re-admitted for supervised use; the quest-dialogue relocation becomes the main
+    suspect for the incident. Not a proof: a rare race could still exist.
+  - *Stopped early for loading/dialogue/menu:* inconclusive; rerun in a quieter spot.
+- **Evidence kept:** `walk-test.jsonl` (per-window record), each operation's `ui-result.json` and `ui-observations.jsonl`, and the owner's reports quoted
+  in the run log here.
+
+### 2026-11-25 - section 8 walk test, run 1 (owner: "Run it now"; owner walking; run dir `.local/claude-runs/quest-segments/20261125-walktest1`)
+
+- **Client:** restarted client PID 66616, build `12fe6958`. Baseline: the owner had just confirmed W/S worked after the restart.
+- **Result:** 7 pose-hook cycles (20:14:07-20:16:12 UTC), every window exit 0 with `CleanupConfirmed`/`HookRestored`, input guard `0` after. Zone
+  `Polaris/Interiors/PL_Z00_MidnightInn`; position changed between windows by 1,563 / 203 / 1,038 / 1,112 units (windows 2-5, including a climb to z 82),
+  0 in window 6 (the owner was typing a message to Claude; facing also unchanged), then window 7 saw a loading screen as the owner walked out of the inn
+  into `Polaris/PL_Z00_Walruskberg` (6,740 units), which the one-zone stop rule ended. Walking out of the door after cycle 6 shows W still worked.
+- **Reading:** movement survived 7 hook cycles while walking, against 2 cycles before the original failure. Per the plan this makes the hook an unlikely
+  cause and points at the quest-dialogue relocation, but it is not proof: 7 cycles cannot rule out a rare install/remove race, and the run stopped at 7 of
+  10 windows. Phase 3 (an after-walk confirmation) was not separately reported; the walk through the door stands in for it.
+- **Status of the hard stop:** narrowed, not lifted by Claude: pose context may be used again only in supervised runs the owner approves per run, never
+  cycled during scripted dialogue or cutscenes, and never unattended, until more cycles accumulate without incident.
