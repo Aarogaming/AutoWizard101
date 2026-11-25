@@ -1,4 +1,11 @@
-"""Generate portable synthetic report fixtures with unchanged observer payloads."""
+"""Generate portable synthetic report fixtures with unchanged observer payloads.
+
+Run in the isolated vision env that carries PIL + cv2 + numpy (the default python and the
+legacy env lack PIL):
+    .local/envs/dance/Scripts/python.exe tools/build_diego_fixtures.py --output <empty-dir>
+The committed set (tools/fixtures/diego_observer/v1) is pinned evidence: regenerate into a
+scratch directory and compare manifests before any promotion; never overwrite it in place.
+"""
 
 import argparse
 import copy
