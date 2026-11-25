@@ -1,0 +1,61 @@
+# Backend Context Registry — architecture (proposed 2026-11-25)
+
+Goal: one qualified, versioned registry that holds **all** backend context (wizard profile,
+observed variables, counters, timers, environments, pinned builds). A single reviewed
+**memory→registry adapter** populates it; every consumer reads from the registry. After a
+game patch, update the adapter once — consumers do not change.
+
+## Existing pieces we reuse
+
+| Piece | Role | Reuse? |
+|---|---|---|
+| `tools/game_knowledge_db.py` (sqlite) | immutable game knowledge (spells, areas, routes) | keep separate; registry = live/mutable context |
+| `W101FactsStore` / `w101_bg_facts.py` | qualified facts (Observed/Candidate/Unknown, TTL) | qualification vocabulary + freshness rules |
+| `JobDeckWire` / `JobDeckHost` | named-pipe IPC, CurrentUserOnly | transport option for broadcasting |
+| `w101_identity.py` | reviewed memory-only identity extraction | adapter input (fails closed on unreviewed builds) |
+| `wizard_onboarding.py` | profile auto-populate from reviewed identity + backend stats | adapter input |
+
+## Registry entry contract
+
+Every entry: `{value, qualification, source, observedUtcTicks, buildSha256}`.
+- qualification ∈ `observed | candidate | unknown`; unknown never enters the registry.
+- `buildSha256` pins the exact client image; entries from a different build are quarantined.
+- `version` increments on every accepted ingest; a change event names the key and old/new qualification.
+
+## Adapter flow (one reviewed path)
+
+```
+reviewed memory reads (w101_identity / combat reader / stats)
+   -> normalize to entries (qualified, build-pinned)
+   -> registry.ingest()  -> version++ -> broadcast(events)
+   -> consumers (C# via pipe, Python via file watch) read registry.get(key)
+```
+
+## Broadcast options (decision)
+
+- **A — atomic file + version/watch (chosen first)**: registry is a JSON file; consumers watch
+  file/version. Cross-language (C#/Python/Rust), zero new dependencies, no open port.
+- **B — named pipe (`JobDeckWire` pattern)**: publish change events over the existing
+  CurrentUserOnly pipe. Best native C# integration; add after A proves the contract.
+- **C — loopback JSON-RPC**: cross-language but a new server surface; avoid for now.
+
+A and B are complementary: A is the source of truth, B is a notification channel.
+
+## Rollout
+
+1. `tools/backend_registry.py` + tests (this pass): registry core, qualified ingest, events.
+2. Point `wizard_onboarding.py` auto-populate at the registry.
+3. Adapter populates from reviewed memory reads when the build is qualified.
+4. Consumers migrate to registry accessors one at a time.
+
+Claims: `BACKEND-REGISTRY-01` (root).
+
+## Implemented slice (2026-11-25)
+
+- `tools/backend_registry.py`: `Registry` with qualified, build-pinned entries, version++,
+  change events, atomic save/load. `tools/tests/test_backend_registry.py`: 5/5.
+- `tools/wizard_onboarding.py --registry <path>`: auto-populated profile is ingested into
+  `wizard.profile` with qualification `observed`; `tools/tests/test_wizard_onboarding.py`: 5/5.
+- CLI smoke: auto-populate -> registry file -> `Registry.get('wizard.profile')` verified.
+- Not implemented yet: pipe broadcast transport, consumer migration, other entry kinds
+  (counters/timers/environments). Those need owner direction per the rollout above.

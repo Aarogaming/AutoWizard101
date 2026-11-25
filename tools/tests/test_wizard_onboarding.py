@@ -59,5 +59,56 @@ class PopulateTests(unittest.TestCase):
         )
 
 
+class RegistryIngestTests(unittest.TestCase):
+    def observed(self):
+        return {
+            "status": "observed",
+            "characterKey": KEY,
+            "source": "client-object-registry-v1",
+        }
+
+    def test_auto_populate_ingests_into_registry(self):
+        import io
+        import sys as _sys
+        import tempfile
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        from backend_registry import Registry
+        from wizard_onboarding import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            identity = Path(tmp) / "identity.json"
+            stats = Path(tmp) / "stats.json"
+            registry_path = Path(tmp) / "registry.json"
+            identity.write_text(
+                json.dumps({**self.observed(), "buildSha256": "build1"})
+            )
+            stats.write_text(json.dumps({"school": "Fire", "level": 7}))
+            argv = [
+                "onboard",
+                "--identity",
+                str(identity),
+                "--stats",
+                str(stats),
+                "--registry",
+                str(registry_path),
+            ]
+            with mock.patch.object(_sys, "argv", argv):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    code = main()
+            self.assertEqual(code, 0, out.getvalue())
+            self.assertEqual(json.loads(out.getvalue())["ok"], True)
+            registry = Registry.load(registry_path)
+            self.assertEqual(
+                registry.get("wizard.profile")["Name"], "character:" + KEY[:12]
+            )
+            self.assertEqual(
+                registry.entry("wizard.profile")["qualification"], "observed"
+            )
+            self.assertEqual(registry.build_sha256, "build1")
+
+
 if __name__ == "__main__":
     unittest.main()

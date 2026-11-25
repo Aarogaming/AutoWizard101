@@ -56,6 +56,12 @@ def main() -> int:
     ap.add_argument("--identity", required=True, type=Path)
     ap.add_argument("--stats", type=Path, default=None)
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument(
+        "--registry",
+        type=Path,
+        default=None,
+        help="ingest the profile into a backend registry",
+    )
     args = ap.parse_args()
     try:
         identity = json.loads(args.identity.read_text(encoding="utf-8"))
@@ -72,6 +78,31 @@ def main() -> int:
             json.dumps(result["profile"], indent=2) + "\n", encoding="utf-8"
         )
         print("profile written: " + str(args.out))
+    if args.registry and result["ok"]:
+        from backend_registry import Registry
+
+        registry = (
+            Registry.load(args.registry)
+            if args.registry.is_file()
+            else Registry("w101")
+        )
+        build = identity.get("buildSha256") or "unknown-build"
+        events = registry.ingest(
+            {
+                "wizard.profile": {
+                    "value": result["profile"],
+                    "qualification": "observed",
+                    "buildSha256": build,
+                }
+            },
+            "wizard_onboarding",
+            build,
+        )
+        registry.save(args.registry)
+        result["registry"] = str(args.registry)
+        result["events"] = events
+    if "registry" in result:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
     else:
         print(text)
     return 0 if result["ok"] else 1
