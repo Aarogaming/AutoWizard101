@@ -4,6 +4,17 @@ namespace ProjectMaelstrom.Tests;
 
 public class VideoFileInspectionTests
 {
+    [Theory]
+    [InlineData(60, 30)]
+    [InlineData(300, 100)]
+    [InlineData(600, 180)]
+    [InlineData(1200, 400)]
+    [InlineData(1800, 600)]
+    public void VerificationBudgetScalesForCombatLengthRecordings(int recorded, int expected)
+    {
+        Assert.Equal(TimeSpan.FromSeconds(expected), VideoFileInspection.VerificationBudget(TimeSpan.FromSeconds(recorded)));
+    }
+
     [Fact]
     public void ReadsActualFrameCountAndDurationFromProbeReport()
     {

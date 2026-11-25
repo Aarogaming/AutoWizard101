@@ -13,7 +13,10 @@ internal sealed record VideoFileInspection(long Frames, double DurationSeconds, 
             throw new InvalidDataException($"Video contains {Frames} frames, but {submitted} were submitted.");
     }
 
-    public static async Task<VideoFileInspection> InspectAsync(string ffprobe, string videoPath)
+    internal static TimeSpan VerificationBudget(TimeSpan duration) =>
+        TimeSpan.FromSeconds(Math.Clamp(duration.TotalSeconds / 3, 30, duration.TotalMinutes <= 10 ? 180 : 600));
+
+    public static async Task<VideoFileInspection> InspectAsync(string ffprobe, string videoPath, TimeSpan? timeout = null)
     {
         var info = new ProcessStartInfo(ffprobe)
         {
@@ -27,7 +30,7 @@ internal sealed record VideoFileInspection(long Frames, double DurationSeconds, 
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Video inspection did not start.");
         var output = process.StandardOutput.ReadToEndAsync();
         var errors = process.StandardError.ReadToEndAsync();
-        try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30)); }
+        try { await process.WaitForExitAsync().WaitAsync(timeout ?? TimeSpan.FromSeconds(30)); }
         catch (TimeoutException)
         {
             try { process.Kill(true); } catch (InvalidOperationException) { }

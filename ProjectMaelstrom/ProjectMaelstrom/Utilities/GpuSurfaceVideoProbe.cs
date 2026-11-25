@@ -17,8 +17,12 @@ internal static class GpuSurfaceVideoProbe
 
     public static async Task RunAsync(GameWindow target, string directory, TimeSpan duration, bool warm = false, bool direct = false, CancellationToken stop = default, Action? onFirstFrame = null,
         Action<double, double>? onCaptureStarted = null, Action<double>? onCaptureStopped = null, bool allowRateConvertedOutput = false,
-        Func<Task>? prepareSidecars = null)
+        Func<Task>? prepareSidecars = null, CaptureFramePublisher? framePublisher = null, WorkspaceCapture? sharedCapture = null,
+        Func<Task>? onCaptureReleased = null)
     {
+        if (sharedCapture is not null && (!direct || framePublisher is not null || !GameWindows.SameIdentity(target, sharedCapture.Target)))
+            throw new ArgumentException("The recording needs the same selected-window capture source.", nameof(sharedCapture));
+        sharedCapture?.CheckTarget();
         if (Directory.Exists(directory) || File.Exists(directory)) throw new IOException("Choose a new probe folder.");
         Directory.CreateDirectory(directory);
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -26,7 +30,7 @@ internal static class GpuSurfaceVideoProbe
         cancel.CancelAfter(duration + TimeSpan.FromSeconds(30));
         if (warm)
         {
-            var size = WindowObserver.GetCaptureSize(target);
+            var size = sharedCapture?.Size ?? WindowObserver.GetCaptureSize(target);
             await EncoderWarmupProcess.RunAsync(size.Width, size.Height, cancel.Token);
         }
         if (prepareSidecars != null) await prepareSidecars().ConfigureAwait(false);
@@ -42,9 +46,10 @@ internal static class GpuSurfaceVideoProbe
         double? latestTime = null;
         var terminalFrameAdded = false;
         // Allow setup time, then measure the requested duration from the first captured frame.
-        await using var observer = new WindowObserver(target, framePoolCapacity: poolCapacity);
-        var width = observer.Width;
-        var height = observer.Height;
+        await using var observer = sharedCapture is null ? new WindowObserver(target, framePoolCapacity: poolCapacity) : null;
+        var sourceSize = sharedCapture?.Size ?? new Size(observer!.Width, observer.Height);
+        var width = sourceSize.Width;
+        var height = sourceSize.Height;
         var encoded = VideoGeometry.EncodedSize(width, height);
         var properties = VideoEncodingProperties.CreateUncompressed(MediaEncodingSubtypes.Bgra8, (uint)width, (uint)height);
         properties.FrameRate.Numerator = 60;
@@ -58,19 +63,27 @@ internal static class GpuSurfaceVideoProbe
         double? origin = null;
         var sequence = 0;
         var processed = 0;
+        var readback = new CaptureSurfaceReadback(sourceSize, cancel.Token);
+        IDisposable? sharedVideo = null;
+
         void Accept(Direct3D11CaptureFrame frame)
         {
-            if (cancel.IsCancellationRequested) { frame.Dispose(); return; }
+            using var lease = new SharedLease<Direct3D11CaptureFrame>(frame);
+            AcceptBorrowed(lease, frame.SystemRelativeTime.TotalMilliseconds);
+        }
+
+        void AcceptBorrowed(SharedLease<Direct3D11CaptureFrame> lease, double time)
+        {
+            if (cancel.IsCancellationRequested) return;
             var entered = FrameTimeline.TimestampMs();
             try
             {
-                var time = frame.SystemRelativeTime.TotalMilliseconds;
                 if (captured.Count == 0) { firstFrameWatch.Cancel(); cancel.CancelAfter(duration); onCaptureStarted?.Invoke(time, entered); onFirstFrame?.Invoke(); }
                 captured.Add(time);
                 deliveryDelays.Add(entered - time);
-                var lease = new SharedLease<Direct3D11CaptureFrame>(frame);
+                framePublisher?.Offer(captured.Count, time, sourceSize, lease, readback.CopyAsync);
                 var retained = lease.Retain();
-                var queued = new TimedFrame(lease, time);
+                var queued = new TimedFrame(lease.Retain(), time);
                 if (queue.TryWrite(queued))
                 {
                     var previous = latestFrame;
@@ -82,6 +95,7 @@ internal static class GpuSurfaceVideoProbe
             }
             finally { callbackDurations.Add(FrameTimeline.TimestampMs() - entered); }
         }
+        void CaptureFailed(Exception error) { sourceFailure = error; queue.Complete(error); cancel.Cancel(); }
         source.Starting += (_, args) => args.Request.SetActualStartPosition(TimeSpan.Zero);
         source.SampleRequested += async (_, args) =>
         {
@@ -139,7 +153,12 @@ internal static class GpuSurfaceVideoProbe
                 if (!prepared.CanTranscode) throw new InvalidOperationException("Windows encoder unavailable: " + prepared.FailureReason);
                 if (direct)
                 {
-                    observer.SetSurfaceReceiver(Accept, error => { sourceFailure = error; queue.Complete(error); cancel.Cancel(); });
+                    if (sharedCapture is not null)
+                    {
+                        sharedVideo = sharedCapture.AttachVideo(AcceptBorrowed, CaptureFailed);
+                        sharedCapture.Start();
+                    }
+                    else observer!.SetSurfaceReceiver(Accept, CaptureFailed);
                 }
                 producer = Task.Run(async () =>
                 {
@@ -149,12 +168,16 @@ internal static class GpuSurfaceVideoProbe
                         {
                             if (direct)
                             {
-                                if (!GameWindows.IsCurrent(target)) throw new InvalidOperationException("Game disconnected.");
-                                if (GameWindows.Minimized(target)) throw new InvalidOperationException("Game is minimized.");
+                                if (sharedCapture is not null) sharedCapture.CheckTarget();
+                                else
+                                {
+                                    if (!GameWindows.IsCurrent(target)) throw new InvalidOperationException("Game disconnected.");
+                                    if (GameWindows.Minimized(target)) throw new InvalidOperationException("Game is minimized.");
+                                }
                                 await Task.Delay(250, cancel.Token);
                                 continue;
                             }
-                            var frame = await observer.ReadSurfaceAsync();
+                            var frame = await observer!.ReadSurfaceAsync();
                             if (frame == null) { await observer.WaitForFrameAsync(cancel.Token); continue; }
                             Accept(frame);
                         }
@@ -163,7 +186,8 @@ internal static class GpuSurfaceVideoProbe
                     catch (Exception ex) { sourceFailure = ex; queue.Complete(ex); }
                     finally
                     {
-                        if (direct) observer.SetSurfaceReceiver(null, null);
+                        if (direct) observer?.SetSurfaceReceiver(null, null);
+                        sharedVideo?.Dispose();
                         stoppedAtMs = FrameTimeline.TimestampMs();
                         onCaptureStopped?.Invoke(stoppedAtMs.Value);
                         if (latestFrame != null && latestTime.HasValue && stoppedAtMs.Value - latestTime.Value > 50 && sourceFailure == null && callbackFailure == null && firstFrameFailure == null)
@@ -182,6 +206,7 @@ internal static class GpuSurfaceVideoProbe
                         latestFrame?.Dispose();
                         latestFrame = null;
                         queue.Complete();
+                        if (framePublisher is not null) await framePublisher.CompleteAsync().ConfigureAwait(false);
                     }
                 });
                 var watchdog = Task.Run(async () =>
@@ -203,8 +228,10 @@ internal static class GpuSurfaceVideoProbe
                 if (!inFlight.IsEmpty || processed != submitted.Count) throw new InvalidOperationException("The encoder did not release all captured surfaces.");
                 await stream.FlushAsync();
             }
+            if (onCaptureReleased is not null) await onCaptureReleased().ConfigureAwait(false);
             var ffmpeg = VideoTools.FindFfmpeg(AppContext.BaseDirectory, Environment.GetEnvironmentVariable("PATH")) ?? throw new InvalidOperationException("ffprobe is needed to inspect the result.");
-            var inspection = await VideoFileInspection.InspectAsync(Path.Combine(Path.GetDirectoryName(ffmpeg)!, "ffprobe.exe"), path);
+            var inspection = await VideoFileInspection.InspectAsync(Path.Combine(Path.GetDirectoryName(ffmpeg)!, "ffprobe.exe"),
+                path, VideoFileInspection.VerificationBudget(duration));
             // Resizing an odd surface can introduce frame-rate conversion in Windows.
             // Preserve the source/submission/decoded clocks even when strict verification rejects it.
             GameExperiments.WriteAtomic(Path.Combine(directory, "source-timestamps.json"), new
@@ -272,13 +299,16 @@ internal static class GpuSurfaceVideoProbe
         finally
         {
             cancel.Cancel();
-            if (direct) observer.SetSurfaceReceiver(null, null);
+            if (direct) observer?.SetSurfaceReceiver(null, null);
+            sharedVideo?.Dispose();
             queue.Complete();
             if (producer != null) { try { await producer; } catch { } }
+            if (framePublisher is not null) await framePublisher.CompleteAsync().ConfigureAwait(false);
             latestFrame?.Dispose();
             latestFrame = null;
             try { await foreach (var frame in queue.ReadAllAsync()) frame.Dispose(); } catch { }
             foreach (var id in inFlight.Keys) if (inFlight.TryRemove(id, out var held)) held.Frame.Dispose();
         }
     }
+
 }

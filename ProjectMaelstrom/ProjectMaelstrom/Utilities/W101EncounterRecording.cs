@@ -1,0 +1,179 @@
+using System.Text.Json;
+
+namespace ProjectMaelstrom.Utilities;
+
+/// <summary>One continuous video with independently bounded, sequential UI reads.
+/// This operation only observes. The backend owns its reviewed hook restoration.</summary>
+internal static class W101EncounterRecording
+{
+    internal const int MaximumEncounterSeconds = 30 * 60;
+
+    private sealed record CaptureStart(double SourceTimeMs, double HostTimeMs, DateTime Utc);
+    private sealed record ObserverWindow(DateTime StartedUtc, OperationReceipt Receipt);
+
+    internal static async Task<bool> RunAsync(string workspace, GameWindow window, int maximumSeconds, string output,
+        CaptureOcrOptions? ocrOptions = null)
+    {
+        if (!SupportsDuration(maximumSeconds))
+            throw new ArgumentOutOfRangeException(nameof(maximumSeconds));
+        if (ocrOptions is { Valid: false }) throw new ArgumentOutOfRangeException(nameof(ocrOptions));
+        if (Directory.Exists(output) || File.Exists(output))
+            throw new IOException("Choose a new encounter recording directory.");
+
+        var target = WizwalkerTarget.FromWindow(window);
+        var launch = WizwalkerLaunch.FromWorkspace(workspace) with { Worker = Path.Combine(workspace, "tools", "w101_ui_tree.py") };
+        Directory.CreateDirectory(output);
+        var backend = Path.Combine(output, "backend");
+        var videoDirectory = Path.Combine(output, "video");
+        var stopFile = Path.Combine(output, "stop.request");
+        var readyFile = Path.Combine(output, "recording-ready.json");
+        await using var scheduler = new OperationScheduler(backend);
+        using var videoStop = new CancellationTokenSource();
+        using var observerStop = new CancellationTokenSource();
+        await using var framePublisher = ocrOptions is null ? null : new CaptureFramePublisher(W101QuestStep.TargetBinding(target));
+        var firstFrame = new TaskCompletionSource<CaptureStart>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lastFrame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var windows = new List<ObserverWindow>();
+        bool ready = false, stopRequested = false;
+        string? videoError = null, observerError = null;
+        var admittedUtc = DateTime.UtcNow;
+        var ocr = framePublisher is not null && ocrOptions is not null
+            ? CaptureOcrFeed.RunAsync(framePublisher, ocrOptions, Path.Combine(output, CaptureOcrFeed.SnapshotName), observerStop.Token)
+            : null;
+
+        var video = GpuVideoRecording.RunAsync(window, videoDirectory, TimeSpan.FromSeconds(maximumSeconds),
+            videoStop.Token, () => { },
+            (sourceTime, hostTime) => firstFrame.TrySetResult(new(sourceTime, hostTime, DateTime.UtcNow)),
+            _ => lastFrame.TrySetResult(), framePublisher: framePublisher);
+        var monitor = MonitorStopAsync();
+        var observer = RecordBackendAsync();
+        try { await video.ConfigureAwait(false); }
+        catch (Exception error) { videoError = error.Message; }
+        finally
+        {
+            lastFrame.TrySetResult();
+            await monitor.ConfigureAwait(false);
+            await observer.ConfigureAwait(false);
+            if (framePublisher is not null) await framePublisher.CompleteAsync().ConfigureAwait(false);
+        }
+
+        GameExperiments.WriteAtomic(Path.Combine(output, "encounter.json"), new
+        {
+            schemaVersion = 1,
+            admittedUtc,
+            target = new { handle = window.Handle.ToInt64(), window.ProcessId, window.StartedUtcTicks },
+            maximumSeconds,
+            ready,
+            stopReason = stopRequested ? "requested" : videoError is null ? "duration-cap" : "recording-failed",
+            videoPath = Path.Combine(videoDirectory, "capture.mp4"),
+            videoComplete = videoError is null,
+            videoError,
+            observerError,
+            observerWindows = windows,
+            captureViews = framePublisher is null ? null : new { framePublisher.SessionId, framePublisher.Skipped, framePublisher.ReadbackError },
+            ocr = ocr is null ? null : await ocr.ConfigureAwait(false),
+            inputSent = false
+        });
+        return ready && videoError is null && observerError is null;
+
+        async Task MonitorStopAsync()
+        {
+            try
+            {
+                while (!lastFrame.Task.IsCompleted)
+                {
+                    if (File.Exists(stopFile))
+                    {
+                        stopRequested = true;
+                        videoStop.Cancel();
+                        break;
+                    }
+                    await Task.WhenAny(lastFrame.Task, Task.Delay(100)).ConfigureAwait(false);
+                }
+            }
+            finally { observerStop.Cancel(); }
+        }
+
+        async Task RecordBackendAsync()
+        {
+            try
+            {
+                var receipt = await ObserveInSequenceAsync(async stop =>
+                {
+                    var started = DateTime.UtcNow;
+                    var ticket = W101UiTreeOperation.Submit(scheduler, new(target, true), launch,
+                        uiTreeEnabled: true, durationSeconds: 60, includeCombatContext: true);
+                    using var cancellation = stop.Register(ticket.Cancel);
+                    var trace = Path.Combine(backend, "operations", ticket.Request.Id, "ui-observations.jsonl");
+                    try
+                    {
+                        while (!ready && !ticket.Completion.IsCompleted && !stop.IsCancellationRequested)
+                        {
+                            if (firstFrame.Task.IsCompletedSuccessfully && HasObserverSamples(trace))
+                            {
+                                GameExperiments.WriteAtomic(readyFile, new
+                                {
+                                    schemaVersion = 1,
+                                    utc = DateTime.UtcNow,
+                                    frame = await firstFrame.Task.ConfigureAwait(false),
+                                    observerOperationId = ticket.Request.Id
+                                });
+                                ready = true;
+                                break;
+                            }
+                            await Task.WhenAny(ticket.Completion, Task.Delay(100, stop)).ConfigureAwait(false);
+                        }
+                    }
+                    catch
+                    {
+                        ticket.Cancel();
+                        windows.Add(new(started, await ticket.Completion.ConfigureAwait(false)));
+                        throw;
+                    }
+                    var result = await ticket.Completion.ConfigureAwait(false);
+                    windows.Add(new(started, result));
+                    return result;
+                }, observerStop.Token).ConfigureAwait(false);
+                if (receipt is not null && receipt.State != OperationState.Completed &&
+                    !(receipt.State == OperationState.Cancelled && observerStop.IsCancellationRequested && HasVerifiedCleanup(receipt)))
+                    observerError = receipt.Message;
+            }
+            catch (Exception error) { observerError = error.Message; }
+            finally
+            {
+                // An active video remains useful if a later backend window fails.
+                // Before readiness there is no paired capture to begin playing into.
+                if (!ready && !video.IsCompleted) videoStop.Cancel();
+            }
+        }
+    }
+
+    internal static bool SupportsDuration(int seconds) => seconds is >= 2 and <= MaximumEncounterSeconds;
+
+    internal static async Task<OperationReceipt?> ObserveInSequenceAsync(
+        Func<CancellationToken, Task<OperationReceipt>> observe, CancellationToken stop)
+    {
+        OperationReceipt? receipt = null;
+        while (!stop.IsCancellationRequested)
+        {
+            receipt = await observe(stop).ConfigureAwait(false);
+            if (receipt.State != OperationState.Completed) break;
+        }
+        return receipt;
+    }
+
+    private static bool HasObserverSamples(string trace)
+    {
+        var info = new FileInfo(trace);
+        return info.Exists && info.Length > 0;
+    }
+
+    private static bool HasVerifiedCleanup(OperationReceipt receipt)
+    {
+        var artifact = receipt.Artifacts.FirstOrDefault(path => Path.GetFileName(path) == "ui-result.json");
+        if (artifact is null) return false;
+        using var data = JsonDocument.Parse(GameExperiments.BoundedBytes(artifact, 256 * 1024));
+        return data.RootElement.TryGetProperty("CleanupConfirmed", out var cleanup) && cleanup.ValueKind == JsonValueKind.True &&
+               data.RootElement.TryGetProperty("HookRestored", out var restored) && restored.ValueKind == JsonValueKind.True;
+    }
+}
