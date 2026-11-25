@@ -1276,3 +1276,47 @@ fn players_no_blades() -> CombatantState {
 fn players_with_blades() -> CombatantState {
     CombatantState::new(4, "Pyromancer", MagicSchool::Fire, 100.0).with_blades(vec![2.0])
 }
+
+// M3 engine-settle dump: prints the three shared scenarios so the Rust and C# numbers can
+// be compared side by side (docs/W101_COMBAT_EVAL_COMPARE.md). Prints only; no assertions.
+#[test]
+fn m3_dump_scenarios_for_comparison() {
+    let (pips, _player, enemies, hand) = s1_setup();
+    let no_blade = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let s1 = match no_blade.evaluate_turn(&pips, &hand, &players_no_blades(), &enemies) {
+        CombatDecision::PlayCard { spell_name, estimated_damage, is_lethal, .. } =>
+            format!("PlayCard {spell_name} dmg={estimated_damage:.1} lethal={is_lethal}"),
+        other => format!("{other:?}"),
+    };
+    let s2 = match no_blade.evaluate_turn(&pips, &hand, &players_with_blades(), &enemies) {
+        CombatDecision::PlayCard { spell_name, estimated_damage, is_lethal, .. } =>
+            format!("PlayCard {spell_name} dmg={estimated_damage:.1} lethal={is_lethal}"),
+        other => format!("{other:?}"),
+    };
+    let expensive =
+        CombatCardCandidate::new(0, "Disintegrate", MagicSchool::Fire, 10, SpellCardType::DamageSingle)
+            .with_damage(400.0);
+    let s3 = match no_blade.evaluate_turn(&pips, &[expensive], &players_no_blades(), &enemies) {
+        CombatDecision::Pass { reason } => format!("Pass reason={reason}"),
+        other => format!("{other:?}"),
+    };
+    println!("M3-RUST S1={s1}");
+    println!("M3-RUST S2={s2}");
+    println!("M3-RUST S3={s3}");
+}
+
+// M3 unit contract: Rust blades are FRACTIONAL (0.35 == +35%). The C# engine stores the
+// same blade as Percent (35.0). Values crossing the boundary must be converted, never
+// copied — a raw 35.0 here would be +3500%. See docs/W101_COMBAT_EVAL_COMPARE.md (M3).
+#[test]
+fn m3_pinning_blade_unit_is_fractional() {
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let card =
+        CombatCardCandidate::new(0, "Firecat", MagicSchool::Fire, 4, SpellCardType::DamageSingle)
+            .with_damage(60.0);
+    let enemies = vec![CombatantState::new(0, "Hubert", MagicSchool::Life, 10000.0)];
+    let base = evaluator.estimate_damage(&card, &[], &enemies[0]);
+    let one_blade = evaluator.estimate_damage(&card, &[0.35], &enemies[0]);
+    assert!((base - 60.0).abs() < 1e-6, "no-blade baseline: {base}");
+    assert!((one_blade - 81.0).abs() < 1e-6, "0.35 blade must be +35%: {one_blade}");
+}
