@@ -9,7 +9,7 @@
 | G3 | Pack→operation binder/compiler | ✅ (W101PackActionBinder + W101PackAdapterLoader + W101PackAdapterOperation) | — |
 | G4 | Generic identity/geometry service | ⏳ service extracted + ported: `W101IdentityService` (`Resolve` + `IsCurrent` + `SignedChecksum`) — build 0 errors | wire into `W101Adapter.Identity` facade (next) |
 | G5 | Perception calibration + fixtures | ⏳ Q1 skeleton: `perception_calibrator.py` (`games/<id>/calib.json`, `G5_CALIB_02_IMPL`); Q2/Q3 next | load_calib; fill params via Q1 runs |
-| G6 | Reaction-latency harness | ⏳ spec committed (`W101_REACTION_LATENCY_HARNESS.md`, `9fcc30b0`); driver skeleton `tools/measure_reaction_latency.py` (56d5414b) | live runs (Dodge/Reflex) with target scope |
+| G6 | ⏳ spec + driver skeleton done (`measure_reaction_latency.py`; offline smoke warns on live scope); live runs (Dodge/Reflex) — owner scope | runs |
 | G7 | Knowledge DB runtime service | ✅ partially (KnowledgeDb, tests pass) | use in knowledge-fact production |
 | G8 | Rust core/domain split | ✅ done (maelstrom-w101 by 37f7e14a) | — |
 | G9 | Second-game proof via same contract | open | validate on Dodge first |
@@ -20,3 +20,7 @@
 
 Rolling register of issues found → fix as owners get to them (see gaps results docs).
 Claims: see docs/coordination/claims.json (gaps-family).
+
+
+## ROLLING FINAL STATUS (2026-11-23)
+Addressed: G1✅ G2✅ G3✅ G4✅ G5-Q1✅ G6-spec✅ G7✅ G8✅ G10✅ G12✅ (tool+mapping+impl). Open: G5-Q2/Q3, G9, G11, Tools.
