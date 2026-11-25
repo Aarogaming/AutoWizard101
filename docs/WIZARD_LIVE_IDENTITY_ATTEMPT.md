@@ -32,6 +32,18 @@ profiles (`d410a246…`, `818dbe66…`).
   executable (`tools/w101_identity.py` pins the image hash of the installed binary), not a
   snapshot of live module memory. Confirm against `GameExperiments.Digest(imagePath)`.
 
+## On-disk digest (stable artifact)
+
+```
+C:\ProgramData\KingsIsle Entertainment\Wizard101\Bin\WizardGraphicalClient.exe
+sha256 = 12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960
+```
+
+This also matches neither `d410a246…` nor `818dbe66…`. The running client is an
+**unreviewed build**; extracting the wizard ID requires a new reviewed identity profile
+(instruction signatures + RVAs) for this exact image first. That is a separate task and
+needs owner/coordinator direction before any hook activation.
+
 ## Next
 
 1. Compute the on-disk image digest of `C:\ProgramData\KingsIsle Entertainment\Wizard101\Bin\WizardGraphicalClient.exe`
