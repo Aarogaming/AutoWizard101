@@ -6,103 +6,167 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
-      "task_id": "W101-PATCH-EMPTY-EVIDENCE-GATE-01",
-      "workstream_id": "W101-COMBAT",
+      "task_id": "W101-DIEGO-NATIVE-PLAY-01",
+      "workstream_id": "W101-DUELING-DIEGO",
       "owner": "root",
       "state": "active",
       "owned_paths": [
-        "tools/w101_update_hash_pipeline.py",
-        "tools/tests/test_w101_update_hash_pipeline.py"
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101DuelingDiegoPlay.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101DuelingDiegoSprites.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101DuelingDiegoPlayTests.cs",
+        "docs/coordination/results/W101-DIEGO-NATIVE-PLAY-01.md"
       ],
-      "notes": "Ensure the new patch review command signals failure with no usable baseline. Read-only inputs are synthetic exports and the existing differ. Test empty, added-only, changed-constant and matched inputs. No layout promotion or live operation."
+      "notes": "Try one native autonomous Diego run through the result. Reuse the current window capture, Fairgrounds control owner, learned pose, native matching and result reader. Shared pulse and CLI changes remain in the root opening-jump and Fairgrounds scopes. Confirm actual stage progress and Idle separately from score or a natural result."
     },
     {
-      "task_id": "W101-COMBAT-TIMELINE-REPLAY-01",
-      "workstream_id": "W101-COMBAT",
+      "task_id": "W101-DIEGO-OPENING-JUMP-01",
+      "workstream_id": "W101-DUELING-DIEGO",
       "owner": "root",
       "state": "active",
       "owned_paths": [
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatLogReplay.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101DuelingDiegoJump.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/DuelingDiegoLandingReplay.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/DodgeInputPulse.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/DuelingDiegoLandingReplayTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/DuelingDiegoPosePixelsTests.cs",
+        "docs/coordination/results/W101-DIEGO-OPENING-JUMP-01.md"
+      ],
+      "notes": "Connect one explicitly selected Diego jump to the existing Fairgrounds owner and the calibrated native pose reader. Root integrates CLI and runtime under CORE-FAIRGROUNDS-VISIT-INTEGRATION-01. A release receipt and separately observed landing are required before qualifying the jump."
+    },
+    {
+      "task_id": "W101-POTION-MOTION-BOARD-PROGRESS-02",
+      "workstream_id": "W101-POTION-MOTION",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/PotionMotionBoard.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101PotionMotionTrial.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/PotionMotionBoardTests.cs",
+        "docs/coordination/results/W101-POTION-MOTION-BOARD-PROGRESS-02.md"
+      ],
+      "notes": "Replay the last-drag captures from the four-bottle run. Keep full play moving on fresh settled grid evidence if score OCR fails. Verify the unchanged-grid recovery, using the existing planner with failed moves excluded. Keep the one-drag score contract. Offline qualification while the wizard is stocked."
+    },
+    {
+      "task_id": "W101-CONJURATION-SCORE-GAP-01",
+      "workstream_id": "W101-CONJURATION",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ConjurationMatch.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ConjurationMatchTests.cs",
+        "docs/coordination/results/W101-CONJURATION-SCORE-GAP-01.md"
+      ],
+      "notes": "Replay the assisted level-35 score gap and recover already matched cards from fresh same-round board evidence. Leave absent score readings unknown. Verify offline in a separate build after the active Fairgrounds visit releases its lease."
+    },
+    {
+      "task_id": "W101-GOAL-CARDS-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/W101GoalCards.json",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101GoalCards.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckRoutines.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeck.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101DeckbookOverlay.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101GoalCardsTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101DeckbookOverlayTests.cs",
+        "crates/maelstrom-fallback/src/bin/maelstrom-goal-plan.rs",
         "scripts/build_desktop.ps1",
         "PACKAGING.md",
-        "crates/maelstrom-core/src/combat_round.rs",
-        "crates/maelstrom-core/src/lib.rs",
-        "crates/maelstrom-w101/src/combat_coach.rs",
-        "crates/maelstrom-w101/src/combat_turn_evaluator.rs",
-        "crates/maelstrom-fallback/src/bin/maelstrom-combat-log.rs"
+        "docs/JOB_DECK.md",
+        "docs/coordination/results/W101-GOAL-CARDS-01.md"
       ],
-      "notes": "Implement read-only native scheduler combat replay and generic round effects, then compare the saved Fire Dragon action with Pass and send the saved hands through the existing Rust coach. Expose the same prepared operation as a read-only Review card. Add the reviewer to the optional Rust payload and check the staged offline card. Existing evidence is read-only. Borrow only the scoped Program.cs and JobDeckRoutines.cs registrations under root's W101-INSPECT-CURRENT-WIZARD-01 ownership. No installation, live binding, client interaction or unrelated changes."
+      "notes": "Put every contributor GoalIntent into the existing native catalog as an editable offline planning card. Reuse root-owned resource/artwork and selector scope from W101-COACH-TRANSITION-REPLAY-01, deck editor from DANCE-CAPTURE-82, and Workshop from CARD-PROTOTYPE-81. Add a default emblem and shared per-card artwork library. Keep contributor intent source read-only. Wire the Rust planner through the existing scheduler and optional Rust preview packaging. Check native and Rust parity and one isolated CLI deck. No game input."
     },
     {
-      "task_id": "CORE-PACK-REPLAY-GATE-FAILURE-01",
-      "workstream_id": "CORE-DELIVERY",
-      "owner": "root",
-      "state": "active",
-      "owned_paths": [
-        "tools/check_core_pack_contract_gates.py",
-        "tools/tests/test_check_core_pack_contract_gates.py"
-      ],
-      "notes": "Fix offline acceptance gate reporting PASS and exiting zero on invalid replay or ignored expectations. Read-only inputs: existing pack evaluator and Potion Motion fixture. Verify matching, mismatching, malformed and missing-session cases. Scope excludes native actions and live testing."
-    },
-    {
-      "task_id": "W101-COMBAT-BUILD-DIFF-LITERALS-01",
-      "state": "active",
-      "owner": "root",
+      "task_id": "W101-COACH-TRANSITION-REPLAY-01",
       "workstream_id": "W101-COMBAT",
-      "owned_paths": [
-        "tools/w101_build_diff.py",
-        "tools/tests/test_w101_build_diff.py"
-      ],
-      "notes": "Preserve numeric literals in decompile bodies. Read-only inputs: existing synthetic fixtures and archived Twoface planning evidence. Verify with focused stdlib tests and the project board. Scope excludes client attachment and layout promotion."
-    },
-    {
-      "task_id": "CORE-TRAINING-FRAME-ALIGNMENT-01",
-      "workstream_id": "CORE-DELIVERY",
       "owner": "root",
       "state": "active",
       "owned_paths": [
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/TrainingFrameAlignment.cs",
-        "ProjectMaelstrom/ProjectMaelstrom.Tests/TrainingFrameAlignmentTests.cs",
-        "docs/TRAINING_EVIDENCE_REPOSITORY.md"
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatCoachContinuity.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatCoachContinuityTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromSelectionHand.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CardArtwork.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromSelectionHandTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/SelectionHand/Galaxy.jpg",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/SelectionHand/Art/InspectWizard.jpg",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/SelectionHand/Art/Potions.jpg",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/SelectionHand/Art/CombatReview.jpg",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/SelectionHand/Art/PetDance.jpg",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/SelectionHand/Art/AutoIdle.jpg",
+        "ProjectMaelstrom/ProjectMaelstrom/ProjectMaelstrom.csproj"
       ],
-      "notes": "Offline alignment study for pairs of saved captures. Reuse the root-owned saved-frame template search. Fit from two independently located reference anchors and check additional held-out anchors. Publish hash-addressed positive and negative reports with optional parents for the same study. Program.cs dispatch uses existing root ownership. No changes to source recordings, live calibration selection, gameplay, or installed app."
+      "notes": "Use the root hover-advisory claim for saved hand evidence and root Program.cs scope for the CLI. Replay the exact Rust recommendation across visual ambiguity and fresh binding. Track advice only and preserve the strict frame renderer. Prototype an original native selection hand for existing deck documents. Apply an original anime-inspired galaxy backdrop and shared Deckbook icons, use time-based hover retargeting and verify a deterministic offline pointer sweep. Add a bordered illustration window, effect text and requirements. Preserve the existing native Deckbook renderer and add original illustration and shared requirement summaries to the live overlay's existing JobCardView under root DANCE-CAPTURE-82 ownership. No live capture or gameplay."
     },
     {
-      "task_id": "CORE-DEMONSTRATION-DRAFTS-01",
-      "workstream_id": "CORE-DELIVERY",
+      "task_id": "W101-COMBAT-HOVER-ADVISORY-01",
+      "workstream_id": "W101-COMBAT",
       "owner": "root",
       "state": "active",
       "owned_paths": [
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/TeachingDemonstrationDrafts.cs",
-        "ProjectMaelstrom/ProjectMaelstrom.Tests/TeachingDemonstrationDraftsTests.cs"
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatHandAnchors.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatHandPlacement.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatShimmerLive.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatCoachBinding.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatHandPlacementTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatCoachBindingTests.cs"
       ],
-      "notes": "Offline automatic review of one completed teaching chunk. Pair isolated human press/release events, preserve source timestamps and client pixels, correlate bounded same-context state evidence, and create undealt Workshop drafts for observed transitions. Command registration uses existing root ownership of Program.cs. No new controller, qualification or live gameplay."
+      "notes": "Build on the preserved hand-anchor edits. Use the existing root Program.cs ownership for the saved visual diagnostic call. Measure hover size and test partial instruction cues only in the read-only visual path. Model the measured shift on each side of an enlarged card, cross-check offline hover against paired control rectangles and preserve strict battle geometry checks."
     },
     {
-      "task_id": "CORE-SAVED-FRAME-SEARCH-01",
-      "workstream_id": "CORE-DELIVERY",
+      "task_id": "W101-COMBAT-COACH-ARROW-FINISH-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatShimmer.cs"
+      ],
+      "notes": "Give the shared recommendation arrow an original beveled gold finish. Check the active watcher and review its saved frames without starting another capture. Verify the styled arrow against a previously bound Rust suggestion.",
+      "release_note": "Commit e3fb125. Formatting and analyzers passed, 24 focused tests passed, and both offline previews exited 0. No current source provides a verified live Rust suggestion. Four samples from the automatic recorder yielded missing planning cues, including three verified hovered scenes. The recorder continued with zero inputs. Receipts under .local/w101-combat-coach-finish-20261125/."
+    },
+    {
+      "task_id": "W101-COMBAT-COACH-ARROW-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatShimmer.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatShimmerLive.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatShimmerTests.cs"
+      ],
+      "notes": "Replace the recommendation outline with a downward arrow and share its placement with the read-only alignment trial. Keep existing recommendation binding, CLI compatibility and input boundaries. Verify against a saved planning hand and report live status through the coordinator work log.",
+      "release_note": "Commit 374b8c4. Full native suite passed 4,833 tests. Formatting and analyzers passed. Both saved-hand previews exited 0, centering the arrow over Wild Blade and preserving all pixels on a mismatched hand. Evidence under .local/w101-combat-coach-arrow-20261124. The active recorder retained the live capture slot."
+    },
+    {
+      "task_id": "W101-AUTOMATIC-COMBAT-RECORDER-01",
+      "workstream_id": "W101-COMBAT",
       "owner": "root",
       "state": "active",
       "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101AutomaticCombatRecording.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatRecordingCues.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101AutomaticCombatRecordingTests.cs"
+      ],
+      "notes": "Build a read-only watcher and replay against saved planning, animation, loading and exit frames. Reuse the existing selected-window WorkspaceCapture and attach its encoder at a verified trigger. Borrow the narrow Program.cs and headless guide additions from existing root work. The owner authorized a bounded background trial while playing. No game input, focus request, process memory, or installation."
+    },
+    {
+      "task_id": "W101-SCREEN-ONLY-RECORDING-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101EncounterRecording.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101EncounterRecordingTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/WizwalkerLoadingWatch.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/WizwalkerLoadingWatchTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDanceMenuOcr.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/PetDanceOcrRasterTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/SavedFrameSearch.cs",
-        "ProjectMaelstrom/ProjectMaelstrom/Modules/ImageRecognition/TemplateMatcher.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/SavedFrameSearchTests.cs"
       ],
-      "notes": "Offline Image Search for saved PNGs. Reuse the capture grid, Windows OCR and existing OpenCV matcher. Add a bounded ranked template method without changing legacy matching behavior. Return source hashes, regions, search passes and distinct candidates without input. Program.cs command registration uses the existing root claim. Test geometry, synthetic duplicate templates and the retained Options frame. No live client or installed app changes."
-    },
-    {
-      "task_id": "W101-INSPECT-CURRENT-WIZARD-01",
-      "workstream_id": "CORE-DELIVERY",
-      "owner": "root",
-      "state": "active",
-      "owned_paths": [
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101InspectCurrentWizard.cs",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeck.cs",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckRoutines.cs",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckHost.cs",
-        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101InspectCurrentWizardTests.cs"
-      ],
-      "notes": "Add the interactive Inspect Current Wizard deck card and use the same scheduler routine for its CLI shortcut. Own only the selected-window eligibility seam in JobDeck.cs, coordinated with the existing root DANCE-CAPTURE-82 claim. Program changes use the existing root claim. Options recognition changes use the root W101-OPTIONS-RECOVERY-CROP-01 claim. UI-only at the calibrated sigil with verified native Idle, visible countdown, and same-owner cleanup. No backend profile bypass, movement, spell or battle entry."
+      "notes": "Expose read-only screen-only and video-plus-hook-free-loading modes on the existing encounter recorder. Reuse the loading watch under the existing scheduler when requested, with trace and cleanup evidence. Fix the shared OCR raster's padding budget after the live background pane replay exceeded it. Coordinate the scoped CLI branch and guide through root's active ownership. Verify that both modes send no inputs and preserve focus. UI-tree qualification and input remain separate."
     },
     {
       "task_id": "CORE-BORDERED-WINDOW-CHECKPOINT-01",
@@ -6108,18 +6172,6 @@
       "notes": "Owner-directed 2026-11-23: fix the Toolkit ux-init required-framework invariant (AUTOWIZARD-NEGATIVE-CONTRACTS-01, Toolkit invar #3). Previously: absent/empty --framework -> exit 0 + output created; contract: exit 2 + report FRAMEWORK + no output. Fix: framework guard in Program.cs (ux-init case + check). Verified via fresh exe: exit2/no-outdir/report-FRAMEWORK for absent+empty, exit0+files for valid. AUTHORITY: the fix. NOT AUTHORIZED: other Program.cs changes, toolkit tests (dir structure has no toolkit test project), releasing."
     },
     {
-      "task_id": "CORE-G10-ADAPTER-INTERFACES-01",
-      "state": "active",
-      "owner": "root",
-      "workstream_id": "CORE-DELIVERY",
-      "owned_paths": [
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/IGamePerceptionProvider.cs",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/IGameActionProvider.cs",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/IGameAdapter.cs"
-      ],
-      "notes": "Owner-directed 2026-11-23 gap-sweep start (G10): define the game-neutral observation + action adapter seams (IGamePerceptionProvider, IGameActionProvider, IGameAdapter) for the generic engine so W101 is an adapter, not the definition. Interfaces written; W101 impls already exist (W101IdentityProvider, W101KnowledgeProvider, w101_ui_tree readers, DesktopInputActuator); G8 split done (maelstrom-w101). AUTHORITY: the 3 interface files. NOT AUTHORIZED: implementing consumers, MCP changes, live work, releasing. TODO: adopt one provider pair first (FakeClient tests)."
-    },
-    {
       "task_id": "CORE-CATALOG-PARITY-AUDIT-01",
       "state": "active",
       "owner": "root",
@@ -6131,93 +6183,13 @@
     },
     {
       "task_id": "CORE-REACTION-LATENCY-HARNESS-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/W101_REACTION_LATENCY_HARNESS.md"
       ],
-      "notes": "2026-11-23 rolling G6: reaction-latency harness spec (capture→perception→decision→input→observed-response p50/p95/p99 + worst; controlled targets Dodge + Reflex). AUTHORITY: doc. NOT AUTHORIZED: implementing the measurement driver, live runs, releasing."
-    },
-    {
-      "task_id": "CORE-G5-PERCEPTION-CALIBRATION-01",
-      "state": "active",
-      "owner": "root",
-      "workstream_id": "CORE-VISION",
-      "owned_paths": [
-        "docs/G5_PERCEPTION_CALIBRATION_FIXTURE_TOOLING.md"
-      ],
-      "notes": "2026-11-23 rolling G5: perception calibration + fixture tooling (Q1 calibrator skeleton, Q2 negatives/unknowns, Q3 P/R harness). DoD: versioned datasets, independent checks, per-class P/R on held-out games. AUTHORITY: doc. NOT AUTHORIZED: live calibration, releasing."
-    },
-    {
-      "task_id": "CORE-CATALOG-PARITY-MAP-02",
-      "state": "active",
-      "owner": "root",
-      "workstream_id": "CORE-DELIVERY",
-      "owned_paths": [
-        "docs/coordination/results/CORE-CATALOG-PARITY-AUDIT-01_MAP.md"
-      ],
-      "notes": "2026-11-23 rolling G12 follow-up: implement the native↔MCP ID mapping (edits JobFactCatalog + tests). Inputs: check_catalog_parity.py diff (native 29 vs MCP 24, 0 shared). AUTHORITY: the MAP doc. NOT AUTHORIZED: catalog refactor beyond mapping, live, releasing."
-    },
-    {
-      "task_id": "G6_REACTION_LATENCY_DRIVER_01",
-      "state": "active",
-      "owner": "root",
-      "workstream_id": "CORE-DELIVERY",
-      "owned_paths": [
-        "tools/measure_reaction_latency.py"
-      ],
-      "notes": "2026-11-23 rolling G6: measurement driver skeleton (capture→perception→decision→dispatch→observed-response; p50/p95/p99+worst). Offline smoke passes; live runs need owner scope. AUTHORITY: tool+doc. NOT AUTHORIZED: live runs, releasing."
-    },
-    {
-      "task_id": "G5_CALIB_01",
-      "state": "active",
-      "owner": "root",
-      "workstream_id": "CORE-VISION",
-      "owned_paths": [
-        "docs/G5_PERCEPTION_CALIBRATION_FIXTURE_TOOLING_Q1.md"
-      ],
-      "notes": "2026-11-23 rolling G5 Q1: perception calibrator skeleton spec (per-game reader calib params, versioned). Fill TBD. AUTHORITY: doc. NOT AUTHORIZED: live, releasing."
-    },
-    {
-      "task_id": "CORE-CATALOG-PARITY-IMPL-03",
-      "state": "active",
-      "owner": "root",
-      "workstream_id": "CORE-DELIVERY",
-      "owned_paths": [
-        "tools/catalog_parity_map.py"
-      ],
-      "notes": "2026-11-23 rolling G12 impl: catalog_parity_map.py — native↔MCP ID mapping skeleton (NATIVE_MIRRORS). 2026-11-23: 3 unimplemented slots TODO(Q1). AUTHORITY: tool. NOT AUTHORIZED: full catalog refactor, live, releasing."
-    },
-    {
-      "task_id": "G5_CALIB_02_IMPL",
-      "state": "active",
-      "owner": "root",
-      "workstream_id": "CORE-VISION",
-      "owned_paths": [
-        "tools/perception_calibrator.py"
-      ],
-      "notes": "2026-11-23 rolling G5 Q1 impl: perception_calibrator.py (ReaderCalib dataclass; load_calib from games/<id>/calib.json). Fills params by Q1 runs (G6 driver). AUTHORITY: tool. NOT AUTHORIZED: releasing."
-    },
-    {
-      "task_id": "G5_NEGATIVES_01",
-      "state": "active",
-      "owner": "root",
-      "workstream_id": "CORE-VISION",
-      "owned_paths": [
-        "docs/G5_NEGATIVES_DATASET_START.md"
-      ],
-      "notes": "2026-11-23 rolling G5 Q2: negatives/unknown category skeleton start doc. AUTHORITY: doc. NOT AUTHORIZED: live, releasing."
-    },
-    {
-      "task_id": "G5_PRR_01",
-      "state": "active",
-      "owner": "root",
-      "workstream_id": "CORE-VISION",
-      "owned_paths": [
-        "tools/eval_reader_precision_recall.py"
-      ],
-      "notes": "2026-11-23 rolling G5 Q3: per-class precision/recall harness skeleton (readers → states; golden/expected fixtures). AUTHORITY: tool. NOT AUTHORIZED: filling measurements, live, releasing."
+      "notes": "2026-11-25: released — superseded by G6_DRIVER_REAL_01 (driver un-stubbed)."
     },
     {
       "task_id": "G9_SECOND_GAME_START_01",
@@ -6228,6 +6200,139 @@
         "docs/G9_SECOND_GAME_PROOF_START_DODGE.md"
       ],
       "notes": "2026-11-23 rolling G9 start: second-game proof plan through the G10 adapter contract (attach Dodge → validate bounded pack action). Live-scope. AUTHORITY: doc. NOT AUTHORIZED: retiring DodgeLive*, releasing."
+    },
+    {
+      "task_id": "G10_SCHEDULER_BIND_01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101AdapterOperation.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101PackAdapterOperationTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101PackActionBinder.cs"
+      ],
+      "notes": "2026-11-24 rolling G10: bind W101PackAdapterOperation to the shared scheduler via Submit(scheduler,...) pattern (IGameAdapter), keep RunOnceAsync offline one-shot; new admission tests. AUTHORITY: code+tests. NOT AUTHORIZED: live runs, other agents files, releasing. Also fixes latent binder gap: Bind now populates Bound (loader->operation dispatch chain)."
+    },
+    {
+      "task_id": "G4_FACADE_01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101Adapter.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101AdapterFacadeTests.cs"
+      ],
+      "notes": "2026-11-24 rolling G4 finish: W101Adapter facade exposes attached Target + fail-closed IsTargetCurrent over W101IdentityService; offline tests. AUTHORITY: code+tests. NOT AUTHORIZED: live attach, other agents files, releasing."
+    },
+    {
+      "task_id": "G12_PARITY_MAP_IMPL_04",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/catalog_parity_map.py",
+        "tools/tests/test_catalog_parity_map.py"
+      ],
+      "notes": "2026-11-24 rolling G12 impl DONE: catalog_parity_map.py v2 derives native<->MCP map from JobFactCatalog.cs + TOOL_CLASSES (29 IDs, 25 aliases, 5 unavailable producers, 2 unwired circuit tools); 5/5 stdlib tests, black clean. AUTHORITY: tool+tests. NOT AUTHORIZED: native catalog refactor, live, releasing."
+    },
+    {
+      "task_id": "G5_PRR_01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-VISION",
+      "owned_paths": [
+        "tools/eval_reader_precision_recall.py",
+        "tools/tests/test_eval_reader_precision_recall.py"
+      ],
+      "notes": "2026-11-24 rolling G5 Q3 DONE: eval_reader_precision_recall.py — per-class P/R/F1 over saved predictions vs golden labels; abstention=miss not FP; negative/unknown classes scored; 7/7 stdlib tests, black clean. AUTHORITY: tool+tests. NOT AUTHORIZED: live reader runs, releasing. | 2026-11-24: harness extended (macro metrics independent per class) for G5_NEGATIVES_DATASET_02."
+    },
+    {
+      "task_id": "TOOLS_DIEGO_ENV_01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-VISION",
+      "owned_paths": [
+        "tools/build_diego_fixtures.py"
+      ],
+      "notes": "2026-11-24 rolling Tools DONE (env routing): build_diego_fixtures.py runs in .local/envs/dance (PIL+cv2+numpy); generated set matches committed v1 structure (16 cases/23 files); diego_vision 19/19, detect_pet_dance_audio 15/15, analyze_pet_dance_audio 25/25 in dance env. Committed fixtures stay pinned (working-tree diego_vision.py belongs to another agent). AUTHORITY: docstring+verification. NOT AUTHORIZED: fixture promotion, live, releasing."
+    },
+    {
+      "task_id": "G11_AUTHORING_FLOW_01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/pack_authoring_flow.py",
+        "tools/tests/test_pack_authoring_flow.py",
+        "docs/AUTHORING_FLOW.md"
+      ],
+      "notes": "2026-11-24 rolling G11 slice: navigable authoring-flow CLI (guide/new/check, thin delegation to existing pack tools + gates); flow map doc records packaging gap (gate runner not in build_desktop.ps1 script list — that file is another agent in-progress work). 5/5 stdlib tests, black clean. AUTHORITY: tool+tests+doc. NOT AUTHORIZED: packaging script edits, in-app UI integration, live, releasing."
+    },
+    {
+      "task_id": "G5_NEGATIVES_DATASET_02",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-VISION",
+      "owned_paths": [
+        "tools/fixtures/reader_negatives/v1/manifest.json",
+        "tools/fixtures/reader_negatives/v1/samples.jsonl",
+        "tools/tests/test_reader_negatives_dataset.py",
+        "docs/G5_NEGATIVES_DATASET_START.md"
+      ],
+      "notes": "2026-11-24 rolling G5 Q2: starter negatives/unknowns dataset v1 (states/objects/actions/outcomes, 4/domain, synthetic-starter golden labels; negative!=unknown). Macro P/R metrics now independent per class. 4+7 stdlib tests, black clean. AUTHORITY: fixtures+tests+doc+harness tweak. NOT AUTHORIZED: live fills, releasing. Harness file stays with G5_PRR_01 (active); 2026-11-24 macro_precision/recall made independent per class."
+    },
+    {
+      "task_id": "G6_DRIVER_REAL_01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/measure_reaction_latency.py",
+        "tools/tests/test_measure_reaction_latency.py",
+        "docs/W101_REACTION_LATENCY_HARNESS.md",
+        "docs/ROLLING_LIVE_CODEX_HANDOFF.md"
+      ],
+      "notes": "2026-11-25 rolling G6: driver un-stubbed — default_execution(pack, session) wires perception/decision/observe to tools/evaluate_game_pack.evaluate (offline replay report); dispatch is an honest injection point (no Python surface). mode=offline_smoke vs mode=offline+pipeline labels; 9/9 tests, black clean. AUTHORITY: tool+tests+docs. NOT AUTHORIZED: live dispatch runs, other agents files, releasing. Harness doc released to this claim."
+    },
+    {
+      "task_id": "COMBAT-E2E-AUDIT-M0",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "W101-DUELING-DIEGO",
+      "owned_paths": [
+        "docs/W101_COMBAT_E2E_AUDIT.md"
+      ],
+      "notes": "2026-11-25 M0: combat audit + engine comparison/reconciliation."
+    },
+    {
+      "task_id": "COMBAT-ENGINE-RECON-M1",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "W101-DUELING-DIEGO",
+      "owned_paths": [],
+      "notes": "2026-11-25 M1: combat audit + engine comparison/reconciliation. | 2026-11-25: comparison test file handed to COMBAT-ENGINE-SETTLE-M3 (M3 supersedes M1 on that path). | comparison doc handed to M3."
+    },
+    {
+      "task_id": "COMBAT-M2-OBSERVE-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "W101-DUELING-DIEGO",
+      "owned_paths": [
+        "docs/COMBAT_M2_LIVE_EVIDENCE.md"
+      ],
+      "notes": "2026-11-25 M2 rung 1: bounded read-only live trial (--test-w101-live-shimmer) on the live W101 client. Identity gate passed, inputSent=false, 30 observations/15s, all planning-cues-missing (not in duel). Artifact .local/live/m2-shimmer-20261125-142716/alignment.json sha256 fb68c7962cdb3be4a9af813bca764b04ee3a7d3728e6fff34f94880ef42d34bf. AUTHORITY: doc. NOT AUTHORIZED: dispatch/battle visit (owner go needed)."
+    },
+    {
+      "task_id": "COMBAT-ENGINE-SETTLE-M3",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "W101-DUELING-DIEGO",
+      "owned_paths": [
+        "docs/W101_COMBAT_EVAL_COMPARE.md",
+        "crates/maelstrom-w101/tests/combat_turn_evaluator_tests.rs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatEngineComparisonTests.cs"
+      ],
+      "notes": "2026-11-25 M3 engine settle: S1/S3 agree (60.0 dmg, unaffordable card), S2 diverges 100x on blade units (Rust fractional 0.35 vs C# percent 35.0). Pin tests on both sides assert 60->81. Canonical= C# for live path (receipts), Rust retained for actuation. Boundary rule: rust = csharp_percent/100. AUTHORITY: doc+tests. NOT AUTHORIZED: cross-engine refactor, live dispatch."
     }
   ]
 }
