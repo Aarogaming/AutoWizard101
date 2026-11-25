@@ -2,30 +2,38 @@
 
 2026-11-23 (rolling). From `docs/coordination/results/GAME-GAP-AUDIT-01.md` + new findings; status rolling.
 
+> **Audit correction, 2026-11-25 (pass 163).** The ✅ marks below are the original authors' self-reports. Where passes 154-162 checked the code, the marks are
+> downgraded to ⏳ with the reason in the Status column; a ✅ means "code exists and is tested", never "DoD met" or "qualified live". Test counts
+> and commit hashes cited here were not all re-run; the commits exist, and the G12 map numbers and 5 map tests were re-checked.
+
 | ID | Gap | Status | Next |
 | --- | --- | --- | --- |
 | G1 | Adapter seams | ✅ (IGameAdapter + W101Perception/Action + W101Adapter) | — |
-| G2 | Executable pack contract + loader | ✅ (spec + binder/loader/op + gate runner) | G2/G3 acceptance gates continue |
-| G3 | Pack→operation binder/compiler | ✅ (W101PackActionBinder + W101PackAdapterLoader + W101PackAdapterOperation) | — |
-| G4 | Generic identity/geometry service | ✅ service (`W101IdentityService`) + provider port + **adapter facade done** (`5a644f6d`: `Target` + fail-closed `IsTargetCurrent`; 11/11 tests) | — |
-| G5 | Perception calibration + fixtures | ⏳ Q1 calibrator (`perception_calibrator.py`); **Q2 dataset v1 done** (`be8ad197`: `tools/fixtures/reader_negatives/v1/` golden labels, states/objects/actions/outcomes, 4/domain; 4 tests); Q3 P/R harness (`8cc8459a`, 7/7) | fill calib params via G6 live runs; grow negative datasets |
-| G6 | ⏳ spec + driver skeleton (smoke passes); live runs (Dodge/Reflex) — owner scope | runs |
+| G2 | Executable pack contract + loader | ⏳ spec + binder/loader/op exist. Loader validated only the Python side until `3bd69de7`, which added `ParseActions` + tests (action table only). The gate runner as committed passes G1-G3 on a nonsense `--expect` file (see `docs/AUTHORING_FLOW.md` audit note) | commit the gate-script rewrite; real G2/G3 evidence |
+| G3 | Pack→operation binder/compiler | ⏳ `W101PackActionBinder` + `W101PackAdapterLoader` + `W101PackAdapterOperation` exist; the operation submits with `WritesGame=false`, so dispatch is rejected (no lease). Recorded replay (`evaluate_game_pack.py`) is pure Python and never uses the loader/binder (`CORE-PACK-CONTRACTS-02.md` notes) | write-capable operation under owner scope; replay through the C# path |
+| G4 | Generic identity/geometry service | ⏳ `W101IdentityService` is a static, W101-specific move of existing code (not generic; `SignedChecksum` unused; no geometry); provider port + adapter facade (`5a644f6d`: `Target` + `IsTargetCurrent`) exist. See `results/G4_GENERIC_IDENTITY_GEOMETRY_SERVICE.md` | a game-neutral identity service and a second game using it |
+| G5 | Perception calibration + fixtures | ⏳ Q1 calibrator skeleton (`perception_calibrator.py`; strict loader + 17 tests since `3a410d98`, but no `calib.json` for any game and no reader uses it); Q2 starter dataset (`be8ad197`: 16 **synthetic** golden labels, 4/domain; 4 tests; no reader predictions exist for them); Q3 P/R harness (`8cc8459a`, 7/7) | fill calib params via G6 live runs; real captures + reader predictions |
+| G6 | Reaction-latency / live driver | ⏳ spec + driver skeleton (smoke passes); live runs (Dodge/Reflex) not done — owner scope | live runs |
 | G7 | Knowledge DB runtime service | ✅ partially (KnowledgeDb, tests pass) | use in knowledge-fact production |
 | G8 | Rust core/domain split | ✅ done (maelstrom-w101 by 37f7e14a) | — |
-| G9 | Second-game proof via same contract | open | validate on Dodge first |
-| G10 | Unified obs→propose→dispatch→outcome interface | ✅ (W101Adapter + W101PackAdapterOperation.RunOnceAsync; **scheduler binding done** `77fd9c87`: `Submit(scheduler, IGameAdapter, binder)` + binder `Bind` populates `Bound`; 9/9 tests) | — |
-| G11 | One navigable authoring flow + packaging | ⏳ **flow CLI + map done** (`ccc5f014`: `pack_authoring_flow.py` guide/new/check, `docs/AUTHORING_FLOW.md`, 5/5 tests); packaging gap recorded (gate runner not in `build_desktop.ps1` script list — owner's in-progress file) | packaging owner adds gate runner to script list; in-app UI integration |
-| G12 | Catalog parity | ✅ tool+diff+**derived map done** (`503e1140`: `catalog_parity_map.py` v2 — 29 IDs, 25 aliases, 5 unavailable producers, 2 unwired circuit tools; 5/5 tests; claim `G12_PARITY_MAP_IMPL_04`) | — |
+| G9 | Second-game proof via same contract | open — not started in code. The W101 adapter cannot attach to Dodge (process must be `WizardGraphicalClient`) and the pack operation takes no lease; see `docs/G9_SECOND_GAME_PROOF_START_DODGE.md` audit note | Dodge identity/perception/action providers + a write-capable operation (owner scope) |
+| G10 | Unified obs→propose→dispatch→outcome interface | ⏳ seam + scheduler binding exist (`77fd9c87`: `Submit(scheduler, IGameAdapter, binder)`, binder `Bind` populates `Bound`); read-only by design (`WritesGame=false`), so the dispatch→outcome half is not reachable until a write path is admitted; receipts report what was sent, not outcomes | write path under owner scope; outcome verification |
+| G11 | One navigable authoring flow + packaging | ⏳ flow CLI + map (`ccc5f014`: `pack_authoring_flow.py` guide/new/check, `docs/AUTHORING_FLOW.md`). As committed, `check` raises `TypeError` and its gates are mostly vacuous; the 5 tests pass only against another agent's uncommitted gate-script rewrite. Packaging gap real (gate runner not in `build_desktop.ps1` list) | commit the gate-script fix; packaging owner adds the script list entries; in-app UI integration |
+| G12 | Catalog parity | ⏳ tool + diff + derived map exist (`503e1140`: `catalog_parity_map.py` v2 — re-checked: 29 IDs, 25 aliases, 5 unavailable producers, 2 unwired circuit tools, 19 of 24 MCP tools with no fact surface; 5/5 tests pass). DoD not met: five facts have producer `"unavailable"` (name no producer); the earlier `check_catalog_parity.py` diff compares fact IDs with tool names, so its "0 shared" says nothing (`results/CORE-CATALOG-PARITY-AUDIT-01_MAP.md`) | name a producer for each unavailable fact; compare the IDs MCP facts return against the catalog |
 | Tools | Diego fixtures, pet-dance audio | ✅ env routing done (`757c98f7`: `.local/envs/dance` has PIL+cv2+numpy; fixtures generate + match committed v1 structure; diego 19/19, pet-dance audio 15/15 + 25/25 tests) | — |
 
 Rolling register of issues found → fix as owners get to them (see gaps results docs).
 Claims: see docs/coordination/claims.json (gaps-family).
 
 
-## ROLLING FINAL STATUS (2026-11-23)
-Addressed: G1✅ G2✅ G3✅ G4✅ G5-Q1✅ G6-spec✅ G7✅ G8✅ G10✅ G12✅ (tool+mapping+impl). Open: G5-Q2/Q3, G9, G11, Tools.
+## ROLLING FINAL STATUS (2026-11-23), as originally written — superseded by the table and correction above
 
-## FINAL (2026-11-23): done — G1,G2,G3,G4,G5-Q1,G6(spec+driver),G7,G8,G10,G12; open — G5-Q2/Q3,G9,G11,tools.
+~~Addressed: G1✅ G2✅ G3✅ G4✅ G5-Q1✅ G6-spec✅ G7✅ G8✅ G10✅ G12✅ (tool+mapping+impl). Open: G5-Q2/Q3, G9, G11, Tools.~~
+
+~~FINAL (2026-11-23): done — G1,G2,G3,G4,G5-Q1,G6(spec+driver),G7,G8,G10,G12; open — G5-Q2/Q3,G9,G11,tools.~~
+
+Current reading (2026-11-25): code exists for G1, G2, G3, G4, G5 (Q1-Q3), G10, G11, G12, but none of those meets its DoD (see table). G6 has a spec and skeleton only,
+G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f7e14a`) were not re-checked in this pass; the G8 crate exists.
 
 ## PASS 2026-11-24 (offline, ROI order)
 - G10 scheduler binding ✅ `77fd9c87` — `Submit(scheduler, IGameAdapter, binder)`; binder `Bind` now populates `Bound` (fixes loader→operation dispatch chain); 9/9 tests.
