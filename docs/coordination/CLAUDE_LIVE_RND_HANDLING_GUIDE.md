@@ -392,3 +392,20 @@ The control scope refuses to start while any key or mouse button is down; waitin
 Diego pack notes: native play needs a manifest of only `version` and `examples`, hazard labels only (`Bat`, `Barrel`, `Enemy`, `Captain`, ... no `Diego`),
 crops 10-80 x 10-85 px. Root's `.local/diego-observer/diego-game-pack/pack.json` is the generic game-pack format and is refused; a barrel-only copy of
 Codex's four-pose starter pack is at `.local/claude-runs/diego-pack-barrels/`. Score improves only with more hazard crops (enemies, bats, captain).
+
+### 2026-11-25 evening - Dueling Diego pack improvement (owner: "Improve Diego")
+
+Native play (`--play-dueling-diego <pack.json>`) matches hazard sprites in a ~408 x 344 arena viewport; the arena snapshots it saves
+(`diego-arena-NNN.png` in each operation folder) are that exact viewport and are the right source for crops. Crops cut from the screen
+recording (rescaled, compressed) scored at most 0.71 against the viewport and never matched the 0.90 `CaptainLift` threshold.
+
+| Pack | Contents | Score | CaptainLift reads | Captain hits |
+| --- | --- | --- | --- | --- |
+| v1 | 4 barrel crops (Codex four-pose starter) | 57 | 0 | 0 |
+| v2 | + 2 troll crops (`Enemy`), 1 `Captain` from snapshots | 77 | 0 | 3 |
+| v3 | + 1 `CaptainLift` cut from the video | 75 | 0 | 2 |
+| v4 | v2 + 2 `CaptainLift` cut from snapshots (cross-match 0.982, normal stance 0.34) | **174** | 2 | 4 |
+
+Packs: `.local/claude-runs/diego-pack-v1..v4/` (local only; crops come from the owner's game frames). Every run reached a natural result and
+verified native Idle. Remaining gap: other hazards (bats, archers, arrows, shields) still have no crops; the next crops should come from
+snapshots of a v4 run that dies to them.
