@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "description": "Shared Fairgrounds cycle: from any recognized screen, the one action that moves toward the goal (N rounds, then native Idle). Every minigame uses this table; a game only supplies its round player.",
+  "rows": [
+    { "screen": "Idle", "roundsLeft": true, "action": "Open", "expect": ["Selector"] },
+    { "screen": "Idle", "roundsLeft": false, "action": "Done", "expect": [] },
+    { "screen": "Sigil", "roundsLeft": true, "action": "Open", "expect": ["Selector"] },
+    { "screen": "Sigil", "roundsLeft": false, "action": "RestoreIdle", "expect": ["Idle"] },
+    { "screen": "Selector", "roundsLeft": true, "action": "SelectTile", "expect": ["PlayPage", "Loading"] },
+    { "screen": "Selector", "roundsLeft": false, "action": "CloseSelector", "expect": ["Sigil", "Idle"] },
+    { "screen": "PlayPage", "roundsLeft": true, "action": "Play", "expect": ["Board", "Loading"] },
+    { "screen": "PlayPage", "roundsLeft": false, "action": "Close", "expect": ["Sigil", "Idle", "Selector"] },
+    { "screen": "Board", "roundsLeft": true, "action": "PlayRound", "expect": ["Rewards", "PlayPage", "Unknown"] },
+    { "screen": "Board", "roundsLeft": false, "action": "Close", "expect": ["Sigil", "Idle", "Rewards", "PlayPage"] },
+    { "screen": "Rewards", "roundsLeft": true, "action": "Continue", "expect": ["PlayPage", "Sigil", "Idle"] },
+    { "screen": "Rewards", "roundsLeft": false, "action": "Continue", "expect": ["PlayPage", "Sigil", "Idle"] },
+    { "screen": "Loading", "roundsLeft": true, "action": "Wait", "expect": [] },
+    { "screen": "Loading", "roundsLeft": false, "action": "Wait", "expect": [] },
+    { "screen": "Unknown", "roundsLeft": true, "action": "Wait", "expect": [] },
+    { "screen": "Unknown", "roundsLeft": false, "action": "Wait", "expect": [] },
+    { "screen": "Away", "roundsLeft": true, "action": "Resume", "expect": [] },
+    { "screen": "Away", "roundsLeft": false, "action": "Resume", "expect": [] }
+  ]
+}

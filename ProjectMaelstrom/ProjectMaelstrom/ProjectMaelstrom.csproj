@@ -47,6 +47,14 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </None>
+    <None Update="Resources\Fairgrounds\**">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </None>
+    <None Update="Resources\Templates\**">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </None>
     <EmbeddedResource Include="Resources\LegacyW101Catalog.json" LogicalName="Maelstrom.LegacyW101Catalog.json" />
     <EmbeddedResource Include="Resources\Routines\*.json" LogicalName="Maelstrom.Routines.%(Filename)%(Extension)" />
     <Compile Remove="Scripts\**" />
