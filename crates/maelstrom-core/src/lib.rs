@@ -33,6 +33,7 @@ pub mod safety_veto;
 pub mod spatial_index;
 pub mod spline_path;
 pub mod steering;
+pub mod trace_context;
 pub mod trajectory_streamer;
 pub mod viewport_grid;
 pub mod waypoint_feedback;
@@ -62,6 +63,10 @@ pub use routine_graph::{
     RoutineObservation, RoutineReceipt, RoutineRunner,
 };
 pub use safety_veto::{SafetyVetoFilter, SafetyVetoOutcome, SafetyVetoReason, SafetyVetoStats};
+pub use spline_path::{
+    path_length, plan_corridor_speed_profile, plan_speed_profile, smooth_polyline, CorridorWaypoint,
+    SpeedProfileSample,
+};
 pub use trajectory_streamer::{MotionIntent, StreamStep, StreamerPhase, TrajectoryStreamer};
 pub use viewport_grid::{GridPane3x3, NormalizedPoint, NormalizedRect, ViewFidelity, ViewportScaler};
 
