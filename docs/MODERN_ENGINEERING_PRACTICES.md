@@ -90,3 +90,11 @@ surface, `Admitted` alone has `DispatchAsync` (as an extension, so the unadmitte
 reach it even by reflection). `Admit` checks WritesGame / non-delegated input / lease
 CanDispatch / same owner / no recovery latch / verified owner — all-or-nothing, fail closed.
 8/8 tests; 107 capability/doctrine/adapter tests green. No live lease or input used.
+
+## Phase 2 status — DONE (2026-11-26)
+
+`TraceContext` now exists in all three layers with one format (`docs/TRACE_CORRELATION.md`):
+C# `TraceContext`, Python `tools/trace_context.py`, Rust `maelstrom_core::trace_context`.
+Root/child spans share a 32-hex trace id, link via 16-hex parent span id, and fail closed on
+invalid input. IDs are opaque correlation values — no capability, identity or authority.
+C# 3/3 + 35 filtered suite, Python 3/3, Rust 2/2, workspace check clean. No live calls.
