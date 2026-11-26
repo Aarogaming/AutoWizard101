@@ -358,3 +358,37 @@ no cutscene, no zone change, no teaching recorder.
   change (frame 0x210 -> 0x1f0, 8 fewer instructions, the "CameraZoom" string argument dropped) -> `broken`, likely benign; `ResourceManager::Load` and
   `WizardNameCodec::UnpackName` roughly doubled because a helper is now inlined (manual read needed); `CommandTestZone` and `SetServerNameInWindowTitle` have
   identical instructions and one data question each. **Ledger: 458 `holds`, 10 `broken`, 4 `investigating`; 14 of 472 block promotion.**
+
+### 2026-11-25 - first input-capable run on 12fe6958: `idle-cycle --cycle-mode idle` (owner: "run the idle-mode input test")
+
+- Pre-flight clean (one client PID 58724, hash `12fe6958…`, pins match, guard `0`, Wizard101 foreground). `--auto-attach-w101`, observation + UI-tree +
+  module-action opt-ins, stop file. Report `.local/claude-runs/20261125-idle-cycle-idle/idle-cycle.json`.
+- Result: exit 0 in 14 s, `Completed`, "idle-state-independently-observed; native Idle independently rechecked"; both the run and its recheck show
+  `actions: 0` and `finalIdleVerified: true`. The wizard was already in Idle, so no key or click was sent. Guard `0` after, no Maelstrom process left.
+- Meaning: the input path (lease, countdown, foreground scope, Idle recognition, independent recheck) works on this build; no dispatch was exercised yet.
+  Next step on the ladder: `--cycle-mode round-trip` (Escape to wake, Options, click Idle), with the owner's go.
+
+### 2026-11-25 - first real input on 12fe6958: `idle-cycle --cycle-mode round-trip` (owner: "run the round-trip")
+
+- Pre-flight clean (one client, guard `0`, Wizard101 foreground). Report `.local/claude-runs/20261125-idle-cycle-roundtrip/idle-cycle.json`.
+- Result: exit 0 in 18 s, `Completed`, "idle-state-independently-observed; native Idle independently rechecked". The round-trip dispatched **2 actions**
+  (wake from Idle, then the verified Idle selection) and verified native Idle; the separate recheck took 0 actions and verified Idle again. Guard `0`
+  after, no Maelstrom process left.
+- First keyboard/mouse dispatch by Maelstrom on build 12fe6958, with independent before/after verification. Still not a qualification of any other action.
+
+### 2026-11-25 evening - Fairgrounds end-to-end runs on 12fe6958 (owner: "proceed autonomously to make as much end 2 end as you can")
+
+Wrapper: `.local/claude-runs/run-fairgrounds.ps1` (exact identity, waits for focus plus 2 s with no key or mouse button held, one `fairgrounds-visit`).
+The control scope refuses to start while any key or mouse button is down; waiting for quiet input removed every early refusal.
+
+| Game | Command options | Result |
+| --- | --- | --- |
+| Potion Motion | `--capture-potion-motion --potion-motion-play-all` | `Completed` 6:33-6:39 PM: 165 drags, levels 2 -> 19, last score 14,040, natural end at Rewards, Idle verified (`allSlidesVerified: false`, one slide's score gain unverified). |
+| Conjuration | `--capture-conjuration --conjuration-match-profile <.local/w101-live-games-20261120-193130/conjuration-fast-replay.json> --conjuration-play-all` | `Failed` (outcome unverified): levels 1 -> 18, score 52,700; stopped before the natural result. Idle verified. |
+| Conjuration | same plus `--no-limit` | `Completed` 6:53-7:28 PM: levels 1 -> 50, score 169,634, 1,973 flips, verified natural result, Idle verified. |
+| Dueling Diego | `--diego-jump-trial` | `Completed`: jump and landing verified (Codex's last attempt had failed here). |
+| Dueling Diego | `--play-dueling-diego <barrel-only pack>` | `Completed` 7:32-7:33 PM: natural result (Rewards: score 57, Mana 254), 26 actions, 6 jumps verified, 115 barrel reads. |
+
+Diego pack notes: native play needs a manifest of only `version` and `examples`, hazard labels only (`Bat`, `Barrel`, `Enemy`, `Captain`, ... no `Diego`),
+crops 10-80 x 10-85 px. Root's `.local/diego-observer/diego-game-pack/pack.json` is the generic game-pack format and is refused; a barrel-only copy of
+Codex's four-pose starter pack is at `.local/claude-runs/diego-pack-barrels/`. Score improves only with more hazard crops (enemies, bats, captain).
