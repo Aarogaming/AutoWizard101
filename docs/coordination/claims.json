@@ -6722,11 +6722,10 @@
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/CurrentLocationService.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/VelocityObstacleService.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/VelocityObstacleServiceTests.cs"
       ],
-      "notes": "2026-11-26: location confidence = weakest qualified factor; velocity-obstacle closest-approach influences into clamped direction field; 17 tests, 295 suite green. AUTHORITY: desired heading only. NOT AUTHORIZED: movement/live input. CurrentLocationServiceTests.cs stays with NAVIGATION-LOCATION-03."
+      "notes": "2026-11-26: location confidence = weakest qualified factor; velocity-obstacle closest-approach influences into clamped direction field; 17 tests, 295 suite green. AUTHORITY: desired heading only. NOT AUTHORIZED: movement/live input. CurrentLocationServiceTests.cs stays with NAVIGATION-LOCATION-03. CurrentLocationService files stay with NAVIGATION-LOCATION-03."
     }
   ]
 }
