@@ -99,3 +99,11 @@ synthetic samples and returns a receipt (`offline-replay-only; no input sent, no
 outcome verified`). 4/4 tests including Verified arrival, zone mismatch, empty inputs and
 target-lifetime change; 352 navigation/path/location/arrival tests green. The live
 `W101PathSession.RunOwnedAsync` still requires an admitted `GameInputLease` and is untouched.
+
+## Phase 5 status — DONE (2026-11-25, offline parity)
+
+`crates/maelstrom-w101/tests/navigation_parity_tests.rs` replays the same neutral route
+(points (0,0) → (100,0); Rust Vec2D is 2D, z/clearance are not modeled) through
+`NavigationSessionOrchestrator`: 3/3 tests (arrival like the C# phase 4 follower, combat
+preemption, mob hazard → EvadingHazard). Dump: phases 1/1/4, indices 1/1/2, arrived=true.
+`cargo check --workspace` clean. No live client, hook or input.
