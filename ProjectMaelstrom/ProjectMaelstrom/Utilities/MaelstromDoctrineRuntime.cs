@@ -65,7 +65,7 @@ internal static class DoctrineRecoveryRunner
 
 /// <summary>P4 adoption seam: bounded repeat loop over injected post-game evidence. Never
 /// dispatches input; uncertainty ends the loop through the caller's recovery path.</summary>
-internal sealed record DoctrineRepeatEvidence(bool PostGameVerified, bool OwnerCurrent,
+public sealed record DoctrineRepeatEvidence(bool PostGameVerified, bool OwnerCurrent,
     bool TargetCurrent, bool RecoveryHold, int RepeatsUsed, int MaximumRepeats,
     long ElapsedMs, long MaximumMs);
 

@@ -9,11 +9,11 @@ internal enum PetDanceScene
 internal enum PetDanceLifecycleAction
 {
     ApproachRoute, InteractX, ChooseLevel, Play, Wait, TeacherHandoff, Next,
-    FinishWithoutSnack, OptionalSnackPlannerHandoff, OpenMenu, SelectIdle, Done, QuitToCharacterSelection, SelectWizardCandidate, EnterSelectedWizard, ExitWorldGate, TravelWorldGate, SelectWorldGate
+    FinishWithoutSnack, OptionalSnackPlannerHandoff, OpenMenu, SelectIdle, Done, QuitToCharacterSelection, SelectWizardCandidate, EnterSelectedWizard, ExitWorldGate, TravelWorldGate, SelectWorldGate, CloseFairgroundsSelector, ConjurationFlip, SorceryResume, SorcerySwap
 }
 internal sealed record PetDanceLifecycleOptions(string TargetId, Size Geometry, string ContextId,
     string? LevelId = null, string? ApproachRouteId = null, bool ApproachRouteQualified = false,
-    bool SnacksEnabled = false);
+    bool SnacksEnabled = false, Func<DoctrineRepeatEvidence, RepeatDecision>? RepeatGate = null);
 internal sealed record PetDanceLifecycleObservation(double TimeMs, string TransitionId, PetDanceScene Scene,
     string TargetId, Size Geometry, string ContextId, bool Fresh = false, bool TargetReady = false,
     bool ContextVerified = false, bool TakenOver = false, string? SelectedLevelId = null,
@@ -41,7 +41,8 @@ internal sealed class PetDanceLifecycle
         _options = options;
     }
 
-    public PetDanceLifecyclePlan Observe(PetDanceLifecycleObservation observation)
+    public PetDanceLifecyclePlan Observe(PetDanceLifecycleObservation observation,
+        DoctrineRepeatEvidence? repeatEvidence = null)
     {
         ArgumentNullException.ThrowIfNull(observation);
         if (observation.TakenOver) _interrupted = true;
@@ -105,6 +106,10 @@ internal sealed class PetDanceLifecycle
                 return Wait("teacher-observes-round", "The cue teacher handles variable arrows and round feedback; await a distinct whole-game result.");
             case PetDanceScene.GameResult:
                 if (!_started || !observation.OutcomeVerified) return Wait("whole-game-result-unverified", "A verified whole-game result associated with this visit, not round feedback.");
+                // P4 adoption: an injected doctrine gate can withhold the next action. Default off.
+                if (_options.RepeatGate is { } gate && repeatEvidence is { } evidence &&
+                    gate(evidence) is RepeatDecision.Stop or RepeatDecision.Finalize)
+                    return Wait("doctrine-repeat-withheld", "The operating doctrine withheld the next action; hold and recover explicitly.");
                 var next = Propose(PetDanceLifecycleAction.Next, "advance-verified-game-result", "A visible result Next control and the resulting snack offer or outside scene.");
                 if (next.IsProposal) _resultSeen = true;
                 return next;
