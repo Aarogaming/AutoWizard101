@@ -6654,6 +6654,79 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/PetDanceDoctrineAdoptionTests.cs"
       ],
       "notes": "2026-11-25: operating doctrine architecture + pure frame/recovery/repeat policies; 9/9 tests, 525 doctrine/recovery/lifecycle/idle suite green. AUTHORITY: policy contracts. NOT AUTHORIZED: live input, unattended repetition, takeover bypass. Adoption 1-4 offline: journal/recovery runner/repeat session/integration; 536 suite green. First real routine adoption: PetDanceLifecycle RepeatGate (default off); 5/5 tests, 694 suite green. PetDanceLifecycle.cs path left with W101-CHARACTER-27 (doctrine gate change committed)."
+    },
+    {
+      "task_id": "DIRECTION-FIELD-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/EXPERIENCE_AND_DIRECTION_WEIGHTS.md",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/DirectionFieldService.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/DirectionFieldServiceTests.cs"
+      ],
+      "notes": "2026-11-26: weighted direction field with goal clamp, deadband, smoothing, rationale, fail-closed inputs; 6/6 tests, 358 suite green. AUTHORITY: desired heading only. NOT AUTHORIZED: movement, live input, self-modifying behavior."
+    },
+    {
+      "task_id": "ROBOTICS-SPLINE-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/ROBOTICS_PATH_SMOOTHING.md",
+        "crates/maelstrom-core/src/spline_path.rs"
+      ],
+      "notes": "2026-11-26: Catmull-Rom waypoint sampler + curvature guard; 3/3 tests, workspace check clean. AUTHORITY: candidate geometry. NOT AUTHORIZED: clearance claims, live movement."
+    },
+    {
+      "task_id": "MODERN-ENGINEERING-INVARIANTS-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/MODERN_ENGINEERING_PRACTICES.md",
+        "tools/property_invariants.py",
+        "tools/tests/test_property_invariants.py"
+      ],
+      "notes": "2026-11-26: practice map + seeded property-based invariants over registry/catalog/route; 2/2 tests, 250 cases. AUTHORITY: offline verification. NOT AUTHORIZED: live reads/input."
+    },
+    {
+      "task_id": "WRITE-CAPABILITY-TYPESTATE-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/WriteCapability.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/WriteCapabilityTests.cs"
+      ],
+      "notes": "2026-11-26: typestate write capability (dispatch only when admitted); 8/8 tests, 107 suite green. AUTHORITY: compile-time contract. NOT AUTHORIZED: live lease/input."
+    },
+    {
+      "task_id": "TRACE-CORRELATION-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/TRACE_CORRELATION.md",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/TraceContext.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/TraceContextTests.cs",
+        "tools/trace_context.py",
+        "tools/tests/test_trace_context.py",
+        "crates/maelstrom-core/src/trace_context.rs"
+      ],
+      "notes": "2026-11-26: shared trace-correlation format across C#/Python/Rust; strict IDs, child spans, fail-closed; 8 tests total, workspace clean. AUTHORITY: correlation only. NOT AUTHORIZED: capability, live input."
+    },
+    {
+      "task_id": "CONFIDENCE-VELOCITY-OBSTACLES-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/CurrentLocationService.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/VelocityObstacleService.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/VelocityObstacleServiceTests.cs"
+      ],
+      "notes": "2026-11-26: location confidence = weakest qualified factor; velocity-obstacle closest-approach influences into clamped direction field; 17 tests, 295 suite green. AUTHORITY: desired heading only. NOT AUTHORIZED: movement/live input. CurrentLocationServiceTests.cs stays with NAVIGATION-LOCATION-03."
     }
   ]
 }
