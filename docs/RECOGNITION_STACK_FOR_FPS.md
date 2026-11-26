@@ -1,0 +1,63 @@
+# Recognition for enemies, buttons and FPS worlds — design (2026-11-26)
+
+"Facial recognition" is a useful analogy: a recognition system that stays correct across
+**scale, rotation, viewpoint, lighting and partial occlusion**, then associates detections over
+time to track an individual. Template matching alone is the "compare a pixel stamp" baseline,
+not that system.
+
+## What Maelstrom already has
+
+| Capability | Where | Character |
+|---|---|---|
+| Full-frame exemplar matcher (order-independent, versioned, similarity + margin) | `VisualStateRecognizer` (C#), `conjuration_vision.py` (32×32 descriptors) | robust to ordering, not to scale/rotation |
+| Example-based detection + tracks (Diego labels, thresholds, held-out tests) | `diego_vision.py` | fixed layout/profile, qualified per build |
+| Template matching for cards/buttons | `vision_combat_adapter.py`, `PetDance*Vision`, `ModuleRecognition` | fixed geometry, fast, brittle under zoom |
+| Pixel-first color/chroma classification (castable/occupied/enchanted) | `combat_hand_vision.rs` | game-specific, no identity tracking |
+| OCR for text-bearing controls | `PetDanceMenuOcr`, `CaptureOcrFeed` | text buttons, not sprites/entities |
+| Adversarial corroboration discipline | `W101RecognitionChallenger` | shared-dependency readings are not independent |
+| Observation-only landmark study | `route_landmarks.py` | candidate landmarks, no recognition |
+
+Missing: **invariant descriptors**, **multi-scale/rotation matching**, **geometric verification
+(RANSAC/homography)**, **temporal association/tracking**, **confidence calibration**, and a
+**shared target registry** so a game supplies symbols once instead of re-hardcoding them in each
+reader.
+
+## Available runtime (no new production deps)
+- `dance` / `legacy` isolated envs: OpenCV (`cv2`) → ORB/SIFT, feature matching, homography,
+  multi-scale templates, optical flow.
+- `model-research` env: torch → offline embedding/classifier research only (never a runtime dep).
+- Native host: pure C# pixel/geometry code; no OpenCV dependency added.
+
+## Target architecture
+
+```
+game pack / registry (versioned, hashed exemplars + descriptors + calibration)
+  → detector (ORB/SIFT + RANSAC for sprites; multi-scale template for HUD buttons; OCR for text)
+  → DetectionCandidate {label, box, score, confidence, source, qualification, frameId, build}
+  → temporal tracker (Hungarian association + Kalman/constant-velocity; track id, age, lost count)
+  → challenger (independent checks before a candidate becomes a qualified fact)
+  → routine consumes qualified detections, never raw scores
+```
+
+For FPS/survival games (Minecraft-class): entity recognition (hostile/passive), block/item
+recognition, crosshair/target affordance, and minimap landmarks all use the same contract. The
+"gravity toward a reagent" impulse from `DirectionFieldService` consumes *qualified* detections
+from this pipeline.
+
+## Order (ROI)
+0. **Target registry + detection contract** (offline, this pass): versioned, per-game, no cv2 dep.
+1. **ORB/SIFT detector** in the dance env with synthetic + saved fixtures; homography verification.
+2. **Temporal tracker** + replay tests (stable IDs across frames, lost/detected transitions).
+3. **Learned embedding research** in model-research env (offline only) if descriptor matching is insufficient.
+4. **Native adoption** for button finding / enemy tracking with challenger, then live qualification.
+
+Boundaries: candidate detections never grant action authority; no network, no unattended
+background vision jobs; all recognition stays tied to target/build/epoch and cleanup evidence.
+
+## Phase 0 status — DONE (2026-11-26)
+
+`tools/vision_target_registry.py` provides the shared, versioned detection contract: per-game
+targets (enemy/button/item/block/landmark/state) with SHA-256 exemplars, descriptor id, score
+threshold, scale/rotation bounds, aliases and qualification. Duplicates, foreign games and
+invalid definitions fail closed; exports contain hashes/parameters only. 4/4 tests, stdlib only.
+No images, OpenCV or live client involved.
