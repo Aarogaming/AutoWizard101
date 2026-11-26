@@ -70,3 +70,13 @@ zone-route plans (`w101_zone_route.py`) into the neutral registry contract
 → `.local/live/navigation-registry.json`: two graphs (WizardCity Hub 290 vertices/1147 edges,
 Pet Park) ingested as **candidate** entries with `qualifiedWalkableGraph: false`.
 No live client or movement; a graph path is not clearance or permission.
+
+## Phase 2 status — DONE (2026-11-25)
+
+`tools/navigation_plan.py` combines a saved zone graph, `w101_zone_route.plan` aliases and
+backend registry location/destination context into one candidate route record. 4/4 tests.
+Real smoke: `.local/introspection/master-zone-map-121.json` (3517 nodes / 10742 edges,
+`evidenceGrade=archive-candidate`, `runtimeEnabled=false`) planned Commons → Pet Dance:
+found, 1 zone leg, `anchor: null` / `anchorStatus: missing-or-ambiguous`, qualification
+candidate. Ingested into `.local/live/navigation-registry.json` via the phase 1 adapter.
+No live client, movement or clearance claim.

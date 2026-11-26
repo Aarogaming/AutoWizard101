@@ -45,6 +45,7 @@ G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f
 - Remaining: G5 calib params + negative datasets (need G6 live runs), G6 live runs + G9 Dodge proof (Codex — `docs/ROLLING_LIVE_CODEX_HANDOFF.md`), G11 packaging script-list addition + in-app UI integration (packaging owner / native follow-up).
 
 ## COMBAT ROLLING (2026-11-25, W101-DUELING-DIEGO)
+- Navigation phase 2 (root, 2026-11-25): `tools/navigation_plan.py` — offline destination planner (saved zone graph + aliases + registry context) → candidate route; 4/4 tests; real Commons→Pet Dance plan ingested.
 - Navigation phase 1 (root, 2026-11-25): `tools/navigation_route_adapter.py` — saved nav summaries/plans → neutral candidate route entries in backend registry; 4/4 tests; real WizardCity graphs ingested.
 - Dodge adapter seams (root, 2026-11-25): `DodgeAdapter.cs` implements the four IGame* seams with injected bindings; 5/5 tests; write-capable lease path still live-only.
 - M3 DoT check (root, 2026-11-25): Rust selects DoT card with total=100; C# reports initial=0 + dot=100; totals agree. Correction: `DoTDamage` is the total over-time amount (test-pinned), `DoTRounds` is metadata — no bug, name is ambiguous.
