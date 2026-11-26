@@ -6189,7 +6189,8 @@
       "owned_paths": [
         "docs/W101_REACTION_LATENCY_HARNESS.md"
       ],
-      "notes": "2026-11-25: released — superseded by G6_DRIVER_REAL_01 (driver un-stubbed)."
+      "notes": "2026-11-25: released — superseded by G6_DRIVER_REAL_01 (driver un-stubbed).",
+      "release_note": "Superseded by G6_DRIVER_REAL_01; harness doc retained by plan claim."
     },
     {
       "task_id": "G9_SECOND_GAME_START_01",
@@ -6203,7 +6204,7 @@
     },
     {
       "task_id": "G10_SCHEDULER_BIND_01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -6211,7 +6212,8 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101PackAdapterOperationTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101PackActionBinder.cs"
       ],
-      "notes": "2026-11-24 rolling G10: bind W101PackAdapterOperation to the shared scheduler via Submit(scheduler,...) pattern (IGameAdapter), keep RunOnceAsync offline one-shot; new admission tests. AUTHORITY: code+tests. NOT AUTHORIZED: live runs, other agents files, releasing. Also fixes latent binder gap: Bind now populates Bound (loader->operation dispatch chain)."
+      "notes": "2026-11-24 rolling G10: bind W101PackAdapterOperation to the shared scheduler via Submit(scheduler,...) pattern (IGameAdapter), keep RunOnceAsync offline one-shot; new admission tests. AUTHORITY: code+tests. NOT AUTHORIZED: live runs, other agents files, releasing. Also fixes latent binder gap: Bind now populates Bound (loader->operation dispatch chain). | 2026-11-25: released; file now owned by G10-WRITE-PATH-01 (write-capable shape).",
+      "release_note": "Superseded by G10-WRITE-PATH-01 (write-capable operation shape)."
     },
     {
       "task_id": "G4_FACADE_01",
@@ -6312,7 +6314,8 @@
       "owned_paths": [
         "docs/W101_COMBAT_EVAL_COMPARE.md"
       ],
-      "notes": "2026-11-25 M1: combat audit + engine comparison/reconciliation. | 2026-11-25: comparison test file handed to COMBAT-ENGINE-SETTLE-M3 (M3 supersedes M1 on that path). | comparison doc handed to M3. | Released 2026-11-25: superseded by COMBAT-ENGINE-SETTLE-M3 (doc+tests now owned there)."
+      "notes": "2026-11-25 M1: combat audit + engine comparison/reconciliation. | 2026-11-25: comparison test file handed to COMBAT-ENGINE-SETTLE-M3 (M3 supersedes M1 on that path). | comparison doc handed to M3. | Released 2026-11-25: superseded by COMBAT-ENGINE-SETTLE-M3 (doc+tests now owned there).",
+      "release_note": "Superseded by COMBAT-ENGINE-SETTLE-M3 (unit pins + parity dumps)."
     },
     {
       "task_id": "COMBAT-M2-OBSERVE-01",
@@ -6334,7 +6337,7 @@
         "crates/maelstrom-w101/tests/combat_turn_evaluator_tests.rs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatEngineComparisonTests.cs"
       ],
-      "notes": "2026-11-25 M3 engine settle: S1/S3 agree (60.0 dmg, unaffordable card), S2 diverges 100x on blade units (Rust fractional 0.35 vs C# percent 35.0). Pin tests on both sides assert 60->81. Canonical= C# for live path (receipts), Rust retained for actuation. Boundary rule: rust = csharp_percent/100. AUTHORITY: doc+tests. NOT AUTHORIZED: cross-engine refactor, live dispatch."
+      "notes": "2026-11-25 M3 engine settle: S1/S3 agree (60.0 dmg, unaffordable card), S2 diverges 100x on blade units (Rust fractional 0.35 vs C# percent 35.0). Pin tests on both sides assert 60->81. Canonical= C# for live path (receipts), Rust retained for actuation. Boundary rule: rust = csharp_percent/100. AUTHORITY: doc+tests. NOT AUTHORIZED: cross-engine refactor, live dispatch. Follow-up: gear/trap/resist/critical dumps + unit pins; numeric parity but percent-vs-fraction units and expected-vs-roll critical semantics; generalized boundary rule. DoT comparison: totals agree (Rust one number, C# initial+dot sum); C# ignores DoTRounds; no client validation."
     },
     {
       "task_id": "COMBAT-READER-JOIN-M4",
@@ -6379,7 +6382,8 @@
         "tools/wizard_onboarding.py",
         "tools/tests/test_wizard_onboarding.py"
       ],
-      "notes": "2026-11-25: auto-populate WizardProfile from reviewed identity (characterKey) + backend stats (school/level) when available; fails closed with reason otherwise (no invented values). 4/4 stdlib tests, black clean, CLI smoke ok + written profile validates. AUTHORITY: tool+tests. NOT AUTHORIZED: live extraction, hooks, fabricating backend data. | 2026-11-25: superseded by BACKEND-REGISTRY-01 (auto-populate now ingests into registry)."
+      "notes": "2026-11-25: auto-populate WizardProfile from reviewed identity (characterKey) + backend stats (school/level) when available; fails closed with reason otherwise (no invented values). 4/4 stdlib tests, black clean, CLI smoke ok + written profile validates. AUTHORITY: tool+tests. NOT AUTHORIZED: live extraction, hooks, fabricating backend data. | 2026-11-25: superseded by BACKEND-REGISTRY-01 (auto-populate now ingests into registry).",
+      "release_note": "Superseded by BACKEND-REGISTRY-01 (auto-populate now ingests into registry)."
     },
     {
       "task_id": "BACKEND-REGISTRY-01",
@@ -6391,9 +6395,264 @@
         "tools/backend_registry.py",
         "tools/tests/test_backend_registry.py",
         "tools/wizard_onboarding.py",
-        "tools/tests/test_wizard_onboarding.py"
+        "tools/tests/test_wizard_onboarding.py",
+        "tools/backend_registry_watch.py",
+        "tools/tests/test_backend_registry_watch.py",
+        "tools/backend_adapter.py",
+        "tools/tests/test_backend_adapter.py",
+        "tools/backend_context.py",
+        "tools/tests/test_backend_context.py",
+        "tools/backend_brief.py",
+        "tools/tests/test_backend_brief.py"
       ],
-      "notes": "2026-11-25: backend context registry core — qualified/build-pinned entries, version, events, atomic save; wizard auto-populate ingests into wizard.profile. 5+5 stdlib tests, black clean, CLI smoke verified. AUTHORITY: tool+tests+doc. NOT AUTHORIZED: pipe transport, consumer migration, live memory reads."
+      "notes": "2026-11-25: backend context registry core — qualified/build-pinned entries, version, events, atomic save; wizard auto-populate ingests into wizard.profile. 5+5 stdlib tests, black clean, CLI smoke verified. AUTHORITY: tool+tests+doc. NOT AUTHORIZED: pipe transport, consumer migration, live memory reads. Broadcast: file-based watcher (no new pipe/server; reuses registry file + lastEvents), 3/3 tests. AUTHORITY unchanged. Adapter collects environment/variables/counters/timers/profiles; thin consumer accessor context() with qualification gate. 3+2 tests, CLI smoke verified. AUTHORITY unchanged. Saved operation-report ingestion (client build/observation qualifiers) + backend_brief as build reference. AUTHORITY unchanged. Environment inventory from record_wizard101_environments.py now ingested (python_environments/source_commits/tool_count); 6/6 adapter tests, CLI smoke tool_count=8."
+    },
+    {
+      "task_id": "OPS-GUIDE-DUMMIES-01",
+      "state": "active",
+      "owner": "claude",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/MAELSTROM_OPERATIONS_FOR_DUMMIES.md"
+      ],
+      "notes": "2026-11-25: plain-language owner operations guide written by Claude (three command kinds, start/stop, off-list for build 12fe6958, what works, requests/reports, after-patch flow). Encoding check passed; committed by root on handoff. AUTHORITY: doc. NOT AUTHORIZED: changing live scope."
+    },
+    {
+      "task_id": "RUST-INTEGRATION-PLAN-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/BEST_CASE_PLAN_RUST_INTEGRATION.md"
+      ],
+      "notes": "2026-11-25 best-case plan: Phase 2 (passive Rust PE/process preflight) -> Phase 1 (fusion telemetry bridge, verified no Cargo cycle) -> Phase 3 offline qualification prep. Sole hook owner stays Claude C#; no live/build-slot work by root. AUTHORITY: planning doc. NOT AUTHORIZED: live runs, Cargo edits, hook activation."
+    },
+    {
+      "task_id": "RUST-PHASE2-PREFLIGHT-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "crates/maelstrom-platform/src/client_preflight.rs",
+        "crates/maelstrom-platform/src/lib.rs",
+        "crates/maelstrom-platform/src/runner_main.rs"
+      ],
+      "notes": "2026-11-25 Phase 2 done: read-only PE/hash preflight in maelstrom-platform + --preflight CLI; 4/4 module tests, 71/71 platform lib tests, parity with Python scanner on installed client, good/wrong hash exit 0/1. No new deps, no hooks, no live contact. AUTHORITY: code+tests. NOT AUTHORIZED: live runs, Cargo edits, Phase 1."
+    },
+    {
+      "task_id": "RUST-PHASE1-TELEMETRY-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "crates/maelstrom-platform/src/host_telemetry.rs",
+        "crates/maelstrom-platform/Cargo.toml",
+        "crates/maelstrom-fallback/src/maelstrom_bridge.rs"
+      ],
+      "notes": "2026-11-25 Phase 1 done: read-only C# snapshot ingestion into PlatformRuntimeRunner via first-party maelstrom-fallback dep (no new external dep, no cycle). 2/2 telemetry tests, platform suite green, workspace check clean, CLI smoke. AUTHORITY: code+tests. NOT AUTHORIZED: live pipe/hook, combat field reads, live runs."
+    },
+    {
+      "task_id": "RUST-PHASE3-PREP-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/PHASE3_12FE6958_QUALIFICATION_RUNBOOK.md"
+      ],
+      "notes": "2026-11-25 Phase 3 offline prep: runbook with verified offline checks (draft 30/30, PE pre-screen, Rust preflight parity, ledger 458/10/4) + exact coordinator build-slot steps, stop conditions, evidence template. AUTHORITY: doc. NOT AUTHORIZED: live runs, build slot, patch/pin changes, promotion."
+    },
+    {
+      "task_id": "POST-PATCH-GATE-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/post_patch_gate.py",
+        "tools/tests/test_post_patch_gate.py"
+      ],
+      "notes": "2026-11-25: one offline post-patch evidence gate composing hash, PE pre-screen, prebuilt Rust preflight, hypothesis ledger, optional wizdiff/update-hash, backend registry ingest. 4/4 tests; real 12fe6958 run ok=false (10 broken + 4 investigating block promotion). AUTHORITY: tool+tests. NOT AUTHORIZED: live runs, build slot, pin/allowlist changes. Optional isolated-env smoke wired in (--smoke-tools): deimos/legacy/dance/moonlight all ok offline; 6/6 tests."
+    },
+    {
+      "task_id": "RUST-VISION-FUSION-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "crates/maelstrom-platform/src/combat_fusion.rs"
+      ],
+      "notes": "2026-11-25: host telemetry + pixel-first hand vision fusion with qualification discipline and conflict reporting; 4/4 tests incl. recorded-snapshot offline tick. AUTHORITY: code+tests. NOT AUTHORIZED: live capture/hooks/input."
+    },
+    {
+      "task_id": "DIEGO-GAME-PACK-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "W101-DUELING-DIEGO",
+      "owned_paths": [
+        "tools/diego_game_pack.py",
+        "tools/tests/test_diego_game_pack.py"
+      ],
+      "notes": "2026-11-25: offline second-game data slice from owner saved Diego replay; schema-2 pack with documented A/S/D/W actions; held-out action proposals; 4/4 tests; candidate facts in backend registry. AUTHORITY: tool+tests. NOT AUTHORIZED: live input, client attach, qualification."
+    },
+    {
+      "task_id": "DODGE-ADAPTER-SEAMS-01",
+      "state": "released",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/DodgeAdapter.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/DodgeAdapterTests.cs"
+      ],
+      "notes": "2026-11-25: Dodge implementations of the four IGame* seams with injected trusted bindings; 5/5 tests, format/analyzers clean. AUTHORITY: code+tests. NOT AUTHORIZED: live attach, input lease, gameplay outcomes. | 2026-11-25: released; Dodge seam files now owned by G4-NEUTRAL-IDENTITY-01 (neutral service refactor).",
+      "release_note": "Superseded by G4-NEUTRAL-IDENTITY-01; Dodge seam files now consume GameIdentityService."
+    },
+    {
+      "task_id": "HYPOTHESIS-LEDGER-CLI-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/hypothesis_ledger_cli.py",
+        "tools/tests/test_hypothesis_ledger_cli.py"
+      ],
+      "notes": "2026-11-25: read-only ledger CLI (status + permission-gated investigations); 3/3 tests. AUTHORITY: tool+tests. NOT AUTHORIZED: mutations, promotion, live."
+    },
+    {
+      "task_id": "G4-NEUTRAL-IDENTITY-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/GameIdentityService.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101IdentityService.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/DodgeAdapter.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/GameIdentityServiceTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/DodgeAdapterTests.cs"
+      ],
+      "notes": "2026-11-25: game-neutral GameIdentityService (injected window/path/digest/freshness rules), W101 + Dodge consume it; original W101 error text preserved; 4+5 tests, 436 identity/combat suite green. AUTHORITY: code+tests. NOT AUTHORIZED: live windows, hooks, input."
+    },
+    {
+      "task_id": "AMBER-RESEARCH-IMPORT-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "research/amber-farming-20261125.json",
+        "tools/import_amber_research.py",
+        "tools/tests/test_import_amber_research.py"
+      ],
+      "notes": "2026-11-25: Amber farming community guide captured as candidate research and imported into a fresh KnowledgeDb bundle (realm=unknown, tentative/disputed/documented, audit corrections retained). 3/3 tests. AUTHORITY: candidate knowledge only. NOT AUTHORIZED: automation, live runs, drop-rate claims."
+    },
+    {
+      "task_id": "G10-WRITE-PATH-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101AdapterOperation.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101PackAdapterWriteTests.cs"
+      ],
+      "notes": "2026-11-25: write-capable G10 shape — target-bound PrepareWrite/SubmitWrite (WritesGame=true) + gated RunWriteAsync with injected gate for offline tests; 5/5 tests, 511 adapter/identity/combat suite green. AUTHORITY: code+tests. NOT AUTHORIZED: live lease/dispatch, gameplay outcomes."
+    },
+    {
+      "task_id": "KNOWLEDGE-QUERY-CLI-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/game_knowledge_query.py",
+        "tools/tests/test_game_knowledge_query.py"
+      ],
+      "notes": "2026-11-25: read-only KnowledgeDb query CLI (entities/claims/search with kind/uncertainty/entity/text filters); 4/4 tests. AUTHORITY: read-only queries. NOT AUTHORIZED: mutation, promotion, live."
+    },
+    {
+      "task_id": "G4-NEUTRAL-GEOMETRY-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/GameGeometryService.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/GameGeometryServiceTests.cs"
+      ],
+      "notes": "2026-11-25: game-neutral geometry normalizer with bounds/freshness gates; 4/4 tests, 255 geometry/adapter/identity suite green. AUTHORITY: code+tests. NOT AUTHORIZED: live clicks, capture."
+    },
+    {
+      "task_id": "NAVIGATION-STACK-AUDIT-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/NAVIGATION_STACK_AUDIT.md"
+      ],
+      "notes": "2026-11-25: navigation/pathfinding audit (C# atlas/map/follower/arrival, Rust orchestrator/route synth, Python nav extractor/zone router/avoidance) + 7-phase composition order. AUTHORITY: analysis doc. NOT AUTHORIZED: live movement, hooks, teleport/speed mutation."
+    },
+    {
+      "task_id": "NAVIGATION-ROUTE-ADAPTER-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/navigation_route_adapter.py",
+        "tools/tests/test_navigation_route_adapter.py"
+      ],
+      "notes": "2026-11-25: navigation phase 1 — neutral route/graph entries from saved nav summaries and zone plans into backend registry, candidate qualification; 4/4 tests, real WizardCity graphs ingested. AUTHORITY: offline adapter. NOT AUTHORIZED: live movement, clearance/permission claims."
+    },
+    {
+      "task_id": "NAVIGATION-PLANNER-02",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/navigation_plan.py",
+        "tools/tests/test_navigation_plan.py"
+      ],
+      "notes": "2026-11-25: navigation phase 2 offline planner (zone graph + aliases + registry context → candidate route); 4/4 tests; real 3517-node graph Commons→Pet Dance plan ingested. AUTHORITY: candidate planning only. NOT AUTHORIZED: live movement, clearance/permission."
+    },
+    {
+      "task_id": "NAVIGATION-LOCATION-03",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/CurrentLocationService.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/CurrentLocationServiceTests.cs"
+      ],
+      "notes": "2026-11-25: phase 3 joined current location (zone + settled pose + epoch) with candidate qualification and fail-closed reasons; 4/4 tests, 360 nav/path/location/geometry green. AUTHORITY: offline seam. NOT AUTHORIZED: live pose capture, movement."
+    },
+    {
+      "task_id": "NAVIGATION-REPLAY-04",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/NavigationReplayService.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/NavigationReplayServiceTests.cs"
+      ],
+      "notes": "2026-11-25: phase 4 offline replay of real PathFollower + NavigationArrivalGate with synthetic samples; 4/4 tests, 352 nav/path/location/arrival green. AUTHORITY: offline replay evidence. NOT AUTHORIZED: live input, lease, gameplay outcomes."
+    },
+    {
+      "task_id": "NAVIGATION-PARITY-05",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "crates/maelstrom-w101/tests/navigation_parity_tests.rs"
+      ],
+      "notes": "2026-11-25: phase 5 Rust orchestrator parity replay (arrival, combat preemption, mob hazard); 3/3 tests, workspace check clean. AUTHORITY: offline parity evidence. NOT AUTHORIZED: live movement."
+    },
+    {
+      "task_id": "MAELSTROM-DOCTRINE-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/MAELSTROM_OPERATING_DOCTRINE.md",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromDoctrine.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromDoctrineTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromDoctrineRuntime.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromDoctrineRuntimeTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/DoctrineIntegrationTests.cs"
+      ],
+      "notes": "2026-11-25: operating doctrine architecture + pure frame/recovery/repeat policies; 9/9 tests, 525 doctrine/recovery/lifecycle/idle suite green. AUTHORITY: policy contracts. NOT AUTHORIZED: live input, unattended repetition, takeover bypass. Adoption 1-4 offline: journal/recovery runner/repeat session/integration; 536 suite green."
     }
   ]
 }
