@@ -10,7 +10,8 @@ internal sealed record ReviewedBuild(string ImageSha256, string Profile, string 
 /// <summary>Outcome of checking one observed executable hash against the reviewed set.
 /// Unreviewed is not a failure of this check -- it is the honest, fail-closed answer for a
 /// build nobody has looked at yet.</summary>
-internal sealed record BuildReviewResult(bool Reviewed, string ImageSha256, string? Profile, string Message);
+internal sealed record BuildReviewResult(bool Reviewed, string ImageSha256, string? Profile, string Message,
+    bool OwnerAccepted = false);
 
 /// <summary>
 /// The explicit "--check-hash" step: is the Wizard101 build currently running one this
@@ -41,12 +42,30 @@ internal static class W101BuildHashCheck
             "Archived/historical layout (tools/w101_ui_common.py ARCHIVED_LAYOUT_IMAGE_SHA256)."),
     ];
 
+    /// <summary>Builds the owner asked to be usable without a review. These are never "reviewed": --check-hash reports
+    /// <c>Reviewed = false, OwnerAccepted = true</c>, so the fallback ladder keeps memory telemetry off while the UI-tree
+    /// worker's own byte-signature checks decide whether the build is actually readable.</summary>
+    internal static readonly IReadOnlyList<ReviewedBuild> OwnerAcceptedBuilds =
+    [
+        new("12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960", "r13-current",
+            "Patched client observed 2026-11-24, accepted by the owner so Maelstrom is usable. No decompile diff or offset review exists; "
+            + "the r13-current profile is borrowed, and only the UI-tree byte-signature checks stand between it and a changed hook site."),
+    ];
+
     internal static BuildReviewResult Check(string imageSha256)
     {
         if (string.IsNullOrWhiteSpace(imageSha256))
             throw new ArgumentException("An image hash is required.", nameof(imageSha256));
         var match = ReviewedBuilds.FirstOrDefault(
             build => build.ImageSha256.Equals(imageSha256, StringComparison.OrdinalIgnoreCase));
+        if (match is null)
+        {
+            var accepted = OwnerAcceptedBuilds.FirstOrDefault(
+                build => build.ImageSha256.Equals(imageSha256, StringComparison.OrdinalIgnoreCase));
+            if (accepted is not null)
+                return new BuildReviewResult(false, imageSha256, accepted.Profile,
+                    $"Owner-accepted, NOT reviewed ({accepted.Profile}): {accepted.Note}", OwnerAccepted: true);
+        }
         return match is null
             ? new BuildReviewResult(false, imageSha256, null,
                 $"Unreviewed build {imageSha256}. No static offset or UI-tree review exists for this " +

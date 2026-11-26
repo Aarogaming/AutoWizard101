@@ -52,4 +52,36 @@ public class W101BuildHashCheckTests
         var hashes = W101BuildHashCheck.ReviewedBuilds.Select(b => b.ImageSha256.ToLowerInvariant());
         Assert.Equal(hashes.Distinct().Count(), W101BuildHashCheck.ReviewedBuilds.Count);
     }
+
+    private const string OwnerAcceptedHash = "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960";
+
+    [Fact]
+    public void OwnerAcceptedBuild_IsNeverReported_AsReviewed()
+    {
+        var result = W101BuildHashCheck.Check(OwnerAcceptedHash);
+        Assert.False(result.Reviewed);
+        Assert.True(result.OwnerAccepted);
+        Assert.Equal("r13-current", result.Profile);
+        Assert.Contains("NOT reviewed", result.Message);
+        Assert.DoesNotContain(W101BuildHashCheck.ReviewedBuilds, b => b.ImageSha256 == OwnerAcceptedHash);
+    }
+
+    [Fact]
+    public void OwnerAcceptedBuild_KeepsMemoryTelemetryOff_InTheFallbackLadder()
+    {
+        var controller = new W101FallbackController();
+        var decision = controller.Evaluate(new W101FallbackSignals(
+            W101BuildHashCheck.Check(OwnerAcceptedHash), true, true,
+            new ClientSettingsResult(true, true, 1, 1, 1, "ok"), new UiVerificationResult(true, 1, null, "ok")));
+        Assert.Equal(W101FallbackTier.Degraded, decision.Tier);
+        Assert.False(decision.MemoryTelemetryAllowed);
+        Assert.True(decision.DispatchAllowed);
+    }
+
+    [Fact]
+    public void UiTreeOperation_AdmitsTheOwnerAcceptedImage_ButStillRejectsUnknownOnes()
+    {
+        Assert.True(W101UiTreeOperation.SupportsClientImage(OwnerAcceptedHash));
+        Assert.False(W101UiTreeOperation.SupportsClientImage(new string('0', 64)));
+    }
 }

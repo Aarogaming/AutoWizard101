@@ -57,6 +57,31 @@ public sealed class WizwalkerLoadingWatchTests : IDisposable
     }
 
     [Fact]
+    public async Task RetriesATransientReadWithoutRecordingItAsClear()
+    {
+        await using var scheduler = new OperationScheduler(_root, Locks);
+        int calls = 0;
+        var runtime = new WizwalkerRuntime(_ => true, (_, r, _, _) => Task.FromResult(calls++ switch
+        {
+            0 => Result(r, false),
+            1 => Result(r, true),
+            2 => Result(r, false) with { Status = "unavailable", Code = "observation-unavailable", Loading = null },
+            _ => Result(r, false)
+        }));
+        var request = WizwalkerOperation.Prepare(new(_target, true), _launch, runtime, WizwalkerLoadingWatch.Id, WizwalkerLoadingWatch.Version);
+        var ticket = scheduler.Submit(request, (context, token) => WizwalkerLoadingWatch.RunOwnedAsync(context, _target, _launch, token, runtime, 4, 10000));
+        var receipt = await ticket.Completion;
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.Equal(4, calls);
+        using var summary = JsonDocument.Parse(File.ReadAllText(receipt.Artifacts[1]));
+        Assert.True(summary.RootElement.GetProperty("observedClearLoadingClear").GetBoolean());
+        Assert.Equal(3, summary.RootElement.GetProperty("samples").GetInt32());
+        Assert.Equal(1, summary.RootElement.GetProperty("unavailableSamples").GetInt32());
+        using var missing = JsonDocument.Parse(File.ReadAllLines(receipt.Artifacts[0])[2]);
+        Assert.Equal(JsonValueKind.Null, missing.RootElement.GetProperty("result").GetProperty("loading").ValueKind);
+    }
+
+    [Fact]
     public async Task FailedDisconnectStopsAndPreservesRecoveryBlock()
     {
         await using var scheduler = new OperationScheduler(_root, Locks);

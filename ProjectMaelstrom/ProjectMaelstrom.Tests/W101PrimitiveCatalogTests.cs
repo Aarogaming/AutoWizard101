@@ -80,4 +80,20 @@ public sealed class W101PrimitiveCatalogTests
         Assert.False(W101PrimitiveOperation.EffectObserved(primitive, idle, idle));
         Assert.False(W101PrimitiveOperation.EffectObserved(primitive, idle, unknown)); // an unreadable state is not a change
     }
+
+    [Fact]
+    public void CliAcceptsPrimitiveOnlyWithItsOptIns()
+    {
+        var root = Path.GetTempPath();
+        string[] args = ["--cli", "primitive", "--auto-attach-w101", "--workspace", root, "--enable-client-observation", "--enable-ui-tree",
+            "--enable-module-actions", "--action", "w101.escape", "--output", Path.Combine(root, Guid.NewGuid().ToString("N") + ".json")];
+        var options = MaelstromCli.Parse(args, root);
+        Assert.Equal("primitive", options.Command);
+        Assert.Equal("w101.escape", options.PrimitiveAction);
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args.Where(a => a != "--enable-module-actions")], root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args.Take(args.Length - 4), "--output", Path.Combine(root, "x.json")], root));
+        string[] other = ["--cli", "module-observe", "--auto-attach-w101", "--workspace", root, "--enable-client-observation", "--enable-ui-tree",
+            "--action", "w101.escape", "--output", Path.Combine(root, "y.json")];
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse(other, root));
+    }
 }

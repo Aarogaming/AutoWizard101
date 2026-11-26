@@ -39,7 +39,8 @@ public sealed class W101QuestIntentTests
     [InlineData(null, "missing-objective")]
     [InlineData("  ", "missing-objective")]
     [InlineData("Buy Snacks in Wizard City", "unsupported-verb")]
-    [InlineData("Find Fireglobe Theatre in Firecat Alley", "unsupported-verb")]
+    [InlineData("Find Fireglobe Theatre", "missing-target-or-area")]
+    [InlineData("Find Fireglobe Theatre or Crates in Firecat Alley", "unsupported-name-or-compound-objective")]
     [InlineData("Please Go To Fireglobe Theatre in Firecat Alley", "unsupported-verb")]
     [InlineData("Go To Fireglobe Theatre", "missing-target-or-area")]
     [InlineData("Go To Fireglobe Theatre in", "missing-target-or-area")]
@@ -59,6 +60,40 @@ public sealed class W101QuestIntentTests
         Assert.Null(result.Target); Assert.Null(result.Area); Assert.Null(result.ExecutionKey);
         Assert.Empty(result.ExecutionNeeds); Assert.Null(result.Enemy); Assert.Null(result.Item);
         Assert.False(result.ArrivalOnly); Assert.Equal(reason, result.UnsupportedReason); Assert.Equal(raw, result.RawObjective);
+    }
+
+    [Theory]
+    [InlineData("Find Iron Butterfly in The Hive", "Iron Butterfly", "The Hive", null, null)]
+    [InlineData("Find Iron Butterfly in Crescent Beach", "Iron Butterfly", "Crescent Beach", null, null)]
+    [InlineData("Find Brass Keys in Test Ward. (1 of 2)", "Brass Keys", "Test Ward", 1, 2)]
+    public void FindReportsAdvisoryIntentWithoutAnExecutionKey(string raw, string item, string area,
+        int? current, int? required)
+    {
+        var result = W101QuestIntent.Parse(raw);
+        Assert.Equal(W101QuestIntentAction.Find, result.Action);
+        Assert.Equal(item, result.Item);
+        Assert.Equal(item, result.Target);
+        Assert.Equal(area, result.Area);
+        Assert.Equal(current, result.CurrentCount);
+        Assert.Equal(required, result.RequiredCount);
+        Assert.Equal(raw, result.RawObjective);
+        Assert.True(result.IsRecognized);
+        Assert.False(result.ArrivalOnly);
+        Assert.Null(result.ExecutionKey);
+        Assert.Equal(new[] { "find-pointer" }, result.ExecutionNeeds);
+    }
+
+    [Fact]
+    public void RecordedFindObjectiveProjectsTheSameAdvisoryQuestFacts()
+    {
+        var reading = JsonSerializer.SerializeToElement(new
+        {
+            stableQuestContext = new { objectiveText = "Find Iron Butterfly in The Hive" }
+        });
+        var facts = W101RecordedFacts.Read(reading);
+        Assert.Equal("Find", facts["quest.action"].GetString());
+        Assert.Equal("The Hive", facts["quest.area"].GetString());
+        Assert.Equal("Iron Butterfly", facts["quest.target"].GetString());
     }
 
     [Theory]

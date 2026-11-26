@@ -91,20 +91,39 @@ internal static class TeacherActionReplay
         var video = Path.Combine(Path.GetDirectoryName(inputPath)!, "capture.mp4");
         if (!GameExperiments.Digest(video).Equals(raw.GetProperty("VideoSha256").GetString(), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Recorded video hash changed.");
+        ExportDraft(linked, origin, "video-QPC-origin", outputDirectory,
+            "Automated bounded teacher; input evidence is an accepted/released window-message transport receipt, not a keyboard-hook event.",
+            proposal => new { teacher = teacherPath, sha256_teacher = GameExperiments.Digest(teacherPath),
+                input = inputPath, sha256_input = GameExperiments.Digest(inputPath), source_proposal_id = linked.OriginalProposalId,
+                replay_proposal_id = proposal, input_source = "window-message-dispatch-receipt", actor = "bounded-scripted-teacher", live_qualified = false });
+    }
+
+    internal static void ExportDraft(LinkedAction linked, double origin, string clockOrigin, string outputDirectory,
+        string description, Func<string, object> provenance, double? outcomeWindowMs = null)
+    {
         if (Directory.Exists(outputDirectory)) throw new IOException("Choose a new teacher export folder.");
         Directory.CreateDirectory(outputDirectory);
         var id = "teacher-action"; var sessionId = Guid.NewGuid().ToString("N"); var proposal = sessionId + "/" + id + "/1";
         var activity = new TeachingActivity(id, "Observed " + linked.Action.ActionId,
             linked.Before.TimeMs - origin, linked.After.TimeMs - origin, linked.Before.Scene, linked.Action.ActionId, linked.After.Scene,
-            "Automated bounded teacher; input evidence is an accepted/released window-message transport receipt, not a keyboard-hook event.");
+            description);
         var graph = LongTeachingSession.Compile(activity, "wizard101");
+        if (linked.Action.Kind == "verified-control-click")
+        {
+            var timeout = outcomeWindowMs ?? graph.TimeoutMs;
+            var start = graph.Nodes[0];
+            graph = graph with { TimeoutMs = timeout };
+            graph.Nodes[0] = start with
+            {
+                Edges = [start.Edges[0] with { TimeoutMs = timeout, RequiresControl = true, RequiresOutcomeBinding = true }]
+            };
+            RoutineGraphs.Validate(graph);
+        }
         File.WriteAllText(Path.Combine(outputDirectory, "routine.json"), JsonSerializer.Serialize(graph, RoutineGraphs.Json));
         File.WriteAllText(Path.Combine(outputDirectory, "activity.json"), JsonSerializer.Serialize(activity, LongTeachingSession.Json));
-        GameExperiments.WriteAtomic(Path.Combine(outputDirectory, "provenance.json"), new { teacher = teacherPath, sha256_teacher = GameExperiments.Digest(teacherPath),
-            input = inputPath, sha256_input = GameExperiments.Digest(inputPath), source_proposal_id = linked.OriginalProposalId,
-            replay_proposal_id = proposal, input_source = "window-message-dispatch-receipt", actor = "bounded-scripted-teacher", live_qualified = false });
+        GameExperiments.WriteAtomic(Path.Combine(outputDirectory, "provenance.json"), provenance(proposal));
         File.WriteAllText(Path.Combine(outputDirectory, "session.json"), JsonSerializer.Serialize(new { schema_version = 1, session_id = sessionId, game_id = graph.GameId,
-            clock_origin = "video-QPC-origin", events_file = "events.jsonl", routine_binding = linked.Before.Binding }, RoutineGraphs.Json));
+            clock_origin = clockOrigin, events_file = "events.jsonl", routine_binding = linked.Before.Binding }, RoutineGraphs.Json));
         var json = new JsonSerializerOptions(RoutineGraphs.Json) { WriteIndented = false };
         File.WriteAllLines(Path.Combine(outputDirectory, "events.jsonl"), new[]
         {

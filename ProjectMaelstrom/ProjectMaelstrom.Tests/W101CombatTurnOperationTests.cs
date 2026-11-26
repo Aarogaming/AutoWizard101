@@ -118,6 +118,21 @@ public sealed class W101CombatTurnOperationTests : IDisposable
     }
 
     [Fact]
+    public async Task RecoveryCanTakeOverTheFirstOwnedPlanningHandWithoutDispatch()
+    {
+        var runtime = Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning], plan: _ => null) with
+        {
+            CanRecoverWithoutPlan = snapshot => snapshot.PlayerSubjectId == "wizard-1"
+        };
+
+        var receipt = await Run(runtime);
+
+        Assert.Single(_read);
+        Assert.Empty(_sent);
+        Assert.Equal("combat-plan-unavailable", Report(receipt).GetProperty("reason").GetString());
+    }
+
+    [Fact]
     public async Task SchedulerRehearsesARealEvaluatorPlanWithSimulatedInputAndActionEvidence()
     {
         var runtime = Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning,

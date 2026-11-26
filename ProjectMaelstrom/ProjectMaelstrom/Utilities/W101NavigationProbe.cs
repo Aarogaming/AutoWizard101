@@ -25,12 +25,16 @@ internal static class W101NavigationProbe
             _ => throw new InvalidDataException("Choose W, A or D for one teaching pulse.")
         };
         if (durationMs < 1 || durationMs > (assistedHold && key is "W" or "S" ? 3000 : 300)) throw new InvalidDataException("Teaching pulses must last 1–300 ms.");
-        var helper = Path.Combine(Path.GetDirectoryName(launch.Worker)!, "wizwalker_adapter.py");
-        if (validation is null && !GameExperiments.Digest(helper).Equals(WizwalkerOperation.WorkerSha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Reviewed UI helper changed.");
+        var helper = W101UiTreeOperation.CommonHelperPath(launch);
+        var helperDigest = W101UiTreeOperation.CommonHelperDigest(helper, verify: validation is null);
         var admitted = WizwalkerOperation.Prepare(session, launch, validation, Id, Version, W101UiTreeOperation.WorkerSha256);
         var pins = new Dictionary<string, string>(admitted.Pins, StringComparer.OrdinalIgnoreCase)
-        { [Path.GetFullPath(helper)] = GameExperiments.Digest(helper) };
+        { [helper] = helperDigest };
+        var loadingWorker = Path.Combine(Path.GetDirectoryName(launch.Worker)!, "wizwalker_adapter.py");
+        var loadingDigest = GameExperiments.Digest(loadingWorker);
+        if (validation is null && !loadingDigest.Equals(WizwalkerOperation.WorkerSha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The reviewed loading observer changed.");
+        pins[Path.GetFullPath(loadingWorker)] = loadingDigest;
         var request = admitted with { TimeoutSeconds = 30, Pins = pins,
             Target = "pid-" + session.Target.ProcessId + "-start-" + session.Target.StartedUtcTicks };
         var action = new ModuleAction(actionId, "keyboard-pulse", key, durationMs, "w101.navigation");

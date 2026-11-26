@@ -157,6 +157,40 @@ public sealed class JobDeckTests : IDisposable
         Assert.Equal(1, deck.State.Progress.Values.Sum(p => p.Attempts));
     }
     [Fact]
+    public async Task PauseLetsTheCurrentCardFinishButRequiresPlayToRunTheNextOne()
+    {
+        await using var scheduler = Scheduler();
+        var first = Card() with { Priority = 1 };
+        var second = Card() with { Priority = 2 };
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        await using var deck = Service(scheduler, Document(first, second), Routine(run: async (_, token) =>
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                entered.TrySetResult();
+                await finish.Task.WaitAsync(token);
+            }
+            return OperationOutcome.Completed("Verified test card.");
+        }));
+        Assert.Throws<InvalidOperationException>(() => deck.Start(Id(), true, expectedRevision: 10));
+        deck.Start(Id(), true, deck.State.Revision);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.Equal("Pausing", deck.Pause().Status);
+        }
+        finally { finish.TrySetResult(); }
+        await Wait(deck);
+        Assert.Equal("Paused", deck.State.Status);
+        Assert.Equal(1, deck.State.Progress[first.Id].Completed);
+        Assert.False(deck.State.Progress.ContainsKey(second.Id));
+        deck.Start(Id(), true, deck.State.Revision);
+        await Wait(deck);
+        Assert.Equal(1, deck.State.Progress[second.Id].Completed);
+    }
+    [Fact]
     public async Task EditingDoesNotReplenishAttemptsAndStaleRevisionFails()
     {
         await using var scheduler = Scheduler(); var card = Card(); await using var deck = Service(scheduler, Document(card));
@@ -191,6 +225,36 @@ public sealed class JobDeckTests : IDisposable
         await using var deck = Service(scheduler, Document(Card()) with { DurationSeconds = 1 });
         deck.Start(Id(), false); _now = _now.AddSeconds(2); gate.SetResult(); await blocker.Completion; await Wait(deck);
         Assert.Equal(0, _executions); Assert.Equal(0, deck.State.Progress.Values.Sum(p => p.Completed));
+    }
+    [Fact]
+    public async Task UnboundedDeckSurvivesQueueAndWatchdogWhileKeepingTheOperationBudget()
+    {
+        await using var scheduler = Scheduler();
+        var queueGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocker = scheduler.Submit(new(Id(), "test.blocker", "1", 5, false, "synthetic", new Dictionary<string, string>()),
+            async (_, token) => { await queueGate.Task.WaitAsync(token); return OperationOutcome.Completed("released"); });
+        var entered = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var card = Card();
+        await using var deck = Service(scheduler, Document(card) with { DurationSeconds = 0, AttemptLimit = 0 },
+            Routine(run: async (context, token) =>
+            {
+                entered.SetResult(context.Request.TimeoutSeconds);
+                await finish.Task.WaitAsync(token);
+                return OperationOutcome.Completed("natural result");
+            }));
+        deck.Start(Id(), true);
+        Assert.Null(deck.State.DeadlineUtc);
+        _now = _now.AddHours(2);
+        queueGate.SetResult();
+        await blocker.Completion;
+        Assert.Equal(5, await entered.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+        await Task.Delay(1250);
+        Assert.True(deck.IsBusy);
+        finish.SetResult();
+        await Wait(deck);
+        Assert.Equal(1, deck.State.Progress[card.Id].Completed);
+        Assert.Equal(OperationState.Completed, OperationScheduler.History(_root).Single(r => r.Request.Operation == "deck.test").State);
     }
     [Fact]
     public async Task LongFailureMessagesAreSummarizedWithFullReceiptPreserved()
@@ -250,6 +314,44 @@ public sealed class JobDeckTests : IDisposable
         deck.Start(Id(), false); await Wait(deck);
         Assert.Equal(0, deck.State.Progress[card.Id].Completed);
         Assert.Equal(OperationState.TimedOut, OperationScheduler.History(_root).Single().State);
+    }
+
+    [Fact]
+    public async Task DeckDeadlineStopsNewCardsButLetsAnAdmittedFullGameFinish()
+    {
+        await using var scheduler = Scheduler();
+        var card = Card() with { Runs = 2 };
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var prototype = Routine();
+        var fullGame = prototype with
+        {
+            Info = prototype.Info with { WritesGame = true },
+            Prepare = (_, _) => new(new(Id(), W101FairgroundsVisit.Id, W101FairgroundsRuntime.PotionMotionNoLimitVersion,
+                0, true, "test-target", new Dictionary<string, string>()), async (context, token) =>
+            {
+                Assert.Same(context.Input, GameInputLease.Current);
+                entered.SetResult();
+                await finish.Task.WaitAsync(token);
+                return OperationOutcome.Completed("Natural result and native Idle verified.");
+            })
+        };
+        Facts();
+        await using var deck = Service(scheduler, Document(card) with { DurationSeconds = 1 }, fullGame);
+        deck.Start(Id(), true);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        _now = _now.AddSeconds(2);
+        await Task.Delay(1250);
+        Assert.Equal(card.Id, deck.State.ActiveCard);
+
+        finish.SetResult();
+        await Wait(deck);
+        using var testTimeout = new CancellationTokenSource(3000);
+        while (deck.State.Status == "Running") await Task.Delay(20, testTimeout.Token);
+        Assert.Equal("BudgetReached", deck.State.Status);
+        Assert.Equal(1, deck.State.Progress[card.Id].Completed);
+        Assert.Equal(1, deck.State.Progress[card.Id].Attempts);
+        Assert.Equal(OperationState.Completed, Assert.Single(OperationScheduler.History(_root)).State);
     }
     [Fact]
     public void CatalogSeparatesAllMinigamesAndDraftsAreNotAutomaticallyDealt()

@@ -5,6 +5,23 @@ namespace ProjectMaelstrom.Tests;
 public sealed class ModuleRecognitionTests
 {
     [Fact]
+    public void LoadingArtworkCanPauseButNeverGrantFactsOrControls()
+    {
+        var template = Recognition();
+        var loading = template with
+        {
+            Frame = template.Frame with { TextOrigin = ModuleRecognition.LoadingVisionOrigin },
+            Scene = "Loading",
+            Controls = [],
+            VisualFacts = []
+        };
+        ModuleRecognition.Validate(loading);
+        Assert.Throws<InvalidDataException>(() => ModuleRecognition.Validate(loading with { Scene = "MenuObserved" }));
+        Assert.Throws<InvalidDataException>(() => ModuleRecognition.Validate(loading with { VisualFacts = ["wizard101.ui"] }));
+        Assert.Throws<InvalidDataException>(() => ModuleRecognition.Validate(loading with { Controls = template.Controls }));
+    }
+
+    [Fact]
     public void CaptureOnlyCannotPretendToRecognizeAControlOrFact()
     {
         var template = Recognition();

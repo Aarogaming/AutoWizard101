@@ -4,7 +4,7 @@ namespace ProjectMaelstrom.Utilities;
 
 internal sealed record TeachingRecordingRequest(TeachingTarget Target, string DataRoot, int Minutes,
     string StopFile, bool RecordInputs = false, bool EnableW101Telemetry = false, string? Workspace = null,
-    string InputProfile = "Movement");
+    string InputProfile = "Movement", bool StopOnDiegoResult = false);
 
 internal static class TeachingRecordingCli
 {
@@ -23,6 +23,8 @@ internal static class TeachingRecordingCli
         if (request.InputProfile is not ("Movement" or "Wizard101Navigation") ||
             request.InputProfile == "Wizard101Navigation" && request.Target?.ProcessName != "WizardGraphicalClient")
             throw new InvalidDataException("Select a supported, target-specific input profile.");
+        if (request.StopOnDiegoResult && request.Target?.ProcessName != "WizardGraphicalClient")
+            throw new InvalidDataException("Result-driven Diego recording requires the selected Wizard101 client.");
         if (request.Target is null || request.Target.ProcessId <= 0 || request.Target.StartedUtcTicks <= 0 || request.Target.WindowHandle <= 0 ||
             !Path.IsPathFullyQualified(request.DataRoot) || !Path.IsPathFullyQualified(request.StopFile) ||
             request.EnableW101Telemetry && (request.Target.ProcessName != "WizardGraphicalClient" || request.Workspace == null || !Path.IsPathFullyQualified(request.Workspace)))
@@ -46,10 +48,11 @@ internal static class TeachingRecordingCli
             try
             {
                 await timeline.RecordHeadlessAsync(request.Minutes, request.RecordInputs, request.EnableW101Telemetry ? request.Workspace : null, request.StopFile,
-                    Enum.Parse<GameplayInputProfile>(request.InputProfile));
+                    Enum.Parse<GameplayInputProfile>(request.InputProfile), request.StopOnDiegoResult);
                 using var file = new FileStream(reportPath, FileMode.CreateNew, FileAccess.Write);
                 JsonSerializer.Serialize(file, new { session = timeline.LastSessionPath, failure = timeline.RecordingFailure,
-                    actor = "observed-user", sends_input = false, model_required = false }, LongTeachingSession.Json);
+                    actor = "observed-user", sends_input = false, model_required = false,
+                    diegoResult = timeline.DiegoResult }, LongTeachingSession.Json);
                 if (timeline.RecordingFailure != null) Environment.ExitCode = 2;
             }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }

@@ -19,12 +19,20 @@ internal sealed record PetDanceOcrRaster(Size Size, double ScaleX, double ScaleY
 {
     internal const int MaximumPixels = 1500000;
 
-    public static PetDanceOcrRaster Create(Size source, int requestedScale, int maximumDimension)
+    public static PetDanceOcrRaster Create(Size source, int requestedScale, int maximumDimension, int whitePadding = 0)
     {
         if (source.Width <= 0 || source.Height <= 0 || requestedScale is < 1 or > 4 || maximumDimension <= 0)
             throw new ArgumentOutOfRangeException(nameof(source), "OCR needs a positive region, bounded scale and engine limit.");
-        var factor = Math.Min(requestedScale, Math.Min((double)maximumDimension / Math.Max(source.Width, source.Height),
-            Math.Sqrt(MaximumPixels / ((double)source.Width * source.Height))));
+        if (whitePadding is < 0 or > 32 || 2 * whitePadding >= maximumDimension)
+            throw new ArgumentOutOfRangeException(nameof(whitePadding), "OCR padding must fit within the engine limit.");
+        var border = 2 * whitePadding;
+        var largestSide = Math.Min(maximumDimension, MaximumPixels / (border + 1)) - border;
+        var sourceArea = (double)source.Width * source.Height;
+        var availableArea = MaximumPixels - border * border;
+        // Solve (width * scale + border) * (height * scale + border) <= MaximumPixels.
+        var edgeArea = border * ((double)source.Width + source.Height);
+        var pixelScale = 2 * availableArea / (edgeArea + Math.Sqrt(edgeArea * edgeArea + 4 * sourceArea * availableArea));
+        var factor = Math.Min(requestedScale, Math.Min((double)largestSide / Math.Max(source.Width, source.Height), pixelScale));
         var width = Math.Max(1, (int)Math.Floor(source.Width * factor));
         var height = Math.Max(1, (int)Math.Floor(source.Height * factor));
         return new(new(width, height), (double)width / source.Width, (double)height / source.Height);
@@ -261,12 +269,9 @@ internal sealed class PetDanceMenuOcr
         PetDanceTextContrast contrast = PetDanceTextContrast.Color, int whitePadding = 0)
     {
         token.ThrowIfCancellationRequested();
-        var raster = PetDanceOcrRaster.Create(region.Size, scale, (int)OcrEngine.MaxImageDimension);
+        var raster = PetDanceOcrRaster.Create(region.Size, scale, (int)OcrEngine.MaxImageDimension, whitePadding);
         var width = raster.Size.Width + 2 * whitePadding;
         var height = raster.Size.Height + 2 * whitePadding;
-        if (whitePadding is < 0 or > 32 || (long)width * height > PetDanceOcrRaster.MaximumPixels ||
-            width > (int)OcrEngine.MaxImageDimension || height > (int)OcrEngine.MaxImageDimension)
-            throw new ArgumentOutOfRangeException(nameof(whitePadding), "The padded crop exceeds the OCR raster budget.");
         // Centered menus and the Idle/sigil banners use small decorative text.
         // Enlarge a broad center region instead of relying on tiny fixed buttons.
         using var copy = new Bitmap(width, height, PixelFormat.Format32bppArgb);

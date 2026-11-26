@@ -21,6 +21,8 @@ internal static class W101CharacterOperation
         ["Life"] = "Theurgist", ["Myth"] = "Conjurer", ["Death"] = "Necromancer", ["Balance"] = "Sorcerer"
     };
 
+    internal static bool IsSchoolTitle(string text) => SchoolTitles.Values.Contains(text.Trim(), StringComparer.OrdinalIgnoreCase);
+
     // Level is mutable metadata. Identity requires one name and one unambiguous school.
     private static bool SchoolMatches(string text, string school)
     {
@@ -32,7 +34,13 @@ internal static class W101CharacterOperation
         return found.Length == 1 && found[0].Equals(school, StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static bool StatsMatch(PetDanceMenuText text, WizardProfile profile)
+    internal static bool StatsMatch(PetDanceMenuText text, WizardProfile profile) =>
+        MatchStatsHeader(text, profile, verifyIdentity: true);
+
+    internal static bool StatsPanelMayBeOpen(PetDanceMenuText text, WizardProfile profile) =>
+        MatchStatsHeader(text, profile, verifyIdentity: false);
+
+    private static bool MatchStatsHeader(PetDanceMenuText text, WizardProfile profile, bool verifyIdentity)
     {
         var header = string.Join(" ", text.Words.Where(w => w.Bounds.Top < text.ImageSize.Height * .3f).Select(w => w.Text));
         var name = string.Join(@"\s+", profile.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries)
@@ -42,7 +50,9 @@ internal static class W101CharacterOperation
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         var levels = System.Text.RegularExpressions.Regex.Matches(header, @"\bLEVEL\s+[1-9][0-9]{0,2}\b",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        return names.Count == 1 && levels.Count == 1 && SchoolMatches(header, profile.School);
+        return verifyIdentity
+            ? names.Count == 1 && levels.Count == 1 && SchoolMatches(header, profile.School)
+            : names.Count > 0 && levels.Count > 0;
     }
 
     internal static bool CanFinalizeFailure(bool world, bool cancelled, bool ready, bool writesGame,
@@ -67,8 +77,8 @@ internal static class W101CharacterOperation
             deadline.CancelAfter(TimeSpan.FromSeconds(20));
             try
             {
-                idleResult = await W101IdleCycleOperation.RunOwnedAsync(child, target,
-                    W101IdleCycleOperation.CreateRuntime(target, launch, scope, geometry), deadline.Token, "idle").ConfigureAwait(false);
+                idleResult = await W101IdleCycleOperation.RunConfirmedIdleAsync(child, target,
+                    W101IdleCycleOperation.CreateRuntime(target, launch, scope, geometry), deadline.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { idleResult = new(OperationState.Cancelled, "Idle finalization cancelled.", []); }
             catch (Exception error)
@@ -149,7 +159,7 @@ internal static class W101CharacterOperation
             var arrival = await Read("home-arrival").ConfigureAwait(false);
             var idleDirectory = Path.Combine(context.Directory, "idle"); Directory.CreateDirectory(idleDirectory);
             var idle = context with { Directory = idleDirectory, Request = context.Request with { Id = Guid.NewGuid().ToString("N") } };
-            var outcome = await W101IdleCycleOperation.RunOwnedAsync(idle, target, W101IdleCycleOperation.CreateRuntime(target, launch, scope, geometry), token, "idle").ConfigureAwait(false);
+            var outcome = await W101IdleCycleOperation.RunConfirmedIdleAsync(idle, target, W101IdleCycleOperation.CreateRuntime(target, launch, scope, geometry), token).ConfigureAwait(false);
             if (!house || outcome.State != OperationState.Completed) return new(OperationState.Failed, "home-or-idle-not-verified: " + outcome.Message, [context.Directory]);
             var houseProfile = new WizardHouseProfile("equipped-house", new(profile.Name, profile.School, profile.LastKnownLevel), "equipped-house", false, context.Directory);
             var updated = profile with { ActiveHouseId = houseProfile.Id, Houses = [.. (profile.Houses ?? []).Where(h => h.Id != houseProfile.Id), houseProfile] };
@@ -270,7 +280,7 @@ internal static class W101CharacterOperation
                 context, target, launch, scope, geometry, world, close.InputReleased, token).ConfigureAwait(false);
         var idleDirectory = Path.Combine(directory, "idle"); Directory.CreateDirectory(idleDirectory);
         var idle = context with { Directory = idleDirectory, Request = context.Request with { Id = Guid.NewGuid().ToString("N") } };
-        var outcome = await W101IdleCycleOperation.RunOwnedAsync(idle, target, W101IdleCycleOperation.CreateRuntime(target, launch, scope, geometry), token, "idle").ConfigureAwait(false);
+        var outcome = await W101IdleCycleOperation.RunConfirmedIdleAsync(idle, target, W101IdleCycleOperation.CreateRuntime(target, launch, scope, geometry), token).ConfigureAwait(false);
         GameExperiments.WriteAtomic(Path.Combine(directory, "entry-result.json"), new { selected = banner, enteredWorld = true, profileActivated = false, idleVerified = outcome.State == OperationState.Completed });
         return new(outcome.State == OperationState.Completed ? OperationState.Unknown : outcome.State,
             "Entered selected wizard; character evidence saved; profile activation awaits post-load identity qualification. " + outcome.Message, [directory]);

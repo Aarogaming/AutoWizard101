@@ -5,6 +5,24 @@ namespace ProjectMaelstrom.Tests;
 public sealed class PetDanceOcrRasterTests
 {
     [Theory]
+    [InlineData(848, 458, 8)]
+    [InlineData(1060, 574, 8)]
+    [InlineData(2544, 1372, 32)]
+    [InlineData(3840, 2160, 32)]
+    [InlineData(7680, 1, 32)]
+    public void ReservesSpaceForPaddingWithinBothRasterLimits(int width, int height, int padding)
+    {
+        var raster = PetDanceOcrRaster.Create(new(width, height), 2, 2600, padding);
+        var paddedWidth = raster.Size.Width + 2 * padding;
+        var paddedHeight = raster.Size.Height + 2 * padding;
+        Assert.InRange(paddedWidth, 1 + 2 * padding, 2600);
+        Assert.InRange(paddedHeight, 1 + 2 * padding, 2600);
+        Assert.True((long)paddedWidth * paddedHeight <= PetDanceOcrRaster.MaximumPixels);
+        Assert.Equal((double)raster.Size.Width / width, raster.ScaleX);
+        Assert.Equal((double)raster.Size.Height / height, raster.ScaleY);
+    }
+
+    [Theory]
     [InlineData(1282, 760, 1)]
     [InlineData(641, 152, 3)]
     [InlineData(427, 84, 3)]

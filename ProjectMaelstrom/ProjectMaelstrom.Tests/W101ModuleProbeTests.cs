@@ -14,7 +14,7 @@ public sealed class W101ModuleProbeTests : IDisposable
         Directory.CreateDirectory(_root);
         string File(string name) { var path = Path.Combine(_root, name); System.IO.File.WriteAllText(path, "inert"); return path; }
         _launch = new(File("python.exe"), File("w101_ui_tree.py"), _root);
-        File("wizwalker_adapter.py"); var image = File("WizardGraphicalClient.exe");
+        File(W101UiTreeOperation.CommonHelperFileName); var image = File("WizardGraphicalClient.exe");
         _target = W101QuestConversationTests.Target with { ImagePath = image, ImageSha256 = GameExperiments.Digest(image) };
     }
 
@@ -23,6 +23,7 @@ public sealed class W101ModuleProbeTests : IDisposable
     [InlineData("takeover", "Failed")]
     [InlineData("unclean", "CleanupFailed")]
     [InlineData("stale", "Unknown")]
+    [InlineData("stale-then-fresh", "Completed")]
     public async Task ProbeUsesOneOwnerAndNeverClaimsGameplay(string scenario, string expected)
     {
         var taken = false; var reads = 0;
@@ -35,20 +36,22 @@ public sealed class W101ModuleProbeTests : IDisposable
                 Assert.Throws<InvalidOperationException>(() => GameInputLease.Acquire("competitor", locks));
                 Assert.Equal(binding.TargetId, context.Request.Target);
                 Assert.Equal(25, context.Request.TimeoutSeconds);
-                Assert.Contains(Path.Combine(_root, "wizwalker_adapter.py"), context.Request.Pins.Keys);
-                Assert.True(ready()); Assert.Equal(0, index);
+                Assert.Contains(Path.Combine(_root, W101UiTreeOperation.CommonHelperFileName), context.Request.Pins.Keys);
+                Assert.True(ready()); Assert.Equal(reads - 1, index);
                 var reading = W101QuestConversationTests.Read(10000, null) with
                 { Target = target, CleanupConfirmed = scenario != "unclean" };
                 taken = scenario == "takeover";
                 return Task.FromResult(new W101ModuleObservation(new(reading, new()),
                     new(new(new string('a', 64), 10000, geometry, binding, "injected-test-ocr"),
-                        "Unknown", [], [], "synthetic-test"), scenario == "stale" ? "stale-ui-tree" : "candidate-observation-only"));
+                        "Unknown", [], [], "synthetic-test"), scenario == "stale" || scenario == "stale-then-fresh" && index == 0
+                            ? "stale-ui-tree" : "candidate-observation-only"));
             });
         await using var scheduler = new OperationScheduler(_root, locks);
         var result = await W101ModuleProbe.Submit(scheduler, new(_target, true), _launch, runtime).Completion;
         Assert.Equal(expected, result.State.ToString());
-        Assert.Equal(1, reads);
+        Assert.Equal(scenario.StartsWith("stale", StringComparison.Ordinal) ? 2 : 1, reads);
         using var report = JsonDocument.Parse(System.IO.File.ReadAllText(Assert.Single(result.Artifacts)));
+        Assert.Equal(reads, report.RootElement.GetProperty("observationAttempts").GetInt32());
         Assert.Equal(0, report.RootElement.GetProperty("inputCount").GetInt32());
         Assert.False(report.RootElement.GetProperty("liveQualified").GetBoolean());
         Assert.False(report.RootElement.GetProperty("actionReady").GetBoolean());

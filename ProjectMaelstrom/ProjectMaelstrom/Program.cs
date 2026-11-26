@@ -21,6 +21,12 @@ internal static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == TeachingDemonstrationDrafts.Shortcut)
+        {
+            try { TeachingDemonstrationDrafts.Run(args); }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
+            return;
+        }
         if (args.Length > 0 && args[0] == "--teaching-link-action")
         {
             try
@@ -75,6 +81,18 @@ internal static class Program
             Console.CancelKeyPress += stop;
             try { Environment.ExitCode = MaelstromCli.RunAsync(args, Console.Error, cancellation.Token).GetAwaiter().GetResult(); }
             finally { Console.CancelKeyPress -= stop; }
+            return;
+        }
+        if (args.Length > 0 && args[0] == SavedFrameSearch.Shortcut)
+        {
+            try { Environment.ExitCode = SavedFrameSearch.RunAsync(args).GetAwaiter().GetResult(); }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
+            return;
+        }
+        if (args.Length > 0 && args[0] == TrainingFrameAlignment.Shortcut)
+        {
+            try { Environment.ExitCode = TrainingFrameAlignment.RunAsync(args).GetAwaiter().GetResult(); }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             return;
         }
         if (args.Length > 0 && args[0] == "--review-module-screens")
@@ -132,6 +150,33 @@ internal static class Program
             {
                 if (args.Length != 3) throw new ArgumentException("Expected saved visit observations and a new report path.");
                 if (!PetDanceVisitReplay.Run(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]))) Environment.ExitCode = 2;
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+            return;
+        }
+        if (args.Length > 0 && args[0] == "--verify-routine")
+        {
+            try
+            {
+                if (!(args.Length == 3 || args.Length == 5 && args[3] == "--against"))
+                    throw new ArgumentException("Expected routine JSON, a new report path, and optional --against session manifest.");
+                var graph = Path.GetFullPath(args[1]);
+                var report = Path.GetFullPath(args[2]);
+                var verified = args.Length == 5
+                    ? RoutineReplay.Run(graph, Path.GetFullPath(args[4]), report)
+                    : RoutineReplay.VerifyStructure(graph, report);
+                if (!verified) Environment.ExitCode = 2;
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+            return;
+        }
+        if (args.Length > 0 && args[0] == "--replay-combat-log")
+        {
+            try
+            {
+                if (args.Length != 7) throw new ArgumentException("Expected WORKSPACE CAST_REPORT OPENINGS_REPORT FOLLOWUP_OBSERVATION_OR_DASH RUST_REVIEWER DATA_ROOT.");
+                if (!W101CombatLogReplay.RunAsync(args[1], args[2], args[3], args[4], args[5], args[6]).GetAwaiter().GetResult())
+                    Environment.ExitCode = 2;
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
             return;
@@ -528,26 +573,60 @@ internal static class Program
             catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
             return;
         }
+        if (args.Length > 0 && args[0] is "--watch-w101-combat" or "--replay-w101-recording-trigger")
+        {
+            try
+            {
+                bool success;
+                if (args[0] == "--replay-w101-recording-trigger")
+                {
+                    if (args.Length != 3) throw new ArgumentException("Expected a saved frame manifest and a new report path.");
+                    success = W101AutomaticCombatRecording.ReplayAsync(Path.GetFullPath(args[1]), Path.GetFullPath(args[2])).GetAwaiter().GetResult();
+                }
+                else
+                {
+                    if (args.Length != 6) throw new ArgumentException("Expected a window handle, PID, process start ticks, watch seconds, and a new output directory.");
+                    var window = GameWindows.Read((nint)long.Parse(args[1]));
+                    if (window is not { ProcessName: "WizardGraphicalClient" } ||
+                        window.ProcessId != int.Parse(args[2]) || window.StartedUtcTicks != long.Parse(args[3]))
+                        throw new InvalidOperationException("The selected Wizard101 window changed.");
+                    success = W101AutomaticCombatRecording.RunAsync(window, int.Parse(args[4]), Path.GetFullPath(args[5])).GetAwaiter().GetResult();
+                }
+                Environment.ExitCode = success ? 0 : 2;
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+            return;
+        }
         if (args.Length > 0 && args[0] == "--record-w101-encounter")
         {
             try
             {
-                if (args.Length is not (7 or 9 or 11) || args.Length >= 9 && args[7] != "--ocr-hz" ||
-                    args.Length == 11 && args[9] != "--ocr-view") throw new ArgumentException(
-                    "Expected workspace, window handle, PID, process start ticks, maximum seconds, a new output directory and optional --ocr-hz <1-10> [--ocr-view REAL|REDUCED].");
-                var ocrView = args.Length != 11 ? CaptureView.Real : args[10].ToUpperInvariant() switch
+                var captureMode = args[^1] switch
+                {
+                    "--screen-only" => W101EncounterMode.ScreenOnly,
+                    "--loading-only" => W101EncounterMode.LoadingOnly,
+                    _ => W101EncounterMode.Paired
+                };
+                var count = args.Length - (captureMode == W101EncounterMode.Paired ? 0 : 1);
+                var panes = count >= 11 && args[count - 2] == "--ocr-panes"
+                    ? args[count - 1].Split(',').Select(int.Parse).ToArray() : null;
+                if (panes is not null) count -= 2;
+                if (count is not (7 or 9 or 11) || count >= 9 && args[7] != "--ocr-hz" ||
+                    count == 11 && args[9] != "--ocr-view") throw new ArgumentException(
+                    "Expected workspace, window handle, PID, process start ticks, maximum seconds, a new output directory, optional --ocr-hz <1-10> [--ocr-view REAL|REDUCED] [--ocr-panes 2,7,8], and optional --screen-only or --loading-only at the end.");
+                var ocrView = count != 11 ? CaptureView.Real : args[10].ToUpperInvariant() switch
                 {
                     "REAL" => CaptureView.Real,
                     "REDUCED" => CaptureView.Reduced,
                     _ => throw new ArgumentException("The OCR view must be REAL or REDUCED.")
                 };
-                var ocr = args.Length >= 9 ? new CaptureOcrOptions(int.Parse(args[8]), ocrView) : null;
+                var ocr = count >= 9 ? new CaptureOcrOptions(int.Parse(args[8]), ocrView, panes) : null;
                 var window = GameWindows.Read((nint)long.Parse(args[2]));
                 if (window is not { ProcessName: "WizardGraphicalClient" } ||
                     window.ProcessId != int.Parse(args[3]) || window.StartedUtcTicks != long.Parse(args[4]))
                     throw new InvalidOperationException("The selected Wizard101 window changed.");
                 var success = W101EncounterRecording.RunAsync(Path.GetFullPath(args[1]), window, int.Parse(args[5]),
-                    Path.GetFullPath(args[6]), ocr).GetAwaiter().GetResult();
+                    Path.GetFullPath(args[6]), ocr, captureMode).GetAwaiter().GetResult();
                 Environment.ExitCode = success ? 0 : 1;
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
@@ -766,7 +845,7 @@ internal static class Program
                     if (args.Length != 3) throw new ArgumentException("Expected a saved image and a new report path.");
                     if (File.Exists(args[2])) throw new IOException("Choose a new report path.");
                     using var image = new Bitmap(args[1]);
-                    var hand = W101CombatHandPlacement.Read(image);
+                    var hand = W101CombatHandPlacement.Read(image, advisory: true);
                     GameExperiments.WriteAtomic(args[2], hand);
                 }
                 else
@@ -821,6 +900,39 @@ internal static class Program
             Environment.ExitCode = 2;
             return;
         }
+        if (args.Length > 0 && args[0].Equals(W101InspectCurrentWizard.Shortcut, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+                Environment.ExitCode = W101InspectCurrentWizard.RunShortcutAsync(args).GetAwaiter().GetResult() ? 0 : 2;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
+            return;
+        }
+        if (args.Length > 0 && args[0] == "--w101-twofaces-battle")
+        {
+            try
+            {
+                if (args.Length is < 7 or > 8 || args.Length == 8 && args[7] is not
+                    ("--resume-interior" or "--return-from-gate" or "--from-minigame" or "--flee-active" or "--capture-loadout") ||
+                    !long.TryParse(args[2], out var handle) ||
+                    !int.TryParse(args[3], out var pid) || !long.TryParse(args[4], out var started))
+                    throw new ArgumentException("Expected workspace, handle, PID, start ticks, reviewed wizard owner ID and a new output folder.");
+                Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+                var window = GameWindows.Read((nint)handle);
+                if (window is null || window.ProcessId != pid || window.StartedUtcTicks != started)
+                    throw new InvalidOperationException("The selected Wizard101 window changed.");
+                var mode = args.Length == 8 ? args[7] : null;
+                var receipt = W101LiveBattleVisit.RunAsync(window, Path.GetFullPath(args[1]), args[5], Path.GetFullPath(args[6]),
+                    mode == "--resume-interior", mode == "--return-from-gate", mode == "--from-minigame", mode == "--flee-active",
+                    captureLoadout: mode == "--capture-loadout")
+                    .GetAwaiter().GetResult();
+                Environment.ExitCode = receipt.State == OperationState.Completed ? 0 : 2;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
+            return;
+        }
         if (args.Length > 0 && args[0] == "--review-w101-coach-hand")
         {
             try
@@ -838,6 +950,28 @@ internal static class Program
             {
                 if (args.Length != 5) throw new ArgumentException("Expected a coach result, frame binding, source image and new preview path.");
                 W101CombatShimmer.Preview(args[1], args[2], args[3], args[4]);
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
+            return;
+        }
+        if (args.Length > 0 && args[0] == "--replay-w101-coach-transition")
+        {
+            try
+            {
+                if (args.Length != 3) throw new ArgumentException("Expected a saved transition manifest and a new report path.");
+                W101CombatCoachContinuity.Replay(args[1], args[2]);
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
+            return;
+        }
+        if (args.Length > 0 && args[0] == "--preview-maelstrom-selection-hand")
+        {
+            try
+            {
+                var sweep = args.Length == 4 && args[3] == "--sweep";
+                if (args.Length is < 2 or > 3 && !sweep)
+                    throw new ArgumentException("Expected a saved deck and optional image or sweep output.");
+                MaelstromSelectionHand.Preview(args[1], args.Length >= 3 ? args[2] : null, sweep);
             }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             return;
@@ -942,6 +1076,8 @@ internal static class Program
         if (args[0] == "--force-card")
         {
             if (args.Length < 2) throw new ArgumentException("--force-card <card-id> [--continuous] [--data-root <root>] [--window <hwnd>]");
+            if (args.Contains("--hold-focus", StringComparer.OrdinalIgnoreCase))
+                throw new ArgumentException("Wizard101 focus remains under your control. Remove --hold-focus.");
             var cardId = args[1];
             var continuous = args.Contains("--continuous", StringComparer.OrdinalIgnoreCase);
             var rootIndex = Array.FindIndex(args, a => string.Equals(a, "--data-root", StringComparison.OrdinalIgnoreCase));
@@ -1032,6 +1168,25 @@ internal static class Program
             var runId = Guid.NewGuid().ToString("N");
             host.Handle(new(continuous ? "start" : "step", System.Text.Json.JsonSerializer.SerializeToElement(new { }), runId));
 
+            var withOverlay = args.Contains("--overlay", StringComparer.OrdinalIgnoreCase);
+            W101DeckbookOverlay? activeOverlay = null;
+            if (withOverlay)
+            {
+                var targetWindow = targetHwnd != 0 ? GameWindows.List().FirstOrDefault(w => w.Handle == targetHwnd) : null;
+                if (targetWindow != null)
+                {
+                    try
+                    {
+                        activeOverlay = await W101DeckbookOverlay.StartAsync(targetWindow, new(dataRoot), forceStop.Token).ConfigureAwait(false);
+                        Console.WriteLine("[ForceCard] Deckbook overlay active on Wizard101. Click the bottom-right token.");
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[ForceCard] Notice: Overlay not initialized: {ex.Message}");
+                    }
+                }
+            }
+
             try
             {
                 while (!forceStop.IsCancellationRequested)
@@ -1054,6 +1209,10 @@ internal static class Program
             finally
             {
                 Console.CancelKeyPress -= forceCancel;
+                if (activeOverlay != null)
+                {
+                    await activeOverlay.DisposeAsync().ConfigureAwait(false);
+                }
                 host.Handle(new("stop", System.Text.Json.JsonSerializer.SerializeToElement(new { })));
                 host.Handle(new("disconnect", System.Text.Json.JsonSerializer.SerializeToElement(new { })));
             }

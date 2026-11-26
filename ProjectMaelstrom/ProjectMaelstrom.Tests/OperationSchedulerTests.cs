@@ -62,12 +62,15 @@ public sealed class OperationSchedulerTests : IDisposable
         Assert.Equal(1, executed);
     }
 
-    [Fact]
-    public async Task CancelDoesNotReleaseOwnershipBeforeWorkerFinishesCleanup()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancelDoesNotReleaseOwnershipBeforeWorkerFinishesCleanup(bool noLimit)
     {
         await using var scheduler = new OperationScheduler(_root, _root);
         var entered = Signal(); var cleanup = Signal(); var release = Signal();
-        var ticket = scheduler.Submit(Request(true), async (context, token) =>
+        var request = noLimit ? NoLimitRequest() : Request(true);
+        var ticket = scheduler.Submit(request, async (context, token) =>
         {
             Assert.True(context.Input!.IsHeld); entered.SetResult();
             try { await Task.Delay(Timeout.Infinite, token); }
@@ -148,6 +151,33 @@ public sealed class OperationSchedulerTests : IDisposable
     [InlineData(1801)]
     public void UnboundedOrInvalidBudgetsAreRejected(int seconds) => Assert.Throws<InvalidDataException>(() => OperationScheduler.Validate(Request(timeout: seconds)));
 
+    [Theory]
+    [InlineData(W101FairgroundsRuntime.ConjurationNoLimitVersion)]
+    [InlineData(W101FairgroundsRuntime.PotionMotionNoLimitVersion)]
+    public async Task NoLimitRemovesOnlyTheDeadlineForOwnedFairgroundsFullGames(string version)
+    {
+        var request = NoLimitRequest() with { Version = version };
+        Assert.Throws<InvalidDataException>(() => OperationScheduler.Validate(request with { DelegatedInput = true }));
+        Assert.Throws<InvalidDataException>(() => OperationScheduler.Validate(request with { WritesGame = false }));
+        Assert.Throws<InvalidDataException>(() => OperationScheduler.Validate(request with { Operation = "test.other" }));
+        await using var scheduler = new OperationScheduler(_root, _root);
+        var ticket = scheduler.Submit(request, async (context, token) =>
+        {
+            Assert.True(context.Input!.IsHeld);
+            await Task.Delay(20, token);
+            return OperationOutcome.Completed("finished on game evidence");
+        });
+        Assert.Equal(OperationState.Completed, (await ticket.Completion.WaitAsync(TimeSpan.FromSeconds(3))).State);
+        Assert.Equal(0, Read(request.Id).Request.TimeoutSeconds);
+    }
+
+    private OperationRequest NoLimitRequest() => Request(live: true, timeout: 0) with
+    {
+        Operation = W101FairgroundsVisit.Id,
+        Version = W101FairgroundsRuntime.ConjurationNoLimitVersion,
+        PersistentFocusWait = true
+    };
+
     [Fact]
     public void LegacyInboxRejectsWholeInvalidBatchBeforeAdmission()
     {
@@ -162,16 +192,22 @@ public sealed class OperationSchedulerTests : IDisposable
     public async Task CancellationCallbacksCanReadQueueWithoutDeadlock()
     {
         await using var scheduler = new OperationScheduler(_root, _root);
-        var entered = Signal(); bool callbackCompleted = false;
+        var entered = Signal();
+        var callbackCompleted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var ticket = scheduler.Submit(Request(), async (_, token) =>
         {
-            using var registration = token.Register(() => { callbackCompleted = Task.Run(() => scheduler.Pending).Wait(TimeSpan.FromSeconds(1)); });
-            entered.SetResult(); await Task.Delay(Timeout.Infinite, token);
+            using var registration = token.Register(() => callbackCompleted.SetResult(Task.Factory.StartNew(
+                () => scheduler.Pending, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)
+                .Wait(TimeSpan.FromSeconds(2))));
+            entered.SetResult();
+            await callbackCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            token.ThrowIfCancellationRequested();
             return OperationOutcome.Completed("unreachable");
         });
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
-        ticket.Cancel(); await ticket.Completion;
-        Assert.True(callbackCompleted);
+        ticket.Cancel();
+        Assert.Equal(OperationState.Cancelled, (await ticket.Completion.WaitAsync(TimeSpan.FromSeconds(6))).State);
+        Assert.True(await callbackCompleted.Task);
     }
 
     [Fact]

@@ -12,7 +12,7 @@ public sealed class W101ModuleAdmissionTests : IDisposable
         Directory.CreateDirectory(_root);
         string Make(string name) { var path = Path.Combine(_root, name); File.WriteAllText(path, "inert"); return path; }
         _launch = new(Make("python.exe"), Make("w101_ui_tree.py"), _root);
-        Make("wizwalker_adapter.py"); var image = Make("WizardGraphicalClient.exe");
+        Make(W101UiTreeOperation.CommonHelperFileName); var image = Make("WizardGraphicalClient.exe");
         _target = W101QuestConversationTests.Target with { ImagePath = image, ImageSha256 = GameExperiments.Digest(image) };
     }
     private PreparedDeckJob Prepare(bool enabled = true, bool current = true, W101RoutineIdleRuntime? idle = null)
@@ -40,6 +40,8 @@ public sealed class W101ModuleAdmissionTests : IDisposable
     {
         var job = Prepare();
         Assert.Equal(4, job.Request.Pins.Count);
+        Assert.Contains(Path.Combine(_root, W101UiTreeOperation.CommonHelperFileName), job.Request.Pins.Keys);
+        Assert.DoesNotContain(Path.Combine(_root, "wizwalker_adapter.py"), job.Request.Pins.Keys);
         Assert.All(job.Request.Pins, p => Assert.Equal(GameExperiments.Digest(p.Key), p.Value));
         Assert.Equal("pid-" + _target.ProcessId + "-start-" + _target.StartedUtcTicks, job.Request.Target);
         Assert.True(job.Request.WritesGame); Assert.False(job.Request.DelegatedInput);
@@ -52,7 +54,7 @@ public sealed class W101ModuleAdmissionTests : IDisposable
     }
     [Theory]
     [InlineData("w101_ui_tree.py")]
-    [InlineData("wizwalker_adapter.py")]
+    [InlineData(W101UiTreeOperation.CommonHelperFileName)]
     [InlineData("python.exe")]
     [InlineData("WizardGraphicalClient.exe")]
     public async Task ChangedPinnedFileIsRejectedBySchedulerBeforeCallback(string file)

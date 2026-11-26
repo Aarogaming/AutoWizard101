@@ -25,6 +25,14 @@ internal static class CardPrototype
         Validate(document, routines); return document;
     }
 
+    internal static CardPrototypeDocument FromDeckCard(string gameId, JobCardSpec card,
+        IReadOnlyDictionary<string, JobRoutine> routines)
+    {
+        var document = new CardPrototypeDocument(1, gameId, JobDeckRules.Copy(card) with { InDeck = false });
+        Validate(document, routines);
+        return document;
+    }
+
     internal static void Validate(CardPrototypeDocument document, IReadOnlyDictionary<string, JobRoutine> routines)
     {
         ArgumentNullException.ThrowIfNull(document);

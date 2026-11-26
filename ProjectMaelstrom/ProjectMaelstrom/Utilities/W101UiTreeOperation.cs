@@ -23,7 +23,8 @@ internal sealed record W101CombatUiControl(int Index, int? Parent, string Name, 
     int[]? RawRectangle, bool? Visible, bool? Enabled, int? CombatantIndex = null, string? DisplayedHealth = null);
 internal sealed record W101CombatUiContext(int SchemaVersion, string Qualification, string GeometrySpace,
     bool? MetadataQualified, bool? CastabilityKnown, bool? PlanningVisible, bool? HandVisible, W101CombatUiControl[] Controls,
-    W101CombatFieldCandidates? FieldCandidates = null, W101CombatDuelCandidates? DuelCandidates = null);
+    W101CombatFieldCandidates? FieldCandidates = null, W101CombatDuelCandidates? DuelCandidates = null,
+    W101CombatDuelContinuityCandidate? DuelContinuityCandidate = null);
 internal sealed record W101UiTreeResult(int SchemaVersion, string RunId, string Operation, string SourceSha256,
     WizwalkerTarget Target, string Status, string Code, bool? Loading, Dictionary<string, bool?> States,
     long ObservedUtcTicks, long StatesObservedUtcTicks, int DurationMs, bool CleanupConfirmed, bool HookRestored,
@@ -43,7 +44,9 @@ internal static class W101UiTreeOperation
     internal static bool SupportsClientImage(string imageSha256) =>
         string.Equals(imageSha256, "544ab726ef7b920a5ccb67aa3d06b245db7e0012317d2fe7856d58c17c31cf7e", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(imageSha256, "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(imageSha256, "d410a2463e7ff0e221d6d11ca10fa53de265abd17cacfba211f9eeca8ec8511a", StringComparison.OrdinalIgnoreCase);
+        string.Equals(imageSha256, "d410a2463e7ff0e221d6d11ca10fa53de265abd17cacfba211f9eeca8ec8511a", StringComparison.OrdinalIgnoreCase) ||
+        // Owner-accepted 2026-11-24, not reviewed (see W101BuildHashCheck.OwnerAcceptedBuilds).
+        string.Equals(imageSha256, "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960", StringComparison.OrdinalIgnoreCase);
     internal const string Id = "w101.ui-tree-observe";
     internal const string Version = "w101-ui-tree-v1";
     internal const int MaximumResultBytes = 262144;
@@ -53,7 +56,7 @@ internal static class W101UiTreeOperation
     internal const int StartupAllowanceSeconds = 30;
     internal const int CooperativeStopSeconds = 8;
     internal const int TimeoutAllowanceSeconds = 45;
-    internal const string WorkerSha256 = "324b0beb2cf18c0bf5f10146c43885d680f9565531891937b51c884e468f8b45";
+    internal const string WorkerSha256 = "1f3d047d14047b7844fe1ef1cf76416b110e48afae47da0bd5bb8bd547a192b9";
     internal const string CommonHelperFileName = "w101_ui_common.py";
     internal const string CommonHelperSha256 = "9918da2f39835f9ede436aacd2fdfd488c203aa379b03e41a5c7a7fcc53c50cb";
     internal const string PoseReaderSha256 = "f6b141a0dd695a2c20f66c7e37996bd78a28b863f19c85a1b1f9b3a67d609f52";
@@ -273,7 +276,8 @@ internal static class W101UiTreeOperation
     }
 
     internal static async Task<W101UiTreeResult> ReadOwnedAsync(OperationContext parent, WizwalkerTarget target,
-        WizwalkerLaunch launch, int index, CancellationToken token, bool includePoseContext, bool includeResourceContext = false, bool includeDanceEntryContext = false, int movingPoseSeconds = 0)
+        WizwalkerLaunch launch, int index, CancellationToken token, bool includePoseContext, bool includeResourceContext = false,
+        bool includeDanceEntryContext = false, int movingPoseSeconds = 0, bool includeCombatContext = false)
     {
         if (index is < 0 or > 31) throw new InvalidDataException("Quest observation budget exceeded.");
         if (!parent.Request.WritesGame || parent.Request.DelegatedInput)
@@ -289,11 +293,20 @@ internal static class W101UiTreeOperation
                 if (!parent.Request.Pins.TryGetValue(path, out var pin) || GameExperiments.Digest(path) != pin)
                     throw new InvalidDataException("Parent pose observer pins changed or are missing.");
             }
+        if (includeCombatContext)
+            foreach (var name in new[] { "w101_combat_reader.py", "w101_duel_reader.py" })
+            {
+                var path = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(launch.Worker)!, name));
+                if (!parent.Request.Pins.TryGetValue(path, out var pin) || GameExperiments.Digest(path) != pin)
+                    throw new InvalidDataException("Parent combat observer pins changed or are missing.");
+            }
         var directory = Path.Combine(parent.Directory, "read-" + index.ToString("D2", System.Globalization.CultureInfo.InvariantCulture));
         if (Directory.Exists(directory)) throw new IOException("Observation folder already exists.");
         Directory.CreateDirectory(directory);
         var outcome = await RunAsync(parent with { Directory = directory }, target, launch, 2, true, Runtime, token,
-            stopAfterTwoTrees: true, includePoseContext: includePoseContext, includeResourceContext: includeResourceContext, includeDanceEntryContext: includeDanceEntryContext, movingPoseSeconds: movingPoseSeconds).ConfigureAwait(false);
+            includeCombatContext, stopAfterTwoTrees: true, includePoseContext: includePoseContext,
+            includeResourceContext: includeResourceContext, includeDanceEntryContext: includeDanceEntryContext,
+            movingPoseSeconds: movingPoseSeconds).ConfigureAwait(false);
         if (outcome.State != OperationState.Completed)
         {
             var resultPath = Path.Combine(directory, "ui-result.json");
@@ -372,6 +385,7 @@ internal static class W101UiTreeOperation
                 return false;
         }
         return W101CombatRuntime.ValidCandidates(combat) &&
+            W101CombatRuntime.ValidDuelContinuity(combat, result.StatesObservedUtcTicks) &&
             combat.Controls.Count(c => c.Kind == "planning-container") == (combat.PlanningVisible == true ? 1 : 0) &&
             combat.Controls.Count(c => c.Kind == "hand-container") == (combat.HandVisible == true ? 1 : 0);
     }

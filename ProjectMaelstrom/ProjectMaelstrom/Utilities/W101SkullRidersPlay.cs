@@ -198,8 +198,10 @@ internal static class W101SkullRidersPlay
         var snapshots = 0;
         var sampleIndex = 0;
         Blob? lastRider = null;
+        var arenaSeen = false;
 
         bool Owned() => gate.Owned();
+        using var endProbe = new FairgroundsEndProbe();
 
         try
         {
@@ -228,6 +230,7 @@ internal static class W101SkullRidersPlay
                     continue;
                 }
                 Read? read = null;
+                var panelShown = false;
                 double stamp = 0;
                 using var readTime = CancellationTokenSource.CreateLinkedTokenSource(token);
                 readTime.CancelAfter(500);
@@ -241,6 +244,7 @@ internal static class W101SkullRidersPlay
                         using var crop = frame.Copy(CaptureView.Real, arena.Value);
                         if (crop is null || Pixels(crop) is not { } px) return ValueTask.CompletedTask;
                         read = ReadArena(px.Data, crop.Width, crop.Height, px.Stride, lastRider);
+                        panelShown = endProbe.PanelShown(frame, stamp);
                         // A small arena snapshot every 10 s shows how the round went.
                         if (stamp - lastSnapshotMs >= 10000 && snapshots < 90)
                         {
@@ -257,6 +261,8 @@ internal static class W101SkullRidersPlay
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
                 if (read is null || arena is not { } bounds) continue;
                 frames++;
+                // Framework end check: shared PLAY! + close X on the full frame means the round is over.
+                if (panelShown) { natural = true; reason = "end-panel-templates"; break; }
                 var now = FrameTimeline.TimestampMs();
                 if (read.Player is not null) { playerFrames++; lastPlayerMs = stamp; lastRider = read.Player; }
                 else if (stamp - lastPlayerMs > 1000) lastRider = null;
@@ -274,7 +280,10 @@ internal static class W101SkullRidersPlay
                 }
                 if (stamp - lastPlayerMs > 20000) { reason = "rider-lost"; break; }
 
-                // No gameplay input unless the arena is actually visible (a panel's art can look like riders).
+                // Positive board evidence: the sky-blue arena. Without it nothing is sent; if it never appears, hand back.
+                if (read.SkyFraction >= 0.5) arenaSeen = true;
+                else if (!arenaSeen && stamp - after > 10000) { reason = "board-never-seen"; break; }
+                // No gameplay input unless the arena is actually visible
                 var step = read.SkyFraction >= 0.5 ? policy.Choose(read, bounds.Size, now) : null;
                 // Keep the whole round: every frame at first, then every 10th.
                 if (samples.Count < 6000 && (sampleIndex++ < 2000 || sampleIndex % 10 == 0 || step is not null))

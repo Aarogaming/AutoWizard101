@@ -16,10 +16,11 @@ public record PotionMotionMove(
 /// Native C# implementation of the Potion Motion board solver and move planner.
 /// Ported from tools/potion_motion_board.py.
 /// Models rectangular grids, row/column slide displacements, 4-neighbor connected groups
-/// (including bent L and T shapes), and deterministic move scoring for free potion refills.
+/// (including bent L and T shapes), and heuristic candidate scoring for offline analysis.
 /// </summary>
 public sealed class PotionMotionBoard
 {
+    private const int MaxDimension = 16; // board-schema-v1.json
     private static readonly HashSet<string> UnknownTokens = new(StringComparer.OrdinalIgnoreCase)
     {
         "unknown", "empty", "none", "", "?"
@@ -32,23 +33,23 @@ public sealed class PotionMotionBoard
     public PotionMotionBoard(string[][] grid)
     {
         ArgumentNullException.ThrowIfNull(grid);
-        if (grid.Length == 0 || grid[0].Length == 0)
+        if (grid.Length is < 1 or > MaxDimension || grid[0] is not { Length: >= 1 and <= MaxDimension })
         {
-            throw new ArgumentException("Grid must have positive dimensions.", nameof(grid));
+            throw new ArgumentException($"Both board dimensions must be between 1 and {MaxDimension}.", nameof(grid));
         }
 
         int colCount = grid[0].Length;
         _grid = new string[grid.Length][];
         for (int r = 0; r < grid.Length; r++)
         {
-            if (grid[r].Length != colCount)
+            if (grid[r] is not { } row || row.Length != colCount)
             {
                 throw new ArgumentException($"Row {r} length does not match expected column count {colCount}.", nameof(grid));
             }
             _grid[r] = new string[colCount];
             for (int c = 0; c < colCount; c++)
             {
-                string val = grid[r][c]?.Trim().ToLowerInvariant() ?? "unknown";
+                string val = row[c]?.Trim().ToLowerInvariant() ?? "unknown";
                 _grid[r][c] = val;
             }
         }
@@ -122,66 +123,85 @@ public sealed class PotionMotionBoard
     /// <summary>
     /// Simulates sliding a row horizontally by a given displacement.
     /// </summary>
-    public PotionMotionBoard ApplyRowSlide(int rowIndex, int displacement, bool allowWrapping = true)
+    public PotionMotionBoard ApplyRowSlide(int rowIndex, int displacement, bool allowWrapping = true) =>
+        ApplySlide(rowIndex, displacement, allowWrapping, column: false);
+
+    /// <summary>Simulates sliding a column by a given displacement, positive down.</summary>
+    public PotionMotionBoard ApplyColumnSlide(int columnIndex, int displacement, bool allowWrapping = true) =>
+        ApplySlide(columnIndex, displacement, allowWrapping, column: true);
+
+    private PotionMotionBoard ApplySlide(int index, int displacement, bool allowWrapping, bool column)
     {
-        var newGrid = new string[Rows][];
-        for (int r = 0; r < Rows; r++)
+        int axisCount = column ? Cols : Rows;
+        if (index < 0 || index >= axisCount) throw new ArgumentOutOfRangeException(nameof(index));
+        int length = column ? Rows : Cols;
+        int shift = allowWrapping ? displacement % length : displacement;
+        if (shift == 0) return this;
+
+        var newGrid = _grid.Select(row => (string[])row.Clone()).ToArray();
+        bool changed = false;
+        for (int destination = 0; destination < length; destination++)
         {
-            newGrid[r] = (string[])_grid[r].Clone();
+            long source = (long)destination - shift;
+            if (allowWrapping) source = (source + length) % length;
+            int row = column ? destination : index;
+            int col = column ? index : destination;
+            string cell = source < 0 || source >= length ? "empty" :
+                column ? _grid[(int)source][index] : _grid[index][(int)source];
+            changed |= cell != _grid[row][col];
+            newGrid[row][col] = cell;
         }
 
-        int shift = displacement % Cols;
-        if (shift < 0)
-        {
-            shift += Cols;
-        }
-
-        if (allowWrapping)
-        {
-            for (int c = 0; c < Cols; c++)
-            {
-                int srcCol = (c - shift + Cols) % Cols;
-                newGrid[rowIndex][c] = _grid[rowIndex][srcCol];
-            }
-        }
-        else
-        {
-            for (int c = 0; c < Cols; c++)
-            {
-                int srcCol = c - displacement;
-                newGrid[rowIndex][c] = (srcCol >= 0 && srcCol < Cols) ? _grid[rowIndex][srcCol] : "empty";
-            }
-        }
-
-        return new PotionMotionBoard(newGrid);
+        return changed ? new PotionMotionBoard(newGrid) : this;
     }
 
     /// <summary>
-    /// Finds the highest-scoring candidate move across all rows and columns.
+    /// Finds the highest-scoring candidate move after visible matches clear.
     /// </summary>
-    public PotionMotionMove? FindBestMove(bool allowWrapping = true)
+    public PotionMotionMove? FindBestMove(bool allowWrapping = true) => FindBestMove(allowWrapping, null);
+
+    /// <summary>Ranks shifts up to the supplied limit per axis. Zero yields no move.</summary>
+    public PotionMotionMove? FindBestMove(bool allowWrapping, int? maxDisplacement) =>
+        FindBestMove(allowWrapping, maxDisplacement, excluded: null);
+
+    /// <summary>Ranks the same moves while excluding attempts disproven on the current board.</summary>
+    internal PotionMotionMove? FindBestMove(bool allowWrapping, int? maxDisplacement, IReadOnlySet<PotionMotionMove>? excluded)
     {
+        if (maxDisplacement < 0) throw new ArgumentOutOfRangeException(nameof(maxDisplacement));
+        if (FindMatches().Count != 0) return null;
         PotionMotionMove? bestMove = null;
 
-        // Try row slides
-        for (int r = 0; r < Rows; r++)
+        // After score, matched cells, and travel, search order breaks ties:
+        // column, row, index, signed shift.
+        SearchAxis(column: true);
+        SearchAxis(column: false);
+        return bestMove;
+
+        void SearchAxis(bool column)
         {
-            for (int disp = 1; disp < Cols; disp++)
+            int axisCount = column ? Cols : Rows;
+            int length = column ? Rows : Cols;
+            int limit = Math.Min(length - 1, maxDisplacement ?? length - 1);
+            for (int index = 0; index < axisCount; index++)
             {
-                var simulated = ApplyRowSlide(r, disp, allowWrapping);
-                var matches = simulated.FindMatches();
-                if (matches.Count > 0)
+                for (int displacement = -limit; displacement <= limit; displacement++)
                 {
-                    int totalCells = matches.Sum(g => g.Count);
-                    int score = totalCells * 10;
-                    if (bestMove == null || score > bestMove.Score)
+                    var simulated = ApplySlide(index, displacement, allowWrapping, column);
+                    if (ReferenceEquals(simulated, this)) continue;
+                    var matches = simulated.FindMatches();
+                    if (matches.Count == 0) continue;
+                    int totalCells = matches.Sum(group => group.Count);
+                    int score = totalCells * 10 + (totalCells - 3 * matches.Count) * 5;
+                    if (bestMove is null || score > bestMove.Score ||
+                        score == bestMove.Score && (totalCells > bestMove.MatchedCellCount ||
+                            totalCells == bestMove.MatchedCellCount &&
+                            Math.Abs(displacement) < Math.Abs(bestMove.Displacement)))
                     {
-                        bestMove = new PotionMotionMove("row", r, disp, score, totalCells, allowWrapping);
+                        var candidate = new PotionMotionMove(column ? "column" : "row", index, displacement, score, totalCells, allowWrapping);
+                        if (excluded?.Contains(candidate) != true) bestMove = candidate;
                     }
                 }
             }
         }
-
-        return bestMove;
     }
 }

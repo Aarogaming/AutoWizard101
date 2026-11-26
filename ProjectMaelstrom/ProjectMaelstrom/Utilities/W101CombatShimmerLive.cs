@@ -49,7 +49,7 @@ internal static class W101CombatShimmerLive
                 if (!Fresh(frame.Stamp.CapturedMs)) return Withhold("stale-frame");
                 using var image = frame.Copy(CaptureView.Real);
                 if (image is null) return Withhold("frame-unavailable");
-                var hand = W101CombatHandPlacement.Read(image);
+                var hand = W101CombatHandPlacement.Read(image, advisory: true);
                 observations++;
                 if (hand.State != "aligned") return Withhold(hand.State);
                 if (!Fresh(frame.Stamp.CapturedMs)) return Withhold("stale-alignment");

@@ -12,11 +12,23 @@ public sealed class W101CombatInputTests : IDisposable
         "snapshot1", "geometry1", new("card-slot", "card-instance", W101CombatControlRole.Card, new(.25f, .5f, .25f, .2f), true));
     private OperationContext Context(GameInputLease? lease) => new(new("test", W101CombatTurnOperation.Id, "v1", 60,
         true, W101QuestStep.TargetBinding(_target), new Dictionary<string, string>()), _root, lease);
+    private OperationContext VisitContext(GameInputLease lease)
+    {
+        var context = Context(lease);
+        return context with
+        {
+            Request = context.Request with
+            {
+                Operation = W101LiveBattleVisit.Id,
+                Target = ModuleOwnedInput.TargetId(_target.Window)
+            }
+        };
+    }
     private W101CombatInput Input(Func<WizwalkerTarget, Point, bool, bool> send,
         Func<WizwalkerTarget, bool>? current = null, Func<WizwalkerTarget, Size>? geometry = null,
-        Func<int, CancellationToken, Task>? delay = null) => new(_target, "geometry1", Geometry,
+        Func<int, CancellationToken, Task>? delay = null, W101CombatForegroundClick? foreground = null) => new(_target, "geometry1", Geometry,
         new(current ?? (_ => true), geometry ?? (_ => Geometry), send, () => 1000,
-            delay ?? ((_, token) => token.IsCancellationRequested ? Task.FromCanceled(token) : Task.CompletedTask)));
+            delay ?? ((_, token) => token.IsCancellationRequested ? Task.FromCanceled(token) : Task.CompletedTask)), foreground);
 
     [Theory]
     [InlineData(0, 0, 1, 1, 1280, 720, 640, 360)]
@@ -211,6 +223,90 @@ public sealed class W101CombatInputTests : IDisposable
         var p = Proposal() with { ActionId = action, Control = Proposal().Control with { Role = (W101CombatControlRole)roleValue, Alive = true } };
         var receipt = await Input((_, _, _) => true).DispatchAsync(p, Context(lease), () => true, default);
         Assert.Equal(new RoutineReceipt("p1", action, 1000, true, true), receipt);
+    }
+
+    [Theory]
+    [InlineData("other-operation")]
+    [InlineData("other-owner")]
+    [InlineData("standalone-target")]
+    [InlineData("addressed-only")]
+    [InlineData("wrong-role")]
+    [InlineData("disabled-card")]
+    [InlineData("stale")]
+    public async Task DiscardRejectsUnqualifiedAuthorityAndNeverUsesAddressedInput(string fault)
+    {
+        using var lease = GameInputLease.Acquire(fault == "other-owner" ? "test" : W101LiveBattleVisit.Id, _root);
+        using var scope = GameInputLease.EnterScope(lease);
+        var context = fault == "other-operation" ? Context(lease) : VisitContext(lease);
+        if (fault == "standalone-target") context = context with { Request = context.Request with { Target = W101QuestStep.TargetBinding(_target) } };
+        var proposal = Proposal() with { ActionId = W101CombatTurnOperation.DiscardCard };
+        if (fault == "wrong-role") proposal = proposal with { Control = proposal.Control with { Role = W101CombatControlRole.Pass } };
+        if (fault == "disabled-card") proposal = proposal with { Control = proposal.Control with { Enabled = false } };
+        var calls = 0;
+        W101CombatForegroundClick? foreground = fault == "addressed-only" ? null : (_, _, _, _) =>
+        {
+            calls++;
+            return Task.FromResult(new PetDanceMenuReceipt(true, true, "fake", true));
+        };
+        var result = await Input((_, _, _) => { calls++; return true; }, foreground: foreground)
+            .DispatchAsync(proposal, context, () => fault != "stale", default);
+        Assert.False(result.Accepted);
+        Assert.True(result.InputReleased);
+        Assert.Equal(0, calls);
+        Assert.False(lease.RecoveryRequired);
+    }
+
+    [Theory]
+    [InlineData("success", true, true, false)]
+    [InlineData("no-press", false, true, false)]
+    [InlineData("unverified-release", false, false, true)]
+    [InlineData("transport-exception", false, false, true)]
+    public async Task DiscardTakesItsReceiptFromOneForegroundRightClick(string mode, bool accepted, bool released, bool recovery)
+    {
+        using var lease = GameInputLease.Acquire(W101LiveBattleVisit.Id, _root);
+        using var scope = GameInputLease.EnterScope(lease);
+        var foregroundCalls = 0;
+        var addressedCalls = 0;
+        Task<PetDanceMenuReceipt> Foreground(Point point, bool discard, Func<bool> ready, CancellationToken token)
+        {
+            foregroundCalls++;
+            Assert.True(discard);
+            Assert.True(ready());
+            Assert.Equal(new Point(480, 432), point);
+            Assert.False(token.IsCancellationRequested);
+            if (mode == "transport-exception") throw new IOException();
+            return Task.FromResult(new PetDanceMenuReceipt(accepted || mode == "unverified-release", released, mode, mode != "no-press"));
+        }
+        var proposal = Proposal() with { ActionId = W101CombatTurnOperation.DiscardCard };
+        var input = Input((_, _, _) => { addressedCalls++; return true; }, foreground: Foreground);
+        var result = await input.DispatchAsync(proposal, VisitContext(lease), () => true, default);
+        Assert.Equal(new RoutineReceipt("p1", W101CombatTurnOperation.DiscardCard, 1000, accepted, released), result);
+        Assert.False((await input.DispatchAsync(proposal, VisitContext(lease), () => true, default)).Accepted);
+        Assert.Equal(1, foregroundCalls);
+        Assert.Equal(0, addressedCalls);
+        Assert.Equal(recovery, lease.RecoveryRequired);
+    }
+
+    [Fact]
+    public async Task ForegroundDiscardReleasesAfterTakeoverWithoutParking()
+    {
+        using var lease = GameInputLease.Acquire(W101LiveBattleVisit.Id, _root);
+        using var scope = GameInputLease.EnterScope(lease);
+        var events = new List<string>();
+        var ready = true;
+        Task<PetDanceMenuReceipt> Foreground(Point point, bool discard, Func<bool> gate, CancellationToken token)
+        {
+            Assert.True(discard);
+            return PetDanceMenuInput.DispatchSequenceAsync(() => events.Add("move"),
+                () => { events.Add("right-down"); ready = false; }, () => events.Add("right-up"), gate, gate,
+                40, (_, _) => Task.CompletedTask, token, () => events.Add("recovery"), () => events.Add("park"));
+        }
+        var result = await Input((_, _, _) => throw new InvalidOperationException("Unexpected addressed input."), foreground: Foreground)
+            .DispatchAsync(Proposal() with { ActionId = W101CombatTurnOperation.DiscardCard }, VisitContext(lease), () => ready, default);
+        Assert.Equal(new[] { "move", "right-down", "right-up" }, events);
+        Assert.False(result.Accepted);
+        Assert.True(result.InputReleased);
+        Assert.False(lease.RecoveryRequired);
     }
 
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }

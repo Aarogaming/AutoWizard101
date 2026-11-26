@@ -3,31 +3,61 @@ using System.Text;
 
 namespace ProjectMaelstrom.Utilities;
 
-internal sealed record PetDancePostGameScene(PetDanceScene Scene, RectangleF? ActionBounds, string Reason);
+internal sealed record PetDancePostGameScene(PetDanceScene Scene, RectangleF? ActionBounds, string Reason, bool FairgroundsPrompt = false);
 
 /// <summary>Conservative, scale-relative recognition of slow postgame menus from local OCR.
 /// A scene alone neither associates a game with this visit nor authorizes input.</summary>
 internal static class PetDancePostGameClassifier
 {
-    public static PetDancePostGameScene Classify(PetDanceMenuText text)
+    public static PetDancePostGameScene Classify(PetDanceMenuText text) => Classify(text, out _);
+
+    internal static PetDancePostGameScene Classify(PetDanceMenuText text, out PetDanceMenuWord[] words)
     {
         ArgumentNullException.ThrowIfNull(text);
+        words = [];
         if (text.ImageSize.Width <= 0 || text.ImageSize.Height <= 0 || text.Words is null || text.Words.Count > 512)
             return Unknown("invalid-text-frame");
         if (text.Words.Any(word => word is null || word.Text is null || word.Text.Length > 128 ||
             !ValidBounds(word.Bounds, text.ImageSize))) return Unknown("invalid-word-bounds");
-        var words = Deduplicate(text.Words.Select(word => word with { Text = Normalize(word.Text) })
+        var normalized = Deduplicate(text.Words.Select(word => word with { Text = Normalize(word.Text) })
             .Where(word => word.Text.Length > 0));
+        words = normalized;
         RectangleF Region(float x, float y, float width, float height) => new(x * text.ImageSize.Width,
             y * text.ImageSize.Height, width * text.ImageSize.Width, height * text.ImageSize.Height);
         var header = Region(.25f, .12f, .5f, .4f);
         var controls = Region(.15f, .45f, .7f, .5f);
         var bottom = Region(.25f, .8f, .5f, .19f);
-        RectangleF? Phrase(string phrase, RectangleF region) => UniquePhrase(words, phrase.Split(' '), region);
+        RectangleF? Phrase(string phrase, RectangleF region) => UniquePhrase(normalized, phrase.Split(' '), region);
 
-        // Native Idle retains the sigil underneath, so its explicit banner takes precedence.
+        var press = Phrase("PRESS", bottom);
+        var play = Phrase("TO PLAY", bottom);
+        var promptRow = press is { } pressBox && play is { } playBox && SameRow([pressBox, playBox]) &&
+            playBox.Left > pressBox.Right && playBox.Left - pressBox.Right <= Math.Max(pressBox.Height, playBox.Height) * 10;
+        // Native-resolution Bastion replays read the decorative GAME as GAN or GANZ.
+        // Scope that alias to this full title and require the separate play row.
+        var title = Phrase("MINI GAME SIGIL", bottom) ?? Phrase("MINIGAME SIGIL", bottom) ??
+            Phrase("MINI GAN SIGIL", bottom) ?? Phrase("MINI GANZ SIGIL", bottom);
+        if (title is null && promptRow && press is { } promptStart && play is { } promptEnd &&
+            Phrase("OR", bottom) is { } separator && SameRow([promptStart, separator, promptEnd]) &&
+            separator.Left > promptStart.Right && separator.Right < promptEnd.Left &&
+            Phrase("MINI", bottom) is { } left && Phrase("SIGIL", bottom) is { } right && SameRow([left, right]))
+        {
+            // Direct window capture can drop GAME entirely. Admit only a gap
+            // sized for one word with no competing OCR text on the title row.
+            var height = Math.Max(left.Height, right.Height);
+            var gap = right.Left - left.Right;
+            if (gap >= 2 * height && gap <= 5 * height && !normalized.Any(word =>
+                word.Bounds.Left >= left.Right && word.Bounds.Right <= right.Left && SameRow([left, word.Bounds])))
+                title = RectangleF.Union(left, right);
+        }
+        var fairgroundsPrompt = promptRow && title is { } titleBox && press is { } body &&
+            titleBox.Bottom <= body.Top && body.Top - titleBox.Bottom <= 3 * body.Height &&
+            titleBox.Left <= body.Right && titleBox.Right >= body.Left - body.Height * 2;
+
+        // Native Idle retains the sigil underneath. Record both cues without
+        // interpreting the prompt as a control while the avatar is idle.
         if (Phrase("YOU ARE IDLE", Region(.25f, .025f, .5f, .2f)) is not null)
-            return new(PetDanceScene.NativeIdle, null, "native-idle-banner");
+            return new(PetDanceScene.NativeIdle, null, "native-idle-banner", fairgroundsPrompt);
 
         var next = Phrase("NEXT", controls);
         if (Phrase("YOUR REWARD", header) is not null && next is not null)
@@ -51,16 +81,12 @@ internal static class PetDancePostGameClassifier
             SameRow([idle.Value, help.Value, ok.Value]) && idle.Value.Right < help.Value.Left && help.Value.Right < ok.Value.Left)
             return new(PetDanceScene.MenuObserved, idle, "options-menu-and-idle-control");
 
-        var press = Phrase("PRESS", bottom);
-        var play = Phrase("TO PLAY", bottom);
-        // Tiny UI's decorative sigil title and boxed X are unreadable in the fixtures.
-        // This is only an outside *candidate*: the coordinator may use it solely after
-        // this visit's verified Reward -> Snack -> acknowledged Finish transition.
+        // The generic prompt row carries no game identity. Dance may use it
+        // only after the current visit's verified Reward -> Snack -> Finish.
         var modalHeader = Phrase("YOUR REWARD", header) is not null || feedHeader is not null ||
             optionsHeader || Phrase("DANCE GAME", header) is not null;
-        if (!modalHeader && press is not null && play is not null && SameRow([press.Value, play.Value]) &&
-            play.Value.Left > press.Value.Right && play.Value.Left - press.Value.Right <= Math.Max(press.Value.Height, play.Value.Height) * 10)
-            return new(PetDanceScene.OutsideAfterGame, null, "bottom-interaction-prompt-requires-finish-transition");
+        if (!modalHeader && promptRow)
+            return new(PetDanceScene.OutsideAfterGame, null, "bottom-interaction-prompt-requires-finish-transition", fairgroundsPrompt);
         return Unknown("unrecognized-postgame-screen");
     }
 
@@ -80,6 +106,7 @@ internal static class PetDancePostGameClassifier
         return normalized == "0K" ? "OK" : normalized;
     }
     private static PetDancePostGameScene Unknown(string reason) => new(PetDanceScene.Unknown, null, reason);
+
     private static PetDanceMenuWord[] Deduplicate(IEnumerable<PetDanceMenuWord> words)
     {
         var unique = new List<PetDanceMenuWord>();
@@ -99,7 +126,7 @@ internal static class PetDancePostGameClassifier
     private static bool SameRow(RectangleF[] bounds) => bounds.Max(box => box.Top + box.Height / 2) -
         bounds.Min(box => box.Top + box.Height / 2) <= bounds.Max(box => box.Height) * .8f;
 
-    private static RectangleF? UniquePhrase(PetDanceMenuWord[] words, string[] phrase, RectangleF region)
+    internal static RectangleF? UniquePhrase(PetDanceMenuWord[] words, string[] phrase, RectangleF region)
     {
         var eligible = words.Where(word => region.Contains(word.Bounds.Left + word.Bounds.Width / 2,
             word.Bounds.Top + word.Bounds.Height / 2)).ToArray();

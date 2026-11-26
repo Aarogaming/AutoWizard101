@@ -8,17 +8,17 @@ public sealed class W101RoutineIdleTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "routine-idle-" + Guid.NewGuid().ToString("N"));
 
     [Theory]
-    [InlineData("success", "Completed", 1)]
-    [InlineData("body-failed", "Failed", 1)]
+    [InlineData("success", "Completed", 2)]
+    [InlineData("body-failed", "Failed", 2)]
     [InlineData("idle-failed", "Failed", 3)]
     [InlineData("takeover", "Failed", 0)]
     [InlineData("unclean", "CleanupFailed", 0)]
     [InlineData("exception", "CleanupFailed", 0)]
     [InlineData("cancelled", "Cancelled", 0)]
-    [InlineData("clean-body-interruption", "TimedOut", 1)]
-    [InlineData("clean-idle-interruption", "Completed", 2)]
+    [InlineData("clean-body-interruption", "TimedOut", 2)]
+    [InlineData("clean-idle-interruption", "Completed", 3)]
     [InlineData("unknown-idle-cancellation", "CleanupFailed", 1)]
-    [InlineData("focus-resume", "Completed", 1)]
+    [InlineData("focus-resume", "Completed", 2)]
     public async Task CompleteRoutineUsesOriginalOwnerAndPreservesBodyOutcome(string scenario, string expected, int attempts)
     {
         var ready = true; var calls = 0; var bodies = 0; GameInputLease? lease = null;

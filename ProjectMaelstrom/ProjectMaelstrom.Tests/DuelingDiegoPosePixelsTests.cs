@@ -50,6 +50,22 @@ public sealed class DuelingDiegoPosePixelsTests
         Assert.Null(DuelingDiegoPosePixels.ReadNativeMarkerY(pixels.AsSpan(0, 512), bounds.Size, stride));
     }
 
+    [Fact]
+    public void OpeningJumpRequiresFreshConsecutiveGroundPoseEvidence()
+    {
+        static DiegoPoseRead Sample(double time, double? marker, string ride = "visit") =>
+            new(new(new string('a', 64), time, new(2544, 1372), new("target", "capture-2544x1372", ride), "test"), marker);
+
+        var first = Sample(100, 135);
+        Assert.True(W101DuelingDiegoJump.Grounded(null, first));
+        Assert.True(W101DuelingDiegoJump.Grounded(first, Sample(116, 137)));
+        Assert.False(W101DuelingDiegoJump.Grounded(first, first));
+        Assert.False(W101DuelingDiegoJump.Grounded(first, Sample(141, 135)));
+        Assert.False(W101DuelingDiegoJump.Grounded(first, Sample(116, 119)));
+        Assert.False(W101DuelingDiegoJump.Grounded(first, Sample(116, null)));
+        Assert.False(W101DuelingDiegoJump.Grounded(first, Sample(116, 135, "other-visit")));
+    }
+
     private static void DrawCape(byte[] pixels, int top)
     {
         for (var y = 55 + top; y < 55 + top + 10; y++)

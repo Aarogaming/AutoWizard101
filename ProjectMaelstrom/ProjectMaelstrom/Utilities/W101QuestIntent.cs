@@ -3,7 +3,7 @@ using System.Globalization;
 namespace ProjectMaelstrom.Utilities;
 
 [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<W101QuestIntentAction>))]
-internal enum W101QuestIntentAction { Unknown, Destination, Explore, Talk, Defeat, Collect, DefeatAndCollect }
+internal enum W101QuestIntentAction { Unknown, Destination, Explore, Talk, Defeat, Collect, DefeatAndCollect, Find }
 
 /// <summary>Data-only interpretation of one tracked objective. A recognized verb
 /// identifies an execution need, never a qualified routine, game entity, quest ID
@@ -31,7 +31,7 @@ internal sealed record W101QuestIntent
     public int? RequiredCount { get; }
     public bool IsRecognized => Action != W101QuestIntentAction.Unknown;
 
-    /// <summary>Registry lookup hint only. Unknown text has no execution key.
+    /// <summary>Registry lookup hint only. Unknown and advisory Find text have no execution key.
     /// Interaction/combat/collection may also require navigation; resolving those
     /// prerequisites and admitting a routine remain separate operations.</summary>
     public string? ExecutionKey => Action switch
@@ -53,6 +53,7 @@ internal sealed record W101QuestIntent
         W101QuestIntentAction.Defeat => ["navigate", "combat"],
         W101QuestIntentAction.Collect => ["navigate", "collect"],
         W101QuestIntentAction.DefeatAndCollect => ["navigate", "combat", "collect"],
+        W101QuestIntentAction.Find => ["find-pointer"],
         _ => []
     };
 
@@ -63,7 +64,7 @@ internal sealed record W101QuestIntent
     /// <summary>Recognizes only verb + target + "in" + area. Case and horizontal
     /// whitespace are normalized for grammar matching, with proper-name case and
     /// raw text preserved. Also recognizes Defeat enemy and Collect item, and an
-    /// optional exact (current of total) suffix for defeat/collection progress.
+    /// optional exact (current of total) suffix for defeat, collection, or Find progress.
     /// Other counts/compound commands remain unsupported. Names are text, not
     /// inferred catalog identities; progress counts never authorize execution.</summary>
     public static W101QuestIntent Parse(string? objective)
@@ -99,7 +100,8 @@ internal sealed record W101QuestIntent
             ("Explore ", W101QuestIntentAction.Explore),
             ("Talk To ", W101QuestIntentAction.Talk),
             ("Defeat ", W101QuestIntentAction.Defeat),
-            ("Collect ", W101QuestIntentAction.Collect)
+            ("Collect ", W101QuestIntentAction.Collect),
+            ("Find ", W101QuestIntentAction.Find)
         ];
         var verb = verbs.FirstOrDefault(item => text.StartsWith(item.Prefix, StringComparison.OrdinalIgnoreCase));
         if (verb.Action == W101QuestIntentAction.Unknown) return Unknown("unsupported-verb");
@@ -111,7 +113,7 @@ internal sealed record W101QuestIntent
         var target = body[..separator]; var area = body[(separator + 4)..];
         var action = verb.Action;
         string? enemy = action == W101QuestIntentAction.Defeat ? target : null;
-        string? item = action == W101QuestIntentAction.Collect ? target : null;
+        string? item = action is W101QuestIntentAction.Collect or W101QuestIntentAction.Find ? target : null;
         if (action == W101QuestIntentAction.Defeat)
         {
             var collectAt = target.IndexOf(" and Collect ", StringComparison.OrdinalIgnoreCase);
@@ -121,7 +123,8 @@ internal sealed record W101QuestIntent
                 action = W101QuestIntentAction.DefeatAndCollect;
             }
         }
-        var counted = action is W101QuestIntentAction.Defeat or W101QuestIntentAction.Collect or W101QuestIntentAction.DefeatAndCollect;
+        var counted = action is W101QuestIntentAction.Defeat or W101QuestIntentAction.Collect or
+            W101QuestIntentAction.DefeatAndCollect or W101QuestIntentAction.Find;
         if (currentCount.HasValue && !counted) return Unknown("unsupported-count");
         if (counted && (target.Any(char.IsDigit) || area.Any(char.IsDigit) ||
             enemy is not null && HasCountPrefix(enemy) || item is not null && HasCountPrefix(item)))

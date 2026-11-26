@@ -13,7 +13,9 @@ internal enum FairgroundsCycleAction { Open, SelectTile, Play, PlayRound, Close,
 internal sealed record FairgroundsCycleRow(FairgroundsScreen Screen, bool RoundsLeft, FairgroundsCycleAction Action,
     FairgroundsScreen[] Expect);
 
-/// <summary>The data-driven Fairgrounds cycle (Resources/Fairgrounds/cycle.json): from whatever screen is
+/// <summary>SUPERSEDED by the routine graphs (Resources/Routines/fairgrounds-*.json, W101FairgroundsRoutineHost);
+/// not used by the Fairgrounds runtime. Kept only because MaelstromUnifiedHost (another agent's untracked work)
+/// still references it; remove once that is migrated. The data-driven Fairgrounds cycle (Resources/Fairgrounds/cycle.json): from whatever screen is
 /// observed, the one action that moves toward "N rounds, then native Idle". Starting anywhere in the cycle
 /// is valid, so a run dropped by a timeout, takeover or crash picks up where it left off.</summary>
 internal sealed class W101FairgroundsCycle

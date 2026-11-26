@@ -14,6 +14,18 @@ internal static class JobDeckRoutines
 {
     internal const string FairgroundsPrefix = "w101.minigame.";
 
+    internal static string PotionMotionMode(JobCardSpec card) =>
+        card.Settings?.GetValueOrDefault("refillMode") ?? "full-game";
+
+    internal static int? PotionMotionTimeout(JobCardSpec card)
+    {
+        var configured = card.Settings?.GetValueOrDefault("timeoutSeconds");
+        if (string.IsNullOrWhiteSpace(configured)) return null;
+        if (!int.TryParse(configured, out var seconds) || seconds is < 30 or > 300)
+            throw new InvalidDataException("Timeout must be 30–300 seconds when set.");
+        return seconds;
+    }
+
     internal static W101FairgroundsGame? FairgroundsGame(JobCardSpec card)
     {
         if (!card.RoutineId.StartsWith(FairgroundsPrefix, StringComparison.Ordinal)) return null;
@@ -34,14 +46,30 @@ internal static class JobDeckRoutines
         Func<JobCardSpec, JobFacts?, PreparedDeckJob>? fairgrounds = null, Func<JobCardSpec, JobFacts?, string?>? fairgroundsBlock = null,
         Func<JobCardSpec, JobFacts?, PreparedDeckJob>? potions = null, Func<JobCardSpec, JobFacts?, string?>? potionsBlock = null,
         Func<JobCardSpec, JobFacts?, PreparedDeckJob>? inventory = null, Func<JobCardSpec, JobFacts?, string?>? inventoryBlock = null,
-        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? farming = null, Func<JobCardSpec, JobFacts?, string?>? farmingBlock = null)
+        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? farming = null, Func<JobCardSpec, JobFacts?, string?>? farmingBlock = null,
+        Func<WizwalkerTarget?>? inspectCurrentWizard = null)
     {
+        var combatReviewAvailable = File.Exists(W101CombatLogReplay.LocalReviewer);
         var routines = new List<JobRoutine>
         {
             new(new("review.routine", "Replay", "Offline Review", "replay", "*", "Offline replay · no game inputs", true, false,
                 [new("graphFile", "Routine file", "file", true), new("sessionFile", "Recorded session", "file", true)],
                 "Test a routine against recorded observations and receipts. Success means the saved replay completed, not that a live game was played."),
                 _ => { }, PrepareReplay),
+            new(new("review.combat", "Combat Review", "Offline Review", "replay", "wizard101",
+                combatReviewAvailable ? "Saved combat evidence" : "Requires the local Rust reviewer",
+                combatReviewAvailable, false,
+                [new("workspace", "Evidence workspace folder", "text", true),
+                    new("castFile", "Cast evidence", "file", true), new("openingFile", "Opening hands", "file", true),
+                    new("followupFile", "Follow-up observation (optional)", "file")],
+                "Compare the recorded turn and a Pass branch, then get Rust coach suggestions for the saved hands."),
+                _ => { }, (card, _) =>
+                {
+                    var settings = card.Settings!;
+                    var followup = settings.GetValueOrDefault("followupFile");
+                    return W101CombatLogReplay.Prepare(settings["workspace"], settings["castFile"], settings["openingFile"],
+                        string.IsNullOrWhiteSpace(followup) ? "-" : followup, W101CombatLogReplay.LocalReviewer);
+                }),
             new(new("w101.questing", "Quest", "Questing", "quest", "wizard101", "Selected conversation only · navigation and combat pending", quest != null, true,
                 [new("mode", "Quest source", "choice:active-objective,selected-conversation", false, "active-objective"),
                     new("selectionFile", "Selected-conversation file (optional)", "file"), new("maxPages", "Conversation page limit", "text", false, "12")],
@@ -122,19 +150,18 @@ internal static class JobDeckRoutines
             new("matchProfile", "Matcher profile", "file"), new("stopLevel", "Optional stop level (2–5)", "text"));
         void ValidatePotionMotion(JobCardSpec card)
         {
-            var mode = card.Settings?.GetValueOrDefault("refillMode", "refill-potions") ?? "refill-potions";
+            var mode = PotionMotionMode(card);
             if (mode is not ("refill-potions" or "target-score" or "full-game"))
                 throw new InvalidDataException("Choose refill-potions, target-score or full-game for refill mode.");
             if (!int.TryParse(card.Settings?.GetValueOrDefault("targetScore", "1000") ?? "1000", out var targetScore) || targetScore is < 100 or > 1000000)
                 throw new InvalidDataException("Target score must be 100–1,000,000.");
-            if (!int.TryParse(card.Settings?.GetValueOrDefault("timeoutSeconds", "120") ?? "120", out var timeout) || timeout is < 30 or > 300)
-                throw new InvalidDataException("Timeout must be 30–300 seconds.");
+            _ = PotionMotionTimeout(card);
         }
         FairgroundsCard(W101FairgroundsGame.PotionMotion, "potion", "Full game candidate · fresh visit evidence required",
-            "Play one bounded Potion Motion visit and verify matching, Rewards, kiosk exit and native Idle. Refill and target-score modes are pending verification.",
-            ValidatePotionMotion, new("refillMode", "Refill mode", "choice:refill-potions,target-score,full-game", false, "refill-potions"),
+            "Play Potion Motion through its natural result, then verify Rewards, kiosk exit and native Idle. Refill and target-score modes are pending verification.",
+            ValidatePotionMotion, new("refillMode", "Visit mode", "choice:full-game,refill-potions,target-score", false, "full-game"),
             new("targetScore", "Target score (100–1,000,000)", "text", false, "1000"),
-            new("timeoutSeconds", "Timeout (seconds)", "text", false, "120"));
+            new("timeoutSeconds", "Optional test timeout (30–300 seconds)", "text"));
         void BoundModule(string id, string title, string kind, string icon, string description, params JobOption[] options)
         {
             string? Ready(JobCardSpec card, JobFacts? facts) =>
@@ -157,6 +184,7 @@ internal static class JobDeckRoutines
             new("action", "Menu action", "choice:open-menu", false, "open-menu"), new("timeoutSeconds", "Time limit (seconds)", "text", false, "30"));
         BoundModule("w101.auto-idle", "Auto-Idle", "native-idle", "idle", "Enter verified native Idle through the game menu. Wake/resume and automatic between-run scheduling are separate operations.",
             new("method", "Method", "choice:native-idle,spin,step,routine", false, "native-idle"), new("timeoutSeconds", "Time limit (seconds)", "text", false, "30"));
+        routines.Add(W101InspectCurrentWizard.Card(inspectCurrentWizard));
         routines.Add(new(new(W101TravelCard.Id, "Travel", "W101 Operations", "replay", "wizard101",
             "Bounded World Gate selection — live qualification required", travel is not null, true,
             [new("destination", "Destination world", "text", true, "Zafaria"),
@@ -222,6 +250,7 @@ internal static class JobDeckRoutines
                 if (battleBlock?.Invoke(card, facts) is { } reason) throw new InvalidOperationException(reason);
                 return battle?.Invoke(card, facts) ?? throw new InvalidOperationException("No trusted Battle runtime is connected.");
             }, battleBlock));
+        routines.AddRange(W101GoalCards.Create(routines.Select(routine => routine.Info).ToArray()));
         return routines.ToArray();
     }
     internal static JobCardSpec NewCard(JobRoutineInfo info) => new(Guid.NewGuid().ToString("N"), info.Id, info.Title,

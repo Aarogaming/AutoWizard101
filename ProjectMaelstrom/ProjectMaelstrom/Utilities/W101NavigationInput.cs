@@ -25,6 +25,8 @@ internal static class W101NavigationInput
         var untilLoading = context.Request.Operation == W101NavigationVisit.Id && action?.Key is "W" or "S" && action.ControlId == "w101.walk-until-loading";
         var untilPrompt = context.Request.Operation == W101NavigationVisit.Id && action?.Key is "W" or "S" && action.ControlId?.StartsWith("w101.walk-until-interaction:", StringComparison.Ordinal) == true;
         bool attempted = false, accepted = false, released = true;
+        var requestedAt = FrameTimeline.TimestampMs();
+        double? pressedAt = null;
         try
         {
             if (!proposal.IsProposal || proposal.Stopped || proposal.Completed || action is null || expected is null ||
@@ -36,6 +38,11 @@ internal static class W101NavigationInput
                 attempted = true;
                 var hold = Stopwatch.StartNew();
                 accepted = send(action.Key!, false);
+                if (accepted)
+                {
+                    pressedAt = FrameTimeline.TimestampMs();
+                    OperationPerformance.Observe(OperationTimingStage.InputRequestToPress, requestedAt, pressedAt.Value);
+                }
                 while (accepted && hold.ElapsedMilliseconds < action.DurationMs)
                 {
                     if (!Owned(false)) { accepted = false; break; }
@@ -52,6 +59,8 @@ internal static class W101NavigationInput
             if (attempted)
             {
                 released = await ReleaseAsync(() => send(action!.Key!, true)).ConfigureAwait(false);
+                if (released && pressedAt is { } pressed)
+                    OperationPerformance.Observe(OperationTimingStage.InputPressToRelease, pressed, FrameTimeline.TimestampMs());
                 if (!released) context.Input!.RequireRecovery("W101 navigation key release was not confirmed.");
             }
         }
@@ -89,7 +98,8 @@ internal static class W101NavigationInput
             "W" => (Virtual: 0x57u, Scan: 0x11u), "S" => (Virtual: 0x53u, Scan: 0x1Fu), "A" => (Virtual: 0x41u, Scan: 0x1Eu),
             "D" => (Virtual: 0x44u, Scan: 0x20u), _ => default
         };
-        if (code.Virtual == 0 || target.ProcessName != "WizardGraphicalClient" || !target.IsCurrent()) return false;
+        if (code.Virtual == 0 || target.ProcessName != "WizardGraphicalClient" ||
+            !W101ControlScope.CanSendAddressedInput(target, release)) return false;
         var flags = (code.Scan << 16) | 1u | (release ? 0xC0000000u : 0u);
         var acknowledged = SendMessageTimeoutW((nint)target.Handle, release ? 0x101u : 0x100u,
             code.Virtual, unchecked((nint)(int)flags), 3, 200, out _) != 0;

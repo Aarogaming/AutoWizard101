@@ -141,7 +141,7 @@ internal static class W101FairgroundsRuntime
             var diegoJumpVerified = false;
             bool? diegoGameOutcome = diegoSprites is null ? null : false;
             var gamePlayer = playGame is null ? null : W101FairgroundsPlayers.For(playGame);
-            bool? playOutcome = gamePlayer is not null ? false : null;
+            bool? playOutcome = gamePlayer is not null || playGame == W101FairgroundsGame.PotionMotion ? false : null;
             var resultGame = captureConjuration ? W101FairgroundsGame.Conjuration : namedGame;
             using var hostResults = resultGame is null || inspectGame is not null
                 ? null : W101MinigameResultReader.ForClient(target, resultGame);
@@ -173,6 +173,8 @@ internal static class W101FairgroundsRuntime
                         expectSorceryRewards, ct).ConfigureAwait(false) is { } active)
                     return active;
                 var instructionsFirst = stage.Contains("instructions", StringComparison.Ordinal) ||
+                    // Routine-graph steps (fairgrounds-round-entry-N, ...) can meet any panel: check shared buttons first.
+                    stage.StartsWith("fairgrounds-", StringComparison.Ordinal) ||
                     stage.StartsWith("before-open", StringComparison.Ordinal) ||
                     sorceryReference is not null && stage.Contains("play-", StringComparison.Ordinal) ||
                     // Skull Riders ends on a single page with HELP / PLAY! and the close control.
@@ -180,11 +182,12 @@ internal static class W101FairgroundsRuntime
                         stage.StartsWith("after-" + game.Id, StringComparison.Ordinal));
                 // The game was chosen by its verified tile in this visit, so a panel showing the shared
                 // PLAY! and close buttons is that game's panel. No OCR needed.
-                if (instructionsFirst && panelVision?.Read(image) is { Play: { } templatePlay, Close: { } templateClose })
+                if (instructionsFirst && panelVision?.Read(image) is { Play: { } templatePlay, Close: { } templateClose } buttons)
                 {
                     ModuleVisualControl[] found = sorceryReference is not null || playGame is not null
                         ? [new(game.Close.ControlId, templateClose), new(game.Play.ControlId, templatePlay)]
                         : [new(game.Close.ControlId, templateClose)];
+                    if (buttons.Next is { } templateNext) found = [.. found, new(game.NextPage.ControlId, templateNext)];
                     return new(frame, game.Instructions, found, [SorceryStonesVision.PlayAppearanceFact],
                         $"{game.Id}-shared-panel-templates");
                 }
@@ -457,6 +460,30 @@ internal static class W101FairgroundsRuntime
                 return scope.ResumeWithCountdownAsync(Path.Combine(owner.Directory, "resume-" + stage), ct, CaptureSizeMatches);
             }
 
+            // Read-only UI-tree survey for background awareness: one scoped, restored read per scene change
+            // (bounded), saved under ui-survey/<label>, so minigame windows can be mapped from the backend.
+            var surveyReads = 0;
+            async Task SurveyUiTree(OperationContext context, string label, CancellationToken ct)
+            {
+                if (!scope.Ready() || surveyReads >= 12) return;
+                var safe = new string(label.Select(c => char.IsAsciiLetterOrDigit(c) || c == '-' ? c : '-').ToArray());
+                var child = context with { Directory = Path.Combine(context.Directory, "ui-survey", $"{surveyReads:D2}-{safe}") };
+                Directory.CreateDirectory(child.Directory);
+                try
+                {
+                    var sample = await W101UiTreeOperation.ReadOwnedAsync(child, target, launch, surveyReads++, ct).ConfigureAwait(false);
+                    if (!sample.CleanupConfirmed || !sample.HookRestored)
+                        context.Input?.RequireRecovery("Fairgrounds UI-tree survey did not verify reader cleanup.");
+                }
+                catch (W101UiObservationUnavailableException) { }
+                catch (W101UiObservationCancelledException) { }
+                catch
+                {
+                    context.Input?.RequireRecovery("Fairgrounds UI-tree survey ended without a cleanup receipt.");
+                    throw;
+                }
+            }
+
             async Task<bool?> ReadLoading(OperationContext context, CancellationToken ct)
             {
                 if (!scope.Ready() || loadingReads >= 4) return null;
@@ -578,6 +605,14 @@ internal static class W101FairgroundsRuntime
                         diegoGameOutcome = result.NaturalResult;
                         return result.Frames;
                     }
+                    // Potion Motion: its proven full-game player, now driven by the routine host.
+                    if (playGame == W101FairgroundsGame.PotionMotion)
+                    {
+                        var result = await W101PotionMotionTrial.RunAsync(target, geometry, context.Directory, after,
+                            scope.Ready, menu, fullGame: true, noLimit: true, Resume, ct).ConfigureAwait(false);
+                        playOutcome = result.Verified;
+                        return result.Frames;
+                    }
                     // The wrapper has pressed PLAY!; the game's own player (if any) plays the round.
                     if (gamePlayer is not null)
                     {
@@ -612,14 +647,19 @@ internal static class W101FairgroundsRuntime
                         namedGame: captureDuelingDiego || sorceryReference is not null ? namedGame : null,
                         maximumSavedFrames: sorceryReference is not null ? 24 : W101ConjurationBurst.MaximumFrames)
                         .ConfigureAwait(false);
-                }, diegoSprites is not null ? () => diegoGameOutcome : gamePlayer is not null && !closeOnly ? () => playOutcome : playPotionMotion ? () => potionMotionVerified :
+                }, diegoSprites is not null ? () => diegoGameOutcome : (gamePlayer is not null || playGame == W101FairgroundsGame.PotionMotion) && !closeOnly ? () => playOutcome : playPotionMotion ? () => potionMotionVerified :
                     playSorcery ? () => sorcerySwapVerified : null,
-                    WaitForBoard: captureDuelingDiego, RecoveryOnly: recoverSorcery || closeOnly, Rounds: rounds, Cycle: playGame is null ? null : TryLoadCycle(), Guided: guidedDiego) : null,
+                    WaitForBoard: captureDuelingDiego, RecoveryOnly: recoverSorcery || closeOnly, Rounds: rounds, Guided: guidedDiego) : null,
                 VerifyConjurationGameplay: matcher is not null && !quickRefill && !conjurationStopLevel.HasValue
                     ? () => matcher.MatchVerified && (!playAll || matcher.NaturalResultReached) : null,
                 NaturalFinish: potionMotionPlayAll || playAll && !conjurationStopLevel.HasValue,
-                VerifyDiegoJump: diegoJumpTrial ? () => diegoJumpVerified : null);
-            var outcome = await W101FairgroundsVisit.RunOwnedAsync(owner, geometry, runtime, token).ConfigureAwait(false);
+                VerifyDiegoJump: diegoJumpTrial ? () => diegoJumpVerified : null,
+                SurveyUiTree: playGame is null ? null : SurveyUiTree);
+            // Minigame play and close-only visits run through the shared routine graph runner; inspections and the
+            // older per-game capture paths keep the existing visit until they are migrated.
+            var outcome = playGame is not null
+                ? await W101FairgroundsRoutineHost.RunOwnedAsync(owner, geometry, runtime, playGame, closeOnly ? 0 : rounds, token).ConfigureAwait(false)
+                : await W101FairgroundsVisit.RunOwnedAsync(owner, geometry, runtime, token).ConfigureAwait(false);
             if (playedGame)
             {
                 var path = Path.Combine(owner.Directory, "minigame-host-result.json");
@@ -657,6 +697,9 @@ internal static class W101FairgroundsRuntime
         if (action == W101FairgroundsVisit.ResumeSorcery && sorceryPaused && ControlBounds(evidence, game.Close.ControlId) is not null)
             return new(PetDanceLifecycleAction.SorceryResume, true, "verified-sorcery-pause-banner");
         if (action is null || ControlBounds(evidence, action.ControlId) is not { } bounds) return null;
+        // Shared next-page arrow on multi-page instructions (template-verified, same spot for every game).
+        if (action == game.NextPage && evidence.Scene == game.Instructions && ControlBounds(evidence, game.Close.ControlId) is not null)
+            return new(PetDanceLifecycleAction.Play, true, $"verified-{game.Id}-next-page", bounds);
         if (action == game.Select && (evidence.Scene is W101FairgroundsSelector.Scene or "NativeIdle") &&
             evidence.VisualFacts.Contains(W101FairgroundsSelector.VisibleFact) &&
             (game != W101FairgroundsGame.DuelingDiego || CloseBounds(evidence) is not null) ||
@@ -713,12 +756,6 @@ internal static class W101FairgroundsRuntime
         if (frame.Scene is not (W101FairgroundsSelector.Scene or "NativeIdle") ||
             !frame.VisualFacts.Contains(W101FairgroundsSelector.VisibleFact)) return null;
         return ControlBounds(frame, W101FairgroundsVisit.CloseControl);
-    }
-
-    private static W101FairgroundsCycle? TryLoadCycle()
-    {
-        try { return W101FairgroundsCycle.Load(W101FairgroundsCycle.DefaultPath()); }
-        catch (Exception error) when (error is IOException or InvalidDataException or System.Text.Json.JsonException) { return null; }
     }
 
     private static double SkyAt(Bitmap image, Rectangle arena)

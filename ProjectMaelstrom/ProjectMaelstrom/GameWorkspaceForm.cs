@@ -13,15 +13,20 @@ internal sealed class GameWorkspaceForm : Form
     private readonly Label _status = new() { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(8), Text = "Choose your game's window, then select Observe. No keyboard or mouse actions are sent." };
     private readonly PictureBox _preview = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(28, 30, 34), SizeMode = PictureBoxSizeMode.Zoom, AccessibleName = "Selected game capture preview" };
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 250 };
-    private WindowObserver? _observer;
+    private WorkspaceCapture? _observer;
+    private CaptureFrameSubscription? _previewFrames;
     private bool _busy, _changing, _closing, _closeReady, _dodgeFocusPending;
     private bool _hasEverFrame;
     private int _observationGeneration;
     private DateTime _lastFrame;
+    private (WorkspaceCapture Source, long ReceivedUtcTicks)? _findPreview;
+    private Bitmap? _findImage;
     private string? _preferredProcess;
     private bool _dodgeWorkspace;
     private readonly List<Control> _wizardOnlyControls = new();
     private TeachingRecording? _recording;
+    private double _stillOriginMs, _nextStillMs;
+    private int _stillGeneration;
     private readonly Button _record = new() { Text = "Record stills", AutoSize = true, Enabled = false };
     private readonly Button _video = new() { Text = "Record video (preview)", AutoSize = true, Enabled = false };
     private readonly CheckBox _pausePreviewForVideo = new() { Text = "Pause preview during video", AutoSize = true, AccessibleName = "Pause live preview while recording video" };
@@ -58,6 +63,7 @@ internal sealed class GameWorkspaceForm : Form
     private string? _pendingCheck;
     private GameplaySamplePlan? _samplePlan;
     private GameResearch? _research;
+    private W101FindPointerForm? _findPointer;
 
     public GameWorkspaceForm(Action<string>? openWorkshop = null, string? dataRoot = null, Action<string>? openDodgeReplay = null)
     {
@@ -96,13 +102,12 @@ internal sealed class GameWorkspaceForm : Form
         teaching.Controls.Add(_video);
         var sessionWorkshop = new Button { Text = "Long session / timeline…", AutoSize = true };
         teaching.Controls.Add(sessionWorkshop);
-        sessionWorkshop.Click += async (_, _) =>
+        sessionWorkshop.Click += (_, _) =>
         {
-            if (_videoTask != null || _recording is { Complete: false } || _importTask != null || _dodgeRunTask != null)
+            if (_changing || _closing || _videoTask != null || _recording is { Complete: false } || _importTask != null || _dodgeRunTask != null || _dodgeFocusPending)
             { _recordStatus.Text = "Finish the current recording or experiment before opening the session timeline."; return; }
             var target = _observer?.Target ?? _windows.SelectedItem as GameWindow;
-            await StopAsync("Observe paused for the session timeline. Reconnect when finished.");
-            using var timeline = new SessionTimelineForm(_dataRoot, target);
+            using var timeline = new SessionTimelineForm(_dataRoot, target, _observer);
             timeline.ShowDialog(this);
         };
         teaching.Controls.Add(_recordGameInput);
@@ -138,7 +143,30 @@ internal sealed class GameWorkspaceForm : Form
             finally { if (!_closing) dancePlayer.Enabled = true; }
         };
         teaching.Controls.Add(dancePlayer);
-        _wizardOnlyControls.AddRange([danceTeacher, dancePlayer]);
+        var findPointer = new Button { Text = "Find quest pointer…", AutoSize = true };
+        findPointer.Click += (_, _) =>
+        {
+            if (_findPointer is { IsDisposed: false })
+            {
+                _status.Text = "The Find quest pointer is already open.";
+                return;
+            }
+            var target = _observer?.Target ?? _windows.SelectedItem as GameWindow;
+            if (target is not null && !HomeMovementGate.IsWizard101(target)) target = null;
+            try
+            {
+                WorkspaceCapture? CurrentSource() => target is not null && _observer is { } current &&
+                    current.Target == target && !_closing ? current : null;
+                _findPointer = new(W101FindPointer.Bundled(), target, after =>
+                    CurrentSource() is { } current && _findPreview is { } preview
+                        ? W101FindFrame.CopyPreview(_findImage, preview.Source, current,
+                            preview.ReceivedUtcTicks, after, DateTime.UtcNow.Ticks) : null, CurrentSource);
+                _findPointer.Show(this);
+            }
+            catch (Exception ex) { _status.Text = "Could not open Find quest pointer: " + ex.Message; }
+        };
+        teaching.Controls.Add(findPointer);
+        _wizardOnlyControls.AddRange([danceTeacher, dancePlayer, findPointer]);
         var dodgeReplay = new Button { Text = "Prepare Dodge replay…", AutoSize = true, AccessibleName = "Prepare a read-only Dodge replay from a recording" };
         var openDodgeButton = new Button { Text = "Open Dodge replay in Workshop", AutoSize = true, Enabled = false };
         teaching.Controls.Add(dodgeReplay);
@@ -179,7 +207,7 @@ internal sealed class GameWorkspaceForm : Form
             _recordStatus.Text = "Running a bounded Dodge test · up to 8 seconds / 10 actions · Escape or focus change stops input.";
             try
             {
-                var task = Task.Run(() => DodgeLiveRun.RunAsync(observer, pack, _dataRoot, () => ExecutionPolicyManager.Current.AllowLiveAutomation, cancellation.Token));
+                var task = Task.Run(() => DodgeLiveRun.RunFromWorkspaceAsync(observer, pack, _dataRoot, () => ExecutionPolicyManager.Current.AllowLiveAutomation, cancellation.Token));
                 _dodgeRunTask = task;
                 var report = await task;
                 if (!IsDisposed && !_closing) _recordStatus.Text = $"Dodge test finished. Review observed movement and stop reason: {report}";
@@ -364,6 +392,8 @@ internal sealed class GameWorkspaceForm : Form
                 {
                     _samplePlan = null;
                     _recording = TeachingRecording.Start(_dataRoot, _name.Text, _observer.Target.ProcessName);
+                    _stillGeneration++;
+                    _nextStillMs = _stillOriginMs = FrameTimeline.TimestampMs();
                     _record.Text = "Stop stills";
                     _video.Enabled = false;
                     _importVideo.Enabled = false;
@@ -411,6 +441,7 @@ internal sealed class GameWorkspaceForm : Form
             e.Cancel = true;
             if (_closing) return;
             _closing = true;
+            _findPointer?.Close();
             _importStop?.Cancel();
             if (_importTask != null) { try { await _importTask; } catch { } }
             _dodgeExportStop?.Cancel();
@@ -480,8 +511,13 @@ internal sealed class GameWorkspaceForm : Form
         try
         {
             await ReleaseAsync();
-            _observer = new WindowObserver(selected);
-            try { GameWorkspaceStore.Save(_dataRoot, new(_name.Text.Trim(), selected.ProcessName)); }
+            _observer = new WorkspaceCapture(selected);
+            try
+            {
+                _previewFrames = _observer.Views.Subscribe(CaptureView.Both, 4);
+                _observer.Start();
+                GameWorkspaceStore.Save(_dataRoot, new(_name.Text.Trim(), selected.ProcessName));
+            }
             catch { await ReleaseAsync(); throw; }
             _lastFrame = DateTime.UtcNow;
             _hasEverFrame = false;
@@ -497,14 +533,31 @@ internal sealed class GameWorkspaceForm : Form
 
     private async Task TickAsync()
     {
-        if (_busy || _changing || _closing || _observer == null) return;
+        if (_busy || _changing || _closing || _observer == null || _previewFrames is not { } subscription) return;
         _busy = true;
         var observer = _observer;
+        Bitmap? preview = null, real = null;
         try
         {
-            var bitmap = await observer.ReadAsync();
-            if (observer != _observer || _closing) { bitmap?.Dispose(); return; }
-            if (bitmap == null)
+            observer.CheckTarget();
+            var needsReal = _recognizer != null || _dodgeAdvice.Checked || _findPointer is { IsDisposed: false };
+            var stillDue = _recording is { Complete: false } ? _nextStillMs : double.PositiveInfinity;
+            CaptureFrameStamp? stamp = null;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(125));
+            try
+            {
+                await subscription.ReadAsync(frame =>
+                {
+                    if (!DodgeLiveRun.IsFreshCapture(frame.Stamp.CapturedMs, FrameTimeline.TimestampMs(), 500)) return ValueTask.CompletedTask;
+                    stamp = frame.Stamp;
+                    preview = frame.Copy(CaptureView.Reduced);
+                    if (needsReal || frame.Stamp.CapturedMs >= stillDue) real = frame.Copy(CaptureView.Real);
+                    return ValueTask.CompletedTask;
+                }, deadline.Token);
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested) { }
+            if (observer != _observer || subscription != _previewFrames || _closing) return;
+            if (preview == null || stamp == null)
             {
                 if (DateTime.UtcNow - _lastFrame > TimeSpan.FromSeconds(5))
                 {
@@ -516,7 +569,8 @@ internal sealed class GameWorkspaceForm : Form
                 }
                 return;
             }
-            _lastFrame = DateTime.UtcNow;
+            var receivedAt = DateTime.UtcNow;
+            _lastFrame = receivedAt;
             _hasEverFrame = true;
             if (_videoTask != null && !_videoNotified && Volatile.Read(ref _videoHasFrame) != 0)
             {
@@ -524,12 +578,15 @@ internal sealed class GameWorkspaceForm : Form
                 _recordStatus.Text = $"Recording video{(_recordGameInput.Checked ? " and selected game inputs while focused" : "")}" +
                     $" · {(_recordGameAudio.Checked ? "selected game audio on" : "audio off")} · up to 3 minutes · timing is experimental";
             }
-            if (_recording is { Complete: false } recording)
+            if (_recording is { Complete: false } recording && real is not null && stamp.CapturedMs >= _nextStillMs)
             {
-                using var copy = new Bitmap(bitmap);
+                _nextStillMs = stamp.CapturedMs + 1000;
+                var timeMs = stamp.CapturedMs - _stillOriginMs;
+                var generation = _stillGeneration;
                 try
                 {
-                    var active = await Task.Run(() => recording.AddFrame(copy));
+                    var active = await Task.Run(() => recording.AddImportedFrame(real, timeMs));
+                    if (generation != _stillGeneration) return;
                     _recordStatus.Text = $"{(active ? "Recording" : "Recording limit reached")} · {recording.Frames.Count} frames saved" + (_samplePlan == null ? "" : $" · {_samplePlan.Purpose}: {_samplePlan.Goal}");
                     if (!active)
                     {
@@ -538,28 +595,43 @@ internal sealed class GameWorkspaceForm : Form
                         MessageBox.Show(this, _recordStatus.Text, "Recording limit reached", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
                 }
-                catch (Exception ex) { FinishRecording(); _recordStatus.Text = "Recording stopped: " + ex.Message; }
-                if (observer != _observer || _closing) { bitmap.Dispose(); return; }
+                catch (Exception ex)
+                {
+                    if (generation != _stillGeneration) return;
+                    FinishRecording(); _recordStatus.Text = "Recording stopped: " + ex.Message;
+                }
+                if (observer != _observer || subscription != _previewFrames || _closing) return;
             }
-            if (_recognizer != null)
+            if (_recognizer != null && real != null)
             {
-                var prediction = _recognizer.Predict(bitmap);
+                var prediction = _recognizer.Predict(real);
                 _recognitionStatus.Text = _samplePlan?.Purpose == "check"
                     ? "Gameplay Sampler · Predictions hidden while collecting and labeling an independent check."
                     : $"{_recognizer.PackName}\nState: {prediction.State ?? "Unknown"} · Similarity {prediction.Similarity:P0} (not probability) · Gap {prediction.Margin:P1} · {_lastFrame.ToLocalTime():HH:mm:ss}\n{prediction.Reason}";
             }
-            if (_dodgeAdvice.Checked)
+            if (_dodgeAdvice.Checked && real != null)
             {
-                var advice = DodgeSpecialist.Analyze(bitmap);
+                var advice = DodgeSpecialist.Analyze(real);
                 _dodgeStatus.Text = $"Dodge: {advice.Advice} · {advice.Detail} No inputs sent.";
             }
             var old = _preview.Image;
-            _preview.Image = bitmap;
+            _preview.Image = preview;
+            preview = null;
+            _findImage?.Dispose();
+            _findImage = null;
+            _findPreview = null;
+            if (_findPointer is { IsDisposed: false } && real != null)
+            {
+                _findImage = real;
+                real = null;
+                var ageMs = FrameTimeline.TimestampMs() - stamp.CapturedMs;
+                _findPreview = (observer, DateTime.UtcNow.AddMilliseconds(-ageMs).Ticks);
+            }
             old?.Dispose();
-            _status.Text = $"Observing {observer.Target.Title} · PID {observer.Target.ProcessId} · {bitmap.Width} × {bitmap.Height} · Updated {_lastFrame.ToLocalTime():HH:mm:ss}\nObserve only · No game inputs · Manual labels teach examples; OCR and play are not enabled.";
+            _status.Text = $"Observing {observer.Target.Title} · PID {observer.Target.ProcessId} · {stamp.Width} × {stamp.Height} · Updated {_lastFrame.ToLocalTime():HH:mm:ss}\nObserve only · No game inputs · Manual labels teach examples; OCR and play are not enabled.";
         }
         catch (Exception ex) { if (observer == _observer) await StopAsync(ex.Message); }
-        finally { _busy = false; }
+        finally { preview?.Dispose(); real?.Dispose(); _busy = false; }
     }
 
     internal async Task PreparePetDancePlayerAsync()
@@ -591,8 +663,13 @@ internal sealed class GameWorkspaceForm : Form
         _video.Enabled = false;
         var observer = _observer;
         _observer = null;
+        _previewFrames?.Dispose();
+        _previewFrames = null;
         var image = _preview.Image;
         _preview.Image = null;
+        _findPreview = null;
+        _findImage?.Dispose();
+        _findImage = null;
         image?.Dispose();
         if (observer != null) await observer.DisposeAsync();
     }
@@ -636,11 +713,11 @@ internal sealed class GameWorkspaceForm : Form
             if (pausePreview)
             {
                 _timer.Stop();
-                _observer = null;
+                _previewFrames?.Dispose();
+                _previewFrames = null;
                 _status.Text = "Live preview paused · preparing to record the selected window.";
                 if (_recognizer != null) _recognitionStatus.Text = "Live recognition paused while recording video.";
                 if (_dodgeAdvice.Checked) _dodgeStatus.Text = "Dodge specialist paused while the live preview is paused.";
-                await observer.DisposeAsync();
             }
             if (_closing || generation != _observationGeneration) return;
             _pause.Enabled = true;
@@ -653,7 +730,7 @@ internal sealed class GameWorkspaceForm : Form
                     catch (InvalidOperationException) { }
                 }
             }, inputRecorder == null ? null : inputRecorder.Start, inputRecorder == null ? null : inputRecorder.Stop,
-                allowRateConvertedOutput: true, includeGameAudio: includeAudio));
+                allowRateConvertedOutput: true, includeGameAudio: includeAudio, sharedCapture: observer));
             _videoTask = task;
             _video.Enabled = true;
             await task;
@@ -709,7 +786,8 @@ internal sealed class GameWorkspaceForm : Form
                     {
                         try
                         {
-                            _observer = new WindowObserver(target);
+                            observer.CheckTarget();
+                            _previewFrames = observer.Views.Subscribe(CaptureView.Both, 4);
                             _lastFrame = DateTime.UtcNow;
                             _hasEverFrame = false;
                             _timer.Start();
@@ -872,6 +950,7 @@ internal sealed class GameWorkspaceForm : Form
     private void FinishRecording()
     {
         if (_recording == null) return;
+        _stillGeneration++;
         _openRecording.Enabled = true;
         try { _recording.Finish(); }
         catch (Exception ex) { _recordStatus.Text = "Could not finalize recording: " + ex.Message + ". Previously saved frames remain on disk."; _record.Text = "Record stills"; _review.Enabled = _recording.Frames.Count > 0; return; }

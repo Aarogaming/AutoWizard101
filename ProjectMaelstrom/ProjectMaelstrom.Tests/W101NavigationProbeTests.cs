@@ -17,6 +17,7 @@ public sealed class W101NavigationProbeTests : IDisposable
         string Make(string name) { var path = Path.Combine(_root, name); File.WriteAllText(path, "inert"); return path; }
         _launch = new(Make("python.exe"), Make("w101_ui_tree.py"), _root);
         Make("wizwalker_adapter.py");
+        Make(W101UiTreeOperation.CommonHelperFileName);
         var image = Make("WizardGraphicalClient.exe");
         _target = W101QuestConversationTests.Target with { ImagePath = image, ImageSha256 = GameExperiments.Digest(image) };
     }
@@ -78,6 +79,8 @@ public sealed class W101NavigationProbeTests : IDisposable
                     scenario != "rejected", scenario != "unreleased"));
             }, () => now, () => W101QuestConversationTests.Stamp(now));
         var job = W101NavigationProbe.Prepare(new(_target, true), _launch, true, "W", 100, runtime, _validation);
+        Assert.Contains(Path.Combine(_root, W101UiTreeOperation.CommonHelperFileName), job.Request.Pins.Keys);
+        Assert.Contains(Path.Combine(_root, "wizwalker_adapter.py"), job.Request.Pins.Keys);
         await using var scheduler = new OperationScheduler(Path.Combine(_root, "runs"), Path.Combine(_root, "locks"));
         var result = await scheduler.Submit(job.Request, job.Execute).Completion;
         Assert.Equal(expectedState, result.State.ToString());

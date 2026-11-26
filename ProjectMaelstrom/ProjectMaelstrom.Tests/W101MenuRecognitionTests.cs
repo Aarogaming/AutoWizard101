@@ -6,6 +6,80 @@ namespace ProjectMaelstrom.Tests;
 
 public sealed class W101MenuRecognitionTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BlankWhiteClientWithholdsRecognitionWithoutSpendingOcrTime(bool useRecordedFrame)
+    {
+        var path = Environment.GetEnvironmentVariable("MAELSTROM_BLANK_CLIENT_REPLAY");
+        if (useRecordedFrame && string.IsNullOrEmpty(path)) return;
+        using var image = useRecordedFrame ? new Bitmap(path!) : new Bitmap(1280, 720);
+        if (!useRecordedFrame)
+        {
+            using var graphics = Graphics.FromImage(image);
+            graphics.Clear(Color.White);
+            graphics.FillRectangle(Brushes.Gray, 0, 0, image.Width, 30);
+        }
+        var frame = new ModuleVisualFrame(new('a', 64), 100, image.Size, Binding, "saved-ocr");
+        var reads = 0;
+        Task<PetDanceMenuText> Read(Bitmap pixels, CancellationToken token)
+        {
+            reads++;
+            return Task.FromResult(new PetDanceMenuText(pixels.Size, []));
+        }
+        var result = await W101MenuRecognition.ReadCapturedBitmapAsync(image, frame, CancellationToken.None, Read, 5000);
+        Assert.Equal("Unknown", result.Scene);
+        Assert.Equal(W101MenuRecognition.BlankClientFrameReason, result.Reason);
+        Assert.Empty(result.Controls);
+        Assert.Empty(result.VisualFacts);
+        Assert.Equal(0, reads);
+
+        image.SetPixel(image.Width / 2, image.Height / 2, Color.LightBlue);
+        result = await W101MenuRecognition.ReadCapturedBitmapAsync(image, frame, CancellationToken.None, Read, 5000);
+        Assert.Equal("no-supported-menu-recognition", result.Reason);
+        Assert.Equal(1, reads);
+    }
+
+    [Theory]
+    [InlineData("MAELSTROM_FAIRGROUNDS_IDLE_FOCUS_FRAME")]
+    [InlineData("MAELSTROM_FAIRGROUNDS_IDLE_FOCUS_HOLDOUT")]
+    public async Task FocusedIdleSigilReadRequiresBothVisibleCues(string variable)
+    {
+        var path = Environment.GetEnvironmentVariable(variable);
+        if (string.IsNullOrEmpty(path)) return;
+        using var image = new Bitmap(path);
+        var frame = new ModuleVisualFrame(GameExperiments.Digest(path), 100, image.Size, Binding, "saved-ocr");
+        var result = await W101MenuRecognition.ReadFairgroundsIdleAsync(image, frame, CancellationToken.None);
+        Assert.NotNull(result);
+        Assert.Equal("NativeIdle", result.Scene);
+        Assert.Contains(W101MenuRecognition.FairgroundsPromptFact, result.VisualFacts);
+        Assert.Empty(result.Controls);
+
+        using var noPrompt = new Bitmap(image);
+        using (var graphics = Graphics.FromImage(noPrompt))
+            graphics.FillRectangle(Brushes.Black, 0, image.Height * 4 / 5, image.Width, image.Height / 5);
+        Assert.Null(await W101MenuRecognition.ReadFairgroundsIdleAsync(noPrompt, frame, CancellationToken.None));
+        using (var graphics = Graphics.FromImage(image))
+            graphics.FillRectangle(Brushes.Black, 0, 0, image.Width, image.Height / 6);
+        Assert.Null(await W101MenuRecognition.ReadFairgroundsIdleAsync(image, frame, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ReplaysTheMissedIdleBannerFromTheSameSigilFrame()
+    {
+        var path = Environment.GetEnvironmentVariable("MAELSTROM_FAIRGROUNDS_IDLE_RECHECK_FRAME");
+        if (string.IsNullOrEmpty(path)) return;
+        using var image = new Bitmap(path);
+        var frame = new ModuleVisualFrame(GameExperiments.Digest(path), 100, image.Size,
+            new("recorded-wizard", "tiny-hud", "recorded-sigil"), "local-windows-ocr");
+        var outside = new ModuleVisualRecognition(frame, "OutsideCandidate", [], [W101MenuRecognition.FairgroundsPromptFact], "fixture");
+        var recognized = await W101MenuRecognition.ConfirmIdleBannerAsync(image, outside, CancellationToken.None);
+        Assert.Equal("NativeIdle", recognized.Scene);
+        Assert.Equal(outside.VisualFacts, recognized.VisualFacts);
+        using (var graphics = Graphics.FromImage(image)) graphics.FillRectangle(Brushes.Black, 950, 40, 650, 130);
+        Assert.Equal(outside, await W101MenuRecognition.ConfirmIdleBannerAsync(image, outside, CancellationToken.None));
+    }
+
     [Fact]
     public void YellowLabelContrastSeparatesGraphicsButtonsWithoutIncreasingOcrPasses()
     {
@@ -170,6 +244,254 @@ public sealed class W101MenuRecognitionTests
     private static ModuleVisualFrame Frame(Case sample) => new(sample.Hash, 100, sample.Text.ImageSize, Binding, "saved-ocr");
 
     [Theory]
+    [InlineData(1280, 720, true, "MINI GAME SIGIL", true)]
+    [InlineData(2560, 1440, false, "MINIGAME SIGIL", true)]
+    [InlineData(2560, 1440, true, "MINI GAN SIGIL", true)]
+    [InlineData(2560, 1440, true, "MINI GATE SIGIL", false)]
+    [InlineData(1280, 720, false, "DANCE GAME SIGIL", false)]
+    [InlineData(1280, 720, true, "", false)]
+    public void FairgroundsCueRequiresLocalizedTitleAndPlayPromptWithoutProvidingAClick(
+        int width, int height, bool idle, string title, bool expected)
+    {
+        var size = new Size(width, height);
+        PetDanceMenuWord Word(string value, float x, float y, float w) =>
+            new(value, new(x * width, y * height, w * width, .015f * height));
+        var words = new List<PetDanceMenuWord>
+        {
+            Word("PRESS", .445f, .89f, .03f), Word("TO", .53f, .89f, .01f), Word("PLAY", .545f, .89f, .025f)
+        };
+        var x = .405f;
+        foreach (var word in title.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var wordWidth = word.Length * .004f;
+            words.Add(Word(word, x, .85f, wordWidth));
+            x += wordWidth + .003f;
+        }
+        if (idle)
+            words.AddRange([Word("YOU", .46f, .055f, .022f), Word("ARE", .486f, .055f, .021f), Word("IDLE", .512f, .055f, .028f)]);
+        var frame = new ModuleVisualFrame(new('a', 64), 100, size, Binding, "manual-annotation");
+        var result = W101MenuRecognition.Classify(frame, new(size, words));
+        Assert.Equal(idle ? "NativeIdle" : "OutsideCandidate", result.Scene);
+        Assert.Equal(expected, result.VisualFacts.Contains(W101MenuRecognition.FairgroundsPromptFact));
+        Assert.Empty(result.Controls);
+        var titleOnly = W101MenuRecognition.Classify(frame, new(size, words.Skip(3).ToArray()));
+        Assert.DoesNotContain(W101MenuRecognition.FairgroundsPromptFact, titleOnly.VisualFacts);
+    }
+
+    [Theory]
+    [InlineData("MAELSTROM_FAIRGROUNDS_REPLAY_FRAME")]
+    [InlineData("MAELSTROM_FAIRGROUNDS_CAPTURE_FRAME")]
+    public async Task SavedFairgroundsSigilReplaysWhenFrameIsSupplied(string variable)
+    {
+        var path = Environment.GetEnvironmentVariable(variable);
+        if (string.IsNullOrEmpty(path)) return;
+        var bytes = await File.ReadAllBytesAsync(path);
+        using var bitmap = new Bitmap(path);
+        var frame = new ModuleVisualFrame(Convert.ToHexString(SHA256.HashData(bytes)), 100, bitmap.Size, Binding, "saved-ocr");
+        var result = await W101MenuRecognition.ReadPngAsync(bytes, frame, CancellationToken.None);
+        Assert.Empty(result.Controls);
+        Assert.Equal("NativeIdle", result.Scene);
+        if (!result.VisualFacts.Contains(W101MenuRecognition.FairgroundsPromptFact))
+        {
+            var read = await new PetDanceMenuOcr().ReadAsync(bitmap, CancellationToken.None);
+            Assert.Fail(string.Join(" | ", read.Words.Where(word => word.Bounds.X > bitmap.Width * .35f &&
+                word.Bounds.Right < bitmap.Width * .65f && word.Bounds.Y > bitmap.Height * .8f)
+                .Select(word => $"{word.Text} {word.Bounds}")));
+        }
+        Assert.Contains(W101MenuRecognition.FairgroundsPromptFact, result.VisualFacts);
+        var direct = await W101MenuRecognition.ReadCapturedBitmapAsync(bitmap, frame, CancellationToken.None);
+        Assert.Equal(result.Scene, direct.Scene);
+        Assert.Equal(result.VisualFacts, direct.VisualFacts);
+        Assert.Equal(result.Controls, direct.Controls);
+    }
+
+    [Theory]
+    [InlineData("MAELSTROM_CONJURATION_SIGIL_FRAME")]
+    [InlineData("MAELSTROM_CONJURATION_BORDERLESS_SIGIL_FRAME")]
+    public async Task ConjurationCollectionReplaysTinySigilPromptWhenFrameIsSupplied(string variable)
+    {
+        var path = Environment.GetEnvironmentVariable(variable);
+        if (string.IsNullOrEmpty(path)) return;
+        var bytes = await File.ReadAllBytesAsync(path);
+        using var bitmap = new Bitmap(path);
+        var frame = new ModuleVisualFrame(Convert.ToHexString(SHA256.HashData(bytes)), 100, bitmap.Size, Binding, "saved-ocr");
+        var result = await W101MenuRecognition.ReadCapturedBitmapAsync(bitmap, frame, CancellationToken.None, collectConjuration: true);
+        Assert.Equal("NativeIdle", result.Scene);
+        if (!result.VisualFacts.Contains(W101MenuRecognition.FairgroundsPromptFact))
+        {
+            var strip = Rectangle.FromLTRB(bitmap.Width * 38 / 100, bitmap.Height * 82 / 100,
+                bitmap.Width * 61 / 100, bitmap.Height * 95 / 100);
+            var read = new PetDanceMenuOcr();
+            var retry = await read.ReadRegionAsync(bitmap, strip, 2, CancellationToken.None);
+            Assert.Fail(string.Join(" | ", retry.Select(word => $"{word.Text} {word.Bounds}")));
+        }
+        Assert.Contains(W101MenuRecognition.FairgroundsPromptFact, result.VisualFacts);
+        Assert.Empty(result.Controls);
+        var titleY = bitmap.Size switch
+        {
+            { Width: 1282, Height: 759 } => 646,
+            { Width: 1280, Height: 720 } => 608,
+            _ => -1
+        };
+        if (titleY < 0) return;
+
+        using var obscuredTitle = new Bitmap(bitmap);
+        using (var graphics = Graphics.FromImage(obscuredTitle))
+            graphics.FillRectangle(Brushes.Wheat, 524, titleY, 28, 11);
+        using var maskedEvidence = new MemoryStream();
+        obscuredTitle.Save(maskedEvidence, System.Drawing.Imaging.ImageFormat.Bmp);
+        var maskedFrame = frame with { ImageSha256 = Convert.ToHexString(SHA256.HashData(maskedEvidence.ToArray())) };
+        var masked = await W101MenuRecognition.ReadCapturedBitmapAsync(
+            obscuredTitle, maskedFrame, CancellationToken.None, collectConjuration: true);
+        Assert.Equal("NativeIdle", masked.Scene);
+        Assert.DoesNotContain(W101MenuRecognition.FairgroundsPromptFact, masked.VisualFacts);
+    }
+
+    [Fact]
+    public async Task ConjurationCollectionReplaysUnobscuredSelectorWhenFrameIsSupplied()
+    {
+        var path = Environment.GetEnvironmentVariable("MAELSTROM_CONJURATION_SELECTOR_FRAME");
+        if (string.IsNullOrEmpty(path)) return;
+        var bytes = await File.ReadAllBytesAsync(path);
+        using var bitmap = new Bitmap(path);
+        var frame = new ModuleVisualFrame(Convert.ToHexString(SHA256.HashData(bytes)), 100, bitmap.Size, Binding, "saved-ocr");
+        var result = await W101MenuRecognition.ReadCapturedBitmapAsync(bitmap, frame, CancellationToken.None, collectConjuration: true);
+        if (!result.VisualFacts.Contains(W101FairgroundsSelector.VisibleFact))
+        {
+            var panel = Rectangle.FromLTRB(bitmap.Width * 35 / 100, bitmap.Height * 34 / 100,
+                bitmap.Width * 65 / 100, bitmap.Height * 68 / 100);
+            var read = new PetDanceMenuOcr();
+            var retry = await read.ReadRegionAsync(bitmap, panel, 2, CancellationToken.None);
+            Assert.Fail(string.Join(" | ", retry.Select(word => $"{word.Text} {word.Bounds}")));
+        }
+        Assert.Single(result.Controls, control => control.ControlId == W101FairgroundsVisit.ConjurationControl);
+    }
+
+    [Fact]
+    public async Task NamedSelectorReplaysBorderlessCloseAndGameLabelsWhenFrameIsSupplied()
+    {
+        var path = Environment.GetEnvironmentVariable("MAELSTROM_BORDERLESS_SELECTOR_FRAME");
+        if (string.IsNullOrWhiteSpace(path)) return;
+        var bytes = await File.ReadAllBytesAsync(path);
+        using var bitmap = new Bitmap(path);
+        var frame = new ModuleVisualFrame(Convert.ToHexString(SHA256.HashData(bytes)), 100, bitmap.Size, Binding, "saved-ocr");
+        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        foreach (var game in new[] { W101FairgroundsGame.Conjuration, W101FairgroundsGame.SorceryStones })
+        {
+            var selector = await W101MenuRecognition.ReadNamedFairgroundsSelectorAsync(bitmap, frame, game, cancel.Token);
+            Assert.NotNull(selector);
+            Assert.Equal(W101FairgroundsSelector.Scene, selector.Scene);
+            Assert.Contains(selector.Controls, control => control.ControlId == W101FairgroundsVisit.CloseControl);
+            if (game == W101FairgroundsGame.Conjuration)
+                Assert.Contains(selector.Controls, control => control.ControlId == game.Select.ControlId);
+        }
+
+        using var masked = new Bitmap(bitmap);
+        using (var graphics = Graphics.FromImage(masked))
+            graphics.FillRectangle(Brushes.Wheat, 535, 451, 174, 24);
+        using var evidence = new MemoryStream();
+        masked.Save(evidence, System.Drawing.Imaging.ImageFormat.Bmp);
+        var maskedFrame = frame with { ImageSha256 = Convert.ToHexString(SHA256.HashData(evidence.ToArray())) };
+        Assert.Null(await W101MenuRecognition.ReadNamedFairgroundsSelectorAsync(masked, maskedFrame,
+            W101FairgroundsGame.Conjuration, cancel.Token));
+    }
+
+    [Fact]
+    public async Task ConjurationCollectionReplaysLiveInstructionsWhenFrameIsSupplied()
+    {
+        var path = Environment.GetEnvironmentVariable("MAELSTROM_CONJURATION_LIVE_INSTRUCTIONS_FRAME");
+        if (string.IsNullOrEmpty(path)) return;
+        var bytes = await File.ReadAllBytesAsync(path);
+        using var bitmap = new Bitmap(path);
+        var frame = new ModuleVisualFrame(Convert.ToHexString(SHA256.HashData(bytes)), 100, bitmap.Size, Binding, "saved-ocr");
+        var result = await W101MenuRecognition.ReadCapturedBitmapAsync(bitmap, frame, CancellationToken.None, collectConjuration: true);
+        if (result.Scene != W101ConjurationInstructions.Scene || !result.Controls.Any(control => control.ControlId == W101FairgroundsVisit.ConjurationPlayControl))
+        {
+            var panel = Rectangle.FromLTRB(bitmap.Width * 35 / 100, bitmap.Height * 34 / 100,
+                bitmap.Width * 65 / 100, bitmap.Height * 79 / 100);
+            var retry = await new PetDanceMenuOcr().ReadRegionAsync(bitmap, panel, 2, CancellationToken.None);
+            Assert.Fail($"{result.Scene}: {string.Join(" | ", retry.Where(word => word.Bounds.Y < bitmap.Height * .44 || word.Bounds.Y > bitmap.Height * .73)
+                .Select(word => $"{word.Text} {word.Bounds}"))}");
+        }
+        Assert.Single(result.Controls, control => control.ControlId == W101FairgroundsVisit.ConjurationPlayControl);
+        var refreshed = await W101MenuRecognition.RefreshConjurationPanelAsync(bitmap,
+            frame with { CapturedMs = 110 }, W101ConjurationInstructions.Scene, CancellationToken.None);
+        Assert.Equal(W101ConjurationInstructions.Scene, refreshed.Scene);
+        Assert.Equal(110, refreshed.Frame.CapturedMs);
+        Assert.Single(refreshed.Controls, control => control.ControlId == W101FairgroundsVisit.ConjurationPlayControl);
+        var wrongPanel = await W101MenuRecognition.RefreshConjurationPanelAsync(bitmap, frame,
+            W101ConjurationInstructions.BoardScene, CancellationToken.None);
+        Assert.Equal("Unknown", wrongPanel.Scene);
+        Assert.Empty(wrongPanel.Controls);
+    }
+
+    [Fact]
+    public async Task ConjurationCollectionRecognizesRecordedBoardExitWhenFrameIsSupplied()
+    {
+        var path = Environment.GetEnvironmentVariable("MAELSTROM_CONJURATION_BOARD_FRAME");
+        if (string.IsNullOrEmpty(path)) return;
+        var bytes = await File.ReadAllBytesAsync(path);
+        using var bitmap = new Bitmap(path);
+        var frame = new ModuleVisualFrame(Convert.ToHexString(SHA256.HashData(bytes)), 100, bitmap.Size, Binding, "saved-ocr");
+        var result = await W101MenuRecognition.ReadCapturedBitmapAsync(bitmap, frame, CancellationToken.None, collectConjuration: true);
+        Assert.Equal(W101ConjurationInstructions.BoardScene, result.Scene);
+        Assert.Single(result.Controls, control => control.ControlId == W101FairgroundsVisit.ConjurationCloseControl);
+    }
+
+    [Fact]
+    public async Task ConjurationRewardsReplaysTheRecordedContinueControlWhenSupplied()
+    {
+        var path = Environment.GetEnvironmentVariable("MAELSTROM_CONJURATION_REWARDS_FRAME");
+        if (string.IsNullOrEmpty(path)) return;
+        var bytes = await File.ReadAllBytesAsync(path);
+        using var bitmap = new Bitmap(path);
+        var frame = new ModuleVisualFrame(Convert.ToHexString(SHA256.HashData(bytes)), 100, bitmap.Size, Binding, "saved-ocr");
+        var detected = await W101MenuRecognition.ReadCapturedBitmapAsync(bitmap, frame, CancellationToken.None, collectConjuration: true);
+        var refreshed = await W101MenuRecognition.RefreshConjurationPanelAsync(bitmap, frame,
+            W101ConjurationInstructions.RewardsScene, CancellationToken.None);
+        if (refreshed.Scene != W101ConjurationInstructions.RewardsScene)
+        {
+            var words = await W101ConjurationInstructions.ReadRewardsWordsAsync(new PetDanceMenuOcr(), bitmap, CancellationToken.None);
+            Assert.Fail($"{refreshed.Scene}: {string.Join(" | ", words.Select(word => $"{word.Text} {word.Bounds}"))}");
+        }
+        Assert.Equal(W101ConjurationInstructions.RewardsScene, detected.Scene);
+        Assert.Single(detected.Controls, item => item.ControlId == W101FairgroundsVisit.ConjurationRewardControl);
+        Assert.Single(refreshed.Controls, item => item.ControlId == W101FairgroundsVisit.ConjurationRewardControl);
+    }
+
+    [Fact]
+    public async Task ConjurationCollectionRecognizesRecordedScoreScreenWhenFrameIsSupplied()
+    {
+        var path = Environment.GetEnvironmentVariable("MAELSTROM_CONJURATION_SCORES_FRAME");
+        if (string.IsNullOrEmpty(path)) return;
+        var bytes = await File.ReadAllBytesAsync(path);
+        using var bitmap = new Bitmap(path);
+        var frame = new ModuleVisualFrame(Convert.ToHexString(SHA256.HashData(bytes)), 100, bitmap.Size, Binding, "saved-ocr");
+        var result = await W101MenuRecognition.ReadCapturedBitmapAsync(bitmap, frame, CancellationToken.None, collectConjuration: true);
+        Assert.Equal(W101ConjurationInstructions.ScoresScene, result.Scene);
+        Assert.Equal(W101FairgroundsVisit.ConjurationCloseControl, Assert.Single(result.Controls).ControlId);
+        var refreshed = await W101MenuRecognition.RefreshConjurationPanelAsync(bitmap,
+            frame with { CapturedMs = 110 }, W101ConjurationInstructions.ScoresScene, CancellationToken.None);
+        Assert.Equal(W101FairgroundsVisit.ConjurationCloseControl, Assert.Single(refreshed.Controls).ControlId);
+    }
+
+    [Fact]
+    public void MissingMiddleTitleWordNeedsAnchoredGapAndCompletePlayRow()
+    {
+        var size = new Size(2544, 1372);
+        PetDanceMenuWord Word(string text, int x, int y, int width, int height) => new(text, new(x, y, width, height));
+        var words = new[] { Word("MINI", 1062, 1166, 41, 17), Word("SIGIL", 1167, 1166, 44, 17),
+            Word("Press", 1137, 1221, 67, 22), Word("or", 1270, 1226, 26, 15),
+            Word("to", 1361, 1222, 27, 20), Word("Play", 1401, 1219, 50, 29) };
+        var frame = new ModuleVisualFrame(new('a', 64), 100, size, Binding, "manual-annotation");
+        Assert.Contains(W101MenuRecognition.FairgroundsPromptFact, W101MenuRecognition.Classify(frame, new(size, words)).VisualFacts);
+        Assert.DoesNotContain(W101MenuRecognition.FairgroundsPromptFact, W101MenuRecognition.Classify(frame,
+            new(size, [.. words, Word("GATE", 1108, 1166, 50, 17)])).VisualFacts);
+        Assert.DoesNotContain(W101MenuRecognition.FairgroundsPromptFact, W101MenuRecognition.Classify(frame,
+            new(size, words.Where(word => word.Text != "or").ToArray())).VisualFacts);
+    }
+
+    [Theory]
     [InlineData("reward")]
     [InlineData("snack")]
     [InlineData("loading")]
@@ -267,6 +589,55 @@ public sealed class W101MenuRecognitionTests
             await Task.Delay(10);
         }
         Assert.Throws<ArgumentException>(() => borrowed.GetPixel(0, 0));
+    }
+
+    [Fact]
+    public async Task StalledOcrReturnsCaptureOnlyEvidenceWithoutGrantingAControl()
+    {
+        var sample = ReadCase("graphics-menu");
+        var stalled = new TaskCompletionSource<PetDanceMenuText>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var read = W101MenuRecognition.ReadPngAsync(sample.Bytes, Frame(sample), CancellationToken.None,
+            (_, _) => stalled.Task, readTimeoutMs: 200);
+        try
+        {
+            var result = await read.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.Equal(("Unknown", "ocr-timeout"), (result.Scene, result.Reason));
+            Assert.Equal("capture-only-ocr-degraded", result.Frame.TextOrigin);
+            Assert.Equal(sample.Hash, result.Frame.ImageSha256);
+            Assert.Empty(result.Controls);
+            Assert.Empty(result.VisualFacts);
+        }
+        finally { stalled.TrySetResult(sample.Text); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DirectBitmapOcrSeparatesItsDeadlineFromCallerCancellation(bool cancelCaller)
+    {
+        var sample = ReadCase("graphics-menu");
+        using var source = new MemoryStream(sample.Bytes);
+        using var bitmap = new Bitmap(source);
+        using var caller = new CancellationTokenSource();
+        var frame = Frame(sample);
+        var task = W101MenuRecognition.ReadCapturedBitmapAsync(bitmap, frame, caller.Token, async (borrowed, token) =>
+        {
+            if (cancelCaller) caller.Cancel();
+            try { await Task.Delay(Timeout.Infinite, token); }
+            finally { Assert.Equal(frame.Geometry, borrowed.Size); }
+            return sample.Text;
+        }, cancelCaller ? 5000 : 40);
+        if (cancelCaller)
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+            return;
+        }
+        var degraded = await task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(frame with { TextOrigin = "selected-window-capture" }, degraded.Frame);
+        Assert.Equal(("Unknown", "ocr-timeout"), (degraded.Scene, degraded.Reason));
+        Assert.Empty(degraded.Controls);
+        Assert.Empty(degraded.VisualFacts);
+        ModuleRecognition.Validate(degraded);
     }
 
     [Fact]

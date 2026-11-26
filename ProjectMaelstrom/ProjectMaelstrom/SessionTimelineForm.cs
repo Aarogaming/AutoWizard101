@@ -9,6 +9,7 @@ namespace ProjectMaelstrom;
 internal sealed class SessionTimelineForm : Form
 {
     private readonly GameWindow? _target;
+    private readonly WorkspaceCapture? _workspaceCapture;
     private readonly string _root;
     private TeachingSession? _session;
     private string? _path;
@@ -16,6 +17,12 @@ internal sealed class SessionTimelineForm : Form
     private readonly NumericUpDown _minutes = new() { Minimum = 1, Maximum = 60, Value = 30, Width = 65 };
     private readonly CheckBox _inputs = new() { Text = "Record movement keys / mouse (focused game only)", AutoSize = true };
     private readonly CheckBox _audio = new() { Text = "Game audio", AutoSize = true };
+    private readonly CheckBox _ocr = new() { Text = "Share visible text (OCR)", AutoSize = true };
+    private readonly ComboBox _ocrProfile = new()
+    {
+        DropDownStyle = ComboBoxStyle.DropDownList, Width = 142, Enabled = false,
+        AccessibleName = "Screen areas for text recognition"
+    };
     private readonly Button _record = new() { Text = "Start session", AutoSize = true };
     private readonly Label _status = new() { Text = "Record, mark activity ranges, then edit a card and test its evidence.", AutoSize = true, MaximumSize = new Size(950, 0) };
     private readonly ListBox _chunks = new() { Dock = DockStyle.Fill };
@@ -35,22 +42,28 @@ internal sealed class SessionTimelineForm : Form
     private TeachingStateSample[] _samples = [];
     private string? _telemetryWorkspace;
     private GameplayInputProfile _inputProfile = GameplayInputProfile.Movement;
+    private bool _stopOnDiegoResult;
     internal string? LastSessionPath => _path;
     internal string? RecordingFailure { get; private set; }
+    internal ModuleVisualRecognition? DiegoResult { get; private set; }
 
-    internal async Task RecordHeadlessAsync(int minutes, bool inputs, string? telemetryWorkspace, string stopFile, GameplayInputProfile inputProfile = GameplayInputProfile.Movement)
+    internal async Task RecordHeadlessAsync(int minutes, bool inputs, string? telemetryWorkspace, string stopFile,
+        GameplayInputProfile inputProfile = GameplayInputProfile.Movement, bool stopOnDiegoResult = false)
     {
         _minutes.Value = minutes; _inputs.Checked = inputs; _telemetryWorkspace = telemetryWorkspace;
         _inputProfile = inputProfile;
+        _stopOnDiegoResult = stopOnDiegoResult;
+        if (stopOnDiegoResult) _game.Text = "dueling-diego";
         using var timer = new System.Windows.Forms.Timer { Interval = 250 };
         timer.Tick += (_, _) => { if (File.Exists(stopFile)) _stop?.Cancel(); };
         timer.Start();
         await RecordAsync();
     }
 
-    public SessionTimelineForm(string root, GameWindow? target)
+    public SessionTimelineForm(string root, GameWindow? target, WorkspaceCapture? workspaceCapture = null)
     {
         _root = root; _target = target;
+        _workspaceCapture = workspaceCapture;
         Text = "Maelstrom · Session timeline and cards";
         Size = new Size(1050, 700); MinimumSize = new Size(900, 600);
         BackColor = Color.FromArgb(30, 32, 37); ForeColor = Color.WhiteSmoke;
@@ -60,7 +73,10 @@ internal sealed class SessionTimelineForm : Form
         layout.RowStyles.Add(new(SizeType.Percent, 50)); layout.RowStyles.Add(new(SizeType.Percent, 50));
         layout.RowStyles.Add(new(SizeType.AutoSize)); layout.RowStyles.Add(new(SizeType.AutoSize));
         var top = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        top.Controls.AddRange([_record, new Label { Text = "minutes", AutoSize = true }, _minutes, _inputs, _audio]);
+        _ocrProfile.Items.AddRange(["Whole window", "Navigation", "Minigames", "Menus and travel", "Resources", "Quests", "Social and team-up"]);
+        _ocrProfile.SelectedIndex = (int)CaptureSectorProfile.WholeWindow;
+        _ocr.CheckedChanged += (_, _) => _ocrProfile.Enabled = _ocr.Checked && _stop is null;
+        top.Controls.AddRange([_record, new Label { Text = "minutes", AutoSize = true }, _minutes, _inputs, _audio, _ocr, _ocrProfile]);
         var open = new Button { Text = "Open session…", AutoSize = true };
         top.Controls.Add(open); layout.Controls.Add(top); layout.Controls.Add(_status);
         var timeline = new Panel { Dock = DockStyle.Fill };
@@ -130,9 +146,13 @@ internal sealed class SessionTimelineForm : Form
         var includeInput = _inputs.Checked; var includeAudio = _audio.Checked;
         using var stop = new CancellationTokenSource(); _stop = stop;
         using var telemetryStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        using var ocrStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        WorkspaceCapture? ownedCapture = null;
+        Task<CaptureOcrStatus>? ocr = null;
         Task<string[]>? telemetry = null;
         RecordingFailure = null;
-        _record.Text = "Stop and save"; _minutes.Enabled = _inputs.Enabled = _audio.Enabled = false;
+        DiegoResult = null;
+        _record.Text = "Stop and save"; _minutes.Enabled = _inputs.Enabled = _audio.Enabled = _ocr.Enabled = _ocrProfile.Enabled = false;
         try
         {
             Directory.CreateDirectory(folder); _path = Path.Combine(folder, "teaching-session.json");
@@ -140,13 +160,20 @@ internal sealed class SessionTimelineForm : Form
             _session = new(1, Guid.NewGuid().ToString("N"), _game.Text, FrameTimeline.TimestampMs(), "recording", [], [],
                 new(_target.ProcessId, _target.StartedUtcTicks, (long)_target.Handle, _target.ProcessName), DateTime.UtcNow.Ticks);
             LongTeachingSession.Save(_path, _session);
+            var capture = _workspaceCapture ?? (ownedCapture = new WorkspaceCapture(_target));
+            capture.CheckTarget();
+            if (_ocr.Checked)
+                ocr = CaptureOcrFeed.RunAsync(capture.Views, new(2, CaptureView.Reduced,
+                    ScreenSearchGrid.Profile((CaptureSectorProfile)_ocrProfile.SelectedIndex)),
+                    Path.Combine(folder, CaptureOcrFeed.SnapshotName), ocrStop.Token);
             if (_telemetryWorkspace != null)
                 telemetry = Task.Run(async () =>
                 {
                     try { return await TeachingTelemetryLoop.CollectW101Async(_telemetryWorkspace, _root, _target, telemetryStop.Token); }
                     catch { stop.Cancel(); throw; }
                 });
-            foreach (var duration in LongTeachingSession.Plan((int)_minutes.Value))
+            var durations = _stopOnDiegoResult ? [TimeSpan.FromMinutes((int)_minutes.Value)] : LongTeachingSession.Plan((int)_minutes.Value);
+            foreach (var duration in durations)
             {
                 if (stop.IsCancellationRequested) break;
                 if (!GameWindows.IsCurrent(_target)) throw new InvalidOperationException("Selected game closed or changed. Previous chunks remain saved.");
@@ -162,18 +189,33 @@ internal sealed class SessionTimelineForm : Form
                 LongTeachingSession.Save(_path, _session);
                 using var inputs = includeInput ? GameplayInputRecorder.Install(_target, _inputProfile) : null;
                 double? origin = null; var verified = false;
+                using var recordStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                using var resultStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                var result = _stopOnDiegoResult ? WatchResultAsync(capture, folder, resultStop.Token, recordStop) : null;
+                Func<Task>? releaseForCleanup = result is null || ownedCapture is null ? null : async () =>
+                {
+                    resultStop.Cancel();
+                    if (await result.ConfigureAwait(false) is not { } terminal || stop.IsCancellationRequested) return;
+                    await ownedCapture.DisposeAsync().ConfigureAwait(false);
+                    inputs?.Dispose();
+                    GameExperiments.WriteAtomic(Path.Combine(folder, "diego-cleanup-ready.json"),
+                        new { result = terminal, captureReleased = true });
+                };
                 try
                 {
                     _status.Text = $"Recording {name} · selected window only · two-minute recoverable chunks. No game controls are sent.";
-                    await Task.Run(() => GpuVideoRecording.RunAsync(_target, directory, duration, stop.Token,
+                    await Task.Run(() => GpuVideoRecording.RunAsync(_target, directory, duration, recordStop.Token,
                         () => GameExperiments.WriteAtomic(Path.Combine(folder, "recording-ready.json"), new
                         { target = new TeachingTarget(_target.ProcessId, _target.StartedUtcTicks, _target.Handle.ToInt64(), _target.ProcessName), chunk = name, sends_input = false }),
                         (capture, callback) => { origin = capture; inputs?.Start(capture, callback); },
-                        end => inputs?.Stop(end), allowRateConvertedOutput: true, includeGameAudio: includeAudio));
+                        end => inputs?.Stop(end), allowRateConvertedOutput: true, includeGameAudio: includeAudio,
+                        sharedCapture: capture, onCaptureReleased: releaseForCleanup));
                     verified = true;
                 }
                 finally
                 {
+                    resultStop.Cancel();
+                    if (result is not null) DiegoResult = await result;
                     inputs?.Stop(FrameTimeline.TimestampMs());
                     var updated = chunk with { EndMs = FrameTimeline.TimestampMs() - _session.ClockOriginMs,
                         Status = verified ? "complete" : "incomplete", VideoOriginMs = origin };
@@ -194,6 +236,13 @@ internal sealed class SessionTimelineForm : Form
         }
         finally
         {
+            ocrStop.Cancel();
+            if (ocr != null)
+            {
+                try { GameExperiments.WriteAtomic(Path.Combine(folder, "capture-ocr-summary.json"), await ocr); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _status.Text += " · OCR summary unavailable."; }
+            }
+            if (ownedCapture is not null) await ownedCapture.DisposeAsync();
             telemetryStop.Cancel();
             if (telemetry != null)
             {
@@ -215,7 +264,25 @@ internal sealed class SessionTimelineForm : Form
                 }
             }
             if (_session != null && _path != null) Guard(() => LongTeachingSession.Save(_path, _session));
-            _stop = null; _record.Text = "Start session"; _minutes.Enabled = _inputs.Enabled = _audio.Enabled = true;
+            _stop = null; _record.Text = "Start session"; _minutes.Enabled = _inputs.Enabled = _audio.Enabled = _ocr.Enabled = true;
+            _ocrProfile.Enabled = _ocr.Checked;
+        }
+    }
+
+    private static async Task<ModuleVisualRecognition?> WatchResultAsync(WorkspaceCapture capture, string folder,
+        CancellationToken token, CancellationTokenSource recordStop)
+    {
+        try
+        {
+            var result = await W101DuelingDiegoPanels.WaitForResultAsync(capture, folder, token).ConfigureAwait(false);
+            if (result is not null) recordStop.Cancel();
+            return result;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return null; }
+        catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            GameExperiments.WriteAtomic(Path.Combine(folder, "diego-result-watch-error.json"), new { error = error.Message });
+            return null;
         }
     }
 

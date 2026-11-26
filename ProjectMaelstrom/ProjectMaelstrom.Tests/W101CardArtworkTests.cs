@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Text.Json;
 using ProjectMaelstrom.Utilities;
 using Xunit;
 
@@ -48,6 +49,10 @@ public class W101CardArtworkTests
         "train",
         "idle",
         "replay",
+        "maelstrom",
+        "book",
+        "shield",
+        "gear",
         "default"
     ];
 
@@ -135,5 +140,70 @@ public class W101CardArtworkTests
         // Should return early and not throw
         W101CardArtwork.DrawIcon(g, new RectangleF(0, 0, 0, 0), "quest", Color.Black);
         W101CardArtwork.DrawIcon(g, new RectangleF(0, 0, -10, 20), "sword", Color.Black);
+    }
+
+    [Fact]
+    public void DrawW101CardFront_RendersTemplateWithoutException()
+    {
+        using var bitmap = new Bitmap(330, 540);
+        using var g = Graphics.FromImage(bitmap);
+
+        var bounds = new Rectangle(0, 0, 330, 540);
+        JobCondition[] conditions = [new("health.percent", "<", JsonSerializer.SerializeToElement(50))];
+        var progress = new JobCardProgress { Completed = 1, Attempts = 2, Status = "Running" };
+
+        // Test normal render
+        W101CardArtwork.DrawW101CardFront(
+            g,
+            bounds,
+            "Potion Refill",
+            "Maintenance",
+            "potion",
+            1,
+            "PLAYING",
+            "Refills potions when health/mana fall below 50%.",
+            "Live qualification required",
+            conditions,
+            progress,
+            5,
+            10,
+            inDeck: true,
+            prototypeMode: false,
+            gearHovered: false);
+
+        // Test with gear hovered and prototype mode
+        W101CardArtwork.DrawW101CardFront(
+            g,
+            bounds,
+            "Safe Harbor",
+            "Safety",
+            "shield",
+            0,
+            "READY",
+            "Evasive retreat to sidewalk or home recall.",
+            "Tested",
+            null,
+            null,
+            1,
+            1,
+            inDeck: false,
+            prototypeMode: true,
+            gearHovered: true);
+    }
+
+    [Fact]
+    public void DrawLadderLogicDiagram_RendersStudio5000RungsAndContacts()
+    {
+        using var bitmap = new Bitmap(286, 110);
+        using var g = Graphics.FromImage(bitmap);
+
+        var bounds = new RectangleF(0, 0, 286, 110);
+        JobCondition[] conditions = [new("mana.percent", "<", JsonSerializer.SerializeToElement(30))];
+
+        // Test energized state
+        W101CardArtwork.DrawLadderLogicDiagram(g, bounds, conditions, "PotionRefill", energized: true);
+
+        // Test de-energized / idle state with null conditions
+        W101CardArtwork.DrawLadderLogicDiagram(g, bounds, null, "IdleRung", energized: false);
     }
 }

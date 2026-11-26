@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace ProjectMaelstrom.Utilities;
 
-/// <summary>Addressed, bounded X/Escape pulses for the reviewed W101 module
+/// <summary>Addressed, bounded keyboard pulses for the reviewed W101 module
 /// bindings. Does not acquire ownership, activate a window, inject global keys,
 /// or infer success from message delivery. The caller supplies fresh semantic
 /// readiness and independently observes the resulting game state.</summary>
@@ -17,6 +17,8 @@ internal static class W101ModuleInput
             !token.IsCancellationRequested && (beforePress ? ready() : (continuing ?? ready)());
         var action = proposal.Action;
         var allowed = action == W101CharacterOperation.CharacterInfo || action == W101CharacterOperation.GoHome || action == W101CharacterOperation.GoCommons || action == W101IdleCycle.Wake || action == W101IdleCycle.CloseMenu ||
+            action == W101DeckEvidenceVisit.ToggleDeck && context.Request.Operation == W101DeckEvidenceVisit.Id ||
+            (action == W101QuestJournalVisit.OpenJournal || action == W101QuestJournalVisit.ToggleMap) && context.Request.Operation == W101QuestJournalVisit.Id ||
             action == new ModuleAction("game.interact", "keyboard-pulse", "X", 40, "w101.interaction") ||
             action == new ModuleAction("game.open-menu", "keyboard-pulse", "ESCAPE", 40, "outside-menu-command") ||
             action is not null && context.Request.Operation == W101PrimitiveOperation.Id && W101PrimitiveOperation.IsCatalogAction(action);
@@ -25,6 +27,8 @@ internal static class W101ModuleInput
             return new(proposal.ProposalId ?? "invalid", proposal.ActionId ?? "invalid", clock(), false, true);
 
         bool attempted = false, accepted = false, released = true;
+        var requestedAt = FrameTimeline.TimestampMs();
+        double? pressedAt = null;
         try
         {
             // Recheck immediately before down: the caller may have lost its
@@ -33,7 +37,12 @@ internal static class W101ModuleInput
             {
                 attempted = true;
                 accepted = send(action.Key!, false);
-                if (accepted) await Task.Delay(40, token).ConfigureAwait(false);
+                if (accepted)
+                {
+                    pressedAt = FrameTimeline.TimestampMs();
+                    OperationPerformance.Observe(OperationTimingStage.InputRequestToPress, requestedAt, pressedAt.Value);
+                    await Task.Delay(40, token).ConfigureAwait(false);
+                }
                 // Evidence must be fresh before press; its natural aging during
                 // the fixed pulse does not undo delivery. Ownership/takeover must
                 // still hold, and the caller independently observes the outcome.
@@ -49,18 +58,20 @@ internal static class W101ModuleInput
             if (attempted)
             {
                 released = await W101NavigationInput.ReleaseAsync(() => send(action.Key!, true)).ConfigureAwait(false);
+                if (released && pressedAt is { } pressed)
+                    OperationPerformance.Observe(OperationTimingStage.InputPressToRelease, pressed, FrameTimeline.TimestampMs());
                 if (!released) context.Input!.RequireRecovery("W101 module key release was not confirmed.");
             }
         }
         return new(proposal.ProposalId!, proposal.ActionId!, clock(), accepted, released);
     }
 
-    /// <summary>Only reviewed X and Escape bindings, addressed to the same
+    /// <summary>Only listed bindings, addressed to the same
     /// process instance. A successful send is a transport receipt, not an outcome.</summary>
     internal static bool Send(WizwalkerTarget target, string key, bool release)
     {
-        var code = key switch { "C" => (Virtual: 0x43u, Scan: 0x2Eu), "END" => (Virtual: 0x23u, Scan: 0x14Fu), "HOME" => (Virtual: 0x24u, Scan: 0x147u), "X" => (Virtual: 0x58u, Scan: 0x2Du), "ESCAPE" => (Virtual: 0x1Bu, Scan: 0x01u), _ => default };
-        if (code.Virtual == 0 || !target.IsCurrent()) return false;
+        var code = key switch { "C" => (Virtual: 0x43u, Scan: 0x2Eu), "Q" => (Virtual: 0x51u, Scan: 0x10u), "P" => (Virtual: 0x50u, Scan: 0x19u), "N" => (Virtual: 0x4Eu, Scan: 0x31u), "END" => (Virtual: 0x23u, Scan: 0x14Fu), "HOME" => (Virtual: 0x24u, Scan: 0x147u), "X" => (Virtual: 0x58u, Scan: 0x2Du), "ESCAPE" => (Virtual: 0x1Bu, Scan: 0x01u), _ => default };
+        if (code.Virtual == 0 || !W101ControlScope.CanSendAddressedInput(target, release)) return false;
         var flags = (code.Scan << 16) | 1u | (release ? 0xC0000000u : 0u);
         return SendMessageTimeoutW((nint)target.Handle, release ? 0x101u : 0x100u,
             code.Virtual, unchecked((nint)(int)flags), 3, 200, out _) != 0;

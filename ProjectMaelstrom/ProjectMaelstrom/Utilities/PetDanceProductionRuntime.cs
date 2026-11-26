@@ -7,15 +7,16 @@ namespace ProjectMaelstrom.Utilities;
 /// <summary>Production implementor of <see cref="IPetDanceVisitRuntime"/> and
 /// <see cref="IPrimedPetDanceVisitRuntime"/> for Wizard City Pet Dance visits.
 /// It delegates gameplay to <see cref="PetDanceLiveTrial.RunSpecialistAsync"/>, enforces
-/// fail-closed geometry and arena guards, and withholds energy spend approval pending a
-/// verified policy. No secondary capture session, specialist loop, or independent input
-/// lease is created.</summary>
+/// geometry and arena guards, and withholds Play without an admitted energy reading.
+/// Entry and specialist capture run in sequence under the same input lease.</summary>
 internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, IDisposable
 {
     public const string EntryCostWithheldReason = "entry-cost-policy-unwired";
+    internal const string DisconnectFrameName = "dance-disconnected.png";
 
     private readonly GameWindow _target;
     private readonly PetDanceVisitOptions _options;
+    private readonly Size _clientGeometry;
     private readonly string _profilePath;
     private readonly string _outputPath;
     private readonly nuint _inputTag;
@@ -27,6 +28,7 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
     private readonly Func<bool>? _controlPermission;
     private readonly string? _audioComparisonPath;
     private readonly Func<Task<CapturedWindowFrame?>> _readFrame;
+    private readonly Func<Task> _closeVisitCapture;
     private readonly Func<Bitmap, CancellationToken, Task<PetDanceMenuText>> _readOcr;
     private readonly Func<OperationContext, GameWindow, Size, string, string, PetDanceSpecialistControl, CancellationToken, string?, Func<bool>?, Func<CancellationToken, Task<PetDanceStartReceipt>>?, Action<Bitmap, double>?, Task<PetDanceSpecialistResult>> _runSpecialist;
     private readonly Func<GameWindow, bool> _isTargetCurrent;
@@ -34,6 +36,13 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
     private readonly Func<double> _clock;
     private readonly Func<int, CancellationToken, Task> _delay;
     private readonly Func<double>? _quietMs;
+    private readonly IAsyncDisposable? _ownedScope;
+    private readonly Func<OperationContext, CancellationToken, Task<long?>>? _readSigil;
+    private readonly Func<OperationContext, CancellationToken, Task<W101DanceEnergyCandidate?>>? _readEnergy;
+    private readonly Func<bool>? _pointerAway;
+    private readonly int _maximumEnergy;
+    private long? _sigilObservedTicks;
+    private W101DanceEnergyCandidate? _energy;
 
     private WindowObserver? _internalObserver;
     private PetDanceMenuOcr? _internalOcr;
@@ -42,7 +51,7 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
 
     public bool UsesGameInput => true;
     public IReadOnlyDictionary<string, string> Pins { get; }
-    public string EntryCostPolicyReason => EntryCostWithheldReason;
+    public string EntryCostPolicyReason => _readEnergy is null ? EntryCostWithheldReason : "owned-entry-energy-cap";
 
     public PetDanceProductionRuntime(
         GameWindow target,
@@ -90,7 +99,14 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
         Func<GameWindow, Size>? getClientSize = null,
         Func<double>? clock = null,
         Func<int, CancellationToken, Task>? delay = null,
-        Func<double>? quietMs = null)
+        Func<double>? quietMs = null,
+        Func<Task>? closeVisitCapture = null,
+        IAsyncDisposable? ownedScope = null,
+        int maximumEnergy = 0,
+        Func<OperationContext, CancellationToken, Task<long?>>? readSigil = null,
+        Func<OperationContext, CancellationToken, Task<W101DanceEnergyCandidate?>>? readEnergy = null,
+        Func<bool>? pointerAway = null,
+        Size? clientGeometry = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(options);
@@ -100,6 +116,7 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
 
         _target = target;
         _options = options;
+        _clientGeometry = clientGeometry ?? options.Geometry;
         _profilePath = profilePath ?? string.Empty;
         _outputPath = outputPath ?? string.Empty;
         _inputTag = inputTag;
@@ -115,8 +132,14 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
         _clock = clock ?? FrameTimeline.TimestampMs;
         _delay = delay ?? Task.Delay;
         _quietMs = quietMs;
+        _ownedScope = ownedScope;
+        _maximumEnergy = maximumEnergy;
+        _readSigil = readSigil;
+        _readEnergy = readEnergy;
+        _pointerAway = pointerAway;
 
         _readFrame = readFrame ?? (() => GetObserver().ReadTimestampedAsync(latestOnly: true));
+        _closeVisitCapture = closeVisitCapture ?? DisposeObserverAsync;
         _readOcr = readOcr ?? ((image, ct) => GetOcr().ReadAsync(image, ct));
         _runSpecialist = runSpecialist ?? PetDanceLiveTrial.RunSpecialistAsync;
 
@@ -125,7 +148,7 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
             ["target"] = options.TargetId,
             ["geometry"] = FormattableString.Invariant($"{options.Geometry.Width}x{options.Geometry.Height}"),
             ["arena"] = options.Arena.ToString(),
-            ["entry_cost_policy"] = "unwired"
+            ["entry_cost_policy"] = _readEnergy is null ? "unwired" : EntryCostPolicyReason
         };
         if (!string.IsNullOrWhiteSpace(profilePath) && File.Exists(profilePath))
             pins[profilePath] = GameExperiments.Digest(profilePath);
@@ -138,10 +161,12 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
         if (token.IsCancellationRequested) return false;
         if (_options.Geometry != PetDanceLevelSelectionVision.QualifiedGeometry || _options.Arena != PetDanceArena.WizardCity)
             return false;
-        if (!_isTargetCurrent(_target) || _getClientSize(_target) != _options.Geometry)
+        if (!_isTargetCurrent(_target) || _getClientSize(_target) != _clientGeometry)
             return false;
         if (UsesGameInput && !PetDanceSpecialistAdmission.OwnsInput(context, _target))
             return false;
+        if (_ownedScope is not null)
+            return Ready(context); // The shared scope completed its visible countdown before creating this runtime.
         if (DesktopActivityMonitor.AnyKeyHeld())
             return false;
         if (_monitor != null && (_monitor.EscapeRequested || !_monitor.Installed))
@@ -186,7 +211,7 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
                 Entry: entry, Fresh: false, TargetReady: false, ContextVerified: false, InputOwned: false);
         }
 
-        var targetReady = _isTargetCurrent(_target) && _getClientSize(_target) == _options.Geometry;
+        var targetReady = _isTargetCurrent(_target) && _getClientSize(_target) == _clientGeometry;
         var inputOwned = !UsesGameInput || PetDanceSpecialistAdmission.OwnsInput(context, _target);
         if (!targetReady)
         {
@@ -197,15 +222,17 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
         }
 
         using var frame = await _readFrame().ConfigureAwait(false);
+        var receivedMs = _clock();
         if (frame == null)
         {
-            return new(now, new string('0', 64), PetDanceScene.Unknown, _options.TargetId, _options.Geometry, _options.ContextId,
+            return new(receivedMs, new string('0', 64), PetDanceScene.Unknown, _options.TargetId, _options.Geometry, _options.ContextId,
                 Fresh: false, TargetReady: targetReady, ContextVerified: true, InputOwned: inputOwned);
         }
 
-        var capturedMs = frame.CaptureTime?.TotalMilliseconds ?? now;
-        var frameAge = now - capturedMs;
-        var isFresh = double.IsFinite(capturedMs) && capturedMs >= 0 && frameAge >= 0 && frameAge <= 300;
+        // A frame may arrive while the read is pending. Compare against receipt time.
+        var capturedMs = frame.CaptureTime?.TotalMilliseconds ?? receivedMs;
+        var frameAge = receivedMs - capturedMs;
+        var isFresh = frame.CaptureTime.HasValue && double.IsFinite(capturedMs) && capturedMs >= 0 && frameAge >= 0 && frameAge <= 300;
 
         if (frame.Image.Size != _options.Geometry)
         {
@@ -223,7 +250,14 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
         }
 
         var text = await _readOcr(frame.Image, token).ConfigureAwait(false);
-        var postgame = PetDancePostGameClassifier.Classify(text);
+        var postgame = PetDancePostGameClassifier.Classify(text, out var words);
+        if (W101DisconnectDialog.IsVisible(frame.Image.Size, words))
+        {
+            using var evidence = new FileStream(Path.Combine(context.Directory, DisconnectFrameName),
+                FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            frame.Image.Save(evidence, ImageFormat.Png);
+            throw new InvalidOperationException("Wizard101 showed an inactivity disconnect. Dance visit stopped for user review.");
+        }
 
         if (postgame.Scene == PetDanceScene.NativeIdle)
         {
@@ -238,6 +272,30 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
                 Fresh: true, TargetReady: targetReady, ContextVerified: true, InputOwned: inputOwned,
                 ControlBounds: postgame.ActionBounds,
                 WholeGameResultVerified: postgame.Scene == PetDanceScene.GameResult && _specialistCompleted);
+        }
+
+        // Before play, the same prompt can be sigil evidence. After play, the visit
+        // graph still requires the accepted Finish receipt before opening the menu.
+        if (postgame.Scene == PetDanceScene.OutsideAfterGame && _specialistCompleted)
+            return new(capturedMs, hashString, postgame.Scene, _options.TargetId, _options.Geometry, _options.ContextId,
+                Fresh: true, TargetReady: targetReady, ContextVerified: true, InputOwned: inputOwned);
+
+        if (postgame.Scene == PetDanceScene.OutsideAfterGame && _readSigil is not null && Ready(context))
+        {
+            if (_sigilObservedTicks is null)
+            {
+                _sigilObservedTicks = await _readSigil(context, token).ConfigureAwait(false)
+                    ?? throw new InvalidOperationException("The selected window did not verify the Dance Game sigil.");
+                // The owned reader may take seconds. Read a new image before giving an X proposal.
+                return new(capturedMs, hashString, PetDanceScene.Unknown, _options.TargetId, _options.Geometry,
+                    _options.ContextId, TargetReady: targetReady, ContextVerified: true, InputOwned: inputOwned);
+            }
+            if (!FreshSigil())
+                throw new InvalidOperationException("Dance sigil evidence expired before interaction.");
+            var sigil = new PetDanceEntryScene(PetDanceScene.DanceSigil, hashString, capturedMs, _options.Geometry,
+                "fresh-dance-title-and-visual-interaction-prompt");
+            return new(capturedMs, hashString, sigil.Scene, _options.TargetId, _options.Geometry, _options.ContextId,
+                Entry: sigil, Fresh: true, TargetReady: targetReady, ContextVerified: true, InputOwned: inputOwned);
         }
 
         var initialEntry = PetDanceEntryVision.Classify(text, hashString, capturedMs);
@@ -259,7 +317,7 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
             {
                 var binding = new PetDanceLevelSelectionBinding(hashString, capturedMs, frame.Image.Size, control,
                     InstructionsVerified: true,
-                    PointerAwayVerified: true,
+                    PointerAwayVerified: _pointerAway?.Invoke() == true,
                     PlayEnabledVerified: playResult?.State == PetDancePlayState.Enabled);
                 levelResult = _levelVision.Classify(frame.Image, hashString, capturedMs, binding);
             }
@@ -276,9 +334,20 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
                 PlayEnabledVerified: playEnabledVerified);
 
             var refinedEntry = PetDanceEntryVision.Classify(text, hashString, capturedMs, evidence);
+            if (refinedEntry.Scene == PetDanceScene.InstructionsReady && _readEnergy is not null && _energy is null && Ready(context))
+            {
+                _energy = await _readEnergy(context, token).ConfigureAwait(false);
+                var blocked = W101PetDanceCard.EnergyBlock(_energy, _maximumEnergy, DateTime.UtcNow.Ticks);
+                GameExperiments.WriteAtomic(Path.Combine(context.Directory, "dance-entry-energy.json"),
+                    new { reading = _energy, maximumEnergy = _maximumEnergy, blocked });
+                if (blocked is not null) throw new InvalidOperationException(blocked);
+                // Reclassify a fresh menu image after the reader has disconnected.
+                return new(capturedMs, hashString, PetDanceScene.Unknown, _options.TargetId, _options.Geometry,
+                    _options.ContextId, TargetReady: targetReady, ContextVerified: true, InputOwned: inputOwned);
+            }
             return new(capturedMs, hashString, refinedEntry.Scene, _options.TargetId, _options.Geometry, _options.ContextId,
                 Entry: refinedEntry, Fresh: true, TargetReady: targetReady, ContextVerified: true, InputOwned: inputOwned,
-                EntryCostApproved: false); // STRICTLY FALSE without verified policy
+                EntryCostApproved: _readEnergy is not null && W101PetDanceCard.EnergyBlock(_energy, _maximumEnergy, DateTime.UtcNow.Ticks) is null);
         }
 
         return new(capturedMs, hashString, PetDanceScene.Unknown, _options.TargetId, _options.Geometry, _options.ContextId,
@@ -302,7 +371,8 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
 
         var postPlan = new PetDancePostGamePlan(plan.Action, true, plan.Reason, plan.ActionBounds);
         var receipt = await _menuInput.DispatchAsync(postPlan, _target, _options.Geometry,
-            () => Ready(context), token, () => Continuing(context)).ConfigureAwait(false);
+            () => Ready(context) && (plan.Action != PetDanceLifecycleAction.InteractX || _readSigil is null || FreshSigil()),
+            token, () => Continuing(context)).ConfigureAwait(false);
 
         return new(plan.ProposalId!, plan.Action, _clock(), receipt.Accepted, receipt.InputReleased);
     }
@@ -337,9 +407,12 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
 
         async Task<PetDanceStartReceipt> StartAfterCaptureReady(CancellationToken ct)
         {
+            if (_readEnergy is not null && W101PetDanceCard.EnergyBlock(_energy, _maximumEnergy, DateTime.UtcNow.Ticks) is { } blocked)
+                throw new InvalidOperationException(blocked);
             var postPlan = new PetDancePostGamePlan(PetDanceLifecycleAction.Play, true, playPlan.Reason, playPlan.ActionBounds);
             var dispatchReceipt = await _menuInput.DispatchAsync(postPlan, _target, _options.Geometry,
-                () => Ready(context), ct, () => Continuing(context)).ConfigureAwait(false);
+                () => Ready(context) && (_readEnergy is null || W101PetDanceCard.EnergyBlock(_energy, _maximumEnergy, DateTime.UtcNow.Ticks) is null),
+                ct, () => Continuing(context)).ConfigureAwait(false);
             var dispatchTime = _clock();
             playDispatch = new PetDanceVisitDispatch(playPlan.ProposalId!, PetDanceLifecycleAction.Play,
                 dispatchTime, dispatchReceipt.Accepted, dispatchReceipt.InputReleased);
@@ -364,7 +437,7 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
                     Geometry: _options.Geometry,
                     ContextId: _options.ContextId,
                     Fresh: true,
-                    TargetReady: _isTargetCurrent(_target) && _getClientSize(_target) == _options.Geometry,
+                    TargetReady: _isTargetCurrent(_target) && _getClientSize(_target) == _clientGeometry,
                     ContextVerified: true,
                     InputOwned: !UsesGameInput || PetDanceSpecialistAdmission.OwnsInput(context, _target),
                     EntryCostApproved: false,
@@ -383,7 +456,7 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
 
         var control = CreateSpecialistControl(context, token);
         var specialistResult = await _runSpecialist(
-            context, _target, _options.Geometry, _profilePath, _outputPath,
+            context, _target, _clientGeometry, _profilePath, _outputPath,
             control, token, _audioComparisonPath, _controlPermission,
             StartAfterCaptureReady, FirstWatchObserved).ConfigureAwait(false);
 
@@ -411,7 +484,7 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
         await DisposeObserverAsync().ConfigureAwait(false);
         var control = CreateSpecialistControl(context, token);
         var specialistResult = await _runSpecialist(
-            context, _target, _options.Geometry, _profilePath, _outputPath,
+            context, _target, _clientGeometry, _profilePath, _outputPath,
             control, token, _audioComparisonPath, _controlPermission,
             null, null).ConfigureAwait(false);
 
@@ -419,9 +492,29 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
         return PetDanceScheduledVisit.SpecialistReceipt(_options, plan, specialistResult, _clock());
     }
 
-    public Task<PetDanceVisitCleanup> FinishAsync(OperationContext context, bool idleAlreadyVerified, CancellationToken token)
+    public async Task<PetDanceVisitCleanup> FinishAsync(OperationContext context, bool idleAlreadyVerified, CancellationToken token)
     {
         ThrowIfDisposed();
+        Task? cleanup = null;
+        try
+        {
+            // The visit can own a new menu capture after the specialist's own capture ends.
+            // Release it before completing the scheduler ticket, even after cancellation.
+            cleanup = _closeVisitCapture();
+            await cleanup.WaitAsync(TimeSpan.FromMilliseconds(BoundedWindowCapture.CleanupTimeoutMs)).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            if (cleanup != null)
+                _ = cleanup.ContinueWith(completed => { _ = completed.Exception; }, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw new WindowCaptureCleanupException(error);
+        }
+        finally
+        {
+            if (_ownedScope is not null) await _ownedScope.DisposeAsync().ConfigureAwait(false);
+        }
+
         var inputReleased = true;
         if (GameInputLease.Current != null && ReferenceEquals(GameInputLease.Current, context.Input))
             inputReleased = !DesktopActivityMonitor.AnyKeyHeld();
@@ -430,7 +523,7 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
             ? "Visit finished with verified native Idle."
             : "Visit finished without verified native Idle.";
 
-        return Task.FromResult(new PetDanceVisitCleanup(idleAlreadyVerified, inputReleased, reason));
+        return new PetDanceVisitCleanup(idleAlreadyVerified, inputReleased, reason);
     }
 
     internal static string ComputeSha256(Bitmap image)
@@ -442,12 +535,15 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
     }
 
     private bool Ready(OperationContext context) =>
-        !_disposed && _isTargetCurrent(_target) && _getClientSize(_target) == _options.Geometry &&
+        !_disposed && (_controlPermission?.Invoke() ?? true) && _isTargetCurrent(_target) && _getClientSize(_target) == _clientGeometry &&
         (!UsesGameInput || PetDanceSpecialistAdmission.OwnsInput(context, _target)) &&
         !DesktopActivityMonitor.AnyKeyHeld() && (_monitor == null || !_monitor.EscapeRequested);
 
+    private bool FreshSigil() => _sigilObservedTicks is { } observed &&
+        DateTime.UtcNow.Ticks - observed is >= 0 and <= 2 * TimeSpan.TicksPerSecond;
+
     private bool Continuing(OperationContext context) =>
-        !_disposed && _isTargetCurrent(_target) && _getClientSize(_target) == _options.Geometry &&
+        !_disposed && (_controlPermission?.Invoke() ?? true) && _isTargetCurrent(_target) && _getClientSize(_target) == _clientGeometry &&
         (!UsesGameInput || PetDanceSpecialistAdmission.OwnsInput(context, _target)) &&
         (_monitor == null || !_monitor.EscapeRequested);
 
@@ -457,8 +553,8 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
         return new PetDanceSpecialistControl(
             InputTag: _inputTag,
             InitialRevision: baseline,
-            ObservationReady: () => !token.IsCancellationRequested && _isTargetCurrent(_target) && _getClientSize(_target) == _options.Geometry && !GameWindows.Minimized(_target),
-            InputReady: () => !token.IsCancellationRequested && (!UsesGameInput || PetDanceSpecialistAdmission.OwnsInput(context, _target)),
+            ObservationReady: () => !token.IsCancellationRequested && _isTargetCurrent(_target) && _getClientSize(_target) == _clientGeometry && !GameWindows.Minimized(_target),
+            InputReady: () => !token.IsCancellationRequested && Continuing(context),
             ActivityRevision: () => _monitor?.Revision ?? baseline,
             NoKeysHeld: () => !DesktopActivityMonitor.AnyKeyHeld(),
             QuietMs: () => _quietMs?.Invoke() ?? (_monitor != null ? _clock() - _monitor.LastActivityMs : 500));

@@ -14,7 +14,7 @@ public sealed class W101QuestConversationOperationTests : IDisposable
         Directory.CreateDirectory(_root);
         string File(string name) { var path = Path.Combine(_root, name); System.IO.File.WriteAllText(path, "inert"); return path; }
         _launch = new(File("python.exe"), File("w101_ui_tree.py"), _root);
-        File("wizwalker_adapter.py"); var image = File("WizardGraphicalClient.exe");
+        File(W101UiTreeOperation.CommonHelperFileName); var image = File("WizardGraphicalClient.exe");
         _target = W101QuestConversationTests.Target with { ImagePath = image, ImageSha256 = GameExperiments.Digest(image) };
         _selection = Path.Combine(_root, "selection.json");
         GameExperiments.WriteAtomic(_selection, W101QuestConversationTests.Selected);

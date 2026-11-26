@@ -210,10 +210,13 @@ internal sealed class OperationScheduler : IAsyncDisposable
     }
     internal static void Validate(OperationRequest request)
     {
+        var noLimit = request is { TimeoutSeconds: 0, Operation: W101FairgroundsVisit.Id,
+            Version: W101FairgroundsRuntime.ConjurationNoLimitVersion or W101FairgroundsRuntime.PotionMotionNoLimitVersion,
+            WritesGame: true, DelegatedInput: false };
         if (request is null || !Guid.TryParseExact(request.Id, "N", out _) || string.IsNullOrWhiteSpace(request.Operation) || request.Operation.Length > 120 ||
             string.IsNullOrWhiteSpace(request.Version) || request.Version.Length > 256 || request.Target is { Length: > 32768 } ||
-            request.TimeoutSeconds is < 1 or > 1800 || request.Pins == null || request.Pins.Count > 32 ||
-            (request.WritesGame && string.IsNullOrWhiteSpace(request.Target))) throw new InvalidDataException("Operation needs an ID, version, finite 1–1800 second budget and explicit live target.");
+            (!noLimit && request.TimeoutSeconds is (< 1 or > 1800)) || request.Pins == null || request.Pins.Count > 32 ||
+            (request.WritesGame && string.IsNullOrWhiteSpace(request.Target))) throw new InvalidDataException("Operation needs an ID, version, supported time budget and explicit live target.");
         foreach (var pin in request.Pins)
             if (string.IsNullOrEmpty(pin.Key) || pin.Key.Length > 32768 || !Path.IsPathFullyQualified(pin.Key) || pin.Value is not { Length: 64 } || !pin.Value.All(Uri.IsHexDigit))
                 throw new InvalidDataException("Operation pins need absolute file paths and SHA-256 digests.");
@@ -239,10 +242,11 @@ internal sealed class OperationScheduler : IAsyncDisposable
             using var deadline = new CancellationTokenSource();
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, work.Cancel.Token);
             using var focusBudget = new OperationFocusBudget(unboundedPause: work.Request.PersistentFocusWait);
-            using var timer = focusBudget.Register(TimeSpan.FromSeconds(work.Request.TimeoutSeconds),
-                () => CancelSafely(work, deadline));
+            using var timer = work.Request.TimeoutSeconds == 0 ? null :
+                focusBudget.Register(TimeSpan.FromSeconds(work.Request.TimeoutSeconds), () => CancelSafely(work, deadline));
             OperationOutcome? outcome = null;
             GameInputLease? input = null;
+            var performance = new OperationPerformance();
             try
             {
                 bool recoveryCancelled;
@@ -254,9 +258,11 @@ internal sealed class OperationScheduler : IAsyncDisposable
                 using var inputOwner = work.Request.WritesGame && !work.Request.DelegatedInput ? GameInputLease.Acquire(work.Request.Operation, _leaseDirectory) : null;
                 input = inputOwner;
                 using var scope = GameInputLease.EnterScope(input);
+                using var timing = performance.Enter();
                 try
                 {
-                    Save(work, OperationState.Running, "Running with pinned inputs and a finite budget.", []);
+                    Save(work, OperationState.Running, timer is null ? "Running with pinned inputs and no active time limit." :
+                        "Running with pinned inputs and a finite budget.", []);
                     outcome = ValidateOutcome(work.Request, await work.Execute(new(work.Request, Folder(work), input, focusBudget), linked.Token).ConfigureAwait(false));
                     if (outcome.State == OperationState.CleanupFailed) input?.RequireRecovery(outcome.Message);
                 }
@@ -279,6 +285,16 @@ internal sealed class OperationScheduler : IAsyncDisposable
             if (work.CancellationFailure is { } failure)
                 outcome = outcome with { Message = Diagnostic(outcome.Message + " Cancellation callback failed: " + failure) };
             outcome = ValidateOutcome(work.Request, outcome);
+            if (performance.Save(Folder(work), outcome.State) is { } timingPath && outcome.Artifacts.Length < 64)
+            {
+                var timed = outcome with { Artifacts = [.. outcome.Artifacts, timingPath] };
+                try
+                {
+                    OperationJournal.ValidateReceipt(new(work.Request, timed.State, DateTime.UtcNow, timed.Message, timed.Artifacts));
+                    outcome = timed;
+                }
+                catch (InvalidDataException) { /* The timing file is optional to the operation receipt. */ }
+            }
             try { work.Completion.TrySetResult(Save(work, outcome.State, outcome.Message, outcome.Artifacts)); }
             catch (Exception error) { work.Completion.TrySetException(error); }
             lock (_gate) { work.Cancel.Dispose(); _active = null; MarkDrained(work); }
@@ -324,9 +340,9 @@ internal sealed class OperationScheduler : IAsyncDisposable
         catch (Exception error) { work.CancellationFailure = Diagnostic(error.Message); }
         finally { completion.TrySetResult(); }
     }
-    private static async Task FinishCancellationAsync(Work work, IDisposable timer)
+    private static async Task FinishCancellationAsync(Work work, IDisposable? timer)
     {
-        timer.Dispose();
+        timer?.Dispose();
         Task? callbacks;
         lock (work.CancellationGate)
         { work.ExecutionFinished = true; callbacks = work.CancellationCompletion?.Task; }

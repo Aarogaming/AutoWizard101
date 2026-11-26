@@ -10,6 +10,7 @@ internal interface IDodgeKeySink
     bool Ready(GameWindow target, Size expectedClientSize);
     bool StopRequested();
     bool MovementKeyHeld();
+    bool OtherKeyHeldWhileForward() => MovementKeyHeld();
     void KeyDown(string key);
     void KeyUp(string key);
 }
@@ -25,14 +26,18 @@ internal sealed class DodgeInputPulse(IDodgeKeySink sink, Func<bool> permitted, 
     /// immediately before key-down. Actual receipt times remain authoritative:
     /// desktop scheduling cannot provide a hard real-time completion guarantee.</summary>
     public async Task<DodgePulseResult> RunAsync(GameWindow target, Size expectedClientSize, string key, int durationMs,
-        double captureMs, CancellationToken token, double maximumCaptureAgeMs = 200, double? responseDeadlineMs = null)
+        double captureMs, CancellationToken token, double maximumCaptureAgeMs = 200, double? responseDeadlineMs = null,
+        bool allowJump = false, Func<bool>? ownsForward = null)
     {
-        if (!Keys.Contains(key) || durationMs is < 1 or > 200 || !double.IsFinite(captureMs) ||
+        if (!(Keys.Contains(key) || allowJump && key == "SPACE") || ownsForward is not null && key is not ("A" or "S" or "D" or "SPACE") ||
+            durationMs is < 1 or > 200 || !double.IsFinite(captureMs) ||
             !double.IsFinite(maximumCaptureAgeMs) || maximumCaptureAgeMs <= 0 ||
             responseDeadlineMs is { } requestedDeadline && (!double.IsFinite(requestedDeadline) || requestedDeadline < 0))
             return new("invalid-action", null, null);
         if (!await SinglePulse.WaitAsync(0, token).ConfigureAwait(false)) return new("busy", null, null);
+        var requestedAt = FrameTimeline.TimestampMs();
         double? down = null, up = null;
+        double pressedAt = 0;
         var status = "rejected";
         string? reason = null;
         try
@@ -42,7 +47,8 @@ internal sealed class DodgeInputPulse(IDodgeKeySink sink, Func<bool> permitted, 
             if (!double.IsFinite(age) || age < 0 || age > maximumCaptureAgeMs) return new("rejected", null, null, "stale-or-invalid-frame");
             if (!sink.Ready(target, expectedClientSize)) return new("rejected", null, null, "target-not-focused-or-changed");
             if (sink.StopRequested()) return new("rejected", null, null, "escape");
-            if (sink.MovementKeyHeld()) return new("rejected", null, null, "movement-key-already-held");
+            if (ownsForward?.Invoke() == true ? sink.OtherKeyHeldWhileForward() : sink.MovementKeyHeld())
+                return new("rejected", null, null, "movement-key-already-held");
             token.ThrowIfCancellationRequested();
             // Permission/target checks can take time. Do not reuse their entry clock.
             var dispatchMs = _clock();
@@ -53,6 +59,8 @@ internal sealed class DodgeInputPulse(IDodgeKeySink sink, Func<bool> permitted, 
                 return new("rejected", null, null, "response-window-expired");
             sink.KeyDown(key);
             down = _clock();
+            pressedAt = FrameTimeline.TimestampMs();
+            OperationPerformance.Observe(OperationTimingStage.InputRequestToPress, requestedAt, pressedAt);
             status = "dispatched";
             var deadline = Math.Min(down.Value + durationMs, responseDeadlineMs ?? double.PositiveInfinity);
             while (_clock() < deadline)
@@ -81,15 +89,66 @@ internal sealed class DodgeInputPulse(IDodgeKeySink sink, Func<bool> permitted, 
                         try { sink.KeyUp(key); up = _clock(); status = "release-retried"; }
                         catch (Exception retry) { reason += "; retry: " + retry.Message; GameInputLease.Current?.RequireRecovery(reason); }
                     }
+                    if (up is not null)
+                        OperationPerformance.Observe(OperationTimingStage.InputPressToRelease, pressedAt, FrameTimeline.TimestampMs());
                 }
             }
             finally { SinglePulse.Release(); }
         }
         return new(status, down, up, reason);
+
     }
 }
 
-internal sealed class WindowsDodgeKeySink(nuint injectionTag = 0) : IDodgeKeySink
+/// <summary>Maintains one owned forward key while fresh observations keep it enabled.</summary>
+internal sealed class DodgeForwardHold(IDodgeKeySink sink, Func<bool> permitted, GameWindow target, Size geometry,
+    Action<string> requireRecovery, Action<double, double> released)
+{
+    private readonly object _gate = new();
+    private double? _downMs;
+    private double _validUntil;
+
+    internal bool IsHeld { get { lock (_gate) return _downMs.HasValue; } }
+
+    internal void Apply(bool requested, double validUntil, double now)
+    {
+        lock (_gate)
+        {
+            _validUntil = validUntil;
+            if (!requested || !CanHold(now))
+            {
+                Release(now);
+                return;
+            }
+            if (_downMs.HasValue || sink.MovementKeyHeld()) return;
+            sink.KeyDown("RIGHT");
+            _downMs = now;
+        }
+    }
+
+    internal void Tick(double now)
+    {
+        lock (_gate)
+            if (_downMs.HasValue && !CanHold(now)) Release(now);
+    }
+
+    private bool CanHold(double now) => now <= _validUntil && permitted() && sink.Ready(target, geometry) && !sink.StopRequested();
+
+    private void Release(double now)
+    {
+        if (_downMs is not { } down) return;
+        try { sink.KeyUp("RIGHT"); }
+        catch
+        {
+            try { sink.KeyUp("RIGHT"); }
+            catch (Exception error) { requireRecovery("Diego could not release Right: " + error.Message); return; }
+        }
+        _downMs = null;
+        released(down, now);
+    }
+}
+
+internal sealed class WindowsDodgeKeySink(nuint injectionTag = 0, bool watchSpace = false) : IDodgeKeySink
 {
     private static readonly Dictionary<string, ushort> VirtualKeys = new(StringComparer.Ordinal)
     {
@@ -97,6 +156,7 @@ internal sealed class WindowsDodgeKeySink(nuint injectionTag = 0) : IDodgeKeySin
         ["UP"] = 0x26,
         ["RIGHT"] = 0x27,
         ["DOWN"] = 0x28,
+        ["SPACE"] = 0x20,
         ["A"] = 0x41,
         ["D"] = 0x44,
         ["W"] = 0x57,
@@ -137,7 +197,9 @@ internal sealed class WindowsDodgeKeySink(nuint injectionTag = 0) : IDodgeKeySin
         return valid() && focused();
     }
     public bool StopRequested() => (GetAsyncKeyState(0x1B) & 0x8000) != 0;
-    public bool MovementKeyHeld() => VirtualKeys.Values.Any(key => (GetAsyncKeyState(key) & 0x8000) != 0);
+    public bool MovementKeyHeld() => VirtualKeys.Any(key => (watchSpace || key.Key != "SPACE") && (GetAsyncKeyState(key.Value) & 0x8000) != 0);
+    public bool OtherKeyHeldWhileForward() => VirtualKeys.Any(key => key.Key != "RIGHT" &&
+        (watchSpace || key.Key != "SPACE") && (GetAsyncKeyState(key.Value) & 0x8000) != 0);
     public void KeyDown(string key)
     {
         if (GameInputLease.Current == null) throw new InvalidOperationException("A shared input owner is required before sending a game key.");

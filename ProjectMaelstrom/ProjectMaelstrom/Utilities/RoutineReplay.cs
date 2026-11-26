@@ -13,6 +13,40 @@ internal static class RoutineReplay
         bool Completed, bool Stopped, string? Reason, string GraphSha256, string ManifestSha256,
         string EventsSha256, int ProposalCount, int ReceiptCount, bool LiveQualified, string ReportPath);
 
+    internal static bool VerifyStructure(string graphPath, string reportPath)
+    {
+        RoutineGraph? graph = null;
+        string? digest = null;
+        string? diagnostic = null;
+        try
+        {
+            var bytes = ReadBounded(graphPath, 65536);
+            digest = Digest(bytes);
+            graph = RoutineGraphs.Read(Encoding.UTF8.GetString(bytes));
+        }
+        catch (Exception error) when (error is InvalidDataException or JsonException or ArgumentException)
+        {
+            diagnostic = error.Message.Length > 700 ? error.Message[..700] : error.Message;
+        }
+
+        GameExperiments.WriteNew(reportPath, new
+        {
+            schema_version = 1,
+            evidence_mode = "structural-verification",
+            valid = graph is not null,
+            diagnostic,
+            routine_id = graph?.Id,
+            game_id = graph?.GameId,
+            node_count = graph?.Nodes.Length,
+            referenced_actions = graph?.Nodes.SelectMany(node => node.Edges)
+                .Select(edge => edge.ActionId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray() ?? [],
+            sha256_graph = digest,
+            desktop_dispatch_count = 0,
+            live_qualified = false
+        });
+        return graph is not null;
+    }
+
     public static bool Run(string graphPath, string sessionPath, string reportPath,
         JobCardSpec? card = null, IReadOnlyList<JobFactDefinition>? definitions = null)
         => RunDetailed(graphPath, sessionPath, reportPath, card, definitions).Completed;

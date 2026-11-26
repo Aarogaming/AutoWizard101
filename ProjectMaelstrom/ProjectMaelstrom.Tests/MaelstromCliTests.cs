@@ -27,6 +27,200 @@ public sealed class MaelstromCliTests : IDisposable
     }
 
     [Fact]
+    public void FairgroundsVisitRequiresExactTargetAndExplicitModuleOptIns()
+    {
+        var args = CheckArgs(); args[1] = "fairgrounds-visit";
+        args = [.. args, "--enable-ui-tree", "--enable-module-actions"];
+        var parsed = MaelstromCli.Parse(args, _root);
+        Assert.Equal("fairgrounds-visit", parsed.Command);
+        Assert.Equal(42, parsed.Handle);
+        Assert.True(parsed.ModuleActions);
+        foreach (var flag in new[] { "--enable-client-observation", "--enable-ui-tree", "--enable-module-actions" })
+            Assert.Throws<ArgumentException>(() => MaelstromCli.Parse(args.Where(arg => arg != flag).ToArray(), _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, "--selection", "game.json"], _root));
+        Assert.Null(parsed.VisitPolicy);
+        Assert.True(MaelstromCli.Parse([.. args, "--activate-when-quiet", "true"], _root).VisitPolicy!.ActivateWhenQuiet);
+        Assert.False(MaelstromCli.Parse([.. args, "--activate-when-quiet", "false"], _root).VisitPolicy!.ActivateWhenQuiet);
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, "--activate-when-quiet", "yes"], _root));
+    }
+
+    [Fact]
+    public void QuickRefillRequiresTheConjurationProfileAndIsSeparateFromFullPlay()
+    {
+        var args = CheckArgs();
+        args[1] = "fairgrounds-visit";
+        args = [.. args, "--enable-ui-tree", "--enable-module-actions", "--capture-conjuration"];
+        const string quick = "--conjuration-quick-refill", full = "--conjuration-play-all";
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, quick], _root));
+        args = [.. args, "--conjuration-match-profile", Path.Combine(_root, "conjuration.json")];
+        var quickRefill = MaelstromCli.Parse([.. args, quick], _root);
+        Assert.True(quickRefill.ConjurationQuickRefill);
+        Assert.False(quickRefill.ConjurationPlayAll);
+        Assert.Null(quickRefill.ConjurationStopLevel);
+        Assert.True(MaelstromCli.Parse([.. args, full], _root).ConjurationPlayAll);
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, quick, full], _root));
+    }
+
+    [Fact]
+    public void NoLimitIsAnExplicitOptionForOneFullConjurationGame()
+    {
+        var args = CheckArgs();
+        const string noLimit = "--no-limit", full = "--conjuration-play-all";
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, noLimit], _root));
+        args[1] = "fairgrounds-visit";
+        args = [.. args, "--enable-ui-tree", "--enable-module-actions", "--capture-conjuration",
+            "--conjuration-match-profile", Path.Combine(_root, "conjuration.json")];
+        Assert.False(MaelstromCli.Parse([.. args, full], _root).NoLimit);
+        Assert.True(MaelstromCli.Parse([.. args, full, noLimit], _root).NoLimit);
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, noLimit], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, "--conjuration-quick-refill", noLimit], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, full, noLimit, "--conjuration-stop-level", "5"], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, full, noLimit, noLimit], _root));
+    }
+
+    [Fact]
+    public void NoLimitIsAnExplicitOptionForOneFullPotionMotionGame()
+    {
+        var args = CheckArgs();
+        args[1] = "fairgrounds-visit";
+        args = [.. args, "--enable-ui-tree", "--enable-module-actions", "--capture-potion-motion"];
+        Assert.False(MaelstromCli.Parse([.. args, "--potion-motion-play-all"], _root).NoLimit);
+        Assert.True(MaelstromCli.Parse([.. args, "--potion-motion-play-all", "--no-limit"], _root).NoLimit);
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, "--no-limit"], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, "--potion-motion-one-drag", "--no-limit"], _root));
+    }
+
+    [Fact]
+    public void ConjurationStopLevelRequiresMatcherBackedPlayAndAValidTarget()
+    {
+        var args = CheckArgs();
+        args[1] = "fairgrounds-visit";
+        args = [.. args, "--enable-ui-tree", "--enable-module-actions", "--capture-conjuration"];
+        const string quick = "--conjuration-quick-refill", full = "--conjuration-play-all",
+            stop = "--conjuration-stop-level";
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, full, stop, "5"], _root));
+        args = [.. args, "--conjuration-match-profile", Path.Combine(_root, "conjuration.json")];
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, stop, "5"], _root));
+        Assert.Equal(5, MaelstromCli.Parse([.. args, full, stop, "5"], _root).ConjurationStopLevel);
+        Assert.Equal(5, MaelstromCli.Parse([.. args, quick, stop, "5"], _root).ConjurationStopLevel);
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, full, stop], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, full, stop, "five"], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, full, stop, "1"], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, full, stop, "6"], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, full, stop, "5", stop, "4"], _root));
+    }
+
+    [Fact]
+    public void PotionMotionRequiresExclusiveFairgroundsCapture()
+    {
+        var args = CheckArgs();
+        args[1] = "fairgrounds-visit";
+        args = [.. args, "--enable-ui-tree", "--enable-module-actions", "--capture-potion-motion"];
+        Assert.True(MaelstromCli.Parse(args, _root).CapturePotionMotion);
+        Assert.True(MaelstromCli.Parse([.. args, "--potion-motion-play-all"], _root).PotionMotionPlayAll);
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, "--potion-motion-one-drag", "--potion-motion-play-all"], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, "--capture-conjuration"], _root));
+    }
+
+    [Fact]
+    public void DuelingDiegoCaptureRequiresItsOwnFairgroundsVisit()
+    {
+        var args = CheckArgs();
+        const string diego = "--capture-dueling-diego";
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, diego], _root));
+        args[1] = "fairgrounds-visit";
+        args = [.. args, "--enable-ui-tree", "--enable-module-actions", diego];
+        Assert.True(MaelstromCli.Parse(args, _root).CaptureDuelingDiego);
+        foreach (var conflict in new[] { diego, "--capture-potion-motion", "--capture-conjuration", "--potion-motion-one-drag" })
+            Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, conflict], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse(args.Where(arg => arg != "--enable-module-actions").ToArray(), _root));
+    }
+
+    [Fact]
+    public void GuidedDiegoPhasesAreExclusiveAndFinishRequiresAFreshHandoff()
+    {
+        const string start = "--start-guided-dueling-diego", finish = "--finish-guided-dueling-diego";
+        var args = CheckArgs();
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, start], _root));
+        args[1] = "fairgrounds-visit";
+        args = [.. args, "--enable-ui-tree", "--enable-module-actions"];
+        Assert.Equal(FairgroundsGuidedPhase.Start, MaelstromCli.Parse([.. args, start], _root).GuidedDiego);
+        Assert.Equal(FairgroundsGuidedPhase.Finish, MaelstromCli.Parse([.. args, finish], _root).GuidedDiego);
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, start, finish], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, finish, "--capture-dueling-diego"], _root));
+
+        var target = W101QuestConversationTests.Target;
+        var request = new OperationRequest(Guid.NewGuid().ToString("N"), W101FairgroundsVisit.Id,
+            "dueling-diego-guided-start-v1", 100, true, $"pid-{target.ProcessId}-start-{target.StartedUtcTicks}",
+            new Dictionary<string, string>());
+        var now = DateTime.UtcNow;
+        var handoff = new OperationReceipt(request, OperationState.Completed, now.AddSeconds(-65), "", []);
+        Assert.True(MaelstromCli.HasGuidedDiegoHandoff([handoff], target, now));
+        Assert.False(MaelstromCli.HasGuidedDiegoHandoff([handoff], target with { StartedUtcTicks = target.StartedUtcTicks + 1 }, now));
+        Assert.True(MaelstromCli.HasGuidedDiegoHandoff([handoff], target, now.AddMinutes(15)));
+        var closed = handoff with { Request = request with { Version = "dueling-diego-guided-finish-v1" }, UpdatedUtc = now };
+        Assert.False(MaelstromCli.HasGuidedDiegoHandoff([handoff, closed], target, now));
+        Assert.False(MaelstromCli.HasGuidedDiegoHandoff([handoff with { State = OperationState.CleanupFailed }], target, now));
+    }
+
+    [Fact]
+    public void SorceryStonesInspectionRequiresItsOwnFairgroundsVisit()
+    {
+        var args = CheckArgs();
+        const string inspect = "--inspect-sorcery-stones";
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, inspect], _root));
+        args[1] = "fairgrounds-visit";
+        args = [.. args, "--enable-ui-tree", "--enable-module-actions"];
+        Assert.False(MaelstromCli.Parse(args, _root).InspectSorceryStones);
+        args = [.. args, inspect];
+        Assert.True(MaelstromCli.Parse(args, _root).InspectSorceryStones);
+        foreach (var conflict in new[] { inspect, "--capture-conjuration", "--capture-potion-motion", "--capture-dueling-diego" })
+            Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, conflict], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse(args.Where(arg => arg != "--enable-module-actions").ToArray(), _root));
+    }
+
+    [Fact]
+    public void SorceryStonesCaptureRequiresAnExplicitReferenceAndItsOwnVisit()
+    {
+        var args = CheckArgs();
+        const string capture = "--capture-sorcery-stones";
+        var reference = Path.Combine(_root, "hud.jpg");
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, capture, reference], _root));
+        args[1] = "fairgrounds-visit";
+        args = [.. args, "--enable-ui-tree", "--enable-module-actions"];
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, capture], _root));
+        var parsed = MaelstromCli.Parse([.. args, capture, reference], _root);
+        Assert.Equal(reference, parsed.SorceryHudReference);
+        Assert.False(parsed.RecoverSorcery);
+        Assert.True(MaelstromCli.Parse([.. args, "--recover-sorcery-stones", reference], _root).RecoverSorcery);
+        Assert.Equal(1, MaelstromCli.Parse([.. args, capture, reference, "--sorcery-stones-one-swap"], _root).SorcerySwapCount);
+        Assert.Equal(2, MaelstromCli.Parse([.. args, capture, reference, "--sorcery-stones-two-swaps"], _root).SorcerySwapCount);
+        Assert.Equal(36, MaelstromCli.Parse([.. args, capture, reference, "--sorcery-stones-swaps", "36"], _root).SorcerySwapCount);
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, capture, reference, "--sorcery-stones-swaps", "37"], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, capture, reference, "--sorcery-stones-one-swap", "--sorcery-stones-two-swaps"], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, "--sorcery-stones-one-swap"], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, "--recover-sorcery-stones", reference, "--sorcery-stones-one-swap"], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, capture, reference, "--inspect-sorcery-stones"], _root));
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, capture, reference, "--capture-potion-motion"], _root));
+    }
+
+    [Theory]
+    [InlineData("choo-choo-zoo")]
+    [InlineData("doodle-doug")]
+    [InlineData("skull-riders")]
+    [InlineData("hot-shots")]
+    public void NamedInstructionsInspectionRequiresAnExactGameAndNoParallelMode(string id)
+    {
+        var args = CheckArgs();
+        args[1] = "fairgrounds-visit";
+        args = [.. args, "--enable-ui-tree", "--enable-module-actions", "--inspect-fairgrounds-game", id];
+        Assert.Equal(id, MaelstromCli.Parse(args, _root).InspectedFairgroundsGame?.Id);
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, "--capture-conjuration"], _root));
+        args[^1] = "unknown-game";
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse(args, _root));
+    }
+
+    [Fact]
     public void TravelCardRequiresSelectionAndActionOptIns()
     {
         var args = CheckArgs(); args[1] = "travel-card";
@@ -251,15 +445,124 @@ public sealed class MaelstromCliTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(_root, "operations")));
     }
 
-    [Fact]
-    public async Task WindowsReportsStableIdentityWithoutOpeningAClient()
+    [Theory]
+    [InlineData(42, 42, true)]
+    [InlineData(43, 43, false)]
+    [InlineData(42, 43, null)]
+    [InlineData(0, 42, null)]
+    public async Task WindowsReportsStableIdentityWithoutOpeningAClient(int focusBefore, int focusAfter, bool? foreground)
     {
-        var runtime = Never() with { Windows = () => [new((nint)42, 123, 456, "WizardGraphicalClient", "Wizard101")] };
+        const long ticks = 639308716421194151;
+        var focus = new Queue<nint>([(nint)focusBefore, (nint)focusAfter]);
+        var runtime = Never() with
+        {
+            Windows = () => [new((nint)42, 123, ticks, "WizardGraphicalClient", "Wizard101")],
+            ForegroundHandle = focus.Dequeue
+        };
         Assert.Equal(0, await MaelstromCli.RunAsync(Args("windows"), TextWriter.Null, runtime: runtime, defaultDataRoot: _root));
         using var json = JsonDocument.Parse(File.ReadAllText(Report));
         var window = json.RootElement.GetProperty("windows")[0];
         Assert.Equal(42, window.GetProperty("handle").GetInt64());
-        Assert.Equal(456, window.GetProperty("startedUtcTicks").GetInt64());
+        Assert.Equal(ticks, window.GetProperty("startedUtcTicks").GetInt64());
+        Assert.Equal("639308716421194151", window.GetProperty("startedUtcTicksText").GetString());
+        Assert.Equal(foreground, window.GetProperty("foreground").Deserialize<bool?>());
+    }
+
+    private string[] AutoAttachArgs(string command = "idle-cycle") => [.. Args(command), "--workspace", _root,
+        "--auto-attach-w101", "--enable-client-observation", "--enable-ui-tree", "--enable-module-actions"];
+
+    [Fact]
+    public async Task AutoAttachRefreshesEmptySearchAndPinsExactIdentityBeforeScheduler()
+    {
+        const long ticks = 639308716421194151;
+        var searches = 0;
+        var runtime = new MaelstromCliRuntime(
+            () => ++searches == 1 ? [] : [new((nint)81, 234, ticks, "WizardGraphicalClient", "Wizard101")],
+            (options, _) =>
+            {
+                Assert.Equal(81, options.Handle);
+                Assert.Equal(234, options.ProcessId);
+                Assert.Equal(ticks, options.StartedUtcTicks);
+                return Task.FromResult(Receipt(OperationState.Completed));
+            });
+        Assert.Equal(0, await MaelstromCli.RunAsync(AutoAttachArgs(), TextWriter.Null, runtime: runtime, defaultDataRoot: _root));
+        Assert.Equal(2, searches);
+        using var json = JsonDocument.Parse(File.ReadAllText(Report));
+        Assert.Equal("639308716421194151", json.RootElement.GetProperty("attachment").GetProperty("startedUtcTicksText").GetString());
+    }
+
+    [Theory]
+    [InlineData(0, "waiting-for-window", 2)]
+    [InlineData(2, "ambiguous-window", 1)]
+    public async Task AutoAttachWaitsIfThereIsNoUniqueWindow(int matches, string reason, int expectedSearches)
+    {
+        var candidates = Enumerable.Range(1, matches).Select(i => new GameWindow(i, i, i, "WizardGraphicalClient", "Wizard101")).ToArray();
+        var searches = 0;
+        var runtime = Never() with { Windows = () => { searches++; return candidates; } };
+        Assert.Equal(2, await MaelstromCli.RunAsync(AutoAttachArgs(), TextWriter.Null, runtime: runtime, defaultDataRoot: _root));
+        Assert.Equal(expectedSearches, searches);
+        Assert.Contains(reason, File.ReadAllText(Report));
+    }
+
+    [Theory]
+    [InlineData("--window", "42")]
+    [InlineData("--process-id", "123")]
+    [InlineData("--started-utc-ticks", "456")]
+    [InlineData("--activate-when-quiet", "true")]
+    public void AutoAttachRejectsManualIdentityAndForegroundRequests(string flag, string value)
+    {
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. AutoAttachArgs(), flag, value], _root));
+    }
+
+    [Fact]
+    public void RefreshUsesSameProcessWindowAndRejectsReusedProcessIdentity()
+    {
+        var replacement = new GameWindow(53, 123, 456, "WizardGraphicalClient", "Wizard101");
+        var reused = replacement with { Handle = 42, StartedUtcTicks = 789 };
+        var found = GameWindows.RefreshW101Attachment(42, 123, 456,
+            handle => handle == 42 ? reused : replacement, () => [reused, replacement]);
+        Assert.Equal(replacement, found);
+        Assert.Null(GameWindows.RefreshW101Attachment(42, 123, 456, _ => reused, () => [reused]));
+        Assert.Null(GameWindows.RefreshW101Attachment(42, 123, 456, _ => reused, () => [replacement, replacement with { Handle = 54 }]));
+        Assert.Null(GameWindows.RefreshW101Attachment(42, 123, 456, _ => reused, () => [replacement]));
+    }
+
+    [Fact]
+    public void RefreshChecksThePinnedHandleAgainBeforeEnumerating()
+    {
+        var pinned = new GameWindow(42, 123, 456, "WizardGraphicalClient", "Wizard101");
+        var reads = 0;
+        Assert.Equal(pinned, GameWindows.RefreshW101Attachment(42, 123, 456,
+            _ => ++reads == 1 ? null : pinned, () => throw new InvalidOperationException("The pinned window returned.")));
+        Assert.Equal(2, reads);
+    }
+
+    [Fact]
+    public async Task CaptureTimeoutRefreshesTheTargetAndReacquiresOnce()
+    {
+        var attempts = 0;
+        var checks = 0;
+        var value = await W101ModuleObserver.RetryFreshFrameAsync<int>(_ =>
+        {
+            if (++attempts == 1) throw new W101FrameUnavailableException();
+            Assert.Equal(2, checks);
+            return Task.FromResult(42);
+        }, () => checks++, CancellationToken.None);
+        Assert.Equal(42, value);
+        Assert.Equal(2, attempts);
+    }
+
+    [Fact]
+    public async Task CaptureRetryStopsIfTheTargetChangesOrTheSecondReadFails()
+    {
+        var attempts = 0;
+        Task<int> NoFrame(CancellationToken _) { attempts++; throw new W101FrameUnavailableException(); }
+        await Assert.ThrowsAsync<InvalidOperationException>(() => W101ModuleObserver.RetryFreshFrameAsync<int>(
+            NoFrame, () => throw new InvalidOperationException("Target changed"), CancellationToken.None));
+        Assert.Equal(1, attempts);
+        await Assert.ThrowsAsync<W101FrameUnavailableException>(() => W101ModuleObserver.RetryFreshFrameAsync<int>(
+            NoFrame, () => { }, CancellationToken.None));
+        Assert.Equal(3, attempts);
     }
 
     [Fact]

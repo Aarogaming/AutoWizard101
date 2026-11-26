@@ -230,6 +230,105 @@ public sealed class W101DeckbookOverlayTests
         Assert.Equal(16, bounds.Y);
     }
 
+    [Fact]
+    public void SpellbookMountsTheSharedHandWithDealtCardsAndRetainsTheCollection()
+    {
+        var catalog = JobDeckRoutines.Create().Select(routine => routine.Info).ToArray();
+        JobCardSpec Card(string id, bool dealt, int priority) => JobDeckRoutines.NewCard(catalog.Single(routine => routine.Id == id)) with
+        {
+            InDeck = dealt,
+            Priority = priority
+        };
+        var cards = new[] { Card("w101.goal.beastmoon", true, 30), Card("w101.goal.amber", true, 10),
+            Card("w101.goal.boss-cheat", true, 20), Card("w101.goal.spellements", true, 40), Card("w101.goal.gear", false, 1) };
+        var target = new W101DeckbookTarget(1, 2, "3");
+        var data = new W101DeckbookState(target, new(new("Goals", "wizard101", cards), 0, "Stopped", []),
+            [], catalog, null, true);
+        Assert.Equal([cards[1].Id, cards[2].Id, cards[0].Id, cards[3].Id], W101DeckbookOverlay.GrimoireBookWindow.HandCards(data).Select(card => card.Id));
+
+        Exception? failure = null;
+        var render = new Thread(() =>
+        {
+            try
+            {
+                using var book = new W101DeckbookOverlay.GrimoireBookWindow(new(Path.GetTempPath()), target, () => true, CancellationToken.None);
+                book.Display(data);
+                book.ShowHand();
+                static IEnumerable<Control> Descendants(Control parent) => parent.Controls.Cast<Control>()
+                    .SelectMany(child => new[] { child }.Concat(Descendants(child)));
+                Assert.Single(Descendants(book).OfType<MaelstromSelectionHand>(), hand => hand.AccessibleName == "Dealt hand");
+                Assert.Equal(cards.Length, Descendants(book).OfType<JobCardView>().Count());
+                Assert.Contains(Descendants(book).OfType<Button>(), button => button.AccessibleName == "Next hand" && button.Enabled);
+                book.ShowDeck();
+                using var surface = new Panel { Size = book.ClientSize, BackColor = book.BackColor, ForeColor = book.ForeColor };
+                foreach (Control child in book.Controls.Cast<Control>().ToArray()) surface.Controls.Add(child);
+                foreach (Control control in new[] { surface }.Cast<Control>().Concat(Descendants(surface)))
+                {
+                    control.CreateControl();
+                    control.PerformLayout();
+                }
+                var dealt = Assert.Single(Descendants(surface).OfType<FlowLayoutPanel>(), panel => panel.AccessibleName == "Dealt cards");
+                var available = Assert.Single(Descendants(surface).OfType<MaelstromSelectionHand>(), hand => hand.AccessibleName == "Available cards");
+                Assert.True(dealt.Visible && available.Visible);
+                Assert.Equal(4, dealt.Controls.Count);
+                Assert.True(available.Width > dealt.Width);
+                Assert.Contains(Descendants(surface).OfType<Button>(), button => button.AccessibleName == "Next collection cards" && button.Enabled);
+                Assert.Contains(Descendants(surface).OfType<Button>(), button => button.AccessibleName == "Close Spellbook" &&
+                    button.Visible && button.Parent!.ClientRectangle.Contains(button.Bounds));
+                using var bitmap = new Bitmap(surface.Width, surface.Height);
+                surface.DrawToBitmap(bitmap, surface.ClientRectangle);
+                var preview = Environment.GetEnvironmentVariable("MAELSTROM_SPELLBOOK_PREVIEW");
+                if (!string.IsNullOrWhiteSpace(preview)) bitmap.Save(preview);
+                Assert.True(bitmap.GetPixel(18, 125).R < 80);
+                Assert.Contains(Enumerable.Range(bitmap.Width - 60, 55), x => Enumerable.Range(0, 44).Any(y =>
+                {
+                    var pixel = bitmap.GetPixel(x, y);
+                    return pixel.R > 50 && pixel.G < 45 && pixel.B < 45;
+                }));
+                Assert.Contains(Enumerable.Range(80, 400), y => Enumerable.Range(25, 515).Any(x =>
+                {
+                    var pixel = bitmap.GetPixel(x, y);
+                    return pixel.R > 185 && pixel.B > 140 && pixel.G < 90;
+                }));
+            }
+            catch (Exception error) { failure = error; }
+        })
+        { IsBackground = true };
+        render.SetApartmentState(ApartmentState.STA);
+        render.Start();
+        Assert.True(render.Join(TimeSpan.FromSeconds(10)));
+        Assert.Null(failure);
+    }
+
+    [Fact]
+    public async Task DeckBuilderAddsAndRemovesCopiesThroughTheExistingHost()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "deckbook-copies-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var scheduler = new OperationScheduler(root, Path.Combine(root, "locks"));
+            var window = new GameWindow(101, 10, 639309153237917251, "WizardGraphicalClient", "Fixture");
+            await using var host = new JobDeckHost(root, scheduler, () => (window, true));
+            var connection = new W101DeckbookConnection(root);
+            var data = await connection.ReadAsync(CancellationToken.None);
+            var template = Assert.Single(data.Catalog, info => info.Id == "w101.goal.custom");
+            var draft = Assert.Single(data.State.Deck.Cards, card => card.RoutineId == template.Id);
+            Assert.Equal(draft, W101DeckbookOverlay.GrimoireBookWindow.ChangeCopy(draft, template, add: true));
+            var configured = draft with { Settings = new() { ["profileFile"] = "profile.json", ["parameter"] = "example" } };
+            foreach (var (add, copies) in new[] { (true, 1), (true, 2), (false, 1), (false, 0) })
+            {
+                var next = Assert.IsType<JobCardSpec>(W101DeckbookOverlay.GrimoireBookWindow.ChangeCopy(configured, template, add));
+                await connection.SendAsync(data.Target!, "deal", data.State.Revision, CancellationToken.None, next);
+                data = await connection.ReadAsync(CancellationToken.None);
+                configured = Assert.Single(data.State.Deck.Cards, card => card.Id == draft.Id);
+                Assert.Equal(copies, configured.InDeck ? configured.Runs : 0);
+                Assert.Equal("example", configured.Settings!["parameter"]);
+                Assert.Equal(0, scheduler.Pending);
+            }
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [Theory]
     [InlineData(true, false, 1001, 1001, true)]
     [InlineData(false, false, 1001, 1001, false)] // not current

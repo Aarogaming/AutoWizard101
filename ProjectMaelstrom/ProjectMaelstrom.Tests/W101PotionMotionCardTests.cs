@@ -56,6 +56,34 @@ public sealed class W101PotionMotionCardTests
         routine.Validate(card);
     }
 
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("120", 120)]
+    public void NewPotionMotionCardsFinishNaturallyAndHonorSavedTimeouts(string? savedTimeout, int? expectedTimeout)
+    {
+        var card = NewPotionMotionCard() with { Settings = new() };
+        if (savedTimeout is not null) card.Settings!["timeoutSeconds"] = savedTimeout;
+        var routine = Assert.Single(JobDeckRoutines.Create(), value => value.Info.Id == card.RoutineId);
+
+        routine.Validate(card);
+
+        Assert.Equal("full-game", JobDeckRoutines.PotionMotionMode(card));
+        Assert.Equal(expectedTimeout, JobDeckRoutines.PotionMotionTimeout(card));
+        Assert.True(JobDeckHost.UsesStartObservation(card, questEnabled: false, fairgroundsEnabled: true, factsStale: false));
+        Assert.Equal(expectedTimeout is null, W101FairgroundsRuntime.FullGameRunsWithoutDeadline(
+            false, null, true, JobDeckRoutines.PotionMotionTimeout(card)));
+    }
+
+    [Theory]
+    [InlineData(true, null, true)]
+    [InlineData(true, 5, false)]
+    [InlineData(false, null, false)]
+    public void ConjurationDefaultLeavesTestCutoffsOptIn(bool fullGame, int? stopLevel, bool expected)
+    {
+        Assert.Equal(expected, W101FairgroundsRuntime.FullGameRunsWithoutDeadline(fullGame, stopLevel, false, null));
+    }
+
     [Fact]
     public void TrustedFairgroundsAdapter_PreparesDeckJobWhenReady()
     {

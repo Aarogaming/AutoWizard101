@@ -12,7 +12,8 @@ internal sealed record W101PathRuntime(Func<bool> Owned, Func<double> Clock,
     Func<CancellationToken, Task<bool>> Release,
     Func<string, CancellationToken, Task<bool>> VerifyPrompt,
     bool MovingReaderQualified = false,
-    Func<NavigationRoute, CancellationToken, Task<NavigationArrivalResult>>? VerifyArrival = null);
+    Func<NavigationRoute, CancellationToken, Task<NavigationArrivalResult>>? VerifyArrival = null,
+    Func<IReadOnlyList<DirectionInfluence>>? ReadInfluences = null);
 
 internal static class W101PathSession
 {
@@ -135,7 +136,8 @@ internal static class W101PathSession
                 var observation = await runtime.Read(token).ConfigureAwait(false);
                 if (!Owned()) { reason = "navigation-owner-changed"; break; }
                 var now = runtime.Clock();
-                var motion = follower.Observe(observation, now);
+                var influences = runtime.ReadInfluences?.Invoke();
+                var motion = follower.Observe(observation, now, influences);
                 // Loading ends this follower permanently; a separately verified
                 // destination needs a new route/localization epoch.
                 if (route.ArrivalKind == NavigationArrivalKind.ZoneTransition && observation.Loading && !observation.Stopped &&

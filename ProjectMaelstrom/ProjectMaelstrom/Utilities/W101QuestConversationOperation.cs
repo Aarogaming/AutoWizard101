@@ -43,14 +43,13 @@ internal static class W101QuestConversationOperation
         if (maximumPages is < 1 or > 16) throw new InvalidDataException("The card's conversation page limit must be 1–16.");
         if (maximumPages.HasValue) selected = selected with { MaxPages = Math.Min(selected.MaxPages, maximumPages.Value) };
         var bundle = W101QuestConversation.Compile(selected);
-        var helper = Path.Combine(Path.GetDirectoryName(launch.Worker)!, "wizwalker_adapter.py");
-        if (runtime is null && !GameExperiments.Digest(helper).Equals(WizwalkerOperation.WorkerSha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Reviewed quest observer helper changed.");
+        var helper = W101UiTreeOperation.CommonHelperPath(launch);
+        var helperDigest = W101UiTreeOperation.CommonHelperDigest(helper, verify: runtime is null);
         var validation = runtime is null ? null : new WizwalkerRuntime(runtime.IsCurrent, (_, _, _, _) => throw new InvalidOperationException());
         var request = WizwalkerOperation.Prepare(session, launch, validation, Id, Version, W101UiTreeOperation.WorkerSha256);
         var pins = request.Pins.ToDictionary(p => p.Key, p => p.Value);
         pins[Path.GetFullPath(selectionPath)] = RoutineReplay.Digest(selectedBytes);
-        pins[Path.GetFullPath(helper)] = GameExperiments.Digest(helper);
+        pins[helper] = helperDigest;
         request = request with { TimeoutSeconds = 90, Pins = pins };
         var body = new PreparedDeckJob(request, (context, token) => RunAsync(context, session.Target, launch, selected, bundle, runtime ?? Runtime, token, scope));
         // Both CLI submission and deck preparation use this production boundary.

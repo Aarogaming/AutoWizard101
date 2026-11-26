@@ -71,6 +71,38 @@ public sealed class W101CombatRuntimeTests
     }
 
     [Fact]
+    public void HiddenHandMayKeepFreshPhaseEvidenceWithoutGrantingCastOrVictory()
+    {
+        var now = DateTime.UtcNow.Ticks;
+        W101CombatDuelCandidates duel = new(1, "deimos-development-df2283f", "source-layout-only", false,
+            "matched", null, "12", "victory", 6, 3, ["987", "986"], null, null, 1000, 20);
+        W101CombatDuelContinuityCandidate continuation = new("987", now - TimeSpan.FromSeconds(2).Ticks, 2, duel);
+        var context = Context() with
+        {
+            PlanningVisible = false,
+            HandVisible = false,
+            Controls = [],
+            FieldCandidates = null,
+            DuelContinuityCandidate = continuation
+        };
+        var reading = Reading(context, now);
+        Assert.True(W101UiTreeOperation.ValidCombatContext(reading, true, now));
+        var readiness = W101CombatRuntime.Assess(reading, now);
+        Assert.False(readiness.Ready);
+        Assert.Contains("battle-outcome-evidence", readiness.Missing);
+        Assert.False(W101UiTreeOperation.ValidCombatContext(reading with { Loading = true }, true, now));
+        Assert.False(W101CombatRuntime.ValidDuelContinuity(context with { DuelCandidates = duel }, now));
+        foreach (var invalid in new[]
+        {
+            continuation with { WizardOwnerId = "100" },
+            continuation with { AnchorRound = 4 },
+            continuation with { AnchorUtcTicks = now - TimeSpan.FromSeconds(121).Ticks },
+            continuation with { Duel = duel with { WinnerTeamId = 1 } }
+        })
+            Assert.False(W101CombatRuntime.ValidDuelContinuity(context with { DuelContinuityCandidate = invalid }, now));
+    }
+
+    [Fact]
     public void StableRootedIdentityCanCorrelateARoundWithoutClaimingHealthOrCastability()
     {
         var context = Context();
@@ -88,7 +120,9 @@ public sealed class W101CombatRuntimeTests
         Assert.True(W101CombatRuntime.ValidCandidates(context));
         Assert.False(W101CombatRuntime.Assess(Reading(context, DateTime.UtcNow.Ticks), DateTime.UtcNow.Ticks).Ready);
         Assert.False(W101CombatRuntime.ValidCandidates(context with
-            { DuelCandidates = context.DuelCandidates with { ParticipantOwnerIds = ["986"] } }));
+        {
+            DuelCandidates = context.DuelCandidates with { ParticipantOwnerIds = ["986"] }
+        }));
     }
 
     [Fact]
@@ -110,5 +144,51 @@ public sealed class W101CombatRuntimeTests
         var context = JsonSerializer.Deserialize<W101CombatUiContext>(JsonSerializer.Serialize(Context()))!;
         Assert.True(W101CombatRuntime.ValidCandidates(context));
         Assert.Null(context.FieldCandidates!.Round); Assert.Null(context.FieldCandidates.Phase);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("CombatantDataControl", true)]
+    [InlineData("CombatParticipant", true)]
+    [InlineData("PipCount", true)]
+    [InlineData("SpellCheckBox", false)]
+    [InlineData("UnrecognizedType", false)]
+    public void ParticipantDiagnosticsRetainOnlyExpectedTypesWithoutEnablingInput(string? expected, bool valid)
+    {
+        var context = Context();
+        context = context with
+        {
+            FieldCandidates = context.FieldCandidates! with
+            {
+                Participants = [],
+                Rejected = [new(3, "participant", "type-mismatch", expected)]
+            }
+        };
+        var now = DateTime.UtcNow.Ticks;
+        Assert.Equal(valid, W101CombatRuntime.ValidCandidates(context));
+        var assessment = W101CombatRuntime.Assess(Reading(context, now), now);
+        Assert.False(assessment.Ready);
+        Assert.Equal(0, assessment.ParticipantCandidates);
+    }
+
+    [Theory]
+    [InlineData("type-mismatch", "CombatParticipant", "ClientCombatParticipant", true)]
+    [InlineData("type-mismatch", "CombatParticipant", "UnrecognizedType", false)]
+    [InlineData("type-mismatch", "PipCount", "ClientCombatParticipant", false)]
+    [InlineData("type-instruction", "CombatParticipant", "ClientCombatParticipant", false)]
+    public void ObservedTypeIsOnlyAcceptedForItsReviewedRejection(string reason, string expected, string observed, bool valid)
+    {
+        var context = Context();
+        context = context with
+        {
+            FieldCandidates = context.FieldCandidates! with
+            {
+                Participants = [],
+                Rejected = [new(3, "participant", reason, expected, observed)]
+            }
+        };
+        Assert.Equal(valid, W101CombatRuntime.ValidCandidates(context));
+        var now = DateTime.UtcNow.Ticks;
+        Assert.False(W101CombatRuntime.Assess(Reading(context, now), now).Ready);
     }
 }

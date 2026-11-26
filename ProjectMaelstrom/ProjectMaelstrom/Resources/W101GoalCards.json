@@ -1,0 +1,21 @@
+[
+  { "id": "w101.goal.amber", "intent": "CollectAmber", "title": "Collect Amber", "icon": "shovel", "description": "Propose an Amber route from the saved wizard profile, including eligible Aquila bosses and gathering alternatives." },
+  { "id": "w101.goal.spellements", "intent": "CollectSpellements", "title": "Collect Spellements", "icon": "cards", "description": "Compare boss and chest routes using the wizard's recorded level, access and gold keys." },
+  { "id": "w101.goal.reagent", "intent": "CollectReagent", "title": "Collect a Reagent", "icon": "shovel", "description": "Propose a gathering route for a named reagent. Check the proposed zone against your evidence.", "parameterLabel": "Reagent name" },
+  { "id": "w101.goal.craft-spell", "intent": "CraftSpell", "title": "Craft a Spell", "icon": "cards", "description": "Outline reagent sourcing, Bazaar preparation and crafting for the requested spell.", "parameterLabel": "Spell name" },
+  { "id": "w101.goal.gold", "intent": "FarmGold", "title": "Farm Gold", "icon": "shovel", "description": "Propose a level-based combat route and a Bazaar selling step for gold farming." },
+  { "id": "w101.goal.pet-mega", "intent": "TrainPetToMega", "title": "Train a Pet to Mega", "icon": "paw", "description": "Build a plan around Pet Pavilion Dance and mega-snack sourcing." },
+  { "id": "w101.goal.garden", "intent": "MaintainEstateGarden", "title": "Maintain a Garden", "icon": "shovel", "description": "Plan garden care and include the Red Barn Farm steps when the saved profile lists it." },
+  { "id": "w101.goal.gear", "intent": "FarmGearTier", "title": "Farm a Gear Tier", "icon": "sword", "description": "Propose a dungeon and battle approach for the wizard's level bracket." },
+  { "id": "w101.goal.daily", "intent": "DailyAssignments", "title": "Daily Assignments", "icon": "quest", "description": "Plan the visit to Aegon Statz and the daily assignment checks." },
+  { "id": "w101.goal.team-up", "intent": "TeamUpAssist", "title": "Team Up Assist", "icon": "shield", "description": "Review a Team Up kiosk visit and proposed support role before joining a group." },
+  { "id": "w101.goal.school-spells", "intent": "UnlockSchoolSpells", "title": "Unlock School Spells", "icon": "cards", "description": "Propose a trainer visit for the saved wizard's level." },
+  { "id": "w101.goal.quest-chain", "intent": "AdvanceQuestChain", "title": "Advance a Quest Chain", "icon": "quest", "description": "Review the proposed quest progression step and identify the routine it needs." },
+  { "id": "w101.goal.deckathalon", "intent": "Deckathalon", "title": "Deckathalon", "icon": "cards", "description": "Plan tower access and a Treasure Card-only encounter." },
+  { "id": "w101.goal.beastmoon", "intent": "BeastmoonHunt", "title": "Beastmoon Hunt", "icon": "moon", "description": "Review the proposed form selection and arena capture steps." },
+  { "id": "w101.goal.boss-cheat", "intent": "BossCheatCounter", "title": "Counter a Boss Cheat", "icon": "shield", "description": "Propose the counter routine for a named boss. Verify its mechanics before adopting it.", "parameterLabel": "Boss name" },
+  { "id": "w101.goal.archmastery", "intent": "ArchmasterySwitch", "title": "Switch Archmastery", "icon": "cards", "description": "Plan a change to the requested school pip setting.", "parameterLabel": "School", "choices": ["Fire", "Ice", "Storm", "Myth", "Life", "Death", "Balance"] },
+  { "id": "w101.goal.feed-gear", "intent": "FeedGearToPet", "title": "Feed Gear to a Pet", "icon": "paw", "description": "Plan a gear-feeding review. Confirm specific items and protections before any inventory changes." },
+  { "id": "w101.goal.shared-bank", "intent": "SharedBankDeposit", "title": "Deposit in Shared Bank", "icon": "cards", "description": "Plan a bank visit and review the proposed deposit step before moving any items." },
+  { "id": "w101.goal.custom", "intent": "Custom", "title": "Custom Goal", "icon": "quest", "description": "Reference the exact ID of one existing routine in a saved goal plan.", "parameterLabel": "Routine ID" }
+]

@@ -7,7 +7,10 @@ public sealed class W101IdleFailsafeTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "idle-failsafe-" + Guid.NewGuid().ToString("N"));
 
     [Theory]
-    [InlineData("already-idle", 1)]
+    [InlineData("already-idle", 2)]
+    [InlineData("idle-changed-after-first", 3)]
+    [InlineData("late-first-confirmation", 4)]
+    [InlineData("late-confirmation-lost", 4)]
     [InlineData("exhausted", 3)]
     [InlineData("uncertain", 1)]
     [InlineData("cancelled", 0)]
@@ -24,9 +27,12 @@ public sealed class W101IdleFailsafeTests : IDisposable
             if (scenario == "cancelled") cancel.Cancel();
             result = await W101IdleFailsafe.RunAsync(context, new(ResumeAfterQuiet: true),
                 () => scenario != "resume-denied",
-                (_, _) => Task.FromResult(new OperationOutcome(scenario switch
+                (index, _) => Task.FromResult(new OperationOutcome(scenario switch
                 {
                     "already-idle" => OperationState.Completed,
+                    "idle-changed-after-first" when index != 1 => OperationState.Completed,
+                    "late-first-confirmation" when index >= 2 => OperationState.Completed,
+                    "late-confirmation-lost" when index == 2 => OperationState.Completed,
                     "uncertain" => OperationState.CleanupFailed,
                     _ => OperationState.Failed
                 }, "synthetic observation", [])),
@@ -35,6 +41,9 @@ public sealed class W101IdleFailsafeTests : IDisposable
         });
         await ticket.Completion;
         Assert.NotNull(result); Assert.Equal(expectedAttempts, result.Attempts);
+        if (scenario is "already-idle" or "idle-changed-after-first" or "late-first-confirmation")
+            Assert.Equal(OperationState.Completed, result.Outcome?.State);
+        if (scenario == "late-confirmation-lost") Assert.Equal(OperationState.Failed, result.Outcome?.State);
         if (scenario == "cancelled") Assert.Equal("parent-cancelled", result.SkippedReason);
         if (scenario == "uncertain") Assert.Equal("cleanup-uncertain", result.SkippedReason);
         if (scenario == "resume-denied") Assert.Equal("quiet-resume-unavailable", result.SkippedReason);

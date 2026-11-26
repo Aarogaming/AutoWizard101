@@ -56,6 +56,26 @@ public class W101EncounterRecordingTests
         Assert.Equal(OperationState.CleanupFailed, result!.State);
     }
 
+    [Theory]
+    [InlineData((int)OperationState.Completed, 0, true)]
+    [InlineData((int)OperationState.Cancelled, 0, true)]
+    [InlineData((int)OperationState.Failed, 0, false)]
+    [InlineData((int)OperationState.CleanupFailed, 0, false)]
+    [InlineData((int)OperationState.Cancelled, 1, false)]
+    public void LoadingOnlyCancellationRequiresACleanWatchReceipt(int watchState, int dispatches, bool expected)
+    {
+        var directory = Directory.CreateTempSubdirectory("maelstrom-loading-watch-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "loading-watch.json");
+            GameExperiments.WriteNew(path, new { state = (OperationState)watchState, desktopDispatchCount = dispatches });
+            var receipt = Receipt(OperationState.Cancelled) with { Artifacts = [path] };
+            Assert.Equal(expected, W101EncounterRecording.HasVerifiedCleanup(receipt, W101EncounterMode.LoadingOnly));
+            Assert.False(W101EncounterRecording.HasVerifiedCleanup(receipt, W101EncounterMode.Paired));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     private static OperationReceipt Receipt(OperationState state) => new(
         new("test", "observe", "1", 60, false, "synthetic", new Dictionary<string, string>()),
         state, DateTime.UtcNow, string.Empty, []);

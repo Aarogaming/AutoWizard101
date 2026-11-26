@@ -96,6 +96,54 @@ public sealed class W101CombatCoachBindingTests
     }
 
     [Fact]
+    public void HoverBindsOnlyToTheIndependentlyExpandedInstance()
+    {
+        var context = Context(41, 42, 43, 44);
+        context = context with
+        {
+            Controls = context.Controls.Select(control => control.Index switch
+            {
+                20 => control with { RawRectangle = [352, 16, 416, 112] },
+                21 => control with { RawRectangle = [221, -32, 349, 160] },
+                22 => control with { RawRectangle = [154, 16, 218, 112] },
+                23 => control with { RawRectangle = [87, 16, 151, 112] },
+                _ => control
+            }).ToArray()
+        };
+        var hover = new Rectangle(445, 272, 128, 192);
+        W101VisibleHand visible = new("aligned", 4,
+            [new(1, new(576, 320, 64, 96)), new(3, new(378, 320, 64, 96)), new(4, new(311, 320, 64, 96))],
+            HoverPreview: hover, HoverSlotFromRight: 2);
+        Assert.Equal("full-visual-hand-unconfirmed", Bind(context, visible).State);
+
+        W101CoachBindingReview Advisory(W101VisibleHand hand) => W101CombatCoachBinding.Bind(context, hand,
+            new(1280, 720), "17", "snapshot", "image", 4000, 4050, allowHover: true);
+        var review = Advisory(visible);
+        var frame = Assert.IsType<W101CoachFrame>(review.Frame);
+        var bounds = W101CombatShimmer.Resolve(new(1, new(frame.Context, "17", "spell:42")), frame);
+        Assert.Equal(hover, Rectangle.Round(Assert.IsType<RectangleF>(bounds)));
+        Assert.Equal("expanded-card-unconfirmed", Advisory(visible with { HoverSlotFromRight = 3 }).State);
+
+        W101VisibleHand ShiftNeighbor(int pixels) => visible with
+        {
+            Cards = visible.Cards.Select(card => card.SlotFromRight == 3
+                ? card with { Bounds = new(378 + pixels, 320, 64, 96) }
+                : card).ToArray()
+        };
+        Assert.Equal("bound", Advisory(ShiftNeighbor(14)).State);
+        Assert.Equal("card-row-geometry-disagrees", Advisory(ShiftNeighbor(16)).State);
+
+        var transitioning = context with
+        {
+            Controls = context.Controls.Select(control => control.Index == 22
+                ? control with { RawRectangle = [126, -24, 246, 156] }
+                : control).ToArray()
+        };
+        Assert.Equal("expanded-card-unconfirmed", W101CombatCoachBinding.Bind(transitioning, visible,
+            new(1280, 720), "17", "snapshot", "image", 4000, 4050, allowHover: true).State);
+    }
+
+    [Fact]
     public void RejectedInstanceKeepsItsPhysicalSlotButSuppliesNoIdentity()
     {
         var context = Context(41, 42, 43);

@@ -143,6 +143,36 @@ public sealed class PetDanceProductionRuntimeTests
     }
 
     [Fact]
+    public async Task MenuObservationStopsOnDisconnectEvenWhenIdleIsVisible()
+    {
+        var options = CreateValidOptions();
+        var directory = Directory.CreateTempSubdirectory("maelstrom-dance-disconnect-");
+        try
+        {
+            var context = CreateFakeContext() with { Directory = directory.FullName };
+            using var runtime = new PetDanceProductionRuntime(CreateFakeWindow(), options, "profile.json", "output-dir",
+                inputTag: 9999, levelVision: null, playVision: null, menuInput: null, monitor: null,
+                controlPermission: null, audioComparisonPath: null,
+                readFrame: () => Task.FromResult<CapturedWindowFrame?>(
+                    new CapturedWindowFrame(new Bitmap(options.Geometry.Width, options.Geometry.Height), TimeSpan.FromMilliseconds(1000))),
+                readOcr: (_, _) => Task.FromResult(new PetDanceMenuText(options.Geometry,
+                [
+                    new("YOU", new(595, 34, 28, 14)), new("ARE", new(630, 34, 25, 14)), new("IDLE", new(661, 34, 28, 14)),
+                    new("ATTENTION", new(602, 325, 76, 14)),
+                    new("disconnected", new(536, 363, 85, 14)), new("due", new(626, 363, 22, 14)),
+                    new("to", new(653, 363, 12, 14)), new("inactivity", new(670, 363, 62, 14))
+                ])),
+                runSpecialist: null, isTargetCurrent: _ => true, getClientSize: _ => options.Geometry, clock: () => 1050);
+
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.ObserveAsync(context, default));
+            Assert.Contains("inactivity disconnect", failure.Message);
+            using var saved = new Bitmap(Path.Combine(directory.FullName, "dance-disconnected.png"));
+            Assert.Equal(options.Geometry, saved.Size);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task EnergyApprovalIsWithheldAndSurfacedInVisitMachine()
     {
         var target = CreateFakeWindow();
@@ -184,8 +214,44 @@ public sealed class PetDanceProductionRuntimeTests
         Assert.Equal("entry-cost-policy-unwired", runtime.EntryCostPolicyReason);
     }
 
+    [Theory]
+    [InlineData(1050, true)]
+    [InlineData(1201, false)]
+    [InlineData(899, false)]
+    [InlineData(null, false)]
+    public async Task ObservationChecksCaptureAgeAtReceipt(int? captureMs, bool expectedFresh)
+    {
+        var now = 1000d;
+        var ocrCalls = 0;
+        var geometry = PetDanceLevelSelectionVision.QualifiedGeometry;
+        var client = new Size(1280, 720);
+        using var runtime = new PetDanceProductionRuntime(
+            CreateFakeWindow(), CreateValidOptions(), "profile.json", "output-dir",
+            inputTag: 9999, levelVision: null, playVision: null, menuInput: null,
+            monitor: null, controlPermission: null, audioComparisonPath: null,
+            readFrame: async () =>
+            {
+                await Task.Yield();
+                now = 1200;
+                return new CapturedWindowFrame(new Bitmap(geometry.Width, geometry.Height),
+                    captureMs is { } timestamp ? TimeSpan.FromMilliseconds(timestamp) : null);
+            },
+            readOcr: (_, _) =>
+            {
+                ocrCalls++;
+                return Task.FromResult(new PetDanceMenuText(geometry, []));
+            },
+            runSpecialist: null, isTargetCurrent: _ => true, getClientSize: _ => client, clock: () => now,
+            clientGeometry: client);
+
+        var observation = await runtime.ObserveAsync(CreateFakeContext(), default);
+
+        Assert.Equal(expectedFresh, observation.Fresh);
+        Assert.Equal(expectedFresh ? 1 : 0, ocrCalls);
+    }
+
     [Fact]
-    public async Task PrimedPlayDelegatesToSpecialistOnceAndBindsTeacherHandoff()
+    public async Task PrimedPlayBindsOneSpecialistAndExposesThePostgameExitCue()
     {
         var target = CreateFakeWindow();
         var options = CreateValidOptions();
@@ -194,6 +260,13 @@ public sealed class PetDanceProductionRuntimeTests
 
         var specialistCalls = 0;
         var handoffCalls = 0;
+        var now = 2000d;
+        var exitCue = new PetDanceMenuText(options.Geometry,
+        [
+            new("PRESS", new(440, 650, 52, 18)),
+            new("TO", new(530, 650, 22, 18)),
+            new("PLAY", new(557, 650, 45, 18))
+        ]);
         PetDanceVisitDispatch? capturedDispatch = null;
         PetDanceVisitObservation? capturedWatch = null;
 
@@ -212,6 +285,7 @@ public sealed class PetDanceProductionRuntimeTests
 
             using var watchBmp = new Bitmap(1282, 760);
             firstWatch!(watchBmp, 2500);
+            now = 2550;
 
             return Task.FromResult(new PetDanceSpecialistResult("report.json", true, true, 10, true, "five-results-observed", 5, 0));
         }
@@ -222,13 +296,16 @@ public sealed class PetDanceProductionRuntimeTests
             levelVision: null, playVision: null,
             menuInput: null,
             monitor: null, controlPermission: null, audioComparisonPath: null,
-            readFrame: null, readOcr: null,
+            readFrame: () => Task.FromResult<CapturedWindowFrame?>(new CapturedWindowFrame(
+                new Bitmap(options.Geometry.Width, options.Geometry.Height), TimeSpan.FromMilliseconds(now - 10))),
+            readOcr: (_, _) => Task.FromResult(exitCue),
             runSpecialist: MockSpecialist,
             isTargetCurrent: _ => true,
             getClientSize: _ => new(1282, 760),
-            clock: () => 2000);
+            clock: () => now);
 
         var context = CreateFakeContext();
+        Assert.NotEqual(PetDanceScene.OutsideAfterGame, (await runtime.ObserveAsync(context, default)).Scene);
 
         PetDanceVisitPlan BindHandoff(PetDanceVisitDispatch dispatch, PetDanceVisitObservation watch)
         {
@@ -255,6 +332,8 @@ public sealed class PetDanceProductionRuntimeTests
         Assert.True(receipt.Started);
         Assert.True(receipt.Completed);
         Assert.True(receipt.InputReleased);
+        now = 2600;
+        Assert.Equal(PetDanceScene.OutsideAfterGame, (await runtime.ObserveAsync(context, default)).Scene);
     }
 
     [Fact]
@@ -281,6 +360,41 @@ public sealed class PetDanceProductionRuntimeTests
         var cleanupNoIdle = await runtime.FinishAsync(context, idleAlreadyVerified: false, default);
         Assert.False(cleanupNoIdle.IdleVerified);
         Assert.True(cleanupNoIdle.InputReleased);
+    }
+
+    [Fact]
+    public async Task FinishWaitsForCaptureCloseEvenWhenVisitWasCancelled()
+    {
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var runtime = new PetDanceProductionRuntime(
+            CreateFakeWindow(), CreateValidOptions(), "profile.json", "output-dir",
+            inputTag: 9999, levelVision: null, playVision: null, menuInput: null,
+            monitor: null, controlPermission: null, audioComparisonPath: null,
+            readFrame: null, readOcr: null, runSpecialist: null,
+            closeVisitCapture: () => closed.Task);
+
+        var finish = runtime.FinishAsync(CreateFakeContext(), idleAlreadyVerified: false, new CancellationToken(true));
+        Assert.False(finish.IsCompleted);
+        closed.SetResult();
+        var cleanup = await finish;
+        Assert.True(cleanup.InputReleased);
+        Assert.False(cleanup.IdleVerified);
+    }
+
+    [Fact]
+    public async Task FinishPropagatesCaptureCloseFailureToScheduler()
+    {
+        var failure = new IOException("Capture device did not close.");
+        using var runtime = new PetDanceProductionRuntime(
+            CreateFakeWindow(), CreateValidOptions(), "profile.json", "output-dir",
+            inputTag: 9999, levelVision: null, playVision: null, menuInput: null,
+            monitor: null, controlPermission: null, audioComparisonPath: null,
+            readFrame: null, readOcr: null, runSpecialist: null,
+            closeVisitCapture: () => Task.FromException(failure));
+
+        var error = await Assert.ThrowsAsync<WindowCaptureCleanupException>(
+            () => runtime.FinishAsync(CreateFakeContext(), idleAlreadyVerified: true, default));
+        Assert.Same(failure, error.InnerException);
     }
 
     [Fact]

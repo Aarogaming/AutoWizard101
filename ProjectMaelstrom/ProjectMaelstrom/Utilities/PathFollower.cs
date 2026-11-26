@@ -20,7 +20,8 @@ internal sealed record PathFollowerOptions(string Zone, string Context, double L
     double ForwardAngleLimit = 0.65, double StuckMs = 1500, double MinimumProgress = 5,
     double MaximumActiveMs = 60000, double MaximumSampleGapMs = 250, double IntentLifetimeMs = 100,
     double MaximumSampleAgeMs = 150, double MaximumWaitMs = 2000, double MaximumWallMs = 360000,
-    double ReleaseGraceMs = 250);
+    double ReleaseGraceMs = 250, bool UseSplineSpeedProfile = false, double TurnHysteresisRatio = 1.0,
+    DirectionFieldOptions? DirectionOptions = null, double MaxPhysicalSpeedPerSecond = 0);
 
 /// <summary>Pure polyline decisions over an externally qualified corridor. No input,
 /// focus, clock, release watchdog or Idle side effects. Defaults are fixture/prototype
@@ -32,9 +33,10 @@ internal sealed class PathFollower
     private readonly PathFollowerOptions _options;
     private readonly double[] _lengths;
     private readonly double _totalLength;
-    private int _segment, _arrivals;
+    private readonly IReadOnlyList<MaelstromUnifiedHost.SpeedProfilePoint>? _speedProfile;
+    private int _segment, _arrivals, _lastTurn;
     private long _sequence;
-    private double? _started, _lastNow, _lastSample, _waitingSince, _lastReceiptTime, _latestSeenNow;
+    private double? _started, _lastNow, _lastSample, _waitingSince, _lastReceiptTime, _latestSeenNow, _lastDesiredHeading, _lastX, _lastY;
     private double _activeMs, _stalledMs, _bestProgress, _releasedEffort;
     private bool _paused, _alignAfterCorner;
     private string? _terminalState, _terminalReason;
@@ -49,7 +51,8 @@ internal sealed class PathFollower
             !new[] { options.Lookahead, options.ArrivalRadius, options.VerticalTolerance, options.TurnDeadband,
                 options.ForwardAngleLimit, options.StuckMs, options.MinimumProgress, options.MaximumActiveMs,
                 options.MaximumSampleGapMs, options.IntentLifetimeMs, options.MaximumSampleAgeMs,
-                options.MaximumWaitMs, options.MaximumWallMs, options.ReleaseGraceMs }.All(v => double.IsFinite(v) && v > 0) ||
+                options.MaximumWaitMs, options.MaximumWallMs, options.ReleaseGraceMs, options.TurnHysteresisRatio }.All(v => double.IsFinite(v) && v > 0) ||
+            options.TurnHysteresisRatio > 1.0 ||
             options.TurnDeadband >= options.ForwardAngleLimit || options.ForwardAngleLimit > Math.PI / 2 ||
             options.MaximumActiveMs > 600000 || options.MaximumWallMs > 3600000 ||
             options.MaximumWallMs < options.MaximumActiveMs || options.IntentLifetimeMs > options.MaximumSampleGapMs)
@@ -69,6 +72,51 @@ internal sealed class PathFollower
         }
         _totalLength = _lengths.Sum();
         if (!double.IsFinite(_totalLength)) throw new InvalidDataException("Path length overflow.");
+
+        if (_options.UseSplineSpeedProfile)
+        {
+            var rawProfile = MaelstromUnifiedHost.SmoothSpeedProfile(
+                _path.Select(p => (p.X, p.Y)).ToArray(),
+                samplesPerSegment: 6);
+            _speedProfile = ClampProfileToCorridorBarrier(rawProfile, _path);
+        }
+    }
+
+    internal IReadOnlyList<MaelstromUnifiedHost.SpeedProfilePoint>? ActiveSpeedProfile => _speedProfile;
+
+    private static IReadOnlyList<MaelstromUnifiedHost.SpeedProfilePoint> ClampProfileToCorridorBarrier(
+        IReadOnlyList<MaelstromUnifiedHost.SpeedProfilePoint> raw,
+        PathPoint[] corridor)
+    {
+        var guarded = new List<MaelstromUnifiedHost.SpeedProfilePoint>(raw.Count);
+        foreach (var pt in raw)
+        {
+            double bestDistSq = double.PositiveInfinity, bestPx = pt.X, bestPy = pt.Y, bestClearance = corridor[0].Clearance;
+            for (int i = 0; i < corridor.Length - 1; i++)
+            {
+                var a = corridor[i];
+                var b = corridor[i + 1];
+                double abx = b.X - a.X, aby = b.Y - a.Y;
+                double lenSq = abx * abx + aby * aby;
+                double u = lenSq > 1e-12 ? Math.Clamp(((pt.X - a.X) * abx + (pt.Y - a.Y) * aby) / lenSq, 0, 1) : 0;
+                double px = a.X + abx * u, py = a.Y + aby * u;
+                double dx = pt.X - px, dy = pt.Y - py;
+                double dSq = dx * dx + dy * dy;
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq; bestPx = px; bestPy = py;
+                    bestClearance = Math.Min(a.Clearance, b.Clearance);
+                }
+            }
+            double dist = Math.Sqrt(bestDistSq);
+            if (dist > bestClearance && dist > 1e-12)
+            {
+                double ratio = (bestClearance * 0.99) / dist;
+                guarded.Add(pt with { X = bestPx + (pt.X - bestPx) * ratio, Y = bestPy + (pt.Y - bestPy) * ratio });
+            }
+            else guarded.Add(pt);
+        }
+        return guarded;
     }
 
     private static PathMotion Hold(string state, string reason) => new(state, reason, false);
@@ -80,7 +128,10 @@ internal sealed class PathFollower
         _arrivals = 0;
     }
 
-    internal PathMotion Observe(PathObservation sample, double nowMs)
+    internal PathMotion Observe(PathObservation sample, double nowMs) =>
+        Observe(sample, nowMs, null);
+
+    internal PathMotion Observe(PathObservation sample, double nowMs, IReadOnlyList<DirectionInfluence>? influences)
     {
         ArgumentNullException.ThrowIfNull(sample);
         if (!double.IsFinite(nowMs) || nowMs < 0 || _latestSeenNow is { } lastNow && nowMs < lastNow ||
@@ -148,10 +199,24 @@ internal sealed class PathFollower
             Invalidate("invalidated", "pose-stream-gap");
             return Hold(_terminalState!, _terminalReason!);
         }
+        if (!_paused && _options.MaxPhysicalSpeedPerSecond > 0 &&
+            _lastSample is { } prevPoseTime && _lastX is { } prevX && _lastY is { } prevY)
+        {
+            double dtSec = Math.Max(0.0, (sample.TimeMs - prevPoseTime) / 1000.0);
+            double jump = Distance(prevX, prevY, sample.X, sample.Y);
+            double maxJump = _options.MaxPhysicalSpeedPerSecond * dtSec + _options.ArrivalRadius;
+            if (jump > maxJump)
+            {
+                _releasedEffort = 0;
+                return Hold("waiting", "pose-innovation-outlier");
+            }
+        }
         if (_paused) delta = 0;
         _paused = false;
         _waitingSince = null;
         _lastSample = sample.TimeMs;
+        _lastX = sample.X;
+        _lastY = sample.Y;
         _activeMs += delta;
         if (_activeMs > _options.MaximumActiveMs)
         {
@@ -204,11 +269,48 @@ internal sealed class PathFollower
         var ahead = Math.Min(1, t + _options.Lookahead / length);
         var x = a.X + (b.X - a.X) * ahead;
         var y = a.Y + (b.Y - a.Y) * ahead;
+        if (_speedProfile is { Count: > 1 } profile)
+        {
+            int nearestIdx = 0;
+            double bestDistSq = double.PositiveInfinity;
+            for (int i = 0; i < profile.Count; i++)
+            {
+                double dxp = profile[i].X - px, dyp = profile[i].Y - py;
+                double dSq = dxp * dxp + dyp * dyp;
+                if (dSq < bestDistSq) { bestDistSq = dSq; nearestIdx = i; }
+            }
+            var nearSample = profile[nearestIdx];
+            double adaptiveLookahead = Math.Clamp(_options.Lookahead * Math.Max(0.45, nearSample.SpeedScale), 20.0, _options.Lookahead * 1.25);
+            double targetArc = nearSample.ArcDistance + adaptiveLookahead;
+            int targetIdx = nearestIdx;
+            while (targetIdx + 1 < profile.Count && profile[targetIdx].ArcDistance < targetArc)
+                targetIdx++;
+            x = profile[targetIdx].X;
+            y = profile[targetIdx].Y;
+        }
         var desired = Math.Atan2(y - sample.Y, x - sample.X);
+        if (influences is { Count: > 0 })
+        {
+            var fieldOpts = _options.DirectionOptions ?? new DirectionFieldOptions();
+            var resolved = DirectionFieldService.Resolve(desired, influences, fieldOpts, _lastDesiredHeading);
+            desired = resolved.Heading;
+            _lastDesiredHeading = desired;
+        }
         var error = Math.IEEERemainder(desired - sample.Heading, Math.Tau);
-        var turn = Math.Abs(error) <= _options.TurnDeadband ? 0 : Math.Sign(error);
+        double absErr = Math.Abs(error);
+        int turn;
+        if (_lastTurn != 0 && _options.TurnHysteresisRatio < 1.0)
+        {
+            double exitDeadband = _options.TurnDeadband * _options.TurnHysteresisRatio;
+            turn = absErr <= exitDeadband ? 0 : Math.Sign(error);
+        }
+        else
+        {
+            turn = absErr <= _options.TurnDeadband ? 0 : Math.Sign(error);
+        }
+        _lastTurn = turn;
         if (turn == 0) _alignAfterCorner = false;
-        _pending = new("follow", "bounded-corridor-intent", !_alignAfterCorner && Math.Abs(error) < _options.ForwardAngleLimit,
+        _pending = new("follow", "bounded-corridor-intent", !_alignAfterCorner && absErr < _options.ForwardAngleLimit,
             turn, cross, remaining, error, nowMs + _options.IntentLifetimeMs, ++_sequence, nowMs);
         return _pending;
     }

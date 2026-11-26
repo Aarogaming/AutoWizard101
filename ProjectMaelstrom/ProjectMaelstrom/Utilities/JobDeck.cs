@@ -7,7 +7,8 @@ internal sealed record JobCondition(string Fact, string Operator, JsonElement Va
 internal sealed record JobFilter(string Fact, string[] Include, string[] Exclude);
 internal sealed record JobCardSpec(string Id, string RoutineId, string Title, bool InDeck = false,
     int Priority = 50, int Runs = 1, int AttemptLimit = 3, int CooldownSeconds = 5,
-    Dictionary<string, string>? Settings = null, JobCondition[]? Conditions = null, JobFilter[]? Filters = null, string[]? DataRequests = null);
+    Dictionary<string, string>? Settings = null, JobCondition[]? Conditions = null, JobFilter[]? Filters = null, string[]? DataRequests = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ArtworkId = null);
 internal sealed record JobDeckDocument(string Name, string GameId, JobCardSpec[] Cards,
     int AttemptLimit = 50, int DurationSeconds = 600, int SchemaVersion = 1);
 internal sealed record JobFacts(string GameId, string TargetId, DateTime ObservedUtc,
@@ -17,7 +18,10 @@ internal sealed record JobCardProgress(int Attempts = 0, int Completed = 0, Date
 internal sealed record JobDeckState(JobDeckDocument Deck, long Revision, string Status,
     Dictionary<string, JobCardProgress> Progress, string? ActiveCard = null, string? ActiveOperation = null,
     DateTime? StartedUtc = null, string? LastRunRequest = null, string? Error = null, string[]? RunRequests = null,
-    bool RecoveryRequired = false, string? PendingRunRequest = null);
+    bool RecoveryRequired = false, string? PendingRunRequest = null)
+{
+    internal DateTime? DeadlineUtc => Deck.DurationSeconds > 0 ? StartedUtc?.AddSeconds(Deck.DurationSeconds) : null;
+}
 internal sealed record JobOption(string Name, string Label, string Kind, bool Required = false, string? Default = null);
 internal sealed record JobRoutineInfo(string Id, string Title, string Collection, string Icon, string GameId,
     string Qualification, bool Available, bool WritesGame, JobOption[] Options, string Description);
@@ -25,7 +29,8 @@ internal sealed record JobEligibility(string CardId, bool Ready, string Reason);
 internal sealed record PreparedDeckJob(OperationRequest Request,
     Func<OperationContext, CancellationToken, Task<OperationOutcome>> Execute);
 internal sealed record JobRoutine(JobRoutineInfo Info, Action<JobCardSpec> Validate,
-    Func<JobCardSpec, JobFacts?, PreparedDeckJob> Prepare, Func<JobCardSpec, JobFacts?, string?>? Eligibility = null, IReadOnlyList<JobFactDefinition>? Facts = null);
+    Func<JobCardSpec, JobFacts?, PreparedDeckJob> Prepare, Func<JobCardSpec, JobFacts?, string?>? Eligibility = null,
+    IReadOnlyList<JobFactDefinition>? Facts = null, Func<JobFacts?>? WindowEvidence = null);
 
 /// <summary>Data-only cards are configuration, never executable code or permission.
 /// Missing facts defer; unsupported routines remain visible without dispatch.</summary>
@@ -54,6 +59,8 @@ internal static class JobDeckRules
                 !registry.TryGetValue(card.RoutineId, out var routine) ||
                 routine.Info.GameId != "*" && routine.Info.GameId != deck.GameId)
                 throw new InvalidDataException("Invalid card, routine, game, copies or attempt limit.");
+            if (card.ArtworkId is { } art && !W101CardArtwork.IsArtworkId(art))
+                throw new InvalidDataException("Use a local card artwork ID.");
             var settings = card.Settings ?? [];
             if ((card.DataRequests?.Length ?? 0) > 32 || (card.DataRequests ?? []).Any(id => JobFactCatalog.Find(id, routine.Facts) is null))
                 throw new InvalidDataException("Data requests must name up to 32 registered facts.");
@@ -208,17 +215,27 @@ internal sealed class JobDeckService : IAsyncDisposable
     {
         lock (_gate) return Evaluate(simulation ?? _observe()).ToArray();
     }
+    private static JobFacts? AdmissionFacts(JobRoutine routine, JobCardSpec card, JobFacts? observed)
+    {
+        if (routine.WindowEvidence is null) return observed;
+        var window = routine.WindowEvidence();
+        // A visual routine owns its own scene checks. Window identity cannot satisfy game-fact conditions.
+        if ((card.Conditions?.Length ?? 0) == 0 && (card.Filters?.Length ?? 0) == 0) return window;
+        return window is not null && observed?.TargetId == window.TargetId ? observed : null;
+    }
     private IEnumerable<JobEligibility> Evaluate(JobFacts? facts)
     {
         foreach (var card in _state.Deck.Cards.OrderBy(c => c.Priority))
         {
-            var info = _registry[card.RoutineId].Info;
+            var routine = _registry[card.RoutineId];
+            var info = routine.Info;
+            var evidence = card.InDeck && info.Available ? AdmissionFacts(routine, card, facts) : null;
             var progress = _state.Progress.GetValueOrDefault(card.Id, new());
             string? reason = !card.InDeck ? "In collection; not dealt." : !info.Available ? info.Qualification :
                 progress.Completed >= card.Runs ? "All copies completed." : progress.Attempts >= card.AttemptLimit ? "Attempt limit reached." :
                 progress.LastAttemptUtc is { } last && _now() - last < TimeSpan.FromSeconds(card.CooldownSeconds) ? "Cooling down." :
-                JobDeckRules.FactBlock(card, _state.Deck.GameId, facts, _now(), info.WritesGame, _registry[card.RoutineId].Facts,
-                    info.WritesGame ? _writeReleasedUtc : null) ?? _registry[card.RoutineId].Eligibility?.Invoke(card, facts);
+                JobDeckRules.FactBlock(card, _state.Deck.GameId, evidence, _now(), info.WritesGame, routine.Facts,
+                    info.WritesGame ? _writeReleasedUtc : null) ?? routine.Eligibility?.Invoke(card, evidence);
             yield return new(card.Id, reason is null, reason ?? "Ready");
         }
     }
@@ -273,7 +290,7 @@ internal sealed class JobDeckService : IAsyncDisposable
             if ((_state.RunRequests?.Length ?? 0) >= 1024) throw new InvalidOperationException("This deck session reached its request-history limit. Archive its saved state before creating a new session.");
             if (_storageFailed || _active != null || _continuous || _state.PendingRunRequest != null) throw new InvalidOperationException("The deck is busy or its storage needs attention.");
             if ((_state.Deck.AttemptLimit > 0 && _state.Progress.Values.Sum(p => p.Attempts) >= _state.Deck.AttemptLimit) ||
-                (_state.Deck.DurationSeconds > 0 && _state.StartedUtc is { } start && _now() >= start.AddSeconds(_state.Deck.DurationSeconds)))
+                (_state.DeadlineUtc is { } deadline && _now() >= deadline))
             { Save(_state with { Status = "BudgetReached" }); return State; }
             Save(_state with { Status = "Observing", PendingRunRequest = requestId, LastRunRequest = requestId,
                 RunRequests = [.. _state.RunRequests ?? [], requestId], StartedUtc = _state.StartedUtc ?? _now(), Error = null });
@@ -293,7 +310,8 @@ internal sealed class JobDeckService : IAsyncDisposable
     private void Advance()
     {
         if (_active != null || _storageFailed || _closed) return;
-        if ((_state.Deck.DurationSeconds > 0 && _state.StartedUtc is { } start && _now() - start >= TimeSpan.FromSeconds(_state.Deck.DurationSeconds)) ||
+        var deadline = _state.DeadlineUtc;
+        if ((deadline is { } end && _now() >= end) ||
             (_state.Deck.AttemptLimit > 0 && _state.Progress.Values.Sum(p => p.Attempts) >= _state.Deck.AttemptLimit))
         { _continuous = false; Save(_state with { Status = "BudgetReached" }); return; }
         var facts = _observe();
@@ -311,6 +329,7 @@ internal sealed class JobDeckService : IAsyncDisposable
         }
         var card = _state.Deck.Cards.Single(c => c.Id == next.CardId);
         var routine = _registry[card.RoutineId];
+        facts = AdmissionFacts(routine, card, facts);
         var progress = _state.Progress.GetValueOrDefault(card.Id, new());
         try
         {
@@ -322,20 +341,25 @@ internal sealed class JobDeckService : IAsyncDisposable
             var prepared = routine.Prepare(JobDeckRules.Copy(card), facts);
             if (prepared.Request.WritesGame != routine.Info.WritesGame) throw new InvalidDataException("Adapter capability mismatch.");
             Save(_state with { ActiveOperation = prepared.Request.Id });
-            var secondsLeft = Math.Max(1, (int)Math.Ceiling((_state.StartedUtc!.Value.AddSeconds(_state.Deck.DurationSeconds) - _now()).TotalSeconds));
+            var request = prepared.Request;
+            if (deadline is { } limit && request.TimeoutSeconds > 0)
+            {
+                var secondsLeft = Math.Max(1, (int)Math.Ceiling((limit - _now()).TotalSeconds));
+                request = request with { TimeoutSeconds = Math.Min(request.TimeoutSeconds, secondsLeft) };
+            }
             var admittedRevision = _state.Revision;
             var admittedAt = _state.Progress[card.Id].LastAttemptUtc;
             var writeFloor = routine.Info.WritesGame ? _writeReleasedUtc : null;
-            _active = _scheduler.Submit(prepared.Request with { TimeoutSeconds = Math.Min(prepared.Request.TimeoutSeconds, secondsLeft) }, async (context, token) =>
+            _active = _scheduler.Submit(request, async (context, token) =>
             {
                 token.ThrowIfCancellationRequested();
                 var admission = Path.Combine(context.Directory, "job-card.json");
                 GameExperiments.WriteAtomic(admission, new { schemaVersion = 1, card, deckRevision = admittedRevision,
                     gameId = _state.Deck.GameId, sourceFacts = facts, operationId = context.Request.Id,
                     qualification = routine.Info.Qualification, requestedAtUtc = admittedAt });
-                if (_now() >= _state.StartedUtc!.Value.AddSeconds(_state.Deck.DurationSeconds))
+                if (deadline is { } queuedLimit && _now() >= queuedLimit)
                     return new(OperationState.TimedOut, "The deck's absolute deadline elapsed while queued.", [admission]);
-                var latest = _observe();
+                var latest = AdmissionFacts(routine, card, _observe());
                 var blocked = JobDeckRules.FactBlock(card, _state.Deck.GameId, latest, _now(), routine.Info.WritesGame, routine.Facts,
                     writeFloor) ?? routine.Eligibility?.Invoke(card, latest);
                 if (blocked != null || routine.Info.WritesGame && (latest?.TargetId != facts?.TargetId ||
@@ -382,7 +406,9 @@ internal sealed class JobDeckService : IAsyncDisposable
                 Completed = progress.Completed + (receipt.State == OperationState.Completed ? 1 : 0) };
             _active = null;
             if (receipt.State != OperationState.Completed) _continuous = false;
-            _state = _state with { ActiveCard = null, ActiveOperation = null, Status = _storageFailed ? _state.Status : _continuous ? "Running" : receipt.State == OperationState.Completed && _state.Status is not ("Stopping" or "Pausing") ? "Stopped" : "Paused" };
+            var status = _storageFailed ? _state.Status : _continuous ? "Running" :
+                receipt.State == OperationState.Completed && _state.Status is not ("Stopping" or "Pausing") ? "Stopped" : "Paused";
+            _state = _state with { ActiveCard = null, ActiveOperation = null, Status = status };
             try { Save(_state); }
             catch (IOException) { /* Storage failure is retained in memory and blocks all subsequent dispatch. */ }
             catch (UnauthorizedAccessException) { }
@@ -433,8 +459,10 @@ internal sealed class JobDeckService : IAsyncDisposable
             while (await timer.WaitForNextTickAsync(_lifetime.Token).ConfigureAwait(false))
                 lock (_gate)
                 {
-                    if (_active is not null && _state.StartedUtc is { } started && _now() >= started.AddSeconds(_state.Deck.DurationSeconds))
-                    { _continuous = false; _active.Cancel(); }
+                    // A trusted deadline-free Full Game may finish its current visit.
+                    // The deck deadline still blocks admission of another card.
+                    if (_active is { Request.TimeoutSeconds: > 0 } active && _state.DeadlineUtc is { } deadline && _now() >= deadline)
+                    { _continuous = false; active.Cancel(); }
                     AdvanceContinuous();
                 }
         }

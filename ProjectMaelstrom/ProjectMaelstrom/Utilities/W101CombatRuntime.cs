@@ -7,11 +7,12 @@ internal sealed record W101CombatEffectCandidate(int EffectType, int Parameter, 
 internal sealed record W101CombatCardCandidate(int ControlIndex, uint TemplateId, uint SpellId, string TemplateName,
     string SpellType, uint SchoolId, int Accuracy, uint EnchantmentId, bool Treasure,
     bool GrayedCandidate, bool CastableCandidate, bool? CheckedCandidate, string? Selected,
-    W101CombatEffectCandidate[] Effects);
+    W101CombatEffectCandidate[] Effects, string? RuntimeType = null);
 internal sealed record W101CombatParticipantCandidate(int ControlIndex, string OwnerId, string TemplateId,
     int TeamId, bool IsPlayer, uint SchoolId, int? Health, int? MaxHealth, bool HealthHidden,
-    Dictionary<string, int> Pips, bool SchoolPipsKnown, string? Relation);
-internal sealed record W101CombatFieldRejection(int ControlIndex, string Kind, string Reason);
+    Dictionary<string, int> Pips, bool SchoolPipsKnown, string? Relation, string? RuntimeType = null);
+internal sealed record W101CombatFieldRejection(int ControlIndex, string Kind, string Reason,
+    string? ExpectedType = null, string? ObservedType = null);
 internal sealed record W101CombatParticipantIdentity(int ControlIndex, string OwnerId, string RuntimeType);
 internal sealed record W101CombatFieldCandidates(int SchemaVersion, string LayoutId, string Qualification,
     bool? MetadataQualified, string? Phase, int? Round, string? SelectedCard,
@@ -22,6 +23,8 @@ internal sealed record W101CombatReadiness(int SchemaVersion, bool Ready, int Ca
 internal sealed record W101CombatDuelCandidates(int SchemaVersion, string LayoutId, string Qualification,
     bool? MetadataQualified, string Status, string? Reason, string? DuelId, string? Phase, int? PhaseCode,
     int? Round, string[] ParticipantOwnerIds, string? Outcome, int? WinnerTeamId, int BytesRead, int ReadCalls);
+internal sealed record W101CombatDuelContinuityCandidate(string WizardOwnerId, long AnchorUtcTicks,
+    int AnchorRound, W101CombatDuelCandidates Duel);
 
 /// <summary>Boundary between optional source-layout observations and the turn player.
 /// Candidate fields remain evidence for qualification, never an implicit cast permission.
@@ -47,6 +50,7 @@ internal static class W101CombatRuntime
         {
             if (card is null || !Bound(card.ControlIndex, "hand-descendant") || card.TemplateId == 0 ||
                 !Text(card.TemplateName) || !Text(card.SpellType) || card.Accuracy is < 0 or > 100 || card.Selected != null ||
+                card.RuntimeType is not (null or "SpellTemplate" or "TieredSpellTemplate") ||
                 card.CastableCandidate && (card.GrayedCandidate || context.Controls.Single(c => c.Index == card.ControlIndex).Enabled != true) ||
                 card.Effects is not { Length: <= 8 }) return false;
             if (card.Effects.Any(e => e is null || e.EffectType is < 0 or > 1024 || e.Target is < 0 or > 17 ||
@@ -58,6 +62,7 @@ internal static class W101CombatRuntime
             if (participant is null || !Bound(participant.ControlIndex, "combatant-container") ||
                 !Identifier(participant.OwnerId, false) || !owners.Add(participant.OwnerId) || !Identifier(participant.TemplateId, true) ||
                 participant.TeamId is < 0 or > 1024 || participant.Relation != null || !participant.SchoolPipsKnown ||
+                participant.RuntimeType is not (null or "CombatParticipant" or "ClientCombatParticipant") ||
                 participant.Pips is not { Count: 10 } || !PipNames.All(participant.Pips.ContainsKey) ||
                 participant.Pips.Any(p => p.Value is < 0 or > 7) || participant.Pips["shadow"] > 2 ||
                 participant.Pips.Where(p => p.Key != "shadow").Sum(p => p.Value) > 7) return false;
@@ -80,8 +85,19 @@ internal static class W101CombatRuntime
             }
         }
         return ValidDuel(context.DuelCandidates, owners) && fields.Rejected.All(r => r is not null && Text(r.Reason) &&
+            ValidExpectedType(r) && ValidObservedType(r) &&
             r.Kind is "card" or "participant" && Bound(r.ControlIndex, r.Kind == "card" ? "hand-descendant" : "combatant-container"));
     }
+
+    private static bool ValidExpectedType(W101CombatFieldRejection rejection) => rejection.ExpectedType is null ||
+        (rejection.Kind == "card"
+            ? rejection.ExpectedType is "SpellCheckBox" or "GraphicalSpell" or "SpellTemplate" or "SpellEffect"
+            : rejection.ExpectedType is "CombatantDataControl" or "CombatParticipant" or "PipCount");
+
+    private static bool ValidObservedType(W101CombatFieldRejection rejection) => rejection.ObservedType is null ||
+        rejection.Reason == "type-mismatch" &&
+        (rejection.Kind, rejection.ExpectedType, rejection.ObservedType) is
+            ("participant", "CombatParticipant", "ClientCombatParticipant") or ("card", "SpellTemplate", "TieredSpellTemplate");
 
     private static bool ValidDuel(W101CombatDuelCandidates? duel, HashSet<string> owners)
     {
@@ -96,6 +112,20 @@ internal static class W101CombatRuntime
             duel.Phase == phases[duel.PhaseCode.Value] && duel.Round is >= 0 and <= 10000 &&
             duel.ParticipantOwnerIds.All(p => Identifier(p, false)) && duel.ParticipantOwnerIds.Distinct().Count() == duel.ParticipantOwnerIds.Length &&
             owners.IsSubsetOf(duel.ParticipantOwnerIds);
+    }
+
+    internal static bool ValidDuelContinuity(W101CombatUiContext context, long observedUtcTicks)
+    {
+        if (context.DuelContinuityCandidate is not { } candidate) return true;
+        return context.DuelCandidates is null &&
+            (context.FieldCandidates?.Participants.Length ?? 0) == 0 &&
+            (context.FieldCandidates?.ParticipantIdentities?.Length ?? 0) == 0 &&
+            Identifier(candidate.WizardOwnerId, false) &&
+            candidate.AnchorUtcTicks > 0 && candidate.AnchorUtcTicks <= observedUtcTicks &&
+            observedUtcTicks - candidate.AnchorUtcTicks <= TimeSpan.FromMinutes(2).Ticks &&
+            candidate.AnchorRound is >= 0 and <= 10000 &&
+            candidate.Duel is { Status: "matched", Round: { } round } && round >= candidate.AnchorRound &&
+            ValidDuel(candidate.Duel, new(StringComparer.Ordinal) { candidate.WizardOwnerId });
     }
 
     internal static W101CombatReadiness Assess(W101UiTreeResult? reading, long now)

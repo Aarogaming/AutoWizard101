@@ -87,7 +87,7 @@ public sealed class W101UiTreeOperationTests : IDisposable
         Directory.CreateDirectory(_root);
         string Fixture(string name) { var path = Path.Combine(_root, name); File.WriteAllText(path, "inert fixture"); return path; }
         _launch = new(Fixture("python.exe"), Fixture("w101_ui_tree.py"), _root);
-        Fixture("wizwalker_adapter.py");
+        Fixture(W101UiTreeOperation.CommonHelperFileName);
         Fixture("w101_combat_reader.py");
         Fixture("w101_duel_reader.py");
         var image = Fixture("WizardGraphicalClient.exe");
@@ -131,7 +131,7 @@ public sealed class W101UiTreeOperationTests : IDisposable
             Assert.Same(context.Input, GameInputLease.Current);
             Assert.Throws<InvalidOperationException>(() => GameInputLease.Acquire("competitor", Locks));
             Assert.False(r.NetworkAllowed); Assert.True(r.UiTreeEnabled);
-            Assert.Contains(Path.Combine(_root, "wizwalker_adapter.py"), context.Request.Pins.Keys);
+            Assert.Contains(Path.Combine(_root, W101UiTreeOperation.CommonHelperFileName), context.Request.Pins.Keys);
             return Task.FromResult((result ?? Result)(r));
         });
 

@@ -33,7 +33,7 @@ public sealed class W101WorldGateVisitTests
     }
 
     [Theory]
-    [InlineData(true, false, 1)]
+    [InlineData(true, false, 2)]
     [InlineData(false, false, 0)]
     [InlineData(true, true, 0)]
     public async Task GateCleanupWaitsForFocusWithoutReplayingTravel(bool focusReturns, bool recovery, int expectedAttempts)

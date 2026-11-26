@@ -21,6 +21,9 @@ internal sealed record W101FairgroundsGame(string Id, string Name, string SceneP
         _ => null
     };
 
+    /// <summary>Games the routine host can play (inspection games plus migrated proven players).</summary>
+    internal static W101FairgroundsGame? ForPlay(string id) => id == "potion-motion" ? PotionMotion : ForInspection(id);
+
     internal string Instructions => ScenePrefix + "Instructions";
     internal string Board => ScenePrefix + "Board";
     internal string Scores => ScenePrefix + "Scores";
@@ -29,6 +32,7 @@ internal sealed record W101FairgroundsGame(string Id, string Name, string SceneP
     internal ModuleAction Select => Click($"select-{Id}", $"fairgrounds.selector.{Id}");
     internal ModuleAction Play => Click($"play-{Id}", $"fairgrounds.{Id}.play");
     internal ModuleAction Close => Click($"close-{Id}", $"fairgrounds.{Id}.close");
+    internal ModuleAction NextPage => Click($"next-page-{Id}", $"fairgrounds.{Id}.next-page");
     internal ModuleAction ContinueRewards => Click($"continue-{Id}-rewards", $"fairgrounds.{Id}.continue-rewards");
 
     private static ModuleAction Click(string action, string control) =>

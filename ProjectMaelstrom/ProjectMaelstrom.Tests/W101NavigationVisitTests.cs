@@ -68,14 +68,14 @@ public sealed class W101NavigationVisitTests : IDisposable
         await using var scheduler = new OperationScheduler(Path.Combine(_root, "runs"), Path.Combine(_root, "locks"));
         var result = await scheduler.Submit(job.Request, job.Execute).Completion;
         Assert.Equal(OperationState.Completed, result.State);
-        Assert.Equal(1, pulses); Assert.Equal(2, idleCalls); Assert.Equal(resume ? 1 : 0, resumes);
+        Assert.Equal(1, pulses); Assert.Equal(3, idleCalls); Assert.Equal(resume ? 1 : 0, resumes);
         using var report = JsonDocument.Parse(File.ReadAllText(Assert.Single(result.Artifacts)));
-        Assert.Equal(4, report.RootElement.GetProperty("stages").GetArrayLength());
+        Assert.Equal(5, report.RootElement.GetProperty("stages").GetArrayLength());
     }
 
     [Theory]
-    [InlineData("between-stages", true, 1)]
-    [InlineData("before-idle", true, 1)]
+    [InlineData("between-stages", true, 2)]
+    [InlineData("before-idle", true, 2)]
     [InlineData("keyboard-stop", false, 0)]
     public async Task FocusPauseResumesReleasedCheckpointsWithoutReplayingBody(string scenario, bool expectedComplete, int expectedIdle)
     {
@@ -119,16 +119,17 @@ public sealed class W101NavigationVisitTests : IDisposable
         string Make(string name) { var path = Path.Combine(_root, name); File.WriteAllText(path, "inert"); return path; }
         _launch = new(Make("python.exe"), Make("w101_ui_tree.py"), _root);
         Make("wizwalker_adapter.py");
+        Make(W101UiTreeOperation.CommonHelperFileName);
         var image = Make("WizardGraphicalClient.exe");
         _target = W101QuestConversationTests.Target with { ImagePath = image, ImageSha256 = GameExperiments.Digest(image) };
     }
 
     [Theory]
-    [InlineData("success", "Completed", true, 3)]
-    [InlineData("pulse-rejected", "Failed", true, 3)]
-    [InlineData("pulse-clean-error", "Failed", true, 3)]
-    [InlineData("pulse-timeout", "Failed", true, 3)]
-    [InlineData("wake-rejected", "Failed", true, 2)]
+    [InlineData("success", "Completed", true, 4)]
+    [InlineData("pulse-rejected", "Failed", true, 4)]
+    [InlineData("pulse-clean-error", "Failed", true, 4)]
+    [InlineData("pulse-timeout", "Failed", true, 4)]
+    [InlineData("wake-rejected", "Failed", true, 3)]
     [InlineData("idle-rejected", "Failed", false, 3)]
     [InlineData("takeover", "Failed", false, 2)]
     [InlineData("unclean-pulse", "CleanupFailed", false, 2)]

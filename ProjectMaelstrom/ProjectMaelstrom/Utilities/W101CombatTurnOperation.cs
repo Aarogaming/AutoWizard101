@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace ProjectMaelstrom.Utilities;
 
 internal enum W101CombatPhase { Unknown, Loading, Planning, Targeting, Resolving, Victory, Defeat, Submitted }
-internal enum W101CombatControlRole { Card, Enemy, Self, Pass }
+internal enum W101CombatControlRole { Card, Enemy, Self, Pass, Flee }
 internal enum W101CombatPlanKind { Card, Pass }
 internal enum W101CombatActionOutcome { SpellCast, SpellFizzled, PassConfirmed }
 
@@ -38,7 +38,9 @@ internal sealed record W101CombatTurnRuntime(Func<WizwalkerTarget, bool> IsCurre
     Func<OperationContext, WizwalkerTarget, int, CancellationToken, Task<W101CombatSnapshot>> Read,
     Func<W101CombatSnapshot, CancellationToken, Task<W101CombatTurnPlan?>> Plan,
     Func<W101CombatDispatch, OperationContext, Func<bool>, CancellationToken, Task<RoutineReceipt>> Dispatch,
-    Func<double> Clock, Func<long> UtcTicks, Func<int, CancellationToken, Task> Delay);
+    Func<double> Clock, Func<long> UtcTicks, Func<int, CancellationToken, Task> Delay,
+    Func<CancellationToken, Task<bool>>? Resume = null,
+    Func<W101CombatSnapshot, bool>? CanRecoverWithoutPlan = null);
 
 /// <summary>One bounded, observed combat turn under the existing scheduler/control owner.
 /// The caller must qualify the observation, planner and input bindings independently.
@@ -46,16 +48,19 @@ internal sealed record W101CombatTurnRuntime(Func<WizwalkerTarget, bool> IsCurre
 internal static class W101CombatTurnOperation
 {
     internal const string Id = "w101.combat-turn";
-    internal const string Version = "w101-combat-turn-v2";
+    internal const string Version = "w101-combat-turn-v3";
     internal const string SelectCard = "combat.select-card";
     internal const string SelectTarget = "combat.select-target";
+    internal const string DiscardCard = "combat.discard-card";
     internal const string Pass = "combat.pass";
+    internal const string Flee = "combat.flee";
+    internal const string NextRoundWithoutAction = "combat-next-round-observed-action-unverified";
     private const int MaximumControls = 32, MaximumPlannerBytes = 65536;
 
     internal static PreparedDeckJob Prepare(WizwalkerTarget target, bool enableCombatActions,
         W101CombatTurnRuntime runtime, W101CombatTurnLimits? limits = null,
         IReadOnlyDictionary<string, string>? sourcePins = null,
-        Func<W101CombatSnapshot, bool>? scope = null)
+        Func<W101CombatSnapshot, bool>? scope = null, bool continueOnNextRound = false)
     {
         if (!enableCombatActions) throw new InvalidOperationException("Combat actions are disabled; enable one qualified turn explicitly.");
         ArgumentNullException.ThrowIfNull(runtime);
@@ -72,11 +77,12 @@ internal static class W101CombatTurnOperation
         var request = OperationRequestSnapshot.Freeze(new(Guid.NewGuid().ToString("N"), Id, Version,
             limits.TimeoutSeconds + 5, true, W101QuestStep.TargetBinding(target), pins));
         var frozenLimits = limits;
-        return new(request, (context, token) => RunAsync(context, target, frozenLimits, runtime, scope, token));
+        return new(request, (context, token) => RunAsync(context, target, frozenLimits, runtime, scope, continueOnNextRound, token));
     }
 
     private static async Task<OperationOutcome> RunAsync(OperationContext context, WizwalkerTarget target,
-        W101CombatTurnLimits limits, W101CombatTurnRuntime runtime, Func<W101CombatSnapshot, bool>? scope, CancellationToken token)
+        W101CombatTurnLimits limits, W101CombatTurnRuntime runtime, Func<W101CombatSnapshot, bool>? scope,
+        bool continueOnNextRound, CancellationToken token)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(limits.TimeoutSeconds));
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token);
@@ -113,6 +119,7 @@ internal static class W101CombatTurnOperation
         }
         async Task<W101CombatSnapshot> ReadAsync()
         {
+            if (!Ready() && runtime.Resume is { } resume) await resume(token).ConfigureAwait(false);
             RequireReady();
             if (reads >= limits.MaximumReads) throw new InvalidOperationException("combat-read-budget-exceeded");
             W101CombatSnapshot read;
@@ -128,6 +135,9 @@ internal static class W101CombatTurnOperation
                 throw new InvalidDataException("combat-observer-cleanup-unconfirmed");
             }
             read = Freeze(read);
+            if (!Ready() && runtime.Resume is { } resumeAfterRead && await resumeAfterRead(token).ConfigureAwait(false))
+                read = new(Guid.NewGuid().ToString("N"), target, null, null, read.GeometryId, runtime.UtcTicks(),
+                    W101CombatPhase.Unknown, [], CleanupConfirmed: true);
             RequireReady();
             Validate(read, target, runtime.UtcTicks(), limits.MaximumAgeMilliseconds);
             if (!readIds.Add(read.Id)) throw new InvalidDataException("combat-observation-replayed");
@@ -147,8 +157,7 @@ internal static class W101CombatTurnOperation
         }
         try
         {
-            RequireReady();
-            while (reads < limits.MaximumReads && Ready())
+            while (reads < limits.MaximumReads)
             {
                 var read = await ReadAsync().ConfigureAwait(false);
                 if (read.Phase is W101CombatPhase.Loading or W101CombatPhase.Unknown)
@@ -183,6 +192,7 @@ internal static class W101CombatTurnOperation
                     if (proposal is null)
                     {
                         reason = "combat-plan-unavailable";
+                        if (runtime.CanRecoverWithoutPlan?.Invoke(read) == true) break;
                         await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);
                         continue;
                     }
@@ -220,6 +230,15 @@ internal static class W101CombatTurnOperation
                     }
                 }
                 bool verified = sentFinal && verifiedAction is not null && (newRound || victory);
+                if (continueOnNextRound && sentFinal && newRound && verifiedAction is null &&
+                    read.PlayerSubjectId == opening.PlayerSubjectId && read.Controls.Any(control =>
+                        control.SubjectId == read.PlayerSubjectId && control.Role == W101CombatControlRole.Self && control.Alive == true))
+                {
+                    // The new round has its own plan and input. Do not retry or credit the previous action.
+                    RequireReady();
+                    reason = NextRoundWithoutAction;
+                    break;
+                }
                 var scene = verified ? "TurnVerified" : read.Phase == W101CombatPhase.Targeting &&
                     read.SelectedCardSubjectId == plan!.ControlSubjectId ? "CardSelected" :
                     read.Phase == W101CombatPhase.Planning ? "Ready" : "Unknown";

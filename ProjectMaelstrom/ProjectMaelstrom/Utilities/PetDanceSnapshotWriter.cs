@@ -32,7 +32,11 @@ internal sealed class PetDanceSnapshotWriter
 
     public bool TrySave(Bitmap image, string path)
     {
-        if (_accepted >= 64 || Error != null) { Interlocked.Increment(ref _skipped); return false; }
+        if (_accepted >= 64 || Error != null || _queue.Reader.Count >= 2)
+        {
+            Interlocked.Increment(ref _skipped);
+            return false;
+        }
         var owned = (Bitmap)image.Clone();
         if (_queue.Writer.TryWrite(new(owned, path))) { _accepted++; return true; }
         owned.Dispose(); Interlocked.Increment(ref _skipped); return false;

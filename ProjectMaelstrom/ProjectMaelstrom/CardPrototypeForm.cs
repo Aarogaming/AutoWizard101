@@ -19,10 +19,12 @@ internal sealed class CardPrototypeForm : Form
     private CardPrototypeDocument _document;
     private JobCardView? _view;
     private bool _dirty, _busy;
+    private readonly bool _openSettings;
     private readonly Button _test = new() { Text = "Test configured action", AutoSize = true };
     protected override bool ShowWithoutActivation { get; }
 
-    internal CardPrototypeForm(string dataRoot, string gameId = "wizard101", bool showWithoutActivation = false)
+    internal CardPrototypeForm(string dataRoot, string gameId = "wizard101", bool showWithoutActivation = false,
+        JobCardSpec? initialCard = null)
     {
         ShowWithoutActivation = showWithoutActivation;
         _dataRoot = Path.GetFullPath(dataRoot); _gameId = gameId; _library = Path.Combine(_dataRoot, "card-prototypes");
@@ -35,7 +37,10 @@ internal sealed class CardPrototypeForm : Form
         if (_actionChoices.Length == 0) throw new InvalidOperationException("This workspace has no catalog actions.");
         _actions.Items.AddRange(_actionChoices.Select(info => (object)info.Title));
         _actions.SelectedIndex = Math.Max(0, Array.FindIndex(_actionChoices, info => info.Id == "review.routine"));
-        _document = CardPrototype.Create(_actionChoices[_actions.SelectedIndex].Id, gameId, "My prototype", _routines);
+        _document = initialCard is null
+            ? CardPrototype.Create(_actionChoices[_actions.SelectedIndex].Id, gameId, "My prototype", _routines)
+            : CardPrototype.FromDeckCard(gameId, initialCard, _routines);
+        _openSettings = initialCard is not null;
         _toolbar.Controls.Add(_actions);
         AddButton("New card", () =>
         {
@@ -89,6 +94,12 @@ internal sealed class CardPrototypeForm : Form
         SetDocument(_document, false); WorkspaceTheme.Apply(this); FitHelp();
     }
 
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        if (_openSettings) _view?.PreviewFlip();
+    }
+
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
@@ -123,7 +134,7 @@ internal sealed class CardPrototypeForm : Form
             card => Try(() => SetDocument(_document with { Card = card with { InDeck = false } }, true)),
             () => Try(() => SetDocument(_document with { Card = _document.Card with
             { Id = Guid.NewGuid().ToString("N"), Title = _document.Card.Title[..Math.Min(90, _document.Card.Title.Length)] + " copy", InDeck = false } }, true)),
-            CardPrototype.Facts(_document, _routines), prototypeMode: true);
+            CardPrototype.Facts(_document, _routines), prototypeMode: true, dataRoot: _dataRoot);
         _view.SetStatus(new(), new(_document.Card.Id, false, "Unqualified prototype; no execution permission."));
         _preview.Controls.Add(_view);
         _actions.SelectedIndex = Array.FindIndex(_actionChoices, info => info.Id == _document.Card.RoutineId);

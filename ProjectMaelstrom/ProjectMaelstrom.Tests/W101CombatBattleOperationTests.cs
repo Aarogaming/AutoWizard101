@@ -309,6 +309,40 @@ public sealed class W101CombatBattleOperationTests : IDisposable
     }
 
     [Fact]
+    public async Task FreshNextRoundContinuesWithoutCreditOrRetryForThePreviousAction()
+    {
+        var runtime = Runtime(TwoTurns, alter: (snapshot, index) => index == 2 ? snapshot with { ActionObserved = null } : snapshot);
+        int idleActions = 0;
+        var receipt = await Run(runtime, recovery: Recovery(_ => (false, "wizard-1"), () => idleActions++));
+        var report = Report(receipt);
+
+        Assert.Equal(OperationState.Unknown, receipt.State);
+        Assert.Equal("combat-battle-victory-observed-action-unverified", receipt.Message);
+        Assert.Equal(new[] { 1, 1, 2, 2 }, _plannedRounds);
+        Assert.Equal(new[] { "pass", "spell-round-2" }, _sent.Select(action => action.Control.SubjectId));
+        Assert.Equal(1, report.GetProperty("unattributedTurns").GetInt32());
+        Assert.Equal(1, report.GetProperty("verifiedActions").GetInt32());
+        Assert.True(report.GetProperty("victoryObserved").GetBoolean());
+        Assert.False(report.GetProperty("battleVerified").GetBoolean());
+        Assert.True(report.GetProperty("nativeIdleVerified").GetBoolean());
+        Assert.Equal(1, idleActions);
+    }
+
+    [Fact]
+    public async Task RoundAdvanceWithoutTheLivingWizardCannotContinueAnUnattributedTurn()
+    {
+        var runtime = Runtime([(W101CombatPhase.Planning, 1), (W101CombatPhase.Planning, 1), (W101CombatPhase.Planning, 2)],
+            alter: (snapshot, index) => index >= 2 ? snapshot with { PlayerSubjectId = null } : snapshot,
+            observeActions: false);
+        var receipt = await Run(runtime, new(MaximumReads: 6));
+
+        Assert.Equal(OperationState.Unknown, receipt.State);
+        Assert.Single(_sent);
+        Assert.Equal(new[] { 1, 1 }, _plannedRounds);
+        Assert.Equal(0, Report(receipt).GetProperty("unattributedTurns").GetInt32());
+    }
+
+    [Fact]
     public async Task TotalReadBudgetIncludesEveryTurnAndDoesNotRestart()
     {
         var receipt = await Run(Runtime(TwoTurns), new(MaximumReads: 4));

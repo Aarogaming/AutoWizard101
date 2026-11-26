@@ -29,6 +29,16 @@ internal static class W101WorldGateVisit
         var baseRequest = options?.ReturnHome == true
             ? W101NavigationVisit.Prepare(session, launch, enabled, "W", 40, measurePose: true).Request
             : W101IdleCycleOperation.Prepare(session, launch, enabled).Request;
+        var loadingWorker = Path.Combine(Path.GetDirectoryName(launch.Worker)!, "wizwalker_adapter.py");
+        if (travelCurrent || options is not null)
+        {
+            var digest = GameExperiments.Digest(loadingWorker);
+            if (!digest.Equals(WizwalkerOperation.WorkerSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The reviewed loading observer changed.");
+            var pins = new Dictionary<string, string>(baseRequest.Pins, StringComparer.OrdinalIgnoreCase)
+            { [Path.GetFullPath(loadingWorker)] = digest };
+            baseRequest = baseRequest with { Pins = pins };
+        }
         var request = baseRequest with
         { Operation = options is not null ? W101TravelCard.Id : travelCurrent ? "w101.world-gate-travel-current" : closeOnly ? "w101.world-gate-close" : "w101.world-gate-inspect", Version = "w101-world-gate-v3", TimeoutSeconds = options is null ? 110 : 300 };
         return new(request, async (context, token) =>
@@ -165,7 +175,7 @@ internal static class W101WorldGateVisit
                 GameExperiments.WriteAtomic(Path.Combine(context.Directory, "travel-receipt.json"), travel);
                 if (!travel.Accepted || !travel.InputReleased) return new(OperationState.Failed, "World travel input rejected.", [context.Directory]);
                 var index = 0;
-                var loadingLaunch = launch with { Worker = Path.Combine(Path.GetDirectoryName(launch.Worker)!, "wizwalker_adapter.py") };
+                var loadingLaunch = launch with { Worker = loadingWorker };
                 async Task<bool?> Loading(CancellationToken ct)
                 {
                     var owner = Stage("transition-" + index++);

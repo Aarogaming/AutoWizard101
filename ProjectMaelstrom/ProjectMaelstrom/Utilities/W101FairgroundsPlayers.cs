@@ -59,6 +59,32 @@ internal sealed class FairgroundsInputGate(FairgroundsPlayContext context, strin
     }
 }
 
+/// <summary>Framework end-of-round detection for every player (previously each card guessed from its own
+/// colours, and High Scores art fooled both Skull Riders and Doodle Doug). The shared PLAY! and close X
+/// templates on the full frame mean a panel (High Scores, instructions) has replaced the board.
+/// Checked at most every <paramref name="intervalMs"/>; two consecutive hits confirm.</summary>
+internal sealed class FairgroundsEndProbe(double intervalMs = 500) : IDisposable
+{
+    private readonly W101FairgroundsPanel? _panel = W101FairgroundsPanel.TryLoadDefault();
+    private double _lastCheckMs = double.NegativeInfinity;
+    private int _hits;
+
+    internal bool Available => _panel is not null;
+
+    /// <summary>Feed every captured frame; returns true once a panel is confirmed on two checks.</summary>
+    internal bool PanelShown(CaptureFrameViews frame, double stamp)
+    {
+        if (_panel is null || stamp - _lastCheckMs < intervalMs) return _hits >= 2;
+        _lastCheckMs = stamp;
+        using var whole = frame.Copy(CaptureView.Real);
+        var buttons = whole is null ? null : _panel.Read(whole);
+        _hits = buttons is { Play: not null, Close: not null } ? _hits + 1 : 0;
+        return _hits >= 2;
+    }
+
+    public void Dispose() => _panel?.Dispose();
+}
+
 /// <summary>A round's result: frames observed, and whether the game reached its own end screen.</summary>
 internal sealed record FairgroundsPlayResult(int Frames, bool NaturalResult);
 
@@ -74,7 +100,14 @@ internal interface IFairgroundsGamePlayer
 /// records its board so a player can be built from the frames.</summary>
 internal static class W101FairgroundsPlayers
 {
-    private static readonly IFairgroundsGamePlayer[] Players = [new SkullRidersPlayer()];
+    private static readonly IFairgroundsGamePlayer[] Players = [new SkullRidersPlayer(), new DoodleDougPlayer()];
+
+    private sealed class DoodleDougPlayer : IFairgroundsGamePlayer
+    {
+        public W101FairgroundsGame Game => W101FairgroundsGame.DoodleDoug;
+        public Task<FairgroundsPlayResult> PlayAsync(FairgroundsPlayContext context, CancellationToken token) =>
+            W101DoodleDougPlay.RunAsync(context, token);
+    }
 
     internal static IFairgroundsGamePlayer? For(W101FairgroundsGame game) => Players.FirstOrDefault(player => player.Game == game);
 

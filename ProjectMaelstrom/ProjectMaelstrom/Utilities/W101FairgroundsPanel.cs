@@ -18,13 +18,16 @@ internal sealed class W101FairgroundsPanel : IDisposable
     // The High Scores page draws its own PLAY! button 4 px left (scores 0.58 against the instructions one).
     internal static readonly Rectangle ScoresPlayAt = Rectangle.FromLTRB(1193, 1027, 1344, 1059);
     internal static readonly Rectangle CloseAt = Rectangle.FromLTRB(1704, 1024, 1761, 1078);
+    // Multi-page instructions: the red next-page arrow (1.00 on every multi-page game, 0.04 on single-page ones).
+    internal static readonly Rectangle NextAt = Rectangle.FromLTRB(1710, 790, 1756, 836);
     private const int Drift = 12;
 
-    internal sealed record Buttons(RectangleF? Play, RectangleF? Close, double PlayScore, double CloseScore);
+    internal sealed record Buttons(RectangleF? Play, RectangleF? Close, double PlayScore, double CloseScore, RectangleF? Next = null);
 
     private readonly Mat _play;
     private readonly Mat? _scoresPlay;
     private readonly Mat _close;
+    private readonly Mat? _next;
 
     internal W101FairgroundsPanel(string directory)
     {
@@ -32,6 +35,8 @@ internal sealed class W101FairgroundsPanel : IDisposable
         var scores = Path.Combine(directory, "play-scores.png");
         _scoresPlay = File.Exists(scores) ? Load(scores, ScoresPlayAt.Size) : null;
         _close = Load(Path.Combine(directory, "close.png"), CloseAt.Size);
+        var next = Path.Combine(directory, "next.png");
+        _next = File.Exists(next) ? Load(next, NextAt.Size) : null;
     }
 
     /// <summary>Templates ship with the app under Resources/Templates/Fairgrounds.</summary>
@@ -70,7 +75,8 @@ internal sealed class W101FairgroundsPanel : IDisposable
         var (play, playScore) = Best(source, _play, PlayAt);
         if (play is null && _scoresPlay is not null) (play, playScore) = Best(source, _scoresPlay, ScoresPlayAt);
         var (close, closeScore) = Best(source, _close, CloseAt);
-        return new(play, close, playScore, closeScore);
+        var nextPage = _next is null ? null : Best(source, _next, NextAt).Bounds;
+        return new(play, close, playScore, closeScore, nextPage);
     }
 
     private static (RectangleF? Bounds, double Score) Best(Mat source, Mat template, Rectangle at)
@@ -86,5 +92,6 @@ internal sealed class W101FairgroundsPanel : IDisposable
         _play.Dispose();
         _scoresPlay?.Dispose();
         _close.Dispose();
+        _next?.Dispose();
     }
 }

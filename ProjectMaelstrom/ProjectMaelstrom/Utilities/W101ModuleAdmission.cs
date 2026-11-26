@@ -11,14 +11,13 @@ internal static class W101ModuleAdmission
         W101RoutineIdleRuntime? idleRuntime = null)
     {
         if (!enabled) throw new InvalidOperationException("Enable the optional W101 module actions first.");
-        var helper = Path.Combine(Path.GetDirectoryName(launch.Worker)!, "wizwalker_adapter.py");
-        if (validation is null && !GameExperiments.Digest(helper).Equals(WizwalkerOperation.WorkerSha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("The reviewed module observation helper changed.");
+        var helper = W101UiTreeOperation.CommonHelperPath(launch);
+        var helperDigest = W101UiTreeOperation.CommonHelperDigest(helper, verify: validation is null);
         var admitted = WizwalkerOperation.Prepare(session, launch, validation,
             ModuleOperation.OwnedId, ModuleOperation.Version, W101UiTreeOperation.WorkerSha256);
         var pins = new Dictionary<string, string>(admitted.Pins, StringComparer.OrdinalIgnoreCase)
         {
-            [Path.GetFullPath(helper)] = GameExperiments.Digest(helper)
+            [helper] = helperDigest
         };
         var job = W101ModuleOperation.Prepare(mode, session.Target, binding, enabled, runtime,
             maximumReadings, timeoutSeconds, expectedPrompt);

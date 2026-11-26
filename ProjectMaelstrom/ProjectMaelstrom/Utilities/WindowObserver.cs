@@ -10,9 +10,17 @@ using Windows.Storage.Streams;
 
 namespace ProjectMaelstrom.Utilities;
 
-internal sealed record CapturedWindowFrame(Bitmap Image, TimeSpan? CaptureTime) : IDisposable
+internal sealed class CapturedWindowFrame(Bitmap image, TimeSpan? captureTime, Action? release = null) : IDisposable
 {
-    public void Dispose() => Image.Dispose();
+    private int _disposed;
+    public Bitmap Image { get; } = image;
+    public TimeSpan? CaptureTime { get; } = captureTime;
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        try { Image.Dispose(); }
+        finally { release?.Invoke(); }
+    }
 }
 
 internal sealed class CapturedWindowPixels(byte[] bgra, int width, int height, TimeSpan? captureTime, Action<byte[]> release) : IDisposable
@@ -23,6 +31,26 @@ internal sealed class CapturedWindowPixels(byte[] bgra, int width, int height, T
     public int Height { get; } = height;
     public TimeSpan? CaptureTime { get; } = captureTime;
     public void Dispose() => Interlocked.Exchange(ref _release, null)?.Invoke(Bgra);
+
+    /// <summary>Transfers ownership of these pixels to a frame. Its bitmap is
+    /// valid until that frame is disposed.</summary>
+    internal CapturedWindowFrame TransferToBitmap()
+    {
+        var returnBuffer = Interlocked.Exchange(ref _release, null) ?? throw new ObjectDisposedException(nameof(CapturedWindowPixels));
+        GCHandle pinned = default;
+        try
+        {
+            pinned = GCHandle.Alloc(Bgra, GCHandleType.Pinned);
+            var bitmap = new Bitmap(Width, Height, checked(Width * 4), PixelFormat.Format32bppArgb, pinned.AddrOfPinnedObject());
+            return new(bitmap, CaptureTime, () => { pinned.Free(); returnBuffer(Bgra); });
+        }
+        catch
+        {
+            if (pinned.IsAllocated) pinned.Free();
+            returnBuffer(Bgra);
+            throw;
+        }
+    }
 }
 
 /// <summary>Captures only an explicitly selected HWND through Windows Graphics Capture.</summary>
@@ -74,7 +102,7 @@ internal sealed class WindowObserver : IAsyncDisposable
             if (_disposed) return;
             if (_surfaceReceiver == null)
             {
-                try { _frameAvailable.Release(); } catch (SemaphoreFullException) { }
+                if (_frameAvailable.CurrentCount == 0) _frameAvailable.Release();
                 return;
             }
             Direct3D11CaptureFrame? frame = null;
@@ -143,10 +171,17 @@ internal sealed class WindowObserver : IAsyncDisposable
         return frame?.Image;
     }
 
-    public async Task<CapturedWindowFrame?> ReadTimestampedAsync(bool latestOnly = false)
+    public async Task<CapturedWindowFrame?> ReadTimestampedAsync(bool latestOnly = false,
+        Func<double, bool>? acceptTimestamp = null, bool borrowPixels = false)
     {
-        using var frame = await ReadPixelsAsync(latestOnly);
+        var frame = await ReadPixelsAsync(latestOnly, acceptTimestamp);
         if (frame == null) return null;
+        if (borrowPixels)
+        {
+            try { return frame.TransferToBitmap(); }
+            catch { frame.Dispose(); throw; }
+        }
+        using var ownedPixels = frame;
         var bitmap = new Bitmap(frame.Width, frame.Height, PixelFormat.Format32bppArgb);
         try
         {
@@ -158,7 +193,8 @@ internal sealed class WindowObserver : IAsyncDisposable
         catch { bitmap.Dispose(); throw; }
     }
 
-    public async Task<CapturedWindowPixels?> ReadPixelsAsync(bool latestOnly = false)
+    public async Task<CapturedWindowPixels?> ReadPixelsAsync(bool latestOnly = false,
+        Func<double, bool>? acceptTimestamp = null)
     {
         await _gate.WaitAsync();
         try
@@ -176,6 +212,8 @@ internal sealed class WindowObserver : IAsyncDisposable
             if (frame == null) return null;
             if (frame.ContentSize.Width != _size.Width || frame.ContentSize.Height != _size.Height)
                 throw new InvalidOperationException("Game size changed. Reconnect to refresh the capture area.");
+            var stamp = frame.SystemRelativeTime;
+            if (acceptTimestamp is not null && !acceptTimestamp(stamp.TotalMilliseconds)) return null;
             using var pixels = await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface);
             var length = checked((uint)(_size.Width * _size.Height * 4));
             var buffer = _copyBuffer ??= new Windows.Storage.Streams.Buffer(length);
@@ -185,7 +223,8 @@ internal sealed class WindowObserver : IAsyncDisposable
             try
             {
                 using (var reader = DataReader.FromBuffer(buffer)) reader.ReadBytes(bytes);
-                return new CapturedWindowPixels(bytes, _size.Width, _size.Height, frame.SystemRelativeTime, ReturnPixels);
+                OperationPerformance.Observe(OperationTimingStage.CaptureToPixels, stamp.TotalMilliseconds, FrameTimeline.TimestampMs());
+                return new CapturedWindowPixels(bytes, _size.Width, _size.Height, stamp, ReturnPixels);
             }
             catch { ReturnPixels(bytes); throw; }
         }

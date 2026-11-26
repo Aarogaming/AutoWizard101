@@ -7,22 +7,54 @@ internal sealed record W101CombatHandAnchor(string Text, RectangleF Bounds);
 internal static class W101CombatHandAnchors
 {
     internal const int ReferenceWidth = 1280;
-    private static readonly Glyph Pass = new(32, 11, false, "HwCAQP9g4Hj/YfB9x2FwPMfx8Dz/8fF4/7jj8T/8w+EH/MPxBxzneQYM53g=");
+    private const string PassMask = "HwCAQP9g4Hj/YfB9x2FwPMfx8Dz/8fF4/7jj8T/8w+EH/MPxBxzneQYM53g=";
+    private static readonly Glyph Pass = new(32, 11, false, PassMask);
+    private static readonly Glyph HoveredPass = new(32, 11, true, PassMask);
     private static readonly Glyph Flee = new(25, 11, false, "/wAg/B//ez3+d3ic4fM478fx3ofjvAfHOQ+e/x58/xt4/gc=");
     private static readonly Glyph Cue = new(151, 15, true, "EAAAAAAAAAAAAAAAAAAAAAAAAB4AAAAKIAAAAIADAAAAPAQAAAAPAAKAABgAAADAAQAIADIAAACQB8BjQODNIw8A4AAAjgOxOMY4zwGASMDTpAEAAGAAACKB0IaQlgQAQAQAPHoAAAAAAAARQGgiQAECACASgAYJAAAAAACACCA0FKIAPwAQDXySJCUAAPwAQCCQg1Ja0B8ACAEEAAwBAgB+AAAI+IAQArAPAAAAAAAAAACAPwAAAAAAAADABwAAAAIAAAAAgB8AAAAAAAAA4AcAAAAAAAAAAMAPAAAAAAAAAPADAAAAAAAAAADgBwAAAAAAAAD4AQAAAAAAAAAA4AcAAAAAAAAAOAAAAAAAAAAAAMABAAAAAAAAAAA=");
     private static readonly Glyph Deck = new(22, 6, false, "BAACYOce1KSEFcjOxzsgAAA=");
+    private static readonly Glyph SmallWindowCue = new(181, 19, true, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPAAAAGIAAAAAAcAAAAAAEAAAAgAEA4AGAAAAAEAAQAAAPAAABgAIAAAAwAAA8ABAACACCIAMA4AEAIAAQAQAwAAYAgAcAQgEDTTRlAAA8AACGAkKTFOXZAABwAEBEAJJJEgwAgAcAgMhAaEKQJBkAAAAAiAiACjmCAQAAAACQEQiNCJMQAwAAAAARAVAgQTAAAAAAADIDoWFhEmIAwD8AIBKYySRLBgCAfwBAJCA2qMmCDAD4BwBAAAAAAAAQAPAPAAAAOAAEAAAIAP8AAAAAAAAAAAEA/gEAAAAAAAAAAADAPwAAAAAAAAAAAMA/AAAAAAAAAAAAAPgHAAAAAAAAAAAA+A8AAAAAAAAAAAAA/wAAAAAAAAAAAAD+AQAAAAAAAAAAAMAfAAAAAAAAAAAAgD8AAAAAAAAAAAAA8AMAAAAAAAAAAADgAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==");
 
-    internal static W101CombatHandAnchor[] Read(Bitmap image)
+    private static readonly Glyph CueLeft = Cue.Slice(0, 75);
+    private static readonly Glyph CueRight = Cue.Slice(75, 76);
+
+    internal static W101CombatHandAnchor[] Read(Bitmap image, bool advisory = false)
     {
         var y = (image.Height - 690) / 2;
-        if (Find(image, Pass, new(482, 386 + y, 45, 41), .55) is not { } pass ||
-            Find(image, Flee, new(727, 386 + y, 45, 41), .50) is not { } flee ||
-            Find(image, Cue, new(533, 279 + y, 65, 41), .40) is not { } cue ||
-            Find(image, Deck, new(340, 326 + y, 283, 41), .41) is not { } deck)
+        var passSearch = new Rectangle(482, 386 + y, 45, 41);
+        if ((Find(image, Pass, passSearch, .55) ?? Find(image, HoveredPass, passSearch, .55)) is not { } pass)
             return [];
-        return [new("Pass", pass), new("Flee", flee), new("Cards", deck),
-            new("Select", new RectangleF(cue.Left + 14, cue.Top, 30, 10)),
-            new("Discard", new RectangleF(cue.Left + 107, cue.Top, 40, 10))];
+        var deck = Find(image, Deck, new(340, 326 + y, 283, 41), .41);
+        if (deck is null && !advisory) return [];
+        var known = new List<W101CombatHandAnchor> { new("Pass", pass) };
+        if (deck is { } deckLabel) known.Add(new("Cards", deckLabel));
+        var flee = Find(image, Flee, new(727, 386 + y, 45, 41), .50);
+        var cue = Find(image, Cue, new(533, 279 + y, 65, 41), .40) ??
+            Find(image, SmallWindowCue, new(535, 292 + y, 27, 26), .53);
+        if (flee is { } button && cue is { } instruction)
+            return [.. known, new("Flee", button),
+                new("Select", new RectangleF(instruction.Left + 14, instruction.Top, 30, 10)),
+                new("Discard", new RectangleF(instruction.Left + 107, instruction.Top, 40, 10))];
+        if (!advisory) return [];
+
+        // A preview can cover a word or a footer button. Use the full
+        // instruction when available, otherwise rely on both footer labels.
+        if (cue is { } full)
+            return [.. known, new("Full instruction", full)];
+        if (flee is not { } visibleFlee) return [];
+        var left = Find(image, CueLeft, new(533, 279 + y, 65, 41), .45);
+        var right = Find(image, CueRight, new(608, 279 + y, 65, 41), .37);
+        var gap = visibleFlee.Left + visibleFlee.Width / 2f - (pass.Left + pass.Width / 2f);
+        var cueTop = (pass.Top + visibleFlee.Top) / 2f - gap * .44f;
+        var cueLeft = (pass.Left + pass.Width / 2f + visibleFlee.Left + visibleFlee.Width / 2f) / 2 - 75;
+        bool Fits(Rectangle candidate, int offset) => Math.Abs(candidate.X - offset - cueLeft) <= 8 &&
+            Math.Abs(candidate.Y - cueTop) <= 6;
+        if (left is { } l && Fits(l, 0)) cueTop = l.Y;
+        else if (right is { } r && Fits(r, 75)) cueTop = r.Y;
+        // The footer estimates the row only. The advisory caller still has to
+        // find a tall preview and enough resting slots before accepting it.
+        return [.. known, new("Flee", visibleFlee),
+            new("Partial instruction", new RectangleF(cueLeft, cueTop, 151, 10))];
     }
 
     private static Rectangle? Find(Bitmap image, Glyph glyph, Rectangle search, double minimum)
@@ -72,12 +104,16 @@ internal static class W101CombatHandAnchors
           Math.Max(color.R, Math.Max(color.G, color.B)) - Math.Min(color.R, Math.Min(color.G, color.B)) < 53
         : color.R >= 165 && color.G >= 145 && color.B < 135 && color.G - color.B >= 38;
 
-    private sealed class Glyph(int width, int height, bool white, string base64)
+    private sealed class Glyph(int width, int height, bool white, Point[] ink)
     {
+        internal Glyph(int width, int height, bool white, string base64) : this(width, height, white, Decode(width, height, base64)) { }
         internal int Width { get; } = width;
         internal int Height { get; } = height;
         internal bool White { get; } = white;
-        internal Point[] Ink { get; } = Decode(width, height, base64);
+        internal Point[] Ink { get; } = ink;
+        internal Glyph Slice(int start, int length) => new(length, Height, White,
+            Ink.Where(point => point.X >= start && point.X < start + length)
+                .Select(point => new Point(point.X - start, point.Y)).ToArray());
 
         private static Point[] Decode(int width, int height, string base64)
         {

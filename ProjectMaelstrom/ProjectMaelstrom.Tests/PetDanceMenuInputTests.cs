@@ -17,6 +17,23 @@ public sealed class PetDanceMenuInputTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LevelHoverClearsOnlyAfterReleaseWhileStillOwned(bool retained)
+    {
+        var events = new List<string>();
+        var continuing = true;
+        var receipt = await PetDanceMenuInput.DispatchSequenceAsync(
+            () => events.Add("move"), () => events.Add("down"),
+            () => { events.Add("up"); continuing = retained; },
+            () => true, () => continuing, 80, (_, _) => Task.CompletedTask,
+            default, () => throw new InvalidOperationException(), () => events.Add("park"));
+        Assert.True(receipt.InputReleased);
+        Assert.Equal(retained, receipt.Accepted);
+        Assert.Equal(retained ? ["move", "down", "up", "park"] : new[] { "move", "down", "up" }, events);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ExplicitContinuingGateAllowsNaturalEvidenceAgingOnlyWithinAdmittedAction(bool split)
@@ -52,6 +69,25 @@ public sealed class PetDanceMenuInputTests
         var receipt = await PetDanceMenuInput.DispatchSequenceAsync(null, () => cancellation.Cancel(), () => up++,
             () => true, () => true, 40, Delay, cancellation.Token, () => throw new InvalidOperationException());
         Assert.False(receipt.Accepted); Assert.True(receipt.InputReleased); Assert.Equal(1, up);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HeldMotionRechecksOwnershipAndReleasesOnce(bool staysReady)
+    {
+        var events = new List<string>();
+        var ready = true;
+        var receipt = await PetDanceMenuInput.DispatchSequenceAsync(() => events.Add("start"),
+            () => events.Add("down"), () => events.Add("up"), () => true, () => ready, 40,
+            (_, _) => Task.CompletedTask, default, () => throw new InvalidOperationException(), heldMoves:
+            [
+                () => { events.Add("first"); ready = staysReady; },
+                () => events.Add("second")
+            ]);
+        Assert.Equal(staysReady, receipt.Accepted);
+        Assert.True(receipt.InputReleased);
+        Assert.Equal(staysReady ? ["start", "down", "first", "second", "up"] : new[] { "start", "down", "first", "up" }, events);
     }
 
     [Theory]

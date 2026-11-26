@@ -22,6 +22,41 @@ public class RoutineReplayTests : IDisposable
         return (graphPath, manifest, events);
     }
 
+    [Fact]
+    public void FileVerificationListsActionsWithoutGrantingInputOrReplacingAReport()
+    {
+        var files = Prepare("dodge");
+        var output = Path.Combine(_directory, "verify.json");
+        Assert.True(RoutineReplay.VerifyStructure(files.Graph, output));
+
+        using var report = JsonDocument.Parse(File.ReadAllBytes(output));
+        var data = report.RootElement;
+        Assert.True(data.GetProperty("valid").GetBoolean());
+        Assert.Equal("structural-verification", data.GetProperty("evidence_mode").GetString());
+        Assert.Equal(64, data.GetProperty("sha256_graph").GetString()!.Length);
+        Assert.NotEmpty(data.GetProperty("referenced_actions").EnumerateArray().Select(action => action.GetString()));
+        Assert.Equal(0, data.GetProperty("desktop_dispatch_count").GetInt32());
+        Assert.False(data.GetProperty("live_qualified").GetBoolean());
+        Assert.Throws<IOException>(() => RoutineReplay.VerifyStructure(files.Graph, output));
+    }
+
+    [Fact]
+    public void FileVerificationReportsInvalidTransitionsFromTheNativeValidator()
+    {
+        var files = Prepare("dance");
+        var graph = RoutineGraphs.BuiltIn("pet-dance-visit-draft");
+        graph.Nodes[0].Edges[0] = graph.Nodes[0].Edges[0] with { NextNode = "not-a-node" };
+        File.WriteAllText(files.Graph, JsonSerializer.Serialize(graph, RoutineGraphs.Json));
+        var output = Path.Combine(_directory, "verify-invalid.json");
+
+        Assert.False(RoutineReplay.VerifyStructure(files.Graph, output));
+
+        using var report = JsonDocument.Parse(File.ReadAllBytes(output));
+        Assert.False(report.RootElement.GetProperty("valid").GetBoolean());
+        Assert.Contains("missing nodes", report.RootElement.GetProperty("diagnostic").GetString());
+        Assert.False(report.RootElement.GetProperty("live_qualified").GetBoolean());
+    }
+
     [Theory]
     [InlineData("dance", 8)]
     [InlineData("dodge", 6)]

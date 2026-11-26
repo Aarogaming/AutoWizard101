@@ -13,7 +13,7 @@ internal sealed record W101CombatBattleLimits(int MaximumTurns = 6, int TimeoutS
 internal static class W101CombatBattleOperation
 {
     internal const string Id = "w101.combat-battle";
-    internal const string Version = "w101-combat-battle-v3";
+    internal const string Version = "w101-combat-battle-v4";
 
     internal static PreparedDeckJob Prepare(WizwalkerTarget target, bool enableCombatActions,
         W101CombatTurnRuntime runtime, W101CombatBattleLimits? limits = null,
@@ -67,6 +67,7 @@ internal static class W101CombatBattleOperation
         var reason = "combat-battle-turn-budget-exceeded";
         var state = OperationState.Failed;
         var victoryObserved = false;
+        var unattributedTurns = 0;
         var report = Path.Combine(context.Directory, "combat-battle.json");
 
         bool Ready(WizwalkerTarget current, uint _) => !token.IsCancellationRequested &&
@@ -81,6 +82,7 @@ internal static class W101CombatBattleOperation
             for (var number = 1; number <= limits.MaximumTurns; number++)
             {
                 token.ThrowIfCancellationRequested();
+                if (!Ready(target, baseline) && runtime.Resume is { } resume) await resume(token).ConfigureAwait(false);
                 if (!Ready(target, baseline)) throw new InvalidOperationException("combat-battle-target-owner-activity-or-deadline-changed");
                 if (limits.MaximumReads - totalReads < 2) { reason = "combat-battle-read-budget-exceeded"; break; }
                 var remainingSeconds = Math.Max(1, (int)Math.Ceiling(limits.TimeoutSeconds - (runtime.Clock() - started) / 1000));
@@ -144,7 +146,8 @@ internal static class W101CombatBattleOperation
                         return runtime.Dispatch(action, child, gate, childToken);
                     }
                 };
-                var turn = W101CombatTurnOperation.Prepare(target, true, wrapped, localLimits, context.Request.Pins, InScope);
+                var turn = W101CombatTurnOperation.Prepare(target, true, wrapped, localLimits, context.Request.Pins, InScope,
+                    continueOnNextRound: true);
                 var folderName = $"turn-{number:D3}";
                 var folder = Path.Combine(context.Directory, folderName);
                 if (Directory.Exists(folder)) throw new InvalidDataException("combat-battle-turn-evidence-already-exists");
@@ -175,14 +178,22 @@ internal static class W101CombatBattleOperation
                     spellCastObserved, victory, cleanup, final));
                 if (!cleanup || context.Input?.RecoveryRequired == true) { state = OperationState.CleanupFailed; break; }
                 if (final?.Phase == W101CombatPhase.Defeat) { state = OperationState.Failed; reason = "combat-battle-defeat-observed"; break; }
-                if (outcome.State != OperationState.Completed) { state = outcome.State; break; }
-                if (!verified || !actionVerified || scopeFailure is not null || totalDispatches == dispatchesBefore || final is null ||
+                var nextRoundWithoutAction = outcome.State == OperationState.Unknown &&
+                    reason == W101CombatTurnOperation.NextRoundWithoutAction && !verified && !actionVerified &&
+                    evidence.GetProperty("roundAdvanced").GetBoolean() && final?.Phase == W101CombatPhase.Planning;
+                if (outcome.State != OperationState.Completed && !nextRoundWithoutAction) { state = outcome.State; break; }
+                if ((!nextRoundWithoutAction && (!verified || !actionVerified)) || scopeFailure is not null ||
+                    totalDispatches == dispatchesBefore || final is null ||
                     final.EncounterId != encounter || final.GeometryId != geometry)
                     throw new InvalidDataException("combat-battle-turn-outcome-unverified");
+                if (nextRoundWithoutAction) unattributedTurns++;
                 if (victory)
                 {
                     if (final.Phase != W101CombatPhase.Victory) throw new InvalidDataException("combat-battle-victory-evidence-missing");
-                    victoryObserved = true; state = OperationState.Completed; reason = "combat-battle-victory-observed"; break;
+                    victoryObserved = true;
+                    state = unattributedTurns == 0 ? OperationState.Completed : OperationState.Unknown;
+                    reason = unattributedTurns == 0 ? "combat-battle-victory-observed" : "combat-battle-victory-observed-action-unverified";
+                    break;
                 }
                 if (final.Phase != W101CombatPhase.Planning) throw new InvalidDataException("combat-battle-next-round-evidence-missing");
                 expectedRound = final.Round;
@@ -223,6 +234,7 @@ internal static class W101CombatBattleOperation
             schemaVersion = 3, parentOperationId = context.Request.Id, target, limits, encounterId = encounter,
             reason, state, reads = totalReads, dispatches = totalDispatches, turns,
             verifiedActions = turns.Count(turn => turn.ActionVerified),
+            unattributedTurns,
             observedSpellCasts = turns.Count(turn => turn.SpellCastObserved),
             victoryObserved, battleVerified,
             terminalOutcome = finalization?.Terminal?.Phase,

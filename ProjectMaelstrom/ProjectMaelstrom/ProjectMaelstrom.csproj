@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -42,7 +42,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="Resources\AppIcon.ico" />
+    <EmbeddedResource Include="Resources\AppIcon.ico" LogicalName="Maelstrom.AppIcon.ico" />
     <None Update="Resources\PetDance\**">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
@@ -56,6 +56,10 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </None>
     <EmbeddedResource Include="Resources\LegacyW101Catalog.json" LogicalName="Maelstrom.LegacyW101Catalog.json" />
+    <EmbeddedResource Include="Resources\W101FindPlacements.json" LogicalName="Maelstrom.W101FindPlacements.json" />
+    <EmbeddedResource Include="Resources\W101GoalCards.json" LogicalName="Maelstrom.W101GoalCards.json" />
+    <EmbeddedResource Include="Resources\SelectionHand\Galaxy.jpg" LogicalName="Maelstrom.SelectionHand.Galaxy.jpg" />
+    <EmbeddedResource Include="Resources\SelectionHand\Art\*.jpg" LogicalName="Maelstrom.SelectionHand.Art.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Resources\Routines\*.json" LogicalName="Maelstrom.Routines.%(Filename)%(Extension)" />
     <Compile Remove="Scripts\**" />
     <!-- Unintegrated peer scan-cycle experiment is retained and tested offline,
@@ -281,5 +285,8 @@
   <ItemGroup Condition="'$(OfflineWorkshopPackage)' == 'true'">
     <Content Remove="Scripts\**" />
     <None Remove="Scripts\**" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('..\..\target\release\maelstrom_ffi.dll')">
+    <None Include="..\..\target\release\maelstrom_ffi.dll" Link="maelstrom_ffi.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

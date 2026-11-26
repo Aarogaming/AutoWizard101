@@ -23,6 +23,7 @@ internal static class DuelingDiegoLandingReplay
         int grounded = 0;
         ModuleVisualFrame? firstGround = null;
         var previous = jumpCue;
+        var previousDistinctMs = jumpCue.CapturedMs;
         foreach (var sample in observations)
         {
             var frame = sample.Frame;
@@ -30,15 +31,20 @@ internal static class DuelingDiegoLandingReplay
                 frame.CapturedMs <= jumpMs || frame.CapturedMs <= previous.CapturedMs || frame.CapturedMs > nowMs)
                 return null;
 
-            var independent = !frame.ImageSha256.Equals(previous.ImageSha256, StringComparison.OrdinalIgnoreCase) &&
-                frame.CapturedMs - previous.CapturedMs <= calibration.MaximumGapMs;
+            var repeated = frame.ImageSha256.Equals(previous.ImageSha256, StringComparison.OrdinalIgnoreCase);
+            var gap = frame.CapturedMs - previous.CapturedMs > calibration.MaximumGapMs ||
+                frame.CapturedMs - previousDistinctMs > calibration.MaximumGapMs;
             previous = frame;
-            if (!independent || sample.MarkerY is not { } y || !double.IsFinite(y) || y < 0 || y >= frame.Geometry.Height)
+            if (!repeated) previousDistinctMs = frame.CapturedMs;
+            if (gap || sample.MarkerY is not { } y || !double.IsFinite(y) || y < 0 || y >= frame.Geometry.Height)
             {
                 airborne = false;
                 grounded = 0;
                 continue;
             }
+            // A brief repeated capture adds no evidence. Only a gap in distinct
+            // evidence breaks continuity across otherwise grounded readings.
+            if (repeated) continue;
 
             var aboveGround = calibration.GroundY - y;
             if (aboveGround >= calibration.AirborneDistancePx) airborne = true;

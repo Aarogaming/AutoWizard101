@@ -14,7 +14,8 @@ internal static class PassiveTeachingSampler
     public static async Task<string> RunAsync(GameWindow target, string dataRoot, string workspace, int seconds, int fps, CancellationToken token)
     {
         Validate(seconds, fps);
-        await using var observer = new WindowObserver(target);
+        await using var capture = new WorkspaceCapture(target);
+        using var frames = capture.Views.Subscribe(CaptureView.Real, fps);
         var recording = TeachingRecording.Start(dataRoot, workspace, target.ProcessName);
         new GameplaySamplePlan("teaching", "Observe instructions, preview, selections and outcomes; inputs are not recorded.", null, null).Save(recording.DirectoryPath);
         var clock = Stopwatch.StartNew();
@@ -24,11 +25,14 @@ internal static class PassiveTeachingSampler
         string reason = "duration-limit";
         try
         {
+            capture.Start();
             while (clock.Elapsed.TotalSeconds < seconds && recording.Frames.Count < seconds * fps)
             {
                 token.ThrowIfCancellationRequested();
                 if (!GameWindows.IsCurrent(target) || GameWindows.Minimized(target)) { reason = "target-unavailable"; break; }
-                using var frame = await observer.ReadTimestampedAsync(latestOnly: true).ConfigureAwait(false);
+                capture.CheckTarget();
+                var remaining = Math.Max(1, seconds * 1000 - (int)clock.ElapsedMilliseconds);
+                using var frame = await WorkspaceCapture.ReadAsync(frames, CaptureView.Real, Math.Min(remaining, 1000 / fps + 125), token).ConfigureAwait(false);
                 if (frame?.CaptureTime is { } time)
                     maximumAge = Math.Max(maximumAge ?? 0, FrameTimeline.TimestampMs() - time.TotalMilliseconds);
                 if (frame?.CaptureTime is { } captured && captured.TotalMilliseconds >= origin &&
@@ -43,7 +47,6 @@ internal static class PassiveTeachingSampler
                     if (bytes >= 128L * 1024 * 1024) { reason = "storage-limit"; break; }
                 }
                 else { rejected++; if (clock.Elapsed.TotalSeconds > 5 && previous == null) { reason = "no-fresh-frames"; break; } }
-                await Task.Delay(1000 / fps, token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) { reason = "cancelled"; }

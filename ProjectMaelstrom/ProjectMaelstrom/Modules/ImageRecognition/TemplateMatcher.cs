@@ -37,6 +37,36 @@ internal static class TemplateMatcher
         return MatchInternal(src, tpl, threshold, Point.Empty);
     }
 
+    /// <summary>Ranks distinct peaks inside one validated region. A broad response around one peak stays one candidate.</summary>
+    internal static TemplateMatchResult[] FindDistinctMatches(Mat source, Mat template, Rectangle region, double threshold)
+    {
+        if (template.Width <= 0 || template.Height <= 0 || template.Width > region.Width || template.Height > region.Height ||
+            !new Rectangle(Point.Empty, source.Size).Contains(region)) return [];
+        MCvScalar mean = default, deviation = default;
+        CvInvoke.MeanStdDev(template, ref mean, ref deviation, null);
+        if (Math.Max(deviation.V0, Math.Max(deviation.V1, deviation.V2)) < 1) return [];
+        using var crop = new Mat(source, region);
+        using var scores = new Mat();
+        CvInvoke.MatchTemplate(crop, template, scores, TemplateMatchingType.CcoeffNormed);
+        var matches = new List<TemplateMatchResult>();
+        for (var index = 0; index < 16; index++)
+        {
+            double min = 0, best = 0;
+            Point minLocation = default, peak = default;
+            CvInvoke.MinMaxLoc(scores, ref min, ref best, ref minLocation, ref peak);
+            if (!double.IsFinite(best) || best < threshold) break;
+            var position = new Rectangle(peak.X + region.X, peak.Y + region.Y, template.Width, template.Height);
+            matches.Add(new(true, best, position, new(position.X + position.Width / 2, position.Y + position.Height / 2)));
+            var left = Math.Max(0, peak.X - template.Width / 2);
+            var top = Math.Max(0, peak.Y - template.Height / 2);
+            var right = Math.Min(scores.Width, peak.X + template.Width / 2 + 1);
+            var bottom = Math.Min(scores.Height, peak.Y + template.Height / 2 + 1);
+            using var exclusion = new Mat(scores, Rectangle.FromLTRB(left, top, right, bottom));
+            exclusion.SetTo(new MCvScalar(-1));
+        }
+        return matches.ToArray();
+    }
+
     private static TemplateMatchResult MatchInternal(Mat source, Mat template, double threshold, Point offset)
     {
         using var result = new Mat();

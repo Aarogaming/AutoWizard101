@@ -12,13 +12,14 @@ internal sealed record ModuleVisualRecognition(ModuleVisualFrame Frame, string S
 internal static class ModuleRecognition
 {
     internal const double MaximumAgeMs = 300;
+    internal const string LoadingVisionOrigin = "local-loading-vision";
 
     public static void ValidateFrame(ModuleVisualFrame frame)
     {
         ArgumentNullException.ThrowIfNull(frame);
         if (frame.ImageSha256 is not { Length: 64 } || !frame.ImageSha256.All(char.IsAsciiHexDigit) ||
             !double.IsFinite(frame.CapturedMs) || frame.CapturedMs < 0 || !ValidGeometry(frame.Geometry) ||
-            frame.Binding is null || frame.TextOrigin is not ("local-windows-ocr" or "saved-ocr" or "manual-annotation" or "injected-test-ocr" or "selected-window-capture"))
+            frame.Binding is null || frame.TextOrigin is not ("local-windows-ocr" or "saved-ocr" or "manual-annotation" or "injected-test-ocr" or "selected-window-capture" or LoadingVisionOrigin))
             throw new InvalidDataException("Recognition needs a valid image hash, clock, geometry, binding and explicit text origin.");
         OperationModules.CheckToken(frame.Binding.TargetId, 256);
         OperationModules.CheckToken(frame.Binding.GeometryId, 256);
@@ -39,6 +40,9 @@ internal static class ModuleRecognition
         if (recognition.Frame.TextOrigin == "selected-window-capture" &&
             (recognition.Scene != "Unknown" || recognition.Controls.Length != 0 || recognition.VisualFacts.Length != 0))
             throw new InvalidDataException("Uninterpreted capture cannot grant visual facts or controls.");
+        if (recognition.Frame.TextOrigin == LoadingVisionOrigin &&
+            (recognition.Scene != "Loading" || recognition.Controls.Length != 0 || recognition.VisualFacts.Length != 0))
+            throw new InvalidDataException("Loading artwork can only identify a transition without controls or facts.");
         if ((recognition.Scene is "Unknown" or "Loading" or "OutsideCandidate") && recognition.Controls.Length != 0)
             throw new InvalidDataException("An uncertain scene cannot provide actionable controls.");
     }

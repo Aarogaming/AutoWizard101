@@ -88,6 +88,37 @@ public sealed class W101ModuleObserverTests : IDisposable
     private RoutineBinding Binding => W101ModuleBindings.Bundle("menu").Bind(
         "pid-" + _target.ProcessId + "-start-" + _target.StartedUtcTicks, "test-geometry", "test-visit");
 
+    [Fact]
+    public async Task LiveBitmapRecognitionBindsTheSourceStampAndEvidenceHash()
+    {
+        using var bitmap = new Bitmap(32, 24);
+        bitmap.SetPixel(10, 12, Color.CornflowerBlue);
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "module-frame-00.bmp");
+        const double stamp = 10000;
+        var (result, bytes) = await W101ModuleObserver.RecognizeAndSaveBitmapAsync(bitmap, stamp, Binding, path,
+            (pixels, frame, _) =>
+            {
+                Assert.Same(bitmap, pixels);
+                Assert.False(File.Exists(path));
+                return Task.FromResult(new ModuleVisualRecognition(frame, "NativeIdle", [], [], "synthetic-fixture"));
+            }, default);
+        Assert.Equal(stamp, result.Frame.CapturedMs);
+        Assert.Equal(Binding, result.Frame.Binding);
+        Assert.Equal(GameExperiments.Digest(path), result.Frame.ImageSha256);
+        Assert.Equal(new FileInfo(path).Length, bytes);
+        using var recorded = new Bitmap(path);
+        Assert.Equal(bitmap.GetPixel(10, 12).ToArgb(), recorded.GetPixel(10, 12).ToArgb());
+    }
+
+    [Theory]
+    [InlineData(2544, 1372, true)]
+    [InlineData(3840, 2160, false)]
+    public void LiveBitmapEvidenceKeepsItsOwnBound(int width, int height, bool expected)
+    {
+        Assert.Equal(expected, W101ModuleObserver.FitsBitmapBudget(new(width, height)));
+    }
+
     [Theory]
     [InlineData("fresh", true)]
     [InlineData("old-image", false)]
@@ -163,8 +194,34 @@ public sealed class W101ModuleObserverTests : IDisposable
         var runtime = Runtime("fresh");
         var read = runtime.Read;
         runtime = runtime with { Read = async (c, t, l, i, token) => { var result = await read(c, t, l, i, token); ready = false; return result; } };
-        await Assert.ThrowsAsync<InvalidOperationException>(() => W101ModuleObserver.ReadAsync(Context(lease), _target, _launch,
+        await Assert.ThrowsAsync<W101ModuleReadinessChangedException>(() => W101ModuleObserver.ReadAsync(Context(lease), _target, _launch,
             0, Binding, _geometry, () => ready, default, runtime));
+        Assert.False(lease.RecoveryRequired);
+    }
+
+    [Fact]
+    public async Task TakeoverAfterRecognitionRetainsSavedEvidenceWithoutReturningItForInput()
+    {
+        using var lease = GameInputLease.Acquire("test", _root);
+        using var scope = GameInputLease.EnterScope(lease);
+        var ready = true;
+        var runtime = Runtime("fresh");
+        var recognize = runtime.Recognize;
+        runtime = runtime with
+        {
+            Recognize = async (pixels, frame, token) =>
+            {
+                var recognized = await recognize(pixels, frame, token);
+                ready = false;
+                return recognized;
+            }
+        };
+        var error = await Assert.ThrowsAsync<W101ModuleReadinessChangedException>(() => W101ModuleObserver.ReadAsync(
+            Context(lease), _target, _launch, 0, Binding, _geometry, () => ready, default, runtime));
+        var retained = Assert.IsType<W101ModuleObservation>(error.Data[W101ModuleObserver.InterruptedObservationKey]);
+        Assert.Equal("MenuObserved", retained.Recognition.Scene);
+        Assert.Equal(GameExperiments.Digest(Path.Combine(_root, "module-frame-00.png")), retained.Recognition.Frame.ImageSha256);
+        Assert.True(retained.Sample.Reading.CleanupConfirmed);
         Assert.False(lease.RecoveryRequired);
     }
 

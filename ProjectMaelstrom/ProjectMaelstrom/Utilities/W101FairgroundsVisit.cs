@@ -14,7 +14,8 @@ internal sealed record W101FairgroundsVisitRuntime(Func<bool> Ready, Func<double
     Func<bool>? VerifyConjurationGameplay = null,
     Func<int, CancellationToken, Task>? DelayTransition = null,
     bool NaturalFinish = false,
-    Func<bool>? VerifyDiegoJump = null);
+    Func<bool>? VerifyDiegoJump = null,
+    Func<OperationContext, string, CancellationToken, Task>? SurveyUiTree = null);
 
 internal sealed record W101QuickRefillRuntime(
     Func<OperationContext, CancellationToken, Task<W101PotionSnapshot?>> ReadPotions,
@@ -26,7 +27,7 @@ internal enum FairgroundsGuidedPhase { None, Start, Finish }
 internal sealed record W101FairgroundsBoardCapture(W101FairgroundsGame Game,
     Func<OperationContext, double, CancellationToken, Task<int>>? Record, Func<bool?>? Outcome = null,
     bool WaitForBoard = false, bool RecoveryOnly = false, FairgroundsGuidedPhase Guided = FairgroundsGuidedPhase.None,
-    int Rounds = 1, W101FairgroundsCycle? Cycle = null);
+    int Rounds = 1);
 
 /// <summary>One owned fairgrounds entry and dismissal. The adapter must supply
 /// a recognized close control before dismissal and verify Idle in a newer frame.</summary>
@@ -477,7 +478,17 @@ internal static class W101FairgroundsVisit
         {
             instructionsVerified = HasControl(instructions, closeGame);
             if (inspectInstructions)
+            {
+                // Read every page: follow the shared next-page arrow (each page is saved as evidence), then close.
+                for (var page = 2; page <= 6 && game is not null && HasControl(instructions, game.NextPage) && Ready(); page++)
+                {
+                    if (await Apply(game.NextPage, instructions).ConfigureAwait(false) is not { } turned) break;
+                    if (await ObserveTransition($"{gamePrefix}-instructions-page-{page}", turned.TimeMs).ConfigureAwait(false) is not { } next ||
+                        next.Scene != instructionsScene) break;
+                    instructions = next;
+                }
                 return await CloseGameAndRestoreIdle(instructions).ConfigureAwait(false);
+            }
             if (runtime.QuickRefill is { RequireRefill: true } && beforePotions is null)
                 return await CloseGameAndRestoreIdle(instructions).ConfigureAwait(false);
             if (game == W101FairgroundsGame.SorceryStones && HasControl(instructions, playGame) && instructionsVerified)
@@ -602,24 +613,11 @@ internal static class W101FairgroundsVisit
             return await CloseGameAndRestoreIdle(instructions).ConfigureAwait(false);
         }
 
-        // A round just ended on this screen. The shared cycle table decides whether to press PLAY! again
-        // (rounds left) or to close; the PLAY! control must still be verified on this frame.
-        bool RoundFinishedReopen()
-        {
-            var left = roundsPlayed < (runtime.BoardCapture?.Rounds ?? 1);
-            return runtime.BoardCapture?.Cycle is { } cycle
-                ? cycle.Decide(FairgroundsScreen.Sigil, left).Action == FairgroundsCycleAction.Open && Ready()
-                : left && Ready();
-        }
+        // Legacy visit path only (multi-round play now runs through W101FairgroundsRoutineHost and the routine graphs).
+        bool RoundFinishedReopen() => roundsPlayed < (runtime.BoardCapture?.Rounds ?? 1) && Ready();
 
-        bool RoundFinishedPlayAgain(ModuleVisualRecognition seen)
-        {
-            var wanted = runtime.BoardCapture?.Rounds ?? 1;
-            if (runtime.BoardCapture?.Cycle is not { } cycle || game is null)
-                return roundsPlayed < wanted && HasControl(seen, playGame) && Ready();
-            var row = cycle.Decide(W101FairgroundsCycle.ScreenOf(seen, game), roundsPlayed < wanted);
-            return row.Action == FairgroundsCycleAction.Play && HasControl(seen, playGame) && Ready();
-        }
+        bool RoundFinishedPlayAgain(ModuleVisualRecognition seen) =>
+            roundsPlayed < (runtime.BoardCapture?.Rounds ?? 1) && HasControl(seen, playGame) && Ready();
 
         bool IsSorceryPaused(ModuleVisualRecognition seen) => game == W101FairgroundsGame.SorceryStones &&
             seen.Scene == SorceryStonesVision.PausedScene;
@@ -645,6 +643,9 @@ internal static class W101FairgroundsVisit
                         return await CaptureOrCloseInstructions(back).ConfigureAwait(false);
                     return await CloseGameAndRestoreIdle(back).ConfigureAwait(false);
                 }
+                // Some games (Doodle Doug) return from a closed board to their PLAY! page: close that too.
+                if (!rewards && !scores && panel.Scene == boardScene && back is not null && back.Scene == instructionsScene && game is not null)
+                    return await CloseGameAndRestoreIdle(back).ConfigureAwait(false);
                 if (back is not null && AtSigil(back)) return await RestoreIdle(back).ConfigureAwait(false);
                 if (back is not null && Selector(back)) return await DismissSelector(back).ConfigureAwait(false);
                 if (!scores && back?.Scene == scoresScene)

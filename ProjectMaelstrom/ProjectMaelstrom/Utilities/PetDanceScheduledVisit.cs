@@ -75,13 +75,33 @@ internal static class PetDanceScheduledVisit
     internal static PreparedDeckJob PrepareProduction(PetDanceVisitOptions options, GameWindow target, string profile, string output) =>
         Prepare(options, new PetDanceProductionRuntime(target, options, profile, output));
 
+    internal static PreparedDeckJob PrepareOwned(PetDanceVisitOptions options, IReadOnlyDictionary<string, string> pins,
+        Func<OperationContext, CancellationToken, Task<PetDanceProductionRuntime>> create)
+    {
+        if (!options.Enabled) throw new InvalidOperationException("Explicit visit enablement is required.");
+        _ = new PetDanceVisit(options);
+        var request = new OperationRequest(Guid.NewGuid().ToString("N"), "w101.pet-dance-visit",
+            "scheduled-visit-v3", (int)Math.Ceiling(options.TimeoutMs / 1000) + 20,
+            true, options.TargetId, new Dictionary<string, string>(pins));
+        return new(request, async (context, token) =>
+        {
+            RequireOwner(options, true, context);
+            using var runtime = await create(context, token).ConfigureAwait(false);
+            return await RunAsync(options, runtime, context, token).ConfigureAwait(false);
+        });
+    }
+
+    private static void RequireOwner(PetDanceVisitOptions options, bool writesGame, OperationContext context)
+    {
+        if (context.Request.Target != options.TargetId || context.Request.WritesGame != writesGame ||
+            context.Request.DelegatedInput || writesGame &&
+            (context.Input is not { CanDispatch: true } || !ReferenceEquals(context.Input, GameInputLease.Current)))
+            throw new InvalidOperationException("Dance visit requires its matching shared owner.");
+    }
+
     private static async Task<OperationOutcome> RunAsync(PetDanceVisitOptions options,
         IPetDanceVisitRuntime runtime, OperationContext context, CancellationToken token)
     {
-        if (context.Request.Target != options.TargetId || context.Request.WritesGame != runtime.UsesGameInput ||
-            context.Request.DelegatedInput || runtime.UsesGameInput &&
-            (context.Input is not { CanDispatch: true } || !ReferenceEquals(context.Input, GameInputLease.Current)))
-            throw new InvalidOperationException("Dance visit requires its matching shared owner.");
         var visit = new PetDanceVisit(options, context.Request.Id);
         var trace = new List<object>();
         var completed = false;
@@ -91,6 +111,7 @@ internal static class PetDanceScheduledVisit
         PetDanceVisitCleanup? cleanup = null;
         try
         {
+            RequireOwner(options, runtime.UsesGameInput, context);
             if (!await runtime.CountdownAsync(context, token).ConfigureAwait(false))
                 reason = "Countdown cancelled; no visit actions admitted.";
             else
@@ -141,10 +162,12 @@ internal static class PetDanceScheduledVisit
         if (!cleanup.InputReleased) { state = OperationState.CleanupFailed; reason = cleanup.Reason; }
         else if (completed && !cleanup.IdleVerified) { state = OperationState.Failed; reason = "Final Idle was not verified."; }
         var report = Path.Combine(context.Directory, "dance-visit.json");
+        var disconnectFrame = Path.Combine(context.Directory, PetDanceProductionRuntime.DisconnectFrameName);
+        var disconnectEvidence = File.Exists(disconnectFrame) ? disconnectFrame : null;
         GameExperiments.WriteAtomic(report, new { schema_version = 1, context.Request.Id,
             mode = runtime.UsesGameInput ? "live-attempt" : "offline-runtime", live_qualified = false,
-            completed = state == OperationState.Completed, state, reason, cleanup, trace });
-        return new(state, reason, [report]);
+            completed = state == OperationState.Completed, state, reason, cleanup, trace, disconnectEvidence });
+        return new(state, reason, disconnectEvidence is null ? [report] : [report, disconnectEvidence]);
     }
 
     private static async Task<PetDanceSpecialistReceipt> RunPrimedAsync(PetDanceVisitOptions options,

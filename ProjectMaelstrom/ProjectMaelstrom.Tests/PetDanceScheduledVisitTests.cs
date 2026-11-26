@@ -28,7 +28,7 @@ public sealed class PetDanceScheduledVisitTests
     {
         public bool UsesGameInput => false;
         public IReadOnlyDictionary<string, string> Pins => new Dictionary<string, string>();
-        public bool Countdown = true, Accept = true, SpecialistComplete = true, Released = true;
+        public bool Countdown = true, Accept = true, SpecialistComplete = true, Released = true, Disconnected;
         public int Dispatches, SpecialistCalls, Cleanups;
         public List<string> Calls = [];
         public List<PetDanceLifecycleAction> DispatchedActions = [];
@@ -43,6 +43,13 @@ public sealed class PetDanceScheduledVisitTests
         public Task<PetDanceVisitObservation> ObserveAsync(OperationContext context, CancellationToken token)
         {
             Calls.Add("observe"); _time += 100;
+            if (Disconnected)
+            {
+                using var frame = new Bitmap(1, 1);
+                frame.Save(Path.Combine(context.Directory, PetDanceProductionRuntime.DisconnectFrameName),
+                    System.Drawing.Imaging.ImageFormat.Png);
+                throw new InvalidOperationException("Wizard101 showed an inactivity disconnect. Dance visit stopped for user review.");
+            }
             var scene = Scenes[Math.Min(_index++, Scenes.Length - 1)];
             var box = new RectangleF(400, 400, 60, 40);
             var entry = scene is PetDanceScene.DanceSigil or PetDanceScene.InstructionsUnselected or PetDanceScene.InstructionsReady
@@ -170,6 +177,7 @@ public sealed class PetDanceScheduledVisitTests
     [InlineData("rejected", "Failed")]
     [InlineData("specialist", "Failed")]
     [InlineData("cleanup", "CleanupFailed")]
+    [InlineData("disconnect", "Failed")]
     public async Task SharedSchedulerRequiresWholeVisitAndCleanup(string mode, string expected)
     {
         var folder = Path.Combine(Path.GetTempPath(), "dance-scheduler-" + Guid.NewGuid().ToString("N"));
@@ -180,7 +188,8 @@ public sealed class PetDanceScheduledVisitTests
                 Countdown = mode != "countdown",
                 Accept = mode != "rejected",
                 SpecialistComplete = mode != "specialist",
-                Released = mode != "cleanup"
+                Released = mode != "cleanup",
+                Disconnected = mode == "disconnect"
             };
             var job = PetDanceScheduledVisit.Prepare(new("target", new(1282, 760), "visit", PetDanceArena.WizardCity, true), runtime);
             var routine = JobDeckRoutines.Create(dance: (_, _) => job).Single(r => r.Info.Id == "w101.pet.dance");
@@ -190,7 +199,17 @@ public sealed class PetDanceScheduledVisitTests
             {
                 var receipt = await scheduler.Submit(job.Request, job.Execute).Completion;
                 Assert.Equal(expected, receipt.State.ToString());
-                Assert.Single(receipt.Artifacts);
+                if (runtime.Disconnected)
+                {
+                    Assert.Equal(2, receipt.Artifacts.Length);
+                    Assert.Equal(PetDanceProductionRuntime.DisconnectFrameName, Path.GetFileName(receipt.Artifacts[1]));
+                    Assert.True(File.Exists(receipt.Artifacts[1]));
+                    Assert.Contains("inactivity disconnect", File.ReadAllText(receipt.Artifacts[0]));
+                    Assert.Equal(["countdown", "observe"], runtime.Calls);
+                    Assert.Equal(0, runtime.Dispatches);
+                    Assert.Equal(0, runtime.SpecialistCalls);
+                }
+                else Assert.Single(receipt.Artifacts);
                 Assert.Contains("\"live_qualified\": false", File.ReadAllText(receipt.Artifacts[0]));
             }
             Assert.Equal("countdown", runtime.Calls[0]);

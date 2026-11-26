@@ -21,14 +21,43 @@ internal static class DodgeLiveRun
         return delta >= 4 ? "movement-observed" : "movement-not-observed";
     }
 
-    public static async Task<string> RunAsync(WindowObserver observer, DodgeLivePack pack, string dataRoot, Func<bool> permitted, CancellationToken token, int seconds = 8, int actionLimit = 10)
+    public static async Task<string> RunAsync(WindowObserver observer, DodgeLivePack pack, string dataRoot, Func<bool> permitted,
+        CancellationToken token, int seconds = 8, int actionLimit = 10)
     {
-        if (pack.Context != null) throw new InvalidOperationException("Context-aware Dodge packs currently require the isolated visual test.");
+        CheckPack(pack);
+        return await RunCoreAsync(observer.Target, (after, timeout, stop) => NextFrameAsync(observer, after, timeout, stop),
+            pack, dataRoot, permitted, token, seconds, actionLimit).ConfigureAwait(false);
+    }
+
+    public static async Task<string> RunFromWorkspaceAsync(WorkspaceCapture capture, DodgeLivePack pack, string dataRoot,
+        Func<bool> permitted, CancellationToken token)
+    {
+        CheckPack(pack);
+        using var frames = capture.Views.Subscribe(CaptureView.Real);
+        return await RunCoreAsync(capture.Target, async (after, timeout, stop) =>
+        {
+            var deadline = Stopwatch.StartNew();
+            while (deadline.ElapsedMilliseconds < timeout)
+            {
+                capture.CheckTarget();
+                var frame = await WorkspaceCapture.ReadAsync(frames, CaptureView.Real,
+                    Math.Max(1, timeout - (int)deadline.ElapsedMilliseconds), stop).ConfigureAwait(false);
+                if (frame is null) return null;
+                if (MatchesCapture(frame, after)) return frame;
+                frame.Dispose();
+            }
+            return null;
+        }, pack, dataRoot, permitted, token, seconds: 8, actionLimit: 10).ConfigureAwait(false);
+    }
+
+    private static async Task<string> RunCoreAsync(GameWindow target,
+        Func<double?, int, CancellationToken, Task<CapturedWindowFrame?>> nextFrame,
+        DodgeLivePack pack, string dataRoot, Func<bool> permitted, CancellationToken token, int seconds, int actionLimit)
+    {
         if (seconds is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(seconds));
         if (actionLimit is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(actionLimit));
         using var inputOwner = GameInputLease.Acquire("dodge.live-test");
         using var inputScope = GameInputLease.EnterScope(inputOwner);
-        var target = observer.Target;
         var clientSize = GameWindows.ClientSize(target);
         var sink = new WindowsDodgeKeySink();
         var pulse = new DodgeInputPulse(sink, permitted);
@@ -48,7 +77,7 @@ internal static class DodgeLiveRun
                 if (!permitted()) { stopReason = "live-controls-disabled"; break; }
                 if (!sink.Ready(target, clientSize)) { stopReason = "target-not-focused-or-changed"; break; }
                 if (sink.StopRequested()) { stopReason = "escape"; break; }
-                using var before = await NextFrameAsync(observer, null, 500, token).ConfigureAwait(false);
+                using var before = await nextFrame(null, 500, token).ConfigureAwait(false);
                 if (before == null) continue;
                 var observation = DodgeSpecialist.Analyze(before.Image);
                 var action = observation.Player == null ? null : pack.Resolve(observation.Advice);
@@ -79,7 +108,7 @@ internal static class DodgeLiveRun
                     stopReason = receipt.Reason == null ? receipt.Status : receipt.Status + ":" + receipt.Reason;
                     break;
                 }
-                using var after = await NextFrameAsync(observer, receipt.UpMs, 600, token).ConfigureAwait(false);
+                using var after = await nextFrame(receipt.UpMs, 600, token).ConfigureAwait(false);
                 var afterObservation = after == null ? null : DodgeSpecialist.Analyze(after.Image);
                 var outcome = ClassifyMovement(observation.Player, afterObservation?.Player, action.Id, before.Image.Size);
                 var beforeFile = $"before-{entries.Count - 1:D2}.png";
@@ -130,15 +159,22 @@ internal static class DodgeLiveRun
             var frame = await observer.ReadTimestampedAsync().ConfigureAwait(false);
             if (frame != null)
             {
-                var captured = frame.CaptureTime?.TotalMilliseconds;
-                if (captured != null && (afterMs == null
-                    ? IsFreshCapture(captured.Value, FrameTimeline.TimestampMs(), 150)
-                    : captured.Value >= afterMs)) return frame;
+                if (MatchesCapture(frame, afterMs)) return frame;
                 frame.Dispose();
             }
             await observer.WaitForFrameAsync(token).ConfigureAwait(false);
         }
         return null;
+    }
+
+    private static bool MatchesCapture(CapturedWindowFrame frame, double? afterMs) =>
+        frame.CaptureTime is { } captured && (afterMs is null
+            ? IsFreshCapture(captured.TotalMilliseconds, FrameTimeline.TimestampMs(), 150)
+            : captured.TotalMilliseconds >= afterMs.Value);
+
+    private static void CheckPack(DodgeLivePack pack)
+    {
+        if (pack.Context != null) throw new InvalidOperationException("Context-aware Dodge packs currently require the isolated visual test.");
     }
 
     private static string SaveFrame(Bitmap image, string path)

@@ -36,7 +36,7 @@ internal static class W101DialogueInput
 
     internal static bool Send(WizwalkerTarget target, bool release)
     {
-        if (!target.IsCurrent()) return false;
+        if (!W101ControlScope.CanSendAddressedInput(target, release)) return false;
         var flags = release ? unchecked((nint)(int)0xC0390001) : (nint)0x00390001;
         return SendMessageTimeoutW((nint)target.Handle, release ? 0x101u : 0x100u, 0x20, flags,
             3, 200, out _) != 0;

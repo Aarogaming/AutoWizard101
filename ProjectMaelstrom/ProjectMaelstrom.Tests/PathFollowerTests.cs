@@ -215,4 +215,81 @@ public sealed class PathFollowerTests
         Assert.Throws<InvalidDataException>(() => Make(path: [new(0, 0, 0, 20), new(0, 0, 40, 20)]));
         Assert.Throws<InvalidDataException>(() => Make(new("zone", "route-v1", MaximumWaitMs: double.NaN)));
     }
+
+    [Fact]
+    public void SplineSpeedProfileEnforcesCorridorBarrierAndSchmittTurnHysteresis()
+    {
+        var narrowCorner = new[]
+        {
+            new PathPoint(0, 0, 0, 5),
+            new PathPoint(80, 0, 0, 5),
+            new PathPoint(80, 80, 0, 5),
+        };
+        var cornerFollower = new PathFollower(narrowCorner, new("zone", "route-corner", UseSplineSpeedProfile: true));
+        Assert.NotNull(cornerFollower.ActiveSpeedProfile);
+        Assert.True(cornerFollower.ActiveSpeedProfile!.Count > narrowCorner.Length);
+        foreach (var pt in cornerFollower.ActiveSpeedProfile)
+        {
+            double distToSeg1 = Math.Abs(pt.Y);
+            double distToSeg2 = Math.Abs(pt.X - 80);
+            Assert.True(Math.Min(distToSeg1, distToSeg2) <= 5.0 + 1e-6);
+        }
+
+        var straightCorridor = new[]
+        {
+            new PathPoint(0, 0, 0, 20),
+            new PathPoint(200, 0, 0, 20),
+        };
+        var options = new PathFollowerOptions(
+            "zone",
+            "route-v1",
+            TurnDeadband: 0.10,
+            UseSplineSpeedProfile: true,
+            TurnHysteresisRatio: 0.5,
+            DirectionOptions: new DirectionFieldOptions(0.4, 1.0, 0.0));
+        var follower = new PathFollower(straightCorridor, options);
+
+        // Enter turn strictly above TurnDeadband (0.12 > 0.10)
+        var enter = follower.Observe(Pose(0, heading: -0.12), 0);
+        Assert.Equal(1, enter.Turn);
+        Release(follower, enter);
+
+        // Inside hysteresis band (0.07 is between 0.05 exit threshold and 0.10 enter threshold): stays turning
+        var holdTurn = follower.Observe(Pose(100, x: 5, heading: -0.07), 100);
+        Assert.Equal(1, holdTurn.Turn);
+        Release(follower, holdTurn);
+
+        // Drops below 0.5 * TurnDeadband (0.04 < 0.05): stops turning cleanly
+        var settle = follower.Observe(Pose(200, x: 10, heading: -0.04), 200);
+        Assert.Equal(0, settle.Turn);
+        Release(follower, settle);
+
+        // Weighted DirectionInfluence bends heading bounded by GoalDeviationLimit (0.4 rad)
+        var influenced = follower.Observe(
+            Pose(300, x: 15, heading: 0.0),
+            300,
+            [new DirectionInfluence("mob_radar", Math.PI / 2, 10.0, 1.0, "radar")]);
+        Assert.InRange(influenced.HeadingError, 0.01, 0.45);
+    }
+
+    [Fact]
+    public void KinematicInnovationGateRejectsImpossiblePoseTeleportsWithoutFaulting()
+    {
+        var follower = new PathFollower(
+            [new(0, 0, 0, 30), new(500, 0, 0, 30)],
+            new("zone", "route-v1", MaxPhysicalSpeedPerSecond: 100.0));
+
+        var first = follower.Observe(Pose(0, x: 0), 0);
+        Assert.Equal("follow", first.State);
+        Release(follower, first);
+
+        // Teleport jump of 400 units in 60ms (> maxAllowed 100 * 0.06 + 25 = 31) -> gated as outlier
+        var outlier = follower.Observe(Pose(60, x: 400), 60);
+        Assert.Equal("waiting", outlier.State);
+        Assert.Equal("pose-innovation-outlier", outlier.Reason);
+
+        // Next valid reading near original pose resumes seamlessly
+        var recovered = follower.Observe(Pose(100, x: 10), 100);
+        Assert.Equal("follow", recovered.State);
+    }
 }

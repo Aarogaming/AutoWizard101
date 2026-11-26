@@ -5,7 +5,7 @@ internal sealed record W101ModuleProbeRuntime(Func<WizwalkerTarget, bool> IsCurr
     Func<OperationContext, WizwalkerTarget, WizwalkerLaunch, int, RoutineBinding, Size, Func<bool>, CancellationToken,
         Task<W101ModuleObservation>> Read);
 
-/// <summary>Explicit one-shot module evidence qualification. Reuses one scheduler
+/// <summary>Explicit bounded module evidence qualification. Reuses one scheduler
 /// owner and the reviewed optional reader. Never sends inputs or marks bindings
 /// live-qualified merely because the observer returned a candidate.</summary>
 internal static class W101ModuleProbe
@@ -20,14 +20,13 @@ internal static class W101ModuleProbe
     internal static OperationTicket Submit(OperationScheduler scheduler, WizwalkerSession session, WizwalkerLaunch launch,
         W101ModuleProbeRuntime? runtime = null)
     {
-        var helper = Path.Combine(Path.GetDirectoryName(launch.Worker)!, "wizwalker_adapter.py");
-        if (runtime is null && !GameExperiments.Digest(helper).Equals(WizwalkerOperation.WorkerSha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("The reviewed UI helper changed.");
+        var helper = W101UiTreeOperation.CommonHelperPath(launch);
+        var helperDigest = W101UiTreeOperation.CommonHelperDigest(helper, verify: runtime is null);
         var validation = runtime is null ? null : new WizwalkerRuntime(runtime.IsCurrent,
             (_, _, _, _) => throw new InvalidOperationException("Validation only."));
         var request = WizwalkerOperation.Prepare(session, launch, validation, Id, Version, W101UiTreeOperation.WorkerSha256);
         var pins = request.Pins.ToDictionary(pair => pair.Key, pair => pair.Value);
-        pins[Path.GetFullPath(helper)] = GameExperiments.Digest(helper);
+        pins[helper] = helperDigest;
         request = request with { Pins = pins, TimeoutSeconds = 25,
             Target = "pid-" + session.Target.ProcessId + "-start-" + session.Target.StartedUtcTicks };
         return scheduler.Submit(request, (context, token) => RunAsync(context, session.Target, launch, runtime ?? Runtime, token));
@@ -44,6 +43,9 @@ internal static class W101ModuleProbe
         string? errorType = null, errorMessage = null;
         W101ModuleDiagnostics? diagnostics = null;
         W101ModuleObservation? observation = null;
+        int observationAttempts = 0;
+        string? firstReadinessReason = null;
+        static bool Stale(W101ModuleObservation sample) => sample.ReadinessReason is "stale-ui-tree" or "stale-or-invalid-image-clock";
         try
         {
             var baseline = runtime.Activity();
@@ -55,17 +57,24 @@ internal static class W101ModuleProbe
             if (!ModuleRecognition.ValidGeometry(geometry.Value)) throw new InvalidDataException("Capture geometry is invalid.");
             var binding = W101ModuleBindings.Bundle("menu").Bind(context.Request.Target,
                 "capture-" + geometry.Value.Width + "x" + geometry.Value.Height, context.Request.Id);
-            stage = "module-observation";
-            observation = await runtime.Read(context, target, launch, 0, binding, geometry.Value, Ready, token).ConfigureAwait(false);
-            stage = "post-read-cleanup";
-            if (!observation.Sample.Reading.CleanupConfirmed || !observation.Sample.Reading.HookRestored)
-                context.Input!.RequireRecovery("Module probe returned unconfirmed reader cleanup.");
-            token.ThrowIfCancellationRequested();
-            if (!Ready()) throw new InvalidOperationException("Read ended after takeover or target change.");
+            for (var index = 0; index < 2; index++)
+            {
+                if (!Ready()) throw new InvalidOperationException("The selected window is no longer ready for observation.");
+                stage = "module-observation";
+                observationAttempts++;
+                observation = await runtime.Read(context, target, launch, index, binding, geometry.Value, Ready, token).ConfigureAwait(false);
+                firstReadinessReason ??= observation.ReadinessReason;
+                stage = "post-read-cleanup";
+                if (!observation.Sample.Reading.CleanupConfirmed || !observation.Sample.Reading.HookRestored)
+                    context.Input!.RequireRecovery("Module probe returned unconfirmed reader cleanup.");
+                token.ThrowIfCancellationRequested();
+                if (!Ready()) throw new InvalidOperationException("Read ended after takeover or target change.");
+                if (!Stale(observation)) break;
+            }
             state = OperationState.Completed;
             stage = "completed";
             reason = "Read-only module evidence recorded; no input sent and no action qualification granted.";
-            if (observation.ReadinessReason is "stale-ui-tree" or "stale-or-invalid-image-clock")
+            if (observation != null && Stale(observation))
             {
                 state = OperationState.Unknown;
                 reason = "Candidate evidence recorded but stale; current module readiness is unknown.";
@@ -84,6 +93,7 @@ internal static class W101ModuleProbe
         { state = OperationState.CleanupFailed; reason = "Observation cleanup needs recovery; further gameplay remains blocked."; }
         GameExperiments.WriteAtomic(report, new { schemaVersion = 1, inputCount = 0, liveQualified = false, actionReady = false,
             state = state.ToString(), reason, cleanupConfirmed = context.Input?.RecoveryRequired != true, observation,
+            observationAttempts, firstReadinessReason,
             stage, elapsedMs = FrameTimeline.TimestampMs() - started,
             geometry = geometry is { } size ? new { width = size.Width, height = size.Height } : null,
             errorType, errorMessage, diagnostics });

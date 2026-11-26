@@ -46,6 +46,24 @@ public sealed class CardPrototypeTests : IDisposable
         Assert.Null(GameInputLease.Current);
         Assert.Throws<InvalidDataException>(() => CardPrototype.Create("unregistered.script", Game, "Unknown action", _routines));
     }
+
+    [Fact]
+    public void DeckCardOpensAsAnIndependentDraftWithTheSameSettingsAndConditions()
+    {
+        var source = Replay().Card with
+        {
+            InDeck = true,
+            Conditions = [new("energy", "gte", JsonSerializer.SerializeToElement(8))]
+        };
+        var draft = CardPrototype.FromDeckCard(Game, source, _routines);
+        Assert.True(source.InDeck);
+        Assert.False(draft.Card.InDeck);
+        Assert.Equal(source.Id, draft.Card.Id);
+        Assert.Equal(Graph, draft.Card.Settings!["graphFile"]);
+        Assert.Equal(8, Assert.Single(draft.Card.Conditions!).Value.GetInt32());
+        draft.Card.Settings["graphFile"] = "draft.json";
+        Assert.Equal(Graph, source.Settings!["graphFile"]);
+    }
     [Fact]
     public void SaveReopenPreservesConfigurationAndExistingVersions()
     {
