@@ -6405,7 +6405,7 @@
         "tools/backend_brief.py",
         "tools/tests/test_backend_brief.py"
       ],
-      "notes": "2026-11-25: backend context registry core — qualified/build-pinned entries, version, events, atomic save; wizard auto-populate ingests into wizard.profile. 5+5 stdlib tests, black clean, CLI smoke verified. AUTHORITY: tool+tests+doc. NOT AUTHORIZED: pipe transport, consumer migration, live memory reads. Broadcast: file-based watcher (no new pipe/server; reuses registry file + lastEvents), 3/3 tests. AUTHORITY unchanged. Adapter collects environment/variables/counters/timers/profiles; thin consumer accessor context() with qualification gate. 3+2 tests, CLI smoke verified. AUTHORITY unchanged. Saved operation-report ingestion (client build/observation qualifiers) + backend_brief as build reference. AUTHORITY unchanged. Environment inventory from record_wizard101_environments.py now ingested (python_environments/source_commits/tool_count); 6/6 adapter tests, CLI smoke tool_count=8."
+      "notes": "2026-11-25: backend context registry core — qualified/build-pinned entries, version, events, atomic save; wizard auto-populate ingests into wizard.profile. 5+5 stdlib tests, black clean, CLI smoke verified. AUTHORITY: tool+tests+doc. NOT AUTHORIZED: pipe transport, consumer migration, live memory reads. Broadcast: file-based watcher (no new pipe/server; reuses registry file + lastEvents), 3/3 tests. AUTHORITY unchanged. Adapter collects environment/variables/counters/timers/profiles; thin consumer accessor context() with qualification gate. 3+2 tests, CLI smoke verified. AUTHORITY unchanged. Saved operation-report ingestion (client build/observation qualifiers) + backend_brief as build reference. AUTHORITY unchanged. Environment inventory from record_wizard101_environments.py now ingested (python_environments/source_commits/tool_count); 6/6 adapter tests, CLI smoke tool_count=8. Windows command reports now ingested as candidate session context (session.windows/window_count/wizard_window); 8/8 adapter tests."
     },
     {
       "task_id": "OPS-GUIDE-DUMMIES-01",
@@ -6650,9 +6650,10 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromDoctrineTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromDoctrineRuntime.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromDoctrineRuntimeTests.cs",
-        "ProjectMaelstrom/ProjectMaelstrom.Tests/DoctrineIntegrationTests.cs"
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/DoctrineIntegrationTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/PetDanceDoctrineAdoptionTests.cs"
       ],
-      "notes": "2026-11-25: operating doctrine architecture + pure frame/recovery/repeat policies; 9/9 tests, 525 doctrine/recovery/lifecycle/idle suite green. AUTHORITY: policy contracts. NOT AUTHORIZED: live input, unattended repetition, takeover bypass. Adoption 1-4 offline: journal/recovery runner/repeat session/integration; 536 suite green."
+      "notes": "2026-11-25: operating doctrine architecture + pure frame/recovery/repeat policies; 9/9 tests, 525 doctrine/recovery/lifecycle/idle suite green. AUTHORITY: policy contracts. NOT AUTHORIZED: live input, unattended repetition, takeover bypass. Adoption 1-4 offline: journal/recovery runner/repeat session/integration; 536 suite green. First real routine adoption: PetDanceLifecycle RepeatGate (default off); 5/5 tests, 694 suite green. PetDanceLifecycle.cs path left with W101-CHARACTER-27 (doctrine gate change committed)."
     }
   ]
 }
