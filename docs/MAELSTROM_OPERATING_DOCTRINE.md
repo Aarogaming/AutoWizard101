@@ -68,3 +68,11 @@ Claims: `MAELSTROM-DOCTRINE-01`.
 
 Totals: 9 policy + 4 runtime + 2 integration tests; 536 doctrine/recovery/lifecycle/idle tests green.
 Live bounded qualification remains the owner/coordinator's step; no live client, lease or input was used.
+
+## First real routine adoption — PetDanceLifecycle (2026-11-26)
+
+`PetDanceLifecycleOptions` accepts an optional injected `RepeatGate`
+(`Func<DoctrineRepeatEvidence, RepeatDecision>`); `Observe(observation, repeatEvidence)` consults it
+at the verified `GameResult` decision and withholds `Next` with `doctrine-repeat-withheld` when the
+doctrine says Finalize/Stop. Default behavior is unchanged (gate null). 5/5 adoption tests;
+694 pet-dance/doctrine tests green. Host wiring of a real gate remains a live-scope change.
