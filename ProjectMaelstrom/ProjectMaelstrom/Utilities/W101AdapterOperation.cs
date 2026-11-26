@@ -5,8 +5,8 @@ namespace ProjectMaelstrom.Utilities;
 /// runtime home: observes via IGamePerceptionProvider (candidate facts), then dispatches a
 /// bound pack action via IGameActionProvider (receipts), both through the shared scheduler
 /// + GameInputLease. Binds the G10 adapter seams to the scheduler; receipts report what was
-/// sent, not verified outcomes. Submit binds to the application's shared scheduler
-/// (ApplicationOperations.For); RunOnceAsync is the offline one-shot variant.
+/// sent, not verified outcomes. Submit is read-only (no lease); SubmitWrite is the write-capable
+/// admission shape for an owner-scoped live run.
 /// </summary>
 internal static class W101PackAdapterOperation
 {
@@ -21,6 +21,46 @@ internal static class W101PackAdapterOperation
         var request = new OperationRequest(Guid.NewGuid().ToString("N"), Id, Version, 10,
             WritesGame: false, Target: "Wizard101", Pins: new Dictionary<string, string>());
         return scheduler.Submit(request, (ctx, t) => RunAsync(adapter, binder, ctx, t));
+    }
+
+    /// <summary>Write-capable admission shape. The target is the selected process instance, so a
+    /// lease cannot be bound to a replaced window. Caller owns the owner-scoped live decision.</summary>
+    internal static OperationRequest PrepareWrite(GameTargetIdentity target, int timeoutSeconds = 10)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (target.ProcessId <= 0 || target.StartedUtcTicks <= 0)
+            throw new InvalidDataException("A write target needs a process id and start ticks.");
+        var window = new GameWindow((nint)target.Handle, target.ProcessId, target.StartedUtcTicks,
+            target.ProcessName, target.ImagePath);
+        return OperationRequestSnapshot.Freeze(new OperationRequest(Guid.NewGuid().ToString("N"),
+            Id + ".write", Version, timeoutSeconds, WritesGame: true,
+            Target: ModuleOwnedInput.TargetId(window), Pins: new Dictionary<string, string>()));
+    }
+
+    internal static OperationTicket SubmitWrite(OperationScheduler scheduler, IGameAdapter adapter,
+        W101PackActionBinder binder, GameTargetIdentity target, int timeoutSeconds = 10)
+    {
+        var request = PrepareWrite(target, timeoutSeconds);
+        return scheduler.Submit(request, (ctx, t) => RunWriteAsync(adapter, binder, ctx, t));
+    }
+
+    /// <summary>Write path. No dispatch unless the single input owner is admitted; the gate can
+    /// be injected for offline tests. Receipts report what was sent, never a verified outcome.</summary>
+    internal static async Task<OperationOutcome> RunWriteAsync(IGameAdapter adapter,
+        W101PackActionBinder binder, OperationContext context, CancellationToken token, Func<bool>? gate = null)
+    {
+        token.ThrowIfCancellationRequested();
+        var admitted = gate?.Invoke() ?? (context.Input is { CanDispatch: true } &&
+            ReferenceEquals(context.Input, GameInputLease.Current));
+        if (!admitted)
+            return new(OperationState.Failed, "write-capability-not-admitted: no admitted input owner", []);
+        var perception = await adapter.Perception.ReadAsync(context, token).ConfigureAwait(false);
+        var first = binder.Bound.FirstOrDefault();
+        if (first is null)
+            return new(OperationState.Completed, $"adapter-read:{perception.Source} facts={perception.Facts.Count}; no-bound-action", []);
+        var receipt = await binder.DispatchAsync(first, context, token).ConfigureAwait(false);
+        return new(OperationState.Completed,
+            $"adapter-read:{perception.Source} facts={perception.Facts.Count}; dispatched={receipt.Sent}; source={receipt.Source}", []);
     }
 
     internal static async Task<OperationReceipt> RunOnceAsync(
