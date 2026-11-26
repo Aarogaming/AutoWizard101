@@ -19,6 +19,65 @@ MAX_REPORT_BYTES = 1_048_576
 MAX_ENVIRONMENT_BYTES = 4 * 1024 * 1024
 
 
+def collect_windows_report(path, build="unknown-build"):
+    """Qualified window inventory from a saved `windows` command report (read-only)."""
+    if (
+        not path
+        or not Path(path).is_file()
+        or Path(path).stat().st_size > MAX_ENVIRONMENT_BYTES
+    ):
+        return {}
+    try:
+        report = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    windows = report.get("windows") if isinstance(report, dict) else None
+    if not isinstance(windows, list):
+        return {}
+    summary = [
+        {
+            key: window.get(key)
+            for key in ("processId", "processName", "title", "foreground")
+        }
+        for window in windows
+        if isinstance(window, dict)
+    ]
+    out = {
+        "session.windows": {
+            "value": summary,
+            "qualification": "candidate",
+            "source": "saved-windows-report",
+            "buildSha256": build,
+        },
+        "session.window_count": {
+            "value": len(summary),
+            "qualification": "candidate",
+            "source": "saved-windows-report",
+            "buildSha256": build,
+        },
+    }
+    wizard = next(
+        (
+            window
+            for window in windows
+            if isinstance(window, dict)
+            and window.get("processName") == "WizardGraphicalClient"
+        ),
+        None,
+    )
+    if wizard:
+        out["session.wizard_window"] = {
+            "value": {
+                key: wizard.get(key)
+                for key in ("handle", "processId", "startedUtcTicks")
+            },
+            "qualification": "candidate",
+            "source": "saved-windows-report",
+            "buildSha256": build,
+        }
+    return out
+
+
 def collect_environment_snapshot(path, build="unknown-build"):
     """Qualified entries from tools/record_wizard101_environments.py's saved snapshot."""
     if not path:
@@ -142,12 +201,14 @@ def collect(
     extra=None,
     reports=None,
     environment_snapshot=None,
+    windows_report=None,
 ):
     """Return a snapshot of every locally available backend context kind."""
     root = Path(root)
     out = {}
     out.update(collect_reports(reports, build))
     out.update(collect_environment_snapshot(environment_snapshot, build))
+    out.update(collect_windows_report(windows_report, build))
 
     # environments — observed from the real local state
     out["environment.python"] = _entry(
@@ -203,10 +264,11 @@ def apply(
     extra=None,
     reports=None,
     environment_snapshot=None,
+    windows_report=None,
 ):
     """Collect + ingest; return the change events (the broadcast payload)."""
     return registry.ingest(
-        collect(root, build, extra, reports, environment_snapshot),
+        collect(root, build, extra, reports, environment_snapshot, windows_report),
         "backend_adapter",
         build,
     )
@@ -235,6 +297,12 @@ def main() -> int:
         default=None,
         help="environment-snapshot.json from record_wizard101_environments.py",
     )
+    ap.add_argument(
+        "--windows-report",
+        type=Path,
+        default=None,
+        help="saved windows command report (candidate inventory)",
+    )
     args = ap.parse_args()
     from backend_registry import Registry
 
@@ -243,7 +311,13 @@ def main() -> int:
     )
     extra = json.loads(args.extra.read_text(encoding="utf-8")) if args.extra else None
     events = apply(
-        registry, args.root, args.build, extra, args.reports, args.environment_snapshot
+        registry,
+        args.root,
+        args.build,
+        extra,
+        args.reports,
+        args.environment_snapshot,
+        args.windows_report,
     )
     registry.save(args.registry)
     print(

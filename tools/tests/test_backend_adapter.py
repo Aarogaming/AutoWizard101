@@ -8,7 +8,7 @@ import unittest
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 
-from backend_adapter import apply, collect, collect_reports
+from backend_adapter import apply, collect, collect_reports, collect_windows_report
 from backend_registry import Registry
 
 
@@ -173,6 +173,49 @@ class EnvironmentSnapshotTests(unittest.TestCase):
             self.assertEqual(
                 registry.get("environment.python_environments")[".local/envs/dance"], 2
             )
+
+
+class WindowsReportTests(unittest.TestCase):
+    def test_candidate_window_inventory(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "windows.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": 1,
+                        "command": "windows",
+                        "windows": [
+                            {
+                                "handle": 1,
+                                "processId": 2,
+                                "startedUtcTicks": 3,
+                                "processName": "WizardGraphicalClient",
+                                "title": "Wizard101",
+                                "foreground": False,
+                            },
+                            {
+                                "handle": 4,
+                                "processId": 5,
+                                "startedUtcTicks": 6,
+                                "processName": "chrome",
+                                "title": "Chrome",
+                                "foreground": False,
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            snapshot = collect_windows_report(path, "b")
+            self.assertEqual(snapshot["session.window_count"]["value"], 2)
+            self.assertEqual(snapshot["session.wizard_window"]["value"]["processId"], 2)
+            self.assertEqual(snapshot["session.windows"]["qualification"], "candidate")
+
+    def test_missing_report_is_skipped(self):
+        self.assertEqual(collect_windows_report(None), {})
+        self.assertEqual(collect_windows_report(Path("X:/absent.json")), {})
 
 
 if __name__ == "__main__":
