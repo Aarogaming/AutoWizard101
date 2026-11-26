@@ -409,3 +409,17 @@ recording (rescaled, compressed) scored at most 0.71 against the viewport and ne
 Packs: `.local/claude-runs/diego-pack-v1..v4/` (local only; crops come from the owner's game frames). Every run reached a natural result and
 verified native Idle. Remaining gap: other hazards (bats, archers, arrows, shields) still have no crops; the next crops should come from
 snapshots of a v4 run that dies to them.
+
+### 2026-11-25 late evening - Diego v5-v7, Sorcery Stones, inspect batch, Skull Riders controls
+
+- **Diego** (`.local/claude-runs/diego-pack-v5..v7/`): Deck Archer crops (v5) and shield crops (v6) and two more Captain windup variants (v7).
+  Scores 196 (v5, beat the Captain, then lost to a Shield Troll), 64 (v6, lost to the Captain; shield crops score <= 0.43 on Captain frames, so not
+  the cause; Captain windup detection varies run to run), 171 (v7, beat the Captain; archer seen 220 times and arrows 87 times, but hearts lost to
+  arrows without closing on the archer). The remaining gap is play strategy in `W101DuelingDiegoPlay.cs`, not perception.
+- **Sorcery Stones**: `--capture-sorcery-stones <Codex's Bastion reference module-frame-00.bmp> --sorcery-stones-swaps 36` -> 18 verified, scored
+  moves before `next-pair-unverified`; Idle verified. Rejections dominated by unreadable score (292), grid phase (135) and opening countdown (148).
+- **Inspect batch** (`--inspect-fairgrounds-game`): Choo-Choo Zoo and Doodle Doug instructions captured, Idle verified. Skull Riders failed
+  ("instructions were not verified after selection") and did not restore Idle; the batch script started Hot Shots on top and was stopped by hand.
+  Lesson: a sequence must stop after any visit that does not verify Idle.
+- **Skull Riders controls** (Fandom wiki and `docs/MINIGAME_RESEARCH.md`): Left/Right move, Up floats (temporary lift), Space fires, mouse unused;
+  shoot riders, collect their skulls before they respawn stronger (blue, green, black, fire), avoid the bone pit. Keyboard-only.
