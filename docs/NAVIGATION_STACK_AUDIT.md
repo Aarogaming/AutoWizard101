@@ -80,3 +80,14 @@ Real smoke: `.local/introspection/master-zone-map-121.json` (3517 nodes / 10742 
 found, 1 zone leg, `anchor: null` / `anchorStatus: missing-or-ambiguous`, qualification
 candidate. Ingested into `.local/live/navigation-registry.json` via the phase 1 adapter.
 No live client, movement or clearance claim.
+
+## Phase 3 status — DONE (2026-11-25, offline seam)
+
+`CurrentLocationService.Join(LocationSnapshot)` joins zone fact + settled pose pair
+(`NavigationSettledPose`) + localization epoch (`NavigationIdentity`) into one qualified
+`CurrentLocation`. Candidate only; missing/mismatched zone, missing pose or unsettled/stale
+observations return `unknown` with a reason — never an invented position. 4/4 tests;
+360 navigation/path/location/geometry tests green. Live pose qualification stays owner-scoped.
+
+Build note: a live `ProjectMaelstrom.exe` held the normal output binaries, so tests were built
+with `UseAppHost=false` + a separate `BaseOutputPath`. No process was stopped or touched.
