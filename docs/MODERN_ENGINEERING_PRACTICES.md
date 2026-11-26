@@ -82,3 +82,11 @@ backend registry (version monotonicity, no unknown/cross-build entries, idempote
 derived catalog map (alias targets canonical, unwired tools registered), and the zone planner
 (determinism, typed legs, fail-closed on unknown zones). 100+50+100 generated cases per default
 seed; 2/2 wrapper tests, deterministic across seeds.
+
+## Phase 1 status — DONE (2026-11-26)
+
+`WriteCapability&lt;TState&gt;` encodes write authority in the type: `Unadmitted` has no dispatch
+surface, `Admitted` alone has `DispatchAsync` (as an extension, so the unadmitted type cannot
+reach it even by reflection). `Admit` checks WritesGame / non-delegated input / lease
+CanDispatch / same owner / no recovery latch / verified owner — all-or-nothing, fail closed.
+8/8 tests; 107 capability/doctrine/adapter tests green. No live lease or input used.

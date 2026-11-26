@@ -73,3 +73,4 @@ G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f
 - Weighted direction field (root, 2026-11-26): `DirectionFieldService` — intent-clamped influences (reagent/enemy/obstacle/momentum), deadband + smoothing, explainable; 6/6 tests; no movement authority.
 - Robotics path smoothing phase 0 (root, 2026-11-26): `spline_path::smooth_polyline` — Catmull-Rom samples + curvature guard, fail-closed; 3/3 tests; candidate geometry only.
 - Modern engineering phase 0 (root, 2026-11-26): seeded property-invariant checks for registry/catalog/route seams; 2/2 tests, 250 generated cases; no live reads.
+- Typestate write capability (root, 2026-11-26): `WriteCapability<Unadmitted|Admitted>` — dispatch only on admitted state, fail-closed admission; 8/8 tests, 107 suite green.
