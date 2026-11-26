@@ -107,3 +107,11 @@ C# 3/3 + 35 filtered suite, Python 3/3, Rust 2/2, workspace check clean. No live
 `DirectionInfluence`s whose weight reflects confidence and time-to-collision; the output is
 still clamped by `DirectionFieldService` and never moves anything. 17 focused tests;
 295 location/velocity/direction/navigation/doctrine tests green.
+
+## Phase 4 status — DONE (2026-11-26)
+
+`tools/run_slo.py` scores saved-run evidence against SLOs (cleanup confirmation, hook restoration,
+no input on look/watch, goal verification, no recovery), with absent fields counting as failure
+and a minimum sample count. `canary()` produces a promote/hold decision with a rollback target,
+never a live change. 6/6 tests; CLI smoke on synthetic evidence produced a decision record.
+All four engineering phases are now implemented offline.

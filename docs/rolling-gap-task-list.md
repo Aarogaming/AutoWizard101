@@ -76,3 +76,4 @@ G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f
 - Typestate write capability (root, 2026-11-26): `WriteCapability<Unadmitted|Admitted>` — dispatch only on admitted state, fail-closed admission; 8/8 tests, 107 suite green.
 - Trace correlation (root, 2026-11-26): cross-language TraceContext (C#/Python/Rust) with strict IDs and child spans; 3+3+2 tests, workspace clean; no live calls.
 - Confidence & velocity obstacles (root, 2026-11-26): CurrentLocation confidence=weakest factor; VelocityObstacleService closest-approach influences into DirectionField; 17 tests, 295 suite green.
+- SLO & canary (root, 2026-11-26): `tools/run_slo.py` scores saved-run evidence with strict denominators and emits promote/hold + rollback decisions; 6/6 tests; no live changes.
