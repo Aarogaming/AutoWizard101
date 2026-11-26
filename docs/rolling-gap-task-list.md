@@ -70,3 +70,4 @@ G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f
 - Maelstrom Operating Doctrine (root, 2026-11-25): `docs/MAELSTROM_OPERATING_DOCTRINE.md` + `MaelstromDoctrine.cs` — P0-P7 policy stack; pure frame/recovery/repeat policies, 9/9 tests, 525 doctrine/recovery/lifecycle/idle green; adoption still staged.
 - Doctrine adoption phases 1-4 (root, 2026-11-25): journal + recovery runner + repeat session + integration tests; 15 doctrine tests, 536 doctrine/recovery/lifecycle/idle green; live qualification still owner-scoped.
 - Doctrine host adoption (root, 2026-11-26): optional RepeatGate in PetDanceLifecycle; withholds Next on Finalize/Stop; 5/5 tests, 694 pet-dance/doctrine green; host gate wiring remains live-scope.
+- Weighted direction field (root, 2026-11-26): `DirectionFieldService` — intent-clamped influences (reagent/enemy/obstacle/momentum), deadband + smoothing, explainable; 6/6 tests; no movement authority.
