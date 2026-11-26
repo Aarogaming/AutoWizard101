@@ -75,3 +75,4 @@ G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f
 - Modern engineering phase 0 (root, 2026-11-26): seeded property-invariant checks for registry/catalog/route seams; 2/2 tests, 250 generated cases; no live reads.
 - Typestate write capability (root, 2026-11-26): `WriteCapability<Unadmitted|Admitted>` — dispatch only on admitted state, fail-closed admission; 8/8 tests, 107 suite green.
 - Trace correlation (root, 2026-11-26): cross-language TraceContext (C#/Python/Rust) with strict IDs and child spans; 3+3+2 tests, workspace clean; no live calls.
+- Confidence & velocity obstacles (root, 2026-11-26): CurrentLocation confidence=weakest factor; VelocityObstacleService closest-approach influences into DirectionField; 17 tests, 295 suite green.

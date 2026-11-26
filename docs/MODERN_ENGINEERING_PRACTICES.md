@@ -98,3 +98,12 @@ C# `TraceContext`, Python `tools/trace_context.py`, Rust `maelstrom_core::trace_
 Root/child spans share a 32-hex trace id, link via 16-hex parent span id, and fail closed on
 invalid input. IDs are opaque correlation values — no capability, identity or authority.
 C# 3/3 + 35 filtered suite, Python 3/3, Rust 2/2, workspace check clean. No live calls.
+
+## Phase 3 status — DONE (2026-11-26)
+
+`CurrentLocation` now carries `Confidence` = the weakest of three qualified factors
+(zone/pose/epoch); zero, non-finite or out-of-range factors fail closed to `unknown`.
+`VelocityObstacleService` computes closest-approach urgency for moving hazards and emits
+`DirectionInfluence`s whose weight reflects confidence and time-to-collision; the output is
+still clamped by `DirectionFieldService` and never moves anything. 17 focused tests;
+295 location/velocity/direction/navigation/doctrine tests green.
