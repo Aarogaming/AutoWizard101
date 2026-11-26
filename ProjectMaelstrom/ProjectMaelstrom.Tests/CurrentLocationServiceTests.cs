@@ -56,4 +56,22 @@ public class CurrentLocationServiceTests
         var stale = CurrentLocationService.Join(Snapshot(before: Observe(10, 100), after: Observe(10, 200)));
         Assert.Equal("pose-not-settled", stale.Reason);
     }
+
+    [Fact]
+    public void Confidence_IsTheWeakestQualifiedFactor()
+    {
+        var snapshot = Snapshot() with { ZoneConfidence = 0.6, PoseConfidence = 0.9, EpochConfidence = 1.0 };
+        var result = CurrentLocationService.Join(snapshot);
+        Assert.Equal(CurrentLocationService.Candidate, result.Qualification);
+        Assert.Equal(0.6, result.Confidence, 4);
+    }
+
+    [Fact]
+    public void ZeroOrInvalidConfidence_FailsClosed()
+    {
+        Assert.Equal("location-confidence-unqualified",
+            CurrentLocationService.Join(Snapshot() with { PoseConfidence = 0 }).Reason);
+        Assert.Equal("location-confidence-unqualified",
+            CurrentLocationService.Join(Snapshot() with { EpochConfidence = double.NaN }).Reason);
+    }
 }
