@@ -1,0 +1,62 @@
+# Navigation / pathfinding / routing audit — 2026-11-25
+
+Scope: Wizard101 navigation as a "Google Maps"-like system: where am I, where do I want to go,
+what route connects them, how do I follow it, and how do I know I arrived. Read-only audit;
+no live client, hook or movement was used.
+
+## 1. What we already have (by Google Maps analogue)
+
+| Maps concept | Maelstrom piece | Evidence / status |
+| --- | --- | --- |
+| **GPS + map matching** (where am I?) | `zone.name` fact from the reviewed UI-tree read; `NavigationSettledPose` / `W101PathSession.PathObservation` (x,y,z + **canonical** heading + same-clock timestamp); `NavigationIdentity` + `W101NavigationArchive` localization/binding epoch | Pose is supervised-only on build `12fe6958…`; no single joined "current location" fact |
+| **Geocoding** (where to?) | `W101QuestIntent` parses objective → `quest.area` ("objective destination; **not** current location") + `quest.target`; `NavigationDestination` aliases; Python `ALIASES` in `w101_zone_route.py` | Three vocabularies, no canonical registry |
+| **Road graph** | `.nav` archives decoded by `tools/w101_nav_graph.py` (Deimos-derived parser); `NavigationMap.Parse` (vertices/edges, SHA-256, `FindPath` BFS with blocked edges); saved summary `.local/navigation-audit-103/nav-structure-summary.json` (e.g. WizardCity-WC_Hub: 290 vertices, 1147 edges, exact payload consumed) | Graph parsing is tested and bounded; graph ≠ physical clearance |
+| **Route planning** | C# `NavigationAtlas.Plan/PlanDynamic/PlanFromObservations` (evidence grades, connectors, dynamic corridor); Python `w101_zone_route.plan` (zone-level BFS + bindings + connector request); Rust `QuestRouteSynthesizer.plan_route` (quest chain → route, fast travel option) | Three planners, no shared route format |
+| **Turn-by-turn** | C# `PathFollower` / `W101PathSession` (pure pursuit, turn −1/0/+1, expiry + independent release); Rust `NavigationSessionOrchestrator` (waypoint phases, `MobHazard`) | Real control loops, but waypoints come from an external caller |
+| **Road conditions / avoidance** | `tools/path_navigator.py` (threat radii, hitboxes, 3-stage unstick FSM); Rust `MobHazard`; `NavigationFloorSheet` (ramp creases, rejects ambiguous topology); `NavigationConnectorGeometry` (portals) | Avoidance logic is offline research; no live qualification on this build |
+| **Arrival confirmation** | `NavigationArrival` (coordinate / interaction prompt / zone transition), per-portal **new localization epoch**; `NavigationSettledPose` | Well-specified contract; not connected to quest completion |
+| **Context bus** | backend registry + `context()`; `NavigationAtlas` evidence scope is explicitly process-independent | Available but unused by navigation consumers |
+
+## 2. Gaps found
+
+1. **Atlas is orphaned from the runtime.** `NavigationAtlas`/`NavigationMap` are referenced only by `W101NavigationArchive` and their own tests (13 navigation test files exist). `W101NavigationVisit` and `W101PathSession` receive waypoints from a caller — no runtime code plans a route through the atlas.
+2. **No joined current-location fact.** Zone name, settled pose, and localization epoch live in separate surfaces; a consumer must join them and re-qualify each time.
+3. **Destination vocabulary is split** between C# fact catalog (`quest.area`/`quest.target`), C# `NavigationDestination` aliases, and Python `ALIASES`.
+4. **No cross-language route contract.** C# `NavigationRoute`, Rust `Vec<Vec2D>`/quest route, Python graph JSON cannot be handed between layers without ad-hoc conversion.
+5. **Research tools are unqualified.** `zone_routes.py` has zero in-repo consumers and is explicitly "unqualified sketches"; `path_navigator.py` is a parallel controller that G-style work would eventually retire; `route_landmarks.py` is observation-only.
+6. **Build gate.** On `12fe6958…` pose reading is supervised-only and combat reading is off; any turn-by-turn qualification must wait for a reviewed build/owner scope.
+7. **No arrival→outcome link** from `NavigationArrival` to quest completion/loot verification (receipts only say what was sent).
+
+## 3. What we can put together
+
+A neutral navigation context in the backend registry, with one route contract consumed by every layer:
+
+```
+navigation.location   {zone, pose, heading, epoch, qualification, buildSha256}
+navigation.destination{canonicalId, aliases, sourceFact, confidence}
+navigation.route      {waypoints, evidenceGrade, source, buildSha256, qualification}
+navigation.arrival    {kind, epoch, verified, observedUtcTicks}
+```
+
+- **Route adapter** converts `NavigationAtlas.NavigationRoute`, Python `w101_zone_route` output and Rust `QuestRoute` into that one schema.
+- **Offline planner CLI** (`tools/navigation_plan.py`) takes saved graph + current location + destination (all from registry/candidate facts), emits a qualified route — no live contact.
+- **C# consumer** reads the neutral route and feeds `W101PathSession`/`PathFollower`; `NavigationArrival` verifies arrival; registry records the receipt via `backend_adapter`.
+- **Rust parity** `NavigationSessionOrchestrator` consumes the same route in offline replay.
+
+## 4. Order to do it in
+
+0. **Lock the vocabulary and qualification** (offline, this audit + tests): one canonical location/destination/route/arrival contract; never treat a graph path as clearance or permission.
+1. **Neutral route schema + adapter** (offline): parse saved `.nav` summaries / archive data into registry entries with evidence grade; tests on existing saved artifacts.
+2. **Offline planner** (offline): `navigation_plan.py` combining graph + `quest.area` + aliases + connector bindings; tests with synthetic and saved fixtures.
+3. **Joined current-location service** (offline seam, live qualification later): zone + settled pose + epoch into one qualified fact; tests from saved observations only.
+4. **C# consumer + arrival verification** (offline replay first): feed PathFollower from neutral route; assert arrival contract and cleanup; no live input.
+5. **Rust orchestrator parity** (offline replay): same route → `NavigationSessionOrchestrator`; hazard/waypoint behavior parity.
+6. **Live bounded qualification (Codex/owner)**: one supervised walk with target identity, countdown, cancellation, takeover, cleanup; then hazard/unstick qualification and retirement of the parallel `path_navigator.py` controller.
+7. **In-app map/route preview UX** last — after the backend contract is qualified.
+
+## 5. Boundaries (unchanged)
+No coordinate-injection teleport, speed or movement-state mutation; no unattended movement jobs;
+single input owner; focus/identity gates; user takeover always wins. Pose on `12fe6958…` stays
+supervised. "Google Maps"-like means qualified route evidence — not infinite-world GPS.
+
+Claims: `NAVIGATION-STACK-AUDIT-01`.
