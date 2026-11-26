@@ -91,3 +91,11 @@ observations return `unknown` with a reason — never an invented position. 4/4 
 
 Build note: a live `ProjectMaelstrom.exe` held the normal output binaries, so tests were built
 with `UseAppHost=false` + a separate `BaseOutputPath`. No process was stopped or touched.
+
+## Phase 4 status — DONE (2026-11-25, offline replay)
+
+`NavigationReplayService.Run` drives the real `PathFollower` and `NavigationArrivalGate` with
+synthetic samples and returns a receipt (`offline-replay-only; no input sent, no gameplay
+outcome verified`). 4/4 tests including Verified arrival, zone mismatch, empty inputs and
+target-lifetime change; 352 navigation/path/location/arrival tests green. The live
+`W101PathSession.RunOwnedAsync` still requires an admitted `GameInputLease` and is untouched.
