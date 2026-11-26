@@ -94,10 +94,13 @@ Neither set has been cross-validated; do not assume parity outside the table abo
 | Boss requires DoT, hand has Big Hit 500 + Fire Dragon 100 | selects `Fire Dragon`, `estimated_damage=100.0` | `InitialHit=0`, `TotalDotDamage=100`, `FinalTotalDamage=100` | totals agree |
 
 Structural difference: Rust folds the whole DoT into `base_damage` and reports one number; it
-cannot separate initial hit from over-time damage. C# reports the two components but its
-`CalculateDetailedDamage` does **not** apply `DoTRounds` (declared at `CombatCardState:25` and
-used only as a filter in `W101CombatPlanning.cs:105`) — so "3 rounds of 100" is not modeled as
-300. Neither engine's DoT timing is validated against the installed client.
+cannot separate initial hit from over-time damage. C# reports initial hit and DoT sum separately.
+Correction (2026-11-25): `DoTDamage` is the **total** over-time amount, not a per-tick value —
+`ModernCombatCalculatorTests.CalculateDetailedDamage_DoTTicksCalculatedAccurately` pins
+Fire Dragon `BaseDamage=440, DoTDamage=351, DoTRounds=3` to hit 528 + dot 421 = 949 total.
+`DoTRounds` is descriptive metadata (also used as a filter in `W101CombatPlanning.cs:105`), not a
+multiplier. So there is no un-applied-rounds bug; the field name is simply ambiguous. Neither
+engine's DoT timing is validated against the installed client.
 
 ### Still not compared
 
