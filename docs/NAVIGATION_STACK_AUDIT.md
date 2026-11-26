@@ -60,3 +60,13 @@ single input owner; focus/identity gates; user takeover always wins. Pose on `12
 supervised. "Google Maps"-like means qualified route evidence — not infinite-world GPS.
 
 Claims: `NAVIGATION-STACK-AUDIT-01`.
+
+## Phase 1 status — DONE (2026-11-25)
+
+`tools/navigation_route_adapter.py` converts saved nav summaries (`w101_nav_graph.py`) and
+zone-route plans (`w101_zone_route.py`) into the neutral registry contract
+(`navigation.route_contract`, `navigation.graph.<archive>`, `navigation.graph_index`,
+`navigation.route.planned`). 4/4 tests. Real smoke: `.local/navigation-audit-103/nav-structure-summary.json`
+→ `.local/live/navigation-registry.json`: two graphs (WizardCity Hub 290 vertices/1147 edges,
+Pet Park) ingested as **candidate** entries with `qualifiedWalkableGraph: false`.
+No live client or movement; a graph path is not clearance or permission.
