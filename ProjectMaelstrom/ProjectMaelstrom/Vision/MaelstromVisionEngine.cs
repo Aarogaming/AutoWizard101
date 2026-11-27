@@ -10,11 +10,13 @@ internal sealed class MaelstromVisionEngine
 {
     internal ContextAnchorRegistry Anchors { get; }
     internal IOcrBackend Ocr { get; }
+    internal MaelstromVisionVlm Vlm { get; }
 
-    internal MaelstromVisionEngine(ContextAnchorRegistry? anchors = null, IOcrBackend? ocr = null)
+    internal MaelstromVisionEngine(ContextAnchorRegistry? anchors = null, IOcrBackend? ocr = null, MaelstromVisionVlm? vlm = null)
     {
         Anchors = anchors ?? new ContextAnchorRegistry();
         Ocr = ocr ?? new WindowsOcrBackend();
+        Vlm = vlm ?? new MaelstromVisionVlm();
     }
 
     // ---- Route: Anchors (multi-scale ZNCC + context cache) ----

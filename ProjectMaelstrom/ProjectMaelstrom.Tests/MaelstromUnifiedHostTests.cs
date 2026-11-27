@@ -700,4 +700,16 @@ public class MaelstromUnifiedHostTests
             Assert.Equal("Commons", grounded!.Location);
         }
     }
+
+    [Fact]
+    public void MaelstromVisionVlm_AndDesktopUiAutomation_ParseCoordinatesAndInspectSafeHandles()
+    {
+        var pt = ProjectMaelstrom.Vision.MaelstromVisionVlm.TryParseNormalizedPoint("Click at {\"x\": 0.42, \"y\": 0.78} to continue.");
+        Assert.NotNull(pt);
+        Assert.Equal(0.42f, pt!.Value.X, 2);
+        Assert.Equal(0.78f, pt.Value.Y, 2);
+        Assert.Null(ProjectMaelstrom.Vision.MaelstromVisionVlm.TryParseNormalizedPoint("{\"x\": 1.5, \"y\": 0.5}"));
+        Assert.Empty(ProjectMaelstrom.Vision.DesktopUiAutomation.InspectChildControls(0));
+        Assert.Null(ProjectMaelstrom.Vision.DesktopUiAutomation.FindControlByText(0, "Play"));
+    }
 }

@@ -79,7 +79,8 @@ internal static class W101CombatEntry
         limit.CancelAfter(TimeSpan.FromSeconds(3));
         var panel = Rectangle.FromLTRB(image.Width * 32 / 100, image.Height * 18 / 100,
             image.Width * 68 / 100, image.Height * 59 / 100);
-        var words = await new PetDanceMenuOcr().ReadRegionAsync(image, panel, 2, limit.Token, PetDanceTextContrast.BlackInk)
+        var words = await MaelstromVision.ReadTextRegionAsync(image, panel, 2, limit.Token,
+                pixels => PetDanceMenuOcrContrast.Apply(pixels, PetDanceTextContrast.BlackInk))
             .ConfigureAwait(false);
         return GraphicsOptions(image.Size, words);
     }

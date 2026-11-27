@@ -11,7 +11,7 @@ internal static class W101CharacterSelectionVision
     {
         var footer = Rectangle.Ceiling(Footer(image.Size));
         footer.Intersect(new Rectangle(Point.Empty, image.Size));
-        var words = await new PetDanceMenuOcr().ReadRegionAsync(image, footer, 2, token);
+        var words = await MaelstromVision.ReadTextRegionAsync(image, footer, 2, token);
         PetDancePostGameClassifier.Classify(new(image.Size, words), out var normalized);
         return IsVisible(image.Size, normalized);
     }

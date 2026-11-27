@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using ProjectMaelstrom.Utilities;
-using Windows.Media.Ocr;
 
 namespace ProjectMaelstrom.Vision;
 
@@ -25,12 +24,8 @@ internal interface IOcrBackend
 /// </summary>
 internal sealed class WindowsOcrBackend : IOcrBackend
 {
-    private readonly Lazy<bool> _available = new(() =>
-        OcrEngine.TryCreateFromUserProfileLanguages() is not null ||
-        OcrEngine.AvailableRecognizerLanguages.Any());
-
     public string Name => "windows-media-ocr";
-    public bool IsAvailable => _available.Value;
+    public bool IsAvailable => Utilities.MaelstromVision.IsOcrAvailable;
 
     public async Task<OcrReadResult> RecognizeAsync(Bitmap frame, Rectangle? roi = null, CancellationToken token = default)
     {

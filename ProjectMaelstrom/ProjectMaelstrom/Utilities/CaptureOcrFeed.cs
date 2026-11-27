@@ -25,7 +25,6 @@ internal static class CaptureOcrFeed
             options.FramesPerSecond);
         int samples = 0;
         string? failure = null;
-        PetDanceMenuOcr? ocr = null;
         try
         {
             await WriteAsync("waiting", null, null, null, null, [], token).ConfigureAwait(false);
@@ -62,7 +61,7 @@ internal static class CaptureOcrFeed
             {
                 using var image = frame.Copy(view, region) ?? throw new InvalidDataException("The requested OCR crop is unavailable.");
                 var local = read is null
-                    ? await (ocr ??= new PetDanceMenuOcr()).ReadRegionAsync(image, new(Point.Empty, image.Size), 1, token).ConfigureAwait(false)
+                    ? await MaelstromVision.ReadTextRegionAsync(image, new(Point.Empty, image.Size), 1, token).ConfigureAwait(false)
                     : await read(image, token).ConfigureAwait(false);
                 words.AddRange(local.Select(word => word with { Bounds = new RectangleF(
                     word.Bounds.X + region.X, word.Bounds.Y + region.Y, word.Bounds.Width, word.Bounds.Height) }));

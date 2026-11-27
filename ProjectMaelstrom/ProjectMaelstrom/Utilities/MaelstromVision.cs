@@ -16,9 +16,12 @@ namespace ProjectMaelstrom.Utilities;
 /// Game adapters supply appearance, labels and the evidence needed to act.</summary>
 internal static class MaelstromVision
 {
-    private static readonly Lazy<OcrEngine> SharedEnglishOcr = new(() =>
-        OcrEngine.TryCreateFromLanguage(new Language("en-US"))
-        ?? throw new InvalidOperationException("English text recognition is unavailable in Windows. Native Idle needs manual confirmation."));
+    private static readonly Lazy<OcrEngine?> SharedEnglishOcr = new(() =>
+        OcrEngine.TryCreateFromLanguage(new Language("en-US")) ??
+        OcrEngine.TryCreateFromUserProfileLanguages() ??
+        (OcrEngine.AvailableRecognizerLanguages.FirstOrDefault() is { } lang ? OcrEngine.TryCreateFromLanguage(lang) : null));
+
+    internal static bool IsOcrAvailable => SharedEnglishOcr.Value is not null;
 
     internal static async Task PrepareOcrAsync(CancellationToken token)
     {
@@ -64,7 +67,9 @@ internal static class MaelstromVision
         writer.WriteBytes(pixels);
         using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(writer.DetachBuffer(), BitmapPixelFormat.Bgra8,
             copy.Width, copy.Height, BitmapAlphaMode.Ignore);
-        var result = await SharedEnglishOcr.Value.RecognizeAsync(bitmap).AsTask(token).ConfigureAwait(false);
+        var engine = SharedEnglishOcr.Value
+            ?? throw new InvalidOperationException("English text recognition is unavailable in Windows. Native Idle needs manual confirmation.");
+        var result = await engine.RecognizeAsync(bitmap).AsTask(token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         return result.Lines.SelectMany(line => line.Words).Select(word =>
         {
