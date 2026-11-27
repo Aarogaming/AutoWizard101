@@ -60,6 +60,14 @@ def commands(check, full, out_dir, restore=False):
         verb = "test" if full else "build"
         # A fresh checkout (--head) has no restore output yet: restore first (from the local cache).
         steps = [["dotnet", "restore", TEST_PROJECT]] if restore else []
+        if full:
+            # The FFI tests load target/release/maelstrom_ffi.dll, which the project copies only when it
+            # exists; build it first so they run instead of failing for want of the library.
+            steps.append(
+                ["cargo", "build", "-p", "maelstrom-ffi", "--release", "--offline"]
+            )
+            env["CARGO_BUILD_JOBS"] = "2"
+            env["CARGO_TARGET_DIR"] = "target"
         return [*steps, ["dotnet", verb, TEST_PROJECT, *common]], env
     if check == "python":
         return [

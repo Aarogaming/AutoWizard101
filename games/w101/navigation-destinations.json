@@ -1,0 +1,19 @@
+{
+  "entries": {
+    "world.prompt.bastion-mini-game-sigil": {
+      "qualification": "observed",
+      "value": {
+        "destinationZone": "Khrysalis/KR_Z00_Hub",
+        "text": "Mini Game Sigil",
+        "requiresFreshPrompt": true,
+        "samplePosition": {
+          "X": 105.59446716308594,
+          "Y": -1807.0858154296875,
+          "Z": -227.89849853515625
+        }
+      },
+      "buildSha256": "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960"
+    }
+  },
+  "buildSha256": "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960"
+}

@@ -71,6 +71,14 @@ class LocalGateTests(unittest.TestCase):
         plain, _ = local_gate.commands("dotnet", False, Path("C:/tmp"))
         self.assertEqual(len(plain), 1)
 
+    def test_full_dotnet_builds_the_rust_library_its_ffi_tests_load(self):
+        lines, env = local_gate.commands("dotnet", True, Path("C:/tmp"))
+        self.assertEqual(lines[0][:4], ["cargo", "build", "-p", "maelstrom-ffi"])
+        self.assertEqual(lines[-1][:2], ["dotnet", "test"])
+        self.assertEqual("target", env["CARGO_TARGET_DIR"])
+        quick, _ = local_gate.commands("dotnet", False, Path("C:/tmp"))
+        self.assertEqual(1, len(quick))
+
     def test_missing_tool_is_a_failure_not_a_crash(self):
         def missing(line, **kwargs):
             raise FileNotFoundError(line[0])
