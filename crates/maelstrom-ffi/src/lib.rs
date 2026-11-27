@@ -750,7 +750,20 @@ pub unsafe extern "C" fn maelstrom_inspect_inventory_locks_bgra(
     results.len() as u32
 }
 
+fn parse_knowledge_pack_value(
+    val: &serde_json::Value,
+) -> Result<maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack, String> {
+    use maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack;
+    if let Some(raw_str) = val.as_str() {
+        serde_json::from_str::<CombatKnowledgePack>(raw_str).map_err(|e| e.to_string())
+    } else {
+        serde_json::from_value::<CombatKnowledgePack>(val.clone()).map_err(|e| e.to_string())
+    }
+}
+
 fn eval_combat_turn_from_json(raw: &str, all_options: bool) -> Result<String, String> {
+    use maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack;
+
     let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
     let obj = val
         .as_object()
@@ -760,15 +773,52 @@ fn eval_combat_turn_from_json(raw: &str, all_options: bool) -> Result<String, St
             .cloned()
             .ok_or_else(|| format!("missing field '{k}'"))
     };
-    let evaluator: CombatTurnEvaluator =
+    let mut evaluator: CombatTurnEvaluator =
         serde_json::from_value(get("evaluator")?).map_err(|e| e.to_string())?;
     let pips: CombatPips = serde_json::from_value(get("pips")?).map_err(|e| e.to_string())?;
-    let hand: Vec<CombatCardCandidate> =
+    let mut hand: Vec<CombatCardCandidate> =
         serde_json::from_value(get("hand")?).map_err(|e| e.to_string())?;
-    let player: CombatantState =
+    let mut player: CombatantState =
         serde_json::from_value(get("player")?).map_err(|e| e.to_string())?;
-    let enemies: Vec<CombatantState> =
+    let mut enemies: Vec<CombatantState> =
         serde_json::from_value(get("enemies")?).map_err(|e| e.to_string())?;
+
+    let use_default_pack = obj
+        .get("use_default_w101_pack")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let merge_onto_default = obj
+        .get("merge_onto_default")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let overlay_pack = match obj.get("knowledge_pack") {
+        Some(v) if !v.is_null() => {
+            if v.as_str().is_some_and(|s| s.trim().is_empty()) {
+                None
+            } else {
+                Some(parse_knowledge_pack_value(v)?)
+            }
+        }
+        _ => None,
+    };
+
+    if let Some(overlay) = overlay_pack {
+        let mut pack = if merge_onto_default {
+            let mut base = CombatKnowledgePack::w101_default();
+            base.merge(overlay);
+            base
+        } else {
+            overlay
+        };
+        if !use_default_pack && !merge_onto_default {
+            let _ = &mut pack;
+        }
+        pack.enrich_turn(&mut evaluator, &mut player, &mut enemies, &mut hand);
+    } else if use_default_pack {
+        let pack = CombatKnowledgePack::w101_default();
+        pack.enrich_turn(&mut evaluator, &mut player, &mut enemies, &mut hand);
+    }
+
     if all_options {
         let options = evaluator.evaluate_all_options(&pips, &hand, &player, &enemies);
         serde_json::to_string(&options).map_err(|e| e.to_string())
@@ -776,6 +826,201 @@ fn eval_combat_turn_from_json(raw: &str, all_options: bool) -> Result<String, St
         let decision = evaluator.evaluate_turn(&pips, &hand, &player, &enemies);
         serde_json::to_string(&decision).map_err(|e| e.to_string())
     }
+}
+
+/// Returns the canonical default Wizard101 `CombatKnowledgePack` serialized as pretty JSON
+/// so game packs can seed or customize `combat_knowledge.json` (free with `maelstrom_free_string`).
+#[no_mangle]
+pub extern "C" fn maelstrom_default_combat_knowledge_pack_json() -> *mut c_char {
+    let pack = maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack::w101_default();
+    let json = serde_json::to_string_pretty(&pack).unwrap_or_else(|_| "{}".to_string());
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+fn eval_combat_aux_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::combat_turn_evaluator::SpellCardType;
+    use maelstrom_w101::pet_and_cantrip_arbiter::{
+        CantripArbiterConfig, CantripEnergyPool, PetAndCantripArbiter, PetCombatState,
+    };
+    use maelstrom_w101::treasure_card_quiver::{
+        DiscardSelector, SideboardQuiver, TcDrawEvaluator, TcDrawPolicyConfig,
+    };
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "request must be a JSON object".to_string())?;
+
+    let current_round = obj
+        .get("current_round")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(1) as u32;
+    let pips: CombatPips = obj
+        .get("pips")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let hand: Vec<CombatCardCandidate> = obj
+        .get("hand")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let player: CombatantState = obj
+        .get("player")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_else(|| CombatantState::new(4, "Player", MagicSchool::Fire, 1000.0));
+    let enemies: Vec<CombatantState> = obj
+        .get("enemies")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let gear_damage_multiplier = obj
+        .get("gear_damage_multiplier")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    let remaining_deck_count = obj
+        .get("remaining_deck_count")
+        .and_then(|v| v.as_u64())
+        .map(|n| n as u32);
+    let planned_card_type: Option<SpellCardType> = obj
+        .get("planned_card_type")
+        .cloned()
+        .filter(|v| !v.is_null())
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+
+    let tc_policy: TcDrawPolicyConfig = obj
+        .get("tc_policy")
+        .cloned()
+        .filter(|v| !v.is_null())
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let use_starter_quiver = obj
+        .get("use_starter_quiver")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let quiver: SideboardQuiver = match obj.get("quiver") {
+        Some(v) if !v.is_null() => serde_json::from_value(v.clone()).map_err(|e| e.to_string())?,
+        _ if use_starter_quiver => SideboardQuiver::with_starter_kit(player.school),
+        _ => SideboardQuiver::default(),
+    };
+    let pet_state: PetCombatState = obj
+        .get("pet_state")
+        .cloned()
+        .filter(|v| !v.is_null())
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+
+    // Normalize wards/prisms to TcDrawEvaluator's conventions (negative ward fraction, negative prism trap sentinel)
+    let enemies_for_tc: Vec<CombatantState> = enemies
+        .iter()
+        .map(|e| {
+            let mut copy = e.clone();
+            copy.wards = copy.wards.into_iter().map(|w| -w.abs()).collect();
+            if !copy.active_prisms.is_empty() && !copy.traps.iter().any(|&t| t < 0.0) {
+                copy.traps.push(-0.35);
+            }
+            copy
+        })
+        .collect();
+
+    let total_pips = pips.effective_pips(player.school, player.school);
+    let tc_demand = TcDrawEvaluator::evaluate_demand(
+        &tc_policy,
+        &quiver,
+        &pips,
+        &hand,
+        &player,
+        &enemies_for_tc,
+        1.0 + gear_damage_multiplier.max(0.0),
+    );
+    let recommended_tc = tc_demand
+        .as_ref()
+        .and_then(|d| quiver.find_best_for_demand(d.category, total_pips))
+        .cloned();
+    let discard_slot_for_tc = if tc_demand.is_some() && hand.len() >= tc_policy.max_hand_size {
+        DiscardSelector::select_discard_slot(&hand, total_pips, player.health_ratio())
+    } else {
+        None
+    };
+
+    let has_playable_hand_attack = hand.iter().any(|c| {
+        matches!(
+            c.card_type,
+            SpellCardType::DamageSingle | SpellCardType::DamageAoE | SpellCardType::DamageOverTime
+        ) && pips.can_afford(c, player.school)
+    });
+    let has_reshuffle_in_hand = hand
+        .iter()
+        .any(|c| c.name.to_ascii_lowercase().contains("reshuffle"));
+    let has_reshuffle_tc = quiver
+        .available_cards()
+        .iter()
+        .any(|c| c.name.to_ascii_lowercase().contains("reshuffle") && c.pip_cost <= total_pips);
+    let reshuffle_needed = remaining_deck_count == Some(0)
+        && !has_playable_hand_attack
+        && (has_reshuffle_in_hand || has_reshuffle_tc || hand.is_empty());
+
+    let mut arbiter = PetAndCantripArbiter::new(
+        pet_state,
+        CantripEnergyPool::default(),
+        CantripArbiterConfig::default(),
+    );
+    let pet_will_cast =
+        arbiter.evaluate_pet_combat_turn(current_round, &player, &enemies, planned_card_type);
+
+    let out = serde_json::json!({
+        "tc_demand": tc_demand,
+        "recommended_tc": recommended_tc,
+        "discard_slot_for_tc": discard_slot_for_tc,
+        "reshuffle_needed": reshuffle_needed,
+        "has_reshuffle_tc": has_reshuffle_tc,
+        "pet_will_cast": pet_will_cast,
+        "updated_pet_state": arbiter.pet_state,
+    });
+    serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
+/// Evaluates auxiliary free/pre-turn combat actions in one call:
+/// Sideboard Treasure Card demand (`TcDrawEvaluator` + `DiscardSelector`), deck exhaustion
+/// *Reshuffle* readiness, and Pet Will-Cast synergy (`PetAndCantripArbiter`).
+/// Returns JSON or `{"error":"..."}` (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_evaluate_combat_aux_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match eval_combat_aux_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Evaluates a combat turn using `maelstrom_w101::combat_turn_evaluator::CombatTurnEvaluator`.
@@ -1434,6 +1679,79 @@ mod tests {
             );
             assert_eq!(lock_n, 1);
             assert_eq!(lock_obs.is_locked, 1);
+
+            // Softcoded CombatKnowledgePack default export + turn enrichment
+            let pack_ptr = maelstrom_default_combat_knowledge_pack_json();
+            assert!(!pack_ptr.is_null());
+            let pack_out = CStr::from_ptr(pack_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(pack_ptr);
+            assert!(
+                pack_out.contains("w101.combat.default"),
+                "unexpected pack json: {pack_out}"
+            );
+
+            let prism_turn_req = serde_json::json!({
+                "use_default_w101_pack": true,
+                "evaluator": CombatTurnEvaluator::new(MagicSchool::Fire, 0.0),
+                "pips": CombatPips::new(4, 0, 0),
+                "hand": [
+                    CombatCardCandidate::new(
+                        0,
+                        "Sunbird",
+                        MagicSchool::Fire,
+                        3,
+                        maelstrom_w101::combat_turn_evaluator::SpellCardType::DamageSingle,
+                    ).with_damage(345.0),
+                    CombatCardCandidate::new(
+                        1,
+                        "Fire Prism",
+                        MagicSchool::Fire,
+                        0,
+                        maelstrom_w101::combat_turn_evaluator::SpellCardType::TrapEnemy,
+                    )
+                ],
+                "player": CombatantState::new(4, "Player", MagicSchool::Fire, 1000.0),
+                "enemies": [CombatantState::new(0, "Flame Boss", MagicSchool::Fire, 600.0)],
+            });
+            let prism_cstr = CString::new(prism_turn_req.to_string()).unwrap();
+            let prism_ptr = maelstrom_evaluate_combat_turn_json(prism_cstr.as_ptr());
+            assert!(!prism_ptr.is_null());
+            let prism_out = CStr::from_ptr(prism_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(prism_ptr);
+            assert!(
+                prism_out.contains("Fire Prism"),
+                "expected softcoded Fire Prism selection: {prism_out}"
+            );
+
+            // Auxiliary combat arbiter: Sideboard TC demand + Reshuffle + Pet Will-Cast
+            let aux_req = serde_json::json!({
+                "current_round": 2,
+                "use_starter_quiver": true,
+                "remaining_deck_count": 0,
+                "planned_card_type": "DamageSingle",
+                "pips": CombatPips::new(3, 0, 0),
+                "hand": [],
+                "player": CombatantState::new(4, "Player", MagicSchool::Fire, 200.0).with_max_health(1000.0),
+                "enemies": [CombatantState::new(0, "Boss", MagicSchool::Ice, 800.0)],
+                "pet_state": maelstrom_w101::pet_and_cantrip_arbiter::PetCombatState::starter_blade_pet(MagicSchool::Fire),
+            });
+            let aux_cstr = CString::new(aux_req.to_string()).unwrap();
+            let aux_ptr = maelstrom_evaluate_combat_aux_json(aux_cstr.as_ptr());
+            assert!(!aux_ptr.is_null());
+            let aux_out = CStr::from_ptr(aux_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(aux_ptr);
+            assert!(
+                aux_out.contains("EmergencyHealNeeded"),
+                "expected EmergencyHealNeeded TC demand: {aux_out}"
+            );
+            assert!(
+                aux_out.contains("\"reshuffle_needed\":true"),
+                "expected reshuffle_needed when deck=0 and hand empty: {aux_out}"
+            );
+            assert!(
+                aux_out.contains("CastBuff"),
+                "expected Pet Will-Cast CastBuff synergy: {aux_out}"
+            );
 
             maelstrom_destroy(h);
         }

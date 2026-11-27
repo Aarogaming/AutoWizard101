@@ -24,7 +24,19 @@ internal sealed record W101CombatSnapshot(string Id, WizwalkerTarget Target, str
     string? PlayerSubjectId = null, W101CombatActionObservation? ActionObserved = null);
 internal sealed record W101CombatTurnPlan(string SnapshotId, W101CombatPlanKind Kind,
     string ControlSubjectId, string? TargetSubjectId = null, string? SecondaryControlSubjectId = null,
-    string? Rationale = null);
+    string? Rationale = null)
+{
+    public bool Equals(W101CombatTurnPlan? other) =>
+        other is not null &&
+        SnapshotId == other.SnapshotId &&
+        Kind == other.Kind &&
+        ControlSubjectId == other.ControlSubjectId &&
+        TargetSubjectId == other.TargetSubjectId &&
+        SecondaryControlSubjectId == other.SecondaryControlSubjectId;
+
+    public override int GetHashCode() =>
+        HashCode.Combine(SnapshotId, Kind, ControlSubjectId, TargetSubjectId, SecondaryControlSubjectId);
+}
 internal sealed record W101CombatDispatch(string ProposalId, string ActionId, string SnapshotId,
     string GeometryId, W101CombatControl Control);
 internal sealed record W101CombatTurnLimits(int TimeoutSeconds = 60, int MaximumReads = 80,
@@ -351,12 +363,30 @@ internal static class W101CombatTurnOperation
             reason = "combat-action-outcome-unverified";
         var cleanup = context.Input?.RecoveryRequired != true;
         var outcomeUnverified = dispatches > 0 && !complete;
-        GameExperiments.WriteAtomic(report, new { schemaVersion = 2, target, limits, openingSnapshotId = opening?.Id,
-            plan, reason, reads, planningCalls, dispatches, turnVerified = complete, victoryObserved, questProgressVerified = false,
-            roundAdvanced, actionVerified = verifiedAction is not null, verifiedAction,
+        GameExperiments.WriteAtomic(report, new
+        {
+            schemaVersion = 2,
+            target,
+            limits,
+            openingSnapshotId = opening?.Id,
+            plan,
+            reason,
+            reads,
+            planningCalls,
+            dispatches,
+            turnVerified = complete,
+            victoryObserved,
+            questProgressVerified = false,
+            roundAdvanced,
+            actionVerified = verifiedAction is not null,
+            verifiedAction,
             spellCastObserved = verifiedAction?.Outcome == W101CombatActionOutcome.SpellCast,
-            outcomeUnverified, cleanupConfirmed = cleanup, elapsedMs = runtime.Clock() - started, events,
-            scope = "One observed turn. No damage, loot, collection count or whole-quest completion is inferred." });
+            outcomeUnverified,
+            cleanupConfirmed = cleanup,
+            elapsedMs = runtime.Clock() - started,
+            events,
+            scope = "One observed turn. No damage, loot, collection count or whole-quest completion is inferred."
+        });
         return new(!cleanup ? OperationState.CleanupFailed : deadline.IsCancellationRequested ? OperationState.TimedOut : token.IsCancellationRequested ? OperationState.Cancelled :
             complete ? OperationState.Completed : outcomeUnverified ? OperationState.Unknown : OperationState.Failed,
             reason, [report]);

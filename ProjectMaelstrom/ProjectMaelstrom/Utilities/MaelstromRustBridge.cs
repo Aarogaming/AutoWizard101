@@ -208,6 +208,13 @@ namespace ProjectMaelstrom.Utilities
             [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr maelstrom_default_combat_knowledge_pack_json();
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr maelstrom_evaluate_combat_aux_json(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern void maelstrom_free_string(IntPtr ptr);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
@@ -555,6 +562,35 @@ namespace ProjectMaelstrom.Utilities
             try
             {
                 return ReadAndFreeUtf8(maelstrom_plan_inventory_json(requestJson));
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return string.Empty;
+            }
+        }
+
+        public static string DefaultCombatKnowledgePackJson()
+        {
+            try
+            {
+                return ReadAndFreeUtf8(maelstrom_default_combat_knowledge_pack_json());
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return string.Empty;
+            }
+        }
+
+        public static string EvaluateCombatAuxJson(string requestJson)
+        {
+            if (string.IsNullOrWhiteSpace(requestJson))
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                return ReadAndFreeUtf8(maelstrom_evaluate_combat_aux_json(requestJson));
             }
             catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
             {

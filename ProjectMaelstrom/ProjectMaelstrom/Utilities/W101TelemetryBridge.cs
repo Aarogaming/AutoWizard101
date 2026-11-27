@@ -102,13 +102,26 @@ public static class W101TelemetryBridge
         CombatantState player,
         IReadOnlyList<CombatantState> enemies,
         IReadOnlyList<CombatCardState> handCards,
-        IReadOnlyList<CombatCardState>? remainingDeck = null)
+        IReadOnlyList<CombatCardState>? remainingDeck = null,
+        int? activeRound = null,
+        double? planningSecondsRemaining = null,
+        string? knowledgePackJson = null,
+        bool useDefaultW101Pack = false)
     {
         ArgumentNullException.ThrowIfNull(player);
         ArgumentNullException.ThrowIfNull(enemies);
         ArgumentNullException.ThrowIfNull(handCards);
 
-        if (TryPlanTurnViaRustFfi(player, enemies, handCards, remainingDeck, out var rustResult) && rustResult is not null)
+        if (TryPlanTurnViaRustFfi(
+                player,
+                enemies,
+                handCards,
+                remainingDeck,
+                activeRound,
+                planningSecondsRemaining,
+                knowledgePackJson,
+                useDefaultW101Pack,
+                out var rustResult) && rustResult is not null)
         {
             return rustResult;
         }
@@ -125,14 +138,122 @@ public static class W101TelemetryBridge
         CombatantState player,
         IReadOnlyList<CombatantState> enemies,
         IReadOnlyList<CombatCardState> handCards,
-        IReadOnlyList<CombatCardState>? remainingDeck = null)
+        IReadOnlyList<CombatCardState>? remainingDeck = null,
+        int? activeRound = null,
+        double? planningSecondsRemaining = null,
+        string? knowledgePackJson = null,
+        bool useDefaultW101Pack = false)
     {
         ArgumentNullException.ThrowIfNull(player);
         ArgumentNullException.ThrowIfNull(enemies);
         ArgumentNullException.ThrowIfNull(handCards);
 
-        var options = TryPlanOptionsViaRustFfi(player, enemies, handCards, remainingDeck);
-        return options.Count > 0 ? options : [PlanTurnFromState(player, enemies, handCards, remainingDeck)];
+        var options = TryPlanOptionsViaRustFfi(
+            player,
+            enemies,
+            handCards,
+            remainingDeck,
+            activeRound,
+            planningSecondsRemaining,
+            knowledgePackJson,
+            useDefaultW101Pack);
+        return options.Count > 0
+            ? options
+            : [PlanTurnFromState(player, enemies, handCards, remainingDeck, activeRound, planningSecondsRemaining, knowledgePackJson, useDefaultW101Pack)];
+    }
+
+    /// <summary>
+    /// Corroborates candidate hand cards against Rust <c>combat_hand_vision</c> slot observations
+    /// (<c>"combat.inspect-hand"</c>) so visually greyed-out/empty slots cannot be treated as castable
+    /// and gold-bordered slots mark <c>IsEnchanted</c>.
+    /// </summary>
+    public static IReadOnlyList<CombatCardState> CorroborateHandWithVision(
+        IReadOnlyList<CombatCardState> handCards,
+        IReadOnlyList<MaelstromHandSlotObservation> visionSlots)
+    {
+        ArgumentNullException.ThrowIfNull(handCards);
+        if (visionSlots is null || visionSlots.Count == 0)
+            return handCards;
+
+        var bySlot = visionSlots.ToDictionary(s => (int)s.SlotIndex);
+        var fused = new List<CombatCardState>(handCards.Count);
+        foreach (var card in handCards)
+        {
+            if (!bySlot.TryGetValue(card.HandIndex, out var obs))
+            {
+                fused.Add(card);
+                continue;
+            }
+            if (obs.IsOccupied == 0)
+                continue;
+            fused.Add(card with
+            {
+                IsCastable = card.IsCastable && obs.IsCastable != 0,
+                IsEnchanted = card.IsEnchanted || obs.IsEnchanted != 0,
+            });
+        }
+        return fused;
+    }
+
+    /// <summary>
+    /// Evaluates Sideboard Treasure Card demand, deck-exhaustion Reshuffle readiness, and
+    /// Pet Will-Cast synergy via <c>maelstrom_evaluate_combat_aux_json</c>.
+    /// </summary>
+    public static string EvaluateAuxiliaryTurnJson(
+        CombatantState player,
+        IReadOnlyList<CombatantState> enemies,
+        IReadOnlyList<CombatCardState> handCards,
+        int currentRound = 1,
+        int? remainingDeckCount = null,
+        string? plannedCardType = null,
+        bool useStarterQuiver = false)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        ArgumentNullException.ThrowIfNull(enemies);
+        ArgumentNullException.ThrowIfNull(handCards);
+
+        var schoolPips = new int[7];
+        int schoolPipIdx = SchoolPipIndex(player.School);
+        if (schoolPipIdx >= 0 && player.SchoolPips > 0)
+            schoolPips[schoolPipIdx] = Math.Min(255, player.SchoolPips);
+
+        var payload = new
+        {
+            current_round = Math.Max(1, currentRound),
+            use_starter_quiver = useStarterQuiver,
+            remaining_deck_count = remainingDeckCount,
+            planned_card_type = plannedCardType,
+            gear_damage_multiplier = Math.Max(0.0, player.GearDamageBonus),
+            pips = new
+            {
+                regular_pips = Math.Max(0, player.NormalPips),
+                power_pips = Math.Max(0, player.PowerPips),
+                shadow_pips = Math.Max(0, player.ShadowPips),
+                school_pips = schoolPips,
+                shadow_gauge = (object?)null,
+            },
+            hand = handCards.Select(c => new
+            {
+                slot_index = c.HandIndex,
+                name = c.Name,
+                school = NormalizeSchool(c.School),
+                pip_cost = Math.Max(0, c.PipCost),
+                shadow_pip_cost = Math.Max(0, c.ShadowPipCost),
+                school_pip_cost = Math.Max(0, c.SchoolPipCost),
+                card_type = MapSpellCardType(c),
+                base_damage = Math.Max(0.0, c.BaseDamage),
+                buff_percentage = Math.Max(0.0, (c.BuffPercent > 0 ? c.BuffPercent : c.TrapPercent) / 100.0),
+                heal_amount = Math.Max(0.0, c.HealAmount),
+                is_pet_will_cast = false,
+                spellement_tier = (object?)null,
+                pierce = Math.Clamp(c.PiercePercent / 100.0, 0.0, 1.0),
+                accuracy = Math.Clamp(c.Accuracy / 100.0, 0.0, 1.0),
+            }).ToArray(),
+            player = ToRustCombatant(player),
+            enemies = enemies.Select(ToRustCombatant).ToArray(),
+        };
+
+        return MaelstromRustBridge.EvaluateCombatAuxJson(JsonSerializer.Serialize(payload));
     }
 
     private static bool TryPlanTurnViaRustFfi(
@@ -140,10 +261,22 @@ public static class W101TelemetryBridge
         IReadOnlyList<CombatantState> enemies,
         IReadOnlyList<CombatCardState> handCards,
         IReadOnlyList<CombatCardState>? remainingDeck,
+        int? activeRound,
+        double? planningSecondsRemaining,
+        string? knowledgePackJson,
+        bool useDefaultW101Pack,
         out SimulationTurnResult? result)
     {
         result = null;
-        var options = TryPlanOptionsViaRustFfi(player, enemies, handCards, remainingDeck);
+        var options = TryPlanOptionsViaRustFfi(
+            player,
+            enemies,
+            handCards,
+            remainingDeck,
+            activeRound,
+            planningSecondsRemaining,
+            knowledgePackJson,
+            useDefaultW101Pack);
         if (options.Count > 0)
         {
             result = options[0];
@@ -156,9 +289,22 @@ public static class W101TelemetryBridge
         CombatantState player,
         IReadOnlyList<CombatantState> enemies,
         IReadOnlyList<CombatCardState> handCards,
-        IReadOnlyList<CombatCardState>? remainingDeck)
+        IReadOnlyList<CombatCardState>? remainingDeck,
+        int? activeRound = null,
+        double? planningSecondsRemaining = null,
+        string? knowledgePackJson = null,
+        bool useDefaultW101Pack = false)
     {
-        string? requestJson = BuildRustRequestJson(player, enemies, handCards, remainingDeck, out var castableCards);
+        string? requestJson = BuildRustRequestJson(
+            player,
+            enemies,
+            handCards,
+            remainingDeck,
+            activeRound,
+            planningSecondsRemaining,
+            knowledgePackJson,
+            useDefaultW101Pack,
+            out var castableCards);
         if (requestJson is null)
             return [];
 
@@ -199,6 +345,10 @@ public static class W101TelemetryBridge
         IReadOnlyList<CombatantState> enemies,
         IReadOnlyList<CombatCardState> handCards,
         IReadOnlyList<CombatCardState>? remainingDeck,
+        int? activeRound,
+        double? planningSecondsRemaining,
+        string? knowledgePackJson,
+        bool useDefaultW101Pack,
         out List<CombatCardState> castableCards)
     {
         castableCards = [];
@@ -232,6 +382,8 @@ public static class W101TelemetryBridge
 
         var payload = new
         {
+            use_default_w101_pack = useDefaultW101Pack,
+            knowledge_pack = string.IsNullOrWhiteSpace(knowledgePackJson) ? null : knowledgePackJson,
             evaluator = new
             {
                 player_school = NormalizeSchool(player.School),
@@ -240,6 +392,8 @@ public static class W101TelemetryBridge
                 critical_damage_bonus = 0.5,
                 pierce = Math.Clamp(player.PiercePercent / 100.0, 0.0, 1.0),
                 remaining_deck = remainingEntries,
+                active_round = activeRound is > 0 ? activeRound : null,
+                planning_seconds_remaining = planningSecondsRemaining,
             },
             pips = new
             {
@@ -369,6 +523,15 @@ public static class W101TelemetryBridge
         var charms = (state.ActiveBlades ?? []).Select(m => m.Percent / 100.0)
             .Concat((state.ActiveWeaknesses ?? []).Select(m => -Math.Min(0.95, Math.Abs(m.Percent) / 100.0)))
             .ToArray();
+        var activeBladeKeys = (state.ActiveBlades ?? [])
+            .Where(m => !string.IsNullOrWhiteSpace(m.Name))
+            .Select(m => m.Name)
+            .ToArray();
+        var activeTrapKeys = (state.ActiveTraps ?? [])
+            .Where(m => !string.IsNullOrWhiteSpace(m.Name))
+            .Select(m => m.Name)
+            .ToArray();
+        int enemyEffectivePips = state.IsClient ? 0 : Math.Max(0, state.NormalPips + state.PowerPips * 2);
         return new
         {
             pedestal_index = Math.Max(0, state.BattleSlot),
@@ -384,6 +547,9 @@ public static class W101TelemetryBridge
             critical_block_chance = state.BlockRating > 0 ? Math.Min(0.95, state.BlockRating / 1000.0) : 0.0,
             cheats = Array.Empty<object>(),
             shadow_transformation = (object?)null,
+            active_blade_keys = activeBladeKeys,
+            active_trap_keys = activeTrapKeys,
+            enemy_effective_pips = enemyEffectivePips,
         };
     }
 

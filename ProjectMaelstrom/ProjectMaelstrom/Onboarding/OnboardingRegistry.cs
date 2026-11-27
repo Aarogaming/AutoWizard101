@@ -33,7 +33,8 @@ internal sealed record OnboardedPackManifest(
     long SavedUtcTicks,
     IReadOnlyList<RouteBundle> Routes,
     IReadOnlyList<ContextAnchor> Anchors,
-    IReadOnlyList<string> CapabilityNames);
+    IReadOnlyList<string> CapabilityNames,
+    string? CombatKnowledgeFile = null);
 
 /// <summary>
 /// Flexible onboarding registry for importing routes, anchors, template directories,
@@ -174,7 +175,8 @@ internal sealed class OnboardingRegistry
         string gameId,
         ContextAnchorRegistry anchors,
         MaelstromCapabilityRegistry? capabilities = null,
-        IReadOnlyList<RouteBundle>? routes = null)
+        IReadOnlyList<RouteBundle>? routes = null,
+        string? combatKnowledgeJson = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(packDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(gameId);
@@ -194,13 +196,21 @@ internal sealed class OnboardingRegistry
             }
         }
 
+        string combatKnowledgePath = Path.Combine(dir, "combat_knowledge.json");
+        if (!string.IsNullOrWhiteSpace(combatKnowledgeJson))
+        {
+            File.WriteAllText(combatKnowledgePath, combatKnowledgeJson);
+        }
+        string? knowledgeFile = File.Exists(combatKnowledgePath) ? "combat_knowledge.json" : null;
+
         var manifest = new OnboardedPackManifest(
             SchemaVersion: 1,
             GameId: gameId,
             SavedUtcTicks: DateTime.UtcNow.Ticks,
             Routes: routes ?? Array.Empty<RouteBundle>(),
             Anchors: anchorList,
-            CapabilityNames: capabilities?.List().Select(c => c.Name).ToList() ?? []);
+            CapabilityNames: capabilities?.List().Select(c => c.Name).ToList() ?? [],
+            CombatKnowledgeFile: knowledgeFile);
 
         File.WriteAllText(
             Path.Combine(dir, "pack.json"),
@@ -209,13 +219,28 @@ internal sealed class OnboardingRegistry
     }
 
     /// <summary>
-    /// Restores a saved pack manifest and any persisted template PNGs into <paramref name="anchors"/>.
+    /// Reads optional softcoded <c>combat_knowledge.json</c> from a saved pack directory.
     /// </summary>
-    internal static OnboardedPackManifest? LoadPack(string packDirectory, ContextAnchorRegistry anchors)
+    internal static string? LoadCombatKnowledgeJson(string packDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(packDirectory);
+        string knowledgePath = Path.Combine(Path.GetFullPath(packDirectory), "combat_knowledge.json");
+        return File.Exists(knowledgePath) ? File.ReadAllText(knowledgePath) : null;
+    }
+
+    /// <summary>
+    /// Restores a saved pack manifest, persisted template PNGs into <paramref name="anchors"/>,
+    /// and any softcoded <c>combat_knowledge.json</c> into <paramref name="hub"/>.
+    /// </summary>
+    internal static OnboardedPackManifest? LoadPack(
+        string packDirectory,
+        ContextAnchorRegistry anchors,
+        MaelstromDataHub? hub = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(packDirectory);
         ArgumentNullException.ThrowIfNull(anchors);
-        string path = Path.Combine(Path.GetFullPath(packDirectory), "pack.json");
+        string fullDir = Path.GetFullPath(packDirectory);
+        string path = Path.Combine(fullDir, "pack.json");
         if (!File.Exists(path)) return null;
 
         var manifest = JsonSerializer.Deserialize<OnboardedPackManifest>(
@@ -223,12 +248,19 @@ internal sealed class OnboardingRegistry
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
         if (manifest is null) return null;
 
-        string tplDir = Path.Combine(Path.GetFullPath(packDirectory), "templates");
+        string tplDir = Path.Combine(fullDir, "templates");
         foreach (var anchor in manifest.Anchors)
         {
             string tplPath = Path.Combine(tplDir, $"{anchor.Context}__{anchor.Label}.png");
             using var tpl = File.Exists(tplPath) ? new Bitmap(tplPath) : null;
             anchors.RestoreAnchor(anchor, tpl);
+        }
+
+        if (hub is not null)
+        {
+            string? knowledgeJson = LoadCombatKnowledgeJson(fullDir);
+            if (!string.IsNullOrWhiteSpace(knowledgeJson))
+                hub.PublishCombatKnowledgePack(knowledgeJson);
         }
         return manifest;
     }

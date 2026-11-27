@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
 using ProjectMaelstrom.Data;
 using ProjectMaelstrom.Onboarding;
 using ProjectMaelstrom.Utilities;
@@ -34,7 +35,8 @@ internal sealed record CapabilityRequest(
     Point? ReferencePoint = null,
     IReadOnlyList<RectangleF>? CombatHandSlots = null,
     string? CombatTurnRequestJson = null,
-    long? ExpectedTransitionEpoch = null);
+    long? ExpectedTransitionEpoch = null,
+    string? CombatKnowledgeJson = null);
 
 internal sealed record CapabilityOutcome(
     bool Executed,
@@ -164,6 +166,14 @@ internal sealed class MaelstromCapabilityRouter
             (req, borrow, _, _) => Task.FromResult(RouteCombatEvaluateOptions(req, borrow)));
 
         Registry.Register(
+            new("combat.knowledge-default", "Combat", false, "Export the default softcoded Wizard101 CombatKnowledgePack JSON template."),
+            (_, borrow, _, _) => Task.FromResult(RouteCombatDefaultKnowledge(borrow)));
+
+        Registry.Register(
+            new("combat.evaluate-aux", "Combat", false, "Evaluate Sideboard Treasure Card demand, deck-exhaustion Reshuffle, and Pet Will-Cast via Rust FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteCombatEvaluateAux(req, borrow)));
+
+        Registry.Register(
             new("deck.build-profile", "Combat", false, "Synthesize a lean combat DeckProfile and diff ops via Rust CombatDeckBuilder FFI."),
             (req, borrow, _, _) => Task.FromResult(RouteDeckBuildProfile(req, borrow)));
 
@@ -286,7 +296,15 @@ internal sealed class MaelstromCapabilityRouter
     {
         if (string.IsNullOrWhiteSpace(req.AssetDirectory))
             return new(false, req.Capability, "missing-pack-directory", borrow);
-        var manifest = OnboardingRegistry.SavePack(req.AssetDirectory, req.Context, _hub.Vision.Anchors, Registry);
+        string? knowledgeToPersist = req.CombatKnowledgeJson ?? borrow.CombatKnowledgePackJson;
+        var manifest = OnboardingRegistry.SavePack(
+            req.AssetDirectory,
+            req.Context,
+            _hub.Vision.Anchors,
+            Registry,
+            combatKnowledgeJson: knowledgeToPersist);
+        if (!string.IsNullOrWhiteSpace(req.CombatKnowledgeJson))
+            _hub.PublishCombatKnowledgePack(req.CombatKnowledgeJson);
         return new(true, req.Capability, $"saved-pack:{manifest.Anchors.Count}-anchors", _hub.Borrow(), manifest);
     }
 
@@ -294,7 +312,7 @@ internal sealed class MaelstromCapabilityRouter
     {
         if (string.IsNullOrWhiteSpace(req.AssetDirectory))
             return new(false, req.Capability, "missing-pack-directory", borrow);
-        var manifest = OnboardingRegistry.LoadPack(req.AssetDirectory, _hub.Vision.Anchors);
+        var manifest = OnboardingRegistry.LoadPack(req.AssetDirectory, _hub.Vision.Anchors, _hub);
         return manifest is null
             ? new(false, req.Capability, "pack-not-found", borrow)
             : new(true, req.Capability, $"loaded-pack:{manifest.Anchors.Count}-anchors", _hub.Borrow(), manifest);
@@ -335,7 +353,8 @@ internal sealed class MaelstromCapabilityRouter
         if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
             return new(false, req.Capability, "missing-combat-turn-request-json", borrow);
 
-        string decisionJson = MaelstromRustBridge.EvaluateCombatTurnJson(req.CombatTurnRequestJson);
+        string payload = EnrichCombatRequestWithPack(req.CombatTurnRequestJson, borrow, req.CombatKnowledgeJson);
+        string decisionJson = MaelstromRustBridge.EvaluateCombatTurnJson(payload);
         bool ok = !string.IsNullOrWhiteSpace(decisionJson) && !decisionJson.Contains("\"error\"", StringComparison.Ordinal);
         return new(ok, req.Capability, ok ? "evaluated-combat-turn" : "combat-turn-eval-failed", borrow, decisionJson);
     }
@@ -345,9 +364,50 @@ internal sealed class MaelstromCapabilityRouter
         if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
             return new(false, req.Capability, "missing-combat-turn-request-json", borrow);
 
-        string optionsJson = MaelstromRustBridge.EvaluateCombatOptionsJson(req.CombatTurnRequestJson);
+        string payload = EnrichCombatRequestWithPack(req.CombatTurnRequestJson, borrow, req.CombatKnowledgeJson);
+        string optionsJson = MaelstromRustBridge.EvaluateCombatOptionsJson(payload);
         bool ok = !string.IsNullOrWhiteSpace(optionsJson) && !optionsJson.Contains("\"error\"", StringComparison.Ordinal);
         return new(ok, req.Capability, ok ? "evaluated-combat-options" : "combat-options-eval-failed", borrow, optionsJson);
+    }
+
+    private static CapabilityOutcome RouteCombatDefaultKnowledge(DataBorrow borrow)
+    {
+        string json = MaelstromRustBridge.DefaultCombatKnowledgePackJson();
+        bool ok = !string.IsNullOrWhiteSpace(json);
+        return new(ok, "combat.knowledge-default", ok ? "exported-default-combat-knowledge" : "combat-knowledge-export-failed", borrow, json);
+    }
+
+    private static CapabilityOutcome RouteCombatEvaluateAux(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-combat-aux-request-json", borrow);
+
+        string auxJson = MaelstromRustBridge.EvaluateCombatAuxJson(req.CombatTurnRequestJson);
+        bool ok = !string.IsNullOrWhiteSpace(auxJson) && !auxJson.Contains("\"error\"", StringComparison.Ordinal);
+        return new(ok, req.Capability, ok ? "evaluated-combat-aux" : "combat-aux-eval-failed", borrow, auxJson);
+    }
+
+    private static string EnrichCombatRequestWithPack(string rawJson, DataBorrow borrow, string? overrideKnowledgeJson)
+    {
+        string? packJson = !string.IsNullOrWhiteSpace(overrideKnowledgeJson)
+            ? overrideKnowledgeJson
+            : borrow.CombatKnowledgePackJson;
+        if (string.IsNullOrWhiteSpace(packJson))
+            return rawJson;
+
+        try
+        {
+            if (JsonNode.Parse(rawJson) is JsonObject obj && !obj.ContainsKey("knowledge_pack"))
+            {
+                obj["knowledge_pack"] = JsonNode.Parse(packJson) ?? JsonValue.Create(packJson);
+                return obj.ToJsonString();
+            }
+        }
+        catch
+        {
+            // Leave raw payload intact so Rust returns a structured parse error if malformed.
+        }
+        return rawJson;
     }
 
     private CapabilityOutcome RouteDeckBuildProfile(CapabilityRequest req, DataBorrow borrow)

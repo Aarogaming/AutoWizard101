@@ -7,13 +7,15 @@ internal sealed record W101CombatPlanningCard(string SubjectId, CombatCardState 
 /// snapshot. An empty modifier list means confirmed absent; null means unknown. This contract
 /// cannot be populated from source-layout candidates or snapshot planner JSON by the adapter.</summary>
 internal sealed record W101CombatPlanningFacts(string SnapshotId, W101CombatPlanningParticipant Player,
-    IReadOnlyList<W101CombatPlanningParticipant> Enemies, IReadOnlyList<W101CombatPlanningCard> Hand);
+    IReadOnlyList<W101CombatPlanningParticipant> Enemies, IReadOnlyList<W101CombatPlanningCard> Hand,
+    IReadOnlyList<CombatCardState>? RemainingDeck = null, string? KnowledgePackJson = null,
+    bool UseDefaultW101Pack = false);
 
 /// <summary>Translates a supported evaluator decision to semantic controls without input or game access.
-/// Supports aimed attacks, AoE attacks, DoTs, self-heals, blades, shields, traps, and Pass.</summary>
+/// Supports aimed attacks, AoE attacks, DoTs, self-heals, blades, shields, traps, prisms, enchants, and Pass.</summary>
 internal static class W101CombatPlanning
 {
-    internal static W101CombatTurnPlan? Plan(W101CombatSnapshot snapshot, W101CombatPlanningFacts? facts)
+    internal static W101CombatTurnPlan? Plan(W101CombatSnapshot snapshot, W101CombatPlanningFacts? facts, bool allowDiscard = true)
     {
         if (facts is null || snapshot.Phase != W101CombatPhase.Planning || !snapshot.CleanupConfirmed ||
             string.IsNullOrWhiteSpace(snapshot.Id) || facts.SnapshotId != snapshot.Id ||
@@ -67,7 +69,7 @@ internal static class W101CombatPlanning
 
         W101CombatTurnPlan? TryPassOrCyclePlan()
         {
-            if (facts.Hand.Count >= 6)
+            if (allowDiscard && facts.Hand.Count >= 6)
             {
                 int effectivePips = player.NormalPips + (player.PowerPips * 2);
                 var discardCandidate = facts.Hand
@@ -91,9 +93,14 @@ internal static class W101CombatPlanning
             return facts.Hand.Any(c => controls[c.SubjectId].Enabled && c.Model.IsCastable) ? null : TryPassOrCyclePlan();
 
         // Use stable identities so a differently ordered read does not invalidate an otherwise unchanged plan.
-        var options = W101TelemetryBridge.PlanTurnOptionsFromState(player,
+        var options = W101TelemetryBridge.PlanTurnOptionsFromState(
+            player,
             facts.Enemies.OrderBy(enemy => enemy.SubjectId, StringComparer.Ordinal).Select(enemy => enemy.Model).ToArray(),
-            playable.OrderBy(card => card.SubjectId, StringComparer.Ordinal).Select(card => card.Model).ToArray());
+            playable.OrderBy(card => card.SubjectId, StringComparer.Ordinal).Select(card => card.Model).ToArray(),
+            remainingDeck: facts.RemainingDeck,
+            activeRound: snapshot.Round,
+            knowledgePackJson: facts.KnowledgePackJson,
+            useDefaultW101Pack: facts.UseDefaultW101Pack || !string.IsNullOrWhiteSpace(facts.KnowledgePackJson));
 
         var decision = options.OrderByDescending(option => option.WinScore)
             .ThenBy(option => option.PrimaryCard is null ? 1 : 0)
@@ -132,6 +139,9 @@ internal static class W101CombatPlanning
         string? target = null;
         if (decision.ActionType is "LethalStrike" or "EnchantCast" && selected.TargetRole == W101CombatControlRole.Enemy)
             enemySlots.TryGetValue(decision.TargetSlot, out target);
+        else if (decision.ActionType == "EnchantCast" && selected.Model.SpellType is "Blade" or "Shield" &&
+            selected.TargetRole == W101CombatControlRole.Self && decision.TargetSlot == player.BattleSlot)
+            target = facts.Player.SubjectId;
         else if (decision.ActionType == "EmergencyHeal" && selected.TargetRole == W101CombatControlRole.Self &&
             decision.TargetSlot == player.BattleSlot)
             target = facts.Player.SubjectId;
@@ -182,7 +192,8 @@ internal static class W101CombatPlanning
                                    double.IsFinite(model.BuffPercent) && model.BuffPercent > 0,
             "Trap" => card.TargetRole == W101CombatControlRole.Enemy &&
                       ((double.IsFinite(model.BuffPercent) && model.BuffPercent > 0) ||
-                       (double.IsFinite(model.TrapPercent) && model.TrapPercent > 0)),
+                       (double.IsFinite(model.TrapPercent) && model.TrapPercent > 0) ||
+                       model.Name.Contains("Prism", StringComparison.OrdinalIgnoreCase)),
             "Enchant" => (double.IsFinite(model.BaseDamage) && model.BaseDamage > 0) ||
                          (double.IsFinite(model.BuffPercent) && model.BuffPercent > 0),
             _ => false,

@@ -18,7 +18,8 @@ internal static class W101CombatBattleOperation
     internal static PreparedDeckJob Prepare(WizwalkerTarget target, bool enableCombatActions,
         W101CombatTurnRuntime runtime, W101CombatBattleLimits? limits = null,
         IReadOnlyDictionary<string, string>? sourcePins = null,
-        Func<W101CombatSnapshot, bool>? scope = null, W101CombatBattleRecovery? recovery = null)
+        Func<W101CombatSnapshot, bool>? scope = null, W101CombatBattleRecovery? recovery = null,
+        Action<IReadOnlyList<string>>? onSpentCardsUpdated = null)
     {
         limits ??= new();
         if (limits.MaximumTurns is < 1 or > 12 || limits.TimeoutSeconds is < 1 or > 600 ||
@@ -36,7 +37,7 @@ internal static class W101CombatBattleOperation
             TimeoutSeconds = limits.TimeoutSeconds + (recovery?.TimeoutSeconds ?? 0) + 5
         });
         var frozenLimits = limits with { TurnLimits = turnLimits };
-        return new(request, (context, token) => RunAsync(context, target, runtime, frozenLimits, scope, recovery, token));
+        return new(request, (context, token) => RunAsync(context, target, runtime, frozenLimits, scope, recovery, onSpentCardsUpdated, token));
     }
 
     private sealed record Observed(string Id, string? EncounterId, int? Round, string GeometryId,
@@ -48,7 +49,8 @@ internal static class W101CombatBattleOperation
 
     private static async Task<OperationOutcome> RunAsync(OperationContext context, WizwalkerTarget target,
         W101CombatTurnRuntime runtime, W101CombatBattleLimits limits, Func<W101CombatSnapshot, bool>? scope,
-        W101CombatBattleRecovery? recovery, CancellationToken cancellation)
+        W101CombatBattleRecovery? recovery, Action<IReadOnlyList<string>>? onSpentCardsUpdated,
+        CancellationToken cancellation)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(limits.TimeoutSeconds));
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellation, deadline.Token);
@@ -64,6 +66,7 @@ internal static class W101CombatBattleOperation
         int knownRound = 0;
         W101CombatSnapshot? terminal = null;
         var turns = new List<TurnResult>();
+        var spentCardSubjects = new List<string>();
         var reason = "combat-battle-turn-budget-exceeded";
         var state = OperationState.Failed;
         var victoryObserved = false;
@@ -183,6 +186,18 @@ internal static class W101CombatBattleOperation
                     evidence.GetProperty("roundAdvanced").GetBoolean() && final?.Phase == W101CombatPhase.Planning;
                 var cardDiscarded = outcome.State == OperationState.Completed && verified &&
                     reason == "card-discarded-observed" && final?.Phase == W101CombatPhase.Planning;
+                if ((spellCastObserved || cardDiscarded) && File.Exists(Path.Combine(folder, "combat-plan.json")))
+                {
+                    using var planDoc = JsonDocument.Parse(GameExperiments.BoundedBytes(Path.Combine(folder, "combat-plan.json"), 65_536));
+                    var planRoot = planDoc.RootElement;
+                    if ((planRoot.TryGetProperty("controlSubjectId", out var ctrlProp) || planRoot.TryGetProperty("ControlSubjectId", out ctrlProp)) &&
+                        ctrlProp.GetString() is { Length: > 0 } ctrlId)
+                        spentCardSubjects.Add(ctrlId);
+                    if ((planRoot.TryGetProperty("secondaryControlSubjectId", out var secProp) || planRoot.TryGetProperty("SecondaryControlSubjectId", out secProp)) &&
+                        secProp.GetString() is { Length: > 0 } secId)
+                        spentCardSubjects.Add(secId);
+                    onSpentCardsUpdated?.Invoke(spentCardSubjects.ToArray());
+                }
                 if (outcome.State != OperationState.Completed && !nextRoundWithoutAction) { state = outcome.State; break; }
                 if ((!nextRoundWithoutAction && !cardDiscarded && (!verified || !actionVerified)) || scopeFailure is not null ||
                     totalDispatches == dispatchesBefore || final is null ||
@@ -233,18 +248,30 @@ internal static class W101CombatBattleOperation
         { state = OperationState.Interrupted; reason = "combat-finalization-context-unverified"; }
         GameExperiments.WriteAtomic(report, new
         {
-            schemaVersion = 3, parentOperationId = context.Request.Id, target, limits, encounterId = encounter,
-            reason, state, reads = totalReads, dispatches = totalDispatches, turns,
+            schemaVersion = 3,
+            parentOperationId = context.Request.Id,
+            target,
+            limits,
+            encounterId = encounter,
+            reason,
+            state,
+            reads = totalReads,
+            dispatches = totalDispatches,
+            turns,
             verifiedActions = turns.Count(turn => turn.ActionVerified),
             unattributedTurns,
             observedSpellCasts = turns.Count(turn => turn.SpellCastObserved),
-            victoryObserved, battleVerified,
+            spentCardSubjects = spentCardSubjects.ToArray(),
+            victoryObserved,
+            battleVerified,
             terminalOutcome = finalization?.Terminal?.Phase,
             terminalObservationId = finalization?.Terminal?.Id,
             finalization = finalization?.Reason,
             nativeIdleVerified = finalization?.NativeIdleVerified == true,
             handoffRequired = recovery is not null && finalization?.NativeIdleVerified != true,
-            questProgressVerified = false, cleanupConfirmed, elapsedMs = runtime.Clock() - started,
+            questProgressVerified = false,
+            cleanupConfirmed,
+            elapsedMs = runtime.Clock() - started,
             scope = "One encounter. Explicit observed victory only; no damage, loot, collection or quest completion is inferred."
         });
         return new(state, reason, [report]);

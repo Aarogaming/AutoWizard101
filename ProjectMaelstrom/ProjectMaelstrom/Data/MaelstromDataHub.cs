@@ -18,7 +18,8 @@ internal sealed record DataBorrow(
     string? Location,
     IReadOnlyList<string> MetaTags,
     VisionObservationEvent? LatestVision,
-    JobFacts? LatestFacts)
+    JobFacts? LatestFacts,
+    string? CombatKnowledgePackJson = null)
 {
     internal bool IsStale(long nowUtcTicks) =>
         ObservedUtcTicks <= 0 ||
@@ -48,6 +49,7 @@ internal sealed class MaelstromDataHub : IDisposable
     private IReadOnlyList<string> _metaTags = Array.Empty<string>();
     private VisionObservationEvent? _latestVision;
     private JobFacts? _latestFacts;
+    private string? _combatKnowledgePackJson;
 
     internal MaelstromVisionEngine Vision { get; }
     internal MaelstromRustBridge? Bridge { get; }
@@ -126,6 +128,22 @@ internal sealed class MaelstromDataHub : IDisposable
         return borrow;
     }
 
+    internal DataBorrow PublishCombatKnowledgePack(string? combatKnowledgeJson)
+    {
+        DataBorrow borrow;
+        Action<DataBorrow>[] listeners;
+        lock (_ownerGate)
+        {
+            _combatKnowledgePackJson = string.IsNullOrWhiteSpace(combatKnowledgeJson) ? null : combatKnowledgeJson;
+            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
+            _sequence++;
+            borrow = BuildBorrowLocked();
+            listeners = _borrowers.ToArray();
+        }
+        NotifyBorrowers(borrow, listeners);
+        return borrow;
+    }
+
     private void OnVisionEvent(VisionObservationEvent ev)
     {
         DataBorrow borrow;
@@ -177,7 +195,8 @@ internal sealed class MaelstromDataHub : IDisposable
             Location: _location,
             MetaTags: _metaTags,
             LatestVision: _latestVision,
-            LatestFacts: _latestFacts);
+            LatestFacts: _latestFacts,
+            CombatKnowledgePackJson: _combatKnowledgePackJson);
 
     private static void NotifyBorrowers(DataBorrow borrow, Action<DataBorrow>[] listeners)
     {
