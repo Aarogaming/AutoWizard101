@@ -594,6 +594,10 @@ pub struct ScoredCombatOption {
     pub decision: CombatDecision,
     pub score: f64,
     pub rationale: String,
+    #[serde(default)]
+    pub enchant_slot_index: Option<usize>,
+    #[serde(default)]
+    pub enchant_name: Option<String>,
 }
 
 /// Concrete Turn-by-Turn Combat Evaluator.
@@ -824,6 +828,8 @@ impl CombatTurnEvaluator {
                 },
                 score: 1.0,
                 rationale: String::from("Hand is empty"),
+                enchant_slot_index: None,
+                enchant_name: None,
             }];
         }
 
@@ -839,6 +845,8 @@ impl CombatTurnEvaluator {
                 },
                 score: 1.0,
                 rationale: String::from("No living enemies remaining"),
+                enchant_slot_index: None,
+                enchant_name: None,
             }];
         }
 
@@ -868,6 +876,8 @@ impl CombatTurnEvaluator {
                 },
                 score: 1.0,
                 rationale: String::from("No affordable cards for available pips"),
+                enchant_slot_index: None,
+                enchant_name: None,
             }];
         }
 
@@ -902,6 +912,8 @@ impl CombatTurnEvaluator {
                         rationale: format!(
                             "HealSelf: hp_ratio={health_ratio:.2}, effective_heal={effective_heal:.0}"
                         ),
+                        enchant_slot_index: None,
+                        enchant_name: None,
                     });
                 }
                 SpellCardType::ShieldSelf => {
@@ -924,6 +936,8 @@ impl CombatTurnEvaluator {
                             "ShieldSelf: hp_ratio={health_ratio:.2}, enemies={}",
                             alive_enemies.len()
                         ),
+                        enchant_slot_index: None,
+                        enchant_name: None,
                     });
                 }
                 SpellCardType::BladeSelf => {
@@ -952,6 +966,8 @@ impl CombatTurnEvaluator {
                             player.blades.len(),
                             card.buff_percentage * 100.0
                         ),
+                        enchant_slot_index: None,
+                        enchant_name: None,
                     });
                 }
                 SpellCardType::TrapEnemy => {
@@ -981,6 +997,8 @@ impl CombatTurnEvaluator {
                                 enemy.traps.len(),
                                 card.buff_percentage * 100.0
                             ),
+                            enchant_slot_index: None,
+                            enchant_name: None,
                         });
                     }
                 }
@@ -1027,6 +1045,8 @@ impl CombatTurnEvaluator {
                             "DamageAoE: enemies={}, kills={kills}, total_est={total_clamped:.0}, all_warded={all_heavily_warded}",
                             alive_enemies.len()
                         ),
+                        enchant_slot_index: None,
+                        enchant_name: None,
                     });
                 }
                 SpellCardType::DamageSingle | SpellCardType::DamageOverTime => {
@@ -1074,10 +1094,130 @@ impl CombatTurnEvaluator {
                                 "Attack {} on {}: est={:.0}, lethal={is_lethal}, heavy_ward={has_heavy_ward}",
                                 card.name, enemy.name, est.expected
                             ),
+                            enchant_slot_index: None,
+                            enchant_name: None,
                         });
                     }
                 }
                 SpellCardType::EnchantDamage => {}
+            }
+        }
+
+        // Evaluate two-card EnchantDamage + Attack pairings
+        for enchant in affordable
+            .iter()
+            .filter(|c| c.card_type == SpellCardType::EnchantDamage)
+        {
+            let enchant_bonus = if enchant.base_damage > 0.0 {
+                enchant.base_damage
+            } else {
+                enchant.buff_percentage
+            };
+            if enchant_bonus <= 0.0 {
+                continue;
+            }
+            for base_card in &affordable {
+                if !matches!(
+                    base_card.card_type,
+                    SpellCardType::DamageSingle
+                        | SpellCardType::DamageAoE
+                        | SpellCardType::DamageOverTime
+                ) {
+                    continue;
+                }
+                if require_dot && base_card.card_type != SpellCardType::DamageOverTime {
+                    continue;
+                }
+                let mut enchanted = (*base_card).clone();
+                enchanted.base_damage += enchant_bonus;
+
+                if enchanted.card_type == SpellCardType::DamageAoE {
+                    let mut total_clamped = 0.0;
+                    let mut kills = 0usize;
+                    for enemy in &alive_enemies {
+                        let est = self.damage_estimate(&enchanted, &player.blades, enemy);
+                        total_clamped += est.expected.min(enemy.current_health);
+                        if est.can_finish(enemy) {
+                            kills += 1;
+                        }
+                    }
+                    let any_kill = kills > 0;
+                    let all_heavily_warded = alive_enemies
+                        .iter()
+                        .all(|e| e.wards.iter().any(|&w| w >= 0.50));
+                    let first_est =
+                        self.estimate_damage(&enchanted, &player.blades, alive_enemies[0]);
+                    let score = if kills == alive_enemies.len() {
+                        25_000.0 + total_clamped - (enchanted.pip_cost as f64) * 5.0
+                    } else if any_kill {
+                        11_000.0 + (kills as f64) * 2_000.0 + total_clamped
+                    } else if alive_enemies.len() >= 2 && !all_heavily_warded {
+                        4_000.0 + total_clamped
+                    } else if all_heavily_warded {
+                        total_clamped * 0.25
+                    } else {
+                        total_clamped
+                    };
+                    options.push(ScoredCombatOption {
+                        decision: CombatDecision::PlayCard {
+                            slot_index: enchanted.slot_index,
+                            total_cards,
+                            target_index: 0,
+                            spell_name: enchanted.name.clone(),
+                            estimated_damage: first_est,
+                            is_lethal: any_kill,
+                        },
+                        score,
+                        rationale: format!(
+                            "Enchanted AoE {}+{}: kills={kills}, total_est={total_clamped:.0}",
+                            enchant.name, enchanted.name
+                        ),
+                        enchant_slot_index: Some(enchant.slot_index),
+                        enchant_name: Some(enchant.name.clone()),
+                    });
+                } else {
+                    for enemy in &alive_enemies {
+                        let est = self.damage_estimate(&enchanted, &player.blades, enemy);
+                        let clamped = est.expected.min(enemy.current_health);
+                        let is_lethal = est.can_finish(enemy);
+                        let has_heavy_ward = enemy.wards.iter().any(|&w| w >= 0.50);
+                        let enemy_low_hp_bonus =
+                            (1.0 - (enemy.current_health / enemy.max_health.max(1.0))) * 10.0;
+                        let score = if is_lethal {
+                            10_000.0 - (enchanted.pip_cost as f64) * 5.0 + clamped * 0.001
+                        } else if require_dot
+                            && enchanted.card_type == SpellCardType::DamageOverTime
+                        {
+                            8_000.0 + enchanted.base_damage + enemy_low_hp_bonus
+                        } else {
+                            let ward_factor = if has_heavy_ward && enchanted.pip_cost >= 3 {
+                                0.15
+                            } else {
+                                1.0
+                            };
+                            clamped * ward_factor
+                                + enemy_low_hp_bonus
+                                + 0.01 * enchanted.base_damage
+                        };
+                        options.push(ScoredCombatOption {
+                            decision: CombatDecision::PlayCard {
+                                slot_index: enchanted.slot_index,
+                                total_cards,
+                                target_index: enemy.pedestal_index,
+                                spell_name: enchanted.name.clone(),
+                                estimated_damage: est.expected,
+                                is_lethal,
+                            },
+                            score,
+                            rationale: format!(
+                                "Enchanted {}+{} on {}: est={:.0}, lethal={is_lethal}",
+                                enchant.name, enchanted.name, enemy.name, est.expected
+                            ),
+                            enchant_slot_index: Some(enchant.slot_index),
+                            enchant_name: Some(enchant.name.clone()),
+                        });
+                    }
+                }
             }
         }
 
@@ -1087,6 +1227,8 @@ impl CombatTurnEvaluator {
             },
             score: 1.0,
             rationale: String::from("Pass baseline"),
+            enchant_slot_index: None,
+            enchant_name: None,
         });
 
         options.sort_by(|a, b| {

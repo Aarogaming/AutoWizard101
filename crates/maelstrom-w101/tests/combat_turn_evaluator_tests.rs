@@ -1548,3 +1548,43 @@ fn test_evaluate_all_options_ranks_every_legal_card_target_and_pass() {
         other => panic!("expected lethal Firecat on Mob A first, got {other:?}"),
     }
 }
+
+#[test]
+fn test_enchant_damage_pairing_turns_near_miss_into_lethal() {
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let pips = CombatPips::new(2, 0, 0);
+    let player = CombatantState::new(4, "Pyromancer", MagicSchool::Fire, 1000.0);
+    let enemy = CombatantState::new(0, "Skeleton", MagicSchool::Death, 350.0);
+    let hand = vec![
+        CombatCardCandidate::new(
+            0,
+            "Firecat",
+            MagicSchool::Fire,
+            1,
+            SpellCardType::DamageSingle,
+        )
+        .with_damage(100.0),
+        CombatCardCandidate::new(1, "Epic", MagicSchool::Sun, 0, SpellCardType::EnchantDamage)
+            .with_damage(300.0),
+    ];
+
+    let options = evaluator.evaluate_all_options(&pips, &hand, &player, &[enemy]);
+    let top = &options[0];
+    assert_eq!(top.enchant_slot_index, Some(1));
+    assert_eq!(top.enchant_name.as_deref(), Some("Epic"));
+    match &top.decision {
+        CombatDecision::PlayCard {
+            slot_index,
+            spell_name,
+            estimated_damage,
+            is_lethal,
+            ..
+        } => {
+            assert_eq!(*slot_index, 0);
+            assert_eq!(spell_name, "Firecat");
+            assert!(*estimated_damage >= 350.0);
+            assert!(*is_lethal);
+        }
+        other => panic!("expected enchanted Firecat lethal, got {other:?}"),
+    }
+}

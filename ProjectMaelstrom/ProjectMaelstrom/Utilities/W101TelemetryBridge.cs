@@ -140,27 +140,13 @@ public static class W101TelemetryBridge
         out SimulationTurnResult? result)
     {
         result = null;
-        string? requestJson = BuildRustRequestJson(player, enemies, handCards, out var castableCards);
-        if (requestJson is null)
-            return false;
-
-        string decisionJson = MaelstromRustBridge.EvaluateCombatTurnJson(requestJson);
-        if (string.IsNullOrWhiteSpace(decisionJson))
-            return false;
-
-        try
+        var options = TryPlanOptionsViaRustFfi(player, enemies, handCards);
+        if (options.Count > 0)
         {
-            using var doc = JsonDocument.Parse(decisionJson);
-            if (doc.RootElement.TryGetProperty("error", out _))
-                return false;
-
-            result = MapRustDecision(doc.RootElement, player, enemies, castableCards, scoreOverride: null, rationaleOverride: null);
-            return result is not null;
+            result = options[0];
+            return true;
         }
-        catch (JsonException)
-        {
-            return false;
-        }
+        return false;
     }
 
     private static List<SimulationTurnResult> TryPlanOptionsViaRustFfi(
@@ -189,7 +175,10 @@ public static class W101TelemetryBridge
                     continue;
                 double? score = item.TryGetProperty("score", out var sEl) && sEl.TryGetDouble(out var sv) ? sv : null;
                 string? rationale = item.TryGetProperty("rationale", out var rEl) ? rEl.GetString() : null;
-                var mapped = MapRustDecision(decisionEl, player, enemies, castableCards, score, rationale);
+                int? enchantSlot = item.TryGetProperty("enchant_slot_index", out var eEl) && eEl.ValueKind == JsonValueKind.Number
+                    ? eEl.GetInt32()
+                    : null;
+                var mapped = MapRustDecision(decisionEl, player, enemies, castableCards, score, rationale, enchantSlot);
                 if (mapped is not null)
                     results.Add(mapped);
             }
@@ -211,8 +200,8 @@ public static class W101TelemetryBridge
         if (enemies.Count == 0 || handCards.Count == 0)
             return null;
 
-        // Rust CombatTurnEvaluator currently models single-card actions; keep two-card enchant pairing on C# MCTS.
-        if (handCards.Any(c => string.Equals(c.SpellType, "Enchant", StringComparison.OrdinalIgnoreCase) || c.IsDpp))
+        // Rust CombatTurnEvaluator currently models single-card and EnchantDamage+Attack plays; keep DPP on C# MCTS.
+        if (handCards.Any(c => c.IsDpp))
             return null;
 
         castableCards = handCards.Where(c => c.IsCastable).ToList();
@@ -239,7 +228,9 @@ public static class W101TelemetryBridge
             },
             hand = castableCards.Select(c =>
             {
-                double baseDmg = c.DoTRounds > 0 && c.DoTDamage > 0 ? c.DoTDamage : Math.Max(0.0, c.BaseDamage);
+                double baseDmg = c.SpellType == "Enchant"
+                    ? Math.Max(0.0, c.BaseDamage > 0 ? c.BaseDamage : c.BuffPercent)
+                    : (c.DoTRounds > 0 && c.DoTDamage > 0 ? c.DoTDamage : Math.Max(0.0, c.BaseDamage));
                 if (baseDmg > 0 && c.SpellType == "Attack")
                     baseDmg += flatDamageBonus;
                 return new
@@ -271,7 +262,8 @@ public static class W101TelemetryBridge
         IReadOnlyList<CombatantState> enemies,
         IReadOnlyList<CombatCardState> castableCards,
         double? scoreOverride,
-        string? rationaleOverride)
+        string? rationaleOverride,
+        int? enchantSlotIndex = null)
     {
         if (root.TryGetProperty("PlayCard", out var play))
         {
@@ -285,12 +277,19 @@ public static class W101TelemetryBridge
             if (chosen is null)
                 return null;
 
-            string actionType = chosen.SpellType switch
-            {
-                "Heal" => "EmergencyHeal",
-                "Blade" or "Trap" or "Shield" => "BuffSetup",
-                _ => "LethalStrike",
-            };
+            CombatCardState? enchantCard = enchantSlotIndex is { } eIdx
+                ? castableCards.FirstOrDefault(c => c.HandIndex == eIdx)
+                  ?? (eIdx >= 0 && eIdx < castableCards.Count ? castableCards[eIdx] : null)
+                : null;
+
+            string actionType = enchantCard is not null
+                ? "EnchantCast"
+                : chosen.SpellType switch
+                {
+                    "Heal" => "EmergencyHeal",
+                    "Blade" or "Trap" or "Shield" => "BuffSetup",
+                    _ => "LethalStrike",
+                };
 
             int targetSlot = chosen.SpellType is "Heal" or "Blade" or "Shield"
                 ? player.BattleSlot
@@ -299,7 +298,7 @@ public static class W101TelemetryBridge
             return new SimulationTurnResult(
                 ActionType: actionType,
                 PrimaryCard: chosen,
-                SecondaryEnchantCard: null,
+                SecondaryEnchantCard: enchantCard,
                 TargetSlot: targetSlot,
                 ExpectedDamage: estimatedDamage,
                 WinScore: scoreOverride ?? (isLethal ? 100.0 : 50.0),
