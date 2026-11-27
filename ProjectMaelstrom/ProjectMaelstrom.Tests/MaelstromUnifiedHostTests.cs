@@ -884,4 +884,41 @@ public class MaelstromUnifiedHostTests
         Assert.False(loadingBlocked.Executed);
         Assert.Equal("stale-or-loading-borrow", loadingBlocked.Reason);
     }
+
+    [Fact]
+    public async Task JobDeckHost_ExposesBorrowAndCapabilityRouterEndToEnd()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "maelstrom-host-borrow-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            await using var scheduler = new OperationScheduler(tempRoot, Path.Combine(tempRoot, "locks"));
+            await using var host = new JobDeckHost(tempRoot, scheduler);
+
+            var ticks = DateTime.UtcNow.Ticks;
+            host.IngestUiTreeObservation(new W101UiTreeResult(
+                1, "r1", W101UiTreeOperation.Version, string.Empty,
+                new WizwalkerTarget(1, 1, ticks, "WizardGraphicalClient", string.Empty, string.Empty),
+                "observed", "ok", false,
+                new() { ["nativeIdle"] = true }, ticks, ticks, 0, true, true, 1, 1, 0,
+                new() { ["nativeIdle"] = true },
+                InteractionTitle: "Commons", StableInteractionTitle: "Commons"));
+
+            var borrowReply = host.Handle(new JobDeckRequest("borrow", System.Text.Json.JsonSerializer.SerializeToElement(new { })));
+            Assert.True(borrowReply.Ok);
+            string borrowJson = System.Text.Json.JsonSerializer.Serialize(borrowReply.Result);
+            Assert.Contains("\"Loading\":false", borrowJson);
+
+            var capReply = host.Handle(new JobDeckRequest("route-capability", System.Text.Json.JsonSerializer.SerializeToElement(new
+            {
+                capability = "vision.ground",
+                context = "deck"
+            })));
+            Assert.True(capReply.Ok);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
+    }
 }

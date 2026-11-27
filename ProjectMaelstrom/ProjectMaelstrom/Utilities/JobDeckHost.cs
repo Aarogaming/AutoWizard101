@@ -77,6 +77,8 @@ internal sealed class JobDeckHost : IAsyncDisposable
         }
         catch (DllNotFoundException) { }
         catch (EntryPointNotFoundException) { }
+        _dataHub = new ProjectMaelstrom.Data.MaelstromDataHub(bridge: _dataServiceBridge, subscriber: _dataSubscriber);
+        _capabilityRouter = new ProjectMaelstrom.Routing.MaelstromCapabilityRouter(_dataHub);
         Deck = new(_dataRoot, scheduler, routines, JobDeckRoutines.Initial(routines),
             () => Volatile.Read(ref _facts) ?? (_session != null ? Volatile.Read(ref _dataServiceFacts) : null));
         // Construct synchronously so a duplicate host fails visibly before being advertised.
@@ -153,6 +155,8 @@ internal sealed class JobDeckHost : IAsyncDisposable
                     "disconnect" => Disconnect(),
                     "observe" => Observe(),
                     "actuate" => Actuate(args),
+                    "borrow" => _dataHub.Borrow(),
+                    "route-capability" => RouteCapabilityFromDeck(args),
                     _ => throw new ArgumentException("Unknown deck command.")
                 };
                 return new(true, result);
@@ -592,6 +596,20 @@ internal sealed class JobDeckHost : IAsyncDisposable
         return result;
     }
 
+    private readonly ProjectMaelstrom.Data.MaelstromDataHub _dataHub;
+    private readonly ProjectMaelstrom.Routing.MaelstromCapabilityRouter _capabilityRouter;
+
+    private object RouteCapabilityFromDeck(JsonElement args)
+    {
+        string capability = args.GetProperty("capability").GetString() ?? throw new ArgumentException("Missing capability.");
+        string context = args.TryGetProperty("context", out var ctx) && ctx.ValueKind == JsonValueKind.String ? ctx.GetString()! : "deck";
+        string? label = args.TryGetProperty("label", out var lbl) && lbl.ValueKind == JsonValueKind.String ? lbl.GetString() : null;
+        string? goal = args.TryGetProperty("goal", out var gEl) && gEl.ValueKind == JsonValueKind.String ? gEl.GetString() : null;
+        bool allowVlm = args.TryGetProperty("allowVlm", out var vEl) && vEl.ValueKind == JsonValueKind.True;
+        var req = new ProjectMaelstrom.Routing.CapabilityRequest(capability, context, label, Goal: goal, AllowVlm: allowVlm);
+        return Task.Run(() => _capabilityRouter.DispatchAsync(req)).GetAwaiter().GetResult();
+    }
+
     private W101ObservationSubscriber? _observationSubscriber;
     private string? _structuredLogPath;
 
@@ -617,6 +635,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
 
     private void StreamUiTreeToDataService(W101UiTreeResult reading, Dictionary<string, JsonElement> facts, W101QuestIntent intent)
     {
+        _dataHub.PublishLoadingTransition(reading.Loading == true, reading.StatesObservedUtcTicks > 0 ? reading.StatesObservedUtcTicks : reading.ObservedUtcTicks);
         if (_dataServiceBridge is not { IsCreated: true }) return;
         double nowMs = reading.StatesObservedUtcTicks / (double)TimeSpan.TicksPerMillisecond;
         string prompt = reading.StableInteractionTitle ?? reading.InteractionTitle ?? string.Empty;
@@ -710,7 +729,10 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private PreparedDeckJob PrepareTravel(JobCardSpec card, JobFacts? facts)
     {
         if (_session is null || _launch is null || !_travelEnabled) throw new InvalidOperationException("Connect W101 and enable Travel cards first.");
-        return W101WorldGateVisit.Prepare(_session, _launch, true, options: W101TravelCard.Options(card));
+        var options = W101TravelCard.Options(card);
+        if (options.LocalWalk)
+            return W101NamedNavigation.Prepare(_session, _launch, true, options.Destination, () => Volatile.Read(ref _dataServiceFacts));
+        return W101WorldGateVisit.Prepare(_session, _launch, true, options: options);
     }
     private PreparedDeckJob PrepareQuest(JobCardSpec card, JobFacts? facts)
     {
