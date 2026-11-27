@@ -311,6 +311,21 @@ class LocalGateTests(unittest.TestCase):
             ),
         )
 
+    def test_only_shared_build_checks_take_a_lock(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            runner = Recorder()
+            local_gate.run_check("python", Path("."), False, out, runner=runner)
+            local_gate.run_check("encoding", Path("."), False, out, runner=runner)
+            self.assertEqual([], sorted(p.name for p in out.glob("*.lock")))
+            local_gate.run_check("rust", Path("."), False, out, runner=runner)
+            local_gate.run_check("dotnet", Path("."), False, out, runner=runner)
+            self.assertEqual(
+                ["dotnet.lock", "rust.lock"], sorted(p.name for p in out.glob("*.lock"))
+            )
+
     def test_selected_tests_become_targeted_commands(self):
         out = Path("C:/tmp")
         rust, _ = local_gate.commands("rust", False, out, tests=["m-a", "m-b"])

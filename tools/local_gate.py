@@ -335,11 +335,12 @@ def staged_snapshot(runner=subprocess.run):
 
 
 @contextlib.contextmanager
-def gate_lock(out_dir, timeout_seconds=1800, poll_seconds=1.0):
-    """One gate run at a time per output folder: concurrent runs share build folders, and a second
-    build replacing files under a running test made doc tests fail at random."""
+def gate_lock(out_dir, timeout_seconds=1800, poll_seconds=1.0, name="gate"):
+    """One run at a time per shared build folder (`name`): a second build replacing files under a
+    running test made Rust doc tests fail at random. Checks that share no build folder never wait.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
-    handle = open(out_dir / "gate.lock", "a+")
+    handle = open(out_dir / f"{name}.lock", "a+")
     started = time.monotonic()
     announced = False
     try:
@@ -442,8 +443,23 @@ def audit(revisions):
 def run_check(
     check, cwd, full, out_dir, runner=subprocess.run, restore=False, tests=None
 ):
-    """Runs one check; returns a result record with the tail of its output."""
+    """Runs one check; returns a result record with the tail of its output. Rust and C# hold the lock
+    for their shared build folders while they run; Python and the document checks share none.
+    """
     lines, env = commands(check, full, out_dir, restore, tests)
+    lock = (
+        gate_lock(out_dir, name=check)
+        if check in SHARED_BUILD_CHECKS
+        else contextlib.nullcontext()
+    )
+    with lock:
+        return _run_lines(check, lines, env, cwd, runner)
+
+
+SHARED_BUILD_CHECKS = ("rust", "dotnet")
+
+
+def _run_lines(check, lines, env, cwd, runner):
     started = time.monotonic()
     tail = ""
     ok = True
@@ -636,15 +652,15 @@ def main(argv=None):
             f"gate: staged snapshot of {len(changed)} file(s); checks: {', '.join(selected)}"
         )
     args.out.mkdir(parents=True, exist_ok=True)
-    with gate_lock(args.out):
-        results = gate(
-            selected,
-            args.head or args.staged,
-            args.full,
-            args.out,
-            ref=ref,
-            changed=changed if args.affected and not args.full else None,
-        )
+    # Rust and C# lock their own shared build folders inside run_check.
+    results = gate(
+        selected,
+        args.head or args.staged,
+        args.full,
+        args.out,
+        ref=ref,
+        changed=changed if args.affected and not args.full else None,
+    )
     for result in results:
         print(
             f"{'PASS' if result['ok'] else 'FAIL'}  {result['check']:<8} {result['seconds']:>6}s"
