@@ -6591,10 +6591,9 @@
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
-        "tools/navigation_route_adapter.py",
         "tools/tests/test_navigation_route_adapter.py"
       ],
-      "notes": "2026-11-25: navigation phase 1 — neutral route/graph entries from saved nav summaries and zone plans into backend registry, candidate qualification; 4/4 tests, real WizardCity graphs ingested. AUTHORITY: offline adapter. NOT AUTHORIZED: live movement, clearance/permission claims."
+      "notes": "2026-11-25: navigation phase 1 — neutral route/graph entries from saved nav summaries and zone plans into backend registry, candidate qualification; 4/4 tests, real WizardCity graphs ingested. AUTHORITY: offline adapter. NOT AUTHORIZED: live movement, clearance/permission claims. Implementation path transferred to NAV-CONSOLIDATION-PY-01 in the MaelstromNavigation restructure; this claim retains its test file."
     },
     {
       "task_id": "NAVIGATION-PLANNER-02",
@@ -6602,10 +6601,9 @@
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
-        "tools/navigation_plan.py",
         "tools/tests/test_navigation_plan.py"
       ],
-      "notes": "2026-11-25: navigation phase 2 offline planner (zone graph + aliases + registry context → candidate route); 4/4 tests; real 3517-node graph Commons→Pet Dance plan ingested. AUTHORITY: candidate planning only. NOT AUTHORIZED: live movement, clearance/permission."
+      "notes": "2026-11-25: navigation phase 2 offline planner (zone graph + aliases + registry context → candidate route); 4/4 tests; real 3517-node graph Commons→Pet Dance plan ingested. AUTHORITY: candidate planning only. NOT AUTHORIZED: live movement, clearance/permission. Implementation path transferred to NAV-CONSOLIDATION-PY-01 in the MaelstromNavigation restructure; this claim retains its test file."
     },
     {
       "task_id": "NAVIGATION-LOCATION-03",
@@ -6733,22 +6731,43 @@
       "owner": "root",
       "state": "active",
       "owned_paths": [
-        "MaelstromNavigation/",
-        "tools/path_navigator.py",
-        "tools/steered_walker.py",
+        "MaelstromNavigation/README.md",
+        "MaelstromNavigation/python/__init__.py",
+        "MaelstromNavigation/python/contracts/__init__.py",
+        "MaelstromNavigation/python/contracts/waypoint_contract.py",
+        "MaelstromNavigation/python/neutral/__init__.py",
+        "MaelstromNavigation/python/neutral/navigation_plan.py",
+        "MaelstromNavigation/python/neutral/navigation_route_adapter.py",
+        "MaelstromNavigation/python/neutral/world_geocoder.py",
+        "MaelstromNavigation/python/neutral/arrival_prompt_registry.py",
+        "MaelstromNavigation/python/w101/__init__.py",
+        "MaelstromNavigation/python/w101/w101_nav_graph.py",
+        "MaelstromNavigation/python/w101/w101_zone_route.py",
+        "MaelstromNavigation/python/w101/w101_connector.py",
+        "MaelstromNavigation/python/w101/w101_shape_clearance.py",
+        "MaelstromNavigation/python/w101/world_registry_adapter.py",
+        "MaelstromNavigation/python/w101/automatus_topology.py",
+        "MaelstromNavigation/python/research/__init__.py",
+        "MaelstromNavigation/python/research/path_navigator.py",
+        "MaelstromNavigation/python/research/steered_walker.py",
+        "MaelstromNavigation/python/research/zone_routes.py",
+        "MaelstromNavigation/python/research/route_landmarks.py",
+        "tools/waypoint_contract.py",
         "tools/navigation_plan.py",
         "tools/navigation_route_adapter.py",
-        "tools/waypoint_contract.py",
-        "tools/route_landmarks.py",
+        "tools/world_geocoder.py",
+        "tools/arrival_prompt_registry.py",
         "tools/w101_nav_graph.py",
         "tools/w101_zone_route.py",
-        "tools/zone_routes.py",
-        "tools/world_geocoder.py",
-        "tools/world_registry_adapter.py",
-        "tools/arrival_prompt_registry.py",
         "tools/w101_connector.py",
         "tools/w101_shape_clearance.py",
-        "tools/automatus_topology.py"
+        "tools/world_registry_adapter.py",
+        "tools/automatus_topology.py",
+        "tools/path_navigator.py",
+        "tools/steered_walker.py",
+        "tools/zone_routes.py",
+        "tools/route_landmarks.py",
+        "tools/tests/test_maelstrom_navigation_layout.py"
       ],
       "notes": "Phase 1 of full navigation restructure in isolated worktree: move Python navigation modules into MaelstromNavigation/python with compatibility shims. No live, no build slot, no shared-checkout edits."
     }
