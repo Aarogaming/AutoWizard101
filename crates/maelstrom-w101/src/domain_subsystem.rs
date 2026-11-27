@@ -15,6 +15,7 @@ use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::safety_veto::{SafetyVetoFilter, SafetyVetoOutcome};
 use maelstrom_core::steering::Pose2D;
 use maelstrom_core::InputEvent;
+use crate::combat_turn_evaluator::{CombatCardCandidate, CombatPips, CombatantState};
 
 use crate::bazaar_and_crafting_orchestrator::{
     BazaarAndCraftingOrchestrator, BazaarAndCraftingPhase,
@@ -59,6 +60,10 @@ pub struct PerceptionContext<'a> {
     pub health_ratio: Option<f64>,
     pub mana_ratio: Option<f64>,
     pub current_energy: u32,
+    pub combat_pips: Option<&'a CombatPips>,
+    pub combat_hand: Option<&'a [CombatCardCandidate]>,
+    pub combat_player: Option<&'a CombatantState>,
+    pub combat_enemies: Option<&'a [CombatantState]>,
     pub verified: bool,
 }
 
@@ -574,6 +579,10 @@ mod tests {
             health_ratio: Some(1.0),
             mana_ratio: Some(1.0),
             current_energy: 50,
+            combat_pips: None,
+            combat_hand: None,
+            combat_player: None,
+            combat_enemies: None,
             verified: true,
         }
     }

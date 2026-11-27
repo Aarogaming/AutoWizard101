@@ -14,7 +14,11 @@ client access or qualification happens here.
 - `src/steering.rs` — one bounded pure-pursuit step with a single corridor speed clamp.
 - `src/arrival.rs` — one typed, two-observation arrival gate.
 - `src/planner.rs` — zone BFS, route legs and connector choice with evidence grading.
-- `tests/unified.rs` — 6 contract tests over the new core.
+- `src/world.rs`, `src/qualification.rs`, `src/location.rs`, `src/prompt.rs` — saved-candidate
+  influences, build-gated connector qualification, zone+pose location join and exact-match arrival
+  prompts, all fail-closed and caller-supplied.
+- `tests/unified.rs`, `tests/world.rs`, `tests/qualification.rs`, `tests/location.rs`,
+  `tests/prompt.rs` — 14 contract tests over the new core.
 - `rust/core_*.rs`, `rust/w101_*.rs`, `rust/tests/` — legacy Rust modules retained for their
   existing crates via `#[path]` links; now flat, no per-crate subdirectories.
 - `bridge/python/` — flattened Python implementations; `tools/*.py` are importlib shims.

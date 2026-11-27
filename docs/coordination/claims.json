@@ -6998,6 +6998,17 @@
         "MaelstromNavigation/tests/prompt.rs"
       ],
       "notes": "Nav-only Rust core: flatten MaelstromNavigation into one Rust crate with unified contracts, demote C#/Python to thin bridges. Exact path list updated after moves. Offline only. Added world.rs: saved candidate influences in Rust; 2/2 tests. Added qualification.rs: build-gated connector qualification in Rust; 2/2 tests. Added location.rs: qualified zone+pose location join in Rust; 2/2 tests. Added prompt.rs: exact build-gated arrival prompts in Rust; 2/2 tests."
+    },
+    {
+      "task_id": "NAV-INTEGRATION-W101-FIX-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "crates/maelstrom-w101/src/domain_subsystem.rs",
+        "crates/maelstrom-w101/src/autonomous_game_engine.rs"
+      ],
+      "notes": "Integration-only fix: add combat_* fields to PerceptionContext and populate with None; resolves pre-existing compile break in the merged branch. Full maelstrom-w101 suite green."
     }
   ]
 }
