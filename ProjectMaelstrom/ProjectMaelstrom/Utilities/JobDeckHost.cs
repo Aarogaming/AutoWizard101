@@ -651,6 +651,11 @@ internal sealed class JobDeckHost : IAsyncDisposable
         }
         if (game == W101FairgroundsGame.DuelingDiego)
             return W101FairgroundsRuntime.Prepare(session, launch, enabled: true, captureDuelingDiego: true);
+        // Routine play: the shared routine graphs drive the cycle and call the game's player for each round.
+        if (game is var routineGame && (routineGame == W101FairgroundsGame.SkullRiders || routineGame == W101FairgroundsGame.DoodleDoug) &&
+            JobDeckRoutines.RoutinePlayMode(card) == "play")
+            return W101FairgroundsRuntime.Prepare(session, launch, enabled: true, playGame: game,
+                rounds: JobDeckRoutines.RoutinePlayRounds(card));
         if (game != W101FairgroundsGame.PotionMotion)
             return W101FairgroundsRuntime.Prepare(session, launch, enabled: true, inspectGame: game);
         return W101FairgroundsRuntime.Prepare(session, launch, enabled: true, capturePotionMotion: true, potionMotionPlayAll: true,

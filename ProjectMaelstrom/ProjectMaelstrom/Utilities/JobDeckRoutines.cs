@@ -17,6 +17,12 @@ internal static class JobDeckRoutines
     internal static string PotionMotionMode(JobCardSpec card) =>
         card.Settings?.GetValueOrDefault("refillMode") ?? "full-game";
 
+    internal static string RoutinePlayMode(JobCardSpec card) => card.Settings?.GetValueOrDefault("mode") ?? "instructions";
+
+    internal static int RoutinePlayRounds(JobCardSpec card) =>
+        int.TryParse(card.Settings?.GetValueOrDefault("rounds", "1") ?? "1", out var rounds) && rounds is >= 1 and <= 5
+            ? rounds : throw new InvalidDataException("Rounds must be 1–5.");
+
     internal static int? PotionMotionTimeout(JobCardSpec card)
     {
         var configured = card.Settings?.GetValueOrDefault("timeoutSeconds");
@@ -130,9 +136,16 @@ internal static class JobDeckRoutines
                     if (fairgroundsBlock?.Invoke(card, facts) is { } reason) throw new InvalidOperationException(reason);
                     return fairgrounds?.Invoke(card, facts) ?? throw new InvalidOperationException("No trusted Fairgrounds visit runtime is connected.");
                 }, fairgroundsBlock));
-        foreach (var (game, icon) in new[] { (W101FairgroundsGame.SkullRiders, "skull"), (W101FairgroundsGame.SorceryStones, "stones"),
-            (W101FairgroundsGame.DoodleDoug, "shovel"), (W101FairgroundsGame.HotShots, "fire"), (W101FairgroundsGame.ChooChooZoo, "train") })
+        foreach (var (game, icon) in new[] { (W101FairgroundsGame.SorceryStones, "stones"),
+            (W101FairgroundsGame.HotShots, "fire"), (W101FairgroundsGame.ChooChooZoo, "train") })
             FairgroundsCard(game, icon, "Instructions capture", "Open the named instructions, save evidence, close the panel and verify native Idle.", _ => { });
+        // Games with a routine player: instructions capture, or play N rounds through the shared routine graphs
+        // (round entry -> player -> rewards -> PLAY! or close -> verified Idle).
+        foreach (var (game, icon) in new[] { (W101FairgroundsGame.SkullRiders, "skull"), (W101FairgroundsGame.DoodleDoug, "shovel") })
+            FairgroundsCard(game, icon, "Instructions capture or routine play (test candidate)",
+                "Capture the instructions, or play 1–5 rounds through the routine graphs; every path ends at verified native Idle.",
+                ValidateRoutinePlay, new("mode", "Visit mode", "choice:instructions,play", false, "instructions"),
+                new("rounds", "Rounds to play (1–5)", "text", false, "1"));
         FairgroundsCard(W101FairgroundsGame.DuelingDiego, "sword", "Gameplay capture", "Record the opening board and verify the return to native Idle.", _ => { });
         FairgroundsCard(W101FairgroundsGame.Conjuration, "cards", "Preview capture or configured full game",
             "Record a preview or use a selected matcher profile to play. Both modes verify the return to native Idle.", card =>
@@ -148,6 +161,11 @@ internal static class JobDeckRoutines
                     throw new InvalidDataException("A stop level from 2 to 5 requires Full game.");
             }, new("mode", "Visit mode", "choice:preview,full-game", false, "preview"),
             new("matchProfile", "Matcher profile", "file"), new("stopLevel", "Optional stop level (2–5)", "text"));
+        void ValidateRoutinePlay(JobCardSpec card)
+        {
+            if (RoutinePlayMode(card) is not ("instructions" or "play")) throw new InvalidDataException("Choose instructions or play mode.");
+            _ = RoutinePlayRounds(card);
+        }
         void ValidatePotionMotion(JobCardSpec card)
         {
             var mode = PotionMotionMode(card);
