@@ -592,6 +592,29 @@ internal sealed class JobDeckHost : IAsyncDisposable
         return result;
     }
 
+    private W101ObservationSubscriber? _observationSubscriber;
+    private string? _structuredLogPath;
+
+    internal void AttachObservationStream(string operationDirectory, string? structuredLogPath = null)
+    {
+        _observationSubscriber = new W101ObservationSubscriber(operationDirectory);
+        _structuredLogPath = string.IsNullOrWhiteSpace(structuredLogPath) ? null : Path.GetFullPath(structuredLogPath);
+    }
+
+    internal bool DiscoverAndAttachActiveStream(string? structuredLogPath = null, params string[] searchRoots)
+    {
+        var streams = W101ObservationSubscriber.DiscoverActiveStreams(searchRoots);
+        if (streams.Count == 0) return false;
+        AttachObservationStream(streams[0], structuredLogPath);
+        return true;
+    }
+
+    internal IReadOnlyList<StructuredObservationEvent> PollSubscribedObservations(string targetId = "w101-subscribed-stream")
+    {
+        if (_observationSubscriber is null) return Array.Empty<StructuredObservationEvent>();
+        return _observationSubscriber.PollStructured(this, _structuredLogPath, targetId);
+    }
+
     private void StreamUiTreeToDataService(W101UiTreeResult reading, Dictionary<string, JsonElement> facts, W101QuestIntent intent)
     {
         if (_dataServiceBridge is not { IsCreated: true }) return;

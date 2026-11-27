@@ -398,4 +398,72 @@ public class MaelstromUnifiedHostTests
             if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
         }
     }
+
+    [Fact]
+    public async Task StructuredObservationEvents_AndFactsSubscribeCli_PersistTimestampedJsonlAndDataServiceFacts()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "maelstrom-cli-sub-" + Guid.NewGuid().ToString("N"));
+        var opDir = Path.Combine(tempRoot, "operations", "op-live");
+        Directory.CreateDirectory(opDir);
+        try
+        {
+            var obsPath = Path.Combine(opDir, "ui-observations.jsonl");
+            var ticks = DateTime.UtcNow.Ticks;
+            await File.WriteAllLinesAsync(obsPath, new[]
+            {
+                $"{{\"kind\":\"loading\",\"observedUtcTicks\":{ticks},\"loading\":false}}",
+                $"{{\"kind\":\"tree\",\"observedUtcTicks\":{ticks + 10},\"statesObservedUtcTicks\":{ticks + 5},\"states\":{{\"interactionPrompt\":true,\"dialogue\":false,\"menu\":false,\"nativeIdle\":true}},\"stableStates\":{{\"interactionPrompt\":true,\"dialogue\":false,\"menu\":false,\"nativeIdle\":true}},\"interactionTitle\":\"Wooden Chest\",\"stableInteractionTitle\":\"Wooden Chest\"}}"
+            });
+
+            // 1. JobDeckHost auto-discovery + structured JSONL persistence
+            await using var scheduler = new OperationScheduler(tempRoot, Path.Combine(tempRoot, "locks"));
+            await using var host = new JobDeckHost(tempRoot, scheduler);
+            var hostLog = Path.Combine(tempRoot, "host.events.jsonl");
+            Assert.True(host.DiscoverAndAttachActiveStream(hostLog, tempRoot));
+            var events = host.PollSubscribedObservations();
+            Assert.Equal(2, events.Count);
+            Assert.Equal("loading", events[0].Kind);
+            Assert.Equal("tree", events[1].Kind);
+            Assert.True(events[1].SubscriberUtcTicks >= events[1].SourceObservedUtcTicks);
+            Assert.NotNull(events[1].Facts);
+            Assert.True(events[1].Facts!.ContainsKey("energy.regen_per_min"));
+            Assert.True(events[1].Facts!.ContainsKey("world.wooden_chest_observed"));
+            Assert.True(File.Exists(hostLog));
+            Assert.Equal(2, (await File.ReadAllLinesAsync(hostLog)).Length);
+
+            // 2. --cli facts-subscribe parses & writes structured output + default .events.jsonl
+            var reportOut = Path.Combine(tempRoot, "subscribe-report.json");
+            var parsed = MaelstromCli.Parse(new[]
+            {
+                "--cli", "facts-subscribe",
+                "--output", reportOut,
+                "--data-root", tempRoot,
+                "--stream-dir", opDir,
+                "--duration-seconds", "1"
+            }, tempRoot);
+            Assert.Equal("facts-subscribe", parsed.Command);
+            Assert.Equal(Path.ChangeExtension(reportOut, ".events.jsonl"), parsed.LogJsonl);
+
+            using var err = new StringWriter();
+            var exitCode = await MaelstromCli.RunAsync(new[]
+            {
+                "--cli", "facts-subscribe",
+                "--output", reportOut,
+                "--data-root", tempRoot,
+                "--stream-dir", opDir,
+                "--duration-seconds", "1"
+            }, err);
+            Assert.True(exitCode == 0, $"Exit {exitCode}: {err}");
+            Assert.True(File.Exists(reportOut));
+            Assert.True(File.Exists(parsed.LogJsonl!));
+            var reportText = await File.ReadAllTextAsync(reportOut);
+            Assert.Contains("\"eventsCount\": 2", reportText);
+            Assert.Contains("\"treeSamples\": 1", reportText);
+            Assert.Contains("energy.regen_per_min", reportText);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
+    }
 }

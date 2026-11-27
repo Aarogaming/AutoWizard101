@@ -6,7 +6,7 @@ namespace ProjectMaelstrom.Utilities;
 internal sealed record MaelstromCliOptions(string Command, string Output, string DataRoot,
     string? Workspace = null, long Handle = 0, int ProcessId = 0, long StartedUtcTicks = 0, string? StopFile = null, int DurationSeconds = 15,
     bool IncludeQuestContext = false, string? SelectionPath = null, bool QuestActions = false, bool IncludeCombatContext = false,
-    bool ModuleActions = false, string? NavigationKey = null, int PulseMs = 0, string CycleMode = "round-trip", W101VisitPolicy? VisitPolicy = null, bool IncludePoseContext = false, int WaypointDistance = 0, bool FeedbackWaypoint = false, bool AssistedHold = false, bool WalkUntilLoading = false, string? UntilInteraction = null, bool IncludeResourceContext = false, bool IncludeDanceEntryContext = false, double? HeadingRadians = null, int MovingPoseSeconds = 0, bool SafeMode = false, string? CaptureSession = null, string? PromptTitle = null, bool RecoverQuestRead = false, bool CaptureConjuration = false, string? ConjurationMatchProfile = null, bool ConjurationPlayAll = false, bool ConjurationQuickRefill = false, bool CapturePotionMotion = false, bool PotionMotionOneDrag = false, bool PotionMotionPlayAll = false, bool CaptureDuelingDiego = false)
+    bool ModuleActions = false, string? NavigationKey = null, int PulseMs = 0, string CycleMode = "round-trip", W101VisitPolicy? VisitPolicy = null, bool IncludePoseContext = false, int WaypointDistance = 0, bool FeedbackWaypoint = false, bool AssistedHold = false, bool WalkUntilLoading = false, string? UntilInteraction = null, bool IncludeResourceContext = false, bool IncludeDanceEntryContext = false, double? HeadingRadians = null, int MovingPoseSeconds = 0, bool SafeMode = false, string? CaptureSession = null, string? PromptTitle = null, bool RecoverQuestRead = false, bool CaptureConjuration = false, string? ConjurationMatchProfile = null, bool ConjurationPlayAll = false, bool ConjurationQuickRefill = false, bool CapturePotionMotion = false, bool PotionMotionOneDrag = false, bool PotionMotionPlayAll = false, bool CaptureDuelingDiego = false, string? StreamDir = null, string? LogJsonl = null)
 {
     internal bool AutoAttachW101 { get; init; }
     internal string? PrimitiveAction { get; init; }
@@ -34,7 +34,7 @@ internal sealed record MaelstromCliRuntime(Func<IReadOnlyList<GameWindow>> Windo
 internal static class MaelstromCli
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-    private static readonly string[] Commands = ["help", "windows", "status", "patch-history", "recover-input", "wizwalker-check", "wizwalker-watch", "ui-tree-watch", "module-observe", "character-inspect", "character-roster", "character-enter", "character-verify", "character-frame", "character-home", "world-gate-inspect", "world-gate-close", "world-gate-travel-current", "travel-card", "idle-cycle", "navigation-probe", "navigation-visit", "quest-conversation", "quest-journal", "manual-capture", "facts-watch", "interact-once", "fairgrounds-visit", "primitive", "mcp"];
+    private static readonly string[] Commands = ["help", "windows", "status", "patch-history", "recover-input", "wizwalker-check", "wizwalker-watch", "ui-tree-watch", "module-observe", "character-inspect", "character-roster", "character-enter", "character-verify", "character-frame", "character-home", "world-gate-inspect", "world-gate-close", "world-gate-travel-current", "travel-card", "idle-cycle", "navigation-probe", "navigation-visit", "quest-conversation", "quest-journal", "manual-capture", "facts-watch", "facts-subscribe", "interact-once", "fairgrounds-visit", "primitive", "mcp"];
 
     internal static MaelstromCliOptions Parse(string[] args, string defaultDataRoot)
     {
@@ -272,7 +272,7 @@ internal static class MaelstromCli
                 if (enabled) throw new ArgumentException("Duplicate opt-in.");
                 enabled = true; continue;
             }
-            if (name is not ("--output" or "--prompt" or "--action" or "--data-root" or "--workspace" or "--window" or "--process-id" or "--started-utc-ticks" or "--stop-file" or "--duration-seconds" or "--selection" or "--key" or "--pulse-ms" or "--cycle-mode" or "--idle-retries" or "--resume-after-quiet" or "--quiet-seconds" or "--waypoint-distance" or "--activate-when-quiet" or "--feedback-waypoint" or "--assisted-hold" or "--walk-until-loading" or "--until-interaction" or "--heading-radians" or "--moving-pose-seconds") ||
+            if (name is not ("--output" or "--prompt" or "--action" or "--data-root" or "--workspace" or "--window" or "--process-id" or "--started-utc-ticks" or "--stop-file" or "--duration-seconds" or "--selection" or "--key" or "--pulse-ms" or "--cycle-mode" or "--idle-retries" or "--resume-after-quiet" or "--quiet-seconds" or "--waypoint-distance" or "--activate-when-quiet" or "--feedback-waypoint" or "--assisted-hold" or "--walk-until-loading" or "--until-interaction" or "--heading-radians" or "--moving-pose-seconds" or "--stream-dir" or "--log-jsonl") ||
                 i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal) || !values.TryAdd(name, args[++i]))
                 throw new ArgumentException("Unknown, duplicate or incomplete command option.");
         }
@@ -310,6 +310,25 @@ internal static class MaelstromCli
 
         if (command is not ("wizwalker-check" or "wizwalker-watch" or "ui-tree-watch" or "manual-capture" or "facts-watch" or "module-observe" or "world-gate-inspect" or "world-gate-close" or "world-gate-travel-current" or "travel-card" or "character-home" or "character-frame" or "character-verify" or "character-enter" or "character-roster" or "character-inspect" or "idle-cycle" or "navigation-probe" or "navigation-visit" or "quest-conversation" or "quest-journal" or "interact-once" or "fairgrounds-visit" or "primitive"))
         {
+            if (command == "facts-subscribe")
+            {
+                if (enabled || uiEnabled || questContext || questActions || combatContext || moduleActions ||
+                    values.Keys.Any(k => k is not ("--output" or "--data-root" or "--workspace" or "--stream-dir" or "--log-jsonl" or "--duration-seconds" or "--stop-file")))
+                    throw new ArgumentException("facts-subscribe only accepts --output, --data-root, --workspace, --stream-dir, --log-jsonl, --duration-seconds and --stop-file.");
+                int subDuration = 15;
+                if (values.TryGetValue("--duration-seconds", out var subDurVal) &&
+                    (!int.TryParse(subDurVal, NumberStyles.None, CultureInfo.InvariantCulture, out subDuration) ||
+                     subDuration is < 1 or > WizwalkerLoadingWatch.MaximumWatchSeconds))
+                    throw new ArgumentException("facts-subscribe accepts --duration-seconds from 1 through 60.");
+                var subStop = values.TryGetValue("--stop-file", out var subStopPath) ? Path.GetFullPath(subStopPath) : null;
+                var subWorkspace = values.TryGetValue("--workspace", out var subWs) ? Path.GetFullPath(subWs) : null;
+                var subStreamDir = values.TryGetValue("--stream-dir", out var subSd) ? Path.GetFullPath(subSd) : null;
+                var subLogJsonl = values.TryGetValue("--log-jsonl", out var subLj)
+                    ? Path.GetFullPath(subLj)
+                    : Path.ChangeExtension(output, ".events.jsonl");
+                return new(command, output, root, Workspace: subWorkspace, StopFile: subStop, DurationSeconds: subDuration,
+                    StreamDir: subStreamDir, LogJsonl: subLogJsonl);
+            }
             if (enabled || uiEnabled || questContext || questActions || combatContext || moduleActions || values.Keys.Any(k => k is not ("--output" or "--data-root")))
                 throw new ArgumentException("This read-only command does not accept client-control options.");
             return new(command, output, root);
@@ -539,6 +558,62 @@ internal static class MaelstromCli
                     cycles, facts,
                     note = "Read-only facts from the pinned observer under the shared owner. Candidate values are not action authority." };
                 exit = reason == "cancelled" ? 3 : reason.StartsWith("cycle-budget", StringComparison.Ordinal) ? 0 : 2;
+            }
+            else if (options.Command == "facts-subscribe")
+            {
+                token.ThrowIfCancellationRequested();
+                if (options.StopFile != null && File.Exists(options.StopFile)) throw new OperationCanceledException();
+                var searchRoots = new[]
+                {
+                    options.DataRoot,
+                    Path.Combine(options.Workspace ?? Directory.GetCurrentDirectory(), ".local")
+                };
+                var streamDir = options.StreamDir ?? W101ObservationSubscriber.DiscoverActiveStreams(searchRoots).FirstOrDefault();
+                if (string.IsNullOrWhiteSpace(streamDir) || !Directory.Exists(streamDir))
+                {
+                    result = new { schemaVersion = 1, command = options.Command, reason = "no-active-stream",
+                        searchedRoots = searchRoots, note = "No ui-observations.jsonl stream found. Zero game contact." };
+                    exit = 2;
+                }
+                else
+                {
+                    var subscriberRoot = Path.Combine(Path.GetTempPath(), "maelstrom-sub-" + Guid.NewGuid().ToString("N"));
+                    await using var scheduler = new OperationScheduler(subscriberRoot, Path.Combine(subscriberRoot, "locks"));
+                    await using var host = new JobDeckHost(subscriberRoot, scheduler);
+                    var subscriber = new W101ObservationSubscriber(streamDir);
+                    var events = new List<StructuredObservationEvent>();
+                    var deadline = DateTime.UtcNow.AddSeconds(options.DurationSeconds);
+                    var reason = "duration-limit";
+                    while (!token.IsCancellationRequested && DateTime.UtcNow < deadline)
+                    {
+                        if (options.StopFile != null && File.Exists(options.StopFile))
+                        {
+                            reason = "cancelled";
+                            break;
+                        }
+                        var batch = subscriber.PollStructured(host, options.LogJsonl);
+                        if (batch.Count > 0) events.AddRange(batch);
+                        await Task.Delay(50, token).ConfigureAwait(false);
+                    }
+                    if (Directory.Exists(subscriberRoot)) try { Directory.Delete(subscriberRoot, true); } catch { }
+                    var latestFacts = events.LastOrDefault(e => e.Facts is not null)?.Facts;
+                    result = new
+                    {
+                        schemaVersion = 1,
+                        command = options.Command,
+                        reason,
+                        streamDirectory = streamDir,
+                        structuredLogPath = options.LogJsonl,
+                        eventsCount = events.Count,
+                        loadingSamples = subscriber.LoadingSamples,
+                        treeSamples = subscriber.TreeSamples,
+                        latestLoading = subscriber.LatestLoading,
+                        latestFacts,
+                        events,
+                        note = "Lock-free read-only subscriber attached to ui-observations.jsonl; zero game contact and zero scheduler.lock contention."
+                    };
+                    exit = reason == "cancelled" ? 3 : 0;
+                }
             }
             else if (options.Command == "manual-capture")
             {
