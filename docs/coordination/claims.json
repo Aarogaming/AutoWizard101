@@ -4749,11 +4749,10 @@
       "owner": "root",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "MaelstromNavigation/bridge/csharp/W101PoseStreamObservation.cs",
         "MaelstromNavigation/bridge/csharp/tests/W101PoseStreamObservationTests.cs",
         "docs/coordination/results/W101-STREAM-INTEGRATION-134.md"
       ],
-      "notes": "Production observation-only stream attachment, host-pinned stream identity, offline faults then bounded live observation; existing root reader/worker paths reused.",
+      "notes": "Production observation-only stream attachment, host-pinned stream identity, offline faults then bounded live observation; existing root reader/worker paths reused. Pose-stream bridge path transferred to OFFLINE-UI-PIN-01.",
       "release_note": "Bounded task complete with recorded evidence (result doc / CODEX_WORK checkpoint log); source protected in owner-directed commits 7754dd3..2993d94 (2026-11-15). Live-qualification gates and workstream status unchanged; release records task completion, not gameplay readiness."
     },
     {
@@ -6864,7 +6863,6 @@
         "MaelstromNavigation/bridge/csharp/W101PathInput.cs",
         "MaelstromNavigation/bridge/csharp/W101PathSession.cs",
         "MaelstromNavigation/bridge/csharp/W101PoseStreamConsumer.cs",
-        "MaelstromNavigation/bridge/csharp/W101PoseStreamObservation.cs",
         "MaelstromNavigation/bridge/csharp/WaypointFeedback.cs",
         "MaelstromNavigation/bridge/csharp/WorldInfluenceService.cs",
         "MaelstromNavigation/bridge/csharp/WorldRegistryReader.cs",
@@ -6947,7 +6945,7 @@
         "MaelstromNavigation/src/prompt.rs",
         "MaelstromNavigation/tests/prompt.rs"
       ],
-      "notes": "Nav-only Rust core: flatten MaelstromNavigation into one Rust crate with unified contracts, demote C#/Python to thin bridges. Exact path list updated after moves. Offline only. Added world.rs: saved candidate influences in Rust; 2/2 tests. Added qualification.rs: build-gated connector qualification in Rust; 2/2 tests. Added location.rs: qualified zone+pose location join in Rust; 2/2 tests. Added prompt.rs: exact build-gated arrival prompts in Rust; 2/2 tests."
+      "notes": "Nav-only Rust core: flatten MaelstromNavigation into one Rust crate with unified contracts, demote C#/Python to thin bridges. Exact path list updated after moves. Offline only. Added world.rs: saved candidate influences in Rust; 2/2 tests. Added qualification.rs: build-gated connector qualification in Rust; 2/2 tests. Added location.rs: qualified zone+pose location join in Rust; 2/2 tests. Added prompt.rs: exact build-gated arrival prompts in Rust; 2/2 tests. Pose-stream bridge path transferred to OFFLINE-UI-PIN-01."
     },
     {
       "task_id": "NAV-INTEGRATION-W101-FIX-01",
