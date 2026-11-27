@@ -55,6 +55,9 @@ internal static class W101FairgroundsRoutineHost
         string reason = "not-started";
         var lastTime = -1.0;
         string? surveyedScene = null;
+        string? uiScene = null;
+        var uiSceneAt = double.NegativeInfinity;
+        var unknownStreak = 0;
 
         bool Ready() => !token.IsCancellationRequested && owner.Input is { CanDispatch: true } &&
             ReferenceEquals(owner.Input, GameInputLease.Current) && owner.Input.RecoveryRequired != true && runtime.Ready();
@@ -98,26 +101,39 @@ internal static class W101FairgroundsRoutineHost
                 var seen = syntheticIdle ? last : await ObserveAsync($"{name}-{step}").ConfigureAwait(false);
                 var time = Math.Max(runtime.Clock(), lastTime + 0.001);
                 lastTime = time;
-                var scene = syntheticIdle ? "IdleVerified" : seen is null ? "Unknown" : SceneOf(seen, game);
+                var pixelScene = syntheticIdle ? "IdleVerified" : seen is null ? "Unknown" : SceneOf(seen, game);
                 syntheticIdle = false;
                 if (seen is not null) last = seen;
-                // Background awareness: survey the client UI tree once per newly reached screen (read-only,
-                // scoped hook, bounded); the frame is then re-read because the survey takes time.
-                if (seen is not null && scene is not ("Unknown" or "Loading" or "IdleVerified") && scene != surveyedScene &&
-                    runtime.SurveyUiTree is { } survey)
+                unknownStreak = pixelScene is "Unknown" or "Loading" ? unknownStreak + 1 : 0;
+                // Background awareness: the client UI tree is the screen authority. Read it (read-only, scoped hook,
+                // bounded) whenever pixels report a new screen or cannot place the screen for three looks.
+                var wantSurvey = pixelScene != "IdleVerified" && runtime.SurveyUiTree is not null &&
+                    (pixelScene is not ("Unknown" or "Loading") && pixelScene != surveyedScene ||
+                     unknownStreak >= 3 && runtime.Clock() - uiSceneAt > 1500);
+                if (wantSurvey)
                 {
-                    surveyedScene = scene;
-                    await survey(owner, $"{name}-{scene}", token).ConfigureAwait(false);
-                    events.Add(new { kind = "ui-survey", graph = name, scene });
-                    continue;
+                    surveyedScene = pixelScene;
+                    unknownStreak = 0;
+                    var ui = await runtime.SurveyUiTree!(owner, $"{name}-{pixelScene}", token).ConfigureAwait(false);
+                    uiScene = ui?.Scene;
+                    uiSceneAt = runtime.Clock();
+                    events.Add(new { kind = "ui-survey", graph = name, pixelScene, uiScene, ui?.Reason, buttons = ui?.Buttons });
+                    continue;   // the survey took time: re-read the frame
                 }
+                // Combine: backend wins when fresh; pixels fill in when the backend has no answer; disagreement holds.
+                var uiFresh = uiScene is not null and not "Unknown" && runtime.Clock() - uiSceneAt <= 4000;
+                var scene = !uiFresh ? pixelScene
+                    : pixelScene == uiScene || pixelScene is "Unknown" or "Loading" ? uiScene!
+                    : pixelScene == "IdleVerified" ? pixelScene
+                    : "Unknown";
+                if (uiFresh && scene == "Unknown") { surveyedScene = null; }   // disagreement: re-survey on the next look
                 // Controls are verified by the wrapper's template/OCR readers on this exact frame.
                 var nodeEdge = graph.Nodes.SelectMany(node => node.Edges).FirstOrDefault(edge => edge.Scene == scene);
                 var control = nodeEdge is null ? null : ActionFor(nodeEdge.ActionId, game);
                 var controlVerified = seen is not null && (control is null || seen.Controls.Any(c => c.ControlId == control.ControlId));
-                var decision = runner.Observe(new RoutineObservation(time, scene, binding, Fresh: seen is not null || scene == "IdleVerified",
+                var decision = runner.Observe(new RoutineObservation(time, scene, binding, Fresh: seen is not null || scene == "IdleVerified" || uiFresh,
                     TargetReady: Ready(), ContextVerified: true, InputOwned: Ready(), ControlVerified: controlVerified));
-                events.Add(new { kind = "observation", graph = name, step, scene, decision.NodeId, decision.Reason, decision.ActionId });
+                events.Add(new { kind = "observation", graph = name, step, scene, pixelScene, uiScene, decision.NodeId, decision.Reason, decision.ActionId });
                 if (decision.Completed) return (true, last);
                 if (decision.Stopped)
                 {
@@ -147,6 +163,7 @@ internal static class W101FairgroundsRoutineHost
                     if (!receipt.InputReleased) owner.Input?.RequireRecovery("Fairgrounds routine input release was not verified.");
                 }
                 lastTime = Math.Max(lastTime, receipt.TimeMs);
+                uiScene = null;   // an action changes the screen: the backend reading is no longer current
                 runner.RecordReceipt(receipt);
                 events.Add(new { kind = "receipt", graph = name, receipt.ActionId, receipt.Accepted, receipt.InputReleased });
                 if (runner.Status.Stopped)

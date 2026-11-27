@@ -15,7 +15,7 @@ internal sealed record W101FairgroundsVisitRuntime(Func<bool> Ready, Func<double
     Func<int, CancellationToken, Task>? DelayTransition = null,
     bool NaturalFinish = false,
     Func<bool>? VerifyDiegoJump = null,
-    Func<OperationContext, string, CancellationToken, Task>? SurveyUiTree = null);
+    Func<OperationContext, string, CancellationToken, Task<W101FairgroundsUiScene?>>? SurveyUiTree = null);
 
 internal sealed record W101QuickRefillRuntime(
     Func<OperationContext, CancellationToken, Task<W101PotionSnapshot?>> ReadPotions,
@@ -56,6 +56,14 @@ internal static class W101FairgroundsVisit
     internal static readonly ModuleAction PlayPotionMotion = W101FairgroundsGame.PotionMotion.Play;
     internal static readonly ModuleAction ClosePotionMotion = W101FairgroundsGame.PotionMotion.Close;
     internal static readonly ModuleAction ContinuePotionMotionRewards = W101FairgroundsGame.PotionMotion.ContinueRewards;
+
+    internal static (System.Drawing.PointF Play, System.Drawing.PointF Close, System.Drawing.PointF PlayAgain) SharedNormalizedLayout() =>
+        MaelstromUnifiedHost.SharedFairgroundsButtonsNormalized();
+
+    internal static MaelstromUnifiedHost.SensorVoteSummary VerifyChannelAgreement(bool? backendLoading, bool visualLoading) =>
+        MaelstromUnifiedHost.VoteSensorChannels(
+            backendLoading is null ? "Unknown" : backendLoading.Value ? "Loading" : "Idle",
+            visualLoading ? "Loading" : "Idle");
 
     internal static PreparedDeckJob Prepare(WizwalkerTarget target, Size geometry, W101FairgroundsVisitRuntime runtime)
     {

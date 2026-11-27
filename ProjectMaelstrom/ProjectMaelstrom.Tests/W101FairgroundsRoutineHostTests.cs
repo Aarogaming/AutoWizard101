@@ -30,7 +30,8 @@ public sealed class W101FairgroundsRoutineHostTests : IDisposable
 
     /// <summary>afterRound: what the game shows when a round ends ("Rewards", "PlayPage" or "Sigil").
     /// awayAt: dispatch counts after which the owner steps in (input not owned) until the resume hook runs.</summary>
-    private async Task<Outcome> RunAsync(string start, string afterRound, int rounds, int[]? awayAt = null, bool resumeAllowed = true)
+    private async Task<Outcome> RunAsync(string start, string afterRound, int rounds, int[]? awayAt = null, bool resumeAllowed = true,
+        bool pixelBlindBoard = false, string? backendLies = null)
     {
         var game = W101FairgroundsGame.SkullRiders;
         Size geometry = new(1280, 720);
@@ -51,6 +52,7 @@ public sealed class W101FairgroundsRoutineHostTests : IDisposable
                 Sim.Selector => new(frame, W101FairgroundsSelector.Scene, [Control(game.Select), Control(W101FairgroundsVisit.Close)],
                     [W101FairgroundsSelector.VisibleFact], "sim"),
                 Sim.PlayPage => new(frame, game.Instructions, [Control(game.Play), Control(game.Close)], [], "sim"),
+                Sim.Board when pixelBlindBoard => new(frame, "Unknown", [], [], "sim"),
                 Sim.Board => new(frame, game.Board, [Control(game.Close)], [], "sim"),
                 Sim.Rewards => new(frame, game.Rewards, [Control(game.ContinueRewards)], [], "sim"),
                 _ => new(frame, "Unknown", [], [], "sim")
@@ -76,7 +78,16 @@ public sealed class W101FairgroundsRoutineHostTests : IDisposable
                 state = after;
                 return Task.FromResult(8);
             }, Outcome: () => true),
-            DelayTransition: (_, _) => Task.CompletedTask);
+            DelayTransition: (_, _) => Task.CompletedTask,
+            SurveyUiTree: (_, _, _) =>
+            {
+                var scene = backendLies ?? state switch
+                {
+                    Sim.Sigil => "Sigil", Sim.Selector => "Selector", Sim.PlayPage => "PlayPage", Sim.Board => "Board",
+                    Sim.Rewards => "Rewards", _ => "Unknown"
+                };
+                return Task.FromResult<W101FairgroundsUiScene?>(new(scene, new HashSet<string>(), null, "sim-ui-tree"));
+            });
         var visit = W101FairgroundsVisit.Prepare(W101QuestConversationTests.Target, geometry, runtime);
         await using var scheduler = new OperationScheduler(Path.Combine(_root, "runs"), Path.Combine(_root, "locks"));
         var receipt = await scheduler.Submit(visit.Request with { TimeoutSeconds = 600 }, (owner, token) =>
@@ -122,6 +133,23 @@ public sealed class W101FairgroundsRoutineHostTests : IDisposable
         var outcome = await RunAsync("Sigil", "Rewards", 2, awayAt: [1], resumeAllowed: false);
         Assert.NotEqual(OperationState.Completed, outcome.State);
         Assert.Single(outcome.Sent);   // only the action sent before the owner took over
+    }
+
+    [Fact]
+    public async Task TheBackendPlacesAScreenThePixelsCannot()
+    {
+        // Pixels cannot read the board at all; the client UI tree says Board, so the round starts and finishes.
+        var outcome = await RunAsync("Sigil", "Rewards", 1, pixelBlindBoard: true);
+        Assert.True(outcome.State == OperationState.Completed && outcome.Rounds == 1, outcome.ToString());
+    }
+
+    [Fact]
+    public async Task BackendAndPixelsDisagreeingSendsNothing()
+    {
+        // The backend insists on a different screen than the pixels show: hold every input.
+        var outcome = await RunAsync("PlayPage", "Rewards", 1, backendLies: "Rewards");
+        Assert.Empty(outcome.Sent);
+        Assert.NotEqual(OperationState.Completed, outcome.State);
     }
 
     [Fact]

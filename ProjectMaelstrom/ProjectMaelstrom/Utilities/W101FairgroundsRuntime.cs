@@ -463,9 +463,9 @@ internal static class W101FairgroundsRuntime
             // Read-only UI-tree survey for background awareness: one scoped, restored read per scene change
             // (bounded), saved under ui-survey/<label>, so minigame windows can be mapped from the backend.
             var surveyReads = 0;
-            async Task SurveyUiTree(OperationContext context, string label, CancellationToken ct)
+            async Task<W101FairgroundsUiScene?> SurveyUiTree(OperationContext context, string label, CancellationToken ct)
             {
-                if (!scope.Ready() || surveyReads >= 12) return;
+                if (!scope.Ready() || surveyReads >= 30) return null;
                 var safe = new string(label.Select(c => char.IsAsciiLetterOrDigit(c) || c == '-' ? c : '-').ToArray());
                 var child = context with { Directory = Path.Combine(context.Directory, "ui-survey", $"{surveyReads:D2}-{safe}") };
                 Directory.CreateDirectory(child.Directory);
@@ -473,10 +473,17 @@ internal static class W101FairgroundsRuntime
                 {
                     var sample = await W101UiTreeOperation.ReadOwnedAsync(child, target, launch, surveyReads++, ct).ConfigureAwait(false);
                     if (!sample.CleanupConfirmed || !sample.HookRestored)
+                    {
                         context.Input?.RequireRecovery("Fairgrounds UI-tree survey did not verify reader cleanup.");
+                        return null;
+                    }
+                    // Classify the saved tree: the client's own windows say which screen is up.
+                    var file = Directory.GetFiles(child.Directory, "ui-observations.jsonl", SearchOption.AllDirectories).FirstOrDefault();
+                    return file is not null && W101FairgroundsUiScenes.Load(file) is { } tree
+                        ? W101FairgroundsUiScenes.Classify(tree.Windows, tree.Title) : null;
                 }
-                catch (W101UiObservationUnavailableException) { }
-                catch (W101UiObservationCancelledException) { }
+                catch (W101UiObservationUnavailableException) { return null; }
+                catch (W101UiObservationCancelledException) { return null; }
                 catch
                 {
                     context.Input?.RequireRecovery("Fairgrounds UI-tree survey ended without a cleanup receipt.");
