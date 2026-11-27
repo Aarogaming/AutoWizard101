@@ -88,3 +88,4 @@ G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f
 - Trace receipt adoption (root, 2026-11-26): operation requests carry trace/span IDs; journal admission records them; 5/5 tests, 524 suite green.
 - Native world consumption (root, 2026-11-26): `WorldRegistryReader` turns world.prompt/alias entries into NavigationDestination with PromptVerified=false; 3/3 tests, 261 suite green.
 - Experience loop (root, 2026-11-26): `tools/experience_loop.py` episodes → SLO evidence → canary decision; 4/4 tests; no behavior change.
+- Native detection qualification (root, 2026-11-26): saved ORB/tracker detections through W101RecognitionChallenger; 3/3 tests, 144 suite green.

@@ -91,3 +91,11 @@ Verdict: **do not adopt a learned embedding** for this workload yet — there is
 data, and the invariant descriptor already separates positives from negatives cleanly. No new
 production dependency, no model promotion, no live vision. Revisit only with a larger reviewed
 capture set where ORB demonstrably fails (e.g. heavy occlusion or viewpoint change).
+
+## Native adoption seam — DONE (2026-11-26)
+
+`DetectionQualificationService` reads saved ORB/tracker JSON into `DetectionCandidate` records
+(host supplies the fact ID and build) and runs the real `W101RecognitionChallenger`: two channels
+with disjoint dependencies corroborate; a single channel stays Unverified; stale or foreign-build
+records fail closed; shared dependencies cannot falsely corroborate. 3/3 tests; 144 detection/
+recognition/challenger/world tests green. No client, capture, lease or input.
