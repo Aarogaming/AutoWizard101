@@ -99,7 +99,13 @@ internal sealed class OperationScheduler : IAsyncDisposable
     }
     public OperationTicket Submit(OperationRequest request, Func<OperationContext, CancellationToken, Task<OperationOutcome>> execute)
     {
-        ArgumentNullException.ThrowIfNull(execute); request = OperationRequestSnapshot.Freeze(request);
+        ArgumentNullException.ThrowIfNull(execute);
+        request = OperationRequestSnapshot.Freeze(request);
+        if (!TraceContext.IsTraceId(request.TraceId))
+        {
+            var operationTrace = TraceContext.Root(request.Id, "scheduler", DateTime.UtcNow.Ticks);
+            request = request.AttachTrace(operationTrace);
+        }
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_closed, this);
