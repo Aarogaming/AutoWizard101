@@ -466,4 +466,67 @@ public class MaelstromUnifiedHostTests
             if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
         }
     }
+
+    [Fact]
+    public async Task GroundingSubscriber_TieredClockGoesQuietWhenSatisfiedAndInvalidatesOnTransition()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "maelstrom-grounding-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var obsPath = Path.Combine(tempRoot, "ui-observations.jsonl");
+            using var writer = new StreamWriter(new FileStream(obsPath, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+            {
+                AutoFlush = true
+            };
+
+            var ticks = DateTime.UtcNow.Ticks;
+            int energyTicks = 0;
+            var clock = new TierClockConfig(ReflexMs: 16, ShortTermMs: 250, LongTermMs: 2000, MaxGroundingStalenessMs: 5000);
+            var subscriber = new W101GroundingSubscriber(
+                tempRoot,
+                clock,
+                energyRegenTick: (_, _) => energyTicks++);
+
+            // 1. Loading enters (true) then exits (false) -> TransitionEpoch advances & marks post-transition pending
+            await writer.WriteLineAsync($"{{\"kind\":\"loading\",\"observedUtcTicks\":{ticks},\"loading\":true}}");
+            await writer.WriteLineAsync($"{{\"kind\":\"loading\",\"observedUtcTicks\":{ticks + 10},\"loading\":false}}");
+            await writer.WriteLineAsync($"{{\"kind\":\"tree\",\"observedUtcTicks\":{ticks + 20},\"statesObservedUtcTicks\":{ticks + 15},\"states\":{{\"interactionPrompt\":true,\"dialogue\":false,\"menu\":false,\"nativeIdle\":true}},\"stableStates\":{{\"interactionPrompt\":true,\"dialogue\":false,\"menu\":false,\"nativeIdle\":true}},\"interactionTitle\":\"Commons\",\"stableInteractionTitle\":\"Commons\"}}");
+
+            var logPath = Path.Combine(tempRoot, "grounding.jsonl");
+            var snap1 = subscriber.Step(0, jsonlSinkPath: logPath);
+            Assert.True(snap1.Grounded);
+            Assert.False(snap1.PendingPostTransition);
+            Assert.Equal("Commons", snap1.Location);
+            Assert.Contains("location:Commons", snap1.MetaTags);
+            Assert.Equal(1, snap1.ShortTermRuns);
+            Assert.Equal(1, energyTicks);
+
+            // 2. Subsequent ShortTerm tick stays quiet because current epoch is already grounded & fresh
+            var snap2 = subscriber.Step(300);
+            Assert.Equal(1, snap2.ShortTermRuns);
+
+            // 3. Energy reaches 100% -> LongTerm energy regen monitor goes quiet even past 2000ms interval
+            subscriber.UpdateEnergyPercent(100.0);
+            var snap3 = subscriber.Step(2500);
+            Assert.False(snap3.EnergyRegenMonitorActive);
+            Assert.Equal(1, energyTicks);
+
+            // 4. Energy drops below 100% -> LongTerm energy regen monitor wakes back up
+            subscriber.UpdateEnergyPercent(85.0);
+            var snap4 = subscriber.Step(2600);
+            Assert.True(snap4.EnergyRegenMonitorActive);
+            Assert.Equal(2, energyTicks);
+
+            // 5. On-demand "where am I" request wakes ShortTerm immediately
+            subscriber.RequestWhereAmI();
+            var snap5 = subscriber.Step(2620);
+            Assert.Equal(2, snap5.ShortTermRuns);
+            Assert.True(File.Exists(logPath));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
+    }
 }
