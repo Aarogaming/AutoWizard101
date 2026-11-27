@@ -181,7 +181,7 @@ internal static class W101DoodleDougPlay
     /// trap an enemy coming down the tunnel (only with a safe exit); flee while any enemy route is short
     /// (digging fresh dirt lengthens it); collect a gem only along a route far from every enemy route and
     /// any live blast; otherwise keep the distance growing. Never dig directly under a boulder.</summary>
-    internal static Step? Choose(Board board, double now, Memory memory)
+    internal static Step? Choose(Board board, double now, Memory memory, ModuleVisualFrame? frame = null)
     {
         if (board.Doug is not { } doug) return null;
         var enemySteps = EnemySteps(board);
@@ -226,7 +226,11 @@ internal static class W101DoodleDougPlay
             if (best.Key is not null) return new(best.Key, 70);
         }
 
-        // 4. Gems: shortest route whose every cell stays far from every enemy route and any live blast.
+        // 4. Gems: the existing DoodleDougMaze planner routes through time windows of enemy reach (from the
+        //    current enemy cells), with boulder-fall and live-blast cells blocked. Without a frame (unit use),
+        //    fall back to the local breadth-first search below.
+        if (frame is not null && MazeGemStep(board, doug, frame, now, memory) is { } planned) return planned;
+        // 4b. Fallback: shortest route whose every cell stays far from every enemy route and any live blast.
         bool Safe(int x, int y) => Open(x, y) && enemySteps[x, y] >= SafeTunnelSteps &&
             !board.Enemies.Any(e => Math.Abs(e.X - x) + Math.Abs(e.Y - y) <= 3);
         var first = new Dictionary<Point, string>();
@@ -260,6 +264,44 @@ internal static class W101DoodleDougPlay
         return null;
     }
 
+    internal const double CellTimeMs = 350;      // one Doug step budget (traversal upper bound)
+    internal const double EnemyCellTimeMs = 300; // assumed fastest enemy step (conservative reach)
+    internal const int PlanWindows = 10;
+
+    /// <summary>Gem step from DoodleDougMaze: maps the board (boulders are walls, dirt/tunnels open), bounds
+    /// enemy reach per window from their current cells, blocks boulder-fall and live-blast cells, and plans.</summary>
+    internal static Step? MazeGemStep(Board board, Point doug, ModuleVisualFrame frame, double now, Memory memory)
+    {
+        var cells = new DoodleDougCell[Rows][];
+        for (var y = 0; y < Rows; y++)
+        {
+            cells[y] = new DoodleDougCell[Columns];
+            for (var x = 0; x < Columns; x++)
+                cells[y][x] = board.Cells[x, y] switch { DoodleCell.Rock => DoodleDougCell.Wall, DoodleCell.Gem => DoodleDougCell.Gem, _ => DoodleDougCell.Open };
+        }
+        var maze = new DoodleDougMazeFrame(frame, cells, doug);
+        var blocked = new HashSet<Point>();
+        for (var x = 0; x < Columns; x++)
+            for (var y = 1; y < Rows; y++)
+                if (board.Cells[x, y - 1] == DoodleCell.Rock) blocked.Add(new(x, y));      // digging here drops the boulder
+        for (var x = 0; x < Columns; x++)
+            for (var y = 0; y < Rows; y++)
+                if (memory.InBlast(x, y, now)) blocked.Add(new(x, y));
+        blocked.Remove(doug);
+        var enemies = board.Enemies.Select((e, i) => (Key: "e" + i, e)).ToDictionary(p => p.Key, p => p.e);
+        // Windows run from the frame time; the first must still leave a full step after now (planner contract).
+        var ends = Enumerable.Range(1, PlanWindows).Select(i => Math.Max(now, frame.CapturedMs) + i * CellTimeMs).ToArray();
+        var hazards = DoodleDougMaze.BoundHazardsFromCurrentEnemies(maze, new(frame, enemies), blocked, ends,
+            new(EnemyCellTimeMs, ends[^1]));
+        if (hazards is null) return null;
+        var step = DoodleDougMaze.Plan(maze, hazards, now, CellTimeMs);
+        if (step is null || step.Next == step.From) return null;
+        return (step.Next.X - doug.X, step.Next.Y - doug.Y) switch
+        {
+            (0, -1) => new("UP", 70), (1, 0) => new("RIGHT", 70), (0, 1) => new("DOWN", 70), (-1, 0) => new("LEFT", 70), _ => null
+        };
+    }
+
     internal static async Task<FairgroundsPlayResult> RunAsync(FairgroundsPlayContext context, CancellationToken token)
     {
         var (owner, target, geometry, after, tag) = (context.Owner, context.Window, context.Geometry, context.AfterPlayMs, context.InputTag);
@@ -276,6 +318,7 @@ internal static class W101DoodleDougPlay
         var skyStrip = SkyStripBounds(geometry);
         double boardSeenMs = double.NaN, boardLostSince = double.NaN;
         var memory = new Memory();
+        var binding = new RoutineBinding(owner.Request.Target, $"capture-{geometry.Width}x{geometry.Height}", owner.Request.Id);
         using var endProbe = new FairgroundsEndProbe();
 
         try
@@ -298,6 +341,7 @@ internal static class W101DoodleDougPlay
                 Board? board = null;
                 var panelShown = false;
                 var skyShare = 0.0;
+                var frameHash = new string('0', 64);
                 double stamp = 0;
                 using var readTime = CancellationTokenSource.CreateLinkedTokenSource(token);
                 readTime.CancelAfter(500);
@@ -311,6 +355,7 @@ internal static class W101DoodleDougPlay
                         using var crop = frame.Copy(CaptureView.Real, grid);
                         if (crop is null || Pixels(crop) is not { } px) return ValueTask.CompletedTask;
                         board = Read(px.Data, crop.Width, crop.Height, px.Stride);
+                        frameHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(px.Data)).ToLowerInvariant();
                         // Framework end check on the full frame: shared PLAY! + close X means a panel replaced the board.
                         panelShown = endProbe.PanelShown(frame, stamp);
                         using (var strip = frame.Copy(CaptureView.Real, skyStrip))
@@ -349,7 +394,8 @@ internal static class W101DoodleDougPlay
                 else noBoardSince = double.NaN;
                 if (!double.IsNaN(noBoardSince) && stamp - noBoardSince > 2000) { natural = true; reason = "game-over-panel"; break; }
 
-                var step = covered || !boardVisible ? null : Choose(board, FrameTimeline.TimestampMs(), memory);
+                var planFrame = new ModuleVisualFrame(frameHash, stamp, geometry, binding, "selected-window-capture");
+                var step = covered || !boardVisible ? null : Choose(board, FrameTimeline.TimestampMs(), memory, planFrame);
                 if (samples.Count < 6000)
                     samples.Add(new { t = Math.Round(stamp - origin), d = board.Doug, g = board.Gems.Count, e = board.Enemies.Count,
                         dirt = Math.Round(board.DirtFraction, 2), sky = Math.Round(skyShare, 2), a = step?.Key });

@@ -125,6 +125,32 @@ public sealed class W101SkullRidersPlayTests
         }
     }
 
+    private static ModuleVisualFrame ArenaFrame(double capturedMs) =>
+        new(new string('0', 64), capturedMs, new(769, 577), new("pid-1-start-2", "arena-2544x1372", "skull-test"), "selected-window-capture");
+
+    [Fact]
+    public void FlightPlannerHoldsInOpenSkyAndFlapsAboveThePit()
+    {
+        var arena = new Size(769, 577);
+        var open = new W101SkullRidersPlay.Read(new(360, 200, 40, 30, 200), [], 0.9);
+        var (planned, step) = W101SkullRidersPlay.FlightPlan(open, arena, ArenaFrame(1000), 1000, new W101SkullRidersPlay.Policy());
+        Assert.True(planned, "open-sky case not planned");
+        Assert.Null(step);   // holding is safest with nothing around
+        var low = new W101SkullRidersPlay.Read(new(360, 420, 40, 30, 200), [], 0.9);
+        var (lowPlanned, lowStep) = W101SkullRidersPlay.FlightPlan(low, arena, ArenaFrame(1000), 1000, new W101SkullRidersPlay.Policy());
+        Assert.True(lowPlanned, "pit-edge case not planned");
+        Assert.Equal("UP", lowStep?.Key);   // the hold sweep reaches the bone pit
+    }
+
+    [Fact]
+    public void FlightPlannerNeverMovesTowardACloseEnemy()
+    {
+        var arena = new Size(769, 577);
+        var read = new W101SkullRidersPlay.Read(new(360, 200, 40, 30, 200), [new(450, 195, 40, 30, 100)], 0.9);
+        var (_, step) = W101SkullRidersPlay.FlightPlan(read, arena, ArenaFrame(1000), 1000, new W101SkullRidersPlay.Policy());
+        Assert.NotEqual("RIGHT", step?.Key);
+    }
+
     [Fact]
     public void PolicyWithholdsInputWithoutARider()
     {

@@ -178,6 +178,59 @@ internal static class W101SkullRidersPlay
         }
     }
 
+    // Rider displacement envelopes per action over ~250 ms, measured from recorded play logs
+    // (tools/skull_riders_motion_calibration.py, 4 runs, p10..p90). SkullRidersFlight assumes no speeds itself.
+    private static readonly Dictionary<SkullRidersMove, (float Dx0, float Dx1, float Dy0, float Dy1, float EndDx, float EndDy)> Sweeps = new()
+    {
+        [SkullRidersMove.Hold] = (-36, 40, -60, 56, 0, 0),
+        [SkullRidersMove.Lift] = (-68, 44, -100, 0, 0, -40),
+        [SkullRidersMove.Left] = (-144, 4, -68, 56, -30, 0),
+        [SkullRidersMove.Right] = (-4, 72, -64, 44, 30, 0)
+    };
+    internal const double EnemyPxPerMs = 0.35;   // conservative enemy reach for hazard windows
+
+    /// <summary>One movement step from SkullRidersFlight.Choose: two windows (125/250 ms), each option sweeping
+    /// the rider box by the measured envelope (half then full), enemies bounded by their reach.</summary>
+    /// <returns>null when the planner has no safe option; Planned with no step when it chose to hold.</returns>
+    internal static (bool Planned, Step? Step) FlightPlan(Read read, Size arena, ModuleVisualFrame frame, double now, Policy policy)
+    {
+        if (read.Player is not { } p) return (false, null);
+        // The bone pit is static: the playable arena ends where it starts, so edge clearance keeps the rider out of it.
+        var arenaRect = new RectangleF(0, 0, arena.Width, arena.Height * 0.9f);
+        var rider = new RectangleF(p.X, p.Y, p.Width, p.Height);
+        RectangleF Clip(RectangleF r) => RectangleF.Intersect(arenaRect, r);
+        var seen = new SkullRidersFrame(frame, arenaRect, rider, LiftReady: now - policy.LastFlapMs >= 120);
+        // Hazards: enemy boxes inside the playable arena (moving, so the planner bounds their reach).
+        var hazards = new SkullRidersHazardRead(frame, read.Enemies
+            .Select(e => RectangleF.Intersect(arenaRect, new Rectangle(e.X, e.Y, e.Width, e.Height)))
+            .Where(r => r.Width > 0 && r.Height > 0).ToArray());
+        double[] ends = [125, 250];
+        var windows = SkullRidersFlight.BoundHazards(seen, hazards, ends, new(EnemyPxPerMs, EnemyPxPerMs, 6, frame.CapturedMs + 250));
+        if (windows is null) return (false, null);
+        var options = new List<SkullRidersFlightOption>();
+        foreach (var (move, s) in Sweeps)
+        {
+            RectangleF Sweep(float k) => Clip(RectangleF.FromLTRB(rider.Left + Math.Min(0, s.Dx0 * k), rider.Top + Math.Min(0, s.Dy0 * k),
+                rider.Right + Math.Max(0, s.Dx1 * k), rider.Bottom + Math.Max(0, s.Dy1 * k)));
+            var full = Sweep(1f);
+            var end = Clip(new RectangleF(rider.X + s.EndDx, rider.Y + s.EndDy, rider.Width, rider.Height));
+            if (move == SkullRidersMove.Hold) end = RectangleF.Inflate(rider, 2, 2);
+            if (!full.Contains(end) || !Sweep(0.5f).Contains(rider)) continue;
+            options.Add(new(move, [Sweep(0.5f), full], end, move == SkullRidersMove.Hold ? null : new(60, 100)));
+        }
+        var advice = SkullRidersFlight.Choose(seen, windows, options, 6, now);
+        if (advice is null) return (false, null);
+        return (true, advice.Move switch
+        {
+            SkullRidersMove.Lift => Flap(policy, now),
+            SkullRidersMove.Left => new Step("LEFT", 60),
+            SkullRidersMove.Right => new Step("RIGHT", 60),
+            _ => null   // Hold: the planner found holding safest
+        });
+    }
+
+    private static Step Flap(Policy policy, double now) { policy.LastFlapMs = now; return new("UP", 45); }
+
     internal static async Task<Result> RunAsync(FairgroundsPlayContext context, CancellationToken token)
     {
         var (owner, target, geometry, after, tag) = (context.Owner, context.Window, context.Geometry, context.AfterPlayMs, context.InputTag);
@@ -201,6 +254,7 @@ internal static class W101SkullRidersPlay
         var arenaSeen = false;
 
         bool Owned() => gate.Owned();
+        var binding = new RoutineBinding(owner.Request.Target, $"arena-{geometry.Width}x{geometry.Height}", owner.Request.Id);
         using var endProbe = new FairgroundsEndProbe();
 
         try
@@ -284,7 +338,16 @@ internal static class W101SkullRidersPlay
                 if (read.SkyFraction >= 0.5) arenaSeen = true;
                 else if (!arenaSeen && stamp - after > 10000) { reason = "board-never-seen"; break; }
                 // No gameplay input unless the arena is actually visible
-                var step = read.SkyFraction >= 0.5 ? policy.Choose(read, bounds.Size, now) : null;
+                // Movement comes from the existing SkullRidersFlight planner (measured sweeps vs enemy reach);
+                // the local policy only adds shooting and the fallback when the planner has no safe option.
+                Step? step = null;
+                if (read.SkyFraction >= 0.5)
+                {
+                    var local = policy.Choose(read, bounds.Size, now);
+                    var planFrame = new ModuleVisualFrame(new string('0', 64), stamp, bounds.Size, binding, "selected-window-capture");
+                    var (planned, flight) = FlightPlan(read, bounds.Size, planFrame, now, policy);
+                    step = local is { Fire: true } ? local : planned ? flight : local;
+                }
                 // Keep the whole round: every frame at first, then every 10th.
                 if (samples.Count < 6000 && (sampleIndex++ < 2000 || sampleIndex % 10 == 0 || step is not null))
                     samples.Add(new { t = Math.Round(stamp - origin), p = read.Player, e = read.Enemies.Count,

@@ -135,6 +135,41 @@ public sealed class W101DoodleDougPlayTests
         Assert.NotEqual("RIGHT", next.Key);                          // not toward the enemy either
     }
 
+    private static ModuleVisualFrame PlanFrame(double capturedMs) =>
+        new(new string('a', 64), capturedMs, new(2544, 1372), new("pid-1-start-2", "capture-2544x1372", "doodle-test"), "selected-window-capture");
+
+    [Fact]
+    public void ThePlannerRoutesToAGemWhenNoEnemyIsNear()
+    {
+        var memory = new W101DoodleDougPlay.Memory();
+        var board = Board("""
+            ...............
+            .....D...G.....
+            ...............
+            """);
+        Assert.Equal("RIGHT", W101DoodleDougPlay.Choose(board, 1000, memory, PlanFrame(1000))?.Key);
+    }
+
+    [Fact]
+    public void ThePlannerRefusesGemsInsideEnemyReachAndNeverDigsUnderABoulder()
+    {
+        var memory = new W101DoodleDougPlay.Memory();
+        // The gem is right next to an enemy: its reach covers the gem before Doug can get there.
+        var risky = Board("""
+            ...............
+            D............GE
+            ...............
+            """);
+        Assert.NotEqual("RIGHT", W101DoodleDougPlay.MazeGemStep(risky, new(0, 1), PlanFrame(1000), 1000, memory)?.Key);
+        // A boulder directly above the only direct step: the planner must not dig under it.
+        var boulder = Board("""
+            ......R........
+            .....D.G.......
+            ...............
+            """);
+        Assert.NotEqual("RIGHT", W101DoodleDougPlay.MazeGemStep(boulder, new(5, 1), PlanFrame(1000), 1000, memory)?.Key);
+    }
+
     [Fact]
     public void NoInputWithoutDoug()
     {
