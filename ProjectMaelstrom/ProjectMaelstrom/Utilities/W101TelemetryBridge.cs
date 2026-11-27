@@ -210,6 +210,11 @@ public static class W101TelemetryBridge
             return null;
 
         double flatDamageBonus = Math.Max(0.0, player.FlatDamageBonus);
+        var schoolPips = new int[7];
+        int schoolPipIdx = SchoolPipIndex(player.School);
+        if (schoolPipIdx >= 0 && player.SchoolPips > 0)
+            schoolPips[schoolPipIdx] = Math.Min(255, player.SchoolPips);
+
         var payload = new
         {
             evaluator = new
@@ -224,7 +229,7 @@ public static class W101TelemetryBridge
                 regular_pips = Math.Max(0, player.NormalPips),
                 power_pips = Math.Max(0, player.PowerPips),
                 shadow_pips = Math.Max(0, player.ShadowPips),
-                school_pips = new int[7],
+                school_pips = schoolPips,
                 shadow_gauge = (object?)null,
             },
             hand = castableCards.Select(c =>
@@ -368,5 +373,17 @@ public static class W101TelemetryBridge
     {
         "Fire" or "Ice" or "Storm" or "Myth" or "Life" or "Death" or "Balance" or "Sun" or "Star" or "Moon" or "Shadow" => school.Trim(),
         _ => "Balance",
+    };
+
+    private static int SchoolPipIndex(string? school) => school?.Trim() switch
+    {
+        "Fire" => 0,
+        "Ice" => 1,
+        "Storm" => 2,
+        "Myth" => 3,
+        "Life" => 4,
+        "Death" => 5,
+        "Balance" => 6,
+        _ => -1,
     };
 }
