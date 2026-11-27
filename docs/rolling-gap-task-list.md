@@ -86,3 +86,4 @@ G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f
 - Native connector verification (root, 2026-11-26): `ConnectorQualificationService` replays saved connector evidence through NavigationAtlas; 3/3 tests, 229 suite green.
 - Arrival prompt registry (root, 2026-11-26): exact-match, build-gated prompts → `world.prompt.*`; 5/5 tests; Dance Game smoke ingested.
 - Trace receipt adoption (root, 2026-11-26): operation requests carry trace/span IDs; journal admission records them; 5/5 tests, 524 suite green.
+- Native world consumption (root, 2026-11-26): `WorldRegistryReader` turns world.prompt/alias entries into NavigationDestination with PromptVerified=false; 3/3 tests, 261 suite green.

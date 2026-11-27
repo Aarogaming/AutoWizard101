@@ -143,3 +143,11 @@ native `W101NavigationPrompt.Matches` discipline: trimmed, case-insensitive **ex
 Wrong build, unknown text or ambiguity fail closed; no fuzzy matching. `world.prompt.*` backend
 entries carry `RequiredPrompt` candidates for `NavigationDestination` population. 5/5 tests;
 real smoke ingested the W101 "Dance Game" prompt for build `12fe…` into `.local/live/world-registry.json`.
+
+## Native world consumption — DONE (2026-11-26)
+
+`WorldRegistryReader.Read(path, expectedBuild, identity)` converts saved `world.*` entries into
+native `NavigationDestination`s: prompt text becomes `RequiredPrompt`, aliases attach from the
+registry, and `PromptVerified` stays false until an owned live observation qualifies it. Build
+mismatch is reported; unqualified/foreign-build entries are ignored. 3/3 tests; 261 world/
+navigation/connector/atlas tests green. No client, capture, lease or input.
