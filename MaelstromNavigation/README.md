@@ -13,10 +13,14 @@ shims so existing CLIs, docs and tests keep working without a flag day.
 
 ## Status / boundaries
 
-- Phase 1 (this tree): Python modules moved; all navigation tests pass except three pre-existing
-  W101 UI worker-pin failures present at the worktree's HEAD (unrelated to navigation).
-- Phases 2–4 (C#, Rust, docs) are not part of this phase. C# and Rust implementations remain in
-  their existing projects until their own claimed phases; this tree is the target location.
+- Phase 1: Python modules moved; all navigation tests pass except three pre-existing W101 UI
+  worker-pin failures present at the worktree's HEAD (unrelated to navigation).
+- Phase 2: 33 C# navigation sources (plus `NavigationKnowledge`) and 32 dedicated test files
+  moved to `csharp/`. Both `.csproj` files link the new paths; namespaces and callers are
+  unchanged. Strict build clean; 4354/4354 committed tests passed once the native FFI DLL was
+  placed in the isolated build output.
+- Phases 3–4 (Rust, docs) remain. Rust implementations stay in their crates until their own
+  claimed phase.
 - Nothing here grants movement authority. Candidate routes are offline evidence; the native
   challenger/host and the single input owner remain the admission authority.
 - Compatibility shims load the implementation with `importlib` under a distinct module name and
