@@ -131,8 +131,11 @@ internal static class W101FairgroundsRoutineHost
                 var nodeEdge = graph.Nodes.SelectMany(node => node.Edges).FirstOrDefault(edge => edge.Scene == scene);
                 var control = nodeEdge is null ? null : ActionFor(nodeEdge.ActionId, game);
                 var controlVerified = seen is not null && (control is null || seen.Controls.Any(c => c.ControlId == control.ControlId));
+                // Readiness can change while the frame is read: go through the pause/resume path instead of letting
+                // the runner record a permanent ownership loss.
+                if (!Ready()) continue;
                 var decision = runner.Observe(new RoutineObservation(time, scene, binding, Fresh: seen is not null || scene == "IdleVerified" || uiFresh,
-                    TargetReady: Ready(), ContextVerified: true, InputOwned: Ready(), ControlVerified: controlVerified));
+                    TargetReady: true, ContextVerified: true, InputOwned: true, ControlVerified: controlVerified));
                 events.Add(new { kind = "observation", graph = name, step, scene, pixelScene, uiScene, decision.NodeId, decision.Reason, decision.ActionId });
                 if (decision.Completed) return (true, last);
                 if (decision.Stopped)

@@ -129,7 +129,7 @@ internal static class MaelstromCli
                     throw new ArgumentException("Only fairgrounds-visit accepts one Fairgrounds play option.");
                 playGame = name == "--play-skull-riders" ? W101FairgroundsGame.SkullRiders :
                     i + 1 < args.Length && W101FairgroundsGame.ForPlay(args[++i]) is { } chosen ? chosen :
-                    throw new ArgumentException("Choose one Fairgrounds game to play: potion-motion, sorcery-stones, choo-choo-zoo, doodle-doug, skull-riders, or hot-shots.");
+                    throw new ArgumentException("Choose one Fairgrounds game to play: potion-motion, conjuration, sorcery-stones, choo-choo-zoo, doodle-doug, skull-riders, or hot-shots.");
                 continue;
             }
             if (name is "--start-guided-dueling-diego" or "--finish-guided-dueling-diego")
@@ -280,7 +280,7 @@ internal static class MaelstromCli
         string Required(string name) => values.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value)
             ? value : throw new ArgumentException($"Missing {name}.");
         var output = Path.GetFullPath(Required("--output"));
-        if (conjurationMatchProfile is not null && !captureConjuration ||
+        if (conjurationMatchProfile is not null && !captureConjuration && playGame != W101FairgroundsGame.Conjuration ||
             (conjurationPlayAll || conjurationQuickRefill) && conjurationMatchProfile is null)
             throw new ArgumentException("Conjuration play requires --capture-conjuration and a match profile.");
         if (conjurationPlayAll && conjurationQuickRefill)

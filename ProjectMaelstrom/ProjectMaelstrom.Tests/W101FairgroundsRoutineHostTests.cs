@@ -31,7 +31,7 @@ public sealed class W101FairgroundsRoutineHostTests : IDisposable
     /// <summary>afterRound: what the game shows when a round ends ("Rewards", "PlayPage" or "Sigil").
     /// awayAt: dispatch counts after which the owner steps in (input not owned) until the resume hook runs.</summary>
     private async Task<Outcome> RunAsync(string start, string afterRound, int rounds, int[]? awayAt = null, bool resumeAllowed = true,
-        bool pixelBlindBoard = false, string? backendLies = null)
+        bool pixelBlindBoard = false, string? backendLies = null, int[]? awayDuringObserve = null)
     {
         var game = W101FairgroundsGame.SkullRiders;
         Size geometry = new(1280, 720);
@@ -42,9 +42,11 @@ public sealed class W101FairgroundsRoutineHostTests : IDisposable
         var recordings = 0;
         var resumes = 0;
         var away = false;
+        var observes = 0;
         var runtime = new W101FairgroundsVisitRuntime(() => !away, () => clock, (owner, binding, stage, _) =>
         {
             var frame = new ModuleVisualFrame(new('a', 64), clock += 100, geometry, binding, "injected-test-ocr");
+            if (awayDuringObserve?.Contains(++observes) == true) away = true;   // owner steps in while the frame is read
             ModuleVisualControl Control(ModuleAction action) => new(action.ControlId, new(610, 420, 90, 28));
             return Task.FromResult(state switch
             {
@@ -150,6 +152,14 @@ public sealed class W101FairgroundsRoutineHostTests : IDisposable
         var outcome = await RunAsync("PlayPage", "Rewards", 1, backendLies: "Rewards");
         Assert.Empty(outcome.Sent);
         Assert.NotEqual(OperationState.Completed, outcome.State);
+    }
+
+    [Fact]
+    public async Task ReadinessDroppingDuringAFrameReadResumesInsteadOfStopping()
+    {
+        var outcome = await RunAsync("Sigil", "Rewards", 1, awayDuringObserve: [2, 6]);
+        Assert.True(outcome.State == OperationState.Completed && outcome.Rounds == 1, outcome.ToString());
+        Assert.True(outcome.Resumes >= 2);
     }
 
     [Fact]

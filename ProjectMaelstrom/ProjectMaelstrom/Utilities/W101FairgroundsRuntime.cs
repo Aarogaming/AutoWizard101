@@ -27,6 +27,16 @@ internal static class W101FairgroundsRuntime
         if (playGame is not null && (inspectGame is not null || captureDuelingDiego || capturePotionMotion || captureConjuration ||
             sorceryHudReference is not null))
             throw new ArgumentException("A Fairgrounds game play visit requires its own visit.");
+        // Conjuration through the routine host: its proven matcher-backed full game is the round player.
+        var playConjuration = playGame == W101FairgroundsGame.Conjuration;
+        if (playConjuration)
+        {
+            if (matchProfile is null || matcherLibrary is null)
+                throw new ArgumentException("Conjuration play requires a pinned match profile and the native matcher.");
+            captureConjuration = true;
+            playAll = true;
+            noLimit = true;
+        }
         if (diegoPlayPack is not null && (!captureDuelingDiego || diegoJumpTrial || guidedDiego != FairgroundsGuidedPhase.None))
             throw new ArgumentException("Native Diego play requires its own visit.");
         if (diegoJumpTrial && (!captureDuelingDiego || guidedDiego != FairgroundsGuidedPhase.None))
@@ -141,7 +151,7 @@ internal static class W101FairgroundsRuntime
             var diegoJumpVerified = false;
             bool? diegoGameOutcome = diegoSprites is null ? null : false;
             var gamePlayer = playGame is null ? null : W101FairgroundsPlayers.For(playGame);
-            bool? playOutcome = gamePlayer is not null || playGame == W101FairgroundsGame.PotionMotion ? false : null;
+            bool? playOutcome = gamePlayer is not null || playGame == W101FairgroundsGame.PotionMotion || playConjuration ? false : null;
             var resultGame = captureConjuration ? W101FairgroundsGame.Conjuration : namedGame;
             using var hostResults = resultGame is null || inspectGame is not null
                 ? null : W101MinigameResultReader.ForClient(target, resultGame);
@@ -352,7 +362,8 @@ internal static class W101FairgroundsRuntime
                 // independently captured frame. The first frame after X can
                 // still be opening; let the next frame start a new pair.
                 var prefix = stage == "after-open" ? "selector-confirmation" : stage + "-selector-confirmation";
-                var selectionControl = stage.StartsWith("after-open", StringComparison.Ordinal) || stage.StartsWith("before-open", StringComparison.Ordinal)
+                var selectionControl = stage.StartsWith("after-open", StringComparison.Ordinal) || stage.StartsWith("before-open", StringComparison.Ordinal) ||
+                    stage.StartsWith("fairgrounds-", StringComparison.Ordinal)   // routine-graph steps confirm the tile the same way
                     ? captureConjuration ? W101FairgroundsVisit.ConjurationControl : namedGame?.Select.ControlId : null;
                 var confirmed = first with { Controls = [] };
                 string? confirmedName = null;
@@ -577,7 +588,17 @@ internal static class W101FairgroundsRuntime
 
             var runtime = new W101FairgroundsVisitRuntime(scope.Ready, FrameTimeline.TimestampMs, Observe, Dispatch,
                 (context, ct) => W101IdleCycleOperation.RunPendingIdleAsync(context, target, idle, scope, ct), Resume,
-                captureConjuration ? async (context, after, ct) =>
+                captureConjuration && !playConjuration ? PlayConjurationAsync : null, ReadLoading,
+                quickRefill || conjurationStopLevel.HasValue
+                    ? new(ReadPotions, () => matcher?.StopLevelVerified, conjurationStopLevel, RequireRefill: quickRefill) : null,
+                RoutineBoardCapture(),
+                VerifyConjurationGameplay: matcher is not null && !quickRefill && !conjurationStopLevel.HasValue
+                    ? () => matcher.MatchVerified && (!playAll || matcher.NaturalResultReached) : null,
+                NaturalFinish: potionMotionPlayAll || playAll && !conjurationStopLevel.HasValue,
+                VerifyDiegoJump: diegoJumpTrial ? () => diegoJumpVerified : null,
+                SurveyUiTree: playGame is null ? null : SurveyUiTree);
+
+            async Task<int> PlayConjurationAsync(OperationContext context, double after, CancellationToken ct)
                 {
                     var frames = new List<W101ConjurationMatch.PreviewFrame>();
                     var previewIndex = 0;
@@ -599,12 +620,19 @@ internal static class W101FairgroundsRuntime
                             afterPlay: after, minimumStopScore: defaultRefillStop ? W101ConjurationRefill.LastVerifiedRefillScore : 0,
                             maximumStopLevel: defaultRefillStop ? W101ConjurationRefill.MaximumCloseLevel : null).ConfigureAwait(false);
                     return count;
-                } : null, ReadLoading,
-                quickRefill || conjurationStopLevel.HasValue
-                    ? new(ReadPotions, () => matcher?.StopLevelVerified, conjurationStopLevel, RequireRefill: quickRefill) : null,
+                }
+
+            W101FairgroundsBoardCapture? RoutineBoardCapture() =>
                 inspectGame is not null ? new(inspectGame, Record: null) :
                 namedGame is not null ? new(namedGame, guidedDiego != FairgroundsGuidedPhase.None ? null : async (context, after, ct) =>
                 {
+                    // Conjuration: its proven matcher-backed full game, driven by the routine host.
+                    if (playConjuration)
+                    {
+                        var frames = await PlayConjurationAsync(context, after, ct).ConfigureAwait(false);
+                        playOutcome = matcher is not null && matcher.MatchVerified && matcher.NaturalResultReached;
+                        return frames;
+                    }
                     if (diegoSprites is not null)
                     {
                         var result = await W101DuelingDiegoPlay.RunAsync(context, target.Window, geometry, after,
@@ -654,14 +682,9 @@ internal static class W101FairgroundsRuntime
                         namedGame: captureDuelingDiego || sorceryReference is not null ? namedGame : null,
                         maximumSavedFrames: sorceryReference is not null ? 24 : W101ConjurationBurst.MaximumFrames)
                         .ConfigureAwait(false);
-                }, diegoSprites is not null ? () => diegoGameOutcome : (gamePlayer is not null || playGame == W101FairgroundsGame.PotionMotion) && !closeOnly ? () => playOutcome : playPotionMotion ? () => potionMotionVerified :
+                }, diegoSprites is not null ? () => diegoGameOutcome : (gamePlayer is not null || playGame == W101FairgroundsGame.PotionMotion || playConjuration) && !closeOnly ? () => playOutcome : playPotionMotion ? () => potionMotionVerified :
                     playSorcery ? () => sorcerySwapVerified : null,
-                    WaitForBoard: captureDuelingDiego, RecoveryOnly: recoverSorcery || closeOnly, Rounds: rounds, Guided: guidedDiego) : null,
-                VerifyConjurationGameplay: matcher is not null && !quickRefill && !conjurationStopLevel.HasValue
-                    ? () => matcher.MatchVerified && (!playAll || matcher.NaturalResultReached) : null,
-                NaturalFinish: potionMotionPlayAll || playAll && !conjurationStopLevel.HasValue,
-                VerifyDiegoJump: diegoJumpTrial ? () => diegoJumpVerified : null,
-                SurveyUiTree: playGame is null ? null : SurveyUiTree);
+                    WaitForBoard: captureDuelingDiego, RecoveryOnly: recoverSorcery || closeOnly, Rounds: rounds, Guided: guidedDiego) : null;
             // Minigame play and close-only visits run through the shared routine graph runner; inspections and the
             // older per-game capture paths keep the existing visit until they are migrated.
             var outcome = playGame is not null
