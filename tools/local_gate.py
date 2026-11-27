@@ -3,11 +3,15 @@
 CI (.github/workflows/ci.yml) only runs on pushes and pull requests to main, so work that stays on a
 local branch is never checked there. This runs the same families of checks locally:
 
-  rust     cargo check --workspace --all-targets   (--full: cargo test --workspace)
-  dotnet   warnings-as-errors build of the test project (--full: dotnet test)
-  python   python -m unittest discover -s tools/tests
-  encoding python tools/check_text_encoding.py
+  rust      cargo check --workspace --all-targets   (--full: cargo test --workspace)
+  dotnet    warnings-as-errors build of the test project (--full: dotnet test)
+  python    python -m unittest discover -s tools/tests (--full: build maelstrom-navigation first)
+  board     python tools/check_project_board.py --allow-missing-local --strict-claims
+  claims    python tools/check_claim_evidence.py --strict
+  response  python tools/check_response_format.py --strict
+  encoding  python tools/check_text_encoding.py --quiet
 
+The node and MaelstromToolkit CI jobs are not part of this offline Python/C#/Rust gate.
 --head runs everything in a throwaway checkout of HEAD, so other agents' uncommitted files in the
 shared checkout can neither break nor hide the result; that is the question "does what is committed
 build?". --staged does the same for exactly what is staged (the commit about to be made), and --auto
@@ -15,11 +19,13 @@ runs only the checks whose areas the staged change touches. The pre-commit hook 
 runs `--staged --auto --full`, and the commit-msg hook stamps a commit that passed with a
 `Local-Gate:` trailer (`--stamp`); `--audit` lists commits without one, so a skipped or bypassed gate
 is visible. `--install-hooks` turns the hooks on for a checkout. Only one gate run builds at a time:
-others wait on a lock in the output folder, so concurrent runs cannot disturb each other's builds. Build output goes to a folder outside the repository (default: the system temp folder), so a
-running Maelstrom that locks bin/Release does not fail the gate. Exit code 0 only when every selected
-check passes. Nothing here touches the game, installs anything or writes to the repository.
+others wait on a lock in the output folder, so concurrent runs cannot disturb each other's builds.
+C#/Rust build output goes outside the repository by default, except that --full builds the Rust FFI
+and navigation bridges into target/ because the C#/Python loaders resolve them there, so a running
+Maelstrom that locks bin/Release does not fail the gate. Exit code 0 only when every selected check
+passes. Nothing here touches the game, installs anything or writes to the repository.
 
-Usage: python tools/local_gate.py [--head | --staged [--auto]] [--full] [--only rust,dotnet,python,encoding]
+Usage: python tools/local_gate.py [--head | --staged [--auto]] [--full] [--only rust,dotnet,python,board,claims,response,encoding]
                                   [--out <dir>] [--report <file.json>]
 """
 
@@ -35,7 +41,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("rust", "dotnet", "python", "encoding")
+CHECKS = ("rust", "dotnet", "python", "board", "claims", "response", "encoding")
 TEST_PROJECT = "ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj"
 
 
@@ -88,8 +94,14 @@ def commands(check, full, out_dir, restore=False):
         return [*steps, ["dotnet", verb, TEST_PROJECT, *common]], env
     if check == "python":
         # Compile every tool first: a syntax error in a script no test imports still fails the gate.
-        return [
-            [sys.executable, "-m", "compileall", "-q", "tools"],
+        steps = [[sys.executable, "-m", "compileall", "-q", "tools"]]
+        env = {}
+        if full:
+            # tools/mn_ffi.py loads target/debug/maelstrom_navigation.dll; build it in --full
+            # so the ctypes bridge tests run instead of skipping on a fresh checkout.
+            steps.append(["cargo", "build", "-p", "maelstrom-navigation", "--offline"])
+            env = {"CARGO_BUILD_JOBS": "2", "CARGO_TARGET_DIR": "target"}
+        steps.append(
             [
                 sys.executable,
                 "-m",
@@ -99,8 +111,22 @@ def commands(check, full, out_dir, restore=False):
                 "tools/tests",
                 "-p",
                 "test_*.py",
-            ],
+            ]
+        )
+        return steps, env
+    if check == "board":
+        return [
+            [
+                sys.executable,
+                "tools/check_project_board.py",
+                "--allow-missing-local",
+                "--strict-claims",
+            ]
         ], {}
+    if check == "claims":
+        return [[sys.executable, "tools/check_claim_evidence.py", "--strict"]], {}
+    if check == "response":
+        return [[sys.executable, "tools/check_response_format.py", "--strict"]], {}
     if check == "encoding":
         return [[sys.executable, "tools/check_text_encoding.py", "--quiet"]], {}
     raise ValueError(f"unknown check {check}")

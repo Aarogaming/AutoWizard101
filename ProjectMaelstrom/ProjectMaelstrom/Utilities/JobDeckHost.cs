@@ -601,18 +601,119 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private readonly ProjectMaelstrom.Data.MaelstromDataHub _dataHub;
     private readonly ProjectMaelstrom.Routing.MaelstromCapabilityRouter _capabilityRouter;
 
+    private const int MaximumCapabilityImageBytes = 8 << 20;
+
+    private static JsonElement? CapabilityProperty(JsonElement args, string name) =>
+        args.ValueKind == JsonValueKind.Object && args.TryGetProperty(name, out var value) &&
+        value.ValueKind is not JsonValueKind.Null and not JsonValueKind.Undefined ? value : null;
+
+    private static string? CapabilityString(JsonElement args, string name) =>
+        CapabilityProperty(args, name) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+
+    private static Bitmap? CapabilityBitmap(JsonElement args, string name)
+    {
+        if (CapabilityString(args, name) is not { } encoded) return null;
+        var bytes = Convert.FromBase64String(encoded);
+        if (bytes.Length == 0 || bytes.Length > MaximumCapabilityImageBytes)
+            throw new ArgumentException($"{name} exceeds the capability image budget.");
+        return new Bitmap(new MemoryStream(bytes));
+    }
+
+    private static PointF? CapabilityPoint(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Array && element.GetArrayLength() >= 2 &&
+            element[0].ValueKind == JsonValueKind.Number && element[1].ValueKind == JsonValueKind.Number)
+            return new PointF(element[0].GetSingle(), element[1].GetSingle());
+        if (element.ValueKind == JsonValueKind.Object &&
+            element.TryGetProperty("x", out var x) && element.TryGetProperty("y", out var y) &&
+            x.ValueKind == JsonValueKind.Number && y.ValueKind == JsonValueKind.Number)
+            return new PointF(x.GetSingle(), y.GetSingle());
+        return null;
+    }
+
+    private static RectangleF? CapabilityRectangle(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Array && element.GetArrayLength() >= 4 &&
+            element.GetArrayLength() <= 4 && element.EnumerateArray().All(part => part.ValueKind == JsonValueKind.Number))
+            return new RectangleF(element[0].GetSingle(), element[1].GetSingle(), element[2].GetSingle(), element[3].GetSingle());
+        if (element.ValueKind == JsonValueKind.Object &&
+            element.TryGetProperty("x", out var x) && element.TryGetProperty("y", out var y) &&
+            element.TryGetProperty("width", out var width) && element.TryGetProperty("height", out var height) &&
+            x.ValueKind == JsonValueKind.Number && y.ValueKind == JsonValueKind.Number &&
+            width.ValueKind == JsonValueKind.Number && height.ValueKind == JsonValueKind.Number)
+            return new RectangleF(x.GetSingle(), y.GetSingle(), width.GetSingle(), height.GetSingle());
+        return null;
+    }
+
+    private static Size? CapabilitySize(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Array && element.GetArrayLength() == 2 &&
+            element[0].ValueKind == JsonValueKind.Number && element[1].ValueKind == JsonValueKind.Number)
+            return new Size(element[0].GetInt32(), element[1].GetInt32());
+        if (element.ValueKind == JsonValueKind.Object &&
+            element.TryGetProperty("width", out var width) && element.TryGetProperty("height", out var height) &&
+            width.ValueKind == JsonValueKind.Number && height.ValueKind == JsonValueKind.Number)
+            return new Size(width.GetInt32(), height.GetInt32());
+        return null;
+    }
+
+    private static IReadOnlyList<string>? CapabilityStrings(JsonElement args, string name)
+    {
+        if (CapabilityProperty(args, name) is not { ValueKind: JsonValueKind.Array } array) return null;
+        var values = array.EnumerateArray()
+            .Where(item => item.ValueKind == JsonValueKind.String)
+            .Select(item => item.GetString()!)
+            .ToArray();
+        return values.Length == 0 ? null : values;
+    }
+
+    private static IReadOnlyList<RectangleF>? CapabilityRectangles(JsonElement args, string name)
+    {
+        if (CapabilityProperty(args, name) is not { ValueKind: JsonValueKind.Array } array) return null;
+        var rectangles = array.EnumerateArray().Select(CapabilityRectangle).Where(rect => rect is not null).Select(rect => rect!.Value).ToArray();
+        return rectangles.Length == 0 ? null : rectangles;
+    }
+
     private object RouteCapabilityFromDeck(JsonElement args)
     {
         string capability = args.GetProperty("capability").GetString() ?? throw new ArgumentException("Missing capability.");
-        string context = args.TryGetProperty("context", out var ctx) && ctx.ValueKind == JsonValueKind.String ? ctx.GetString()! : "deck";
-        string? label = args.TryGetProperty("label", out var lbl) && lbl.ValueKind == JsonValueKind.String ? lbl.GetString() : null;
-        string? goal = args.TryGetProperty("goal", out var gEl) && gEl.ValueKind == JsonValueKind.String ? gEl.GetString() : null;
-        string? routeInput = args.TryGetProperty("routeInput", out var riEl) && riEl.ValueKind == JsonValueKind.String ? riEl.GetString() : null;
-        string routeFormat = args.TryGetProperty("routeFormat", out var rfEl) && rfEl.ValueKind == JsonValueKind.String ? rfEl.GetString()! : "auto";
-        string? assetDirectory = args.TryGetProperty("assetDirectory", out var adEl) && adEl.ValueKind == JsonValueKind.String ? adEl.GetString() : null;
-        bool allowVlm = args.TryGetProperty("allowVlm", out var vEl) && vEl.ValueKind == JsonValueKind.True;
-        var req = new ProjectMaelstrom.Routing.CapabilityRequest(capability, context, label, Goal: goal, AllowVlm: allowVlm, RouteInput: routeInput, RouteFormat: routeFormat, AssetDirectory: assetDirectory);
-        return Task.Run(() => _capabilityRouter.DispatchAsync(req)).GetAwaiter().GetResult();
+        string context = CapabilityString(args, "context") ?? "deck";
+        string? label = CapabilityString(args, "label");
+        string? goal = CapabilityString(args, "goal");
+        string? routeInput = CapabilityString(args, "routeInput");
+        string routeFormat = CapabilityString(args, "routeFormat") ?? "auto";
+        string? assetDirectory = CapabilityString(args, "assetDirectory");
+        bool allowVlm = CapabilityProperty(args, "allowVlm") is { ValueKind: JsonValueKind.True };
+        nint windowHwnd = CapabilityProperty(args, "windowHwnd") is { ValueKind: JsonValueKind.Number } hwnd ? (nint)hwnd.GetInt64() : 0;
+        double confidence = CapabilityProperty(args, "confidence") is { ValueKind: JsonValueKind.Number } confidenceElement
+            ? confidenceElement.GetDouble() : 0.90;
+        long? expectedEpoch = CapabilityProperty(args, "expectedTransitionEpoch") is { ValueKind: JsonValueKind.Number } epoch
+            ? epoch.GetInt64() : null;
+        var distillPoint = CapabilityProperty(args, "distillPoint") is { } pointElement ? CapabilityPoint(pointElement) : null;
+        var trackBounds = CapabilityProperty(args, "trackBounds") is { } boundsElement ? CapabilityRectangle(boundsElement) : null;
+        var referenceResolution = CapabilityProperty(args, "referenceResolution") is { } sizeElement ? CapabilitySize(sizeElement) : null;
+        var referencePointF = CapabilityProperty(args, "referencePoint") is { } refPointElement ? CapabilityPoint(refPointElement) : null;
+        var referencePoint = referencePointF is { } refPoint ? (Point?)new Point((int)refPoint.X, (int)refPoint.Y) : null;
+        var combatHandSlots = CapabilityRectangles(args, "combatHandSlots");
+        Bitmap? frame = null;
+        Bitmap? template = null;
+        try
+        {
+            frame = CapabilityBitmap(args, "framePngBase64");
+            template = CapabilityBitmap(args, "templatePngBase64");
+            var req = new ProjectMaelstrom.Routing.CapabilityRequest(
+                capability, context, label, windowHwnd, frame, template,
+                CapabilityStrings(args, "candidateNodes"), goal, distillPoint, trackBounds, confidence,
+                AllowVlm: allowVlm, RouteInput: routeInput, RouteFormat: routeFormat, AssetDirectory: assetDirectory,
+                ReferenceResolution: referenceResolution, ReferencePoint: referencePoint,
+                CombatHandSlots: combatHandSlots, ExpectedTransitionEpoch: expectedEpoch);
+            return Task.Run(() => _capabilityRouter.DispatchAsync(req)).GetAwaiter().GetResult();
+        }
+        finally
+        {
+            frame?.Dispose();
+            template?.Dispose();
+        }
     }
 
     private W101ObservationSubscriber? _observationSubscriber;
