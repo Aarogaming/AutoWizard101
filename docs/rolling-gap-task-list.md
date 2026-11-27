@@ -92,3 +92,4 @@ G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f
 - Full project audit (root, 2026-11-26): `docs/FULL_PROJECT_AUDIT_20261126.md` — measured Rust 769 / C# 5131 / Python 1308 tests, board valid; top gaps = direction-field adoption, joined recognition chain, inert trace IDs, duplicate steering stacks.
 - Recognition chain joined (root, 2026-11-26): `tools/recognition_pipeline.py` ORB→tracker→native candidate format; 2/2 tests; no live vision.
 - Trace auto-attach (root, 2026-11-26): scheduler assigns root trace/span IDs; caller traces preserved; 5138 tests green.
+- Neutral waypoint contract (root, 2026-11-26): `tools/waypoint_contract.py` cross-language route format; 3/3 tests; no steering rewiring.

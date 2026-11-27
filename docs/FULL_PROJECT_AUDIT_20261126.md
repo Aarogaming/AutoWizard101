@@ -115,3 +115,11 @@ promotion — the native challenger qualifies candidates, never this tool.
 one; caller-supplied traces are preserved. Every receipt therefore carries qualified `traceId`/
 `spanId`, closing the "inert trace" finding without touching each host. 7/7 trace tests; full suite
 **5138 passed** with `-warnaserror`. No live calls.
+
+## Post-audit remediation 4 — DONE (2026-11-26, contract only)
+
+`tools/waypoint_contract.py` gives the three steering stacks a shared, versioned route format
+(x/y/z/clearance + build + evidence grade), with converters from C# PathPoint, Rust Vec2D and
+Python zone-plan legs. No coordinates are invented; all routes are candidate geometry. 3/3 tests;
+real smoke converted the saved Commons→Pavilion leg. This is an interchange contract — it does not
+retire or rewire the three implementations (that needs owner scope).
