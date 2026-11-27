@@ -5,6 +5,7 @@ Trains a tiny contrastive embedding on synthetic augmentations of saved frames a
 its separation with an ORB baseline on held-out pairs. Produces a JSON verdict — no live
 vision, no input, no production model adoption.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -29,9 +30,14 @@ class TinyEmbedding(nn.Module):
     def __init__(self, dimension: int = 16):
         super().__init__()
         self.net = nn.Sequential(
-            nn.Conv2d(1, 16, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
-            nn.Conv2d(16, 32, 3, padding=1), nn.ReLU(), nn.AdaptiveAvgPool2d(1),
-            nn.Flatten(), nn.Linear(32, dimension),
+            nn.Conv2d(1, 16, 3, padding=1),
+            nn.ReLU(),
+            nn.MaxPool2d(2),
+            nn.Conv2d(16, 32, 3, padding=1),
+            nn.ReLU(),
+            nn.AdaptiveAvgPool2d(1),
+            nn.Flatten(),
+            nn.Linear(32, dimension),
         )
 
     def forward(self, x):
@@ -42,7 +48,10 @@ def load_images(directory: Path) -> list[torch.Tensor]:
     paths = sorted(p for p in directory.glob("*.jpg") if p.is_file())[:MAX_IMAGES]
     if len(paths) < 4:
         raise ValueError("need at least four saved images for research pairs")
-    tensors = [TF.to_tensor(Image.open(path).convert("L").resize((SIZE, SIZE))) for path in paths]
+    tensors = [
+        TF.to_tensor(Image.open(path).convert("L").resize((SIZE, SIZE)))
+        for path in paths
+    ]
     return tensors, paths
 
 
@@ -50,8 +59,13 @@ def augment(image: torch.Tensor, rng: random.Random) -> torch.Tensor:
     angle = rng.uniform(-25, 25)
     scale = rng.uniform(0.85, 1.15)
     output = TF.affine(
-        image, angle=angle, translate=[0, 0], scale=scale, shear=[0, 0],
-        interpolation=TF.InterpolationMode.BILINEAR, fill=0.5,
+        image,
+        angle=angle,
+        translate=[0, 0],
+        scale=scale,
+        shear=[0, 0],
+        interpolation=TF.InterpolationMode.BILINEAR,
+        fill=0.5,
     )
     return TF.resize(output, (SIZE, SIZE), interpolation=TF.InterpolationMode.BILINEAR)
 
@@ -63,8 +77,18 @@ def make_pairs(images, rng: random.Random, count: int):
         negative = rng.randrange(len(images))
         while negative == positive:
             negative = rng.randrange(len(images))
-        rows.append((augment(images[positive], rng), augment(images[positive], rng), 1.0, positive, positive))
-        rows.append((augment(images[positive], rng), images[negative], 0.0, positive, negative))
+        rows.append(
+            (
+                augment(images[positive], rng),
+                augment(images[positive], rng),
+                1.0,
+                positive,
+                positive,
+            )
+        )
+        rows.append(
+            (augment(images[positive], rng), images[negative], 0.0, positive, negative)
+        )
     rng.shuffle(rows)
     return rows
 
@@ -80,7 +104,11 @@ def orb_ratio(first_path: Path, second_path: Path) -> float:
     if d1 is None or d2 is None or len(d1) < 4 or len(d2) < 4:
         return 0.0
     pairs = cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(d1, d2, k=2)
-    good = sum(1 for pair in pairs if len(pair) == 2 and pair[0].distance < 0.75 * pair[1].distance)
+    good = sum(
+        1
+        for pair in pairs
+        if len(pair) == 2 and pair[0].distance < 0.75 * pair[1].distance
+    )
     return good / max(4, min(len(d1), len(d2)))
 
 
@@ -96,8 +124,9 @@ def train(images, epochs: int, pairs: int, seed: int):
             embedded = model(torch.stack([left, right]))
             similarity = F.cosine_similarity(embedded[0:1], embedded[1:2]).squeeze()
             target = torch.tensor(1.0 if label else -1.0)
-            loss = F.margin_ranking_loss(similarity, torch.zeros_like(similarity), target,
-                                         margin=0.4)
+            loss = F.margin_ranking_loss(
+                similarity, torch.zeros_like(similarity), target, margin=0.4
+            )
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
@@ -111,8 +140,21 @@ def evaluate(model, images, paths, seed: int, baseline: bool):
     rows = []
     with torch.no_grad():
         for left, right, label, first_index, second_index in held:
-            similarity = float(F.cosine_similarity(model(left[None]), model(right[None])).squeeze())
-            rows.append((similarity, orb_ratio(paths[first_index], paths[second_index]) if baseline else 0.0, label))
+            similarity = float(
+                F.cosine_similarity(model(left[None]), model(right[None])).squeeze()
+            )
+            rows.append(
+                (
+                    similarity,
+                    (
+                        orb_ratio(paths[first_index], paths[second_index])
+                        if baseline
+                        else 0.0
+                    ),
+                    label,
+                )
+            )
+
     def metrics(column):
         positives = [row[column] for row in rows if row[2] == 1.0]
         negatives = [row[column] for row in rows if row[2] == 0.0]
@@ -124,15 +166,23 @@ def evaluate(model, images, paths, seed: int, baseline: bool):
             "separation": round(positive - negative, 4),
             "threshold_accuracy": round(
                 sum((p > 0.5) for p in positives) / len(positives) * 0.5
-                + sum((n <= 0.5) for n in negatives) / len(negatives) * 0.5, 4),
+                + sum((n <= 0.5) for n in negatives) / len(negatives) * 0.5,
+                4,
+            ),
         }
-    return {"embedding": metrics(0), "orb": metrics(1) if baseline else None,
-            "pairs": len(rows)}
+
+    return {
+        "embedding": metrics(0),
+        "orb": metrics(1) if baseline else None,
+        "pairs": len(rows),
+    }
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--images", type=Path, default=Path(".local/diego-observer/tutorial"))
+    ap.add_argument(
+        "--images", type=Path, default=Path(".local/diego-observer/tutorial")
+    )
     ap.add_argument("--epochs", type=int, default=4)
     ap.add_argument("--pairs", type=int, default=20)
     ap.add_argument("--seed", type=int, default=20261126)
@@ -142,9 +192,15 @@ def main() -> int:
         images, paths = load_images(args.images)
         model = train(images, max(1, args.epochs), max(4, args.pairs), args.seed)
         result = evaluate(model, images, paths, args.seed, baseline=True)
-        result.update({"mode": "offline-research", "images": len(images),
-                       "epochs": args.epochs, "seed": args.seed,
-                       "note": "tiny contrastive CNN trained on synthetic augmentations; NOT a production model"})
+        result.update(
+            {
+                "mode": "offline-research",
+                "images": len(images),
+                "epochs": args.epochs,
+                "seed": args.seed,
+                "note": "tiny contrastive CNN trained on synthetic augmentations; NOT a production model",
+            }
+        )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(result, indent=2), encoding="utf-8")
     except (OSError, ValueError) as error:
