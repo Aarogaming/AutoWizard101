@@ -21,6 +21,9 @@ public sealed class MaelstromCardArtTests
         }
         Place("Deck", 265, 53, 30);
         Assert.Empty(MaelstromVision.ReadHandArtwork(frame, pack));
+        var empty = MaelstromVision.ReviewFromCapture(frame, pack, 640, 0);
+        Assert.Equal("reduced", empty.Source);
+        Assert.Equal(640, empty.SourceSize.Width);
         Place("Pixie-gray", 390, 88, 66);
         Place("Pixie-color", 550, 44, 33);
         Place("Reshuffle-gray", 680, 44, 33);
@@ -30,5 +33,9 @@ public sealed class MaelstromCardArtTests
         Assert.Equal("gray-looking", found[0].Appearance);
         Assert.Equal("colored", found[1].Appearance);
         Assert.All(found, card => Assert.Null(card.Playable));
+        var retry = MaelstromVision.ReviewFromCapture(frame, pack, 320, null);
+        Assert.Equal("original", retry.Source);
+        Assert.Equal(frame.Size, retry.SourceSize);
+        Assert.Equal(found.ToArray(), retry.Cards.ToArray());
     }
 }

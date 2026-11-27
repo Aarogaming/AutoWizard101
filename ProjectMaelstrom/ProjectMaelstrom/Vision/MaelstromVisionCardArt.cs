@@ -90,10 +90,27 @@ internal static partial class MaelstromVision
         return best;
     }
 
-    internal static void ReviewHandArtwork(string frame, string output)
+    internal sealed record HandArtReview(string Source, Size SourceSize, int ReducedCount, IReadOnlyList<HandArtObservation> Cards);
+
+    internal static HandArtReview ReviewFromCapture(Mat original, string pack, int width, int? expectedCount)
+    {
+        if (width <= 0 || expectedCount < 0) throw new ArgumentOutOfRangeException();
+        if (original.Width <= width)
+            return new("original", original.Size, 0, ReadHandArtwork(original, pack));
+        using var reduced = new Mat();
+        var height = Math.Max(1, (int)Math.Round((double)original.Height * width / original.Width));
+        CvInvoke.Resize(original, reduced, new Size(width, height), interpolation: Inter.Area);
+        var first = ReadHandArtwork(reduced, pack);
+        if (first.Count == expectedCount && first.All(card => card.Appearance != "uncertain" && card.HoverAppearance != "uncertain"))
+            return new("reduced", reduced.Size, first.Count, first);
+        return new("original", original.Size, first.Count, ReadHandArtwork(original, pack));
+    }
+
+    internal static void ReviewHandArtwork(string frame, string output, int? reducedWidth = null, int? expectedCount = null)
     {
         using var image = new Mat(frame, ImreadModes.Color);
-        var matches = ReadHandArtwork(image, Path.Combine(AppContext.BaseDirectory, "Resources", "Templates", "CombatHandArt"));
+        var pack = Path.Combine(AppContext.BaseDirectory, "Resources", "Templates", "CombatHandArt");
+        object matches = reducedWidth is int width ? ReviewFromCapture(image, pack, width, expectedCount) : ReadHandArtwork(image, pack);
         using var file = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         JsonSerializer.Serialize(file, matches);
     }

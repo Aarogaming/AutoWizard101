@@ -941,8 +941,9 @@ internal static class Program
         {
             try
             {
-                if (args.Length != 3) throw new ArgumentException("Expected a saved frame and a new output path.");
-                MaelstromVision.ReviewHandArtwork(args[1], args[2]);
+                if (args.Length is < 3 or > 5) throw new ArgumentException("Expected a saved frame, new output path and optional reduced width and expected card count.");
+                MaelstromVision.ReviewHandArtwork(args[1], args[2], args.Length >= 4 ? int.Parse(args[3]) : null,
+                    args.Length == 5 ? int.Parse(args[4]) : null);
             }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             return;

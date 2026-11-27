@@ -19,3 +19,9 @@ Offline receipts are in `.local/battle-prediction-e2e/art-review/`. The Twoface 
 ## Follow-up on intermediate artwork sizes
 
 The replay now refines near misses in a small neighborhood and requires correlation of at least 0.90 for a refined result. In the 2:53 frame, Immolate matched at 45 by 35 pixels with correlation 0.957. Using the ordinary 0.82 threshold for the extra sizes also mistook part of Shadow Fiend for Heck Hound at 6:05. The stricter refinement rejected that match. The 13-frame calibration set now returns all 37 annotations without extra matches. Pixie retained the expected identity and appearance in all four separate encounter frames. Final receipts use the prefix `tuned-` in the same local directory.
+
+## Same-capture fallback
+
+Append a reduced width and optional independently observed hand count to the review command. For example, `--review-hand-art raid.png report.json 1280 7` starts with a 1280-wide copy of the original. A missing or mismatched count or uncertain appearance requests the original. When the input is already at or below that width it is reviewed directly. The report identifies the selected source and its pixel dimensions for interpreting artwork bounds. The original command still returns its existing array.
+
+The raid replay returned one name at 1280, then recovered enlarged Satyr and gray Reshuffle from the original. Reshuffle size remained uncertain. In encounter ea10dbc4 at 599 seconds, the 640-wide pass returned zero names and the original recovered gray Pixie, two Immolates and Satyr. Receipts are raid-auto-real.json and pixie-auto-real.json in the replay evidence directory above.
