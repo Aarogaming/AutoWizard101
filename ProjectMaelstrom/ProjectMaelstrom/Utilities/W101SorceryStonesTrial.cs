@@ -24,6 +24,8 @@ internal static class W101SorceryStonesTrial
 
         var vision = SorceryStonesVision.CalibrateBastion(reference, guide);
         if (vision is null) return (0, false);
+        // Special stones (pinwheel, jewel, bombs) from the installed art, read-only; without it they read as Unknown.
+        if (SorceryStonesArt.Installed is { } art) vision = vision.WithSpecialStones(art);
 
         var levels = new Dictionary<int, SorceryStonesLevelGlyph> { [1] = glyph };
         var ocr = new PetDanceMenuOcr();
@@ -224,6 +226,7 @@ internal static class W101SorceryStonesTrial
             GameExperiments.WriteAtomic(Path.Combine(owner.Directory, ReportName), new
             {
                 verified = verifiedVisit, reason, observations, samples, recentSamples, rejections, proposal, receipt, swapCount, verifiedMoves, scoredMoves,
+                specialStoneReferences = vision.SpecialReferenceCount,
                 disputedPriorScore, recoveredScore, resultObserved, moves,
                 plannedMatches = proposal?.Move.Matches.Select(cell => new { cell.Row, cell.Column }),
                 before = before is null ? null : new { before.Score, before.Level, before.Grid.Frame, before.Grid.Grid, before.Grid.Stones },

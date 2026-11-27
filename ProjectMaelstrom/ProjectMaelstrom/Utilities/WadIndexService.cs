@@ -130,6 +130,10 @@ internal static class WadIndexService
         }
     }
 
+    /// <summary>The installed Data/GameData folder (read-only use), or null when no install is found.</summary>
+    internal static string? DefaultGameDataDirectory() =>
+        GetDefaultWizardInstall() is { } root && Path.Combine(root, "Data", "GameData") is var data && Directory.Exists(data) ? data : null;
+
     private static string? GetDefaultWizardInstall()
     {
         var candidates = new[]

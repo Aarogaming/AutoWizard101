@@ -49,8 +49,51 @@ internal sealed class SorceryStonesVision
     private const int LevelGlyphColumns = 12, LevelGlyphRows = 16;
     private static readonly Rectangle BastionScoreStrip = Rectangle.FromLTRB(795, 911, 1057, 956);
     private readonly (int Color, Color[] Samples)[] _references;
+    private readonly (SorceryStoneKind Kind, int Color, Color[] Samples)[] _specials;
 
-    private SorceryStonesVision((int Color, Color[] Samples)[] references) => _references = references;
+    private SorceryStonesVision((int Color, Color[] Samples)[] references,
+        (SorceryStoneKind Kind, int Color, Color[] Samples)[]? specials = null)
+    {
+        _references = references;
+        _specials = specials ?? [];
+    }
+
+    /// <summary>Special stones this reader can recognise (empty until <see cref="WithSpecialStones"/>).</summary>
+    internal int SpecialReferenceCount => _specials.Length;
+
+    /// <summary>Adds special-stone references from installed art. Each art plain stone is matched to this reader's
+    /// calibrated colour by its samples (it must pass the reader's own error and separation limits and be
+    /// one-to-one); that mapping gives each bomb its colour. Bombs of colours not calibrated here stay unknown.</summary>
+    internal SorceryStonesVision WithSpecialStones(SorceryStonesArt art)
+    {
+        const int channels = SampleSize * 3;
+        var mapping = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var plain in art.Plain)
+        {
+            var scored = _references.GroupBy(reference => reference.Color)
+                .Select(group => (Color: group.Key, Error: group.Min(reference => Error(plain.Samples, reference.Samples))))
+                .OrderBy(item => item.Error).ToArray();
+            if (scored.Length == 0 || scored[0].Error > MaxMeanChannelError * channels ||
+                scored.Length > 1 && scored[1].Error - scored[0].Error < MinimumSeparation * channels) continue;
+            mapping[plain.ColorName!] = scored[0].Color;
+        }
+        var claimed = mapping.GroupBy(item => item.Value).Where(group => group.Count() > 1).SelectMany(group => group.Select(item => item.Key)).ToHashSet();
+        foreach (var name in claimed) mapping.Remove(name);
+        var specials = art.Frames.Where(frame => frame.Kind is SorceryStoneKind.Pinwheel or SorceryStoneKind.Jewel)
+            .Select(frame => (frame.Kind, 0, frame.Samples))
+            .Concat(art.Frames.Where(frame => frame.Kind == SorceryStoneKind.Bomb && mapping.ContainsKey(frame.ColorName!))
+                .Select(frame => (frame.Kind, mapping[frame.ColorName!], frame.Samples)))
+            .ToArray();
+        return new(_references, specials);
+    }
+
+    private static int Error(Color[] a, Color[] b)
+    {
+        int error = 0;
+        for (int i = 0; i < SampleSize; i++)
+            error += Math.Abs(a[i].R - b[i].R) + Math.Abs(a[i].G - b[i].G) + Math.Abs(a[i].B - b[i].B);
+        return error;
+    }
 
     internal static bool HasOpeningCountdown(Bitmap image)
     {
@@ -594,6 +637,28 @@ internal sealed class SorceryStonesVision
             else next = Math.Min(next, scores[color]);
         }
         const int channels = SampleSize * 3;
+        if (_specials.Length > 0)
+        {
+            // Specials compete with every ordinary colour: each (kind, colour) is one class, and the winner must
+            // pass the same error limit and beat the runner-up class by the same separation.
+            int specialBest = int.MaxValue, specialIndex = -1;
+            for (int i = 0; i < _specials.Length; i++)
+            {
+                var error = Error(samples, _specials[i].Samples);
+                if (error < specialBest) (specialBest, specialIndex) = (error, i);
+            }
+            var special = specialIndex >= 0 ? _specials[specialIndex] : default;
+            var otherSpecial = int.MaxValue;
+            for (int i = 0; i < _specials.Length; i++)
+                if (_specials[i].Kind != special.Kind || _specials[i].Color != special.Color)
+                    otherSpecial = Math.Min(otherSpecial, Error(samples, _specials[i].Samples));
+            var ordinaryBest = best > 0 ? scores[best] : int.MaxValue;
+            if (specialBest < ordinaryBest)
+                return specialBest <= MaxMeanChannelError * channels &&
+                    Math.Min(ordinaryBest, otherSpecial) - specialBest >= MinimumSeparation * channels
+                    ? new(SorceryStoneState.Ordinary, special.Color, special.Kind) : new(SorceryStoneState.Unknown);
+            next = Math.Min(next, specialBest);
+        }
         return best > 0 && scores[best] <= MaxMeanChannelError * channels &&
             next - scores[best] >= MinimumSeparation * channels
             ? new(SorceryStoneState.Ordinary, best) : new(SorceryStoneState.Unknown);
