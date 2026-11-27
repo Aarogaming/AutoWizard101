@@ -83,7 +83,9 @@ def commands(check, full, out_dir, restore=False):
             env["CARGO_TARGET_DIR"] = str(ffi_target)
         return [*steps, ["dotnet", verb, TEST_PROJECT, *common]], env
     if check == "python":
+        # Compile every tool first: a syntax error in a script no test imports still fails the gate.
         return [
+            [sys.executable, "-m", "compileall", "-q", "tools"],
             [
                 sys.executable,
                 "-m",
@@ -93,7 +95,7 @@ def commands(check, full, out_dir, restore=False):
                 "tools/tests",
                 "-p",
                 "test_*.py",
-            ]
+            ],
         ], {}
     if check == "encoding":
         return [[sys.executable, "tools/check_text_encoding.py", "--quiet"]], {}

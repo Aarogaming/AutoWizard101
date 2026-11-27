@@ -143,6 +143,11 @@ class LocalGateTests(unittest.TestCase):
         finally:
             del os.environ["GIT_INDEX_FILE"]
 
+    def test_python_check_compiles_every_tool_before_testing(self):
+        lines, _ = local_gate.commands("python", False, Path("C:/tmp"))
+        self.assertEqual(lines[0][1:], ["-m", "compileall", "-q", "tools"])
+        self.assertIn("unittest", lines[1])
+
     def test_auto_needs_staged(self):
         with self.assertRaises(SystemExit):
             local_gate.main(["--auto"])
