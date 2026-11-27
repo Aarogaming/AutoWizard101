@@ -174,6 +174,10 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("inventory.plan-cleanup", "Inventory", false, "Plan gear upgrades, banking, Bazaar/quick-sell, and gold-cap sinks via Rust InventoryManager FFI."),
             (req, borrow, _, _) => Task.FromResult(RouteInventoryPlanCleanup(req, borrow)));
+
+        Registry.Register(
+            new("inventory.inspect-locks", "Inventory", true, "Inspect backpack padlock badges via Rust inventory_lock_vision FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteInventoryInspectLocks(req, borrow)));
     }
 
     internal async Task<CapabilityOutcome> DispatchAsync(CapabilityRequest request, CancellationToken token = default)
@@ -374,6 +378,36 @@ internal sealed class MaelstromCapabilityRouter
         string planJson = MaelstromRustBridge.PlanInventoryJson(req.CombatTurnRequestJson);
         bool ok = !string.IsNullOrWhiteSpace(planJson) && !planJson.Contains("\"error\"", StringComparison.Ordinal);
         return new(ok, req.Capability, ok ? "planned-inventory-cleanup" : "inventory-plan-failed", borrow, planJson);
+    }
+
+    private CapabilityOutcome RouteInventoryInspectLocks(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (req.Frame is null || req.CombatHandSlots is null || req.CombatHandSlots.Count == 0)
+            return new(false, req.Capability, "missing-frame-or-lock-rects", borrow);
+
+        var rectFloats = new float[req.CombatHandSlots.Count * 4];
+        for (int i = 0; i < req.CombatHandSlots.Count; i++)
+        {
+            var r = req.CombatHandSlots[i];
+            rectFloats[i * 4 + 0] = r.X;
+            rectFloats[i * 4 + 1] = r.Y;
+            rectFloats[i * 4 + 2] = r.Width;
+            rectFloats[i * 4 + 3] = r.Height;
+        }
+
+        var data = req.Frame.LockBits(new Rectangle(Point.Empty, req.Frame.Size), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        byte[] bgra;
+        try
+        {
+            int rowBytes = req.Frame.Width * 4;
+            bgra = new byte[rowBytes * req.Frame.Height];
+            for (int y = 0; y < req.Frame.Height; y++)
+                System.Runtime.InteropServices.Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), bgra, y * rowBytes, rowBytes);
+        }
+        finally { req.Frame.UnlockBits(data); }
+
+        var locks = MaelstromRustBridge.InspectInventorySlotLocks(bgra, req.Frame.Width, req.Frame.Height, rectFloats);
+        return new(locks.Length > 0, req.Capability, $"inspected:{locks.Length}-locks", _hub.Borrow(), locks);
     }
 
     private CapabilityOutcome RouteLearnDistill(CapabilityRequest req, DataBorrow borrow)

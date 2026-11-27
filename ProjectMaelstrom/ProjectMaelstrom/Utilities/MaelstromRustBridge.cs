@@ -55,6 +55,15 @@ namespace ProjectMaelstrom.Utilities
         public float MeanChroma;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MaelstromInventoryLockObservation
+    {
+        public uint SlotIndex;
+        public int IsLocked;
+        public float GoldRatio;
+        public float MeanLuma;
+    }
+
     public sealed class MaelstromRustBridge : IDisposable
     {
         private const string DllName = "maelstrom_ffi.dll";
@@ -550,6 +559,39 @@ namespace ProjectMaelstrom.Utilities
             catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
             {
                 return string.Empty;
+            }
+        }
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern uint maelstrom_inspect_inventory_locks_bgra(
+            byte[] frameBgra,
+            uint frameW,
+            uint frameH,
+            float[] slotRectsXywh,
+            uint slotCount,
+            [Out] MaelstromInventoryLockObservation[] outSlots);
+
+        public static MaelstromInventoryLockObservation[] InspectInventorySlotLocks(
+            byte[] frameBgra,
+            int frameW,
+            int frameH,
+            float[] slotRectsXywh)
+        {
+            if (frameBgra is null || slotRectsXywh is null || frameW <= 0 || frameH <= 0 ||
+                slotRectsXywh.Length < 4 || slotRectsXywh.Length % 4 != 0)
+                return [];
+            int count = Math.Min(32, slotRectsXywh.Length / 4);
+            var output = new MaelstromInventoryLockObservation[count];
+            try
+            {
+                uint written = maelstrom_inspect_inventory_locks_bgra(
+                    frameBgra, (uint)frameW, (uint)frameH,
+                    slotRectsXywh, (uint)count, output);
+                return written == count ? output : output.Take((int)written).ToArray();
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return [];
             }
         }
 

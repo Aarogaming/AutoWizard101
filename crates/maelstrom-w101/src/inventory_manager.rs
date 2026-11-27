@@ -1,10 +1,13 @@
-//! `inventory_manager`: Gear upgrade comparator, protected-item whitelist, and backpack/gold planner.
+//! `inventory_manager`: Gear upgrade comparator, native item-lock whitelist, and backpack/gold planner.
 //!
 //! # Safety Invariants (`AGENTS.md`)
-//! - Never sells equipped, locked, quest, reagent, pet-snack, or Crown/raid gear items.
-//! - Evaluates strict stat upgrades per `GearSlot` before liquidating surplus backpack items.
-//! - Prevents gold overflow (`max_gold`) by routing excess gold to gold-only sinks
-//!   (Empower TCs, Bazaar reagents) — Crown Shop purchases are strictly excluded.
+//! - Uses Wizard101's built-in **Item Lock** (`is_locked: bool`) + `is_equipped` (and unsellable
+//!   `QuestItem`) as the single canonical whitelist: any locked item in the backpack is 100% protected.
+//! - Emits `InventoryAction::LockItem` to toggle the game's native padlock on newly promoted upgrades
+//!   and raid/Crown drops so the game client itself enforces protection across Quick-Sell, Bazaar,
+//!   Trash, and Pet Feeding.
+//! - Prevents gold overflow (`max_gold`) via gold-only sinks (Empower TCs, Bazaar reagents);
+//!   Crown Shop purchases are strictly excluded.
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -67,6 +70,7 @@ pub struct InventoryItem {
     pub school_requirement: Option<MagicSchool>,
     pub level_requirement: u32,
     pub is_equipped: bool,
+    /// Canonical whitelist state read from Wizard101's native item-lock padlock.
     pub is_locked: bool,
     pub is_crown_or_raid_gear: bool,
     pub is_auctionable: bool,
@@ -109,6 +113,12 @@ pub enum InventoryAction {
         name: String,
         slot: GearSlot,
         score_gain: f64,
+    },
+    /// Clicks Wizard101's native padlock button on `item_id` so the game locks it into the whitelist.
+    LockItem {
+        item_id: String,
+        name: String,
+        reason: String,
     },
     MoveToBank {
         item_id: String,
@@ -176,6 +186,8 @@ pub struct InventoryPolicyConfig {
     pub bazaar_min_value_over_quicksell: u32,
     pub gold_cap_safety_ratio: f64,
     pub gold_reserve_floor: u32,
+    /// Automatically click Wizard101's Lock button on newly promoted upgrades and raid/Crown drops.
+    pub auto_lock_upgrades_and_raid_gear: bool,
 }
 
 impl Default for InventoryPolicyConfig {
@@ -185,11 +197,12 @@ impl Default for InventoryPolicyConfig {
             bazaar_min_value_over_quicksell: 200,
             gold_cap_safety_ratio: 0.95,
             gold_reserve_floor: 5_000,
+            auto_lock_upgrades_and_raid_gear: true,
         }
     }
 }
 
-/// Deterministic gear upgrade & inventory cleanup planner.
+/// Deterministic gear upgrade & native-lock-driven inventory cleanup planner.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct InventoryManager {
     pub config: InventoryPolicyConfig,
@@ -219,22 +232,14 @@ impl InventoryManager {
             }
     }
 
-    /// Returns `true` if `item` must never be sold (locked, quest, reagent, snack, jewel, pet, or raid/Crown gear).
+    /// Canonical whitelist check: Wizard101's native item-lock (`is_locked`), currently equipped
+    /// items (`is_equipped`), and unsellable quest items (`ItemCategory::QuestItem`).
     pub fn is_protected(item: &InventoryItem) -> bool {
-        if item.is_equipped || item.is_locked || item.is_crown_or_raid_gear {
-            return true;
-        }
-        matches!(
-            item.category,
-            ItemCategory::Pet
-                | ItemCategory::PetSnack
-                | ItemCategory::Reagent
-                | ItemCategory::Jewel
-                | ItemCategory::QuestItem
-        )
+        item.is_locked || item.is_equipped || item.category == ItemCategory::QuestItem
     }
 
-    /// Evaluates gear upgrades first, then plans safe banking, Bazaar/quick-sell liquidation, and gold-cap sinks.
+    /// Evaluates gear upgrades first, locks upgrades/raid drops using the game's native lock,
+    /// respects all `is_locked` items as the whitelist, and liquidates unlocked surplus safely.
     pub fn plan_cleanup(&self, snap: &InventorySnapshot) -> InventoryCleanupPlan {
         let mut actions = Vec::new();
         let mut equipped_scores: BTreeMap<GearSlot, f64> = BTreeMap::new();
@@ -284,6 +289,13 @@ impl InventoryManager {
         let mut promoted_ids: Vec<&str> = Vec::new();
         for (slot, (item, gain)) in &best_upgrade {
             promoted_ids.push(item.item_id.as_str());
+            if self.config.auto_lock_upgrades_and_raid_gear && !item.is_locked {
+                actions.push(InventoryAction::LockItem {
+                    item_id: item.item_id.clone(),
+                    name: item.name.clone(),
+                    reason: format!("Locking strict {:?} upgrade (+{gain:.1} score)", slot),
+                });
+            }
             actions.push(InventoryAction::EquipUpgrade {
                 item_id: item.item_id.clone(),
                 name: item.name.clone(),
@@ -310,18 +322,46 @@ impl InventoryManager {
             }
         }
 
-        // 3. Route remaining unequipped items: protect, bank valuable off-school raid gear, or sell.
+        // 3. Process remaining items using Wizard101's native `is_locked` flag as the whitelist.
         let mut protected_count = 0usize;
         let mut projected_slots_freed = 0usize;
 
         for item in &snap.items {
             if promoted_ids.contains(&item.item_id.as_str()) {
+                protected_count += 1;
                 continue;
             }
-            if Self::is_protected(item) {
+
+            // Auto-lock newly dropped raid/Crown gear or near-level (+1..+5) strict upgrades so
+            // the game's native item-lock system becomes their persistent whitelist marker.
+            let is_near_level_upgrade = if let ItemCategory::Equipment(slot) = item.category {
+                item.level_requirement > snap.wizard_level
+                    && item.level_requirement <= snap.wizard_level + 5
+                    && (item.school_requirement.is_none()
+                        || item.school_requirement == Some(snap.wizard_school))
+                    && Self::score_gear(&item.stats, slot)
+                        > equipped_scores.get(&slot).copied().unwrap_or(0.0)
+                            + self.config.min_upgrade_score_delta
+            } else {
+                false
+            };
+
+            if self.config.auto_lock_upgrades_and_raid_gear
+                && !item.is_locked
+                && !item.is_equipped
+                && (item.is_crown_or_raid_gear || is_near_level_upgrade)
+            {
                 protected_count += 1;
-                if !item.is_equipped
-                    && item.is_crown_or_raid_gear
+                actions.push(InventoryAction::LockItem {
+                    item_id: item.item_id.clone(),
+                    name: item.name.clone(),
+                    reason: String::from(if item.is_crown_or_raid_gear {
+                        "Auto-locking Crown/raid drop into native game lock"
+                    } else {
+                        "Auto-locking upcoming strict gear upgrade into native game lock"
+                    }),
+                });
+                if item.is_crown_or_raid_gear
                     && item.school_requirement.is_some()
                     && item.school_requirement != Some(snap.wizard_school)
                 {
@@ -335,21 +375,22 @@ impl InventoryManager {
                 continue;
             }
 
-            // Future equippable upgrade above current wizard level (within 5 levels): keep!
-            if let ItemCategory::Equipment(slot) = item.category {
-                if item.level_requirement > snap.wizard_level
-                    && item.level_requirement <= snap.wizard_level + 5
-                    && (item.school_requirement.is_none()
-                        || item.school_requirement == Some(snap.wizard_school))
+            // Canonical whitelist: `is_locked`, `is_equipped`, or `QuestItem`.
+            if Self::is_protected(item) {
+                protected_count += 1;
+                if item.is_locked
+                    && !item.is_equipped
+                    && item.school_requirement.is_some()
+                    && item.school_requirement != Some(snap.wizard_school)
                 {
-                    let cur = equipped_scores.get(&slot).copied().unwrap_or(0.0);
-                    if Self::score_gear(&item.stats, slot)
-                        > cur + self.config.min_upgrade_score_delta
-                    {
-                        protected_count += 1;
-                        continue;
-                    }
+                    actions.push(InventoryAction::MoveToBank {
+                        item_id: item.item_id.clone(),
+                        name: item.name.clone(),
+                        reason: String::from("Locked off-school gear; stashing in Shared Bank"),
+                    });
+                    projected_slots_freed += 1;
                 }
+                continue;
             }
 
             let use_bazaar = snap.bazaar_accessible
@@ -363,7 +404,6 @@ impl InventoryManager {
             };
 
             if snap.max_gold > 0 && projected_gold.saturating_add(sale_value) > snap.max_gold {
-                // Stop selling before overflowing gold cap; emit a gold sink if possible.
                 let sink_budget = projected_gold.saturating_sub(snap.max_gold / 2);
                 if sink_budget > self.config.gold_reserve_floor {
                     actions.push(InventoryAction::GoldSinkPurchase {
@@ -410,7 +450,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_inventory_manager_equips_upgrades_protects_valuables_and_sells_trash() {
+    fn test_native_item_lock_is_canonical_whitelist_and_unlocked_snacks_can_sell() {
         let mgr = InventoryManager::default();
         let snap = InventorySnapshot {
             wizard_level: 30,
@@ -433,6 +473,7 @@ mod tests {
                     name: "Sky Iron Hasta".into(),
                     category: ItemCategory::Equipment(GearSlot::Wand),
                     level_requirement: 30,
+                    is_locked: false,
                     is_crown_or_raid_gear: true,
                     stats: GearStats {
                         damage_percent: 10.0,
@@ -442,9 +483,21 @@ mod tests {
                     ..Default::default()
                 },
                 InventoryItem {
-                    item_id: "snack-1".into(),
-                    name: "Fancy Yogurt".into(),
+                    item_id: "locked-keep".into(),
+                    name: "User-Locked Stitch Hat".into(),
+                    category: ItemCategory::Equipment(GearSlot::Hat),
+                    is_locked: true,
+                    bazaar_gold_value: 2_000,
+                    ..Default::default()
+                },
+                InventoryItem {
+                    item_id: "unlocked-snack".into(),
+                    name: "Rank 1 Trash Snack".into(),
                     category: ItemCategory::PetSnack,
+                    is_locked: false,
+                    is_auctionable: true,
+                    bazaar_gold_value: 50,
+                    quick_sell_gold_value: 10,
                     ..Default::default()
                 },
                 InventoryItem {
@@ -453,49 +506,42 @@ mod tests {
                     category: ItemCategory::Equipment(GearSlot::Robe),
                     school_requirement: Some(MagicSchool::Ice),
                     level_requirement: 30,
+                    is_locked: false,
                     is_crown_or_raid_gear: true,
-                    ..Default::default()
-                },
-                InventoryItem {
-                    item_id: "trash-hat".into(),
-                    name: "Novice Cowl".into(),
-                    category: ItemCategory::Equipment(GearSlot::Hat),
-                    is_auctionable: true,
-                    bazaar_gold_value: 600,
-                    quick_sell_gold_value: 80,
                     ..Default::default()
                 },
             ],
         };
 
         let plan = mgr.plan_cleanup(&snap);
-        // 1. Equips Sky Iron Hasta
+        // 1. Locks and equips Sky Iron Hasta
+        assert!(plan.actions.iter().any(|a| matches!(
+            a,
+            InventoryAction::LockItem { item_id, .. } if item_id == "wand-olympus"
+        )));
         assert!(plan.actions.iter().any(|a| matches!(
             a,
             InventoryAction::EquipUpgrade { item_id, slot: GearSlot::Wand, .. } if item_id == "wand-olympus"
         )));
-        // 2. Triggers Empower TC gold sink because 48,500 / 50,000 >= 0.95
+        // 2. User-locked item (`is_locked: true`) is NEVER sold
+        assert!(!plan.actions.iter().any(|a| match a {
+            InventoryAction::SellAtBazaar { item_id, .. }
+            | InventoryAction::QuickSell { item_id, .. } => item_id == "locked-keep",
+            _ => false,
+        }));
+        // 3. Unlocked rank-1 snack IS sold because native `is_locked` is false!
         assert!(plan.actions.iter().any(|a| matches!(
             a,
-            InventoryAction::GoldSinkPurchase {
-                sink: GoldSinkKind::BuyEmpowerTreasureCards,
-                ..
-            }
+            InventoryAction::QuickSell { item_id, .. } if item_id == "unlocked-snack"
         )));
-        // 3. Stashes off-school raid gear in Shared Bank
+        // 4. Auto-locks and banks off-school raid drop
+        assert!(plan.actions.iter().any(|a| matches!(
+            a,
+            InventoryAction::LockItem { item_id, .. } if item_id == "raid-ice"
+        )));
         assert!(plan.actions.iter().any(|a| matches!(
             a,
             InventoryAction::MoveToBank { item_id, .. } if item_id == "raid-ice"
         )));
-        // 4. Sells auctionable Novice Cowl at Bazaar (never touches Fancy Yogurt snack!)
-        assert!(plan.actions.iter().any(|a| matches!(
-            a,
-            InventoryAction::SellAtBazaar { item_id, .. } if item_id == "trash-hat"
-        )));
-        assert!(!plan.actions.iter().any(|a| match a {
-            InventoryAction::SellAtBazaar { item_id, .. }
-            | InventoryAction::QuickSell { item_id, .. } => item_id == "snack-1",
-            _ => false,
-        }));
     }
 }

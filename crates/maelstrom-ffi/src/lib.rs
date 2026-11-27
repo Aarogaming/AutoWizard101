@@ -688,6 +688,68 @@ pub unsafe extern "C" fn maelstrom_inspect_combat_hand_bgra(
     results.len() as u32
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MaelstromInventoryLockObservation {
+    pub slot_index: u32,
+    pub is_locked: i32,
+    pub gold_ratio: f32,
+    pub mean_luma: f32,
+}
+
+/// Inspects up to 32 normalized inventory padlock-badge rectangles `[x, y, w, h]` over a raw BGRA8 frame.
+/// Returns the number of slots written to `out_slots`.
+///
+/// # Safety
+/// `frame_bgra` must point to `frame_w * frame_h * 4` bytes, `slot_rects_xywh` must point to
+/// `slot_count * 4` floats, and `out_slots` must hold `slot_count` entries.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_inspect_inventory_locks_bgra(
+    frame_bgra: *const u8,
+    frame_w: u32,
+    frame_h: u32,
+    slot_rects_xywh: *const f32,
+    slot_count: u32,
+    out_slots: *mut MaelstromInventoryLockObservation,
+) -> u32 {
+    if frame_bgra.is_null()
+        || slot_rects_xywh.is_null()
+        || out_slots.is_null()
+        || slot_count == 0
+        || slot_count > 32
+    {
+        return 0;
+    }
+    let Some(f_len) = (frame_w as usize)
+        .checked_mul(frame_h as usize)
+        .and_then(|v| v.checked_mul(4))
+    else {
+        return 0;
+    };
+    let frame_slice = std::slice::from_raw_parts(frame_bgra, f_len);
+    let rect_floats = std::slice::from_raw_parts(slot_rects_xywh, (slot_count as usize) * 4);
+    let rects: Vec<(f32, f32, f32, f32)> = rect_floats
+        .chunks_exact(4)
+        .map(|c| (c[0], c[1], c[2], c[3]))
+        .collect();
+    let results = maelstrom_reflex::inventory_lock_vision::inspect_inventory_lock_badges(
+        frame_slice,
+        frame_w,
+        frame_h,
+        &rects,
+    );
+    let out_slice = std::slice::from_raw_parts_mut(out_slots, results.len());
+    for (dst, src) in out_slice.iter_mut().zip(results.iter()) {
+        *dst = MaelstromInventoryLockObservation {
+            slot_index: src.slot_index as u32,
+            is_locked: i32::from(src.is_locked),
+            gold_ratio: src.gold_ratio,
+            mean_luma: src.mean_luma,
+        };
+    }
+    results.len() as u32
+}
+
 fn eval_combat_turn_from_json(raw: &str, all_options: bool) -> Result<String, String> {
     let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
     let obj = val
@@ -1355,6 +1417,23 @@ mod tests {
                 inv_out.contains("GoldSinkPurchase"),
                 "unexpected inventory plan: {inv_out}"
             );
+
+            let mut lock_frame = vec![0u8; 32 * 32 * 4];
+            for px in lock_frame.chunks_exact_mut(4) {
+                px.copy_from_slice(&[30, 190, 240, 255]);
+            }
+            let lock_rect = [0.1f32, 0.1, 0.5, 0.5];
+            let mut lock_obs = MaelstromInventoryLockObservation::default();
+            let lock_n = maelstrom_inspect_inventory_locks_bgra(
+                lock_frame.as_ptr(),
+                32,
+                32,
+                lock_rect.as_ptr(),
+                1,
+                &mut lock_obs,
+            );
+            assert_eq!(lock_n, 1);
+            assert_eq!(lock_obs.is_locked, 1);
 
             maelstrom_destroy(h);
         }
