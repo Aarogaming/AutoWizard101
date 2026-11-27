@@ -16,7 +16,8 @@ All offline implementation and verification on `maelstrom/rust-architecture-v1` 
     - Model-free by default (`MAELSTROM_VISION_VLM=false`). Optional Tier 3 Ollama VLM (`qwen2.5vl:3b` verified present locally on `127.0.0.1:11434`) auto-distills patches into Tier 2 `ContextAnchorRegistry`.
 - **Output Side (`MaelstromCapabilityRouter`, `JobDeckHost`)**:
   - `JobDeckHost.Handle("borrow")` returns the current `DataBorrow` (`Sequence`, `TransitionEpoch`, `ObservedUtcTicks`, `Loading`, `Grounded`, `Location`).
-  - `JobDeckHost.Handle("route-capability")` dispatches `"vision.resolve"`, `"vision.ground"`, `"nav.propose"`, `"action.bounded-click"`, `"learn.distill"` — enforcing `!Loading && !IsStale && EpochMatch` before any Navigation or Action runs.
+  - `JobDeckHost.Handle("capability-catalog")` lists all 10 registered capabilities (`data.borrow`, `vision.resolve`, `vision.ground`, `vision.track`, `nav.propose`, `action.bounded-click`, `learn.distill`, `onboard.route`, `onboard.templates`, `onboard.anchor`).
+  - `JobDeckHost.Handle("route-capability")` dispatches any registered capability — enforcing `!Loading && !IsStale && EpochMatch` before any Navigation or Action runs.
 
 ## 2. Pre-Live Build Step (Run Once `ProjectMaelstrom.exe` Is Unlocked)
 

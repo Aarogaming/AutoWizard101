@@ -609,8 +609,9 @@ internal sealed class JobDeckHost : IAsyncDisposable
         string? goal = args.TryGetProperty("goal", out var gEl) && gEl.ValueKind == JsonValueKind.String ? gEl.GetString() : null;
         string? routeInput = args.TryGetProperty("routeInput", out var riEl) && riEl.ValueKind == JsonValueKind.String ? riEl.GetString() : null;
         string routeFormat = args.TryGetProperty("routeFormat", out var rfEl) && rfEl.ValueKind == JsonValueKind.String ? rfEl.GetString()! : "auto";
+        string? assetDirectory = args.TryGetProperty("assetDirectory", out var adEl) && adEl.ValueKind == JsonValueKind.String ? adEl.GetString() : null;
         bool allowVlm = args.TryGetProperty("allowVlm", out var vEl) && vEl.ValueKind == JsonValueKind.True;
-        var req = new ProjectMaelstrom.Routing.CapabilityRequest(capability, context, label, Goal: goal, AllowVlm: allowVlm, RouteInput: routeInput, RouteFormat: routeFormat);
+        var req = new ProjectMaelstrom.Routing.CapabilityRequest(capability, context, label, Goal: goal, AllowVlm: allowVlm, RouteInput: routeInput, RouteFormat: routeFormat, AssetDirectory: assetDirectory);
         return Task.Run(() => _capabilityRouter.DispatchAsync(req)).GetAwaiter().GetResult();
     }
 
