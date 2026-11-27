@@ -90,3 +90,13 @@ Other agents' modified files were not staged, formatted or committed. Live quali
 build slot and Dodge proof remain with Codex/Claude (`docs/CLAUDE_LIVE_HANDOFF_20261125.md`).
 
 Claims: `FULL-PROJECT-AUDIT-01`.
+
+## Post-audit remediation 1 — DONE (2026-11-26)
+
+`WorldInfluenceService` supplies qualified `DirectionInfluence`s from saved world candidates
+(moving hazards via `VelocityObstacleService`, attraction targets from qualified observations) to
+the **existing** `NavigationReplayService.StepInfluences` / `W101PathSession.ReadInfluences` seams.
+This connects two previously self-tested seams to a real consumer; no live host source exists yet,
+so production adoption still needs owner scope. 3/3 tests; `-warnaserror` build clean; 13 filtered
+influence/detection/replay tests green. Also fixed a nullability warning in
+`DetectionQualificationService` surfaced by the strict build.
