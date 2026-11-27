@@ -200,8 +200,9 @@ public static class W101TelemetryBridge
         if (enemies.Count == 0 || handCards.Count == 0)
             return null;
 
-        // Rust CombatTurnEvaluator currently models single-card and EnchantDamage+Attack plays; keep DPP on C# MCTS.
-        if (handCards.Any(c => c.IsDpp))
+        // An aggregate school-pip count cannot populate the seven school-specific Rust fields.
+        // Keep that case and variable-cost spells on the native fallback.
+        if (player.SchoolPips > 0 || handCards.Any(c => c.IsDpp))
             return null;
 
         castableCards = handCards.Where(c => c.IsCastable).ToList();
@@ -223,7 +224,7 @@ public static class W101TelemetryBridge
                 regular_pips = Math.Max(0, player.NormalPips),
                 power_pips = Math.Max(0, player.PowerPips),
                 shadow_pips = Math.Max(0, player.ShadowPips),
-                school_pips = new byte[7],
+                school_pips = new int[7],
                 shadow_gauge = (object?)null,
             },
             hand = castableCards.Select(c =>
@@ -272,15 +273,15 @@ public static class W101TelemetryBridge
             double estimatedDamage = play.GetProperty("estimated_damage").GetDouble();
             bool isLethal = play.GetProperty("is_lethal").GetBoolean();
 
-            var chosen = castableCards.FirstOrDefault(c => c.HandIndex == slotIndex)
-                         ?? (slotIndex >= 0 && slotIndex < castableCards.Count ? castableCards[slotIndex] : null);
+            var chosen = castableCards.FirstOrDefault(c => c.HandIndex == slotIndex);
             if (chosen is null)
                 return null;
 
             CombatCardState? enchantCard = enchantSlotIndex is { } eIdx
                 ? castableCards.FirstOrDefault(c => c.HandIndex == eIdx)
-                  ?? (eIdx >= 0 && eIdx < castableCards.Count ? castableCards[eIdx] : null)
                 : null;
+
+            if (enchantSlotIndex.HasValue && enchantCard is null) return null;
 
             string actionType = enchantCard is not null
                 ? "EnchantCast"
@@ -291,9 +292,13 @@ public static class W101TelemetryBridge
                     _ => "LethalStrike",
                 };
 
-            int targetSlot = chosen.SpellType is "Heal" or "Blade" or "Shield"
-                ? player.BattleSlot
-                : (targetIndex >= 0 && targetIndex < enemies.Count ? enemies[targetIndex].BattleSlot : enemies[0].BattleSlot);
+            int targetSlot = targetIndex;
+            if (chosen.SpellType is "Heal" or "Blade" or "Shield")
+            {
+                if (targetSlot != player.BattleSlot) return null;
+            }
+            else if (!chosen.IsAoe && !enemies.Any(enemy => enemy.BattleSlot == targetSlot && enemy.CurrentHp > 0))
+                return null;
 
             return new SimulationTurnResult(
                 ActionType: actionType,

@@ -7285,6 +7285,22 @@
         "docs/coordination/results/BATTLE-PREDICTION-01.md"
       ],
       "notes": "Shared Rust forecast, native battle and overlay, offline scenario replay. Existing root claims cover visit, turn, project, and coach binding."
+    },
+    {
+      "task_id": "COMBAT-OFFLINE-MATRIX-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/boss_wiki_resolver.py",
+        "tools/fixtures/combat/combat_lookup_matrix.json",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/CombatMctsSimulator.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101TelemetryBridge.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatPlanning.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/CombatGroupMatrixTests.cs",
+        "docs/coordination/results/COMBAT-OFFLINE-MATRIX-01.md"
+      ],
+      "notes": "Replay complete and partial hands, fallback blade setup and grouped enemy scenarios offline."
     }
   ]
 }

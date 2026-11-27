@@ -722,18 +722,11 @@ impl CombatTurnEvaluator {
         let effective_crit_chance =
             (self.critical_chance * (1.0 - target.critical_block_chance)).clamp(0.0, 1.0);
         let with_crit = raw_damage * (1.0 + self.critical_damage_bonus);
-        let crit_adjusted_damage =
-            raw_damage * (1.0 + effective_crit_chance * self.critical_damage_bonus);
-
-        // Apply boss damage cap cheat if present
-        let mut final_damage = crit_adjusted_damage;
+        // A per-hit cap applies to each possible outcome before averaging.
         let mut without_crit = raw_damage;
         let mut with_crit_capped = with_crit;
         for cheat in &target.cheats {
             if let Some(CounterConstraint::CapDamagePerHit(cap)) = cheat.counter_constraint {
-                if cap > 0.0 && final_damage > cap {
-                    final_damage = cap;
-                }
                 if cap > 0.0 && without_crit > cap {
                     without_crit = cap;
                 }
@@ -744,7 +737,7 @@ impl CombatTurnEvaluator {
         }
 
         DamageEstimate {
-            expected: final_damage,
+            expected: without_crit + effective_crit_chance * (with_crit_capped - without_crit),
             without_crit,
             with_crit: with_crit_capped,
         }
@@ -897,7 +890,17 @@ impl CombatTurnEvaluator {
                     } else if health_ratio < 0.65 {
                         effective_heal * (1.0 - health_ratio) * 1.5
                     } else {
-                        effective_heal * 0.1
+                        // Paying for mostly overheal can consume every new pip indefinitely.
+                        let overheal = (card.heal_amount - effective_heal).max(0.0);
+                        let waste = if card.pip_cost > 0
+                            || card.shadow_pip_cost > 0
+                            || card.school_pip_cost > 0
+                        {
+                            overheal
+                        } else {
+                            0.0
+                        };
+                        (effective_heal - waste) * 0.1
                     };
                     options.push(ScoredCombatOption {
                         decision: CombatDecision::PlayCard {

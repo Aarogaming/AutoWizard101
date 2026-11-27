@@ -76,10 +76,15 @@ internal static class W101CombatPlanning
             return facts.Hand.Any(c => controls[c.SubjectId].Enabled && c.Model.IsCastable) ? null : TryPassPlan();
 
         // Use stable identities so a differently ordered read does not invalidate an otherwise unchanged plan.
-        var decision = W101TelemetryBridge.PlanTurnFromState(player,
+        var options = W101TelemetryBridge.PlanTurnOptionsFromState(player,
             facts.Enemies.OrderBy(enemy => enemy.SubjectId, StringComparer.Ordinal).Select(enemy => enemy.Model).ToArray(),
             playable.OrderBy(card => card.SubjectId, StringComparer.Ordinal).Select(card => card.Model).ToArray());
 
+        var decision = options.OrderByDescending(option => option.WinScore)
+            .ThenBy(option => option.PrimaryCard is null ? 1 : 0)
+            .ThenBy(option => playable.Find(card => card.Model == option.PrimaryCard)?.SubjectId, StringComparer.Ordinal)
+            .ThenBy(option => enemySlots.GetValueOrDefault(option.TargetSlot), StringComparer.Ordinal)
+            .First();
         if (decision.ActionType == "Pass")
             return TryPassPlan();
 

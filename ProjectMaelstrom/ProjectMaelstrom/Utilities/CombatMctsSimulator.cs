@@ -255,6 +255,15 @@ public sealed class CombatMctsSimulator
             return bestCandidate;
         }
 
+        // A new, free blade can prepare a later draw without delaying pip accumulation.
+        var setup = blades.Where(b => b.PipCost == 0 && b.ShadowPipCost == 0 && b.SchoolPipCost == 0 &&
+            double.IsFinite(b.BuffPercent) && b.BuffPercent > 0 && player.ActiveBlades is { } active &&
+            !active.Any(m => string.Equals(m.Name, b.Name, StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(b => b.BuffPercent).FirstOrDefault();
+        if (setup is not null)
+            return new SimulationTurnResult("BuffSetup", setup, null, player.BattleSlot, 0, 100, 2,
+                $"Prepare {setup.Name} while accumulating pips.");
+
         return new SimulationTurnResult(
             "Pass",
             null,
