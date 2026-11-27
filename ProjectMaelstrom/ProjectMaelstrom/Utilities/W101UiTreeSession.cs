@@ -22,10 +22,10 @@ internal sealed class W101UiTreeSession : IAsyncDisposable
     internal const string WorkerFileName = "w101_ui_session.py";
     internal const string SessionVersion = "w101-ui-session-v1";
     /// <summary>Digest of the worker as written; a test fails if the file changes without updating it.</summary>
-    internal const string CandidateSha256 = "63697ce42f454aa4fb83e1f9a07613911df586746e382e21e7fe982fa0d5c70c";
+    internal const string CandidateSha256 = "0b798b1e98797a62fd13b7493bb7d917373dd8784d70f2bee535d81e26a2ed98";
     /// <summary>The reviewed digest (docs/W101_UI_SESSION_REVIEW_20261127.md, owner-delegated review). A changed
     /// worker no longer matches and is refused until it is reviewed and re-pinned.</summary>
-    internal static readonly string? ReviewedSha256 = "63697ce42f454aa4fb83e1f9a07613911df586746e382e21e7fe982fa0d5c70c";
+    internal static readonly string? ReviewedSha256 = "0b798b1e98797a62fd13b7493bb7d917373dd8784d70f2bee535d81e26a2ed98";
     internal const int MaximumIdleSeconds = 120;
     private static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(8);

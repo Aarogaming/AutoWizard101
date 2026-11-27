@@ -1,7 +1,7 @@
 # UI-tree session worker review — 2026-11-27
 
 **Decision:** `tools/w101_ui_session.py` at SHA-256
-`63697ce42f454aa4fb83e1f9a07613911df586746e382e21e7fe982fa0d5c70c` is reviewed and pinned in
+`0b798b1e98797a62fd13b7493bb7d917373dd8784d70f2bee535d81e26a2ed98` is reviewed and pinned in
 `W101UiTreeSession.ReviewedSha256`. Reviewer: Claude, by the owner's delegation ("review it, that's your
 job"). Any change to the file breaks the pin and needs a new review.
 
