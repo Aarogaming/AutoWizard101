@@ -995,10 +995,40 @@ public class MaelstromUnifiedHostTests
         Assert.True(allowed.Executed);
         Assert.Equal("bazaar-ready", allowed.Reason);
 
-        // 4. Built-in onboard.route capability converts routes directly through router
+        // 4. Built-in onboard.route and onboard.templates capabilities work end-to-end
         var onboarded = await router.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest(
             "onboard.route", Context: "Krokotopia", RouteInput: "1, 2, 0, Oasis\n3, 4"));
         Assert.True(onboarded.Executed);
         Assert.Equal("onboarded:2-nodes", onboarded.Reason);
+
+        var tplDir = Path.Combine(Path.GetTempPath(), "maelstrom-onboard-tpl-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tplDir);
+        try
+        {
+            using var btn = new System.Drawing.Bitmap(24, 12);
+            using (var g = System.Drawing.Graphics.FromImage(btn))
+            {
+                g.Clear(System.Drawing.Color.Navy);
+                g.FillRectangle(System.Drawing.Brushes.Gold, 4, 3, 16, 6);
+            }
+            btn.Save(Path.Combine(tplDir, "confirm.png"), System.Drawing.Imaging.ImageFormat.Png);
+
+            using var screen = new System.Drawing.Bitmap(200, 120);
+            using (var g = System.Drawing.Graphics.FromImage(screen))
+            {
+                g.Clear(System.Drawing.Color.Black);
+                g.DrawImage(btn, new System.Drawing.Rectangle(120, 70, 24, 12));
+            }
+
+            var tplOutcome = await router.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest(
+                "onboard.templates", Context: "dialog", Frame: screen, AssetDirectory: tplDir));
+            Assert.True(tplOutcome.Executed);
+            Assert.Equal("onboarded:1-templates", tplOutcome.Reason);
+            Assert.True(registry.TryGet("dialog", "confirm", out _));
+        }
+        finally
+        {
+            if (Directory.Exists(tplDir)) Directory.Delete(tplDir, true);
+        }
     }
 }

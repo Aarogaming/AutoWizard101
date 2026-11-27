@@ -28,7 +28,10 @@ internal sealed record CapabilityRequest(
     Func<int, bool>? UntilSatisfied = null,
     bool AllowVlm = false,
     string? RouteInput = null,
-    string RouteFormat = "auto");
+    string RouteFormat = "auto",
+    string? AssetDirectory = null,
+    Size? ReferenceResolution = null,
+    Point? ReferencePoint = null);
 
 internal sealed record CapabilityOutcome(
     bool Executed,
@@ -128,6 +131,14 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("onboard.route", "Onboarding", false, "Import JSON/CSV/custom waypoints into native RouteBundle nodes."),
             (req, borrow, _, _) => Task.FromResult(RouteOnboardWaypoints(req, borrow)));
+
+        Registry.Register(
+            new("onboard.templates", "Onboarding", false, "Scan a PNG template directory and register matched controls into ContextAnchorRegistry."),
+            (req, borrow, _, _) => Task.FromResult(RouteOnboardTemplates(req, borrow)));
+
+        Registry.Register(
+            new("onboard.anchor", "Onboarding", false, "Normalize a fixed-resolution pixel coordinate and optionally distill a Tier 2 patch."),
+            (req, borrow, _, _) => Task.FromResult(RouteOnboardAnchor(req, borrow)));
     }
 
     internal async Task<CapabilityOutcome> DispatchAsync(CapabilityRequest request, CancellationToken token = default)
@@ -210,6 +221,24 @@ internal sealed class MaelstromCapabilityRouter
             return new(false, req.Capability, "missing-route-input", borrow);
         var bundle = Onboarding.ImportRoute(req.RouteInput, req.RouteFormat, req.Context);
         return new(true, req.Capability, $"onboarded:{bundle.Nodes.Count}-nodes", borrow, bundle);
+    }
+
+    private CapabilityOutcome RouteOnboardTemplates(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.AssetDirectory) || req.Frame is null)
+            return new(false, req.Capability, "missing-asset-directory-or-frame", borrow);
+        var hits = OnboardingRegistry.AddTemplatesFromDirectory(
+            req.AssetDirectory, req.Context, _hub.Vision.Anchors, req.Frame, borrow.TransitionEpoch);
+        return new(hits.Count > 0, req.Capability, $"onboarded:{hits.Count}-templates", _hub.Borrow(), hits);
+    }
+
+    private CapabilityOutcome RouteOnboardAnchor(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.Label) || req.ReferenceResolution is not { } res || req.ReferencePoint is not { } pt)
+            return new(false, req.Capability, "missing-label-resolution-or-point", borrow);
+        var norm = OnboardingRegistry.AddAnchor(
+            req.Context, req.Label, res, pt, _hub.Vision.Anchors, req.Frame, borrow.TransitionEpoch);
+        return new(true, req.Capability, "onboarded-anchor", _hub.Borrow(), norm);
     }
 
     private CapabilityOutcome RouteLearnDistill(CapabilityRequest req, DataBorrow borrow)
