@@ -1,8 +1,15 @@
+using System.Collections.Concurrent;
 using ProjectMaelstrom.Data;
 using ProjectMaelstrom.Utilities;
 using ProjectMaelstrom.Vision;
 
 namespace ProjectMaelstrom.Routing;
+
+internal sealed record CapabilityDescriptor(
+    string Name,
+    string Group,
+    bool RequiresFreshBorrow,
+    string Description);
 
 internal sealed record CapabilityRequest(
     string Capability,
@@ -14,6 +21,8 @@ internal sealed record CapabilityRequest(
     IReadOnlyList<string>? CandidateNodes = null,
     string? Goal = null,
     PointF? DistillPoint = null,
+    RectangleF? TrackBounds = null,
+    double Confidence = 0.90,
     Func<ContextAnchor, int, bool>? DispatchAtAnchor = null,
     Func<int, bool>? UntilSatisfied = null,
     bool AllowVlm = false);
@@ -26,17 +35,91 @@ internal sealed record CapabilityOutcome(
     object? Payload = null);
 
 /// <summary>
-/// Clean Output-side capability router (Navigation, Actions, Learning) + Vision queries.
-/// Enforces the Owner/Borrower invariant: every output capability must borrow fresh,
-/// non-loading, epoch-consistent truth from <see cref="MaelstromDataHub"/> before acting.
+/// Central capability registry mapping named capabilities to their descriptors and handlers.
+/// Enables dynamic registration, discovery, and uniform Owner/Borrower gating.
+/// </summary>
+internal sealed class MaelstromCapabilityRegistry
+{
+    private sealed record Entry(
+        CapabilityDescriptor Descriptor,
+        Func<CapabilityRequest, DataBorrow, long, CancellationToken, Task<CapabilityOutcome>> Handler);
+
+    private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
+
+    internal void Register(
+        CapabilityDescriptor descriptor,
+        Func<CapabilityRequest, DataBorrow, long, CancellationToken, Task<CapabilityOutcome>> handler)
+    {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        ArgumentNullException.ThrowIfNull(handler);
+        _entries[descriptor.Name] = new Entry(descriptor, handler);
+    }
+
+    internal IReadOnlyList<CapabilityDescriptor> List() =>
+        _entries.Values.Select(e => e.Descriptor).OrderBy(d => d.Name, StringComparer.Ordinal).ToList();
+
+    internal bool TryGet(
+        string capability,
+        out CapabilityDescriptor? descriptor,
+        out Func<CapabilityRequest, DataBorrow, long, CancellationToken, Task<CapabilityOutcome>>? handler)
+    {
+        if (_entries.TryGetValue(capability, out var entry))
+        {
+            descriptor = entry.Descriptor;
+            handler = entry.Handler;
+            return true;
+        }
+        descriptor = null;
+        handler = null;
+        return false;
+    }
+}
+
+/// <summary>
+/// Registry-backed Output/Query capability router (Vision, Data, Navigation, Actions, Learning).
+/// Enforces the Owner/Borrower invariant: any capability marked <c>RequiresFreshBorrow</c>
+/// must borrow fresh, non-loading, epoch-consistent truth from <see cref="MaelstromDataHub"/>.
 /// </summary>
 internal sealed class MaelstromCapabilityRouter
 {
     private readonly MaelstromDataHub _hub;
+    internal MaelstromCapabilityRegistry Registry { get; } = new();
 
     internal MaelstromCapabilityRouter(MaelstromDataHub hub)
     {
         _hub = hub ?? throw new ArgumentNullException(nameof(hub));
+        RegisterBuiltins();
+    }
+
+    private void RegisterBuiltins()
+    {
+        Registry.Register(
+            new("data.borrow", "Data", false, "Borrow an immutable, epoch-stamped truth snapshot from MaelstromDataHub."),
+            (_, borrow, _, _) => Task.FromResult(new CapabilityOutcome(true, "data.borrow", "borrowed", borrow, borrow)));
+
+        Registry.Register(
+            new("vision.resolve", "Vision", false, "Resolve control via Tier 1 UIA -> Tier 2a Anchor -> Tier 2b OCR -> optional Tier 3 VLM."),
+            RouteVisionResolveAsync);
+
+        Registry.Register(
+            new("vision.ground", "Vision", false, "Ground current location ('where am I') via UI-tree + optional zone-banner OCR."),
+            RouteVisionGroundAsync);
+
+        Registry.Register(
+            new("vision.track", "Vision", false, "Update moving entity tracklet and predict short-horizon center."),
+            (req, borrow, _, _) => Task.FromResult(RouteVisionTrack(req, borrow)));
+
+        Registry.Register(
+            new("nav.propose", "Navigation", true, "Propose epoch-fenced waypoint via VLM + RoutePlan + Tier 2 distillation."),
+            RouteNavigationProposeAsync);
+
+        Registry.Register(
+            new("action.bounded-click", "Actions", true, "Execute context-relative action bounded by live screen predicates."),
+            (req, borrow, _, _) => Task.FromResult(RouteBoundedAction(req, borrow)));
+
+        Registry.Register(
+            new("learn.distill", "Learning", false, "Crop and register a Tier 2 template patch from a normalized point."),
+            (req, borrow, _, _) => Task.FromResult(RouteLearnDistill(req, borrow)));
     }
 
     internal async Task<CapabilityOutcome> DispatchAsync(CapabilityRequest request, CancellationToken token = default)
@@ -45,20 +128,17 @@ internal sealed class MaelstromCapabilityRouter
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Capability);
 
         var borrow = _hub.Borrow();
-        long nowTicks = DateTime.UtcNow.Ticks;
+        if (!Registry.TryGet(request.Capability, out var descriptor, out var handler) || descriptor is null || handler is null)
+            return new CapabilityOutcome(false, request.Capability, $"unknown-capability:{request.Capability}", borrow);
 
-        return request.Capability switch
-        {
-            "vision.resolve" => await RouteVisionResolveAsync(request, borrow, token).ConfigureAwait(false),
-            "vision.ground" => await RouteVisionGroundAsync(request, borrow, token).ConfigureAwait(false),
-            "nav.propose" => await RouteNavigationProposeAsync(request, borrow, nowTicks, token).ConfigureAwait(false),
-            "action.bounded-click" => RouteBoundedAction(request, borrow, nowTicks),
-            "learn.distill" => RouteLearnDistill(request, borrow),
-            _ => new CapabilityOutcome(false, request.Capability, $"unknown-capability:{request.Capability}", borrow)
-        };
+        long nowTicks = DateTime.UtcNow.Ticks;
+        if (descriptor.RequiresFreshBorrow && !borrow.CanAct(nowTicks, borrow.TransitionEpoch))
+            return new CapabilityOutcome(false, request.Capability, "stale-or-loading-borrow", borrow);
+
+        return await handler(request, borrow, nowTicks, token).ConfigureAwait(false);
     }
 
-    private async Task<CapabilityOutcome> RouteVisionResolveAsync(CapabilityRequest req, DataBorrow borrow, CancellationToken token)
+    private async Task<CapabilityOutcome> RouteVisionResolveAsync(CapabilityRequest req, DataBorrow borrow, long _, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(req.Label))
             return new(false, req.Capability, "missing-label", borrow);
@@ -69,7 +149,7 @@ internal sealed class MaelstromCapabilityRouter
             : new(true, req.Capability, hit.TierRoute, _hub.Borrow(), hit);
     }
 
-    private async Task<CapabilityOutcome> RouteVisionGroundAsync(CapabilityRequest req, DataBorrow borrow, CancellationToken token)
+    private async Task<CapabilityOutcome> RouteVisionGroundAsync(CapabilityRequest req, DataBorrow borrow, long _, CancellationToken token)
     {
         var probe = await _hub.Vision.ProbeWhereAmIAsync(tree: null, frame: req.Frame, token: token).ConfigureAwait(false);
         return probe is null
@@ -77,10 +157,16 @@ internal sealed class MaelstromCapabilityRouter
             : new(true, req.Capability, probe.Source, _hub.Borrow(), probe);
     }
 
-    private async Task<CapabilityOutcome> RouteNavigationProposeAsync(CapabilityRequest req, DataBorrow borrow, long nowTicks, CancellationToken token)
+    private CapabilityOutcome RouteVisionTrack(CapabilityRequest req, DataBorrow borrow)
     {
-        if (!borrow.CanAct(nowTicks, borrow.TransitionEpoch))
-            return new(false, req.Capability, "stale-or-loading-borrow", borrow);
+        if (string.IsNullOrWhiteSpace(req.Label) || req.TrackBounds is not { } bounds)
+            return new(false, req.Capability, "missing-label-or-track-bounds", borrow);
+        var track = _hub.Vision.TrackEntity(req.Label, bounds, req.Confidence, DateTime.UtcNow.Ticks, req.Context);
+        return new(true, req.Capability, $"tracked:{track.TrackId}", _hub.Borrow(), track);
+    }
+
+    private async Task<CapabilityOutcome> RouteNavigationProposeAsync(CapabilityRequest req, DataBorrow borrow, long _, CancellationToken token)
+    {
         if (req.Frame is null || string.IsNullOrWhiteSpace(req.Goal) || req.CandidateNodes is null)
             return new(false, req.Capability, "missing-frame-goal-or-nodes", borrow);
 
@@ -91,10 +177,8 @@ internal sealed class MaelstromCapabilityRouter
             : new(true, req.Capability, $"nav-proposed:{proposal.DestinationNode}", _hub.Borrow(), proposal);
     }
 
-    private CapabilityOutcome RouteBoundedAction(CapabilityRequest req, DataBorrow borrow, long nowTicks)
+    private CapabilityOutcome RouteBoundedAction(CapabilityRequest req, DataBorrow borrow)
     {
-        if (!borrow.CanAct(nowTicks, borrow.TransitionEpoch))
-            return new(false, req.Capability, "stale-or-loading-borrow", borrow);
         if (req.Frame is null || req.Template is null || string.IsNullOrWhiteSpace(req.Label) ||
             req.DispatchAtAnchor is null || req.UntilSatisfied is null)
             return new(false, req.Capability, "missing-action-dependencies", borrow);

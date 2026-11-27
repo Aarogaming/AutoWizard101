@@ -208,7 +208,7 @@ internal sealed class W101GroundingSubscriber
     /// Advances the tiered clock scheduler by one step at <paramref name="nowMs"/>,
     /// executing only due, non-quiet checks and returning the current <see cref="GroundingSnapshot"/>.
     /// </summary>
-    internal GroundingSnapshot Step(double nowMs, JobDeckHost? host = null, string? jsonlSinkPath = null)
+    internal GroundingSnapshot Step(double nowMs, JobDeckHost? host = null, string? jsonlSinkPath = null, ProjectMaelstrom.Data.MaelstromDataHub? hub = null)
     {
         foreach (var slot in _slots)
             slot.TryRun(nowMs);
@@ -216,6 +216,8 @@ internal sealed class W101GroundingSubscriber
         var snapshot = Snapshot(DateTime.UtcNow.Ticks);
         if (host is not null && _latestTree is not null)
             host.IngestUiTreeObservation(_latestTree, "w101-grounding-subscriber");
+
+        hub?.PublishGrounding(snapshot);
 
         if (!string.IsNullOrWhiteSpace(jsonlSinkPath))
             AppendSnapshot(jsonlSinkPath, snapshot);

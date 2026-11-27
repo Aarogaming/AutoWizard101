@@ -156,7 +156,9 @@ internal sealed class JobDeckHost : IAsyncDisposable
                     "observe" => Observe(),
                     "actuate" => Actuate(args),
                     "borrow" => _dataHub.Borrow(),
+                    "capability-catalog" => _capabilityRouter.Registry.List(),
                     "route-capability" => RouteCapabilityFromDeck(args),
+                    "poll-stream" => PollSubscribedObservations(),
                     _ => throw new ArgumentException("Unknown deck command.")
                 };
                 return new(true, result);

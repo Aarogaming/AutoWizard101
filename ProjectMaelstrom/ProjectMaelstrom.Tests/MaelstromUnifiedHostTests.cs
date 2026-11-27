@@ -915,6 +915,26 @@ public class MaelstromUnifiedHostTests
                 context = "deck"
             })));
             Assert.True(capReply.Ok);
+
+            var catalogReply = host.Handle(new JobDeckRequest("capability-catalog", System.Text.Json.JsonSerializer.SerializeToElement(new { })));
+            Assert.True(catalogReply.Ok);
+            string catalogJson = System.Text.Json.JsonSerializer.Serialize(catalogReply.Result);
+            Assert.Contains("vision.track", catalogJson);
+            Assert.Contains("action.bounded-click", catalogJson);
+            Assert.Contains("nav.propose", catalogJson);
+            Assert.Contains("learn.distill", catalogJson);
+            Assert.Contains("data.borrow", catalogJson);
+
+            // Track an entity through the registry-backed router
+            var hub = new ProjectMaelstrom.Data.MaelstromDataHub();
+            var router = new ProjectMaelstrom.Routing.MaelstromCapabilityRouter(hub);
+            var trackOutcome = await router.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest(
+                "vision.track",
+                "world",
+                "lost-soul",
+                TrackBounds: new System.Drawing.RectangleF(0.25f, 0.35f, 0.08f, 0.12f)));
+            Assert.True(trackOutcome.Executed);
+            Assert.StartsWith("tracked:lost-soul-", trackOutcome.Reason);
         }
         finally
         {
