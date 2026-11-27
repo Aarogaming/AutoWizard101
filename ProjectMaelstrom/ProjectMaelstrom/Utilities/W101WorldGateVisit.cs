@@ -19,7 +19,8 @@ internal static class W101WorldGateVisit
     internal static bool MenuMatches(string text)
     {
         var normalized = string.Concat(text.ToUpperInvariant().Where(char.IsLetterOrDigit));
-        return normalized.Contains("SPIRALMAP") &&
+        return (normalized.Contains("SPIRALMAP") ||
+            normalized.Contains("SPIRAL") && normalized.Contains("AVAILABLEWORLDS")) &&
             normalized.Contains("GOTOWORLD") && normalized.Contains("EXIT");
     }
 
@@ -96,7 +97,19 @@ internal static class W101WorldGateVisit
                     }
                 }
             }
-            if (!closeOnly)
+            // A previous visit may have left the map open. Reuse it only after
+            // the same fresh tree, OCR and destination checks as a newly opened map.
+            var alreadyOpen = false;
+            if (options is { ReturnHome: false })
+            {
+                var check = Stage("existing-map");
+                var existing = await W101UiTreeOperation.ReadOwnedAsync(check, target, launch, 0, token).ConfigureAwait(false);
+                var existingTrace = Path.Combine(check.Directory, "read-00", "ui-observations.jsonl");
+                alreadyOpen = existing.Loading == false && existing.States.GetValueOrDefault("nativeIdle") == false &&
+                    W101CharacterOperation.VisibleControl(existingTrace, "spiralScene") &&
+                    W101CharacterOperation.VisibleControl(existingTrace, "teleportButton");
+            }
+            if (!closeOnly && !alreadyOpen)
             {
             var wake = await W101IdleCycleOperation.RunOwnedAsync(Stage("wake"), target, idleRuntime, token, "wake").ConfigureAwait(false);
             if (wake.State != OperationState.Completed) return wake;
@@ -175,7 +188,7 @@ internal static class W101WorldGateVisit
             {
                 if (after.Loading != false || !MenuMatches(text.Text) || options is not null && !W101TravelCard.SelectionVerified(trace, options.Destination))
                     return new(OperationState.Failed, "Selected destination menu changed; travel withheld.", [context.Directory]);
-                var go = text.Words.Where(w => w.Text.Equals("GO", StringComparison.OrdinalIgnoreCase) && w.Bounds.Top > geometry.Height * .75 && w.Bounds.Left > geometry.Width * .55).ToArray();
+                var go = text.Words.Where(w => (w.Text.Equals("GO", StringComparison.OrdinalIgnoreCase) || w.Text.Equals("GOTO", StringComparison.OrdinalIgnoreCase)) && w.Bounds.Top > geometry.Height * .75 && w.Bounds.Left > geometry.Width * .55).ToArray();
                 if (go.Length != 1) return new(OperationState.Unknown, "Unique Go To World control unavailable.", [context.Directory]);
                 var travel = await new PetDanceMenuInput(scope.Tag).DispatchAsync(new(PetDanceLifecycleAction.TravelWorldGate, true, "current-selected-world", go[0].Bounds),
                     target.Window, geometry, () => scope.Ready() && FrameTimeline.TimestampMs() - frame.CapturedMs < 2500, token, scope.Ready).ConfigureAwait(false);

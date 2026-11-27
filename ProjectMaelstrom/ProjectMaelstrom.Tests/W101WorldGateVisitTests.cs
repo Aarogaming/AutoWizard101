@@ -87,6 +87,8 @@ public sealed class W101WorldGateVisitTests
     [InlineData("SPIRAL MAP Available Worlds Wizard City Krokotopia EXIT Go To World", true)]
     [InlineData("SPIRAL MAP Available Worlds Zafaria Avalon EXIT Go To World", true)]
     [InlineData("SPIRAL MAP AVAILABLE WRLDS ZAFARIA EXIT GO TO WORLD'", true)]
+    [InlineData("SPIRAL HAP EXIT AVAILABLE WORLDS POLARIS GOTO WORLD", true)]
+    [InlineData("SPIRAL HAP EXIT POLARIS GOTO WORLD", false)]
     [InlineData("Wizard City", false)]
     [InlineData("Shop Mooshu Dragonspyre", false)]
     public void MenuNeedsPageIndependentHeadingAndControls(string text, bool expected) =>
