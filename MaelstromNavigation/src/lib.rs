@@ -8,6 +8,7 @@ pub mod geometry;
 pub mod influence;
 pub mod location;
 pub mod planner;
+pub mod prompt;
 pub mod qualification;
 pub mod steering;
 pub mod world;
@@ -22,6 +23,7 @@ pub use influence::{
 };
 pub use location::{join_location, CurrentLocation, ZoneFact};
 pub use planner::{choose_connector, route_legs, visited_zones, ConnectorCandidate, ZoneGraph};
+pub use prompt::{PromptDefinition, PromptRegistry};
 pub use qualification::{qualify, ConnectorEvidence, ConnectorQualification};
 pub use steering::{Pose2D, PurePursuit, SteeringCommand};
 pub use world::{build_influences, AttractionTarget, WorldInfluenceInput};
