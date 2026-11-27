@@ -16,12 +16,13 @@ give an explicit go for that specific run.** Single hook/controller owner rule a
   `tools/w101_hook_signature_scan.py` and the prebuilt Rust `maelstrom-runner --preflight`.
 - Ledger: 472 hypotheses — 458 `holds`, 10 `broken`, 4 `investigating`. Build is **not**
   promotable. Query: `python tools/hypothesis_ledger_cli.py status .local/hypothesis-ledger-12fe6958.json --build 12fe…`.
-- **New offline context for live runs (2026-11-26)**: world registry has 8 qualified `world.*`
-  entries (zones, aliases `Commons`/`Pet Dance`, Commons→Pavilion connector) in
-  `.local/live/world-registry.json`; `python tools/world_geocoder.py --registry <that> --text "<quest area>"`
+- **New offline context for live runs (2026-11-25/26)**: world registry now carries qualified
+  `world.*` entries — zones, aliases (`Commons`/`Pet Dance`), Commons→Pavilion connector, candidate
+  routes, and the exact-match `world.prompt.dance-game` ("Dance Game") for build `12fe…`, all in
+  `.local/live/world-registry.json`. `python tools/world_geocoder.py --registry <that> --text "<quest area>"`
   resolves destination text to canonical zones with confidence (1.0 alias, 0.9 leaf, unresolved
-  when ambiguous). Candidate route in `.local/live/navigation-plan-smoke.json`. Use these as
-  reference inputs — not authority — and re-verify target identity live.
+  when ambiguous). Use these as reference inputs — not authority — and re-verify target identity
+  live. Prompts gate arrival only through the native `W101NavigationPrompt` exact match.
 
 ## Live items in ROI order
 
