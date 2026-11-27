@@ -720,5 +720,31 @@ public sealed class W101CombatTurnOperationTests : IDisposable
         Assert.True(Report(receipt).GetProperty("turnVerified").GetBoolean());
     }
 
+    [Fact]
+    public void PlanningDiscardsUncastableHighCostCardWhenHandIsClogged()
+    {
+        var baseSnap = Snapshot(0, W101CombatPhase.Planning);
+        var controls = baseSnap.Controls.Where(c => c.Role != W101CombatControlRole.Card).ToList();
+        var hand = new List<W101CombatPlanningCard>();
+        for (int i = 0; i < 6; i++)
+        {
+            string subj = $"spell-instance-{i}";
+            controls.Add(new($"card-{i}", subj, W101CombatControlRole.Card, new(.1f + i * .1f, .7f, .08f, .2f), false));
+            hand.Add(new(subj, new($"Expensive-{i}", "Fire", "Attack", 6 + i, BaseDamage: 500, IsCastable: false, HandIndex: i),
+                W101CombatControlRole.Enemy));
+        }
+
+        var snap = baseSnap with { Controls = [.. controls] };
+        var player = new CombatantState("Wizard", "Fire", 800, 1000, 1, 0, IsClient: true, BattleSlot: 4,
+            ActiveBlades: [], ActiveShields: [], ActiveTraps: [], ActiveWeaknesses: []);
+        var enemy = new CombatantState("Mob", "Ice", 500, 500, 0, 0, BattleSlot: 1,
+            ActiveBlades: [], ActiveShields: [], ActiveTraps: [], ActiveWeaknesses: []);
+
+        var plan = W101CombatPlanning.Plan(snap, new(snap.Id, new("wizard-1", player), [new("combatant-1", enemy)], hand));
+        Assert.NotNull(plan);
+        Assert.Equal(W101CombatPlanKind.Discard, plan.Kind);
+        Assert.Equal("spell-instance-5", plan.ControlSubjectId);
+    }
+
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 }

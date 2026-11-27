@@ -65,15 +65,28 @@ internal static class W101CombatPlanning
         if (cardSubjects.Count != snapshot.Controls.Count(c => c.Role == W101CombatControlRole.Card))
             return null;
 
-        W101CombatTurnPlan? TryPassPlan()
+        W101CombatTurnPlan? TryPassOrCyclePlan()
         {
+            if (facts.Hand.Count >= 6)
+            {
+                int effectivePips = player.NormalPips + (player.PowerPips * 2);
+                var discardCandidate = facts.Hand
+                    .Where(c => !string.Equals(c.Model.SpellType, "Heal", StringComparison.OrdinalIgnoreCase) &&
+                                (!controls[c.SubjectId].Enabled || !c.Model.IsCastable || c.Model.PipCost > effectivePips))
+                    .OrderByDescending(c => c.Model.PipCost)
+                    .ThenBy(c => c.Model.HandIndex)
+                    .FirstOrDefault();
+                if (discardCandidate is not null)
+                    return new(snapshot.Id, W101CombatPlanKind.Discard, discardCandidate.SubjectId);
+            }
+
             var passes = snapshot.Controls.Where(c => c.Role == W101CombatControlRole.Pass && c.Enabled).Take(2).ToArray();
             var pass = passes.Length == 1 ? passes[0] : null;
             return pass is null ? null : new(snapshot.Id, W101CombatPlanKind.Pass, pass.SubjectId);
         }
 
         if (playable.Count == 0)
-            return facts.Hand.Any(c => controls[c.SubjectId].Enabled && c.Model.IsCastable) ? null : TryPassPlan();
+            return facts.Hand.Any(c => controls[c.SubjectId].Enabled && c.Model.IsCastable) ? null : TryPassOrCyclePlan();
 
         // Use stable identities so a differently ordered read does not invalidate an otherwise unchanged plan.
         var options = W101TelemetryBridge.PlanTurnOptionsFromState(player,
@@ -86,7 +99,7 @@ internal static class W101CombatPlanning
             .ThenBy(option => enemySlots.GetValueOrDefault(option.TargetSlot), StringComparer.Ordinal)
             .First();
         if (decision.ActionType == "Pass")
-            return TryPassPlan();
+            return TryPassOrCyclePlan();
 
         if (decision.PrimaryCard is null || !double.IsFinite(decision.ExpectedDamage))
             return null;
