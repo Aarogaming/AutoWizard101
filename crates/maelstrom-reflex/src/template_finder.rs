@@ -293,6 +293,7 @@ impl PixelRect {
 }
 
 /// Zero-GDI connected-component button-row locator over raw BGRA frame slices.
+/// The predicate receives pixels in the same B, G, R, A order as the frame.
 pub fn find_button_rows_bgra<F>(
     frame_bgra: &[u8],
     width: usize,
@@ -319,9 +320,9 @@ where
         for x in 0..w {
             let idx = (sy * width + x * step) * 4;
             mask[y * w + x] = matches_interior(
-                frame_bgra[idx + 2],
-                frame_bgra[idx + 1],
                 frame_bgra[idx],
+                frame_bgra[idx + 1],
+                frame_bgra[idx + 2],
                 frame_bgra[idx + 3],
             );
         }
@@ -590,6 +591,57 @@ mod tests {
         assert!((88..=92).contains(&hit.x));
         assert!((48..=52).contains(&hit.y));
         assert!(hit.confidence >= 0.85);
+    }
+
+    #[test]
+    fn locates_uniform_button_rows_in_bgra_frame() {
+        let (fw, fh) = (80usize, 40usize);
+        let mut frame = vec![0u8; fw * fh * 4];
+        for left in [10usize, 26, 42] {
+            for y in 8..14 {
+                for x in left..left + 12 {
+                    set_pixel(&mut frame, fw, x, y, 0, 0, 220);
+                }
+            }
+        }
+
+        let rows = find_button_rows_bgra(&frame, fw, fh, 3, |b, g, r, a| {
+            a == 255 && r > 200 && g < 40 && b < 40
+        });
+        assert_eq!(
+            vec![
+                PixelRect {
+                    left: 10,
+                    top: 8,
+                    right: 22,
+                    bottom: 14
+                },
+                PixelRect {
+                    left: 26,
+                    top: 8,
+                    right: 38,
+                    bottom: 14
+                },
+                PixelRect {
+                    left: 42,
+                    top: 8,
+                    right: 54,
+                    bottom: 14
+                },
+            ],
+            rows[0]
+        );
+        assert_eq!(1, rows.len());
+    }
+
+    #[test]
+    fn button_row_locator_rejects_unsupported_inputs() {
+        let frame = vec![0u8; 80 * 40 * 4];
+        let match_red = |b: u8, g: u8, r: u8, a: u8| a == 255 && r > 200 && g < 40 && b < 40;
+        assert!(find_button_rows_bgra(&frame, 80, 40, 1, match_red).is_empty());
+        assert!(find_button_rows_bgra(&frame, 80, 40, 17, match_red).is_empty());
+        assert!(find_button_rows_bgra(&frame, 3, 40, 3, match_red).is_empty());
+        assert!(find_button_rows_bgra(&frame[..100], 80, 40, 3, match_red).is_empty());
     }
 
     #[test]
