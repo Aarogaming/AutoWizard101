@@ -212,10 +212,7 @@ public static class W101TelemetryBridge
         ArgumentNullException.ThrowIfNull(enemies);
         ArgumentNullException.ThrowIfNull(handCards);
 
-        var schoolPips = new int[7];
-        int schoolPipIdx = SchoolPipIndex(player.School);
-        if (schoolPipIdx >= 0 && player.SchoolPips > 0)
-            schoolPips[schoolPipIdx] = Math.Min(255, player.SchoolPips);
+        var schoolPips = BuildSchoolPipsArray(player);
 
         var payload = new
         {
@@ -355,8 +352,8 @@ public static class W101TelemetryBridge
         if (enemies.Count == 0 || handCards.Count == 0)
             return null;
 
-        // An aggregate school-pip count cannot populate the seven school-specific Rust fields.
-        if (player.SchoolPips > 0)
+        // An aggregate school-pip count without a per-school breakdown cannot populate the seven school-specific Rust fields.
+        if (player.SchoolPips > 0 && player.SchoolPipBreakdown is null)
             return null;
 
         castableCards = handCards.Where(c => c.IsCastable).ToList();
@@ -364,10 +361,7 @@ public static class W101TelemetryBridge
             return null;
 
         double flatDamageBonus = Math.Max(0.0, player.FlatDamageBonus);
-        var schoolPips = new int[7];
-        int schoolPipIdx = SchoolPipIndex(player.School);
-        if (schoolPipIdx >= 0 && player.SchoolPips > 0)
-            schoolPips[schoolPipIdx] = Math.Min(255, player.SchoolPips);
+        var schoolPips = BuildSchoolPipsArray(player);
 
         var remainingEntries = (remainingDeck ?? [])
             .GroupBy(c => (c.SpellType, c.IsAoe, c.DoTRounds > 0 && c.DoTDamage > 0, c.BaseDamage, c.PipCost))
@@ -571,6 +565,25 @@ public static class W101TelemetryBridge
         "Fire" or "Ice" or "Storm" or "Myth" or "Life" or "Death" or "Balance" or "Sun" or "Star" or "Moon" or "Shadow" => school.Trim(),
         _ => "Balance",
     };
+
+    private static int[] BuildSchoolPipsArray(CombatantState player)
+    {
+        var schoolPips = new int[7];
+        if (player.SchoolPipBreakdown is { } breakdown)
+        {
+            foreach (var kv in breakdown)
+            {
+                int idx = SchoolPipIndex(kv.Key);
+                if (idx >= 0 && kv.Value > 0)
+                    schoolPips[idx] = Math.Min(255, schoolPips[idx] + kv.Value);
+            }
+            return schoolPips;
+        }
+        int schoolPipIdx = SchoolPipIndex(player.School);
+        if (schoolPipIdx >= 0 && player.SchoolPips > 0)
+            schoolPips[schoolPipIdx] = Math.Min(255, player.SchoolPips);
+        return schoolPips;
+    }
 
     private static int SchoolPipIndex(string? school) => school?.Trim() switch
     {

@@ -126,7 +126,10 @@ internal sealed class W101CombatInput
         p.GeometryId == _geometryId && p.Control is { Enabled: true } c && Text(c.Id) && Text(c.SubjectId) &&
         (p.ActionId switch
         {
-            W101CombatTurnOperation.SelectCard or W101CombatTurnOperation.DiscardCard => c.Role == W101CombatControlRole.Card,
+            W101CombatTurnOperation.SelectCard
+                or W101CombatTurnOperation.DiscardCard
+                or W101CombatTurnOperation.EnchantCard
+                or W101CombatTurnOperation.ApplyEnchant => c.Role == W101CombatControlRole.Card,
             W101CombatTurnOperation.SelectTarget => (c.Role is W101CombatControlRole.Enemy or W101CombatControlRole.Self) && c.Alive == true,
             W101CombatTurnOperation.Pass => c.Role == W101CombatControlRole.Pass,
             W101CombatTurnOperation.Flee => c.Role == W101CombatControlRole.Flee,

@@ -70,7 +70,7 @@ internal static class W101ModuleInput
     /// process instance. A successful send is a transport receipt, not an outcome.</summary>
     internal static bool Send(WizwalkerTarget target, string key, bool release)
     {
-        var code = key switch { "C" => (Virtual: 0x43u, Scan: 0x2Eu), "Q" => (Virtual: 0x51u, Scan: 0x10u), "P" => (Virtual: 0x50u, Scan: 0x19u), "N" => (Virtual: 0x4Eu, Scan: 0x31u), "END" => (Virtual: 0x23u, Scan: 0x14Fu), "HOME" => (Virtual: 0x24u, Scan: 0x147u), "X" => (Virtual: 0x58u, Scan: 0x2Du), "ESCAPE" => (Virtual: 0x1Bu, Scan: 0x01u), _ => default };
+        var code = key switch { "B" => (Virtual: 0x42u, Scan: 0x30u), "C" => (Virtual: 0x43u, Scan: 0x2Eu), "Q" => (Virtual: 0x51u, Scan: 0x10u), "P" => (Virtual: 0x50u, Scan: 0x19u), "N" => (Virtual: 0x4Eu, Scan: 0x31u), "SPACE" => (Virtual: 0x20u, Scan: 0x39u), "END" => (Virtual: 0x23u, Scan: 0x14Fu), "HOME" => (Virtual: 0x24u, Scan: 0x147u), "X" => (Virtual: 0x58u, Scan: 0x2Du), "ESCAPE" => (Virtual: 0x1Bu, Scan: 0x01u), _ => default };
         if (code.Virtual == 0 || !W101ControlScope.CanSendAddressedInput(target, release)) return false;
         var flags = (code.Scan << 16) | 1u | (release ? 0xC0000000u : 0u);
         return SendMessageTimeoutW((nint)target.Handle, release ? 0x101u : 0x100u,

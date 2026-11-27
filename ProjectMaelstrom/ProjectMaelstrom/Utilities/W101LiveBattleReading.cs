@@ -7,7 +7,8 @@ namespace ProjectMaelstrom.Utilities;
 /// <summary>Serial native combat observer. A frame is paired while its tree is live,
 /// then the worker must restore the client before any snapshot can be acted on.</summary>
 internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLaunch launch,
-    string wizard, string geometryId, Size clientSize, Func<bool> ready, string? reviewer = null)
+    string wizard, string geometryId, Size clientSize, Func<bool> ready, string? reviewer = null,
+    W101LiveCombatOptions? combatOptions = null)
 {
     private const long PairAgeTicks = TimeSpan.TicksPerMillisecond * 150;
     private const long SnapshotAgeTicks = TimeSpan.TicksPerSecond * 2;
@@ -111,8 +112,13 @@ internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLau
                     W101CombatTurnOperation.MatchesAction(observed, previous.Opening, previous.Choice);
                 GameExperiments.WriteAtomic(Path.Combine(previous.Directory, "prediction-followup.json"), new
                 {
-                    previous.Opening.Id, previous.Choice, observedRound = reading.Round, reading.Phase, reading.ObservedUtcTicks,
-                    participants = paired.Planning?.FieldCandidates?.Participants, attributableAction = matches ? observed : null
+                    previous.Opening.Id,
+                    previous.Choice,
+                    observedRound = reading.Round,
+                    reading.Phase,
+                    reading.ObservedUtcTicks,
+                    participants = paired.Planning?.FieldCandidates?.Participants,
+                    attributableAction = matches ? observed : null
                 });
                 _dispatchedChoice = null;
             }
@@ -147,16 +153,37 @@ internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLau
         var native = _plan;
         _plan = W101BattlePrediction.Choose(snapshot, _planning, native, advice);
         GameExperiments.WriteAtomic(Path.Combine(_planningDirectory, "prediction-receipt.json"),
-            new { snapshot.Id, snapshot.ObservedUtcTicks, context, forecast, native, chosen = _plan,
+            new
+            {
+                snapshot.Id,
+                snapshot.ObservedUtcTicks,
+                context,
+                forecast,
+                native,
+                chosen = _plan,
                 forecastStatus = reviewer is null ? "reviewer-unavailable" : forecast is null ? "reviewer-no-result" :
-                    advice is null ? "no-bound-advice" : "bound", dispatchVerified = false });
+                    advice is null ? "no-bound-advice" : "bound",
+                dispatchVerified = false
+            });
         return _plan;
     }
 
-    internal W101CombatTurnPlan? Plan(W101CombatSnapshot snapshot) => snapshot.Id == _planningId && _planning is not null
-        ? W101LiveBattlePlanning.Plan(snapshot, _planning, allowTargetedSelf: true, _fireCharmOutstanding,
-            snapshot.EncounterId is { } encounter && snapshot.Round is { } round && _discarded == (encounter, round),
-            allowTargetedEnemy: true) : null;
+    internal W101CombatTurnPlan? Plan(W101CombatSnapshot snapshot)
+    {
+        if (snapshot.Id != _planningId || _planning is null)
+            return null;
+        bool discardedThisRound = snapshot.EncounterId is { } encounter &&
+                                  snapshot.Round is { } round &&
+                                  _discarded == (encounter, round);
+        return W101LiveBattlePlanning.Plan(
+                   snapshot,
+                   _planning,
+                   allowTargetedSelf: true,
+                   _fireCharmOutstanding,
+                   discardedThisRound,
+                   allowTargetedEnemy: true)
+               ?? W101LiveCombatFactAdapter.Plan(snapshot, _planning, wizard, combatOptions);
+    }
 
     internal void RecordDispatch(W101CombatDispatch action, RoutineReceipt receipt)
     {
@@ -242,8 +269,11 @@ internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLau
 
     internal static bool CanConfirmFleeFor(W101CombatUiContext context, string wizard, string? expectedDuel)
     {
-        if (context is not { DuelCandidates: { Status: "matched", Phase: "planning", DuelId: { } duel },
-                FieldCandidates.Participants: { Length: >= 2 } participants } ||
+        if (context is not
+            {
+                DuelCandidates: { Status: "matched", Phase: "planning", DuelId: { } duel },
+                FieldCandidates.Participants: { Length: >= 2 } participants
+            } ||
             expectedDuel is not null && duel != expectedDuel || !W101CombatRuntime.ValidCandidates(context) ||
             !context.DuelCandidates.ParticipantOwnerIds.ToHashSet(StringComparer.Ordinal).SetEquals(participants.Select(p => p.OwnerId)) ||
             participants.Where(p => p.IsPlayer).ToArray() is not [{ Health: > 0, MaxHealth: > 0 } player] ||
@@ -314,8 +344,11 @@ internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLau
         Bitmap image, Rectangle client, long stamp, long frameTicks, CancellationToken token)
     {
         if (frameTicks - intent.SentUtcTicks is < 0 or > TimeSpan.TicksPerSecond * 32 ||
-            context is not { DuelCandidates: { Status: "matched", Phase: "planning", DuelId: { } encounter, Round: { } round } duel,
-                FieldCandidates: { } fields } || encounter != intent.Encounter || round != intent.Round ||
+            context is not
+            {
+                DuelCandidates: { Status: "matched", Phase: "planning", DuelId: { } encounter, Round: { } round } duel,
+                FieldCandidates: { } fields
+            } || encounter != intent.Encounter || round != intent.Round ||
             !W101CombatRuntime.ValidCandidates(context) || !duel.ParticipantOwnerIds.ToHashSet(StringComparer.Ordinal)
                 .SetEquals(fields.Participants.Select(participant => participant.OwnerId)) ||
             fields.Participants.Where(participant => participant.IsPlayer).ToArray() is not [{ Health: > 0 } self] ||
@@ -359,8 +392,11 @@ internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLau
     {
         if (treeTicks <= 0 || frameTicks <= 0 || Math.Abs(frameTicks - treeTicks) > PairAgeTicks ||
             !new Rectangle(Point.Empty, size).Contains(client) || client.Width <= 0 || client.Height <= 0 ||
-            context is not { DuelCandidates: { Status: "matched", Phase: "planning", Round: > 0 } duel,
-                FieldCandidates.Participants: { Length: >= 2 and <= 5 } participants } ||
+            context is not
+            {
+                DuelCandidates: { Status: "matched", Phase: "planning", Round: > 0 } duel,
+                FieldCandidates.Participants: { Length: >= 2 and <= 5 } participants
+            } ||
             !W101CombatRuntime.ValidCandidates(context) ||
             participants.SingleOrDefault(p => p.OwnerId == wizard) is not { IsPlayer: true, Health: > 0 } player ||
             participants.Any(p => p.OwnerId != wizard && (p.IsPlayer || p.TeamId == player.TeamId || p.Health is null)) ||

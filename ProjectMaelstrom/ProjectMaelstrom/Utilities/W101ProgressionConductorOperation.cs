@@ -1,0 +1,530 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using ProjectMaelstrom.Data;
+using ProjectMaelstrom.Routing;
+
+namespace ProjectMaelstrom.Utilities;
+
+/// <summary>
+/// Mutable cross-step session state carried across top-level E2E progression cycles
+/// for a single verified wizard session. Updated only after child operations report
+/// <see cref="OperationState.Completed"/>.
+/// </summary>
+internal sealed class W101ProgressionSessionState
+{
+    public string WizardSchool { get; set; } = "Fire";
+    public string ActiveDeckTag { get; set; } = "MobAoE";
+    public IReadOnlyList<CombatCardState> ActiveDeckCards { get; set; } = Array.Empty<CombatCardState>();
+    public double GearDamageBonus { get; set; }
+    public double ResistPercent { get; set; }
+    public double PiercePercent { get; set; }
+    public double CriticalRating { get; set; }
+    public bool HasFeintTrained { get; set; }
+    public bool HasSkyIronHasta { get; set; }
+    public int HighestSunEnchantBonus { get; set; }
+    public int MaxGold { get; set; } = 50_000;
+    public string? TargetEnemySchool { get; set; }
+    public HashSet<string> CompletedMilestones { get; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>
+/// Parsed Rust <c>ProgressionDecision</c> returned by <c>progression.evaluate</c>.
+/// </summary>
+internal sealed record W101ProgressionDecisionView(
+    string Stage,
+    string ActionKind,
+    JsonElement ActionPayload,
+    string Rationale);
+
+/// <summary>
+/// Trusted child-operation bindings invoked by <see cref="W101ProgressionConductorOperation"/>.
+/// Each callback executes a bounded operation under the shared <see cref="OperationContext"/>
+/// and <see cref="GameInputLease"/>, verifying its own post-conditions before returning.
+/// </summary>
+internal sealed record W101ProgressionRuntime(
+    Func<WizwalkerTarget, bool> IsCurrent,
+    Func<uint> Activity,
+    Func<WizwalkerTarget, uint, bool> Ready,
+    Func<DataBorrow> BorrowTruth,
+    Func<OperationContext, W101ProgressionDecisionView, W101ProgressionSessionState, CancellationToken, Task<OperationOutcome>> ExecuteStep,
+    Func<double> Clock,
+    Func<int, CancellationToken, Task> Delay,
+    MaelstromCapabilityRouter? Router = null);
+
+internal sealed record W101ProgressionLimits(
+    int MaximumCycles = 16,
+    int TimeoutSeconds = 300,
+    int PollMilliseconds = 250);
+
+/// <summary>
+/// Top-level Tutorial-to-Endgame progression conductor (<c>w101.progression-conductor</c>).
+/// Continuously projects <see cref="DataBorrow"/> truth from <see cref="MaelstromDataHub"/> into
+/// Rust <c>ProgressionSupervisor</c> (<c>progression.evaluate</c>), dispatches bounded child
+/// operations (tutorial, dialogue, deck swap, navigation, sigil, combat, vitals recovery,
+/// inventory/gold cleanup, milestone detours), and feeds verified state updates back into
+/// <see cref="W101ProgressionSessionState"/>.
+/// </summary>
+internal static partial class W101ProgressionConductorOperation
+{
+    internal const string Id = "w101.progression-conductor";
+    internal const string Version = "w101-progression-conductor-v1";
+
+    [GeneratedRegex(@"\((\d+)\s*(?:of|/)\s*(\d+)\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ProgressCounterRegex();
+
+    internal static PreparedDeckJob Prepare(
+        WizwalkerTarget target,
+        bool enableActions,
+        W101ProgressionRuntime runtime,
+        W101ProgressionSessionState? session = null,
+        W101ProgressionLimits? limits = null,
+        IReadOnlyDictionary<string, string>? sourcePins = null)
+    {
+        if (!enableActions)
+            throw new InvalidOperationException("Progression actions are disabled; enable the progression conductor explicitly.");
+        ArgumentNullException.ThrowIfNull(runtime);
+        limits ??= new();
+        if (limits.MaximumCycles is < 1 or > 64 || limits.TimeoutSeconds is < 5 or > 600 || limits.PollMilliseconds is < 50 or > 5000)
+            throw new InvalidDataException("Invalid progression cycle, timeout, or poll limit.");
+        if (target.Handle <= 0 || target.ProcessId <= 0 || target.StartedUtcTicks <= 0 ||
+            target.ProcessName != "WizardGraphicalClient" || !Path.IsPathFullyQualified(target.ImagePath) ||
+            target.ImageSha256 is not { Length: 64 } || !target.ImageSha256.All(Uri.IsHexDigit) || !runtime.IsCurrent(target))
+            throw new InvalidOperationException("Select the exact current Wizard101 process instance.");
+
+        var pins = sourcePins?.ToDictionary(p => p.Key, p => p.Value, StringComparer.OrdinalIgnoreCase)
+            ?? new(StringComparer.OrdinalIgnoreCase);
+        pins[Path.GetFullPath(target.ImagePath)] = target.ImageSha256;
+        var request = OperationRequestSnapshot.Freeze(new(
+            Guid.NewGuid().ToString("N"),
+            Id,
+            Version,
+            limits.TimeoutSeconds + 5,
+            true,
+            W101QuestStep.TargetBinding(target),
+            pins));
+        var activeSession = session ?? new W101ProgressionSessionState();
+        var frozenLimits = limits;
+        return new(request, (context, token) => RunAsync(context, target, runtime, activeSession, frozenLimits, token));
+    }
+
+    /// <summary>
+    /// Projects an immutable <see cref="DataBorrow"/> snapshot + session continuity state into
+    /// the JSON request schema expected by Rust <c>ProgressionSupervisor::evaluate</c>.
+    /// </summary>
+    internal static string BuildProgressionRequestFromBorrow(DataBorrow borrow, W101ProgressionSessionState? session = null)
+    {
+        session ??= new W101ProgressionSessionState();
+        var facts = borrow.LatestFacts?.Values;
+
+        int level = Math.Max(1, ReadIntFact(facts, "wizard.level") ?? 1);
+        int currentGold = Math.Max(0, ReadIntFact(facts, "gold.current") ?? 0);
+        int maxGold = Math.Max(50_000, session.MaxGold);
+
+        double healthRatio = ResolveRatio(facts, "health", "health.max", "health.percent", defaultRatio: 1.0);
+        double manaRatio = ResolveRatio(facts, "mana", "mana.max", "mana.percent", defaultRatio: 1.0);
+        int potions = Math.Max(0, (int)Math.Floor(ReadDoubleFact(facts, "potions") ?? 0.0));
+
+        int backpackMax = Math.Max(1, ReadIntFact(facts, "inventory.capacity") ?? 80);
+        bool backpackFull = ReadBoolFact(facts, "inventory.full") ?? false;
+        int backpackUsed = ReadIntFact(facts, "inventory")
+            ?? (backpackFull ? backpackMax : 0);
+
+        bool dialogueOpen = ReadBoolFact(facts, "dialogue") ?? false;
+        bool nativeIdle = ReadBoolFact(facts, "nativeIdle") ?? false;
+        bool inCombat = borrow.MetaTags.Any(t => t.Equals("combat", StringComparison.OrdinalIgnoreCase) ||
+                                                 t.Equals("in_combat", StringComparison.OrdinalIgnoreCase));
+        bool inDungeon = borrow.MetaTags.Any(t => t.Equals("dungeon", StringComparison.OrdinalIgnoreCase) ||
+                                                  t.Equals("instance", StringComparison.OrdinalIgnoreCase));
+        string? tutorialPrompt = borrow.MetaTags
+            .FirstOrDefault(t => t.StartsWith("tutorial:", StringComparison.OrdinalIgnoreCase))
+            ?.Substring("tutorial:".Length);
+        bool tutorialActive = !string.IsNullOrWhiteSpace(tutorialPrompt) ||
+                              borrow.MetaTags.Any(t => t.Equals("tutorial", StringComparison.OrdinalIgnoreCase));
+
+        bool isSafeZone = nativeIdle ||
+                          (borrow.Location is { } loc &&
+                           (loc.Contains("Commons", StringComparison.OrdinalIgnoreCase) ||
+                            loc.Contains("Ravenwood", StringComparison.OrdinalIgnoreCase) ||
+                            loc.Contains("Bazaar", StringComparison.OrdinalIgnoreCase) ||
+                            loc.Contains("Home", StringComparison.OrdinalIgnoreCase)));
+
+        object? activeQuest = BuildQuestFactFromFacts(facts, borrow.Location);
+
+        var contextObj = new
+        {
+            level,
+            school = NormalizeSchool(session.WizardSchool),
+            tutorial_active = tutorialActive,
+            tutorial_prompt_id = tutorialPrompt,
+            dialogue_open = dialogueOpen,
+            in_combat = inCombat,
+            in_dungeon_instance = inDungeon,
+            is_safe_from_mobs = isSafeZone && !inCombat,
+            health_ratio = Math.Clamp(healthRatio, 0.0, 1.0),
+            mana_ratio = Math.Clamp(manaRatio, 0.0, 1.0),
+            potions_available = potions,
+            backpack_used = Math.Max(0, backpackUsed),
+            backpack_max = backpackMax,
+            current_gold = currentGold,
+            max_gold = maxGold,
+            active_deck_tag = NormalizeDeckTag(session.ActiveDeckTag),
+            gear_damage_bonus = Math.Max(0.0, session.GearDamageBonus),
+            has_feint_trained = session.HasFeintTrained || session.CompletedMilestones.Contains("TrainFeintLv26"),
+            has_sky_iron_hasta = session.HasSkyIronHasta || session.CompletedMilestones.Contains("FarmSkyIronHastaLv30"),
+            highest_sun_enchant_bonus = Math.Max(0, session.HighestSunEnchantBonus),
+            target_enemy_school = string.IsNullOrWhiteSpace(session.TargetEnemySchool) ? null : NormalizeSchool(session.TargetEnemySchool),
+            active_quest = activeQuest,
+        };
+
+        return JsonSerializer.Serialize(new { context = contextObj });
+    }
+
+    internal static W101ProgressionDecisionView? ParseDecisionJson(string decisionJson)
+    {
+        if (string.IsNullOrWhiteSpace(decisionJson))
+            return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(decisionJson);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("error", out _))
+                return null;
+            string stage = root.TryGetProperty("stage", out var sEl) ? (sEl.GetString() ?? "Unknown") : "Unknown";
+            string rationale = root.TryGetProperty("rationale", out var rEl) ? (rEl.GetString() ?? string.Empty) : string.Empty;
+            if (!root.TryGetProperty("action", out var actionEl))
+                return null;
+
+            if (actionEl.ValueKind == JsonValueKind.String)
+            {
+                string unitAction = actionEl.GetString() ?? "IdleAwaitQuest";
+                return new W101ProgressionDecisionView(stage, unitAction, actionEl.Clone(), rationale);
+            }
+            if (actionEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in actionEl.EnumerateObject())
+                {
+                    return new W101ProgressionDecisionView(stage, prop.Name, prop.Value.Clone(), rationale);
+                }
+            }
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<OperationOutcome> RunAsync(
+        OperationContext context,
+        WizwalkerTarget target,
+        W101ProgressionRuntime runtime,
+        W101ProgressionSessionState session,
+        W101ProgressionLimits limits,
+        CancellationToken cancellation)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(limits.TimeoutSeconds));
+        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellation, deadline.Token);
+        var token = bounded.Token;
+
+        double started = runtime.Clock();
+        uint baseline = runtime.Activity();
+        string reportPath = Path.Combine(context.Directory, "progression-conductor.json");
+        var cycleRecords = new List<object>();
+        var state = OperationState.Completed;
+        string reason = "progression-cycle-budget-completed";
+
+        bool Ready() =>
+            !token.IsCancellationRequested &&
+            context.Request.WritesGame &&
+            !context.Request.DelegatedInput &&
+            context.Input is { CanDispatch: true } &&
+            ReferenceEquals(context.Input, GameInputLease.Current) &&
+            runtime.IsCurrent(target) &&
+            runtime.Activity() == baseline &&
+            runtime.Ready(target, baseline) &&
+            double.IsFinite(started) &&
+            double.IsFinite(runtime.Clock()) &&
+            runtime.Clock() >= started &&
+            runtime.Clock() - started < limits.TimeoutSeconds * 1000.0;
+
+        try
+        {
+            for (int cycle = 1; cycle <= limits.MaximumCycles; cycle++)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!Ready())
+                {
+                    state = OperationState.Failed;
+                    reason = "progression-target-owner-or-activity-changed";
+                    break;
+                }
+
+                var borrow = runtime.BorrowTruth();
+                if (borrow.Loading)
+                {
+                    cycleRecords.Add(new { cycle, status = "waiting-loading", epoch = borrow.TransitionEpoch });
+                    await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);
+                    continue;
+                }
+
+                string reqJson = BuildProgressionRequestFromBorrow(borrow, session);
+                string decisionJson;
+                if (runtime.Router is not null)
+                {
+                    var routed = await runtime.Router.DispatchAsync(
+                        new CapabilityRequest("progression.evaluate", CombatTurnRequestJson: reqJson),
+                        token).ConfigureAwait(false);
+                    decisionJson = routed.Payload as string ?? string.Empty;
+                }
+                else
+                {
+                    decisionJson = MaelstromRustBridge.EvaluateProgressionJson(reqJson);
+                }
+
+                var decision = ParseDecisionJson(decisionJson);
+                if (decision is null)
+                {
+                    state = OperationState.Failed;
+                    reason = "progression-evaluation-unavailable";
+                    break;
+                }
+
+                if (decision.ActionKind == "IdleAwaitQuest")
+                {
+                    cycleRecords.Add(new
+                    {
+                        cycle,
+                        stage = decision.Stage,
+                        action = decision.ActionKind,
+                        rationale = decision.Rationale,
+                        outcome = "idle-await-quest",
+                    });
+                    state = OperationState.Completed;
+                    reason = "progression-idle-await-quest";
+                    break;
+                }
+
+                var stepFolder = Path.Combine(context.Directory, $"step-{cycle:D3}-{decision.ActionKind}");
+                Directory.CreateDirectory(stepFolder);
+                var childContext = context with { Directory = stepFolder };
+
+                var stepOutcome = await runtime.ExecuteStep(childContext, decision, session, token).ConfigureAwait(false);
+                bool cleanupOk = context.Input?.RecoveryRequired != true;
+
+                if (stepOutcome.State == OperationState.Completed && cleanupOk)
+                {
+                    ApplyPostStepContinuity(decision, session);
+                }
+
+                cycleRecords.Add(new
+                {
+                    cycle,
+                    stage = decision.Stage,
+                    action = decision.ActionKind,
+                    rationale = decision.Rationale,
+                    stepState = stepOutcome.State,
+                    stepMessage = stepOutcome.Message,
+                    cleanupConfirmed = cleanupOk,
+                });
+
+                if (!cleanupOk || stepOutcome.State == OperationState.CleanupFailed)
+                {
+                    state = OperationState.CleanupFailed;
+                    reason = "progression-step-cleanup-failed";
+                    break;
+                }
+                if (stepOutcome.State != OperationState.Completed)
+                {
+                    state = stepOutcome.State;
+                    reason = $"progression-step-{decision.ActionKind}:{stepOutcome.Message}";
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            state = deadline.IsCancellationRequested ? OperationState.TimedOut : OperationState.Cancelled;
+            reason = deadline.IsCancellationRequested ? "progression-deadline-exceeded" : "progression-cancelled";
+        }
+        catch (Exception ex)
+        {
+            state = cycleRecords.Count > 0 ? OperationState.Unknown : OperationState.Failed;
+            reason = ex.Message.Length <= 300 ? ex.Message : ex.Message[..300];
+        }
+
+        if (context.Input?.RecoveryRequired == true)
+        {
+            state = OperationState.CleanupFailed;
+            reason = "progression-input-recovery-required";
+        }
+
+        GameExperiments.WriteAtomic(reportPath, new
+        {
+            schemaVersion = 1,
+            operationId = context.Request.Id,
+            target,
+            state,
+            reason,
+            activeDeckTag = session.ActiveDeckTag,
+            completedMilestones = session.CompletedMilestones.OrderBy(m => m, StringComparer.Ordinal).ToArray(),
+            cycles = cycleRecords,
+            cleanupConfirmed = context.Input?.RecoveryRequired != true,
+            elapsedMs = runtime.Clock() - started,
+        });
+
+        return new OperationOutcome(state, reason, [reportPath]);
+    }
+
+    private static void ApplyPostStepContinuity(W101ProgressionDecisionView decision, W101ProgressionSessionState session)
+    {
+        if (decision.ActionKind == "SwapDeckProfile" &&
+            decision.ActionPayload.ValueKind == JsonValueKind.Object &&
+            decision.ActionPayload.TryGetProperty("to", out var toEl) &&
+            toEl.GetString() is { Length: > 0 } newTag)
+        {
+            session.ActiveDeckTag = newTag;
+        }
+        else if (decision.ActionKind == "TakeMilestoneDetour" &&
+                 decision.ActionPayload.ValueKind == JsonValueKind.Object &&
+                 decision.ActionPayload.TryGetProperty("milestone", out var msEl) &&
+                 msEl.GetString() is { Length: > 0 } milestone)
+        {
+            session.CompletedMilestones.Add(milestone);
+            if (milestone == "TrainFeintLv26") session.HasFeintTrained = true;
+            else if (milestone == "FarmSkyIronHastaLv30") session.HasSkyIronHasta = true;
+            else if (milestone == "TrainGargantuanLv50") session.HighestSunEnchantBonus = Math.Max(session.HighestSunEnchantBonus, 225);
+            else if (milestone == "TrainColossalLv64") session.HighestSunEnchantBonus = Math.Max(session.HighestSunEnchantBonus, 275);
+            else if (milestone == "TrainEpicLv110") session.HighestSunEnchantBonus = Math.Max(session.HighestSunEnchantBonus, 300);
+        }
+    }
+
+    private static object? BuildQuestFactFromFacts(IReadOnlyDictionary<string, JsonElement>? facts, string? fallbackZone)
+    {
+        string? rawObjective = ReadStringFact(facts, "quest.objective");
+        string? rawAction = ReadStringFact(facts, "quest.action");
+        string? rawArea = ReadStringFact(facts, "quest.area");
+        string? rawTarget = ReadStringFact(facts, "quest.target");
+
+        if (string.IsNullOrWhiteSpace(rawObjective) && string.IsNullOrWhiteSpace(rawAction))
+            return null;
+
+        string objectiveText = rawObjective ?? $"{rawAction} {rawTarget} in {rawArea}".Trim();
+        string zone = !string.IsNullOrWhiteSpace(rawArea) ? rawArea : (fallbackZone ?? "WizardCity");
+        string target = !string.IsNullOrWhiteSpace(rawTarget) ? rawTarget : objectiveText;
+
+        int currentCount = 0;
+        int requiredCount = 1;
+        if (ProgressCounterRegex().Match(objectiveText) is { Success: true } m &&
+            int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int cur) &&
+            int.TryParse(m.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int req) &&
+            req > 0)
+        {
+            currentCount = Math.Clamp(cur, 0, req);
+            requiredCount = req;
+        }
+
+        string archetype = ClassifyArchetype(rawAction, objectiveText);
+        return new
+        {
+            quest_title = objectiveText,
+            is_mainline = true,
+            archetype,
+            target_entity_or_landmark = target,
+            target_zone = zone,
+            current_count = currentCount,
+            required_count = requiredCount,
+            fallback_bearing_deg = (double?)null,
+        };
+    }
+
+    private static string ClassifyArchetype(string? action, string objectiveText)
+    {
+        string probe = $"{action} {objectiveText}";
+        if (probe.Contains("Talk", StringComparison.OrdinalIgnoreCase) ||
+            probe.Contains("Speak", StringComparison.OrdinalIgnoreCase))
+            return "TalkToNpc";
+        if (probe.Contains("Enter", StringComparison.OrdinalIgnoreCase) ||
+            probe.Contains("Sigil", StringComparison.OrdinalIgnoreCase) ||
+            probe.Contains("Dungeon", StringComparison.OrdinalIgnoreCase) ||
+            probe.Contains("Olympus", StringComparison.OrdinalIgnoreCase) ||
+            probe.Contains("Tower", StringComparison.OrdinalIgnoreCase))
+            return "BossSigilInstance";
+        if (probe.Contains("Defeat", StringComparison.OrdinalIgnoreCase) ||
+            probe.Contains("Battle", StringComparison.OrdinalIgnoreCase))
+        {
+            return probe.Contains("Collect", StringComparison.OrdinalIgnoreCase)
+                ? "DefeatAndCollect"
+                : "DefeatCount";
+        }
+        if (probe.Contains("Collect", StringComparison.OrdinalIgnoreCase) ||
+            probe.Contains("Find", StringComparison.OrdinalIgnoreCase) ||
+            probe.Contains("Use", StringComparison.OrdinalIgnoreCase))
+            return "InteractGather";
+        if (probe.Contains("Go to", StringComparison.OrdinalIgnoreCase) ||
+            probe.Contains("Explore", StringComparison.OrdinalIgnoreCase) ||
+            probe.Contains("Locate", StringComparison.OrdinalIgnoreCase))
+            return "ExploreLandmark";
+        return "TalkToNpc";
+    }
+
+    private static double ResolveRatio(
+        IReadOnlyDictionary<string, JsonElement>? facts,
+        string currentKey,
+        string maxKey,
+        string pctKey,
+        double defaultRatio)
+    {
+        if (ReadDoubleFact(facts, currentKey) is { } cur && ReadDoubleFact(facts, maxKey) is > 0 and var max)
+            return Math.Clamp(cur / max, 0.0, 1.0);
+        if (ReadDoubleFact(facts, pctKey) is { } pct)
+            return pct > 1.0 ? Math.Clamp(pct / 100.0, 0.0, 1.0) : Math.Clamp(pct, 0.0, 1.0);
+        return defaultRatio;
+    }
+
+    private static int? ReadIntFact(IReadOnlyDictionary<string, JsonElement>? facts, string key) =>
+        ReadDoubleFact(facts, key) is { } v ? (int)Math.Round(v) : null;
+
+    private static double? ReadDoubleFact(IReadOnlyDictionary<string, JsonElement>? facts, string key)
+    {
+        if (facts is null || !facts.TryGetValue(key, out var el))
+            return null;
+        if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out double d) && double.IsFinite(d))
+            return d;
+        if (el.ValueKind == JsonValueKind.String &&
+            double.TryParse(el.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double sd) &&
+            double.IsFinite(sd))
+            return sd;
+        return null;
+    }
+
+    private static bool? ReadBoolFact(IReadOnlyDictionary<string, JsonElement>? facts, string key)
+    {
+        if (facts is null || !facts.TryGetValue(key, out var el))
+            return null;
+        return el.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.String when bool.TryParse(el.GetString(), out bool b) => b,
+            _ => null,
+        };
+    }
+
+    private static string? ReadStringFact(IReadOnlyDictionary<string, JsonElement>? facts, string key) =>
+        facts is not null && facts.TryGetValue(key, out var el) && el.ValueKind == JsonValueKind.String
+            ? el.GetString()
+            : null;
+
+    private static string NormalizeSchool(string? school) => school?.Trim() switch
+    {
+        "Fire" or "Ice" or "Storm" or "Myth" or "Life" or "Death" or "Balance" => school.Trim(),
+        _ => "Fire",
+    };
+
+    private static string NormalizeDeckTag(string? tag) => tag?.Trim() switch
+    {
+        "MobAoE" or "BossFeint" or "SchoolPrism" => tag.Trim(),
+        _ => "MobAoE",
+    };
+}

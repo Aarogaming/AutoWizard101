@@ -128,6 +128,13 @@ internal sealed class MaelstromDataHub : IDisposable
         return borrow;
     }
 
+    internal DataBorrow PublishFacts(JobFacts facts)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        OnDataServiceFacts(facts);
+        return Borrow();
+    }
+
     internal DataBorrow PublishCombatKnowledgePack(string? combatKnowledgeJson)
     {
         DataBorrow borrow;

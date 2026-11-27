@@ -49,7 +49,8 @@ public record CombatantState(
     IReadOnlyList<CombatModifier>? ActiveBlades = null,
     IReadOnlyList<CombatModifier>? ActiveShields = null,
     IReadOnlyList<CombatModifier>? ActiveTraps = null,
-    IReadOnlyList<CombatModifier>? ActiveWeaknesses = null);
+    IReadOnlyList<CombatModifier>? ActiveWeaknesses = null,
+    IReadOnlyDictionary<string, int>? SchoolPipBreakdown = null);
 
 public record SimulationTurnResult(
     string ActionType, // "LethalStrike", "BuffSetup", "EmergencyHeal", "EnchantCast", "Pass"

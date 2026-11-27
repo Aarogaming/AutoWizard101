@@ -422,10 +422,11 @@ internal sealed class MaelstromCapabilityRouter
 
     private CapabilityOutcome RouteProgressionEvaluate(CapabilityRequest req, DataBorrow borrow)
     {
-        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
-            return new(false, req.Capability, "missing-progression-request-json", borrow);
+        string payload = !string.IsNullOrWhiteSpace(req.CombatTurnRequestJson)
+            ? req.CombatTurnRequestJson
+            : W101ProgressionConductorOperation.BuildProgressionRequestFromBorrow(borrow);
 
-        string decisionJson = MaelstromRustBridge.EvaluateProgressionJson(req.CombatTurnRequestJson);
+        string decisionJson = MaelstromRustBridge.EvaluateProgressionJson(payload);
         bool ok = !string.IsNullOrWhiteSpace(decisionJson) && !decisionJson.Contains("\"error\"", StringComparison.Ordinal);
         return new(ok, req.Capability, ok ? "evaluated-progression" : "progression-eval-failed", borrow, decisionJson);
     }
