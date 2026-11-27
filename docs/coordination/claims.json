@@ -6134,7 +6134,7 @@
         "docs/W101_REACTION_LATENCY_HARNESS.md"
       ],
       "notes": "2026-11-25: released — superseded by G6_DRIVER_REAL_01 (driver un-stubbed).",
-      "release_note": "Superseded by G6_DRIVER_REAL_01; harness doc retained by plan claim."
+      "release_note": "Superseded by G6_DRIVER_REAL_01; harness doc retained by plan claim. Evidence: commit 9c3b5233."
     },
     {
       "task_id": "G9_SECOND_GAME_START_01",
@@ -6157,7 +6157,7 @@
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101PackActionBinder.cs"
       ],
       "notes": "2026-11-24 rolling G10: bind W101PackAdapterOperation to the shared scheduler via Submit(scheduler,...) pattern (IGameAdapter), keep RunOnceAsync offline one-shot; new admission tests. AUTHORITY: code+tests. NOT AUTHORIZED: live runs, other agents files, releasing. Also fixes latent binder gap: Bind now populates Bound (loader->operation dispatch chain). | 2026-11-25: released; file now owned by G10-WRITE-PATH-01 (write-capable shape).",
-      "release_note": "Superseded by G10-WRITE-PATH-01 (write-capable operation shape)."
+      "release_note": "Superseded by G10-WRITE-PATH-01 (write-capable operation shape). Evidence: commit 9c3b5233."
     },
     {
       "task_id": "G4_FACADE_01",
@@ -6259,7 +6259,7 @@
         "docs/W101_COMBAT_EVAL_COMPARE.md"
       ],
       "notes": "2026-11-25 M1: combat audit + engine comparison/reconciliation. | 2026-11-25: comparison test file handed to COMBAT-ENGINE-SETTLE-M3 (M3 supersedes M1 on that path). | comparison doc handed to M3. | Released 2026-11-25: superseded by COMBAT-ENGINE-SETTLE-M3 (doc+tests now owned there).",
-      "release_note": "Superseded by COMBAT-ENGINE-SETTLE-M3 (unit pins + parity dumps)."
+      "release_note": "Superseded by COMBAT-ENGINE-SETTLE-M3 (unit pins + parity dumps). Evidence: commit 9c3b5233."
     },
     {
       "task_id": "COMBAT-M2-OBSERVE-01",
@@ -6327,7 +6327,7 @@
         "tools/tests/test_wizard_onboarding.py"
       ],
       "notes": "2026-11-25: auto-populate WizardProfile from reviewed identity (characterKey) + backend stats (school/level) when available; fails closed with reason otherwise (no invented values). 4/4 stdlib tests, black clean, CLI smoke ok + written profile validates. AUTHORITY: tool+tests. NOT AUTHORIZED: live extraction, hooks, fabricating backend data. | 2026-11-25: superseded by BACKEND-REGISTRY-01 (auto-populate now ingests into registry).",
-      "release_note": "Superseded by BACKEND-REGISTRY-01 (auto-populate now ingests into registry)."
+      "release_note": "Superseded by BACKEND-REGISTRY-01 (auto-populate now ingests into registry). Evidence: commit 9c3b5233."
     },
     {
       "task_id": "BACKEND-REGISTRY-01",
@@ -6446,7 +6446,7 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/DodgeAdapterTests.cs"
       ],
       "notes": "2026-11-25: Dodge implementations of the four IGame* seams with injected trusted bindings; 5/5 tests, format/analyzers clean. AUTHORITY: code+tests. NOT AUTHORIZED: live attach, input lease, gameplay outcomes. | 2026-11-25: released; Dodge seam files now owned by G4-NEUTRAL-IDENTITY-01 (neutral service refactor).",
-      "release_note": "Superseded by G4-NEUTRAL-IDENTITY-01; Dodge seam files now consume GameIdentityService."
+      "release_note": "Superseded by G4-NEUTRAL-IDENTITY-01; Dodge seam files now consume GameIdentityService. Evidence: commit 9c3b5233."
     },
     {
       "task_id": "HYPOTHESIS-LEDGER-CLI-01",
@@ -6972,9 +6972,15 @@
       "owned_paths": [
         "crates/maelstrom-platform/Cargo.toml",
         "crates/maelstrom-platform/src/cli_session.rs",
-        "crates/maelstrom-fallback/src/bin/maelstrom-goal-plan.rs"
+        "crates/maelstrom-fallback/src/bin/maelstrom-goal-plan.rs",
+        "docs/coordination/results/RUST-PARITY-31.md",
+        "docs/coordination/results/RUST-WAYPOINT-CONFORMANCE-34.md",
+        "docs/coordination/results/W101-CLIENT-ACTION-SURFACE-AUDIT-01.md",
+        "docs/coordination/results/GEM-DANCE-AUDIT-71.md",
+        "docs/coordination/results/GEM-ROUTE-PROVENANCE-83.md",
+        "docs/coordination/results/RUST-CONFORMANCE-32.md"
       ],
-      "notes": "Green full workspace: add platform serde/windows feature deps, adapt stale IntentDecomposer callers, accept unsupported contributor goals as empty candidate plans. cargo test --workspace green."
+      "notes": "Green full workspace: add platform serde/windows feature deps, adapt stale IntentDecomposer callers, accept unsupported contributor goals as empty candidate plans. cargo test --workspace green. Claim-evidence gate clean: stale cited paths updated after navigation moves; release notes given commit markers."
     },
     {
       "task_id": "OFFLINE-UI-PIN-01",

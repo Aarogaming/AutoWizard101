@@ -13,7 +13,7 @@
 - **Source Paths**:
   - `ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDanceLifecycle.cs` (lines 82–86)
   - `ProjectMaelstrom/ProjectMaelstrom/Resources/Macros/commons-to-pet-pavilion.macro.json`
-  - `ProjectMaelstrom/ProjectMaelstrom/Modules/NavigationKnowledge.cs`
+  - `MaelstromNavigation/bridge/csharp/NavigationKnowledge.cs`
 - **Current Behavior**:
   - `PetDanceLifecycle` models `PetDanceScene.OutsideNoSigil` requiring `_options.ApproachRouteQualified == true` and non-empty `ApproachRouteId`, producing proposal `PetDanceLifecycleAction.ApproachRoute`.
 - **Integration Gaps & Missing Edges**:
