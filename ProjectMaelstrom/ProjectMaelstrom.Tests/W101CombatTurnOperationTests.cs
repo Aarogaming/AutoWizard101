@@ -638,5 +638,37 @@ public sealed class W101CombatTurnOperationTests : IDisposable
         Assert.Equal("card-discarded-observed", Report(receipt).GetProperty("reason").GetString());
     }
 
+    [Fact]
+    public void PlanningSupportsBuffSetupAoeAndPassWithContextualModifiers()
+    {
+        var snap = Snapshot(0, W101CombatPhase.Planning);
+        var player = new CombatantState("Wizard", "Fire", 800, 1000, 2, 1, IsClient: true, BattleSlot: 4,
+            ActiveBlades: [new("Fireblade", "Fire", 35, "Blade")],
+            ActiveShields: [], ActiveTraps: [], ActiveWeaknesses: []);
+        var boss = new CombatantState("Boss", "Ice", 2500, 2500, 0, 0, IsBoss: true, BattleSlot: 1,
+            ActiveBlades: [], ActiveShields: [new("Tower Shield", "Ice", 50, "Shield")],
+            ActiveTraps: [], ActiveWeaknesses: []);
+
+        var bladeFacts = new W101CombatPlanningFacts(snap.Id, new("wizard-1", player), [new("combatant-1", boss)],
+            [new("spell-instance-1", new("Wild Blade", "Fire", "Blade", 0, BuffPercent: 45, HandIndex: 0), W101CombatControlRole.Self)]);
+        var bladePlan = W101CombatPlanning.Plan(snap, bladeFacts);
+        Assert.NotNull(bladePlan);
+        Assert.Equal(W101CombatPlanKind.Card, bladePlan.Kind);
+        Assert.Equal("wizard-1", bladePlan.TargetSubjectId);
+
+        var aoeFacts = new W101CombatPlanningFacts(snap.Id, new("wizard-1", player), [new("combatant-1", boss)],
+            [new("spell-instance-1", new("Meteor Strike", "Fire", "Attack", 4, BaseDamage: 320, IsAoe: true, HandIndex: 0), W101CombatControlRole.Enemy)]);
+        var aoePlan = W101CombatPlanning.Plan(snap, aoeFacts);
+        Assert.NotNull(aoePlan);
+        Assert.Equal(W101CombatPlanKind.Card, aoePlan.Kind);
+        Assert.Null(aoePlan.TargetSubjectId);
+
+        var emptyFacts = new W101CombatPlanningFacts(snap.Id, new("wizard-1", player), [new("combatant-1", boss)],
+            [new("spell-instance-1", new("Phoenix", "Fire", "Attack", 5, BaseDamage: 500, IsCastable: false, HandIndex: 0), W101CombatControlRole.Enemy)]);
+        var passPlan = W101CombatPlanning.Plan(snap, emptyFacts);
+        Assert.NotNull(passPlan);
+        Assert.Equal(W101CombatPlanKind.Pass, passPlan.Kind);
+    }
+
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 }

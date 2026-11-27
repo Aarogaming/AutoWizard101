@@ -10,7 +10,7 @@ internal sealed record W101CombatPlanningFacts(string SnapshotId, W101CombatPlan
     IReadOnlyList<W101CombatPlanningParticipant> Enemies, IReadOnlyList<W101CombatPlanningCard> Hand);
 
 /// <summary>Translates a supported evaluator decision to semantic controls without input or game access.
-/// The initial scope is ordinary, aimed, same-school direct attacks and targeted self heals.</summary>
+/// Supports aimed attacks, AoE attacks, DoTs, self-heals, blades, shields, traps, and Pass.</summary>
 internal static class W101CombatPlanning
 {
     internal static W101CombatTurnPlan? Plan(W101CombatSnapshot snapshot, W101CombatPlanningFacts? facts)
@@ -57,17 +57,27 @@ internal static class W101CombatPlanning
                 !Bound(card.SubjectId, W101CombatControlRole.Card, living: false) ||
                 !cardSlots.Add(card.Model.HandIndex) || !cardSubjects.Add(card.SubjectId))
                 return null;
-            if (controls[card.SubjectId].Enabled && SupportedCard(card, player))
+            if (controls[card.SubjectId].Enabled && SupportedCard(card))
                 playable.Add(card);
         }
-        if (playable.Count == 0)
-            return null;
 
-        // The evaluator prefers the first viable lethal. Use stable identities so a
-        // differently ordered read does not invalidate an otherwise unchanged plan.
+        W101CombatTurnPlan? TryPassPlan()
+        {
+            var pass = snapshot.Controls.SingleOrDefault(c => c.Role == W101CombatControlRole.Pass && c.Enabled);
+            return pass is null ? null : new(snapshot.Id, W101CombatPlanKind.Pass, pass.SubjectId);
+        }
+
+        if (playable.Count == 0)
+            return TryPassPlan();
+
+        // Use stable identities so a differently ordered read does not invalidate an otherwise unchanged plan.
         var decision = W101TelemetryBridge.PlanTurnFromState(player,
             facts.Enemies.OrderBy(enemy => enemy.SubjectId, StringComparer.Ordinal).Select(enemy => enemy.Model).ToArray(),
             playable.OrderBy(card => card.SubjectId, StringComparer.Ordinal).Select(card => card.Model).ToArray());
+
+        if (decision.ActionType == "Pass")
+            return TryPassPlan();
+
         if (decision.PrimaryCard is null || decision.SecondaryEnchantCard is not null || !double.IsFinite(decision.ExpectedDamage))
             return null;
 
@@ -75,41 +85,69 @@ internal static class W101CombatPlanning
         if (selected is null)
             return null;
 
+        if (decision.ActionType == "LethalStrike" && selected.Model.IsAoe && selected.TargetRole == W101CombatControlRole.Enemy)
+            return new(snapshot.Id, W101CombatPlanKind.Card, selected.SubjectId);
+
         string? target = null;
         if (decision.ActionType == "LethalStrike" && selected.TargetRole == W101CombatControlRole.Enemy)
             enemySlots.TryGetValue(decision.TargetSlot, out target);
         else if (decision.ActionType == "EmergencyHeal" && selected.TargetRole == W101CombatControlRole.Self &&
             decision.TargetSlot == player.BattleSlot)
             target = facts.Player.SubjectId;
+        else if (decision.ActionType == "BuffSetup")
+        {
+            if (selected.Model.SpellType is "Blade" or "Shield" && selected.TargetRole == W101CombatControlRole.Self &&
+                decision.TargetSlot == player.BattleSlot)
+                target = facts.Player.SubjectId;
+            else if (selected.Model.SpellType == "Trap" && selected.TargetRole == W101CombatControlRole.Enemy)
+                enemySlots.TryGetValue(decision.TargetSlot, out target);
+        }
+
         return target is null ? null : new(snapshot.Id, W101CombatPlanKind.Card, selected.SubjectId, target);
     }
 
     private static bool SupportedParticipant(W101CombatPlanningParticipant participant, bool self)
     {
-        if (participant?.Model is not { } model || model.IsClient != self || model.IsBoss ||
+        if (participant?.Model is not { } model || model.IsClient != self || (self && model.IsBoss) ||
             string.IsNullOrWhiteSpace(model.Name) || string.IsNullOrWhiteSpace(model.School) ||
             model.CurrentHp <= 0 || model.MaxHp < model.CurrentHp || model.NormalPips is < 0 or > 7 ||
             model.PowerPips is < 0 or > 7 || model.NormalPips + model.PowerPips > 7 ||
-            model.SchoolPips != 0 || model.ShadowPips is < 0 or > 2 ||
+            model.SchoolPips is < 0 or > 7 || model.ShadowPips is < 0 or > 2 ||
             !ValidPercent(model.GearDamageBonus) || !ValidPercent(model.ResistPercent) ||
-            !ValidPercent(model.PiercePercent) || model.FlatDamageBonus != 0 || model.FlatResist != 0 ||
-            model.ActiveBlades is not { Count: 0 } || model.ActiveShields is not { Count: 0 } ||
-            model.ActiveTraps is not { Count: 0 } || model.ActiveWeaknesses is not { Count: 0 })
+            !ValidPercent(model.PiercePercent) || !ValidPercent(model.FlatDamageBonus) || !ValidPercent(model.FlatResist) ||
+            !ValidModifiers(model.ActiveBlades) || !ValidModifiers(model.ActiveShields) ||
+            !ValidModifiers(model.ActiveTraps) || !ValidModifiers(model.ActiveWeaknesses))
             return false;
         return self ? model.BattleSlot is >= 4 and <= 7 : model.BattleSlot is >= 0 and <= 3;
     }
 
-    private static bool SupportedCard(W101CombatPlanningCard card, CombatantState player)
+    private static bool SupportedCard(W101CombatPlanningCard card)
     {
         var model = card.Model;
-        return model.IsCastable && !model.IsAoe && !model.IsDpp && model.DoTDamage == 0 && model.DoTRounds == 0 &&
-            model.SchoolPipCost == 0 && model.ShadowPipCost == 0 && model.PipCost is >= 0 and <= 14 &&
-            ValidPercent(model.PiercePercent) && !string.IsNullOrWhiteSpace(model.Name) && model.School == player.School &&
-            (model.SpellType == "Attack" && card.TargetRole == W101CombatControlRole.Enemy &&
-                double.IsFinite(model.BaseDamage) && model.BaseDamage > 0 && model.HealAmount == 0 ||
-             model.SpellType == "Heal" && card.TargetRole == W101CombatControlRole.Self &&
-                double.IsFinite(model.HealAmount) && model.HealAmount > 0 && model.BaseDamage == 0);
+        if (!model.IsCastable || model.IsDpp || model.DoTDamage < 0 || model.DoTRounds < 0 ||
+            model.SchoolPipCost < 0 || model.ShadowPipCost < 0 || model.PipCost is < 0 or > 14 ||
+            !ValidPercent(model.PiercePercent) || string.IsNullOrWhiteSpace(model.Name) ||
+            string.IsNullOrWhiteSpace(model.School))
+            return false;
+
+        return model.SpellType switch
+        {
+            "Attack" => card.TargetRole == W101CombatControlRole.Enemy &&
+                        ((double.IsFinite(model.BaseDamage) && model.BaseDamage > 0) || model.DoTDamage > 0) &&
+                        model.HealAmount == 0,
+            "Heal" => card.TargetRole == W101CombatControlRole.Self &&
+                      double.IsFinite(model.HealAmount) && model.HealAmount > 0 && model.BaseDamage == 0,
+            "Blade" or "Shield" => card.TargetRole == W101CombatControlRole.Self &&
+                                   double.IsFinite(model.BuffPercent) && model.BuffPercent > 0,
+            "Trap" => card.TargetRole == W101CombatControlRole.Enemy &&
+                      ((double.IsFinite(model.BuffPercent) && model.BuffPercent > 0) ||
+                       (double.IsFinite(model.TrapPercent) && model.TrapPercent > 0)),
+            _ => false,
+        };
     }
+
+    private static bool ValidModifiers(IReadOnlyList<CombatModifier>? modifiers) =>
+        modifiers is not null && modifiers.All(m => m is not null && double.IsFinite(m.Percent));
 
     private static bool ValidPercent(double value) => double.IsFinite(value) && value >= 0;
 }
