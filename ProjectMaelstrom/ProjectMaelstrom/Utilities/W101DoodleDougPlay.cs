@@ -351,6 +351,7 @@ internal static class W101DoodleDougPlay
         var skyStrip = SkyStripBounds(geometry);
         double boardSeenMs = double.NaN, boardLostSince = double.NaN;
         var memory = new Memory();
+        var timing = new LoopTiming();
         var binding = new RoutineBinding(owner.Request.Target, $"capture-{geometry.Width}x{geometry.Height}", owner.Request.Id);
         using var endProbe = new FairgroundsEndProbe();
 
@@ -407,6 +408,7 @@ internal static class W101DoodleDougPlay
                 }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
                 if (board is null) continue;
+                var readDone = FrameTimeline.TimestampMs();
                 frames++;
                 if (board.Doug is not null) { dougFrames++; lastDougMs = stamp; }
 
@@ -430,12 +432,14 @@ internal static class W101DoodleDougPlay
                 var planFrame = new ModuleVisualFrame(frameHash, stamp, geometry, binding, "selected-window-capture");
                 if (!covered && boardVisible) memory.ObserveGems(stamp, board.Gems.Count);
                 var step = covered || !boardVisible ? null : Choose(board, FrameTimeline.TimestampMs(), memory, planFrame);
+                var decided = FrameTimeline.TimestampMs();
                 if (samples.Count < 6000)
                     samples.Add(new { t = Math.Round(stamp - origin), d = board.Doug, g = board.Gems.Count, e = board.Enemies.Count,
                         dirt = Math.Round(board.DirtFraction, 2), sky = Math.Round(skyShare, 2), b = memory.BombsLeft, a = step?.Key });
-                if (step is null) continue;
+                if (step is null) { timing.Record(stamp, readDone, decided); continue; }
                 var result = await pulse.RunAsync(target, clientSize, step.Key, step.HoldMs, stamp, token,
                     maximumCaptureAgeMs: FreshMs + 60, allowJump: true).ConfigureAwait(false);
+                timing.Record(stamp, readDone, decided, result.Status is "dispatched" ? FrameTimeline.TimestampMs() : null);
                 if (receipts.Count < 6000) receipts.Add(new { t = Math.Round(stamp - origin), step.Key, result.Status, result.Reason });
                 if (result.Status is "dispatched") { if (step.Bomb) bombs++; else moves++; }
                 else if (result.Status is "release-failed" or "release-retried" || result.Reason is "escape")
@@ -452,7 +456,7 @@ internal static class W101DoodleDougPlay
             GameExperiments.WriteAtomic(path, new { reason, natural, grid, frames, dougFrames, moves, bombs,
                 bombsLeft = memory.BombsLeft, levelRefills = memory.Refills,
                 pauses = gate.Pauses, pausedMs = Math.Round(gate.PausedMs),
-                durationMs = Math.Round(FrameTimeline.TimestampMs() - origin), receipts, samples });
+                durationMs = Math.Round(FrameTimeline.TimestampMs() - origin), timing = timing.Summary(), receipts, samples });
         }
         return new(frames, natural);
     }

@@ -256,6 +256,7 @@ internal static class W101SkullRidersPlay
         var natural = false;
         Rectangle? arena = null;
         var policy = new Policy();
+        var timing = new LoopTiming();
         double lastStamp = after, lastPlayerMs = after, lowSkySince = double.NaN, lastSnapshotMs = double.NegativeInfinity;
         var snapshots = 0;
         var sampleIndex = 0;
@@ -357,13 +358,15 @@ internal static class W101SkullRidersPlay
                     var (planned, flight) = FlightPlan(read, bounds.Size, planFrame, now, policy);
                     step = local is { Fire: true } ? local : planned ? flight : local;
                 }
+                var decided = FrameTimeline.TimestampMs();
                 // Keep the whole round: every frame at first, then every 10th.
                 if (samples.Count < 6000 && (sampleIndex++ < 2000 || sampleIndex % 10 == 0 || step is not null))
                     samples.Add(new { t = Math.Round(stamp - origin), p = read.Player, e = read.Enemies.Count,
                         sky = Math.Round(read.SkyFraction, 2), a = step?.Key });
-                if (step is null) continue;
+                if (step is null) { timing.Record(stamp, now, decided); continue; }
                 var result = await pulse.RunAsync(target, clientSize, step.Key, step.HoldMs, stamp, token,
                     maximumCaptureAgeMs: FreshMs + 60, allowJump: true).ConfigureAwait(false);
+                timing.Record(stamp, now, decided, result.Status is "dispatched" ? FrameTimeline.TimestampMs() : null);
                 if (receipts.Count < 4000) receipts.Add(new { t = Math.Round(stamp - origin), step.Key, result.Status, result.Reason });
                 if (result.Status is "dispatched")
                 {
@@ -384,7 +387,7 @@ internal static class W101SkullRidersPlay
         finally
         {
             GameExperiments.WriteAtomic(path, new { reason, natural, arena, frames, playerFrames, flaps, fires, pauses = gate.Pauses, pausedMs = Math.Round(gate.PausedMs),
-                durationMs = Math.Round(FrameTimeline.TimestampMs() - origin), receipts, samples });
+                durationMs = Math.Round(FrameTimeline.TimestampMs() - origin), timing = timing.Summary(), receipts, samples });
         }
         return new(frames, natural);
     }

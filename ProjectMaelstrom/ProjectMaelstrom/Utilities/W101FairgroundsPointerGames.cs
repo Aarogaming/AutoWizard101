@@ -146,6 +146,7 @@ internal sealed class PointerGamePlayer(PointerGameCalibration calibration) : IF
         var natural = false;
         var reason = "gameplay-window-ended";
         double lastStamp = context.AfterPlayMs;
+        var timing = new LoopTiming();
         using var endProbe = new FairgroundsEndProbe();
         try
         {
@@ -163,6 +164,7 @@ internal sealed class PointerGamePlayer(PointerGameCalibration calibration) : IF
                 if (!owned) { reason = stop!; break; }
                 PointerIntent? intent = null;
                 var panel = false;
+                double captured = double.NaN;
                 using var readTime = CancellationTokenSource.CreateLinkedTokenSource(token);
                 readTime.CancelAfter(500);
                 try
@@ -172,6 +174,7 @@ internal sealed class PointerGamePlayer(PointerGameCalibration calibration) : IF
                         var stamp = frame.Stamp.CapturedMs;
                         if (stamp <= lastStamp || FrameTimeline.TimestampMs() - stamp is < 0 or > FreshMs) return ValueTask.CompletedTask;
                         lastStamp = stamp;
+                        captured = stamp;
                         panel = endProbe.PanelShown(frame, stamp);
                         if (panel || frame.Copy(CaptureView.Real) is not { } image) return ValueTask.CompletedTask;
                         using (image)
@@ -189,11 +192,14 @@ internal sealed class PointerGamePlayer(PointerGameCalibration calibration) : IF
                 }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
                 if (panel) { natural = true; reason = "end-panel"; break; }
-                if (intent is null || !gate.Owned()) continue;
+                // Reading and deciding happen together inside the frame callback.
+                var decided = FrameTimeline.TimestampMs();
+                if (intent is null || !gate.Owned()) { timing.Record(captured, decided, decided); continue; }
                 var id = $"{Game.Id}-{++inputs}";
                 var receipt = intent.HoldMs is { } hold
                     ? await pointer.ChargeReleaseAsync(id, intent.Point, hold, token).ConfigureAwait(false)
                     : await pointer.ClickAsync(id, intent.Point, intent.Right, token).ConfigureAwait(false);
+                timing.Record(captured, decided, decided, receipt is { Accepted: true } ? FrameTimeline.TimestampMs() : null);
                 receipts.Add(new { id, action = intent.ActionId, x = intent.Point.X, y = intent.Point.Y, right = intent.Right, hold = intent.HoldMs, accepted = receipt?.Accepted });
                 if (receipt is not { Accepted: true, InputReleased: true }) { reason = "pointer-rejected"; break; }
             }
@@ -201,7 +207,7 @@ internal sealed class PointerGamePlayer(PointerGameCalibration calibration) : IF
         finally
         {
             File.WriteAllText(Path.Combine(owner.Directory, $"{Game.Id}-play.json"), System.Text.Json.JsonSerializer.Serialize(
-                new { game = Game.Id, reason, frames, inputs, natural, pauses = gate.Pauses, receipts }));
+                new { game = Game.Id, reason, frames, inputs, natural, pauses = gate.Pauses, timing = timing.Summary(), receipts }));
         }
         return new(frames, natural);
     }
