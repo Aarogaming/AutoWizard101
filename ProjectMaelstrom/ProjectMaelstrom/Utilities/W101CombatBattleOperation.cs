@@ -181,8 +181,10 @@ internal static class W101CombatBattleOperation
                 var nextRoundWithoutAction = outcome.State == OperationState.Unknown &&
                     reason == W101CombatTurnOperation.NextRoundWithoutAction && !verified && !actionVerified &&
                     evidence.GetProperty("roundAdvanced").GetBoolean() && final?.Phase == W101CombatPhase.Planning;
+                var cardDiscarded = outcome.State == OperationState.Completed && verified &&
+                    reason == "card-discarded-observed" && final?.Phase == W101CombatPhase.Planning;
                 if (outcome.State != OperationState.Completed && !nextRoundWithoutAction) { state = outcome.State; break; }
-                if ((!nextRoundWithoutAction && (!verified || !actionVerified)) || scopeFailure is not null ||
+                if ((!nextRoundWithoutAction && !cardDiscarded && (!verified || !actionVerified)) || scopeFailure is not null ||
                     totalDispatches == dispatchesBefore || final is null ||
                     final.EncounterId != encounter || final.GeometryId != geometry)
                     throw new InvalidDataException("combat-battle-turn-outcome-unverified");

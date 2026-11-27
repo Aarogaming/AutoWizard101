@@ -546,5 +546,49 @@ public sealed class W101CombatBattleOperationTests : IDisposable
         Assert.Empty(_read); Assert.Empty(_sent);
     }
 
+    [Fact]
+    public async Task VerifiedDiscardCyclesIntoSameRoundAttackAndVictory()
+    {
+        var phases = new (W101CombatPhase, int)[]
+        {
+            (W101CombatPhase.Planning, 1),
+            (W101CombatPhase.Planning, 1),
+            (W101CombatPhase.Planning, 1),
+            (W101CombatPhase.Planning, 1),
+            (W101CombatPhase.Planning, 1),
+            (W101CombatPhase.Victory, 1)
+        };
+        var runtime = Runtime(phases,
+            alter: (snapshot, index) =>
+            {
+                var controls = snapshot.Controls.ToList();
+                if (index < 2)
+                {
+                    controls.Add(new("dead-" + index, "dead-card", W101CombatControlRole.Card, new(.2f, .7f, .1f, .2f), false));
+                    return snapshot with { Controls = [.. controls] };
+                }
+                if (index == 5)
+                {
+                    return snapshot with
+                    {
+                        ActionObserved = new(1, "wizard-1", W101CombatActionOutcome.SpellCast, "spell-round-1", null, snapshot.ObservedUtcTicks)
+                    };
+                }
+                return snapshot;
+            },
+            plan: snapshot => snapshot.Controls.Any(c => c.SubjectId == "dead-card")
+                ? new(snapshot.Id, W101CombatPlanKind.Discard, "dead-card")
+                : new(snapshot.Id, W101CombatPlanKind.Card, "spell-round-1"),
+            observeActions: false);
+
+        var receipt = await Run(runtime);
+
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.Equal(2, _sent.Count);
+        Assert.Equal(W101CombatTurnOperation.DiscardCard, _sent[0].ActionId);
+        Assert.Equal(W101CombatTurnOperation.SelectCard, _sent[1].ActionId);
+        Assert.True(Report(receipt).GetProperty("battleVerified").GetBoolean());
+    }
+
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 }
