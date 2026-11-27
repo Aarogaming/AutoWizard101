@@ -123,3 +123,13 @@ one; caller-supplied traces are preserved. Every receipt therefore carries quali
 Python zone-plan legs. No coordinates are invented; all routes are candidate geometry. 3/3 tests;
 real smoke converted the saved Commons→Pavilion leg. This is an interchange contract — it does not
 retire or rewire the three implementations (that needs owner scope).
+
+## Post-audit remediation 6 (preparation) — DONE (2026-11-26)
+
+`tools/check_desktop_package.py` parses the packaging owner's `scripts/build_desktop.ps1`
+read-only (the `tools/$name` copy loop, not ffmpeg/docs loops), verifies all 13 listed tools exist,
+and reports 6 absent backend/check tools with reasons (catalog parity, G2 gates, G11 authoring flow,
+post-patch gate, board check). It does **not** edit the build script or copy files; the packaging
+owner decides what to add. 3/3 tests; real script smoke reports no missing files, exit 0. G11
+actually packaging those tools still needs coordination because the build script is owned by
+another agent.
