@@ -7260,6 +7260,17 @@
         "tools/tests/test_local_gate.py"
       ],
       "notes": "Offline gate parity: local gate runs CI board/claim/response checks and builds the navigation bridge before Python tests; stale navigation claim paths reconciled. No live work. Claims board updated under coordinator ownership."
+    },
+    {
+      "task_id": "REFLEX-PURE-SEAMS-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "crates/maelstrom-reflex/src/onnx_detector.rs",
+        "crates/maelstrom-reflex/src/audio_capture.rs"
+      ],
+      "notes": "Offline seam cleanup: honest docs and pure decoder/Goertzel tests; no audio-device probe, ONNX session, capture or live work."
     }
   ]
 }
