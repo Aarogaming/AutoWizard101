@@ -31,3 +31,17 @@ The raid replay returned one name at 1280, then recovered enlarged Satyr and gra
 Append `--catalog <joined-catalog.json>` to a saved-hand review (optionally after reduced width and expected count). The report includes the catalog journal digest and preserves one observation and candidate list per visible card. Lookup uses the exact localized display name, ignoring case, across spell and treasure records. Each candidate retains its archive member and available decoded fields. An unrecognized name has an empty list. Candidate count alone never identifies the hand instance or its playability. The chosen archive snapshot must be supplied by the caller.
 
 The Twoface 319-second frame produced 11 candidates for gray Reshuffle and six for colored Pixie. A separate encounter at 599 seconds produced six for gray Pixie and 32 for each of two gray Immolates. Receipts are catalog-319.json and catalog-review-599.json in the replay folder. The artwork pack still covers five spell names; this lookup adds candidate metadata to recognized artwork.
+
+## Wild Blade recognition experiment
+
+Two Night Orb training exemplars cover the enlarged and resting illustration. The source pixels in paired-night-4274.png were x=1198..1302, y=631..709; paired-night-4228.png supplied x=1142..1193, y=666..704. Both become 44 by 33 reference images. Native review found Wild Blade and one catalog candidate on the enlarged training frame. Its hover state remained uncertain.
+
+The experiment fits a small regularized linear classifier on 16 by 12 grayscale descriptors. Training augments scale and translation; comparison with an exemplar can reject the highest-ranked name. No model downloads or new runtime dependencies were used. The other spell classes reuse prior pack templates. The encounter split qualifies the Wild Blade experiment only.
+
+Replay command from the repository root:
+
+    python tools/replay_wild_blade.py .local/battle-prediction-e2e/overlay/receipt.json ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt <new-report.json>
+
+Seven original Twoface captures were checked against their saved hashes. With hand-reader rectangles from those exact frames, predictions recovered all four Wild Blade occurrences across 35 available rectangles, with zero extra Wild Blade calls. Among the remaining rectangles the classifier named two Satyrs and abstained on the rest. Reference names are joined after inference. A second check included all seven slot centers plus the deck back per frame: 4/4 positives and zero Wild Blade calls on the other 52 crops. The positives show nearly identical resting artwork in the same slot. They do not establish coverage across four independent layouts, gray Wild Blade, or unseen UI scales.
+
+Before enrollment the native scan could not name Wild Blade. Adding either one or both exemplars did not recover the four small held-out cards in a native full-frame scan. We kept the native thresholds. Crop classification took about 3 ms median per annotated eight-crop hand, with image loading and rectangle detection excluded. Final native catalog review took about 2.7 s per frame including process startup and catalog loading. These timings measure different operations. The classifier remains an offline prototype; there is no live coach or input connection. Receipts are under .local/battle-prediction-e2e/wild-blade-trial (geometry.json, before/after/final files, hover-catalog.json).
