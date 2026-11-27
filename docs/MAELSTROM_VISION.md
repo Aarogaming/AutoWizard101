@@ -26,6 +26,21 @@
 | `MAELSTROM_VLM_ENDPOINT` | `http://127.0.0.1:11434/api/generate` | Local Ollama generate endpoint. |
 | `MAELSTROM_VLM_TIMEOUT_SECONDS` | `45` | VLM HTTP request timeout (`1–300` seconds). |
 
+## Model-Free by Default (VLM Optional)
+
+`MaelstromVisionEngine` **never requires a neural/VLM model** to operate:
+- **Default path (zero model reliance)**: Tier 1 (`DesktopUiAutomation`) + Tier 2a (`ContextAnchorRegistry` / `TemplateButtonFinder`) + Tier 2b (`WindowsOcrBackend`) + `EntityTrackletRegistry`.
+- **Optional Tier 3 (`MaelstromVisionVlm`)**: Disabled by default (`MAELSTROM_VISION_VLM=false`). Only runs when explicitly enabled via `MAELSTROM_VISION_VLM=true` or `allowVlm: true`.
+
+## Training Dataset Export (`wizard101` & Generic RPGs)
+
+Export any Maelstrom capture directory (`ui-observations.jsonl` / `.events.jsonl` + `input-events.json` + saved frames) into dense, temporally aligned `dataset.jsonl` + `manifest.json`:
+
+```powershell
+python tools/export_vision_training_dataset.py --capture-dir <capture_dir> --output-dir <dataset_dir> --game wizard101
+python tools/export_vision_training_dataset.py --capture-dir <capture_dir> --output-dir <dataset_dir> --game generic-rpg
+```
+
 ## Typical Usage
 
 ```csharp
