@@ -76,6 +76,26 @@ Downstream of G6 live measurements. `tools/perception_calibrator.py` has no `cal
 - Bridge/report outputs from live runs should be fed through `tools/backend_adapter.py`, not
   written into the registry by hand.
 
+## Newly connected offline seams (2026-11-26, root)
+
+These are **offline/candidate** tools. None authorizes live input, hooks or movement; owner scope
+still governs every live run. Details and evidence: `docs/FULL_PROJECT_AUDIT_20261126.md`.
+
+- `WorldInfluenceService.Build` turns qualified saved candidates (moving hazards + attraction
+  targets) into `DirectionInfluence`s consumed by the existing `NavigationReplayService.StepInfluences`
+  / `W101PathSession.ReadInfluences` seams. Replay emits evidence, never input.
+- `python tools/recognition_pipeline.py --frames <saved-frames> --registry <target-registry.json>
+  --exemplars <dir> --build <client-build-sha256> --output <candidates.json>` joins ORB+RANSAC with
+  temporal tracks and emits the exact candidate shape `DetectionQualificationService` reads.
+  Dependencies are disjoint per channel; the native challenger qualifies — this tool never does.
+- `OperationScheduler.Submit` auto-attaches a root `TraceContext` when the caller supplies none;
+  caller traces are preserved. Receipts now always carry `traceId`/`spanId` for run evidence.
+- `tools/waypoint_contract.py` exchanges routes between C# `PathPoint`, Rust `Vec2D` and Python
+  zone-plan legs. Routes carry build digest and evidence grade; they are candidate geometry, not
+  clearance, reachability or input authority.
+- `python tools/check_desktop_package.py` is a read-only report on the missing backend tools in
+  `scripts/build_desktop.ps1`. The packaging owner (not root) edits that script.
+
 ## Evidence per run (relay rule 7)
 Command, exit code, log/report path, SHA-256 of artifacts. Receipt words that matter:
 `Completed`, `cleanupConfirmed: true`, `HookRestored: true`, `inputCount: 0` for look/watch,
@@ -92,7 +112,9 @@ No snacks, client restart, volume, Crown Shop, or unattended background jobs. Ow
 Adapter seams + scheduler binding, backend registry/adapter/watch/brief/gate/ledger CLI, PE
 preflight + host telemetry + vision fusion, engine parity pins (units/critical/DoT), wizard
 profile + auto-populate, Diego pack from owner replay, Dodge adapter seams, qualification
-runbook, identity-profile gap audit. Claims: see `docs/coordination/claims.json`.
+runbook, identity-profile gap audit. Full audit remediations 1-4 and 6-prep (world influences,
+recognition join, trace auto-attach, waypoint contract, package audit) are committed there too.
+Claims: see `docs/coordination/claims.json`.
 Root will not do live work while the owner is in-game; flag anything blocked back here.
 
 ## Audit note (pass 175, 2026-11-25, checked against the live run log)
