@@ -6726,6 +6726,31 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/VelocityObstacleServiceTests.cs"
       ],
       "notes": "2026-11-26: location confidence = weakest qualified factor; velocity-obstacle closest-approach influences into clamped direction field; 17 tests, 295 suite green. AUTHORITY: desired heading only. NOT AUTHORIZED: movement/live input. CurrentLocationServiceTests.cs stays with NAVIGATION-LOCATION-03. CurrentLocationService files stay with NAVIGATION-LOCATION-03."
+    },
+    {
+      "task_id": "NAV-CONSOLIDATION-PY-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "MaelstromNavigation/",
+        "tools/path_navigator.py",
+        "tools/steered_walker.py",
+        "tools/navigation_plan.py",
+        "tools/navigation_route_adapter.py",
+        "tools/waypoint_contract.py",
+        "tools/route_landmarks.py",
+        "tools/w101_nav_graph.py",
+        "tools/w101_zone_route.py",
+        "tools/zone_routes.py",
+        "tools/world_geocoder.py",
+        "tools/world_registry_adapter.py",
+        "tools/arrival_prompt_registry.py",
+        "tools/w101_connector.py",
+        "tools/w101_shape_clearance.py",
+        "tools/automatus_topology.py"
+      ],
+      "notes": "Phase 1 of full navigation restructure in isolated worktree: move Python navigation modules into MaelstromNavigation/python with compatibility shims. No live, no build slot, no shared-checkout edits."
     }
   ]
 }
