@@ -790,4 +790,45 @@ public class MaelstromUnifiedHostTests
         Assert.Equal(2, visionEvents.Count);
         Assert.Equal("tier2-entity-track", visionEvents[1].Route);
     }
+
+    [Fact]
+    public async Task ContextAnchorRegistry_DistillPatchFromPoint_FeedsTier2TemplateLookupWithoutVlm()
+    {
+        using var registry = new ContextAnchorRegistry();
+        using var frame = new System.Drawing.Bitmap(200, 120);
+        using (var g = System.Drawing.Graphics.FromImage(frame))
+        {
+            g.Clear(System.Drawing.Color.FromArgb(15, 20, 30));
+            g.FillRectangle(System.Drawing.Brushes.Gold, 110, 60, 24, 16);
+            g.FillEllipse(System.Drawing.Brushes.Crimson, 118, 64, 8, 8);
+        }
+
+        // Simulate one-shot VLM/teaching point -> distilled into Tier 2 template cache
+        var distilled = registry.DistillPatchFromPoint("navigation", "CommonsGate", frame, new System.Drawing.PointF(122f / 200f, 68f / 120f), transitionEpoch: 1);
+        Assert.NotNull(distilled);
+        Assert.True(registry.TryGetDistilledTemplate("navigation", "CommonsGate", out var tpl));
+        Assert.NotNull(tpl);
+
+        // Next lookup resolves via Tier 2 template anchor on a shifted frame with VLM disabled
+        var engine = new ProjectMaelstrom.Vision.MaelstromVisionEngine(anchors: registry);
+        using var shiftedFrame = new System.Drawing.Bitmap(200, 120);
+        using (var g = System.Drawing.Graphics.FromImage(shiftedFrame))
+        {
+            g.Clear(System.Drawing.Color.FromArgb(15, 20, 30));
+            g.FillRectangle(System.Drawing.Brushes.Gold, 50, 30, 24, 16);
+            g.FillEllipse(System.Drawing.Brushes.Crimson, 58, 34, 8, 8);
+        }
+
+        var hit = await engine.ResolveControlAsync(0, shiftedFrame, "CommonsGate", template: null, context: "navigation", transitionEpoch: 2, allowVlm: false);
+        Assert.NotNull(hit);
+        Assert.Equal("tier2-template-anchor", hit!.TierRoute);
+
+        var parsedWp = ProjectMaelstrom.Vision.MaelstromVisionVlm.TryParseWaypointProposal(
+            "{\"destination\":\"WizardCity/Commons\",\"x\":0.6,\"y\":0.55,\"intent\":\"travel\",\"rationale\":\"spiral door\"}",
+            "qwen2.5vl:3b",
+            120.0);
+        Assert.Equal("WizardCity/Commons", parsedWp.DestinationNode);
+        Assert.Equal("travel", parsedWp.ActionIntent);
+        Assert.NotNull(parsedWp.NormalizedPoint);
+    }
 }

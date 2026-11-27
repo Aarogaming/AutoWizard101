@@ -24,14 +24,75 @@ internal sealed record ContextAnchor(
 /// automatically re-acquires via <see cref="TemplateButtonFinder"/> when resolution, scale, or
 /// screen context changes.
 /// </summary>
-internal sealed class ContextAnchorRegistry
+internal sealed class ContextAnchorRegistry : IDisposable
 {
     private readonly ConcurrentDictionary<(string Context, string Label), ContextAnchor> _anchors = new();
+    private readonly ConcurrentDictionary<(string Context, string Label), Bitmap> _distilledTemplates = new();
 
     internal int Count => _anchors.Count;
 
     internal bool TryGet(string context, string label, out ContextAnchor? anchor) =>
         _anchors.TryGetValue((context, label), out anchor);
+
+    internal bool TryGetDistilledTemplate(string context, string label, out Bitmap? template) =>
+        _distilledTemplates.TryGetValue((context, label), out template);
+
+    /// <summary>
+    /// Crops a small template patch around a Tier 3 VLM-located normalized point and registers
+    /// it in the cache so subsequent frames resolve via fast Tier 2 template matching.
+    /// </summary>
+    internal ContextAnchor? DistillPatchFromPoint(
+        string context,
+        string label,
+        Bitmap frame,
+        PointF normalizedCenter,
+        long transitionEpoch,
+        double confidence = 0.70,
+        Size? patchSize = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(context);
+        ArgumentException.ThrowIfNullOrWhiteSpace(label);
+        ArgumentNullException.ThrowIfNull(frame);
+
+        var size = patchSize ?? new Size(Math.Clamp(frame.Width / 16, 16, 64), Math.Clamp(frame.Height / 16, 12, 48));
+        int cx = (int)Math.Round(Math.Clamp(normalizedCenter.X, 0f, 1f) * frame.Width);
+        int cy = (int)Math.Round(Math.Clamp(normalizedCenter.Y, 0f, 1f) * frame.Height);
+        var rect = Rectangle.Intersect(
+            new Rectangle(cx - size.Width / 2, cy - size.Height / 2, size.Width, size.Height),
+            new Rectangle(0, 0, frame.Width, frame.Height));
+        if (rect.Width < 8 || rect.Height < 8) return null;
+
+        var patch = frame.Clone(rect, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        var key = (context, label);
+        if (_distilledTemplates.TryGetValue(key, out var old)) old.Dispose();
+        _distilledTemplates[key] = patch;
+
+        var norm = new RectangleF(
+            rect.X / (float)frame.Width,
+            rect.Y / (float)frame.Height,
+            rect.Width / (float)frame.Width,
+            rect.Height / (float)frame.Height);
+        var anchor = new ContextAnchor(
+            Context: context,
+            Label: label,
+            PixelBounds: rect,
+            NormalizedBounds: norm,
+            NormalizedCenter: normalizedCenter,
+            Scale: 1.0,
+            Confidence: confidence,
+            FrameSize: frame.Size,
+            TransitionEpoch: transitionEpoch,
+            UpdatedUtcTicks: DateTime.UtcNow.Ticks);
+        _anchors[key] = anchor;
+        return anchor;
+    }
+
+    public void Dispose()
+    {
+        foreach (var bmp in _distilledTemplates.Values) bmp.Dispose();
+        _distilledTemplates.Clear();
+        _anchors.Clear();
+    }
 
     /// <summary>
     /// Invalidates all cached anchors when the window resolution changes.

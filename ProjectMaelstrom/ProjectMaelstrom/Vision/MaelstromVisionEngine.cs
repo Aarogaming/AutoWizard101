@@ -196,9 +196,10 @@ internal sealed class MaelstromVisionEngine
             return hit;
         }
 
-        // Tier 2a: Cached / multi-scale template anchor
-        if (frame is not null && template is not null &&
-            ResolveAnchor(context, label, frame, template, transitionEpoch) is { } anchor)
+        // Tier 2a: Cached / multi-scale template anchor (uses explicit template or VLM-distilled patch)
+        var effectiveTemplate = template ?? (Anchors.TryGetDistilledTemplate(context, label, out var distilled) ? distilled : null);
+        if (frame is not null && effectiveTemplate is not null &&
+            ResolveAnchor(context, label, frame, effectiveTemplate, transitionEpoch) is { } anchor)
         {
             var hit = new ResolvedControlTarget(label, "tier2-template-anchor", anchor.NormalizedCenter, anchor.PixelBounds, anchor.Confidence);
             Publish(new VisionObservationEvent(1, Interlocked.Increment(ref _sequence), DateTime.UtcNow.Ticks,
@@ -221,16 +222,17 @@ internal sealed class MaelstromVisionEngine
             return hit;
         }
 
-        // Tier 3: Optional local VLM zero-shot grounding
+        // Tier 3: Optional local VLM zero-shot grounding (auto-distills into Tier 2 template cache)
         if (frame is not null && (allowVlm ?? Options.EnableVlmFallback))
         {
             var vlmResult = await Vlm.LocateLabeledControlAsync(frame, label, token: token).ConfigureAwait(false);
             if (vlmResult.NormalizedPoint is { } pt)
             {
+                Anchors.DistillPatchFromPoint(context, label, frame, pt, transitionEpoch);
                 var hit = new ResolvedControlTarget(label, $"tier3-vlm:{vlmResult.Model}", pt, PixelBounds: null, Confidence: 0.70);
                 Publish(new VisionObservationEvent(1, Interlocked.Increment(ref _sequence), DateTime.UtcNow.Ticks,
                     hit.TierRoute, context, label, null, hit.NormalizedCenter, null, hit.Confidence,
-                    [$"route:{hit.TierRoute}", $"label:{label}"], vlmResult.ResponseText));
+                    [$"route:{hit.TierRoute}", $"label:{label}", "distilled:true"], vlmResult.ResponseText));
                 return hit;
             }
         }
@@ -290,6 +292,60 @@ internal sealed class MaelstromVisionEngine
         Publish(new VisionObservationEvent(1, Interlocked.Increment(ref _sequence), observedTicks,
             source, "where-am-i", null, location, null, null, 1.0, tags));
         return grounded;
+    }
+
+    // ---- Route: Navigation Waypoint Proposal (VLM -> RoutePlan + Anchor Distillation) ----
+
+    internal async Task<NavigationWaypointProposal?> ProposeNavigationWaypointAsync(
+        Bitmap frame,
+        string goal,
+        IReadOnlyList<string> candidateNodes,
+        Func<long> currentEpoch,
+        Func<bool> isLoading,
+        bool? allowVlm = null,
+        CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        ArgumentException.ThrowIfNullOrWhiteSpace(goal);
+        ArgumentNullException.ThrowIfNull(candidateNodes);
+
+        if (!(allowVlm ?? Options.EnableVlmFallback) || isLoading()) return null;
+        long startEpoch = currentEpoch();
+
+        var proposal = await Vlm.ProposeWaypointAsync(frame, goal, candidateNodes, token: token).ConfigureAwait(false);
+        if (isLoading() || currentEpoch() != startEpoch)
+            return null; // Epoch fence: discard stale VLM proposal after transition.
+
+        if (proposal.NormalizedPoint is { } pt && !string.IsNullOrWhiteSpace(proposal.DestinationNode))
+            Anchors.DistillPatchFromPoint("navigation", proposal.DestinationNode, frame, pt, startEpoch);
+
+        string? routePlanJson = null;
+        if (_dataService is { IsCreated: true } bridge && !string.IsNullOrWhiteSpace(proposal.DestinationNode))
+        {
+            double nowMs = DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerMillisecond;
+            routePlanJson = bridge.RouteTo(proposal.DestinationNode, nowMs);
+        }
+
+        Publish(new VisionObservationEvent(
+            SchemaVersion: 1,
+            Sequence: Interlocked.Increment(ref _sequence),
+            ObservedUtcTicks: DateTime.UtcNow.Ticks,
+            Route: $"tier3-vlm-waypoint:{proposal.Model}",
+            Context: "navigation",
+            Label: proposal.DestinationNode,
+            Location: proposal.DestinationNode,
+            NormalizedCenter: proposal.NormalizedPoint,
+            PixelBounds: null,
+            Confidence: 0.70,
+            MetaTags:
+            [
+                $"intent:{proposal.ActionIntent}",
+                $"dest:{proposal.DestinationNode}",
+                routePlanJson is not null ? "routed:true" : "routed:false"
+            ],
+            OcrText: proposal.Rationale));
+
+        return proposal;
     }
 
     // ---- Route: Tracking (moving enemies, NPCs, orbs, sigils across frames) ----
