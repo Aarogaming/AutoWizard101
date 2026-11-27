@@ -607,6 +607,8 @@ pub struct CombatTurnEvaluator {
     pub gear_damage_multiplier: f64,
     pub critical_chance: f64,
     pub critical_damage_bonus: f64,
+    #[serde(default)]
+    pub pierce: f64,
 }
 
 /// Piecewise StatRebalance resistance curve extracted from `CombatResolver::ProcessEquipmentEffectWards` (`0x1420efb20`).
@@ -658,7 +660,15 @@ impl CombatTurnEvaluator {
             gear_damage_multiplier: gear_damage_multiplier.max(0.0),
             critical_chance: 0.0,
             critical_damage_bonus: 0.0,
+            pierce: 0.0,
         }
+    }
+
+    /// Gear-derived armor/shield pierce fraction (`0.0..=1.0`).
+    /// Reduces target wards first, and any remaining pierce reduces target `school_resistance`.
+    pub fn with_pierce(mut self, pierce: f64) -> Self {
+        self.pierce = pierce.clamp(0.0, 1.0);
+        self
     }
 
     /// Gear-derived critical hit chance (`0.0..=1.0`) and bonus damage percentage applied
@@ -704,17 +714,20 @@ impl CombatTurnEvaluator {
             multiplier *= 1.0 + trap;
         }
 
-        // Apply target resistance via authoritative StatRebalance curve
-        let effective_resist = stat_rebalance_resistance(target.school_resistance, 0.50);
+        // Apply target wards first (consuming pierce), then remaining pierce reduces school_resistance.
+        let mut remaining_pierce = self.pierce.max(0.0);
+        for &ward in &target.wards {
+            let ward_val = ward.max(0.0);
+            let effective_ward = (ward_val - remaining_pierce).max(0.0);
+            remaining_pierce = (remaining_pierce - ward_val).max(0.0);
+            multiplier *= (1.0 - effective_ward).max(0.0);
+        }
+
+        // Apply target resistance via authoritative StatRebalance curve after leftover pierce
+        let raw_resist = stat_rebalance_resistance(target.school_resistance, 0.50);
+        let effective_resist = (raw_resist - remaining_pierce).max(0.0);
         let resist_factor = (1.0 - effective_resist).max(0.0);
         multiplier *= resist_factor;
-
-        // Apply target wards (depleting absorption shields; see the module-level note).
-        // Modeled the same way as traps/blades: each ward reduces the surviving fraction
-        // of damage, so stacked wards compound rather than simply summing their percentages.
-        for ward in &target.wards {
-            multiplier *= (1.0 - ward).max(0.0);
-        }
 
         let raw_damage = card.base_damage * multiplier;
 

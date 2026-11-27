@@ -223,6 +223,7 @@ public static class W101TelemetryBridge
                 gear_damage_multiplier = Math.Max(0.0, player.GearDamageBonus),
                 critical_chance = player.CriticalRating > 0 ? Math.Min(0.95, player.CriticalRating / 1000.0) : 0.0,
                 critical_damage_bonus = 0.5,
+                pierce = Math.Clamp(player.PiercePercent / 100.0, 0.0, 1.0),
             },
             pips = new
             {

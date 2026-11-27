@@ -1588,3 +1588,27 @@ fn test_enchant_damage_pairing_turns_near_miss_into_lethal() {
         other => panic!("expected enchanted Firecat lethal, got {other:?}"),
     }
 }
+
+#[test]
+fn test_pierce_reduces_wards_then_school_resistance() {
+    let base_eval = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let pierce_eval = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0).with_pierce(0.60);
+    let card = CombatCardCandidate::new(
+        0,
+        "Firecat",
+        MagicSchool::Fire,
+        1,
+        SpellCardType::DamageSingle,
+    )
+    .with_damage(100.0);
+    let target = CombatantState::new(0, "Shielded Boss", MagicSchool::Ice, 500.0)
+        .with_wards(vec![0.50])
+        .with_resistance(0.30);
+
+    let without_pierce = base_eval.estimate_damage(&card, &[], &target);
+    let with_pierce = pierce_eval.estimate_damage(&card, &[], &target);
+    // Without pierce: 100 * 0.70 * 0.50 = 35.0
+    // With 0.60 pierce: 0.50 consumes ward -> 0.10 left reduces 0.30 resist to 0.20 -> 100 * 0.80 = 80.0
+    assert!((without_pierce - 35.0).abs() < 1e-6);
+    assert!((with_pierce - 80.0).abs() < 1e-6);
+}
