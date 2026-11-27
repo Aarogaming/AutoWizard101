@@ -831,4 +831,57 @@ public class MaelstromUnifiedHostTests
         Assert.Equal("travel", parsedWp.ActionIntent);
         Assert.NotNull(parsedWp.NormalizedPoint);
     }
+
+    [Fact]
+    public async Task DataHub_AndCapabilityRouter_EnforceOwnerBorrowerFreshnessAndRouteCapabilities()
+    {
+        using var bridge = new MaelstromRustBridge();
+        using var sub = new MaelstromUnifiedHost.MaelstromDataSubscriber(bridge);
+        using var hub = new ProjectMaelstrom.Data.MaelstromDataHub(bridge: bridge, subscriber: sub, maxStalenessMs: 5000);
+        var router = new ProjectMaelstrom.Routing.MaelstromCapabilityRouter(hub);
+
+        using var tpl = new System.Drawing.Bitmap(20, 10);
+        using (var g = System.Drawing.Graphics.FromImage(tpl))
+        {
+            g.Clear(System.Drawing.Color.Navy);
+            g.FillRectangle(System.Drawing.Brushes.Gold, 3, 3, 14, 4);
+        }
+        using var frame = new System.Drawing.Bitmap(160, 90);
+        using (var g = System.Drawing.Graphics.FromImage(frame))
+        {
+            g.Clear(System.Drawing.Color.Black);
+            g.DrawImage(tpl, new System.Drawing.Rectangle(90, 50, 20, 10));
+        }
+
+        // 1. Before any fresh observation, action.bounded-click must refuse stale borrow
+        bool clicked = false;
+        var staleAttempt = await router.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest(
+            "action.bounded-click", "menu", "PLAY", Frame: frame, Template: tpl,
+            DispatchAtAnchor: (_, _) => { clicked = true; return true; },
+            UntilSatisfied: _ => clicked));
+        Assert.False(staleAttempt.Executed);
+        Assert.Equal("stale-or-loading-borrow", staleAttempt.Reason);
+        Assert.False(clicked);
+
+        // 2. Vision resolves -> publishes fresh truth into DataHub -> learn.distill + action.bounded-click succeed
+        var resolveOutcome = await router.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest(
+            "vision.resolve", "menu", "PLAY", Frame: frame, Template: tpl));
+        Assert.True(resolveOutcome.Executed);
+
+        var actionOutcome = await router.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest(
+            "action.bounded-click", "menu", "PLAY", Frame: frame, Template: tpl,
+            DispatchAtAnchor: (_, _) => { clicked = true; return true; },
+            UntilSatisfied: _ => clicked));
+        Assert.True(actionOutcome.Executed);
+        Assert.True(clicked);
+
+        // 3. Loading transition invalidates borrow immediately
+        hub.PublishLoadingTransition(true, DateTime.UtcNow.Ticks);
+        var loadingBlocked = await router.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest(
+            "action.bounded-click", "menu", "PLAY", Frame: frame, Template: tpl,
+            DispatchAtAnchor: (_, _) => true,
+            UntilSatisfied: _ => false));
+        Assert.False(loadingBlocked.Executed);
+        Assert.Equal("stale-or-loading-borrow", loadingBlocked.Reason);
+    }
 }
