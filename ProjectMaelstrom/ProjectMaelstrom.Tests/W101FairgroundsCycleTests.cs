@@ -8,15 +8,7 @@ namespace ProjectMaelstrom.Tests;
 /// Idle from any screen, survive focus loss, handle the rewards outro and the end page, and repeat rounds.</summary>
 public sealed class W101FairgroundsCycleTests
 {
-    private static string Source(params string[] parts)
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-        {
-            var candidate = Path.Combine([dir.FullName, "ProjectMaelstrom", "ProjectMaelstrom", .. parts]);
-            if (File.Exists(candidate) || Directory.Exists(candidate)) return candidate;
-        }
-        throw new FileNotFoundException(string.Join('/', parts));
-    }
+    private static string Source(params string[] parts) => TestRepository.Combine(["ProjectMaelstrom", "ProjectMaelstrom", .. parts]);
 
     private static W101FairgroundsCycle Cycle() => W101FairgroundsCycle.Load(Source("Resources", "Fairgrounds", "cycle.json"));
 

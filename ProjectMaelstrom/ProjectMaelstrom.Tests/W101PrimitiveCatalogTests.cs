@@ -9,12 +9,7 @@ public sealed class W101PrimitiveCatalogTests
       { "id": "w101.escape", "key": "ESCAPE", "description": "Escape.", "requires": { "loading": false }, "expectChanged": ["nativeIdle", "menu"] } ] }
     """;
 
-    private static string RepoRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory != null && !File.Exists(Path.Combine(directory.FullName, "games", "w101", "primitives.json"))) directory = directory.Parent;
-        return directory?.FullName ?? throw new InvalidOperationException("Repository root not found.");
-    }
+    private static string RepoRoot() => TestRepository.Root;
 
     [Fact]
     public void ShippedCatalogLoadsAndUsesOnlyBoundKeys()

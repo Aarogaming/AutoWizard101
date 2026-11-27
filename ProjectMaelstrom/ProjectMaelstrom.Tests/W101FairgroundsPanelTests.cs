@@ -6,15 +6,8 @@ namespace ProjectMaelstrom.Tests;
 
 public sealed class W101FairgroundsPanelTests
 {
-    private static string TemplateDirectory()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-        {
-            var candidate = Path.Combine(dir.FullName, "ProjectMaelstrom", "ProjectMaelstrom", "Resources", "Templates", "Fairgrounds");
-            if (Directory.Exists(candidate)) return candidate;
-        }
-        throw new DirectoryNotFoundException("Fairgrounds templates not found above the test output.");
-    }
+    private static string TemplateDirectory() =>
+        TestRepository.Combine("ProjectMaelstrom", "ProjectMaelstrom", "Resources", "Templates", "Fairgrounds");
 
     [Fact]
     public void FindsBothButtonsWhereThePanelDrawsThem()

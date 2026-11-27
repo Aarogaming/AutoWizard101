@@ -231,9 +231,7 @@ public sealed class WizwalkerOperationTests : IDisposable
 
     private WizwalkerLaunch FakeWorkerLaunch(string source)
     {
-        var repo = new DirectoryInfo(AppContext.BaseDirectory);
-        while (repo is not null && !File.Exists(Path.Combine(repo.FullName, "tools", "fixtures", "wizwalker_fake_worker.py"))) repo = repo.Parent;
-        Assert.NotNull(repo);
+        var repo = new DirectoryInfo(TestRepository.Root);
         var python = Environment.GetEnvironmentVariable("MAELSTROM_TEST_PYTHON") ??
             (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Select(p => Path.Combine(p, "python.exe")).FirstOrDefault(File.Exists);
         Assert.True(File.Exists(python), "Set MAELSTROM_TEST_PYTHON to the existing Python executable for this offline transport test.");
