@@ -1,6 +1,7 @@
 //! `template_finder`: Zero-GC multi-scale ZNCC template matching and IOU/velocity
 //! entity tracklet tracking over raw BGRA pixel buffers.
 
+use fast_image_resize as fr;
 use std::collections::HashMap;
 
 pub const DEFAULT_SCALES: [f64; 7] = [0.65, 0.75, 0.85, 1.0, 1.15, 1.25, 1.40];
@@ -31,6 +32,22 @@ fn resize_luma_bilinear(
     dst_w: usize,
     dst_h: usize,
 ) -> Vec<f32> {
+    let mut src_u8: Vec<u8> = src
+        .iter()
+        .map(|&v| v.clamp(0.0, 255.0).round() as u8)
+        .collect();
+    if let Ok(src_img) =
+        fr::images::Image::from_slice_u8(src_w as u32, src_h as u32, &mut src_u8, fr::PixelType::U8)
+    {
+        let mut dst_img = fr::images::Image::new(dst_w as u32, dst_h as u32, fr::PixelType::U8);
+        let mut resizer = fr::Resizer::new();
+        let options = fr::ResizeOptions::new()
+            .resize_alg(fr::ResizeAlg::Convolution(fr::FilterType::Bilinear));
+        if resizer.resize(&src_img, &mut dst_img, &options).is_ok() {
+            return dst_img.buffer().iter().map(|&b| b as f32).collect();
+        }
+    }
+
     let mut dst = vec![0.0f32; dst_w * dst_h];
     let scale_x = src_w as f32 / dst_w as f32;
     let scale_y = src_h as f32 / dst_h as f32;

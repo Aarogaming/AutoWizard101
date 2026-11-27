@@ -27,6 +27,8 @@ pub mod mimicry;
 pub mod mission;
 pub mod normalized_interaction;
 pub mod ontology;
+#[cfg(feature = "std")]
+pub mod pack_store;
 pub mod predictive_rollout;
 pub mod primitives;
 pub mod routine_graph;

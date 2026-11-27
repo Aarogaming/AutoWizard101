@@ -7,5 +7,6 @@ edition = "2021"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+fast_image_resize = "5"
 maelstrom-core = { path = "../maelstrom-core" }
 uuid = { version = "1.10", features = ["v4"] }
