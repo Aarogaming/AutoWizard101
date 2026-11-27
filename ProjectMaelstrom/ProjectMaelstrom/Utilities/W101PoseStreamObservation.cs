@@ -5,7 +5,8 @@ namespace ProjectMaelstrom.Utilities;
 /// <summary>Production candidate telemetry boundary. Host supplies stream/run/target;
 /// the first zone is a candidate label, never independently verified identity.
 /// This observer exposes no input and cannot qualify navigation.</summary>
-internal sealed class W101PoseStreamObservation(string runId, string streamId, WizwalkerTarget target)
+internal sealed class W101PoseStreamObservation(string runId, string streamId, WizwalkerTarget target,
+    string? expectedWizard = null, string? expectedZone = null, Action<PathObservation>? onSample = null)
 {
     private W101PoseStreamConsumer? consumer;
     private string? wizardKey;
@@ -45,10 +46,13 @@ internal sealed class W101PoseStreamObservation(string runId, string streamId, W
                 wizardKey is not null && subject != wizardKey)
             { End("wizard-identity-changed-or-unverified"); return; }
             string zone = root.GetProperty("zone").GetString() ?? "";
+            if ((expectedWizard is not null && subject != expectedWizard) || (expectedZone is not null && zone != expectedZone))
+            { End("grounded-subject-or-zone-changed"); return; }
             consumer ??= new(runId, streamId, target, zone, streamId, 250, 10);
             if (!consumer.Accept(line, utcTicks, hostMs, owned)) { End(consumer.Reason ?? "sample-rejected"); return; }
             wizardKey = subject;
             CandidateZone = zone; Accepted++;
+            if (onSample is not null && consumer.ReadCandidate(hostMs, owned) is { } sample) onSample(sample);
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException)
         { End("malformed-trace"); }

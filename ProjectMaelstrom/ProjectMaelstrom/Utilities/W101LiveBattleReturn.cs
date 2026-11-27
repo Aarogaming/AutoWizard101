@@ -8,6 +8,9 @@ internal static class W101LiveBattleReturn
 {
     private const string Zone = "Khrysalis/KR_Z00_Hub";
     private const string StartPrompt = "Twoface's Lair", EndPrompt = "Mini Game Sigil";
+    // Endpoints from the measured foreground approach and stable destination prompt.
+    private static readonly W101PosePoint[] SouthApproach =
+        [new(89.67, -2525.23, -226.07), new(104.25, -1867.67, -227.90)];
     private const int MaximumReads = 112;
     private static readonly W101PosePoint LandingCandidate = new(-1200.687, -1821.447, -278.128);
     private static readonly W101PosePoint DefeatLanding = new(-260, -7560, 0);
@@ -44,7 +47,7 @@ internal static class W101LiveBattleReturn
 
     internal static async Task<OperationOutcome> RunAsync(OperationContext owner, WizwalkerTarget target,
         WizwalkerLaunch launch, W101ControlScope scope, CancellationToken token, bool fromVerifiedExit = false,
-        bool fromWorldGate = false, bool toDungeon = false)
+        bool fromWorldGate = false, bool toDungeon = false, bool allowSouthApproach = false)
     {
         var directory = Path.Combine(owner.Directory, "bastion-return");
         Directory.CreateDirectory(directory);
@@ -60,8 +63,12 @@ internal static class W101LiveBattleReturn
         long latestPose = 0;
         string? wizard = null;
         bool departureAttempted = false;
+        bool departurePositionVerified = false;
         bool defeatConnector = false;
+        bool southConnector = false;
         var steps = new List<object>();
+        var observations = new List<object>();
+        double sessionTurnRate = 2.5;
         var artifacts = new List<string>();
         bool Ready() => !bounded.IsCancellationRequested && owner.Request.WritesGame && !owner.Request.DelegatedInput &&
             owner.Request.Target == ModuleOwnedInput.TargetId(target.Window) && owner.Input is { CanDispatch: true } &&
@@ -72,12 +79,12 @@ internal static class W101LiveBattleReturn
             var report = Path.Combine(directory, "bastion-return.json");
             GameExperiments.WriteAtomic(report, new { schemaVersion = 1, state, reason, zone = Zone, reads, reached,
                 startPrompt, endPrompt, route, nativeIdleVerified = !toDungeon && state == OperationState.Completed,
-                evidence = defeatConnector ? "observed-defeat-spawn-archive-graph" :
-                    fromWorldGate ? "observed-world-gate-archive-graph-candidate" : "reversed-owned-outbound-measurements", steps });
+                evidence = southConnector ? "measured-south-sigil-approach" : defeatConnector ? "observed-defeat-spawn-archive-graph" :
+                    fromWorldGate ? "observed-world-gate-archive-graph-candidate" : "reversed-owned-outbound-measurements", steps, observations });
             return new(state, reason, [report, .. artifacts]);
         }
 
-        async Task<W101UiTreeResult?> ReadAsync()
+        async Task<W101UiTreeResult?> ReadAsync(bool sampleArrival = false)
         {
             for (var attempt = 0; attempt < 4 && reads < MaximumReads; attempt++)
             {
@@ -86,8 +93,27 @@ internal static class W101LiveBattleReturn
                     return null;
                 var folder = Path.Combine(directory, $"sample-{++reads:D2}");
                 Directory.CreateDirectory(folder);
-                var read = await W101UiTreeOperation.ReadOwnedAsync(context with { Directory = folder }, target, launch, 0,
-                    bounded, includePoseContext: true, includeCombatContext: true).ConfigureAwait(false);
+                W101UiTreeResult read;
+                try
+                {
+                    read = await W101UiTreeOperation.ReadOwnedAsync(context with { Directory = folder }, target, launch, 0,
+                        bounded, includePoseContext: true, includeCombatContext: true, movingPoseSeconds: sampleArrival ? 1 : 0,
+                        expectedWizard: wizard, expectedZone: Zone, onSample: sampleArrival ? sample =>
+                            observations.Add(new { sample = reads, fastPose = sample }) : null).ConfigureAwait(false);
+                }
+                catch (InvalidOperationException) when (Ready() && File.Exists(Path.Combine(folder, "read-00", "ui-result.json")))
+                {
+                    var rejected = JsonSerializer.Deserialize<W101UiTreeResult>(
+                        GameExperiments.BoundedBytes(Path.Combine(folder, "read-00", "ui-result.json"), W101UiTreeOperation.MaximumResultBytes),
+                        WizwalkerOperation.Json);
+                    if (rejected?.Target != target || rejected.RunId != context.Request.Id ||
+                        !rejected.CleanupConfirmed || !rejected.HookRestored || rejected.PoseCandidate is not null ||
+                        rejected.PoseFailure is not { ValueKind: JsonValueKind.Object } failure ||
+                        !failure.TryGetProperty("kind", out var kind) || kind.GetString() != "TimeoutError")
+                        throw;
+                    observations.Add(new { sample = reads, rejected = "pose-timeout-with-cleanup", retry = attempt + 1 });
+                    continue;
+                }
                 if (!read.CleanupConfirmed || !read.HookRestored) return null;
                 if (!Ready() || !Outside(read, target, context.Request.Id, DateTime.UtcNow.Ticks) ||
                     read.PoseCandidate is not { Position: not null } pose || pose.ObservedUtcTicks <= latestPose)
@@ -95,6 +121,8 @@ internal static class W101LiveBattleReturn
                 if (ZoneOwner(pose) is not { } observedWizard || wizard is not null && observedWizard != wizard) return null;
                 wizard ??= observedWizard;
                 latestPose = pose.ObservedUtcTicks;
+                observations.Add(new { sample = reads, pose.ObservedUtcTicks, pose.Position, pose.YawRadians,
+                    idle = Idle(read), prompt = read.StableInteractionTitle });
                 return read;
             }
             return null;
@@ -103,8 +131,7 @@ internal static class W101LiveBattleReturn
         bool Corridor(W101PosePoint pose, W101PosePoint start, W101PosePoint goal) =>
             InCorridor(pose, start, goal, fromWorldGate && start == WorldGateRoute[0] ? 40 : 24);
 
-        bool CanMove(W101UiTreeResult read) => !Idle(read) || toDungeon && !departureAttempted &&
-            Prompt(read, EndPrompt) && IsNearMinigameApproach(read.PoseCandidate!.Position!);
+        bool CanMove(W101UiTreeResult read) => !Idle(read) || departurePositionVerified && !departureAttempted;
 
         async Task<bool> PulseAsync(string key, int duration, W101UiTreeResult evidence)
         {
@@ -133,13 +160,19 @@ internal static class W101LiveBattleReturn
 
         async Task<W101UiTreeResult?> AlignAsync(W101UiTreeResult read, W101PosePoint start, W101PosePoint goal, double heading)
         {
-            var controller = new HeadingFeedback(heading, 300);
+            var controller = new HeadingFeedback(heading, 300, sessionTurnRate);
             while (Ready() && CanMove(read) && Corridor(read.PoseCandidate!.Position!, start, goal))
             {
                 var pose = read.PoseCandidate!;
                 var p = pose.Position!;
                 var decision = controller.Observe(new(p.X, p.Y, p.Z, pose.YawRadians!.Value, pose.ObservedUtcTicks), DateTime.UtcNow.Ticks);
-                if (decision.State == "arrived") return read;
+                steps.Add(new { sample = reads, desiredHeading = heading, measuredHeading = pose.YawRadians,
+                    decision.HeadingError, decision.RadiansPerSecond, decision.State, decision.Reason });
+                if (decision.State == "arrived")
+                {
+                    sessionTurnRate = decision.RadiansPerSecond;
+                    return read;
+                }
                 if (decision.State == "stopped") return null;
                 if (decision.State == "turn")
                 {
@@ -154,7 +187,7 @@ internal static class W101LiveBattleReturn
         }
 
         bool AtMinigame(W101UiTreeResult read) => !toDungeon && Prompt(read, EndPrompt) &&
-            IsNearMinigameApproach(read.PoseCandidate!.Position!);
+            (IsNearMinigameApproach(read.PoseCandidate!.Position!) || southConnector && InCorridor(read.PoseCandidate.Position!, SouthApproach[0], SouthApproach[1], 13));
 
         async Task<OperationOutcome> FinishAtMinigameAsync(W101IdleCycleRuntime idleRuntime)
         {
@@ -163,7 +196,7 @@ internal static class W101LiveBattleReturn
             var idle = await W101IdleCycleOperation.RunConfirmedIdleAsync(context with { Directory = Child(directory, "idle") },
                 target, idleRuntime, bounded).ConfigureAwait(false);
             artifacts.AddRange(idle.Artifacts);
-            if (idle.State != OperationState.Completed || await ReadAsync().ConfigureAwait(false) is not { } final ||
+            if (idle.State != OperationState.Completed || await ReadAsync(sampleArrival: allowSouthApproach).ConfigureAwait(false) is not { } final ||
                 !Idle(final) || !AtMinigame(final))
                 return Finish(OperationState.Interrupted, "Native Idle or Mini Game Sigil recheck was unverified.");
             return Finish(OperationState.Completed, "Returned to the Mini Game Sigil and independently verified native Idle.");
@@ -180,7 +213,14 @@ internal static class W101LiveBattleReturn
                 route = [.. connector, .. route];
             var firstLeg = 1;
             var startPosition = read.PoseCandidate!.Position!;
-            if (fromWorldGate && !Near(startPosition, WorldGateRoute[0]))
+            if (allowSouthApproach && !toDungeon && InCorridor(startPosition, SouthApproach[0], SouthApproach[1], 13) &&
+                await ReadAsync().ConfigureAwait(false) is { } southSettled && Distance(startPosition, southSettled.PoseCandidate!.Position!) <= 2)
+            {
+                southConnector = true;
+                route = SouthApproach;
+                read = southSettled;
+            }
+            else if (fromWorldGate && !Near(startPosition, WorldGateRoute[0]))
             {
                 var recovery = DefeatRoute();
                 if (DefeatRouteLeg(recovery, startPosition) is { } leg &&
@@ -195,23 +235,18 @@ internal static class W101LiveBattleReturn
                 }
             }
             bool FromPrompt(W101UiTreeResult value) => Near(value.PoseCandidate!.Position!, route[0]) && Prompt(value, startPrompt);
-            bool FromLanding(W101UiTreeResult value) => (defeatConnector && DefeatRouteLeg(route, value.PoseCandidate!.Position!) == firstLeg) ||
+            bool FromLanding(W101UiTreeResult value) => southConnector && InCorridor(value.PoseCandidate!.Position!, SouthApproach[0], SouthApproach[1], 13) ||
+                (defeatConnector && DefeatRouteLeg(route, value.PoseCandidate!.Position!) == firstLeg) ||
                 !fromWorldGate && fromVerifiedExit &&
                 Distance(value.PoseCandidate!.Position!, LandingCandidate) <= 15 &&
                 Math.Abs(value.PoseCandidate.Position!.Z - LandingCandidate.Z) <= 8;
             if (!FromPrompt(read) && !FromLanding(read))
                 return Finish(OperationState.Interrupted, "The verified Bastion landing did not match either reviewed return connector.");
-            var first = defeatConnector || FromPrompt(read) ? route[0] : LandingCandidate;
+            var first = southConnector || defeatConnector || FromPrompt(read) ? route[0] : LandingCandidate;
 
-            if (Idle(read) && !toDungeon)
-            {
-                var awake = await W101IdleCycleOperation.RunOwnedAsync(context with { Directory = Child(directory, "wake") },
-                    target, idleRuntime, bounded, "wake").ConfigureAwait(false);
-                artifacts.AddRange(awake.Artifacts);
-                read = awake.State == OperationState.Completed ? await ReadAsync().ConfigureAwait(false) : null;
-                if (read is null || Idle(read) || !FromPrompt(read) && !FromLanding(read))
-                    return Finish(OperationState.Interrupted, "Exterior sigil position or awake state changed before the return.");
-            }
+            // The first owned movement doubles as wake. A subsequent movement
+            // requires an independently observed awake scene.
+            departurePositionVerified = true;
 
             for (int leg = firstLeg; leg < route.Length; leg++)
             {
@@ -294,7 +329,7 @@ internal static class W101LiveBattleReturn
         W101NavigationPrompt.Matches(read.StableInteractionTitle, title) &&
         W101UiTreeOperation.ValidInteractionTitle(read, DateTime.UtcNow.Ticks);
 
-    private static string? ZoneOwner(W101PoseCandidate pose)
+    internal static string? ZoneOwner(W101PoseCandidate pose)
     {
         if (pose.ZoneCandidate is not { ValueKind: JsonValueKind.Object } zone ||
             !zone.TryGetProperty("zoneName", out var name) || name.GetString() != Zone ||

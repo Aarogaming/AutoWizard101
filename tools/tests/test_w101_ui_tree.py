@@ -9,7 +9,7 @@ import struct
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -180,6 +180,47 @@ def combat_memory(*, hand_flags=1, card_count=1, rectangle=(10, 20, 30, 60)):
 
 
 class CombatTreeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_loading_invalidates_duel_continuity_anchor(self):
+        client = ui.UiClient.__new__(ui.UiClient)
+        client.combat_duel_anchor = {"duelId": "92"}
+        client.client = SimpleNamespace(is_loading=AsyncMock(side_effect=[False, True]))
+        self.assertFalse(await client.loading())
+        self.assertEqual("92", client.combat_duel_anchor["duelId"])
+        self.assertTrue(await client.loading())
+        self.assertIsNone(client.combat_duel_anchor)
+
+    def test_duel_phase_continuity_requires_fresh_matching_read_and_owner(self):
+        acquired = 639310000000000000
+        anchor = {
+            "wizardOwnerId": "17",
+            "duelId": "92",
+            "round": 2,
+            "observedUtcTicks": acquired,
+        }
+        duel = {
+            "status": "matched",
+            "duelId": "92",
+            "participantOwnerIds": ["17", "18"],
+            "round": 3,
+            "phase": "resolution",
+        }
+        candidate = ui.combat_duel_continuity(anchor, duel, acquired + 10_000_000)
+        self.assertEqual("resolution", candidate["duel"]["phase"])
+        self.assertEqual(acquired, candidate["anchorUtcTicks"])
+        for changed in (
+            dict(duel, duelId="93"),
+            dict(duel, participantOwnerIds=["18"]),
+            dict(duel, round=1),
+            dict(duel, status="unknown"),
+        ):
+            self.assertIsNone(ui.combat_duel_continuity(anchor, changed, acquired))
+        self.assertIsNone(ui.combat_duel_continuity(None, duel, acquired))
+        self.assertIsNone(
+            ui.combat_duel_continuity(
+                anchor, duel, acquired + ui.COMBAT_DUEL_ANCHOR_MAX_TICKS + 1
+            )
+        )
+
     async def test_reads_only_visible_backframe_health_when_opted_in(self):
         memory = Memory()
         function, vtable, name = memory.allocate(), memory.allocate(), memory.allocate()

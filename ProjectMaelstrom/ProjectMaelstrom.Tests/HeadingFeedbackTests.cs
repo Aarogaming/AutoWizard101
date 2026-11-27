@@ -10,6 +10,15 @@ public sealed class HeadingFeedbackTests
     private static HeadingDecision Observe(HeadingFeedback controller, WaypointPose pose) => controller.Observe(pose, pose.Timestamp);
 
     [Theory]
+    [InlineData(3.2, 106)]
+    [InlineData(0, 136)]
+    public void LaterWaypointCanReuseMeasuredTurnRate(double rate, int expectedPulse)
+    {
+        var decision = Observe(new HeadingFeedback(0.4, 300, rate), Pose(0));
+        Assert.Equal(expectedPulse, decision.PulseMs);
+    }
+
+    [Theory]
     [InlineData(1.0, 2.0, "D")]
     [InlineData(2.0, 1.0, "A")]
     [InlineData(6.2, 0.1, "D")]

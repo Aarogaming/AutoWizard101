@@ -6,12 +6,13 @@ internal sealed record HeadingDecision(string State, string Reason, string? Key,
 /// <summary>Pure bounded turn controller. Proposals are distinct from dispatched
 /// attempts; rates learn only from a completed turn and a fresh subsequent pose.
 /// Coordinate evidence is not route, zone or obstacle qualification.</summary>
-internal sealed class HeadingFeedback(double targetHeading, int maximumPulseMs)
+internal sealed class HeadingFeedback(double targetHeading, int maximumPulseMs, double initialRadiansPerSecond = 2.5)
 {
     private WaypointPose? _origin, _previous;
     private HeadingDecision? _pending;
     private int _moves, _arrivals, _lastPulse, _lastDirection, _stalls;
-    private double _rate = 2.5;
+    private double _rate = double.IsFinite(initialRadiansPerSecond) && initialRadiansPerSecond is >= 0.5 and <= 6
+        ? initialRadiansPerSecond : 2.5;
     private string? _stopped;
     internal int Moves => _moves;
     internal static double Wrap(double radians) => Math.IEEERemainder(radians, Math.PI * 2);

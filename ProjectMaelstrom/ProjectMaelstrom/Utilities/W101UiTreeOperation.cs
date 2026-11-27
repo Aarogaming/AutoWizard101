@@ -56,12 +56,12 @@ internal static class W101UiTreeOperation
     internal const int StartupAllowanceSeconds = 30;
     internal const int CooperativeStopSeconds = 8;
     internal const int TimeoutAllowanceSeconds = 45;
-    internal const string WorkerSha256 = "1f3d047d14047b7844fe1ef1cf76416b110e48afae47da0bd5bb8bd547a192b9";
+    internal const string WorkerSha256 = "d2c05aec87058c1b397ddf8d1b1d637821a441f4c792294ab58decaa7591aca2";
     internal const string CommonHelperFileName = "w101_ui_common.py";
     internal const string CommonHelperSha256 = "9918da2f39835f9ede436aacd2fdfd488c203aa379b03e41a5c7a7fcc53c50cb";
     internal const string PoseReaderSha256 = "f6b141a0dd695a2c20f66c7e37996bd78a28b863f19c85a1b1f9b3a67d609f52";
     private static readonly string[] StateNames = ["interactionPrompt", "dialogue", "menu", "nativeIdle"];
-    private static readonly W101UiTreeRuntime Runtime = new(target => target.IsCurrent(), ExecuteObservedAsync);
+    private static readonly W101UiTreeRuntime Runtime = new(target => target.IsCurrent(), (launch, request, context, token) => ExecuteObservedAsync(launch, request, context, token));
 
     internal static string CommonHelperPath(WizwalkerLaunch launch) =>
         Path.GetFullPath(Path.Combine(Path.GetDirectoryName(launch.Worker)!, CommonHelperFileName));
@@ -75,18 +75,19 @@ internal static class W101UiTreeOperation
     }
 
     private static async Task<W101UiTreeResult> ExecuteObservedAsync(WizwalkerLaunch launch, W101UiTreeRequest request,
-        OperationContext context, CancellationToken token)
+        OperationContext context, CancellationToken token, string? expectedWizard = null, string? expectedZone = null,
+        Action<PathObservation>? onSample = null)
     {
         if (request.MovingPoseSeconds == 0)
             return await WizwalkerWorker.ExecuteJsonAsync<W101UiTreeResult>(launch, request, context, token,
                 request.DurationSeconds + StartupAllowanceSeconds, MaximumResultBytes,
                 cooperativeStopSeconds: CooperativeStopSeconds).ConfigureAwait(false);
-        var stream = new W101PoseStreamObservation(request.RunId, request.PoseStreamId!, request.Target);
+        var stream = new W101PoseStreamObservation(request.RunId, request.PoseStreamId!, request.Target, expectedWizard, expectedZone, onSample);
         var clock = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             return await WizwalkerWorker.ExecuteJsonAsync<W101UiTreeResult>(launch, request, context, token,
-                request.DurationSeconds + StartupAllowanceSeconds, MaximumResultBytes,
+                request.DurationSeconds + StartupAllowanceSeconds + (request.MovingPoseSeconds == 55 ? 55 : 0), MaximumResultBytes,
                 line => stream.Receive(line, DateTime.UtcNow.Ticks, clock.Elapsed.TotalMilliseconds,
                     !token.IsCancellationRequested && context.Input?.CanDispatch == true &&
                     ReferenceEquals(context.Input, GameInputLease.Current) && request.Target.IsCurrent()),
@@ -108,7 +109,7 @@ internal static class W101UiTreeOperation
         bool uiTreeEnabled, int durationSeconds = 15, W101UiTreeRuntime? runtime = null, bool includeQuestContext = false,
         bool includeCombatContext = false, bool includePoseContext = false, bool includeResourceContext = false, bool includeDanceEntryContext = false, int movingPoseSeconds = 0)
     {
-        if (movingPoseSeconds is < 0 or > 3 || movingPoseSeconds > 0 && !includePoseContext) throw new ArgumentOutOfRangeException(nameof(movingPoseSeconds));
+        if ((movingPoseSeconds is < 0 or > 3 && !(movingPoseSeconds == 55 && durationSeconds == 3 && includeQuestContext)) || movingPoseSeconds > 0 && !includePoseContext) throw new ArgumentOutOfRangeException(nameof(movingPoseSeconds));
         if (!uiTreeEnabled) throw new InvalidOperationException("Enable the optional UI-tree reader for this check first.");
         if (durationSeconds is < 1 or > 60) throw new ArgumentOutOfRangeException(nameof(durationSeconds));
         WizwalkerWorker.ValidateLimits(durationSeconds + StartupAllowanceSeconds, MaximumResultBytes, CooperativeStopSeconds);
@@ -143,7 +144,7 @@ internal static class W101UiTreeOperation
         }
         // The operation deadline must exceed the worker budget plus its forced-stop
         // grace so the scheduler does not cancel before cleanup can be verified.
-        request = request with { TimeoutSeconds = durationSeconds + TimeoutAllowanceSeconds, Pins = pins };
+        request = request with { TimeoutSeconds = durationSeconds + TimeoutAllowanceSeconds + movingPoseSeconds, Pins = pins };
         return scheduler.Submit(request, (context, token) => RunAsync(context, session.Target, launch, durationSeconds, includeQuestContext, runtime ?? Runtime, token, includeCombatContext, includePoseContext: includePoseContext, includeResourceContext: includeResourceContext, includeDanceEntryContext: includeDanceEntryContext, movingPoseSeconds: movingPoseSeconds));
     }
 
@@ -191,7 +192,7 @@ internal static class W101UiTreeOperation
         bool ValidStates(Dictionary<string, bool?>? values) => values is { Count: 4 } && StateNames.All(values.ContainsKey);
         if (!runtime.IsCurrent(target) || !ValidStates(result.States) || !ValidStates(result.StableStates) ||
             result.TreeSamples is < 1 or > 120 || result.LoadingSamples is < 0 or > 1000 || result.TreeFailures is < 0 or > 120 ||
-            result.DurationMs < 0 || result.DurationMs > (durationSeconds + 20) * 1000 ||
+            result.DurationMs < 0 || result.DurationMs > (durationSeconds + movingPoseSeconds + 20) * 1000 ||
             result.ObservedUtcTicks <= 0 || result.ObservedUtcTicks > now || now - result.ObservedUtcTicks > TimeSpan.FromSeconds(5).Ticks ||
             result.StatesObservedUtcTicks > now || result.StatesObservedUtcTicks > result.ObservedUtcTicks ||
             result.States.Values.Any(value => value is not null) && (result.StatesObservedUtcTicks <= 0 || now - result.StatesObservedUtcTicks > TimeSpan.FromSeconds(5).Ticks) ||
@@ -277,7 +278,8 @@ internal static class W101UiTreeOperation
 
     internal static async Task<W101UiTreeResult> ReadOwnedAsync(OperationContext parent, WizwalkerTarget target,
         WizwalkerLaunch launch, int index, CancellationToken token, bool includePoseContext, bool includeResourceContext = false,
-        bool includeDanceEntryContext = false, int movingPoseSeconds = 0, bool includeCombatContext = false)
+        bool includeDanceEntryContext = false, int movingPoseSeconds = 0, bool includeCombatContext = false,
+        string? expectedWizard = null, string? expectedZone = null, Action<PathObservation>? onSample = null)
     {
         if (index is < 0 or > 31) throw new InvalidDataException("Quest observation budget exceeded.");
         if (!parent.Request.WritesGame || parent.Request.DelegatedInput)
@@ -303,7 +305,9 @@ internal static class W101UiTreeOperation
         var directory = Path.Combine(parent.Directory, "read-" + index.ToString("D2", System.Globalization.CultureInfo.InvariantCulture));
         if (Directory.Exists(directory)) throw new IOException("Observation folder already exists.");
         Directory.CreateDirectory(directory);
-        var outcome = await RunAsync(parent with { Directory = directory }, target, launch, 2, true, Runtime, token,
+        var observer = onSample is null ? Runtime : new W101UiTreeRuntime(Runtime.IsCurrent,
+            (worker, request, owner, cancellation) => ExecuteObservedAsync(worker, request, owner, cancellation, expectedWizard, expectedZone, onSample));
+        var outcome = await RunAsync(parent with { Directory = directory }, target, launch, 2, true, observer, token,
             includeCombatContext, stopAfterTwoTrees: true, includePoseContext: includePoseContext,
             includeResourceContext: includeResourceContext, includeDanceEntryContext: includeDanceEntryContext,
             movingPoseSeconds: movingPoseSeconds).ConfigureAwait(false);

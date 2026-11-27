@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace ProjectMaelstrom.Utilities;
 
-internal sealed record W101TravelOptions(string Destination, bool ReturnHome = true, int MaximumHomeWaitSeconds = 60, int MaximumPages = 8, bool CaptureHomeCooldown = false)
+internal sealed record W101TravelOptions(string Destination, bool ReturnHome = true, int MaximumHomeWaitSeconds = 60, int MaximumPages = 8, bool CaptureHomeCooldown = false, bool LocalWalk = false)
 {
     internal void Validate()
     {
@@ -23,13 +23,15 @@ internal static class W101TravelCard
     {
         if (card.RoutineId != Id) throw new InvalidDataException("Choose a W101 Travel card.");
         var s = card.Settings ?? [];
-        if (s.Keys.Any(key => key is not ("destination" or "returnHome" or "maximumHomeWaitSeconds" or "maximumPages" or "captureHomeCooldown")))
+        if (s.Keys.Any(key => key is not ("destination" or "returnHome" or "maximumHomeWaitSeconds" or "maximumPages" or "captureHomeCooldown" or "travelMode")))
             throw new InvalidDataException("Use only documented travel settings.");
         if (!bool.TryParse(s.GetValueOrDefault("captureHomeCooldown", "false"), out var capture) ||
             !bool.TryParse(s.GetValueOrDefault("returnHome", "true"), out var home) ||
             !int.TryParse(s.GetValueOrDefault("maximumHomeWaitSeconds", "60"), out var wait) ||
             !int.TryParse(s.GetValueOrDefault("maximumPages", "8"), out var pages)) throw new InvalidDataException("Invalid travel limits.");
-        var result = new W101TravelOptions(s.GetValueOrDefault("destination", ""), home, wait, pages, capture); result.Validate(); return result;
+        var mode = s.GetValueOrDefault("travelMode", "worldGate");
+        if (mode is not ("worldGate" or "walk")) throw new InvalidDataException("Unknown travel mode.");
+        var result = new W101TravelOptions(s.GetValueOrDefault("destination", ""), home, wait, pages, capture, mode == "walk"); result.Validate(); return result;
     }
     internal static W101TravelOptions Load(string path) => Options(JsonSerializer.Deserialize<JobCardSpec>(GameExperiments.BoundedBytes(path, 16384), JobDeckRules.Json) ?? throw new InvalidDataException("Empty travel card."));
     internal static IReadOnlyList<JsonElement> Trees(string path) => File.ReadLines(path).Select(line => JsonDocument.Parse(line)).Select(doc =>

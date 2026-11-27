@@ -41,6 +41,7 @@ def known_image_hashes() -> set[str]:
         ui_tree.CURRENT_IMAGE_SHA256.lower(),
         ui_tree.ARCHIVED_LAYOUT_IMAGE_SHA256.lower(),
         ui_tree.REVIEWED_BUILD_20261118_SHA256.lower(),
+        ui_tree.OWNER_ACCEPTED_BUILD_20261124_SHA256.lower(),
     }
 
 
@@ -58,6 +59,10 @@ def check_profiles() -> list[ProfileIssue]:
         ("CURRENT_IMAGE_SHA256", ui_tree.CURRENT_IMAGE_SHA256),
         ("ARCHIVED_LAYOUT_IMAGE_SHA256", ui_tree.ARCHIVED_LAYOUT_IMAGE_SHA256),
         ("REVIEWED_BUILD_20261118_SHA256", ui_tree.REVIEWED_BUILD_20261118_SHA256),
+        (
+            "OWNER_ACCEPTED_BUILD_20261124_SHA256",
+            ui_tree.OWNER_ACCEPTED_BUILD_20261124_SHA256,
+        ),
     ):
         try:
             profile_name, pattern, control_count = ui_tree.profile_for(image_hash)
@@ -73,7 +78,11 @@ def check_profiles() -> list[ProfileIssue]:
                 ProfileIssue("non-positive-control-count", f"{name} -> {control_count}")
             )
         by_pattern.setdefault(pattern, []).append(name)
-    expected_shared = {"CURRENT_IMAGE_SHA256", "REVIEWED_BUILD_20261118_SHA256"}
+    expected_shared = {
+        "CURRENT_IMAGE_SHA256",
+        "REVIEWED_BUILD_20261118_SHA256",
+        "OWNER_ACCEPTED_BUILD_20261124_SHA256",
+    }
     for pattern, names in by_pattern.items():
         if len(names) > 1 and set(names) != expected_shared:
             issues.append(

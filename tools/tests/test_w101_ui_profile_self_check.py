@@ -11,12 +11,13 @@ import w101_ui_tree as ui_tree
 
 
 class UiProfileSelfCheckTests(unittest.TestCase):
-    def test_known_image_hashes_has_exactly_three(self):
+    def test_known_image_hashes_has_exactly_four(self):
         hashes = check.known_image_hashes()
-        self.assertEqual(len(hashes), 3)
+        self.assertEqual(len(hashes), 4)
         self.assertIn(ui_tree.CURRENT_IMAGE_SHA256.lower(), hashes)
         self.assertIn(ui_tree.ARCHIVED_LAYOUT_IMAGE_SHA256.lower(), hashes)
         self.assertIn(ui_tree.REVIEWED_BUILD_20261118_SHA256.lower(), hashes)
+        self.assertIn(ui_tree.OWNER_ACCEPTED_BUILD_20261124_SHA256.lower(), hashes)
 
     def test_check_profiles_currently_passes(self):
         self.assertEqual(check.check_profiles(), [])
@@ -60,6 +61,8 @@ class UiProfileSelfCheckTests(unittest.TestCase):
                 + ui_tree.ARCHIVED_LAYOUT_IMAGE_SHA256
                 + '" "'
                 + ui_tree.REVIEWED_BUILD_20261118_SHA256
+                + '" "'
+                + ui_tree.OWNER_ACCEPTED_BUILD_20261124_SHA256
                 + '" "'
                 + extra
                 + '"',
