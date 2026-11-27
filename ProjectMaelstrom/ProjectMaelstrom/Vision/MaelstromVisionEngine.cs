@@ -1,6 +1,21 @@
+using System.Text.Json;
 using ProjectMaelstrom.Utilities;
 
 namespace ProjectMaelstrom.Vision;
+
+internal sealed record VisionObservationEvent(
+    int SchemaVersion,
+    long Sequence,
+    long ObservedUtcTicks,
+    string Route,
+    string? Context,
+    string? Label,
+    string? Location,
+    PointF? NormalizedCenter,
+    Rectangle? PixelBounds,
+    double Confidence,
+    IReadOnlyList<string> MetaTags,
+    string? OcrText = null);
 
 internal sealed record MaelstromVisionOptions(
     double MinTemplateConfidence = 0.80,
@@ -33,6 +48,12 @@ internal sealed record ResolvedControlTarget(
 /// </summary>
 internal sealed class MaelstromVisionEngine
 {
+    private readonly List<Action<VisionObservationEvent>> _subscribers = [];
+    private readonly object _subLock = new();
+    private MaelstromRustBridge? _dataService;
+    private MaelstromUnifiedHost.MaelstromDataSubscriber? _dataSubscriber;
+    private long _sequence;
+
     internal ContextAnchorRegistry Anchors { get; }
     internal IOcrBackend Ocr { get; }
     internal MaelstromVisionVlm Vlm { get; }
@@ -42,12 +63,58 @@ internal sealed class MaelstromVisionEngine
         ContextAnchorRegistry? anchors = null,
         IOcrBackend? ocr = null,
         MaelstromVisionVlm? vlm = null,
-        MaelstromVisionOptions? options = null)
+        MaelstromVisionOptions? options = null,
+        MaelstromRustBridge? dataService = null,
+        MaelstromUnifiedHost.MaelstromDataSubscriber? dataSubscriber = null)
     {
         Anchors = anchors ?? new ContextAnchorRegistry();
         Ocr = ocr ?? new WindowsOcrBackend();
         Vlm = vlm ?? new MaelstromVisionVlm();
         Options = options ?? MaelstromVisionOptions.FromEnvironment();
+        _dataService = dataService;
+        _dataSubscriber = dataSubscriber;
+    }
+
+    internal void AttachDataService(MaelstromRustBridge? dataService, MaelstromUnifiedHost.MaelstromDataSubscriber? dataSubscriber = null)
+    {
+        _dataService = dataService;
+        _dataSubscriber = dataSubscriber;
+    }
+
+    internal void Subscribe(Action<VisionObservationEvent> subscriber)
+    {
+        ArgumentNullException.ThrowIfNull(subscriber);
+        lock (_subLock) _subscribers.Add(subscriber);
+    }
+
+    private void Publish(VisionObservationEvent ev)
+    {
+        Action<VisionObservationEvent>[] snapshot;
+        lock (_subLock) snapshot = _subscribers.ToArray();
+        foreach (var sub in snapshot) sub(ev);
+
+        if (_dataService is { IsCreated: true } bridge)
+        {
+            double nowMs = ev.ObservedUtcTicks / (double)TimeSpan.TicksPerMillisecond;
+            var payload = new
+            {
+                timestamp_ms = nowMs,
+                loading = false,
+                interaction_prompt = !string.IsNullOrWhiteSpace(ev.Label),
+                interaction_title = ev.Location ?? ev.Label ?? string.Empty,
+                vision_route = ev.Route,
+                vision_context = ev.Context ?? string.Empty,
+                vision_label = ev.Label ?? string.Empty,
+                vision_confidence = ev.Confidence,
+                vision_center_x = ev.NormalizedCenter?.X,
+                vision_center_y = ev.NormalizedCenter?.Y,
+                vision_ocr_text = ev.OcrText ?? string.Empty,
+                vision_tags = ev.MetaTags
+            };
+            bridge.IngestUiTree(JsonSerializer.Serialize(payload));
+            bridge.TickAndIsClean(nowMs);
+            _dataSubscriber?.PollAndNotify();
+        }
     }
 
     // ---- Route: Anchors (multi-scale ZNCC + context cache) ----
@@ -119,14 +186,22 @@ internal sealed class MaelstromVisionEngine
             var center = new PointF(
                 (uia.ClientBounds.X + uia.ClientBounds.Width / 2f) / frame.Width,
                 (uia.ClientBounds.Y + uia.ClientBounds.Height / 2f) / frame.Height);
-            return new ResolvedControlTarget(label, "tier1-desktop-uia", center, uia.ClientBounds, 1.0);
+            var hit = new ResolvedControlTarget(label, "tier1-desktop-uia", center, uia.ClientBounds, 1.0);
+            Publish(new VisionObservationEvent(1, Interlocked.Increment(ref _sequence), DateTime.UtcNow.Ticks,
+                hit.TierRoute, context, label, null, hit.NormalizedCenter, hit.PixelBounds, hit.Confidence,
+                [$"route:{hit.TierRoute}", $"label:{label}"]));
+            return hit;
         }
 
         // Tier 2a: Cached / multi-scale template anchor
         if (frame is not null && template is not null &&
             ResolveAnchor(context, label, frame, template, transitionEpoch) is { } anchor)
         {
-            return new ResolvedControlTarget(label, "tier2-template-anchor", anchor.NormalizedCenter, anchor.PixelBounds, anchor.Confidence);
+            var hit = new ResolvedControlTarget(label, "tier2-template-anchor", anchor.NormalizedCenter, anchor.PixelBounds, anchor.Confidence);
+            Publish(new VisionObservationEvent(1, Interlocked.Increment(ref _sequence), DateTime.UtcNow.Ticks,
+                hit.TierRoute, context, label, null, hit.NormalizedCenter, hit.PixelBounds, hit.Confidence,
+                [$"route:{hit.TierRoute}", $"label:{label}", $"scale:{anchor.Scale}"]));
+            return hit;
         }
 
         // Tier 2b: ROI / frame OCR label match
@@ -136,7 +211,11 @@ internal sealed class MaelstromVisionEngine
             var center = new PointF(
                 (word.PixelBounds.X + word.PixelBounds.Width / 2f) / frame.Width,
                 (word.PixelBounds.Y + word.PixelBounds.Height / 2f) / frame.Height);
-            return new ResolvedControlTarget(label, "tier2-windows-ocr", center, word.PixelBounds, 0.90);
+            var hit = new ResolvedControlTarget(label, "tier2-windows-ocr", center, word.PixelBounds, 0.90);
+            Publish(new VisionObservationEvent(1, Interlocked.Increment(ref _sequence), DateTime.UtcNow.Ticks,
+                hit.TierRoute, context, label, null, hit.NormalizedCenter, hit.PixelBounds, hit.Confidence,
+                [$"route:{hit.TierRoute}", $"label:{label}"], word.Text));
+            return hit;
         }
 
         // Tier 3: Optional local VLM zero-shot grounding
@@ -144,7 +223,13 @@ internal sealed class MaelstromVisionEngine
         {
             var vlmResult = await Vlm.LocateLabeledControlAsync(frame, label, token: token).ConfigureAwait(false);
             if (vlmResult.NormalizedPoint is { } pt)
-                return new ResolvedControlTarget(label, $"tier3-vlm:{vlmResult.Model}", pt, PixelBounds: null, Confidence: 0.70);
+            {
+                var hit = new ResolvedControlTarget(label, $"tier3-vlm:{vlmResult.Model}", pt, PixelBounds: null, Confidence: 0.70);
+                Publish(new VisionObservationEvent(1, Interlocked.Increment(ref _sequence), DateTime.UtcNow.Ticks,
+                    hit.TierRoute, context, label, null, hit.NormalizedCenter, null, hit.Confidence,
+                    [$"route:{hit.TierRoute}", $"label:{label}"], vlmResult.ResponseText));
+                return hit;
+            }
         }
 
         return null;
@@ -198,7 +283,10 @@ internal sealed class MaelstromVisionEngine
             ? (tree.StatesObservedUtcTicks > 0 ? tree.StatesObservedUtcTicks : tree.ObservedUtcTicks)
             : DateTime.UtcNow.Ticks;
 
-        return new GroundingProbeResult(location, source, tags, observedTicks);
+        var grounded = new GroundingProbeResult(location, source, tags, observedTicks);
+        Publish(new VisionObservationEvent(1, Interlocked.Increment(ref _sequence), observedTicks,
+            source, "where-am-i", null, location, null, null, 1.0, tags));
+        return grounded;
     }
 
     // ---- Route: Execution (context-relative, screen-bounded action loop) ----

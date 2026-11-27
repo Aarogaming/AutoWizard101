@@ -731,4 +731,37 @@ public class MaelstromUnifiedHostTests
         Assert.NotNull(resolved);
         Assert.Equal("tier2-template-anchor", resolved!.TierRoute);
     }
+
+    [Fact]
+    public async Task MaelstromVisionEngine_PublishesToDataServiceAndSubscribers()
+    {
+        using var bridge = new MaelstromRustBridge();
+        using var dataSub = new MaelstromUnifiedHost.MaelstromDataSubscriber(bridge);
+        JobFacts? latestFacts = null;
+        dataSub.Subscribe(f => latestFacts = f);
+
+        var visionEvents = new List<ProjectMaelstrom.Vision.VisionObservationEvent>();
+        var engine = new ProjectMaelstrom.Vision.MaelstromVisionEngine(dataService: bridge, dataSubscriber: dataSub);
+        engine.Subscribe(visionEvents.Add);
+
+        using var tpl = new System.Drawing.Bitmap(20, 10);
+        using (var g = System.Drawing.Graphics.FromImage(tpl))
+        {
+            g.Clear(System.Drawing.Color.DarkBlue);
+            g.FillRectangle(System.Drawing.Brushes.Gold, 3, 3, 14, 4);
+        }
+        using var frame = new System.Drawing.Bitmap(160, 90);
+        using (var g = System.Drawing.Graphics.FromImage(frame))
+        {
+            g.Clear(System.Drawing.Color.Black);
+            g.DrawImage(tpl, new System.Drawing.Rectangle(90, 50, 20, 10));
+        }
+
+        var resolved = await engine.ResolveControlAsync(0, frame, "PLAY", template: tpl, context: "menu", transitionEpoch: 1);
+        Assert.NotNull(resolved);
+        Assert.Single(visionEvents);
+        Assert.Equal("PLAY", visionEvents[0].Label);
+        Assert.NotNull(latestFacts);
+        Assert.Equal("maelstrom.data-service", latestFacts!.Source);
+    }
 }
