@@ -22,7 +22,9 @@ use maelstrom_platform::PlatformError;
 #[cfg(windows)]
 use maelstrom_platform::{WinScreenCapturer, WinWindowTracker, WindowsFocusController};
 use maelstrom_w101::autonomous_game_engine::AutonomousEngineConfig;
-use maelstrom_w101::combat_turn_evaluator::{CombatTurnEvaluator, MagicSchool};
+use maelstrom_w101::combat_turn_evaluator::{
+    CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState, MagicSchool,
+};
 
 struct FfiNoopBackend;
 impl RawInputBackend for FfiNoopBackend {
@@ -683,6 +685,54 @@ pub unsafe extern "C" fn maelstrom_inspect_combat_hand_bgra(
     results.len() as u32
 }
 
+fn eval_combat_turn_from_json(raw: &str) -> Result<String, String> {
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "request must be a JSON object".to_string())?;
+    let get = |k: &str| {
+        obj.get(k)
+            .cloned()
+            .ok_or_else(|| format!("missing field '{k}'"))
+    };
+    let evaluator: CombatTurnEvaluator =
+        serde_json::from_value(get("evaluator")?).map_err(|e| e.to_string())?;
+    let pips: CombatPips = serde_json::from_value(get("pips")?).map_err(|e| e.to_string())?;
+    let hand: Vec<CombatCardCandidate> =
+        serde_json::from_value(get("hand")?).map_err(|e| e.to_string())?;
+    let player: CombatantState =
+        serde_json::from_value(get("player")?).map_err(|e| e.to_string())?;
+    let enemies: Vec<CombatantState> =
+        serde_json::from_value(get("enemies")?).map_err(|e| e.to_string())?;
+    let decision = evaluator.evaluate_turn(&pips, &hand, &player, &enemies);
+    serde_json::to_string(&decision).map_err(|e| e.to_string())
+}
+
+/// Evaluates a combat turn using `maelstrom_w101::combat_turn_evaluator::CombatTurnEvaluator`.
+/// Accepts a JSON object with `evaluator`, `pips`, `hand`, `player`, `enemies` and returns
+/// JSON `CombatDecision` or `{"error":"..."}` (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_evaluate_combat_turn_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match eval_combat_turn_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// Executes a single CLI command line against the handle. Caller must free returned string with `maelstrom_free_string`.
 ///
 /// # Safety
@@ -1020,6 +1070,35 @@ mod tests {
             assert_eq!(inspected, 1);
             assert_eq!(slot_out.is_occupied, 1);
             assert_eq!(slot_out.is_castable, 1);
+
+            let eval_req = serde_json::json!({
+                "evaluator": CombatTurnEvaluator::new(MagicSchool::Fire, 0.25),
+                "pips": CombatPips::new(2, 1, 0),
+                "hand": [
+                    CombatCardCandidate::new(
+                        0,
+                        "Fire Cat",
+                        MagicSchool::Fire,
+                        1,
+                        maelstrom_w101::combat_turn_evaluator::SpellCardType::DamageSingle,
+                    ).with_damage(120.0)
+                ],
+                "player": CombatantState::new(4, "Player", MagicSchool::Fire, 500.0),
+                "enemies": [CombatantState::new(0, "Mob", MagicSchool::Ice, 100.0)],
+            });
+            let eval_cstr = CString::new(eval_req.to_string()).unwrap();
+            let eval_ptr = maelstrom_evaluate_combat_turn_json(eval_cstr.as_ptr());
+            assert!(!eval_ptr.is_null());
+            let eval_out = CStr::from_ptr(eval_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(eval_ptr);
+            assert!(
+                eval_out.contains("PlayCard"),
+                "unexpected decision: {eval_out}"
+            );
+            assert!(
+                eval_out.contains("Fire Cat"),
+                "unexpected decision: {eval_out}"
+            );
 
             maelstrom_destroy(h);
         }

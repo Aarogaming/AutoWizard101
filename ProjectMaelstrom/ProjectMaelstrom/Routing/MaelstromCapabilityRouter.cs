@@ -32,7 +32,8 @@ internal sealed record CapabilityRequest(
     string? AssetDirectory = null,
     Size? ReferenceResolution = null,
     Point? ReferencePoint = null,
-    IReadOnlyList<RectangleF>? CombatHandSlots = null);
+    IReadOnlyList<RectangleF>? CombatHandSlots = null,
+    string? CombatTurnRequestJson = null);
 
 internal sealed record CapabilityOutcome(
     bool Executed,
@@ -152,6 +153,10 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("combat.inspect-hand", "Combat", true, "Inspect normalized combat hand slots via Rust combat_hand_vision FFI."),
             (req, borrow, _, _) => Task.FromResult(RouteCombatInspectHand(req, borrow)));
+
+        Registry.Register(
+            new("combat.evaluate-turn", "Combat", false, "Evaluate a combat turn snapshot via Rust CombatTurnEvaluator FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteCombatEvaluateTurn(req, borrow)));
     }
 
     internal async Task<CapabilityOutcome> DispatchAsync(CapabilityRequest request, CancellationToken token = default)
@@ -300,6 +305,16 @@ internal sealed class MaelstromCapabilityRouter
 
         var slots = MaelstromRustBridge.InspectCombatHandSlots(bgra, req.Frame.Width, req.Frame.Height, rectFloats);
         return new(slots.Length > 0, req.Capability, $"inspected:{slots.Length}-slots", _hub.Borrow(), slots);
+    }
+
+    private CapabilityOutcome RouteCombatEvaluateTurn(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-combat-turn-request-json", borrow);
+
+        string decisionJson = MaelstromRustBridge.EvaluateCombatTurnJson(req.CombatTurnRequestJson);
+        bool ok = !string.IsNullOrWhiteSpace(decisionJson) && !decisionJson.Contains("\"error\"", StringComparison.Ordinal);
+        return new(ok, req.Capability, ok ? "evaluated-combat-turn" : "combat-turn-eval-failed", borrow, decisionJson);
     }
 
     private CapabilityOutcome RouteLearnDistill(CapabilityRequest req, DataBorrow borrow)
