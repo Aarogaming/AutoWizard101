@@ -31,6 +31,20 @@ internal sealed class ContextAnchorRegistry : IDisposable
 
     internal int Count => _anchors.Count;
 
+    internal IReadOnlyList<ContextAnchor> Snapshot() => _anchors.Values.ToList();
+
+    internal void RestoreAnchor(ContextAnchor anchor, Bitmap? template = null)
+    {
+        ArgumentNullException.ThrowIfNull(anchor);
+        var key = (anchor.Context, anchor.Label);
+        _anchors[key] = anchor;
+        if (template is not null)
+        {
+            if (_distilledTemplates.TryGetValue(key, out var old)) old.Dispose();
+            _distilledTemplates[key] = new Bitmap(template);
+        }
+    }
+
     internal bool TryGet(string context, string label, out ContextAnchor? anchor) =>
         _anchors.TryGetValue((context, label), out anchor);
 

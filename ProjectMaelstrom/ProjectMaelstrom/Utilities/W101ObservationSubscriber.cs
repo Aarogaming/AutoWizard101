@@ -304,6 +304,43 @@ internal sealed class W101ObservationSubscriber
     }
 
     /// <summary>
+    /// Watches <see cref="ObservationsPath"/> using <see cref="FileSystemWatcher"/> for
+    /// sub-millisecond change wakeups (falling back to a short timeout), invoking
+    /// <paramref name="onBatch"/> whenever new structured events arrive.
+    /// </summary>
+    internal async Task WatchAsync(
+        Action<IReadOnlyList<StructuredObservationEvent>> onBatch,
+        JobDeckHost? host = null,
+        string? jsonlSinkPath = null,
+        CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(onBatch);
+        var initial = PollStructured(host, jsonlSinkPath);
+        if (initial.Count > 0) onBatch(initial);
+
+        Directory.CreateDirectory(OperationDirectory);
+        using var wake = new SemaphoreSlim(0, 1);
+        using var watcher = new FileSystemWatcher(OperationDirectory, "ui-observations.jsonl")
+        {
+            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime,
+            EnableRaisingEvents = true
+        };
+        void Signal(object _, FileSystemEventArgs __)
+        {
+            if (wake.CurrentCount == 0) wake.Release();
+        }
+        watcher.Changed += Signal;
+        watcher.Created += Signal;
+
+        while (!token.IsCancellationRequested)
+        {
+            await wake.WaitAsync(250, token).ConfigureAwait(false);
+            var batch = PollStructured(host, jsonlSinkPath);
+            if (batch.Count > 0) onBatch(batch);
+        }
+    }
+
+    /// <summary>
     /// Reads the final <c>ui-result.json</c> summary if present, using shared read-only file access.
     /// </summary>
     internal W101UiTreeResult? TryReadFinalResult()

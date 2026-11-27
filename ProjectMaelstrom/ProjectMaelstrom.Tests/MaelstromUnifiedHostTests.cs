@@ -1034,4 +1034,48 @@ public class MaelstromUnifiedHostTests
         // Verify TryFindTemplateBgra safely returns false on invalid/undersized input
         Assert.False(MaelstromRustBridge.TryFindTemplateBgra([], 2, 2, [], 2, 2, 0.85, out _));
     }
+
+    [Fact]
+    public void OnboardingRegistry_SaveAndLoadPack_PersistsAnchorsTemplatesAndRoutes()
+    {
+        var packDir = Path.Combine(Path.GetTempPath(), "maelstrom-pack-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var anchors = new ContextAnchorRegistry();
+            using var frame = new System.Drawing.Bitmap(200, 120);
+            using (var g = System.Drawing.Graphics.FromImage(frame))
+            {
+                g.Clear(System.Drawing.Color.Black);
+                g.FillRectangle(System.Drawing.Brushes.Crimson, 10, 10, 50, 20);
+                g.FillRectangle(System.Drawing.Brushes.Gold, 100, 60, 24, 12);
+            }
+
+            var engine = new ProjectMaelstrom.Vision.MaelstromVisionEngine(anchors: anchors);
+            double hpRatio = engine.EstimateGaugeFillRatio(
+                frame,
+                new System.Drawing.RectangleF(10f / 200f, 10f / 120f, 100f / 200f, 20f / 120f),
+                c => c.R > 150 && c.G < 80,
+                label: "health-bar",
+                context: "generic-rpg");
+            Assert.InRange(hpRatio, 0.45, 0.55);
+
+            ProjectMaelstrom.Onboarding.OnboardingRegistry.AddAnchor(
+                "generic-rpg", "attack", new System.Drawing.Size(200, 120), new System.Drawing.Point(112, 66), anchors, frame);
+
+            var route = new ProjectMaelstrom.Onboarding.OnboardingRegistry().ImportRoute("10, 20, 0, Boss", defaultZone: "Dungeon");
+            var saved = ProjectMaelstrom.Onboarding.OnboardingRegistry.SavePack(packDir, "generic-rpg", anchors, routes: [route]);
+            Assert.Single(saved.Anchors);
+            Assert.Single(saved.Routes);
+
+            using var restoredAnchors = new ContextAnchorRegistry();
+            var loaded = ProjectMaelstrom.Onboarding.OnboardingRegistry.LoadPack(packDir, restoredAnchors);
+            Assert.NotNull(loaded);
+            Assert.True(restoredAnchors.TryGet("generic-rpg", "attack", out _));
+            Assert.True(restoredAnchors.TryGetDistilledTemplate("generic-rpg", "attack", out _));
+        }
+        finally
+        {
+            if (Directory.Exists(packDir)) Directory.Delete(packDir, true);
+        }
+    }
 }

@@ -380,6 +380,61 @@ internal sealed class MaelstromVisionEngine
         return track;
     }
 
+    // ---- Route: Generic HUD Gauge Fill (pixel-based HP/MP/Resource estimation) ----
+
+    internal double EstimateGaugeFillRatio(
+        Bitmap frame,
+        RectangleF normalizedRoi,
+        Func<Color, bool> matchesFillColor,
+        string label = "hud-gauge",
+        string context = "generic-rpg")
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        ArgumentNullException.ThrowIfNull(matchesFillColor);
+
+        var region = Rectangle.Intersect(
+            new Rectangle(
+                (int)Math.Floor(normalizedRoi.X * frame.Width),
+                (int)Math.Floor(normalizedRoi.Y * frame.Height),
+                Math.Max(1, (int)Math.Ceiling(normalizedRoi.Width * frame.Width)),
+                Math.Max(1, (int)Math.Ceiling(normalizedRoi.Height * frame.Height))),
+            new Rectangle(0, 0, frame.Width, frame.Height));
+        if (region.Width < 2 || region.Height < 2) return 0.0;
+
+        int matched = 0, total = region.Width * region.Height;
+        var data = frame.LockBits(region, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        try
+        {
+            byte[] row = new byte[region.Width * 4];
+            for (int y = 0; y < region.Height; y++)
+            {
+                System.Runtime.InteropServices.Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), row, 0, row.Length);
+                for (int x = 0; x < region.Width; x++)
+                {
+                    int px = x * 4;
+                    if (matchesFillColor(Color.FromArgb(row[px + 3], row[px + 2], row[px + 1], row[px])))
+                        matched++;
+                }
+            }
+        }
+        finally { frame.UnlockBits(data); }
+
+        double ratio = Math.Round(matched / (double)total, 4);
+        Publish(new VisionObservationEvent(
+            SchemaVersion: 1,
+            Sequence: Interlocked.Increment(ref _sequence),
+            ObservedUtcTicks: DateTime.UtcNow.Ticks,
+            Route: "tier2-gauge-fill",
+            Context: context,
+            Label: label,
+            Location: null,
+            NormalizedCenter: new PointF(normalizedRoi.X + normalizedRoi.Width / 2f, normalizedRoi.Y + normalizedRoi.Height / 2f),
+            PixelBounds: region,
+            Confidence: ratio,
+            MetaTags: [$"gauge:{label}", $"fill:{ratio:0.000}"]));
+        return ratio;
+    }
+
     // ---- Route: Execution (context-relative, screen-bounded action loop) ----
 
     internal ScreenBoundedLoopResult RunBoundedAction(

@@ -27,6 +27,14 @@ internal sealed record CapabilityRegistration(
     Func<CapabilityRequest, DataBorrow, CancellationToken, Task<CapabilityOutcome>>? AsyncHandler = null,
     Func<CapabilityRequest, DataBorrow, CapabilityOutcome>? SyncHandler = null);
 
+internal sealed record OnboardedPackManifest(
+    int SchemaVersion,
+    string GameId,
+    long SavedUtcTicks,
+    IReadOnlyList<RouteBundle> Routes,
+    IReadOnlyList<ContextAnchor> Anchors,
+    IReadOnlyList<string> CapabilityNames);
+
 /// <summary>
 /// Flexible onboarding registry for importing routes, anchors, template directories,
 /// and capabilities into <see cref="MaelstromDataHub"/>, <see cref="ContextAnchorRegistry"/>,
@@ -154,6 +162,75 @@ internal sealed class OnboardingRegistry
         registry.Register(
             new CapabilityDescriptor(registration.Name, registration.Group, registration.RequiresFreshBorrow, registration.Description),
             handler);
+    }
+
+    /// <summary>
+    /// Persists onboarded routes, anchors, distilled template PNGs, and capability names
+    /// to <paramref name="packDirectory"/> (<c>pack.json</c> + <c>templates/</c>) so game packs
+    /// survive restarts.
+    /// </summary>
+    internal static OnboardedPackManifest SavePack(
+        string packDirectory,
+        string gameId,
+        ContextAnchorRegistry anchors,
+        MaelstromCapabilityRegistry? capabilities = null,
+        IReadOnlyList<RouteBundle>? routes = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(packDirectory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(gameId);
+        ArgumentNullException.ThrowIfNull(anchors);
+
+        string dir = Path.GetFullPath(packDirectory);
+        string tplDir = Path.Combine(dir, "templates");
+        Directory.CreateDirectory(tplDir);
+
+        var anchorList = anchors.Snapshot();
+        foreach (var anchor in anchorList)
+        {
+            if (anchors.TryGetDistilledTemplate(anchor.Context, anchor.Label, out var bmp) && bmp is not null)
+            {
+                string safeName = $"{anchor.Context}__{anchor.Label}.png";
+                bmp.Save(Path.Combine(tplDir, safeName), System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+
+        var manifest = new OnboardedPackManifest(
+            SchemaVersion: 1,
+            GameId: gameId,
+            SavedUtcTicks: DateTime.UtcNow.Ticks,
+            Routes: routes ?? Array.Empty<RouteBundle>(),
+            Anchors: anchorList,
+            CapabilityNames: capabilities?.List().Select(c => c.Name).ToList() ?? []);
+
+        File.WriteAllText(
+            Path.Combine(dir, "pack.json"),
+            JsonSerializer.Serialize(manifest, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+        return manifest;
+    }
+
+    /// <summary>
+    /// Restores a saved pack manifest and any persisted template PNGs into <paramref name="anchors"/>.
+    /// </summary>
+    internal static OnboardedPackManifest? LoadPack(string packDirectory, ContextAnchorRegistry anchors)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(packDirectory);
+        ArgumentNullException.ThrowIfNull(anchors);
+        string path = Path.Combine(Path.GetFullPath(packDirectory), "pack.json");
+        if (!File.Exists(path)) return null;
+
+        var manifest = JsonSerializer.Deserialize<OnboardedPackManifest>(
+            File.ReadAllText(path),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        if (manifest is null) return null;
+
+        string tplDir = Path.Combine(Path.GetFullPath(packDirectory), "templates");
+        foreach (var anchor in manifest.Anchors)
+        {
+            string tplPath = Path.Combine(tplDir, $"{anchor.Context}__{anchor.Label}.png");
+            using var tpl = File.Exists(tplPath) ? new Bitmap(tplPath) : null;
+            anchors.RestoreAnchor(anchor, tpl);
+        }
+        return manifest;
     }
 
     private static RouteBundle ParseJsonWaypoints(string json, string defaultZone)
