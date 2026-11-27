@@ -910,12 +910,16 @@ internal static class Program
             catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
             return;
         }
-        if (args.Length > 0 && args[0] == "--w101-twofaces-battle")
+        if (args.Length > 0 && args[0] is ("--w101-twofaces-battle" or "--w101-sea-chicken-battle"))
         {
             try
             {
-                if (args.Length is < 7 or > 8 || args.Length == 8 && args[7] is not
-                    ("--resume-interior" or "--return-from-gate" or "--from-minigame" or "--flee-active" or "--capture-loadout") ||
+                var seaChicken = args[0] == "--w101-sea-chicken-battle";
+                var validArguments = seaChicken
+                    ? args.Length == 7 || args.Length == 9 && args[7] == "--planning-evidence"
+                    : args.Length == 7 || args.Length == 8 && args[7] is
+                        ("--resume-interior" or "--return-from-gate" or "--from-minigame" or "--flee-active" or "--capture-loadout");
+                if (!validArguments ||
                     !long.TryParse(args[2], out var handle) ||
                     !int.TryParse(args[3], out var pid) || !long.TryParse(args[4], out var started))
                     throw new ArgumentException("Expected workspace, handle, PID, start ticks, reviewed wizard owner ID and a new output folder.");
@@ -926,7 +930,7 @@ internal static class Program
                 var mode = args.Length == 8 ? args[7] : null;
                 var receipt = W101LiveBattleVisit.RunAsync(window, Path.GetFullPath(args[1]), args[5], Path.GetFullPath(args[6]),
                     mode == "--resume-interior", mode == "--return-from-gate", mode == "--from-minigame", mode == "--flee-active",
-                    captureLoadout: mode == "--capture-loadout")
+                    captureLoadout: mode == "--capture-loadout", seaChicken: seaChicken, planningEvidence: args.Length == 9 ? Path.GetFullPath(args[8]) : null)
                     .GetAwaiter().GetResult();
                 Environment.ExitCode = receipt.State == OperationState.Completed ? 0 : 2;
             }

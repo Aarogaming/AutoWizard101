@@ -288,6 +288,9 @@
   <ItemGroup Condition="Exists('..\..\target\release\maelstrom_ffi.dll')">
     <None Include="..\..\target\release\maelstrom_ffi.dll" Link="maelstrom_ffi.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup Condition="Exists('..\..\target\release\maelstrom-combat-log.exe')">
+    <None Include="..\..\target\release\maelstrom-combat-log.exe" Link="maelstrom-combat-log.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
   <!-- MaelstromNavigation: physically relocated navigation sources; namespaces unchanged. -->
   <ItemGroup>
     <Compile Include="..\..\MaelstromNavigation\bridge\csharp\*.cs" Link="Navigation\%(Filename)%(Extension)" />

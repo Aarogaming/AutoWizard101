@@ -130,11 +130,15 @@ internal static class W101CombatCoachBinding
                 tree.CombatContext is { } context && ReadHandRow(context) is { Length: >= 3 and <= 12 } row)
             {
                 var expansive = W101CombatHandPlacement.Read(image, advisory: true, observedCount: row.Length);
-                if (expansive.HoverPreview is not null)
+                // Review can mark a visible subset when the complete backend row and its
+                // spacing agree. Resolve still needs the recommended instance's own pixels.
+                if (expansive.State == "aligned")
                     review = Bind(context, expansive, image.Size, owner, snapshot, Convert.ToHexString(imageDigest),
                         tree.ObservedUtcTicks / TimeSpan.TicksPerMillisecond, imageUtcTicks / TimeSpan.TicksPerMillisecond,
-                        allowHover: true);
+                        allowPartial: true, allowHover: true);
             }
+            if (review.Frame is { } frame)
+                review = review with { Frame = frame with { SourceUtcTicks = tree.ObservedUtcTicks } };
             if (review.State is "bound" or "full-visual-hand-unconfirmed" or "card-row-geometry-disagrees" or
                 "expanded-card-unconfirmed" && tree.CombatContext is { } planning)
                 review = review with { Hand = ReadInstances(planning, new(snapshot, owner,

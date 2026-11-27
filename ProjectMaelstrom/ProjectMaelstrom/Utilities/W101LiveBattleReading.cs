@@ -7,13 +7,15 @@ namespace ProjectMaelstrom.Utilities;
 /// <summary>Serial native combat observer. A frame is paired while its tree is live,
 /// then the worker must restore the client before any snapshot can be acted on.</summary>
 internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLaunch launch,
-    string wizard, string geometryId, Size clientSize, Func<bool> ready)
+    string wizard, string geometryId, Size clientSize, Func<bool> ready, string? reviewer = null)
 {
     private const long PairAgeTicks = TimeSpan.TicksPerMillisecond * 150;
     private const long SnapshotAgeTicks = TimeSpan.TicksPerSecond * 2;
     private readonly PetDanceMenuOcr _ocr = new();
     private W101CombatSnapshot? _anchor;
     private int _serial;
+    private string? _planningDirectory;
+    private (W101CombatSnapshot Opening, string Directory, W101CombatTurnPlan Choice)? _dispatchedChoice;
     private W101CombatUiContext? _planning;
     private string? _planningId;
     private W101CombatTurnPlan? _plan;
@@ -99,11 +101,27 @@ internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLau
         if (candidate is { } paired && ready() && now - paired.Reading.ObservedUtcTicks is >= 0 and <= SnapshotAgeTicks)
         {
             var reading = paired.Reading with { CleanupConfirmed = true };
+            if (_dispatchedChoice is { } previous && reading.EncounterId == previous.Opening.EncounterId &&
+                (reading.Phase is W101CombatPhase.Victory or W101CombatPhase.Defeat ||
+                    reading.Phase == W101CombatPhase.Planning && reading.Round > previous.Opening.Round))
+            {
+                var observed = reading.ActionObserved;
+                var matches = observed is not null && observed.ObservedUtcTicks >= previous.Opening.ObservedUtcTicks &&
+                    observed.ObservedUtcTicks <= reading.ObservedUtcTicks &&
+                    W101CombatTurnOperation.MatchesAction(observed, previous.Opening, previous.Choice);
+                GameExperiments.WriteAtomic(Path.Combine(previous.Directory, "prediction-followup.json"), new
+                {
+                    previous.Opening.Id, previous.Choice, observedRound = reading.Round, reading.Phase, reading.ObservedUtcTicks,
+                    participants = paired.Planning?.FieldCandidates?.Participants, attributableAction = matches ? observed : null
+                });
+                _dispatchedChoice = null;
+            }
             if (reading.Phase == W101CombatPhase.Planning)
             {
                 if (_targeting is { } intent && (reading.EncounterId != intent.Encounter || reading.Round != intent.Round)) _targeting = null;
                 _anchor = reading;
                 _observedEncounter = true;
+                _planningDirectory = directory;
                 _planning = paired.Planning;
                 _planningId = reading.Id;
             }
@@ -115,11 +133,24 @@ internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLau
             sawLoading ? W101CombatPhase.Loading : W101CombatPhase.Unknown, [], CleanupConfirmed: true);
     }
 
-    internal Task<W101CombatTurnPlan?> PlanAsync(W101CombatSnapshot snapshot, CancellationToken token)
+    internal async Task<W101CombatTurnPlan?> PlanAsync(W101CombatSnapshot snapshot, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         _plan = Plan(snapshot);
-        return Task.FromResult(_plan);
+        if (_planningId != snapshot.Id || _planningDirectory is null || _planning is null ||
+            snapshot.EncounterId is null || snapshot.Round is not int round) return _plan;
+        var input = Path.Combine(_planningDirectory, "planning-input.json");
+        GameExperiments.WriteAtomic(input, new { snapshot.Target, snapshot.ObservedUtcTicks, snapshot.CleanupConfirmed, CombatContext = _planning });
+        var forecast = reviewer is null ? null : await W101BattlePrediction.ReadAsync(reviewer, input, token).ConfigureAwait(false);
+        var context = new W101CoachContext(snapshot.Id, wizard, snapshot.EncounterId, round, snapshot.ObservedUtcTicks / TimeSpan.TicksPerMillisecond);
+        var advice = forecast is { } value ? W101CombatPrediction.Decode(value, context, snapshot.ObservedUtcTicks)?.Suggestion : null;
+        var native = _plan;
+        _plan = W101BattlePrediction.Choose(snapshot, _planning, native, advice);
+        GameExperiments.WriteAtomic(Path.Combine(_planningDirectory, "prediction-receipt.json"),
+            new { snapshot.Id, snapshot.ObservedUtcTicks, context, forecast, native, chosen = _plan,
+                forecastStatus = reviewer is null ? "reviewer-unavailable" : forecast is null ? "reviewer-no-result" :
+                    advice is null ? "no-bound-advice" : "bound", dispatchVerified = false });
+        return _plan;
     }
 
     internal W101CombatTurnPlan? Plan(W101CombatSnapshot snapshot) => snapshot.Id == _planningId && _planning is not null
@@ -130,6 +161,12 @@ internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLau
     internal void RecordDispatch(W101CombatDispatch action, RoutineReceipt receipt)
     {
         if (!receipt.Accepted || !receipt.InputReleased || receipt.ProposalId != action.ProposalId || receipt.ActionId != action.ActionId) return;
+        if (_planningDirectory is { } directory && _anchor is { } before && _plan is { } choice &&
+            choice.SnapshotId == action.SnapshotId && before.Id == action.SnapshotId && choice.ControlSubjectId == action.Control.SubjectId)
+        {
+            GameExperiments.WriteAtomic(Path.Combine(directory, "prediction-dispatch.json"), new { action, receipt, choice });
+            _dispatchedChoice = (before, directory, choice);
+        }
         if (action.ActionId == W101CombatTurnOperation.SelectTarget && _targeting is { } targeted &&
             action.Control.SubjectId == targeted.Target)
         {

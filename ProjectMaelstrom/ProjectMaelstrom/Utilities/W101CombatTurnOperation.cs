@@ -382,7 +382,7 @@ internal static class W101CombatTurnOperation
              action.ObservedUtcTicks <= 0 || action.ObservedUtcTicks > read.ObservedUtcTicks))
             throw new InvalidDataException("combat-action-observation-invalid");
     }
-    private static bool MatchesAction(W101CombatActionObservation action, W101CombatSnapshot opening, W101CombatTurnPlan plan) =>
+    internal static bool MatchesAction(W101CombatActionObservation action, W101CombatSnapshot opening, W101CombatTurnPlan plan) =>
         action.Round == opening.Round && action.ActorSubjectId == opening.PlayerSubjectId && action.ControlSubjectId == plan.ControlSubjectId &&
         action.TargetSubjectId == plan.TargetSubjectId &&
         (plan.Kind switch

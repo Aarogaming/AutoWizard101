@@ -12,7 +12,53 @@ internal sealed record W101CoachSuggestion(W101CoachContext Context, string Acto
 internal sealed record W101CoachResult(int SchemaVersion, W101CoachSuggestion? Suggestion);
 internal sealed record W101CoachCardRect(string SubjectId, bool Enabled, RectangleF ClientFraction);
 internal sealed record W101CoachFrame(int SchemaVersion, W101CoachContext Context, long NowMs, string ActorSubjectId,
-    bool Planning, bool CardSelected, int ClientWidth, int ClientHeight, string FrameSha256, W101CoachCardRect[] Cards);
+    bool Planning, bool CardSelected, int ClientWidth, int ClientHeight, string FrameSha256, W101CoachCardRect[] Cards,
+    long? SourceUtcTicks = null);
+
+/// <summary>Translate one Rust forecast only when its original observation matches the trusted consumer.</summary>
+internal static class W101CombatPrediction
+{
+    internal static W101CoachResult? Decode(JsonElement forecast, W101CoachContext expected, long sourceUtcTicks)
+    {
+        static JsonElement Field(JsonElement value, string name) =>
+            value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var field) ? field : default;
+        static string? Text(JsonElement value, string name) =>
+            Field(value, name) is { ValueKind: JsonValueKind.String } field ? field.GetString() : null;
+        static long Number(JsonElement value, string name) =>
+            Field(value, name) is { ValueKind: JsonValueKind.Number } field && field.TryGetInt64(out var number) ? number : -1;
+
+        var basis = Field(forecast, "basis");
+        var coach = Field(forecast, "coach");
+        var context = Field(coach, "context");
+        var proposal = Field(forecast, "proposal");
+        var target = Field(proposal, "target");
+        var instance = Number(proposal, "instanceId");
+        if (Text(forecast, "support") != "base-model-advisory" || sourceUtcTicks <= 0 || expected.Round < 1 ||
+            string.IsNullOrWhiteSpace(expected.WizardId) || string.IsNullOrWhiteSpace(expected.EncounterId) ||
+            string.IsNullOrWhiteSpace(expected.SnapshotId) || sourceUtcTicks / TimeSpan.TicksPerMillisecond != expected.ObservedMs ||
+            Text(basis, "observedUtcTicks") != sourceUtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
+            Text(basis, "duelId") != expected.EncounterId || Text(basis, "wizard") != expected.WizardId ||
+            Number(basis, "round") != expected.Round ||
+            Text(context, "snapshot_id") != FormattableString.Invariant($"{expected.EncounterId}-{sourceUtcTicks}") ||
+            Text(context, "encounter_id") != expected.EncounterId || Text(context, "wizard_id") != expected.WizardId ||
+            Number(context, "observed_ms") != expected.ObservedMs || Number(context, "round") != expected.Round ||
+            Text(coach, "actorSubjectId") != expected.WizardId || instance is <= 0 or > uint.MaxValue ||
+            Text(coach, "cardSubjectId") != FormattableString.Invariant($"spell:{instance}"))
+            return null;
+        var subject = Text(target, "subject");
+        W101CoachTarget? destination = Text(target, "kind") switch
+        {
+            "self" when subject == expected.WizardId => new("caster", subject),
+            "enemy" when !string.IsNullOrWhiteSpace(subject) && subject != expected.WizardId => new("enemy", subject),
+            "all-enemies" when subject == null && Field(target, "subjects") is { ValueKind: JsonValueKind.Array } enemies &&
+                enemies.GetArrayLength() is > 0 and <= 4 && enemies.EnumerateArray().All(e =>
+                    e.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(e.GetString()) && e.GetString() != expected.WizardId)
+                && enemies.EnumerateArray().Select(e => e.GetString()).Distinct().Count() == enemies.GetArrayLength() => new("all_enemies"),
+            _ => null
+        };
+        return destination == null ? null : new(1, new(expected, expected.WizardId, Text(coach, "cardSubjectId")!, destination));
+    }
+}
 
 /// <summary>Read-only arrow for a recommendation tied to one confirmed client frame.
 /// The source layout coordinates from the UI-tree observer are not client fractions.</summary>
@@ -88,8 +134,11 @@ internal static class W101CombatShimmer
     /// <summary>Render a previously reviewed frame without opening the game or sending input.</summary>
     internal static void Preview(string suggestionPath, string framePath, string imagePath, string outputPath)
     {
-        var suggestion = Read<W101CoachResult>(suggestionPath);
         var frame = ReadFrame(framePath);
+        using var advice = Read<JsonDocument>(suggestionPath);
+        var suggestion = advice.RootElement.TryGetProperty("support", out _)
+            ? W101CombatPrediction.Decode(advice.RootElement, frame.Context, frame.SourceUtcTicks ?? 0)
+            : advice.RootElement.Deserialize<W101CoachResult>(Json);
         using var image = File.OpenRead(imagePath);
         if (image.Length is <= 0 or > 64 * 1024 * 1024 || frame.FrameSha256 is not { Length: 64 } ||
             !Convert.ToHexString(SHA256.HashData(image)).Equals(frame.FrameSha256, StringComparison.OrdinalIgnoreCase))
@@ -99,7 +148,7 @@ internal static class W101CombatShimmer
         if (source.Size != new Size(frame.ClientWidth, frame.ClientHeight))
             throw new InvalidDataException("The reviewed frame geometry differs from the image size.");
         using var preview = new Bitmap(source);
-        if (Resolve(suggestion, frame) is { } bounds)
+        if (suggestion != null && Resolve(suggestion, frame) is { } bounds)
         {
             using var graphics = Graphics.FromImage(preview);
             Draw(graphics, ArrowBounds(bounds, preview.Size));

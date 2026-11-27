@@ -23,7 +23,7 @@ internal static class W101LiveBattleVisit
 
     internal static async Task<OperationReceipt> RunAsync(GameWindow window, string workspace, string wizard, string output,
         bool resumeInterior, bool returnFromGate = false, bool fromMinigame = false, bool fleeActive = false,
-        bool captureLoadout = false)
+        bool captureLoadout = false, bool seaChicken = false, string? planningEvidence = null)
     {
         if (captureLoadout ? wizard.Length != 64 || !wizard.All(Uri.IsHexDigit) :
             !ulong.TryParse(wizard, NumberStyles.None, CultureInfo.InvariantCulture, out var ownerId) || ownerId == 0 ||
@@ -50,14 +50,19 @@ internal static class W101LiveBattleVisit
                 throw new InvalidDataException("The reviewed Battle dependency changed: " + name);
             pins[path] = hash;
         }
+        var reviewer = File.Exists(W101CombatLogReplay.LocalReviewer) ? W101CombatLogReplay.LocalReviewer : null;
+        if (reviewer is not null) pins[reviewer] = GameExperiments.Digest(reviewer);
+        Func<W101UiTreeResult, bool> landing = seaChicken ? read => W101SeaChickenInterior.IsRecoveryLanding(read, wizard) : IsRecoveryLanding;
         var request = OperationRequestSnapshot.Freeze(admission with
         {
-            Operation = captureLoadout ? W101DeckEvidenceVisit.Id : Id, Version = Version,
+            Operation = captureLoadout ? W101DeckEvidenceVisit.Id : seaChicken ? "w101.sea-chicken-battle" : Id, Version = Version,
             TimeoutSeconds = captureLoadout ? 120 : 1800, Pins = pins, PersistentFocusWait = true
         });
         await using var scheduler = new OperationScheduler(output);
         var operation = scheduler.Submit(request, async (owner, token) =>
         {
+            if (seaChicken && !W101SeaChickenInterior.PlanningEvidence(planningEvidence, target, wizard, out var qualification))
+                return new OperationOutcome(OperationState.Interrupted, qualification, []);
             var client = GameWindows.ClientSize(target.Window);
             await using var scope = await W101ControlScope.CreateAsync(owner, target.Window, client, token,
                 activateWhenQuiet: true, resumable: true).ConfigureAwait(false);
@@ -67,7 +72,7 @@ internal static class W101LiveBattleVisit
                 return await W101LiveBattleReturn.RunAsync(owner, target, launch, scope, token, fromWorldGate: true).ConfigureAwait(false);
             var geometry = $"{client.Width}x{client.Height}.client";
             var input = W101CombatInput.ForForegroundVisit(target, geometry, client, scope.Tag, FrameTimeline.TimestampMs);
-            var reader = new W101LiveBattleReading(target, launch, wizard, geometry, client, scope.Ready);
+            var reader = new W101LiveBattleReading(target, launch, wizard, geometry, client, scope.Ready, reviewer);
             if (fleeActive) return await FleeOwnedAsync(owner, target, launch, scope, reader, input, token).ConfigureAwait(false);
             int focusResumes = 0;
             async Task<bool> Resume(CancellationToken ct) => scope.Ready() ||
@@ -88,6 +93,7 @@ internal static class W101LiveBattleVisit
             return await RunOwnedAsync(owner, new(
                 async (stage, ct) =>
                 {
+                    if (seaChicken) return await W101SeaChickenInterior.ApproachAsync(stage, target, launch, scope, wizard, ct, planningEvidence).ConfigureAwait(false);
                     if (resumeInterior) return await W101LiveBattleInterior.ApproachAsync(stage, target, launch, scope, ct).ConfigureAwait(false);
                     if (fromMinigame)
                     {
@@ -118,13 +124,13 @@ internal static class W101LiveBattleVisit
                         if (result.State is OperationState.Cancelled or OperationState.CleanupFailed || ct.IsCancellationRequested)
                             return result with { Artifacts = [.. evidence] };
                         var (pending, nextRound) = await ObservePendingOutcomeAsync(stage with { Directory = folder }, target, launch, reader, input, scope.Ready,
-                            Resume, result, canResume: attempt < MaximumBattleSessions - 1, ct).ConfigureAwait(false);
+                            Resume, result, canResume: attempt < MaximumBattleSessions - 1, ct, landing, seaChicken).ConfigureAwait(false);
                         evidence.AddRange(pending.Artifacts.Except(result.Artifacts, StringComparer.Ordinal));
                         if (pending.Message == RecoveryNeeded)
                         {
                             var recoveryFolder = Directory.CreateDirectory(Path.Combine(folder, "flee-recovery")).FullName;
                             var recovered = await FleeOwnedAsync(stage with { Directory = recoveryFolder }, target, launch, scope,
-                                reader, input, ct, returnToSigil: false).ConfigureAwait(false);
+                                reader, input, ct, returnToSigil: false, recoveryLanding: landing, interiorZone: seaChicken ? W101SeaChickenInterior.Zone : W101LiveBattleInterior.Zone).ConfigureAwait(false);
                             evidence.AddRange(recovered.Artifacts);
                             if (recovered.Message == RecoveryReplan && attempt < MaximumBattleSessions - 1) continue;
                             return recovered with { Artifacts = [.. evidence] };
@@ -134,12 +140,13 @@ internal static class W101LiveBattleVisit
                 },
                 async (stage, ct) =>
                 {
+                    if (seaChicken) return await W101SeaChickenInterior.FinishAsync(stage, target, launch, scope, wizard, true, ct).ConfigureAwait(false);
                     var exit = await W101LiveBattleExit.RunAsync(stage, target, launch, scope, ct).ConfigureAwait(false);
                     if (exit.State != OperationState.Completed) return exit;
                     var returned = await W101LiveBattleReturn.RunAsync(stage, target, launch, scope, ct, fromVerifiedExit: true).ConfigureAwait(false);
                     return returned with { Artifacts = [.. exit.Artifacts, .. returned.Artifacts] };
                 },
-                (stage, ct) => W101LiveBattleReturn.RunAsync(stage, target, launch, scope, ct, fromWorldGate: true)), token).ConfigureAwait(false);
+                (stage, ct) => seaChicken ? W101SeaChickenInterior.FinishAsync(stage, target, launch, scope, wizard, false, ct) : W101LiveBattleReturn.RunAsync(stage, target, launch, scope, ct, fromWorldGate: true)), token, seaChicken).ConfigureAwait(false);
         });
 
         using var stop = new CancellationTokenSource();
@@ -167,10 +174,10 @@ internal static class W101LiveBattleVisit
     }
 
     internal static async Task<OperationOutcome> RunOwnedAsync(OperationContext owner, W101LiveBattleVisitRuntime runtime,
-        CancellationToken token)
+        CancellationToken token, bool seaChicken = false)
     {
         OperationOutcome? entry = null, battle = null, returned = null;
-        var report = Path.Combine(owner.Directory, "twofaces-visit.json");
+        var report = Path.Combine(owner.Directory, seaChicken ? "sea-chicken-visit.json" : "twofaces-visit.json");
         var stage = "admission";
         bool Owned() => owner.Request.WritesGame && !owner.Request.DelegatedInput &&
             owner.Input is { CanDispatch: true } && ReferenceEquals(owner.Input, GameInputLease.Current);
@@ -226,12 +233,12 @@ internal static class W101LiveBattleVisit
                 BeginStage("gate-return", "returning-from-verified-world-gate-landing");
                 returned = await recover(Child("03-gate-return"), token).ConfigureAwait(false);
                 return Result(returned.State == OperationState.Completed ? OperationState.Failed : returned.State,
-                    returned.State == OperationState.Completed ? "battle-ended-returned-to-minigame-sigil-in-idle" : returned.Message);
+                    returned.State == OperationState.Completed ? (seaChicken ? "sea-chicken-defeat-recovery-idle" : "battle-ended-returned-to-minigame-sigil-in-idle") : returned.Message);
             }
             if (battle.State != OperationState.Completed) return Result(battle.State, battle.Message);
             if (!Owned()) return Result(OperationState.Interrupted, "battle-owner-lost-before-return");
             token.ThrowIfCancellationRequested();
-            BeginStage("return", "returning-to-minigame-sigil-and-verifying-idle");
+            BeginStage("return", seaChicken ? "verifying-ship-battle-exit-and-idle" : "returning-to-minigame-sigil-and-verifying-idle");
             returned = await runtime.Return(Child("03-return"), token).ConfigureAwait(false);
             return Result(returned.State, returned.State == OperationState.Completed ?
                 "twofaces-victory-return-and-native-idle-observed" : returned.Message);
@@ -316,7 +323,7 @@ internal static class W101LiveBattleVisit
 
     private static async Task<OperationOutcome> FleeOwnedAsync(OperationContext owner, WizwalkerTarget target,
         WizwalkerLaunch launch, W101ControlScope scope, W101LiveBattleReading reader, W101CombatInput input,
-        CancellationToken token, bool returnToSigil = true)
+        CancellationToken token, bool returnToSigil = true, Func<W101UiTreeResult, bool>? recoveryLanding = null, string interiorZone = W101LiveBattleInterior.Zone)
     {
         var report = Path.Combine(owner.Directory, "battle-flee.json");
         W101CombatSnapshot? issuedFrom = null;
@@ -336,9 +343,9 @@ internal static class W101LiveBattleVisit
                 includePoseContext: true, includeCombatContext: true).ConfigureAwait(false);
             if (first.Loading != true || !first.CleanupConfirmed || index == 31) break;
         }
-        if (IsRecoveryLanding(first)) return await LandingAsync().ConfigureAwait(false);
+        if ((recoveryLanding ?? IsRecoveryLanding)(first)) return await LandingAsync().ConfigureAwait(false);
         if (first is not { Loading: false, HookRestored: true, CleanupConfirmed: true, PoseCandidate: { } pose } ||
-            W101LiveBattleInterior.CharacterInZone(pose, W101LiveBattleInterior.Zone) is null)
+            W101LiveBattleInterior.CharacterInZone(pose, interiorZone) is null)
             return new(OperationState.Failed, "A current Twoface combat or verified Bastion landing is required for recovery.", []);
 
         var ocr = new PetDanceMenuOcr();
@@ -350,8 +357,8 @@ internal static class W101LiveBattleVisit
                 .ConfigureAwait(false)) break;
             var read = await reader.ReadAsync(owner, target, index, token).ConfigureAwait(false);
             sawLoading |= read.Phase == W101CombatPhase.Loading;
-            if (reader.WorldGateAfterDuel || (confirmation is not null || sawLoading) &&
-                await AtRecoveryLandingAsync(owner, target, launch, index, token).ConfigureAwait(false))
+            if (interiorZone == W101LiveBattleInterior.Zone && reader.WorldGateAfterDuel || (confirmation is not null || sawLoading) &&
+                await AtRecoveryLandingAsync(owner, target, launch, index, token, recoveryLanding).ConfigureAwait(false))
                 return await LandingAsync().ConfigureAwait(false);
             if (!returnToSigil && receipt is null && confirmation is null &&
                 await reader.PlanAsync(read, token).ConfigureAwait(false) is not null)
@@ -399,12 +406,12 @@ internal static class W101LiveBattleVisit
     }
 
     private static async Task<bool> AtRecoveryLandingAsync(OperationContext owner, WizwalkerTarget target, WizwalkerLaunch launch,
-        int index, CancellationToken token)
+        int index, CancellationToken token, Func<W101UiTreeResult, bool>? landing)
     {
         var directory = Directory.CreateDirectory(Path.Combine(owner.Directory, $"flee-landing-check-{index:D2}")).FullName;
         var read = await W101UiTreeOperation.ReadOwnedAsync(owner with { Directory = directory }, target, launch, 0, token,
             includePoseContext: true, includeCombatContext: true).ConfigureAwait(false);
-        return IsRecoveryLanding(read);
+        return (landing ?? IsRecoveryLanding)(read);
     }
 
     private static bool IsRecoveryLanding(W101UiTreeResult read) =>
@@ -416,7 +423,7 @@ internal static class W101LiveBattleVisit
     private static async Task<(OperationOutcome Outcome, bool NextRound)> ObservePendingOutcomeAsync(OperationContext stage,
         WizwalkerTarget target, WizwalkerLaunch launch, W101LiveBattleReading reader, W101CombatInput input,
         Func<bool> ready, Func<CancellationToken, Task<bool>> resume,
-        OperationOutcome battle, bool canResume, CancellationToken token)
+        OperationOutcome battle, bool canResume, CancellationToken token, Func<W101UiTreeResult, bool> landing, bool seaChicken)
     {
         var (encounter, previousRound) = reader.CurrentDuel;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -429,10 +436,10 @@ internal static class W101LiveBattleVisit
                 if (!await resume(limit.Token).ConfigureAwait(false)) break;
                 var state = await reader.ReadAsync(stage, target, index, limit.Token).ConfigureAwait(false);
                 sawLoading |= state.Phase == W101CombatPhase.Loading;
-                if (reader.WorldGateAfterDuel ||
+                if (!seaChicken && reader.WorldGateAfterDuel ||
                     (sawLoading || encounter is not null && index % 5 == 0) &&
                     state.Phase is (W101CombatPhase.Unknown or W101CombatPhase.Loading) &&
-                    await AtRecoveryLandingAsync(stage, target, launch, index, limit.Token).ConfigureAwait(false))
+                    await AtRecoveryLandingAsync(stage, target, launch, index, limit.Token, landing).ConfigureAwait(false))
                     return (new(OperationState.Failed, BattleEndedAtGate, battle.Artifacts), false);
                 if (state is { Phase: W101CombatPhase.Victory, CleanupConfirmed: true, PlayerSubjectId: not null, EncounterId: not null })
                     return (new(OperationState.Completed, "battle-victory-observed-after-turn-watch", battle.Artifacts), false);

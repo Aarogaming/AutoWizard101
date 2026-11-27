@@ -7267,6 +7267,24 @@
         "docs/coordination/results/COMBAT-PVE-GROUNDING-01.md"
       ],
       "notes": "Offline PvE research, sourced encounter challenges and pip audit. Existing root combat claims cover evaluator and tests."
+    },
+    {
+      "task_id": "BATTLE-PREDICTION-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101SeaChickenInterior.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101SeaChickenInteriorTests.cs",
+        "crates/maelstrom-fallback/src/bin/maelstrom-combat-log.rs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveBattleReading.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101BattlePrediction.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatShimmer.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101LiveBattlePlanningTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatShimmerTests.cs",
+        "docs/coordination/results/BATTLE-PREDICTION-01.md"
+      ],
+      "notes": "Shared Rust forecast, native battle and overlay, offline scenario replay. Existing root claims cover visit, turn, project, and coach binding."
     }
   ]
 }

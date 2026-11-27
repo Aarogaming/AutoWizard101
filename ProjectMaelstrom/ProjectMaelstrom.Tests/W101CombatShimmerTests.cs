@@ -11,6 +11,31 @@ public sealed class W101CombatShimmerTests
     private static W101CoachFrame Frame => new(1, Context, 4100, "self", true, false, 1280, 720, "", [Card]);
 
     [Fact]
+    public void RustPredictionBindsOnlyToExactObservationAndSpellInstance()
+    {
+        const long ticks = 40000003;
+        var forecast = System.Text.Json.JsonSerializer.SerializeToElement(new
+        {
+            support = "base-model-advisory",
+            basis = new { duelId = "duel", wizard = "wizard", round = 2, observedUtcTicks = "40000003" },
+            coach = new
+            {
+                context = new { encounter_id = "duel", wizard_id = "wizard", snapshot_id = "duel-40000003", round = 2, observed_ms = 4000 },
+                actorSubjectId = "wizard",
+                cardSubjectId = "spell:7"
+            },
+            proposal = new { instanceId = 7, target = new { kind = "self", subject = "wizard" } }
+        });
+        var advice = Assert.IsType<W101CoachResult>(W101CombatPrediction.Decode(forecast, Context, ticks));
+        var frame = Frame with { ActorSubjectId = "wizard", Cards = [Card with { SubjectId = "spell:7" }] };
+        Assert.NotNull(W101CombatShimmer.Resolve(advice, frame));
+        Assert.Null(W101CombatShimmer.Resolve(advice, frame with { Cards = [Card] }));
+        Assert.Null(W101CombatPrediction.Decode(forecast, Context, ticks + 1));
+        Assert.Null(W101CombatPrediction.Decode(forecast, Context with { Round = 3 }, ticks));
+        Assert.Null(W101CombatPrediction.Decode(forecast, Context with { WizardId = "ally" }, ticks));
+    }
+
+    [Fact]
     public void ResolvesTheSameStableCardAtDifferentResolutions()
     {
         Assert.Equal(new RectangleF(640, 180, 160, 90), W101CombatShimmer.Resolve(Result, Frame));

@@ -217,6 +217,14 @@ impl Card {
         };
         let effects = self.effects.as_slice();
         if let [effect] = effects {
+            if effect.effect_type == 3
+                && effect.target == 9
+                && effect.school_id == self.school_id
+                && effect.rounds == 0
+                && effect.parameter > 0
+            {
+                return Some(model(SpellCardType::HealSelf).with_heal(f64::from(effect.parameter)));
+            }
             if effect.effect_type == 1
                 && effect.target == 8
                 && effect.school_id == self.school_id
@@ -236,6 +244,8 @@ impl Card {
                 && direct.parameter > 0
                 && dot.effect_type == 76
                 && dot.target == 5
+                && dot.school_id == self.school_id
+                && dot.parameter > 0
                 && dot.rounds > 0
             {
                 return Some(
@@ -258,6 +268,90 @@ impl Card {
 }
 
 fn forecast(read: &Read) -> Value {
+    let mut receipt = choose(read);
+    receipt["basis"] = json!({
+        "duelId": read.duel().id, "wizard": read.player().owner_id, "round": read.duel().round,
+        "observedUtcTicks": read.observed_utc_ticks.to_string()
+    });
+    receipt["dispatchAuthorized"] = json!(false);
+    receipt["candidates"] = json!(read
+        .combat_context
+        .field_candidates
+        .cards
+        .iter()
+        .enumerate()
+        .map(|(slot, card)| candidate_receipt(read, slot, card))
+        .collect::<Vec<_>>());
+    receipt
+}
+
+fn observed_control(ctx: &Context, card: &Card) -> bool {
+    let mut matching = ctx
+        .controls
+        .iter()
+        .filter(|c| c.index == card.control_index);
+    matches!(matching.next(), Some(c) if c.visible == Some(true) && c.enabled == Some(true))
+        && matching.next().is_none()
+        && ctx
+            .field_candidates
+            .cards
+            .iter()
+            .filter(|c| c.control_index == card.control_index)
+            .count()
+            == 1
+        && card.spell_id != 0
+        && card.checked_candidate == Some(false)
+        && card.castable_candidate == Some(true)
+        && card.grayed_candidate == Some(false)
+}
+
+/// Each branch describes the immediate base effect *if* the cast resolves. Later
+/// enemy actions, mitigation, chance outcomes and pip spend remain unobserved.
+fn candidate_receipt(read: &Read, slot: usize, card: &Card) -> Value {
+    let actor = read.player();
+    let ctx = &read.combat_context;
+    let mut entry = json!({
+        "instanceId": card.spell_id, "templateId": card.template_id, "name": card.template_name,
+        "castableObserved": card.castable_candidate, "pipCost": null,
+        "pipPoolAfter": null, "healthAtNextHand": null, "enemyResponse": null,
+        "baseEffectsOnResolution": null
+    });
+    if !observed_control(ctx, card) {
+        entry["status"] = json!("control-or-castability-unconfirmed");
+        return entry;
+    }
+    let Some(model) = card.model(slot, actor.school_id) else {
+        entry["status"] = json!("effects-unmodeled");
+        return entry;
+    };
+    entry["status"] = json!("conditional-base-effects");
+    let effects = match model.card_type {
+        SpellCardType::DamageSingle | SpellCardType::DamageAoE => {
+            let enemies = ctx.field_candidates.participants.iter().filter(|p| {
+                p.team_id != actor.team_id && p.visible_health().is_some_and(|hp| hp > 0)
+            });
+            let impact = card.effects[0].parameter as u32;
+            let targets = enemies.map(|p| json!({
+                "subjectId": p.owner_id, "baseImmediateHpLoss": impact.min(p.health.unwrap()),
+                "baseHealthAfterHit": p.health.unwrap().saturating_sub(impact)
+            })).collect::<Vec<_>>();
+            let delayed = card.effects.get(1).map(|e|json!({"baseTotalPerTarget": e.parameter, "rounds": e.rounds, "observedTicks": null}));
+            json!({"targetMode": if model.card_type == SpellCardType::DamageAoE {"all-enemies"} else {"one-enemy"},
+                "targets": targets, "delayedDamage": delayed})
+        }
+        SpellCardType::BladeSelf => json!({"targetMode":"self","subjectId":actor.owner_id,
+            "baseBladePercentForCasterSchool":(model.buff_percentage*100.0).round() as i32,
+            "retainedAtNextHand":null}),
+        SpellCardType::HealSelf => json!({"targetMode":"self","subjectId":actor.owner_id,
+            "baseHeal": model.heal_amount as u32, "baseHealthAfterHeal":actor.visible_health().zip(actor.max_health)
+                .filter(|(hp,max)|hp<=max).map(|(hp,max)|hp.saturating_add(model.heal_amount as u32).min(max))}),
+        _ => Value::Null,
+    };
+    entry["baseEffectsOnResolution"] = effects;
+    entry
+}
+
+fn choose(read: &Read) -> Value {
     let ctx = &read.combat_context;
     let fields = &ctx.field_candidates;
     let wait = |reason| json!({"support": "waiting", "reason": reason, "proposal": null});
@@ -297,22 +391,7 @@ fn forecast(read: &Read) -> Value {
         .iter()
         .enumerate()
         .filter_map(|(slot, c)| {
-            if c.spell_id == 0
-                || c.checked_candidate != Some(false)
-                || c.castable_candidate != Some(true)
-                || c.grayed_candidate != Some(false)
-            {
-                return None;
-            }
-            let mut matching = ctx
-                .controls
-                .iter()
-                .filter(|control| control.index == c.control_index);
-            let control = matching.next()?;
-            if matching.next().is_some()
-                || control.visible != Some(true)
-                || control.enabled != Some(true)
-            {
+            if !observed_control(ctx, c) {
                 return None;
             }
             Some(CombatCoachCard {
@@ -497,6 +576,7 @@ fn compare_round(
             ) {
                 let evaluator = CombatTurnEvaluator::new(player_school, 0.0);
                 let mut effects = Vec::new();
+                let mut comparisons = Vec::new();
                 for target in seen {
                     let subject = before
                         .combat_context
@@ -507,6 +587,21 @@ fn compare_round(
                         .and_then(|p| p.base_model(0))
                         .ok_or("Missing modeled opponent")?;
                     let amount = evaluator.estimate_damage(&model, &[], &subject) as u32;
+                    let hp_before = subject.current_health as u32;
+                    let hp_after = after
+                        .combat_context
+                        .field_candidates
+                        .participants
+                        .iter()
+                        .find(|p| p.owner_id == target)
+                        .and_then(Participant::visible_health)
+                        .ok_or("Missing next health for scored target")?;
+                    let observed_loss = hp_before
+                        .checked_sub(hp_after)
+                        .ok_or("Invalid observed loss")?;
+                    let base_loss = amount.min(hp_before);
+                    comparisons.push(json!({"subjectId":target,"predictedBaseImmediateHpLoss":base_loss,
+                        "observedIntervalHpLoss":observed_loss,"observedMinusBase":i64::from(observed_loss)-i64::from(base_loss)}));
                     effects.push(RoundEffect::Damage { target, amount });
                     if let [_, delayed] = card.effects.as_slice() {
                         if delayed.effect_type == 76 && delayed.parameter > 0 {
@@ -520,6 +615,8 @@ fn compare_round(
                     }
                 }
                 base_cast = json!({"action": &fact["spell"], "basis": "base-effects-only",
+                    "predictionComparison":{"basis":"retrospective-base-hit-vs-round-interval",
+                        "targets":comparisons,"differenceAttribution":null},
                     "result": resolve(PlayerAction::Effects(&effects))?});
             }
         }
@@ -632,16 +729,24 @@ fn reconcile_cast(
 }
 
 fn main() -> Result<()> {
-    let path = std::env::args_os()
-        .nth(1)
-        .ok_or("Expected one saved evidence bundle")?;
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let (single, path) = match args.as_slice() {
+        [bundle] => (false, bundle),
+        [mode, path] if mode == "--predict-hand" => (true, path),
+        _ => return Err("Expected <bundle> or --predict-hand <planning-read>".into()),
+    };
     let mut data = Vec::new();
     const LIMIT: u64 = 8 * 1024 * 1024;
     File::open(path)?.take(LIMIT + 1).read_to_end(&mut data)?;
     if data.len() as u64 > LIMIT {
         return Err("Saved evidence exceeded 8 MiB".into());
     }
-    let report = project(&serde_json::from_slice(&data)?)?;
+    let input = serde_json::from_slice(&data)?;
+    let report = if single {
+        forecast(&parse(&input)?)
+    } else {
+        project(&input)?
+    };
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }
@@ -696,6 +801,50 @@ mod tests {
         assert_eq!(proposal["coach"]["cardSubjectId"], "spell:42");
         assert!(read.state()["hand"][0]["numericPipCost"].is_null());
         assert!(read.state()["participants"][0]["pips"].is_null());
+    }
+
+    #[test]
+    fn every_instance_has_a_prediction_or_a_known_reason_to_wait() {
+        let mut raw = planning_read(json!(true));
+        let mut unknown = raw["CombatContext"]["FieldCandidates"]["Cards"][0].clone();
+        unknown["SpellId"] = json!(43);
+        unknown["ControlIndex"] = json!(2);
+        unknown["Effects"][0]["EffectType"] = json!(65535);
+        raw["CombatContext"]["FieldCandidates"]["Cards"]
+            .as_array_mut()
+            .unwrap()
+            .push(unknown);
+        raw["CombatContext"]["Controls"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"Index":2,"Visible":true,"Enabled":true}));
+        let report = forecast(&parse(&raw).unwrap());
+        assert_eq!(report["basis"]["observedUtcTicks"], "1");
+        let hand = report["candidates"].as_array().unwrap();
+        assert_eq!(hand.len(), 2);
+        let target = &hand[0]["baseEffectsOnResolution"]["targets"][0];
+        assert_eq!(target["subjectId"], "enemy");
+        assert_eq!(target["baseHealthAfterHit"], 100);
+        assert!(hand[0]["healthAtNextHand"].is_null());
+        assert_eq!(hand[1]["status"], "effects-unmodeled");
+        raw["CombatContext"]["FieldCandidates"]["Cards"][1]["ControlIndex"] = json!(1);
+        assert!(forecast(&parse(&raw).unwrap())["proposal"].is_null());
+    }
+
+    #[test]
+    fn score_only_the_matched_action_and_preserve_unknown_causes() {
+        let raw = planning_read(json!(true));
+        let before = parse(&raw).unwrap();
+        let mut next = raw.clone();
+        next["CombatContext"]["FieldCandidates"]["Participants"][1]["Health"] = json!(65);
+        next["CombatContext"]["DuelCandidates"]["Round"] = json!(2);
+        let after = parse(&next).unwrap();
+        let cast = json!({"maelstromCast":{"spell":{"instanceId":42},"targets":[{"subjectId":"enemy","damage":135}]}});
+        let compare = compare_round(&cast, &Value::Null, &before, &after, &Value::Null).unwrap();
+        let score = &compare["baseCast"]["predictionComparison"];
+        assert_eq!(score["targets"][0]["observedMinusBase"], 35);
+        assert!(score["differenceAttribution"].is_null());
+        assert!(compare["counterfactualNextRound"].is_null());
     }
 
     #[test]
