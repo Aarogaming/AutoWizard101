@@ -34,7 +34,8 @@ internal sealed record OnboardedPackManifest(
     IReadOnlyList<RouteBundle> Routes,
     IReadOnlyList<ContextAnchor> Anchors,
     IReadOnlyList<string> CapabilityNames,
-    string? CombatKnowledgeFile = null);
+    string? CombatKnowledgeFile = null,
+    string? WorldTopologyFile = null);
 
 /// <summary>
 /// Flexible onboarding registry for importing routes, anchors, template directories,
@@ -176,7 +177,8 @@ internal sealed class OnboardingRegistry
         ContextAnchorRegistry anchors,
         MaelstromCapabilityRegistry? capabilities = null,
         IReadOnlyList<RouteBundle>? routes = null,
-        string? combatKnowledgeJson = null)
+        string? combatKnowledgeJson = null,
+        string? worldTopologyJson = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(packDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(gameId);
@@ -203,6 +205,13 @@ internal sealed class OnboardingRegistry
         }
         string? knowledgeFile = File.Exists(combatKnowledgePath) ? "combat_knowledge.json" : null;
 
+        string worldTopologyPath = Path.Combine(dir, "world_topology.json");
+        if (!string.IsNullOrWhiteSpace(worldTopologyJson))
+        {
+            File.WriteAllText(worldTopologyPath, worldTopologyJson);
+        }
+        string? topologyFile = File.Exists(worldTopologyPath) ? "world_topology.json" : null;
+
         var manifest = new OnboardedPackManifest(
             SchemaVersion: 1,
             GameId: gameId,
@@ -210,7 +219,8 @@ internal sealed class OnboardingRegistry
             Routes: routes ?? Array.Empty<RouteBundle>(),
             Anchors: anchorList,
             CapabilityNames: capabilities?.List().Select(c => c.Name).ToList() ?? [],
-            CombatKnowledgeFile: knowledgeFile);
+            CombatKnowledgeFile: knowledgeFile,
+            WorldTopologyFile: topologyFile);
 
         File.WriteAllText(
             Path.Combine(dir, "pack.json"),
@@ -229,8 +239,18 @@ internal sealed class OnboardingRegistry
     }
 
     /// <summary>
+    /// Reads optional softcoded <c>world_topology.json</c> from a saved pack directory.
+    /// </summary>
+    internal static string? LoadWorldTopologyJson(string packDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(packDirectory);
+        string topologyPath = Path.Combine(Path.GetFullPath(packDirectory), "world_topology.json");
+        return File.Exists(topologyPath) ? File.ReadAllText(topologyPath) : null;
+    }
+
+    /// <summary>
     /// Restores a saved pack manifest, persisted template PNGs into <paramref name="anchors"/>,
-    /// and any softcoded <c>combat_knowledge.json</c> into <paramref name="hub"/>.
+    /// and any softcoded <c>combat_knowledge.json</c> / <c>world_topology.json</c> into <paramref name="hub"/>.
     /// </summary>
     internal static OnboardedPackManifest? LoadPack(
         string packDirectory,
@@ -261,6 +281,10 @@ internal sealed class OnboardingRegistry
             string? knowledgeJson = LoadCombatKnowledgeJson(fullDir);
             if (!string.IsNullOrWhiteSpace(knowledgeJson))
                 hub.PublishCombatKnowledgePack(knowledgeJson);
+
+            string? topologyJson = LoadWorldTopologyJson(fullDir);
+            if (!string.IsNullOrWhiteSpace(topologyJson))
+                hub.PublishWorldTopologyPack(topologyJson);
         }
         return manifest;
     }

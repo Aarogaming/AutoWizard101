@@ -7,6 +7,18 @@ using ProjectMaelstrom.Routing;
 namespace ProjectMaelstrom.Utilities;
 
 /// <summary>
+/// Bookmarked quest-zone return coordinate saved before diverting to a safe-hub
+/// maintenance or training milestone detour.
+/// </summary>
+internal sealed record W101DetourBookmarkState(
+    string OriginZone,
+    double OriginX,
+    double OriginY,
+    double OriginZ,
+    bool MarkPlaced,
+    string Reason);
+
+/// <summary>
 /// Mutable cross-step session state carried across top-level E2E progression cycles
 /// for a single verified wizard session. Updated only after child operations report
 /// <see cref="OperationState.Completed"/>.
@@ -26,6 +38,13 @@ internal sealed class W101ProgressionSessionState
     public int MaxGold { get; set; } = 50_000;
     public string? TargetEnemySchool { get; set; }
     public HashSet<string> CompletedMilestones { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    // Navigation & Fast-Travel Detour Continuity
+    public W101DetourBookmarkState? ActiveDetourBookmark { get; set; }
+    public bool InMaintenanceDetour { get; set; }
+    public List<(string From, string To)> BlockedNavigationEdges { get; } = [];
+    public int ConsecutiveNavStalls { get; set; }
+    public List<string> DistilledAnchors { get; } = [];
 }
 
 /// <summary>
@@ -368,12 +387,208 @@ internal static partial class W101ProgressionConductorOperation
             reason,
             activeDeckTag = session.ActiveDeckTag,
             completedMilestones = session.CompletedMilestones.OrderBy(m => m, StringComparer.Ordinal).ToArray(),
+            activeDetourBookmark = session.ActiveDetourBookmark,
+            blockedNavigationEdges = session.BlockedNavigationEdges.Select(e => new { from = e.From, to = e.To }).ToArray(),
+            distilledAnchors = session.DistilledAnchors.ToArray(),
             cycles = cycleRecords,
             cleanupConfirmed = context.Input?.RecoveryRequired != true,
             elapsedMs = runtime.Clock() - started,
         });
 
         return new OperationOutcome(state, reason, [reportPath]);
+    }
+
+    /// <summary>
+    /// Projects an immutable <see cref="DataBorrow"/> snapshot, a <see cref="W101ProgressionDecisionView"/>
+    /// goal, and <see cref="W101ProgressionSessionState"/> detour/stall continuity into the JSON request
+    /// schema expected by Rust <c>NavigationConductor::plan_next_leg</c> (<c>nav.plan-leg</c>).
+    /// </summary>
+    internal static string BuildNavigationLegRequestFromBorrow(
+        DataBorrow borrow,
+        W101ProgressionDecisionView decision,
+        W101ProgressionSessionState? session = null,
+        W101NavigationPose? poseOverride = null)
+    {
+        session ??= new W101ProgressionSessionState();
+        var facts = borrow.LatestFacts?.Values;
+
+        var (goalZone, goalTarget, isMaintenanceDetour, seekCombatMobs) = ResolveGoalFromDecision(decision);
+        bool returningFromDetour = !isMaintenanceDetour && session.ActiveDetourBookmark is { MarkPlaced: true };
+
+        string currentZone = poseOverride?.Zone
+            ?? borrow.Location
+            ?? ReadStringFact(facts, "zone")
+            ?? "COMMONS";
+        double currentX = poseOverride?.X ?? ReadDoubleFact(facts, "player.x") ?? ReadDoubleFact(facts, "pos.x") ?? 0.0;
+        double currentY = poseOverride?.Y ?? ReadDoubleFact(facts, "player.y") ?? ReadDoubleFact(facts, "pos.y") ?? 0.0;
+        double currentZ = poseOverride?.Z ?? ReadDoubleFact(facts, "player.z") ?? ReadDoubleFact(facts, "pos.z") ?? 0.0;
+        double currentYaw = poseOverride?.YawRad ?? ReadDoubleFact(facts, "player.yaw") ?? 0.0;
+        ulong epoch = (ulong)Math.Max(1L, poseOverride?.TransitionEpoch ?? borrow.TransitionEpoch);
+
+        double healthRatio = ResolveRatio(facts, "health", "health.max", "health.percent", defaultRatio: 1.0);
+        double manaRatio = ResolveRatio(facts, "mana", "mana.max", "mana.percent", defaultRatio: 1.0);
+        bool vitalsSafe = healthRatio >= 0.35 && manaRatio >= 0.15;
+
+        bool commonsReady = ReadBoolFact(facts, "teleport.commons_ready") ?? true;
+        bool homeReady = ReadBoolFact(facts, "teleport.home_ready") ?? true;
+        bool arrowActive = ReadBoolFact(facts, "quest.guide_arrow_active") ?? false;
+        double? arrowHeading = ReadDoubleFact(facts, "quest.guide_arrow_heading");
+
+        object? bookmarkObj = session.ActiveDetourBookmark is { } bm
+            ? new
+            {
+                origin_zone = bm.OriginZone,
+                origin_x = bm.OriginX,
+                origin_y = bm.OriginY,
+                origin_z = bm.OriginZ,
+                mark_placed = bm.MarkPlaced,
+                reason = bm.Reason,
+            }
+            : null;
+
+        var collectibles = BuildObservedCollectibles(facts);
+        var nearbyMobs = BuildObservedMobs(facts);
+        var blockedEdges = session.BlockedNavigationEdges
+            .Select(e => new[] { e.From, e.To })
+            .ToArray();
+
+        var reqObj = new
+        {
+            current_zone = currentZone,
+            current_x = currentX,
+            current_y = currentY,
+            current_z = currentZ,
+            current_yaw_rad = currentYaw,
+            transition_epoch = epoch,
+            goal_zone = goalZone,
+            goal_target = goalTarget,
+            is_maintenance_detour = isMaintenanceDetour,
+            returning_from_detour = returningFromDetour,
+            active_bookmark = bookmarkObj,
+            seek_combat_mobs = seekCombatMobs,
+            vitals_safe = vitalsSafe,
+            mana_ratio = Math.Clamp(manaRatio, 0.0, 1.0),
+            commons_teleport_ready = commonsReady,
+            home_teleport_ready = homeReady,
+            quest_arrow_active = arrowActive,
+            quest_arrow_heading_rad = arrowHeading,
+            allow_opportunistic_collectibles = !isMaintenanceDetour,
+            nearby_collectibles = collectibles,
+            nearby_mobs = nearbyMobs,
+            blocked_edges = blockedEdges,
+            consecutive_stalls = Math.Max(0, session.ConsecutiveNavStalls),
+        };
+
+        return JsonSerializer.Serialize(new { request = reqObj });
+    }
+
+    private static (string GoalZone, string GoalTarget, bool IsMaintenanceDetour, bool SeekCombatMobs) ResolveGoalFromDecision(
+        W101ProgressionDecisionView decision)
+    {
+        var p = decision.ActionPayload;
+        switch (decision.ActionKind)
+        {
+            case "NavigateAndInteract":
+                {
+                    string zone = p.ValueKind == JsonValueKind.Object && p.TryGetProperty("zone", out var z)
+                        ? (z.GetString() ?? "COMMONS")
+                        : "COMMONS";
+                    string target = p.ValueKind == JsonValueKind.Object && p.TryGetProperty("target", out var t)
+                        ? (t.GetString() ?? string.Empty)
+                        : string.Empty;
+                    return (zone, target, false, false);
+                }
+            case "EngageQuestMobs":
+                {
+                    string zone = p.ValueKind == JsonValueKind.Object && p.TryGetProperty("zone", out var z)
+                        ? (z.GetString() ?? "COMMONS")
+                        : "COMMONS";
+                    string mob = p.ValueKind == JsonValueKind.Object && p.TryGetProperty("target_mob", out var m)
+                        ? (m.GetString() ?? string.Empty)
+                        : string.Empty;
+                    return (zone, mob, false, true);
+                }
+            case "EnterSigilInstance":
+                {
+                    string zone = p.ValueKind == JsonValueKind.Object && p.TryGetProperty("zone", out var z)
+                        ? (z.GetString() ?? "COMMONS")
+                        : "COMMONS";
+                    string target = p.ValueKind == JsonValueKind.Object && p.TryGetProperty("target", out var t)
+                        ? (t.GetString() ?? string.Empty)
+                        : string.Empty;
+                    return (zone, target, false, false);
+                }
+            case "DivertToCommonsRefill":
+                return ("COMMONS", "Mini-Game Fairegrounds", true, false);
+
+            case "DivertToInventoryCleanup":
+            case "DivertToGoldSink":
+                return ("BAZAAR", "Elik Silverfist", true, false);
+
+            case "TakeMilestoneDetour":
+                {
+                    string milestone = p.ValueKind == JsonValueKind.Object && p.TryGetProperty("milestone", out var m)
+                        ? (m.GetString() ?? string.Empty)
+                        : string.Empty;
+                    string fallbackZone = p.ValueKind == JsonValueKind.Object && p.TryGetProperty("target_zone", out var z)
+                        ? (z.GetString() ?? "RAVENWOOD")
+                        : "RAVENWOOD";
+                    return milestone switch
+                    {
+                        "TrainFeintLv26" => ("SCHOOL_OF_DEATH", "Dworgyn", true, false),
+                        "FarmSkyIronHastaLv30" => ("AQUILA", "Mount Olympus", true, false),
+                        "TrainGargantuanLv50" => ("CELESTIA_BASE_CAMP", "TrainGargantuanLv50", true, false),
+                        "FarmWaterworksGearLv60" => ("CRAB_ALLEY", "FarmWaterworksGearLv60", true, false),
+                        "TrainColossalLv64" => ("ZAFARIA_BAOBAB", "TrainColossalLv64", true, false),
+                        "FarmDarkmoorGearLv100" => ("DARKMOOR", "FarmDarkmoorGearLv100", true, false),
+                        "TrainEpicLv110" => ("ARCANUM", "Qyburn Stellargaze", true, false),
+                        _ => (fallbackZone, milestone, true, false),
+                    };
+                }
+            default:
+                return ("COMMONS", string.Empty, false, false);
+        }
+    }
+
+    private static object[] BuildObservedCollectibles(IReadOnlyDictionary<string, JsonElement>? facts)
+    {
+        if (facts is null)
+            return [];
+        var list = new List<object>();
+        foreach (string key in new[] { "world.reagent_observed", "world.wooden_chest_observed", "world.find_item_observed" })
+        {
+            if (!facts.TryGetValue(key, out var el))
+                continue;
+            if (el.ValueKind == JsonValueKind.Object)
+            {
+                string label = el.TryGetProperty("label", out var l) ? (l.GetString() ?? key) : key;
+                double x = el.TryGetProperty("x", out var xEl) && xEl.TryGetDouble(out double xv) ? xv : 0.0;
+                double y = el.TryGetProperty("y", out var yEl) && yEl.TryGetDouble(out double yv) ? yv : 0.0;
+                double z = el.TryGetProperty("z", out var zEl) && zEl.TryGetDouble(out double zv) ? zv : 0.0;
+                bool isQuestFind = key == "world.find_item_observed" ||
+                                   (el.TryGetProperty("is_quest_find_target", out var qEl) && qEl.ValueKind == JsonValueKind.True);
+                list.Add(new { label, x, y, z, is_quest_find_target = isQuestFind });
+            }
+        }
+        return list.ToArray();
+    }
+
+    private static object[] BuildObservedMobs(IReadOnlyDictionary<string, JsonElement>? facts)
+    {
+        if (facts is null || !facts.TryGetValue("world.nearby_mobs", out var el) || el.ValueKind != JsonValueKind.Array)
+            return [];
+        var list = new List<object>();
+        foreach (var item in el.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+                continue;
+            string name = item.TryGetProperty("name", out var nEl) ? (nEl.GetString() ?? "Mob") : "Mob";
+            double x = item.TryGetProperty("x", out var xEl) && xEl.TryGetDouble(out double xv) ? xv : 0.0;
+            double y = item.TryGetProperty("y", out var yEl) && yEl.TryGetDouble(out double yv) ? yv : 0.0;
+            double radius = item.TryGetProperty("threat_radius", out var rEl) && rEl.TryGetDouble(out double rv) ? rv : 110.0;
+            list.Add(new { name, x, y, threat_radius = radius });
+        }
+        return list.ToArray();
     }
 
     private static void ApplyPostStepContinuity(W101ProgressionDecisionView decision, W101ProgressionSessionState session)
@@ -396,6 +611,10 @@ internal static partial class W101ProgressionConductorOperation
             else if (milestone == "TrainGargantuanLv50") session.HighestSunEnchantBonus = Math.Max(session.HighestSunEnchantBonus, 225);
             else if (milestone == "TrainColossalLv64") session.HighestSunEnchantBonus = Math.Max(session.HighestSunEnchantBonus, 275);
             else if (milestone == "TrainEpicLv110") session.HighestSunEnchantBonus = Math.Max(session.HighestSunEnchantBonus, 300);
+        }
+        else if (decision.ActionKind is "NavigateAndInteract" or "EngageQuestMobs" or "EnterSigilInstance")
+        {
+            session.InMaintenanceDetour = false;
         }
     }
 

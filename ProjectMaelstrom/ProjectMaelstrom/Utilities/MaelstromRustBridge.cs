@@ -215,6 +215,17 @@ namespace ProjectMaelstrom.Utilities
             [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr maelstrom_default_world_topology_pack_json();
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr maelstrom_plan_navigation_leg_json(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr maelstrom_distill_topology_anchor_json(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern void maelstrom_free_string(IntPtr ptr);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
@@ -591,6 +602,52 @@ namespace ProjectMaelstrom.Utilities
             try
             {
                 return ReadAndFreeUtf8(maelstrom_evaluate_combat_aux_json(requestJson));
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return string.Empty;
+            }
+        }
+
+        public static string DefaultWorldTopologyPackJson()
+        {
+            try
+            {
+                return ReadAndFreeUtf8(maelstrom_default_world_topology_pack_json());
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return string.Empty;
+            }
+        }
+
+        public static string PlanNavigationLegJson(string requestJson)
+        {
+            if (string.IsNullOrWhiteSpace(requestJson))
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                return ReadAndFreeUtf8(maelstrom_plan_navigation_leg_json(requestJson));
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return string.Empty;
+            }
+        }
+
+        public static string DistillTopologyAnchorJson(string requestJson)
+        {
+            if (string.IsNullOrWhiteSpace(requestJson))
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                return ReadAndFreeUtf8(maelstrom_distill_topology_anchor_json(requestJson));
             }
             catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
             {

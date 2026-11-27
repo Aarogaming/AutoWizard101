@@ -1023,6 +1023,164 @@ pub unsafe extern "C" fn maelstrom_evaluate_combat_aux_json(
         .unwrap_or(std::ptr::null_mut())
 }
 
+fn parse_world_topology_value(
+    val: &serde_json::Value,
+) -> Result<maelstrom_w101::world_topology_pack::WorldTopologyPack, String> {
+    use maelstrom_w101::world_topology_pack::WorldTopologyPack;
+    if let Some(raw_str) = val.as_str() {
+        serde_json::from_str::<WorldTopologyPack>(raw_str).map_err(|e| e.to_string())
+    } else {
+        serde_json::from_value::<WorldTopologyPack>(val.clone()).map_err(|e| e.to_string())
+    }
+}
+
+/// Exports the canonical default Wizard101 `WorldTopologyPack` as pretty JSON
+/// so game packs can seed or customize `world_topology.json` (free with `maelstrom_free_string`).
+#[no_mangle]
+pub extern "C" fn maelstrom_default_world_topology_pack_json() -> *mut c_char {
+    let pack = maelstrom_w101::world_topology_pack::WorldTopologyPack::w101_default();
+    let json = serde_json::to_string_pretty(&pack).unwrap_or_else(|_| "{}".to_string());
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+fn plan_navigation_leg_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::navigation_conductor::{NavigationConductor, NavigationLegRequest};
+    use maelstrom_w101::world_topology_pack::WorldTopologyPack;
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "request must be a JSON object".to_string())?;
+
+    let merge_onto_default = obj
+        .get("merge_onto_default")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let mut pack = WorldTopologyPack::w101_default();
+    if let Some(tp_val) = obj.get("topology_pack").filter(|v| !v.is_null()) {
+        if !tp_val.as_str().is_some_and(|s| s.trim().is_empty()) {
+            let overlay = parse_world_topology_value(tp_val)?;
+            if merge_onto_default {
+                pack.merge(overlay);
+            } else {
+                pack = overlay;
+            }
+        }
+    }
+
+    let req: NavigationLegRequest = if let Some(inner) = obj.get("request") {
+        serde_json::from_value(inner.clone()).map_err(|e| e.to_string())?
+    } else {
+        serde_json::from_value(val).map_err(|e| e.to_string())?
+    };
+
+    let leg = NavigationConductor::plan_next_leg(&pack, &req);
+    serde_json::to_string(&leg).map_err(|e| e.to_string())
+}
+
+/// Plans a single epoch-fenced navigation leg (`PlannedNavigationLeg`) via `NavigationConductor`
+/// and `WorldTopologyPack` (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_plan_navigation_leg_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match plan_navigation_leg_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+fn distill_topology_anchor_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::navigation_conductor::NavigationConductor;
+    use maelstrom_w101::world_topology_pack::WorldTopologyPack;
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "request must be a JSON object".to_string())?;
+
+    let mut overlay = match obj.get("topology_pack").filter(|v| !v.is_null()) {
+        Some(tp_val) if !tp_val.as_str().is_some_and(|s| s.trim().is_empty()) => {
+            parse_world_topology_value(tp_val)?
+        }
+        _ => WorldTopologyPack {
+            pack_id: "w101.topology.distilled".to_string(),
+            version: 1,
+            zones: Vec::new(),
+            links: Vec::new(),
+            anchors: Vec::new(),
+        },
+    };
+
+    let zone = obj
+        .get("zone")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "missing field 'zone'".to_string())?;
+    let target_name = obj
+        .get("target_name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "missing field 'target_name'".to_string())?;
+    let x = obj.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let y = obj.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let z = obj.get("z").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let observed_prompt = obj.get("observed_prompt").and_then(|v| v.as_str());
+    let is_sigil = obj
+        .get("is_sigil")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let anchor = NavigationConductor::distill_arrived_anchor(
+        zone,
+        target_name,
+        x,
+        y,
+        z,
+        observed_prompt,
+        is_sigil,
+    );
+    overlay.upsert_distilled_anchor(anchor);
+    serde_json::to_string_pretty(&overlay).map_err(|e| e.to_string())
+}
+
+/// Distills a newly discovered Tier-2 Quest Arrow arrival anchor into a `WorldTopologyPack`
+/// overlay JSON so the game workspace remembers the coordinates on future visits
+/// (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_distill_topology_anchor_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match distill_topology_anchor_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// Evaluates a combat turn using `maelstrom_w101::combat_turn_evaluator::CombatTurnEvaluator`.
 /// Accepts a JSON object with `evaluator`, `pips`, `hand`, `player`, `enemies` and returns
 /// JSON `CombatDecision` or `{"error":"..."}` (free with `maelstrom_free_string`).
@@ -1751,6 +1909,60 @@ mod tests {
             assert!(
                 aux_out.contains("CastBuff"),
                 "expected Pet Will-Cast CastBuff synergy: {aux_out}"
+            );
+
+            // Softcoded WorldTopologyPack export + NavigationConductor leg planning + Tier-2 anchor distillation
+            let topo_ptr = maelstrom_default_world_topology_pack_json();
+            assert!(!topo_ptr.is_null());
+            let topo_out = CStr::from_ptr(topo_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(topo_ptr);
+            assert!(
+                topo_out.contains("\"UNICORN_WAY\"") && topo_out.contains("\"AQUILA\""),
+                "expected default world topology zones: {topo_out}"
+            );
+
+            let nav_req = serde_json::json!({
+                "request": {
+                    "current_zone": "UNICORN_WAY",
+                    "current_x": -120.0,
+                    "current_y": 340.0,
+                    "current_z": 0.0,
+                    "transition_epoch": 5,
+                    "goal_zone": "BAZAAR",
+                    "goal_target": "Elik Silverfist",
+                    "is_maintenance_detour": true,
+                    "mana_ratio": 0.65,
+                    "commons_teleport_ready": true,
+                }
+            });
+            let nav_cstr = CString::new(nav_req.to_string()).unwrap();
+            let nav_ptr = maelstrom_plan_navigation_leg_json(nav_cstr.as_ptr());
+            assert!(!nav_ptr.is_null());
+            let nav_out = CStr::from_ptr(nav_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(nav_ptr);
+            assert!(
+                nav_out.contains("ExecuteFastTravel")
+                    && nav_out.contains("\"place_mark_first\":true"),
+                "expected Mark + RecallToCommons fast-travel leg: {nav_out}"
+            );
+
+            let distill_req = serde_json::json!({
+                "zone": "FIRECAT_ALLEY",
+                "target_name": "Private Quinn",
+                "x": 215.0,
+                "y": -440.0,
+                "z": 12.0,
+                "observed_prompt": "Talk to Private Quinn",
+                "is_sigil": false,
+            });
+            let distill_cstr = CString::new(distill_req.to_string()).unwrap();
+            let distill_ptr = maelstrom_distill_topology_anchor_json(distill_cstr.as_ptr());
+            assert!(!distill_ptr.is_null());
+            let distill_out = CStr::from_ptr(distill_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(distill_ptr);
+            assert!(
+                distill_out.contains("Private Quinn") && distill_out.contains("FIRECAT_ALLEY"),
+                "expected distilled topology anchor overlay JSON: {distill_out}"
             );
 
             maelstrom_destroy(h);

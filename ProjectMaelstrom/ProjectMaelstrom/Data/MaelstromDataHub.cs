@@ -19,7 +19,8 @@ internal sealed record DataBorrow(
     IReadOnlyList<string> MetaTags,
     VisionObservationEvent? LatestVision,
     JobFacts? LatestFacts,
-    string? CombatKnowledgePackJson = null)
+    string? CombatKnowledgePackJson = null,
+    string? WorldTopologyPackJson = null)
 {
     internal bool IsStale(long nowUtcTicks) =>
         ObservedUtcTicks <= 0 ||
@@ -50,6 +51,7 @@ internal sealed class MaelstromDataHub : IDisposable
     private VisionObservationEvent? _latestVision;
     private JobFacts? _latestFacts;
     private string? _combatKnowledgePackJson;
+    private string? _worldTopologyPackJson;
 
     internal MaelstromVisionEngine Vision { get; }
     internal MaelstromRustBridge? Bridge { get; }
@@ -151,6 +153,22 @@ internal sealed class MaelstromDataHub : IDisposable
         return borrow;
     }
 
+    internal DataBorrow PublishWorldTopologyPack(string? worldTopologyJson)
+    {
+        DataBorrow borrow;
+        Action<DataBorrow>[] listeners;
+        lock (_ownerGate)
+        {
+            _worldTopologyPackJson = string.IsNullOrWhiteSpace(worldTopologyJson) ? null : worldTopologyJson;
+            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
+            _sequence++;
+            borrow = BuildBorrowLocked();
+            listeners = _borrowers.ToArray();
+        }
+        NotifyBorrowers(borrow, listeners);
+        return borrow;
+    }
+
     private void OnVisionEvent(VisionObservationEvent ev)
     {
         DataBorrow borrow;
@@ -203,7 +221,8 @@ internal sealed class MaelstromDataHub : IDisposable
             MetaTags: _metaTags,
             LatestVision: _latestVision,
             LatestFacts: _latestFacts,
-            CombatKnowledgePackJson: _combatKnowledgePackJson);
+            CombatKnowledgePackJson: _combatKnowledgePackJson,
+            WorldTopologyPackJson: _worldTopologyPackJson);
 
     private static void NotifyBorrowers(DataBorrow borrow, Action<DataBorrow>[] listeners)
     {

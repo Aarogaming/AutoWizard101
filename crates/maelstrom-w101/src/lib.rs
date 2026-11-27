@@ -35,6 +35,7 @@ pub mod intent_decomposer;
 pub mod inventory_manager;
 pub mod ladder_interlock_engine;
 pub mod minigame_domain;
+pub mod navigation_conductor;
 #[path = "../../../MaelstromNavigation/rust/w101_navigation_session_orchestrator.rs"]
 pub mod navigation_session_orchestrator;
 pub mod normalized_combat_layout;
@@ -55,6 +56,7 @@ pub mod treasure_card_quiver;
 pub mod vitals_recovery_manager;
 pub mod w101_game_pack;
 pub mod w101_timer_monitor;
+pub mod world_topology_pack;
 
 pub use autonomous_game_engine::{
     AutonomousEngineConfig, AutonomousGameEngine, EngineCycleOutput, EngineState, VisualReflexInput,

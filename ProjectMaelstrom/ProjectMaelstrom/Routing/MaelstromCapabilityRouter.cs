@@ -36,7 +36,8 @@ internal sealed record CapabilityRequest(
     IReadOnlyList<RectangleF>? CombatHandSlots = null,
     string? CombatTurnRequestJson = null,
     long? ExpectedTransitionEpoch = null,
-    string? CombatKnowledgeJson = null);
+    string? CombatKnowledgeJson = null,
+    string? WorldTopologyJson = null);
 
 internal sealed record CapabilityOutcome(
     bool Executed,
@@ -188,6 +189,18 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("inventory.inspect-locks", "Inventory", true, "Inspect backpack padlock badges via Rust inventory_lock_vision FFI."),
             (req, borrow, _, _) => Task.FromResult(RouteInventoryInspectLocks(req, borrow)));
+
+        Registry.Register(
+            new("nav.topology-default", "Navigation", false, "Export the default softcoded Wizard101 WorldTopologyPack JSON template."),
+            (_, borrow, _, _) => Task.FromResult(RouteNavigationDefaultTopology(borrow)));
+
+        Registry.Register(
+            new("nav.plan-leg", "Navigation", false, "Plan a single epoch-fenced navigation or fast-travel leg via Rust NavigationConductor + WorldTopologyPack FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteNavigationPlanLeg(req, borrow)));
+
+        Registry.Register(
+            new("nav.distill-anchor", "Navigation", false, "Distill an arrived Tier-2 Quest Arrow target into WorldTopologyPack and publish/persist world_topology.json."),
+            (req, borrow, _, _) => Task.FromResult(RouteNavigationDistillAnchor(req, borrow)));
     }
 
     internal async Task<CapabilityOutcome> DispatchAsync(CapabilityRequest request, CancellationToken token = default)
@@ -297,15 +310,87 @@ internal sealed class MaelstromCapabilityRouter
         if (string.IsNullOrWhiteSpace(req.AssetDirectory))
             return new(false, req.Capability, "missing-pack-directory", borrow);
         string? knowledgeToPersist = req.CombatKnowledgeJson ?? borrow.CombatKnowledgePackJson;
+        string? topologyToPersist = req.WorldTopologyJson ?? borrow.WorldTopologyPackJson;
         var manifest = OnboardingRegistry.SavePack(
             req.AssetDirectory,
             req.Context,
             _hub.Vision.Anchors,
             Registry,
-            combatKnowledgeJson: knowledgeToPersist);
+            combatKnowledgeJson: knowledgeToPersist,
+            worldTopologyJson: topologyToPersist);
         if (!string.IsNullOrWhiteSpace(req.CombatKnowledgeJson))
             _hub.PublishCombatKnowledgePack(req.CombatKnowledgeJson);
+        if (!string.IsNullOrWhiteSpace(req.WorldTopologyJson))
+            _hub.PublishWorldTopologyPack(req.WorldTopologyJson);
         return new(true, req.Capability, $"saved-pack:{manifest.Anchors.Count}-anchors", _hub.Borrow(), manifest);
+    }
+
+    private static CapabilityOutcome RouteNavigationDefaultTopology(DataBorrow borrow)
+    {
+        string json = MaelstromRustBridge.DefaultWorldTopologyPackJson();
+        bool ok = !string.IsNullOrWhiteSpace(json);
+        return new(ok, "nav.topology-default", ok ? "exported-default-world-topology" : "world-topology-export-failed", borrow, json);
+    }
+
+    private static CapabilityOutcome RouteNavigationPlanLeg(CapabilityRequest req, DataBorrow borrow)
+    {
+        string? rawReq = !string.IsNullOrWhiteSpace(req.CombatTurnRequestJson)
+            ? req.CombatTurnRequestJson
+            : req.RouteInput;
+        if (string.IsNullOrWhiteSpace(rawReq))
+            return new(false, req.Capability, "missing-navigation-leg-request-json", borrow);
+
+        string payload = EnrichNavigationRequestWithTopology(rawReq, borrow, req.WorldTopologyJson);
+        string legJson = MaelstromRustBridge.PlanNavigationLegJson(payload);
+        bool ok = !string.IsNullOrWhiteSpace(legJson) && !legJson.Contains("\"error\"", StringComparison.Ordinal);
+        return new(ok, req.Capability, ok ? "planned-navigation-leg" : "navigation-leg-plan-failed", borrow, legJson);
+    }
+
+    private CapabilityOutcome RouteNavigationDistillAnchor(CapabilityRequest req, DataBorrow borrow)
+    {
+        string? rawReq = !string.IsNullOrWhiteSpace(req.CombatTurnRequestJson)
+            ? req.CombatTurnRequestJson
+            : req.RouteInput;
+        if (string.IsNullOrWhiteSpace(rawReq))
+            return new(false, req.Capability, "missing-distill-anchor-request-json", borrow);
+
+        string payload = EnrichNavigationRequestWithTopology(rawReq, borrow, req.WorldTopologyJson);
+        string updatedTopologyJson = MaelstromRustBridge.DistillTopologyAnchorJson(payload);
+        bool ok = !string.IsNullOrWhiteSpace(updatedTopologyJson) && !updatedTopologyJson.Contains("\"error\"", StringComparison.Ordinal);
+        if (ok)
+        {
+            _hub.PublishWorldTopologyPack(updatedTopologyJson);
+            if (!string.IsNullOrWhiteSpace(req.AssetDirectory))
+            {
+                string fullDir = Path.GetFullPath(req.AssetDirectory);
+                Directory.CreateDirectory(fullDir);
+                File.WriteAllText(Path.Combine(fullDir, "world_topology.json"), updatedTopologyJson);
+            }
+        }
+        return new(ok, req.Capability, ok ? "distilled-topology-anchor" : "topology-anchor-distill-failed", _hub.Borrow(), updatedTopologyJson);
+    }
+
+    private static string EnrichNavigationRequestWithTopology(string rawJson, DataBorrow borrow, string? overrideTopologyJson)
+    {
+        string? packJson = !string.IsNullOrWhiteSpace(overrideTopologyJson)
+            ? overrideTopologyJson
+            : borrow.WorldTopologyPackJson;
+        if (string.IsNullOrWhiteSpace(packJson))
+            return rawJson;
+
+        try
+        {
+            if (JsonNode.Parse(rawJson) is JsonObject obj && !obj.ContainsKey("topology_pack"))
+            {
+                obj["topology_pack"] = JsonNode.Parse(packJson) ?? JsonValue.Create(packJson);
+                return obj.ToJsonString();
+            }
+        }
+        catch
+        {
+            // Leave raw payload intact so Rust returns a structured parse error if malformed.
+        }
+        return rawJson;
     }
 
     private CapabilityOutcome RouteLoadPack(CapabilityRequest req, DataBorrow borrow)
