@@ -1,6 +1,8 @@
 """Local gate tests (offline; commands are recorded, never run)."""
 
+import json
 import subprocess
+import time
 import sys
 import unittest
 from pathlib import Path
@@ -113,7 +115,8 @@ class LocalGateTests(unittest.TestCase):
             }[line[1]]
             return subprocess.CompletedProcess(line, 0, stdout=out, stderr="")
 
-        commit, changed = local_gate.staged_snapshot(runner=fake)
+        commit, changed, tree = local_gate.staged_snapshot(runner=fake)
+        self.assertEqual("tree123", tree)
         self.assertEqual("snap789", commit)
         self.assertEqual(["crates/a.rs", "tools/b.py"], changed)
         self.assertEqual(
@@ -147,6 +150,75 @@ class LocalGateTests(unittest.TestCase):
         lines, _ = local_gate.commands("python", False, Path("C:/tmp"))
         self.assertEqual(lines[0][1:], ["-m", "compileall", "-q", "tools"])
         self.assertIn("unittest", lines[1])
+
+    def test_a_second_gate_run_waits_for_the_first(self):
+        import tempfile
+        import threading
+
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            order = []
+            inside = threading.Event()
+
+            def first():
+                with local_gate.gate_lock(out):
+                    order.append("first-in")
+                    inside.set()
+                    time.sleep(0.6)
+                    order.append("first-out")
+
+            thread = threading.Thread(target=first)
+            thread.start()
+            inside.wait(5)
+            with local_gate.gate_lock(out, poll_seconds=0.05):
+                order.append("second-in")
+            thread.join()
+            self.assertEqual(["first-in", "first-out", "second-in"], order)
+
+    def test_stamp_adds_a_trailer_only_for_the_tree_that_passed(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder) / "local-gate-pass"
+            message = Path(folder) / "MSG"
+            calls = []
+
+            def fake_git(*args, keep_index=False):
+                calls.append(args)
+                if args[0] == "write-tree":
+                    self.assertTrue(keep_index)  # must read the commit's own index
+                    return current_tree
+                return ""
+
+            original = (local_gate.git_output, local_gate.marker_path)
+            local_gate.git_output, local_gate.marker_path = fake_git, lambda: marker
+            try:
+                marker.write_text(
+                    json.dumps(dict(tree="abc", checks=["python"], full=True))
+                )
+                current_tree = "different"
+                local_gate.stamp(message)
+                self.assertFalse(any(c[0] == "interpret-trailers" for c in calls))
+                self.assertTrue(marker.exists())
+                current_tree = "abc"
+                local_gate.stamp(message)
+                trailer = [c for c in calls if c[0] == "interpret-trailers"][0]
+                self.assertIn("Local-Gate: passed (python; full; tree abc)", trailer)
+                self.assertFalse(marker.exists())
+            finally:
+                local_gate.git_output, local_gate.marker_path = original
+
+    def test_audit_lists_commits_without_a_stamp(self):
+        original = local_gate.git_output
+        local_gate.git_output = lambda *args, keep_index=False: (
+            "aaa1111\tAaron\tpassed (python; full; tree x)\tfeat: gated\n"
+            "bbb2222\tAaron\t\tfix: skipped the hook"
+        )
+        try:
+            missing = local_gate.audit("x..y")
+        finally:
+            local_gate.git_output = original
+        self.assertEqual(["bbb2222"], [m["commit"] for m in missing])
 
     def test_auto_needs_staged(self):
         with self.assertRaises(SystemExit):

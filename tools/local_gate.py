@@ -12,7 +12,10 @@ local branch is never checked there. This runs the same families of checks local
 shared checkout can neither break nor hide the result; that is the question "does what is committed
 build?". --staged does the same for exactly what is staged (the commit about to be made), and --auto
 runs only the checks whose areas the staged change touches. The pre-commit hook (.githooks/pre-commit)
-runs `--staged --auto`; set MAELSTROM_GATE_FULL=1 to make it run the test suites too. Build output goes to a folder outside the repository (default: the system temp folder), so a
+runs `--staged --auto --full`, and the commit-msg hook stamps a commit that passed with a
+`Local-Gate:` trailer (`--stamp`); `--audit` lists commits without one, so a skipped or bypassed gate
+is visible. `--install-hooks` turns the hooks on for a checkout. Only one gate run builds at a time:
+others wait on a lock in the output folder, so concurrent runs cannot disturb each other's builds. Build output goes to a folder outside the repository (default: the system temp folder), so a
 running Maelstrom that locks bin/Release does not fail the gate. Exit code 0 only when every selected
 check passes. Nothing here touches the game, installs anything or writes to the repository.
 
@@ -21,6 +24,7 @@ Usage: python tools/local_gate.py [--head | --staged [--auto]] [--full] [--only 
 """
 
 import argparse
+import contextlib
 import json
 import os
 import shutil
@@ -150,7 +154,112 @@ def staged_snapshot(runner=subprocess.run):
     parent = git("rev-parse", "HEAD")
     commit = git("commit-tree", tree, "-p", parent, "-m", "local gate snapshot")
     changed = [p for p in git("diff", "--cached", "--name-only").splitlines() if p]
-    return commit, changed
+    return commit, changed, tree
+
+
+@contextlib.contextmanager
+def gate_lock(out_dir, timeout_seconds=1800, poll_seconds=1.0):
+    """One gate run at a time per output folder: concurrent runs share build folders, and a second
+    build replacing files under a running test made doc tests fail at random."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    handle = open(out_dir / "gate.lock", "a+")
+    started = time.monotonic()
+    announced = False
+    try:
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() - started > timeout_seconds:
+                    raise TimeoutError("another gate run held the lock too long")
+                if not announced:
+                    print("gate: waiting for another gate run to finish", flush=True)
+                    announced = True
+                time.sleep(poll_seconds)
+        yield
+    finally:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        handle.close()
+
+
+def git_output(*args, keep_index=False):
+    env = dict(os.environ) if keep_index else clean_env()
+    done = subprocess.run(
+        ["git", *args], cwd=str(ROOT), capture_output=True, text=True, env=env
+    )
+    if done.returncode != 0:
+        raise RuntimeError(f"git {args[0]} failed: " + (done.stderr or "").strip())
+    return (done.stdout or "").strip()
+
+
+def marker_path():
+    """Per-checkout file recording the tree the last passing staged gate checked."""
+    return Path(ROOT, git_output("rev-parse", "--git-path", "local-gate-pass"))
+
+
+def write_marker(tree, checks, full):
+    marker_path().write_text(
+        json.dumps(dict(tree=tree, checks=checks, full=full)), encoding="utf-8"
+    )
+
+
+def stamp(message_file):
+    """commit-msg hook: add a Local-Gate trailer when the tree being committed is the tree the
+    pre-commit gate passed. Never blocks; an unstamped commit is what --audit reports.
+    """
+    marker = marker_path()
+    try:
+        record = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    tree = git_output("write-tree", keep_index=True)
+    if record.get("tree") != tree:
+        return 0
+    mode = "full" if record.get("full") else "quick"
+    value = f"passed ({', '.join(record.get('checks', []))}; {mode}; tree {tree[:12]})"
+    git_output(
+        "interpret-trailers",
+        "--in-place",
+        "--if-exists",
+        "replace",
+        "--trailer",
+        f"Local-Gate: {value}",
+        str(message_file),
+    )
+    marker.unlink(missing_ok=True)
+    return 0
+
+
+def audit(revisions):
+    """Commits in `revisions` (non-merge) without a Local-Gate trailer."""
+    lines = git_output(
+        "log",
+        "--no-merges",
+        "--format=%h%x09%an%x09%(trailers:key=Local-Gate,valueonly,separator=;)%x09%s",
+        revisions,
+    ).splitlines()
+    missing = []
+    for line in lines:
+        parts = line.split("\t", 3)
+        if len(parts) == 4 and not parts[2].strip():
+            missing.append(dict(commit=parts[0], author=parts[1], subject=parts[3]))
+    return missing
 
 
 def run_check(check, cwd, full, out_dir, runner=subprocess.run, restore=False):
@@ -261,6 +370,19 @@ def main(argv=None):
     parser.add_argument(
         "--full", action="store_true", help="run test suites, not only builds"
     )
+    parser.add_argument("--stamp", metavar="MESSAGE_FILE", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--audit",
+        nargs="?",
+        const="since-stamping",
+        metavar="REVISIONS",
+        help="list commits without a Local-Gate stamp (default: since stamping was added)",
+    )
+    parser.add_argument(
+        "--install-hooks",
+        action="store_true",
+        help="turn on the repository hooks for this checkout (core.hooksPath .githooks)",
+    )
     parser.add_argument(
         "--only",
         default=",".join(CHECKS),
@@ -275,13 +397,36 @@ def main(argv=None):
     unknown = [name for name in selected if name not in CHECKS]
     if unknown:
         parser.error("unknown check(s): " + ", ".join(unknown))
+    if args.stamp:
+        return stamp(Path(args.stamp))
+    if args.install_hooks:
+        git_output("config", "core.hooksPath", ".githooks")
+        print(
+            "hooks on: core.hooksPath = .githooks (pre-commit gate, commit-msg stamp)"
+        )
+        return 0
+    if args.audit:
+        if args.audit == "since-stamping":
+            added = git_output(
+                "log", "--diff-filter=A", "--format=%H", "--", ".githooks/commit-msg"
+            ).splitlines()
+            # Commits after the one that added the stamping hook (that commit predates its own stamp).
+            args.audit = f"{added[-1]}..HEAD" if added else "HEAD~1..HEAD"
+        missing = audit(args.audit)
+        for row in missing:
+            print(f"UNGATED  {row['commit']}  {row['author']}  {row['subject']}")
+        print(
+            f"audit: {len(missing)} commit(s) in {args.audit} without a Local-Gate stamp"
+        )
+        return 1 if missing else 0
     if args.auto and not args.staged:
         parser.error("--auto needs --staged")
     if args.head and args.staged:
         parser.error("use --head or --staged, not both")
     ref = "HEAD"
+    tree = None
     if args.staged:
-        ref, changed = staged_snapshot()
+        ref, changed, tree = staged_snapshot()
         if args.auto:
             wanted = area_checks(changed)
             selected = [name for name in selected if name in wanted]
@@ -289,7 +434,8 @@ def main(argv=None):
             f"gate: staged snapshot of {len(changed)} file(s); checks: {', '.join(selected)}"
         )
     args.out.mkdir(parents=True, exist_ok=True)
-    results = gate(selected, args.head or args.staged, args.full, args.out, ref=ref)
+    with gate_lock(args.out):
+        results = gate(selected, args.head or args.staged, args.full, args.out, ref=ref)
     for result in results:
         print(
             f"{'PASS' if result['ok'] else 'FAIL'}  {result['check']:<8} {result['seconds']:>6}s"
@@ -311,6 +457,8 @@ def main(argv=None):
             ),
             encoding="utf-8",
         )
+    if passed and args.staged and tree:
+        write_marker(tree, selected, args.full)
     print("gate:", "passed" if passed else "FAILED")
     return 0 if passed else 1
 

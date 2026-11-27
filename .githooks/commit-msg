@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stamps a commit that passed the pre-commit local gate with a "Local-Gate: passed (...)" trailer,
+# only when the tree being committed is the tree the gate checked. Never blocks a commit: a commit
+# without the trailer (gate skipped or bypassed) is listed by `python tools/local_gate.py --audit`.
+root="$(git rev-parse --show-toplevel)" || exit 0
+python "$root/tools/local_gate.py" --stamp "$1" || true
+exit 0
