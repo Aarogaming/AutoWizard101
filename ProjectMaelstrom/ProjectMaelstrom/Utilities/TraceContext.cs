@@ -29,3 +29,18 @@ internal sealed record TraceContext(string TraceId, string SpanId, string? Paren
             OperationId, childSource, startedUtcTicks);
     }
 }
+
+/// <summary>Attaches a trace to an operation request; the scheduler journal then carries the
+/// same IDs into admission and receipts. No capability or identity is implied.</summary>
+internal static class OperationTraceExtensions
+{
+    internal static OperationRequest AttachTrace(this OperationRequest request, TraceContext trace)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(trace);
+        if (!TraceContext.IsTraceId(trace.TraceId) || !TraceContext.IsSpanId(trace.SpanId) ||
+            (trace.ParentSpanId is { } parent && !TraceContext.IsSpanId(parent)))
+            throw new InvalidDataException("trace identifiers are not qualified");
+        return request with { TraceId = trace.TraceId, SpanId = trace.SpanId, ParentSpanId = trace.ParentSpanId };
+    }
+}

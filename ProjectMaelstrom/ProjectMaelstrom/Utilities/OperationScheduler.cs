@@ -8,7 +8,10 @@ namespace ProjectMaelstrom.Utilities;
 internal enum OperationState { Queued, Running, Completed, Failed, Cancelled, TimedOut, Interrupted, Unknown, CleanupFailed }
 internal sealed record OperationRequest(string Id, string Operation, string Version, int TimeoutSeconds,
     bool WritesGame, string Target, IReadOnlyDictionary<string, string> Pins, bool DelegatedInput = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PersistentFocusWait = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PersistentFocusWait = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TraceId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SpanId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ParentSpanId = null);
 internal sealed record OperationOutcome(OperationState State, string Message, string[] Artifacts)
 {
     public static OperationOutcome Completed(string message, params string[] artifacts) => new(OperationState.Completed, message, artifacts);
