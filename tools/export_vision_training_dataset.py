@@ -9,6 +9,8 @@ from __future__ import annotations
 import argparse
 import bisect
 import json
+import shutil
+import subprocess
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -79,8 +81,68 @@ def _nearest_prior(
     return items[idx]
 
 
+def _extract_video_frames(
+    capture_dir: Path, output_dir: Path, max_frames: int = 300
+) -> list[Path]:
+    videos = sorted(capture_dir.rglob("*.mp4"))
+    if not videos or max_frames <= 0:
+        return []
+    video_path = videos[0]
+    frames_dir = output_dir / "frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        import cv2  # type: ignore
+
+        cap = cv2.VideoCapture(str(video_path))
+        if cap.isOpened():
+            total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+            step = max(1, total // max_frames) if total > 0 else 1
+            extracted: list[Path] = []
+            idx = 0
+            while len(extracted) < max_frames:
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                if idx % step == 0:
+                    out_file = frames_dir / f"frame_{idx:06d}.jpg"
+                    cv2.imwrite(str(out_file), frame)
+                    extracted.append(out_file)
+                idx += 1
+            cap.release()
+            if extracted:
+                return extracted
+    except Exception:
+        pass
+
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg:
+        pattern = str(frames_dir / "frame_%06d.jpg")
+        subprocess.run(
+            [
+                ffmpeg,
+                "-y",
+                "-i",
+                str(video_path),
+                "-vf",
+                "fps=2",
+                "-frames:v",
+                str(max_frames),
+                pattern,
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        return sorted(frames_dir.glob("frame_*.jpg"))
+    return []
+
+
 def export_capture(
-    capture_dir: Path, output_dir: Path, game: str = "wizard101"
+    capture_dir: Path,
+    output_dir: Path,
+    game: str = "wizard101",
+    extract_video_frames: bool = False,
 ) -> dict[str, Any]:
     """Export one capture directory into `dataset.jsonl` and `manifest.json`."""
     capture_dir = capture_dir.resolve()
@@ -114,7 +176,7 @@ def export_capture(
     inputs.sort(key=_tick_of)
     input_ticks = [_tick_of(i) for i in inputs]
 
-    # Collect saved image frames if present (PNG/JPG); video extraction can be run separately.
+    # Collect saved image frames if present (PNG/JPG), or decode capture.mp4 if requested.
     frames = sorted(
         [
             p
@@ -123,6 +185,10 @@ def export_capture(
         ],
         key=lambda p: p.name,
     )
+    extracted_from_video = False
+    if not frames and extract_video_frames:
+        frames = _extract_video_frames(capture_dir, output_dir)
+        extracted_from_video = len(frames) > 0
 
     dataset_path = output_dir / "dataset.jsonl"
     tag_counts: Counter[str] = Counter()
@@ -139,11 +205,13 @@ def export_capture(
                 tags = _extract_tags(obs, game)
                 for tag in tags:
                     tag_counts[tag] += 1
-                frame_ref = (
-                    str(frames[idx].relative_to(capture_dir))
-                    if idx < len(frames)
-                    else None
-                )
+                frame_ref = None
+                if idx < len(frames):
+                    frame_ref = str(
+                        frames[idx].relative_to(
+                            output_dir if extracted_from_video else capture_dir
+                        )
+                    )
                 record = {
                     "schemaVersion": 1,
                     "sampleIndex": idx,
@@ -216,9 +284,17 @@ def main() -> int:
     parser.add_argument(
         "--game", default="wizard101", help="Game label, e.g. wizard101 or generic-rpg."
     )
+    parser.add_argument(
+        "--extract-video-frames",
+        action="store_true",
+        help="Decode frames from video/capture.mp4 when no PNG/JPG frames exist.",
+    )
     args = parser.parse_args()
     manifest = export_capture(
-        Path(args.capture_dir), Path(args.output_dir), game=args.game
+        Path(args.capture_dir),
+        Path(args.output_dir),
+        game=args.game,
+        extract_video_frames=args.extract_video_frames,
     )
     print(json.dumps(manifest, indent=2))
     return 0

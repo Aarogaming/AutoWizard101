@@ -32,6 +32,18 @@ namespace ProjectMaelstrom.Utilities
     /// <summary>
     /// P/Invoke bridge to the native Rust <c>maelstrom_ffi.dll</c> runtime.
     /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MaelstromTemplateMatch
+    {
+        public int Found;
+        public int X;
+        public int Y;
+        public int Width;
+        public int Height;
+        public double Scale;
+        public double Confidence;
+    }
+
     public sealed class MaelstromRustBridge : IDisposable
     {
         private const string DllName = "maelstrom_ffi.dll";
@@ -134,6 +146,17 @@ namespace ProjectMaelstrom.Utilities
         private static extern int maelstrom_read_hot_telemetry(
             IntPtr handle,
             out MaelstromHotTelemetry telemetry);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int maelstrom_find_template_bgra(
+            byte[] frameBgra,
+            uint frameW,
+            uint frameH,
+            byte[] tplBgra,
+            uint tplW,
+            uint tplH,
+            double minConfidence,
+            out MaelstromTemplateMatch match);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern void maelstrom_free_string(IntPtr ptr);
@@ -353,6 +376,32 @@ namespace ProjectMaelstrom.Utilities
             }
 
             return maelstrom_tick_and_is_clean(_handle, nowMs) == 1;
+        }
+
+        public static bool TryFindTemplateBgra(
+            byte[] frameBgra,
+            int frameW,
+            int frameH,
+            byte[] tplBgra,
+            int tplW,
+            int tplH,
+            double minConfidence,
+            out MaelstromTemplateMatch match)
+        {
+            match = default;
+            if (frameBgra is null || tplBgra is null || frameW < 4 || frameH < 4 || tplW < 4 || tplH < 4)
+                return false;
+            try
+            {
+                return maelstrom_find_template_bgra(
+                    frameBgra, (uint)frameW, (uint)frameH,
+                    tplBgra, (uint)tplW, (uint)tplH,
+                    minConfidence, out match) == 1 && match.Found == 1;
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return false;
+            }
         }
 
         public void Dispose()

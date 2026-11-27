@@ -1030,5 +1030,8 @@ public class MaelstromUnifiedHostTests
         {
             if (Directory.Exists(tplDir)) Directory.Delete(tplDir, true);
         }
+
+        // Verify TryFindTemplateBgra safely returns false on invalid/undersized input
+        Assert.False(MaelstromRustBridge.TryFindTemplateBgra([], 2, 2, [], 2, 2, 0.85, out _));
     }
 }
