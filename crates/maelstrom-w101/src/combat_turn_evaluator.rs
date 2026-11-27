@@ -204,6 +204,8 @@ pub struct CombatCardCandidate {
     pub heal_amount: f64,
     pub is_pet_will_cast: bool,
     pub spellement_tier: Option<SpellementTier>,
+    #[serde(default)]
+    pub pierce: f64,
 }
 
 impl CombatCardCandidate {
@@ -227,7 +229,13 @@ impl CombatCardCandidate {
             heal_amount: 0.0,
             is_pet_will_cast: false,
             spellement_tier: None,
+            pierce: 0.0,
         }
+    }
+
+    pub fn with_pierce(mut self, pierce: f64) -> Self {
+        self.pierce = pierce.clamp(0.0, 1.0);
+        self
     }
 
     pub fn with_damage(mut self, base_damage: f64) -> Self {
@@ -714,8 +722,8 @@ impl CombatTurnEvaluator {
             multiplier *= 1.0 + trap;
         }
 
-        // Apply target wards first (consuming pierce), then remaining pierce reduces school_resistance.
-        let mut remaining_pierce = self.pierce.max(0.0);
+        // Apply target wards first (consuming gear + card pierce), then remaining pierce reduces school_resistance.
+        let mut remaining_pierce = (self.pierce.max(0.0) + card.pierce.max(0.0)).clamp(0.0, 1.0);
         for &ward in &target.wards {
             let ward_val = ward.max(0.0);
             let effective_ward = (ward_val - remaining_pierce).max(0.0);

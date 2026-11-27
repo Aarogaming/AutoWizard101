@@ -254,6 +254,7 @@ public static class W101TelemetryBridge
                     heal_amount = Math.Max(0.0, c.HealAmount),
                     is_pet_will_cast = false,
                     spellement_tier = (object?)null,
+                    pierce = Math.Clamp(c.PiercePercent / 100.0, 0.0, 1.0),
                 };
             }).ToArray(),
             player = ToRustCombatant(player),

@@ -1611,4 +1611,8 @@ fn test_pierce_reduces_wards_then_school_resistance() {
     // With 0.60 pierce: 0.50 consumes ward -> 0.10 left reduces 0.30 resist to 0.20 -> 100 * 0.80 = 80.0
     assert!((without_pierce - 35.0).abs() < 1e-6);
     assert!((with_pierce - 80.0).abs() < 1e-6);
+
+    let card_pierce = card.with_pierce(0.20);
+    // 0.60 gear + 0.20 card = 0.80 total pierce -> 0.50 ward + 0.30 resist = 0.0 -> 100.0
+    assert!((pierce_eval.estimate_damage(&card_pierce, &[], &target) - 100.0).abs() < 1e-6);
 }
