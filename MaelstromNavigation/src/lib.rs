@@ -8,6 +8,7 @@ pub mod geometry;
 pub mod influence;
 pub mod planner;
 pub mod steering;
+pub mod world;
 
 pub use arrival::{
     evaluate as evaluate_arrival, ArrivalContract, ArrivalKind, ArrivalObservation, ArrivalResult,
@@ -19,3 +20,4 @@ pub use influence::{
 };
 pub use planner::{choose_connector, route_legs, visited_zones, ConnectorCandidate, ZoneGraph};
 pub use steering::{Pose2D, PurePursuit, SteeringCommand};
+pub use world::{build_influences, AttractionTarget, WorldInfluenceInput};
