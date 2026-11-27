@@ -21,10 +21,10 @@ def features(image):
     return vector / max(np.linalg.norm(vector), 1e-6)
 
 
-def train(pack):
+def train(pack, paths=None):
     # Fit one regularized linear score per name on scale and translation examples.
     vectors, labels = [], []
-    for path in sorted(pack.glob("*.png")):
+    for path in sorted(pack.glob("*.png") if paths is None else paths):
         name = path.stem.split("-")[0].replace("_", " ")
         patch = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
         for width in (22, 32, 44):

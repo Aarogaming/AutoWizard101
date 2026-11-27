@@ -7309,6 +7309,9 @@
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "tools/replay_wild_blade.py",
+        "tools/benchmark_spell_search.py",
+        "tools/fixtures/combat/wild-blade-search.json",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Wild_Blade-small.png",
         "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Wild_Blade.png",
         "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Wild_Blade-resting.png",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromCardArtTests.cs",
