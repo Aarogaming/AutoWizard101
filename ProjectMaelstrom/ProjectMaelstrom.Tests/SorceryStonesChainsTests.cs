@@ -10,12 +10,109 @@ namespace ProjectMaelstrom.Tests;
 /// same rules (search for a board where the best chain differs from the biggest single clear).</summary>
 public sealed class SorceryStonesChainsTests(ITestOutputHelper output)
 {
+    // Also: P pinwheel, J jewel, a..i a bomb of colour 1..9.
     private static SorceryStone[][] Board(params string[] rows) => rows.Select(row => row.Select(cell => cell switch
     {
         '0' => default,
         '#' => new SorceryStone(SorceryStoneState.Blocked),
+        'P' => new SorceryStone(SorceryStoneState.Ordinary, 0, SorceryStoneKind.Pinwheel),
+        'J' => new SorceryStone(SorceryStoneState.Ordinary, 0, SorceryStoneKind.Jewel),
+        >= 'a' and <= 'i' => new SorceryStone(SorceryStoneState.Ordinary, cell - 'a' + 1, SorceryStoneKind.Bomb),
         _ => new SorceryStone(SorceryStoneState.Ordinary, cell - '0')
     }).ToArray()).ToArray();
+
+    private static SorceryStonesChains.Outcome SwapAndResolve(string[] rows, int row, int column, out byte[] cells)
+    {
+        cells = SorceryStonesChains.Encode(Board(rows));
+        var width = rows[0].Length;
+        var i = row * width + column;
+        (cells[i], cells[i + 1]) = (cells[i + 1], cells[i]);
+        return SorceryStonesChains.Resolve(cells, width, predictGravity: true);
+    }
+
+    [Fact]
+    public void APinwheelCompletesALineOfAnyColour()
+    {
+        // Swapping the pinwheel next to two 3s makes 3 3 P: a match.
+        var outcome = SwapAndResolve(["00000", "33P10", "12424"], 1, 2, out _);
+        Assert.Equal(0, outcome.Waves);                               // swapping P and 1 gives 3 3 1 P: no match
+        var lined = SwapAndResolve(["00000", "331P0", "12424"], 1, 2, out var cells);
+        Assert.Equal(1, lined.Waves);                                 // 3 3 P 1: the pinwheel joins the 3s
+        Assert.Equal(3, lined.Cleared);
+        Assert.False(lined.Uncertain);
+    }
+
+    [Fact]
+    public void AMatchedJewelAlsoClearsEveryStoneOfThatColour()
+    {
+        var outcome = SwapAndResolve(["20002", "221J0", "13131"], 1, 2, out var cells);
+        // 2 2 J clears; the jewel then sweeps the two other 2s in the top row.
+        Assert.Equal(1, outcome.Waves);
+        Assert.Equal(5, outcome.Cleared);
+        Assert.DoesNotContain((byte)2, cells);
+    }
+
+    [Fact]
+    public void BombsAndAllWildLinesStopThePredictionAsUncertain()
+    {
+        var bomb = SwapAndResolve(["00000", "331c0", "12424"], 1, 2, out _);
+        Assert.True(bomb.Uncertain);                                  // reach of a bomb is not documented
+        Assert.Equal(1, bomb.Waves);
+        var wilds = SorceryStonesChains.Encode(Board("00000", "PJ1P0", "12424"));
+        var i = 1 * 5 + 2;
+        (wilds[i], wilds[i + 1]) = (wilds[i + 1], wilds[i]);          // P J P in a row: no documented outcome
+        Assert.True(SorceryStonesChains.Resolve(wilds, 5, predictGravity: true).Uncertain);
+    }
+
+    [Fact]
+    public void PlansAWildMatchAndNeverAnUndocumentedOne()
+    {
+        var move = SorceryStonesBoard.Plan(Board("00000", "00000", "00000", "00000", "331P0", "12424"), settled: true);
+        Assert.NotNull(move);
+        Assert.Equal((4, 2), (move.Row, move.LeftColumn));
+        Assert.Equal([(4, 0), (4, 1), (4, 2)], move.Matches);
+        // A board that already shows 3 3 P is not settled.
+        Assert.Null(SorceryStonesBoard.Plan(Board("00000", "00000", "00000", "00000", "33P10", "12424"), settled: true));
+    }
+
+    /// <summary>400 cases from tools/sorcery_stones_special_model.py (an independent model of the guide's rules):
+    /// the native simulator must give the same waves, value and final board for every one.</summary>
+    [Fact]
+    public void AgreesWithTheIndependentSpecialStoneModel()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "TestData", "SorceryStones", "special-cases.json");
+        using var cases = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        var checkedCases = 0;
+        foreach (var item in cases.RootElement.EnumerateArray())
+        {
+            var rows = item.GetProperty("board").EnumerateArray().Select(row => row.GetString()!).ToArray();
+            var outcome = SwapAndResolve(rows, item.GetProperty("row").GetInt32(), item.GetProperty("column").GetInt32(), out var cells);
+            var final = SorceryStonesChains.Encode(Board(item.GetProperty("final").EnumerateArray().Select(row => row.GetString()!).ToArray()));
+            Assert.Equal(item.GetProperty("waves").GetInt32(), outcome.Waves);
+            Assert.Equal(item.GetProperty("value").GetInt32(), outcome.Value);
+            Assert.Equal(final, cells);
+            checkedCases++;
+        }
+        Assert.Equal(400, checkedCases);
+    }
+
+    [Fact]
+    public void SpecialStoneClearsAreCreditedOnlyOnAnAgreedScoreIncrease()
+    {
+        string[] rows = ["00000", "00000", "00000", "00000", "331P0", "12424", "24242"];
+        var earlier = Observation(100, 'a', 100, rows);
+        var baseline = Observation(160, 'b', 97, rows);
+        var proposal = Assert.IsType<SorceryStonesSwapEvidence>(SorceryStonesSwapGate.Propose(earlier, baseline, 170));
+        Assert.False(proposal.Move.Setup);
+        string[] seen = ["00000", "00000", "00000", "00000", "00010", "12424", "24242"];
+        var receipt = new RoutineReceipt("special-1", SorceryStonesSwapGate.SwapActionId, 180, true, true);
+        SorceryStonesSwapOutcome? Check(int? afterScore) => SorceryStonesSwapGate.Verify(proposal, receipt.ProposalId, receipt,
+            new(baseline, 82, 4), new(Observation(490, 'c', 94, seen), afterScore, 4),
+            new(Observation(552, 'd', 92, seen), afterScore, 4), 560, scoreOptional: true);
+        Assert.Equal(130, Check(130)?.AfterScore);
+        Assert.Null(Check(null));    // no score: no credit, even with scoreOptional
+        Assert.Null(Check(82));
+    }
 
     [Fact]
     public void PrefersATwoWaveChainOverTheBiggestSingleClear()

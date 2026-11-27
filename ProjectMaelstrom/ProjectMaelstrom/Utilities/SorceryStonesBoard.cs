@@ -2,9 +2,18 @@ namespace ProjectMaelstrom.Utilities;
 
 internal enum SorceryStoneState { Empty, Ordinary, Blocked, Unknown, Moving }
 
-internal readonly record struct SorceryStone(SorceryStoneState State, int Color = 0)
+/// <summary>Special stones from the official player's guide ("Sorcery Stones continued"): a pinwheel matches any
+/// stone; a jewel matches any stone and also destroys the other stones of the matched colour; a coloured bomb
+/// destroys nearby stones when matched (a large explosion with 4 others). Bomb reach is not documented.</summary>
+internal enum SorceryStoneKind { Plain, Pinwheel, Jewel, Bomb }
+
+internal readonly record struct SorceryStone(SorceryStoneState State, int Color = 0, SorceryStoneKind Kind = SorceryStoneKind.Plain)
 {
     internal bool IsColored => State == SorceryStoneState.Ordinary && Color > 0;
+    internal bool IsWild => State == SorceryStoneState.Ordinary && Kind is SorceryStoneKind.Pinwheel or SorceryStoneKind.Jewel;
+    /// <summary>A stone that can be swapped and matched: coloured (plain or bomb) or wild.</summary>
+    internal bool IsMatchable => IsColored || IsWild;
+    internal bool IsSpecial => State == SorceryStoneState.Ordinary && Kind != SorceryStoneKind.Plain;
 }
 
 /// <summary>A planned swap. Matches is the first wave; PredictedWaves/ChainValue come from the full cascade
@@ -33,7 +42,7 @@ internal static class SorceryStonesBoard
         int height = rows.Length, width = firstRow.Length;
         if (rows.Any(row => row is null || row.Length != width || row.Any(stone =>
             stone.State is not (SorceryStoneState.Empty or SorceryStoneState.Ordinary or SorceryStoneState.Blocked) ||
-            stone.State == SorceryStoneState.Ordinary && stone.Color is < 1 or > 16))) return null;
+            stone.State == SorceryStoneState.Ordinary && (stone.IsWild ? stone.Color != 0 : stone.Color is < 1 or > 16)))) return null;
         var board = rows.Select(row => (SorceryStone[])row.Clone()).ToArray();
         var top = Enumerable.Repeat(height, width).ToArray();
         var contiguousEnd = new int[width];
@@ -43,19 +52,22 @@ internal static class SorceryStonesBoard
             {
                 var stone = board[row][column];
                 if (stone.State != SorceryStoneState.Empty && top[column] == height) top[column] = row;
-                if (!stone.IsColored) continue;
+                if (!stone.IsMatchable) continue;
                 // A repeated falling or partly obscured tile can look unchanged across two frames.
                 if (row + 1 < height && board[row + 1][column].State == SorceryStoneState.Empty) return null;
                 if (Same(board, row + 1, column, stone) && Same(board, row + 2, column, stone) ||
                     Same(board, row, column + 1, stone) && Same(board, row, column + 2, stone)) return null;
             }
             int end = top[column];
-            while (end < height && board[end][column].IsColored) end++;
+            while (end < height && board[end][column].IsMatchable) end++;
             contiguousEnd[column] = end;
         }
         var highest = top.Min();
         var danger = highest < DangerRows(height);
         var cells = SorceryStonesChains.Encode(board);
+        // Special stones: matching is wild-aware, so settledness and first-wave cells come from the simulator.
+        var specials = board.Any(row => row.Any(stone => stone.IsSpecial));
+        if (specials && SorceryStonesChains.HasVisibleMatch(cells, width)) return null;
         var predictGravity = !board.Any(row => row.Any(stone => stone.State == SorceryStoneState.Blocked));
         // Setups (swaps that clear nothing but prepare a chain) only away from danger and only where the
         // whole board can be predicted (no blocked stones).
@@ -66,17 +78,22 @@ internal static class SorceryStonesBoard
             {
                 var left = board[row][column];
                 var right = board[row][column + 1];
-                if (!left.IsColored || !right.IsColored || left == right) continue;
-                board[row][column] = right;
-                board[row][column + 1] = left;
+                if (!left.IsMatchable || !right.IsMatchable || left == right) continue;
                 var matched = new HashSet<(int Row, int Column)>();
-                FindLines(board, row, column, right, matched);
-                FindLines(board, row, column + 1, left, matched);
-                board[row][column] = left;
-                board[row][column + 1] = right;
+                if (specials) matched.UnionWith(SorceryStonesChains.FirstWave(cells, width, row, column));
+                else
+                {
+                    board[row][column] = right;
+                    board[row][column + 1] = left;
+                    FindLines(board, row, column, right, matched);
+                    FindLines(board, row, column + 1, left, matched);
+                    board[row][column] = left;
+                    board[row][column + 1] = right;
+                }
                 if (matched.Count == 0)
                 {
-                    if (!setups) continue;
+                    // A swap that only lines up three wild stones has no documented outcome: never take it.
+                    if (!setups || specials && SorceryStonesChains.Evaluate(cells, width, row, column, predictGravity).Now.Uncertain) continue;
                     var next = SorceryStonesChains.SetupValue(cells, width, row, column);
                     if (next > 0 && (setup is null || next > setup.FollowUpValue))
                         setup = new(row, column, [], 0, 0, 0, next, next * SorceryStonesChains.FollowUpPercent);

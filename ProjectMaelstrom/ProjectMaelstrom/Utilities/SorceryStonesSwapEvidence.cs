@@ -124,6 +124,11 @@ internal static class SorceryStonesSwapGate
             proposal.PairCenter != PairCenter(basis.Grid, planned)) return null;
 
         var clearWaves = 1;
+        // Special-stone clears (wild matches, jewel sweeps, bombs) are credited only on an agreed score increase:
+        // their full board effect is not all documented, so no exact survivor board is claimed.
+        if (!setup && basis.Stones.Any(row => row.Any(stone => stone.IsSpecial)))
+            return verifiedScore is null ? null : new(receipt.ProposalId, before.Score, verifiedScore, delay, outcome.Frame,
+                confirmed.Frame, Math.Max(1, planned.PredictedWaves), incoming);
         if (basis.Stones.Any(row => row.Any(stone => stone.State == SorceryStoneState.Blocked)))
         {
             if (setup) return null;
