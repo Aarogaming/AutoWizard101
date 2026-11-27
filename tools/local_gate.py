@@ -10,11 +10,13 @@ local branch is never checked there. This runs the same families of checks local
 
 --head runs everything in a throwaway checkout of HEAD, so other agents' uncommitted files in the
 shared checkout can neither break nor hide the result; that is the question "does what is committed
-build?". Build output goes to a folder outside the repository (default: the system temp folder), so a
+build?". --staged does the same for exactly what is staged (the commit about to be made), and --auto
+runs only the checks whose areas the staged change touches. The pre-commit hook (.githooks/pre-commit)
+runs `--staged --auto`; set MAELSTROM_GATE_FULL=1 to make it run the test suites too. Build output goes to a folder outside the repository (default: the system temp folder), so a
 running Maelstrom that locks bin/Release does not fail the gate. Exit code 0 only when every selected
 check passes. Nothing here touches the game, installs anything or writes to the repository.
 
-Usage: python tools/local_gate.py [--head] [--full] [--only rust,dotnet,python,encoding]
+Usage: python tools/local_gate.py [--head | --staged [--auto]] [--full] [--only rust,dotnet,python,encoding]
                                   [--out <dir>] [--report <file.json>]
 """
 
@@ -62,12 +64,23 @@ def commands(check, full, out_dir, restore=False):
         steps = [["dotnet", "restore", TEST_PROJECT]] if restore else []
         if full:
             # The FFI tests load target/release/maelstrom_ffi.dll, which the project copies only when it
-            # exists; build it first so they run instead of failing for want of the library.
+            # exists. Build it once into the shared output folder (incremental across runs) and copy it
+            # into the checkout, so they run instead of failing for want of the library.
+            ffi_target = out_dir / "ffi-target"
             steps.append(
                 ["cargo", "build", "-p", "maelstrom-ffi", "--release", "--offline"]
             )
+            steps.append(
+                [
+                    sys.executable,
+                    "-c",
+                    "import shutil,pathlib,sys;d=pathlib.Path('target/release');d.mkdir(parents=True,exist_ok=True);"
+                    "shutil.copy2(sys.argv[1],d/'maelstrom_ffi.dll')",
+                    str(ffi_target / "release" / "maelstrom_ffi.dll"),
+                ]
+            )
             env["CARGO_BUILD_JOBS"] = "2"
-            env["CARGO_TARGET_DIR"] = "target"
+            env["CARGO_TARGET_DIR"] = str(ffi_target)
         return [*steps, ["dotnet", verb, TEST_PROJECT, *common]], env
     if check == "python":
         return [
@@ -87,6 +100,57 @@ def commands(check, full, out_dir, restore=False):
     raise ValueError(f"unknown check {check}")
 
 
+def clean_env():
+    """The environment without Git's per-command variables. A hook runs with GIT_INDEX_FILE and similar
+    set; letting a build or a git command in the throwaway checkout inherit them could touch the real
+    index."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+def area_checks(paths):
+    """Checks a change to these repository paths needs (encoding always)."""
+    checks = []
+    if any(
+        p.startswith("crates/")
+        or p in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
+        for p in paths
+    ):
+        checks.append("rust")
+    if any(
+        p.startswith(("ProjectMaelstrom/", "MaelstromNavigation/", "games/"))
+        or p.endswith((".cs", ".csproj", ".props", ".targets"))
+        for p in paths
+    ):
+        checks.append("dotnet")
+    if any(p.startswith("tools/") or p.endswith(".py") for p in paths):
+        checks.append("python")
+    checks.append("encoding")
+    return checks
+
+
+def staged_snapshot(runner=subprocess.run):
+    """(commit, changed paths) for exactly what is staged: a dangling commit object built from the
+    index (the hook's own index when run as a hook), with HEAD as its parent."""
+
+    def git(*args):
+        done = runner(
+            ["git", *args],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            env=dict(os.environ),
+        )
+        if done.returncode != 0:
+            raise RuntimeError(f"git {args[0]} failed: " + (done.stderr or "").strip())
+        return (done.stdout or "").strip()
+
+    tree = git("write-tree")
+    parent = git("rev-parse", "HEAD")
+    commit = git("commit-tree", tree, "-p", parent, "-m", "local gate snapshot")
+    changed = [p for p in git("diff", "--cached", "--name-only").splitlines() if p]
+    return commit, changed
+
+
 def run_check(check, cwd, full, out_dir, runner=subprocess.run, restore=False):
     """Runs one check; returns a result record with the tail of its output."""
     lines, env = commands(check, full, out_dir, restore)
@@ -98,7 +162,7 @@ def run_check(check, cwd, full, out_dir, runner=subprocess.run, restore=False):
             done = runner(
                 line,
                 cwd=str(cwd),
-                env={**os.environ, **env},
+                env={**clean_env(), **env},
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -134,14 +198,15 @@ def run_check(check, cwd, full, out_dir, runner=subprocess.run, restore=False):
     }
 
 
-def head_checkout(runner=subprocess.run):
-    """A detached throwaway checkout of HEAD (outside the repository)."""
+def head_checkout(runner=subprocess.run, ref="HEAD"):
+    """A detached throwaway checkout of `ref` (outside the repository)."""
     path = Path(tempfile.mkdtemp(prefix="maelstrom-gate-")) / "head"
     done = runner(
-        ["git", "worktree", "add", "--detach", str(path), "HEAD"],
+        ["git", "worktree", "add", "--detach", str(path), ref],
         cwd=str(ROOT),
         capture_output=True,
         text=True,
+        env=clean_env(),
     )
     if done.returncode != 0:
         raise RuntimeError(
@@ -156,12 +221,14 @@ def remove_checkout(path, runner=subprocess.run):
         cwd=str(ROOT),
         capture_output=True,
         text=True,
+        env=clean_env(),
     )
     shutil.rmtree(path.parent, ignore_errors=True)
 
 
-def gate(selected, head, full, out_dir, runner=subprocess.run):
-    cwd = head_checkout(runner) if head else ROOT
+def gate(selected, head, full, out_dir, runner=subprocess.run, ref="HEAD"):
+    """Runs the selected checks in a throwaway checkout of `ref` (head=True) or in the shared checkout."""
+    cwd = head_checkout(runner, ref) if head else ROOT
     try:
         return [
             run_check(check, cwd, full, out_dir, runner, restore=head)
@@ -180,6 +247,16 @@ def main(argv=None):
         "--head", action="store_true", help="check a clean checkout of HEAD"
     )
     parser.add_argument(
+        "--staged",
+        action="store_true",
+        help="check exactly what is staged (the commit about to be made)",
+    )
+    parser.add_argument(
+        "--auto",
+        action="store_true",
+        help="with --staged: only the checks for the areas the staged change touches",
+    )
+    parser.add_argument(
         "--full", action="store_true", help="run test suites, not only builds"
     )
     parser.add_argument(
@@ -196,8 +273,21 @@ def main(argv=None):
     unknown = [name for name in selected if name not in CHECKS]
     if unknown:
         parser.error("unknown check(s): " + ", ".join(unknown))
+    if args.auto and not args.staged:
+        parser.error("--auto needs --staged")
+    if args.head and args.staged:
+        parser.error("use --head or --staged, not both")
+    ref = "HEAD"
+    if args.staged:
+        ref, changed = staged_snapshot()
+        if args.auto:
+            wanted = area_checks(changed)
+            selected = [name for name in selected if name in wanted]
+        print(
+            f"gate: staged snapshot of {len(changed)} file(s); checks: {', '.join(selected)}"
+        )
     args.out.mkdir(parents=True, exist_ok=True)
-    results = gate(selected, args.head, args.full, args.out)
+    results = gate(selected, args.head or args.staged, args.full, args.out, ref=ref)
     for result in results:
         print(
             f"{'PASS' if result['ok'] else 'FAIL'}  {result['check']:<8} {result['seconds']:>6}s"
@@ -210,6 +300,7 @@ def main(argv=None):
             json.dumps(
                 {
                     "head": args.head,
+                    "staged": args.staged,
                     "full": args.full,
                     "passed": passed,
                     "results": results,

@@ -74,10 +74,80 @@ class LocalGateTests(unittest.TestCase):
     def test_full_dotnet_builds_the_rust_library_its_ffi_tests_load(self):
         lines, env = local_gate.commands("dotnet", True, Path("C:/tmp"))
         self.assertEqual(lines[0][:4], ["cargo", "build", "-p", "maelstrom-ffi"])
+        self.assertIn("maelstrom_ffi.dll", lines[1][-1])
         self.assertEqual(lines[-1][:2], ["dotnet", "test"])
-        self.assertEqual("target", env["CARGO_TARGET_DIR"])
+        self.assertTrue(env["CARGO_TARGET_DIR"].endswith("ffi-target"))
         quick, _ = local_gate.commands("dotnet", False, Path("C:/tmp"))
         self.assertEqual(1, len(quick))
+
+    def test_staged_changes_select_only_the_checks_they_need(self):
+        self.assertEqual(["encoding"], local_gate.area_checks(["docs/INDEX.md"]))
+        self.assertEqual(
+            ["rust", "encoding"],
+            local_gate.area_checks(["crates/maelstrom-core/src/lib.rs"]),
+        )
+        self.assertEqual(["rust", "encoding"], local_gate.area_checks(["Cargo.lock"]))
+        self.assertEqual(
+            ["dotnet", "encoding"],
+            local_gate.area_checks(
+                ["ProjectMaelstrom/ProjectMaelstrom/Utilities/X.cs"]
+            ),
+        )
+        self.assertEqual(
+            ["dotnet", "python", "encoding"],
+            local_gate.area_checks(
+                ["games/w101/primitives.json", "tools/local_gate.py"]
+            ),
+        )
+
+    def test_staged_snapshot_is_a_commit_built_from_the_index(self):
+        calls = []
+
+        def fake(line, **kwargs):
+            calls.append(line)
+            out = {
+                "write-tree": "tree123\n",
+                "rev-parse": "head456\n",
+                "commit-tree": "snap789\n",
+                "diff": "crates/a.rs\ntools/b.py\n",
+            }[line[1]]
+            return subprocess.CompletedProcess(line, 0, stdout=out, stderr="")
+
+        commit, changed = local_gate.staged_snapshot(runner=fake)
+        self.assertEqual("snap789", commit)
+        self.assertEqual(["crates/a.rs", "tools/b.py"], changed)
+        self.assertEqual(
+            [
+                "git",
+                "commit-tree",
+                "tree123",
+                "-p",
+                "head456",
+                "-m",
+                "local gate snapshot",
+            ],
+            calls[2],
+        )
+
+    def test_checks_never_inherit_gits_hook_variables(self):
+        import os
+
+        os.environ["GIT_INDEX_FILE"] = "C:/repo/.git/index.lock"
+        try:
+            self.assertNotIn("GIT_INDEX_FILE", local_gate.clean_env())
+            runner = Recorder()
+            local_gate.run_check(
+                "encoding", Path("."), False, Path("C:/tmp"), runner=runner
+            )
+            self.assertNotIn("GIT_INDEX_FILE", runner.calls[0][1]["env"])
+        finally:
+            del os.environ["GIT_INDEX_FILE"]
+
+    def test_auto_needs_staged(self):
+        with self.assertRaises(SystemExit):
+            local_gate.main(["--auto"])
+        with self.assertRaises(SystemExit):
+            local_gate.main(["--head", "--staged"])
 
     def test_missing_tool_is_a_failure_not_a_crash(self):
         def missing(line, **kwargs):

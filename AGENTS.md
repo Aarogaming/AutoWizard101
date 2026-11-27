@@ -18,6 +18,7 @@ Maelstrom is a lightweight desktop game-player and experiment workbench: users s
 - Branch naming: maelstrom/<short-task-name>
 - Commit style: conventional commits (feat:, fix:, refactor:, test:, docs:)
 - Before finalizing: run format + lint + tests.
+- Every commit passes the local gate. The pre-commit hook (`.githooks/pre-commit`, on via `git config core.hooksPath .githooks`) runs `python tools/local_gate.py --staged --auto --full`: exactly what is being committed, in a throwaway checkout, with the Rust/C#/Python checks for the areas it touches. Do not bypass it (`--no-verify`, `MAELSTROM_GATE_SKIP=1`) without the owner's explicit direction. In this shared checkout commit only your own files by name (`git commit -m "..." -- <files>`), never a bare commit after `git add`.
 
 ## Start here
 - New here? Read `WORKER_MANUAL.md` first (about 3 minutes); it is enough to claim a task, stay in scope and hand it back with evidence.
