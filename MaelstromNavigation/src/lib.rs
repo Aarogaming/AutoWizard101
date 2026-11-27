@@ -4,6 +4,7 @@
 //! client handle and never claims a live outcome; it only computes bounded, explainable results.
 
 pub mod arrival;
+pub mod ffi;
 pub mod geometry;
 pub mod influence;
 pub mod location;

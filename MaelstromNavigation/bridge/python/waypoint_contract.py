@@ -71,6 +71,14 @@ class RouteContract:
             raise ValueError("route needs 1-4096 waypoints")
         for waypoint in self.waypoints:
             waypoint.validate()
+        # Prefer the Rust core when its bridge DLL is available; Python checks remain a fallback.
+        try:
+            from mn_ffi import route_valid
+
+            if route_valid(self.waypoints) is False:
+                raise ValueError("waypoints failed Rust core validation")
+        except ImportError:
+            pass
 
     def export(self) -> dict:
         self.validate()
