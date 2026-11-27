@@ -57,7 +57,7 @@ running_processes_or_desktop_use: none | <cleanup status>
 - **No scope creep.** No refactors, renames or cleanups outside your owned paths.
 - **No self-approval.** You submit evidence; the coordinator, the gates and the owner decide.
 - **Blocked or ambiguous?** Stop and report BLOCKED with the exact missing prerequisite.
-- **Every plan or report** covers who, what, when, where, why, how, plus before, during and after.
+- **Concise agent replies.** Use normal prose or the Report block above for chat replies and handoffs; `5W1H + BDA` is for Maelstrom runtime telemetry and opt-in `docs/` files carrying `<!-- response-format: 5w1h-bda -->`.
 
 ## Read more only when needed
 

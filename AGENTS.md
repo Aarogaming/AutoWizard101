@@ -9,11 +9,10 @@ Maelstrom is a lightweight desktop game-player and experiment workbench: users s
 - Never commit secrets. Don’t print secrets in logs.
 - If a requirement is ambiguous, propose 2-3 options and ask the user (me) which to choose.
 
-## Response format (every plan, proposal, issue response and report)
-Every response that proposes, performs or reports work covers all of: **Who** (owner, implementer, approver, who is affected), **What** (deliverable and what is out of scope), **When** (order, trigger, what it waits on), **Where** (paths, systems, offline vs live, branch/PR), **Why** (problem, risk, evidence of need), **How** (concrete steps, commands, tests), plus **Before** (preconditions, authorizations, baselines, backups), **During** (safeguards, stop conditions, who watches, what is logged) and **After** (verification, evidence, cleanup/rollback, follow-ups, what remains unproven).
-- Short items are fine; write `n/a - reason` for an item that does not apply. Silently dropping one is not allowed.
-- Written plans and reports under `docs/` that opt in with `<!-- response-format: 5w1h-bda -->` on line 1 use one `## R<n>` section per response; `python tools/check_response_format.py --strict` checks them. Chat replies are not machine-checked, so this rule and review are the control.
-- Details and template: `docs/coordination/EXTERNAL_AGENT_GUIDE.md` (Response format). Example: `docs/OPEN_ISSUES_REPORT_AND_PLAN_20261119.md`.
+## Agent replies & Maelstrom 5W1H+BDA telemetry
+- **Coding agents**: Reply concisely in normal prose/markdown with exact file paths, commands, and observed results. Do **not** wrap chat replies in a `Who / What / When / Where / Why / How / Before / During / After` template.
+- **Maelstrom runtime**: `5W1H + BDA` (**Who, What, When, Where, Why, How** + **Before, During, After**) is a Maelstrom runtime/session-telemetry concept—Maelstrom itself should be able to answer these questions about its own automated actions, preconditions, safeguards, and verified outcomes as it works.
+- **Opt-in `docs/` reports**: Formal documents under `docs/` that explicitly opt in with `<!-- response-format: 5w1h-bda -->` on line 1 use one `## R<n>` section per response and are checked by `python tools/check_response_format.py --strict` (see `docs/coordination/EXTERNAL_AGENT_GUIDE.md`).
 
 ## Repo workflow
 - Branch naming: maelstrom/<short-task-name>

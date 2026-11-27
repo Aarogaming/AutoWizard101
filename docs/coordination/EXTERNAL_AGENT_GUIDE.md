@@ -177,10 +177,9 @@ python tools/check_claim_evidence.py --strict
 The gates only catch what can be checked offline; they do not replace review of the
 claims themselves.
 
-## Response format (who, what, when, where, why, how; before, during, after)
+## Maelstrom 5W1H+BDA telemetry & opt-in docs format
 
-Every plan, proposal, issue response, status report and completion report states all nine items. A reader should
-be able to act on it without asking a follow-up question.
+Coding agents do **not** need to format chat replies with `Who / What / When / Where / Why / How / Before / During / After`; use normal concise prose and exact evidence packets. `5W1H + BDA` is intended for **Maelstrom itself** (runtime/session telemetry explaining what the automation is doing and why as it works) and for formal `docs/` documents that explicitly opt in with `<!-- response-format: 5w1h-bda -->`:
 
 | Item | Answer in one line |
 | --- | --- |
