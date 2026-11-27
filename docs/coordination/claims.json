@@ -7280,6 +7280,8 @@
       "owned_paths": [
         "tools/replay_wild_blade.py",
         "tools/benchmark_spell_search.py",
+        "tools/w101_card_catalog.py",
+        "tools/tests/test_w101_card_catalog.py",
         "tools/fixtures/combat/wild-blade-search.json",
         "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Wild_Blade-small.png",
         "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Wild_Blade.png",

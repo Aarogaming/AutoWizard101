@@ -62,7 +62,7 @@ EFFECT_LIST_HASH = 0x1618D5EB
 EFFECT_TYPE_HASH = 0x99AD0DBF
 EFFECT_MAGNITUDE_HASH = 0x15556D18
 EFFECT_TARGET_HASH = 0x9290746B
-LOCALIZATION_KEY = re.compile(r"(Spell|Spells|TieredSpells|PetSnacks)_(\d{8})")
+LOCALIZATION_KEY = re.compile(r"(Spell|Spells|TieredSpells|PetSnacks)_(.+)")
 
 
 def take(stream, size):

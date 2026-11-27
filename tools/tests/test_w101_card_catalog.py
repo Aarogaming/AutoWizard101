@@ -39,6 +39,19 @@ def effect_blob(objects):
 
 
 class CardCatalogTests(unittest.TestCase):
+    def test_named_localization_keys_preserve_namespace_spelling_and_suffix(self):
+        tables = {
+            "Spells": {"Fireblade": "Fireblade", "Some_Key": "Other"},
+            "Spell": {"Fireblade": "Effect description"},
+        }
+        self.assertEqual("Fireblade", catalog.join_text("Spells_Fireblade", tables))
+        self.assertEqual(
+            "Effect description", catalog.join_text("Spell_Fireblade", tables)
+        )
+        self.assertEqual("Other", catalog.join_text("Spells_Some_Key", tables))
+        self.assertIsNone(catalog.join_text("Spells_fireblade", tables))
+        self.assertIsNone(catalog.join_text("Other_Fireblade", tables))
+
     def test_decodes_and_joins_exact_properties_including_tiered_and_snack(self):
         for snack, type_id, field, key, expected in (
             (False, 0x3C87D9BE, 0x665CD49C, "Spells_00000007", "Blade"),
