@@ -670,5 +670,55 @@ public sealed class W101CombatTurnOperationTests : IDisposable
         Assert.Equal(W101CombatPlanKind.Pass, passPlan.Kind);
     }
 
+    [Fact]
+    public async Task EnchantCastSelectsAppliesCastsAndVerifiesNextRound()
+    {
+        var runtime = Runtime([
+            W101CombatPhase.Planning,
+            W101CombatPhase.Planning,
+            W101CombatPhase.Targeting,
+            W101CombatPhase.Targeting,
+            W101CombatPhase.Planning,
+            W101CombatPhase.Planning,
+            W101CombatPhase.Targeting,
+            W101CombatPhase.Targeting,
+            W101CombatPhase.Resolving,
+            W101CombatPhase.Planning],
+            alter: (read, index) =>
+            {
+                var controls = read.Controls.ToList();
+                if (index < 4)
+                    controls.Add(new("enchant-" + index, "enchant-1", W101CombatControlRole.Card, new(.2f, .7f, .1f, .2f), true));
+                var updated = read with { Controls = [.. controls] };
+                if (index is 2 or 3)
+                    updated = updated with { SelectedCardSubjectId = "enchant-1" };
+                if (index == 9)
+                {
+                    updated = updated with
+                    {
+                        Round = 2,
+                        ActionObserved = new(1, "wizard-1", W101CombatActionOutcome.SpellCast, "spell-instance-1", "combatant-1", read.ObservedUtcTicks)
+                    };
+                }
+                return updated;
+            },
+            plan: read => new(read.Id, W101CombatPlanKind.Card, "spell-instance-1", "combatant-1", "enchant-1"),
+            observeActions: false);
+
+        var receipt = await Run(runtime, reads: 16);
+
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.Equal(4, _sent.Count);
+        Assert.Equal(W101CombatTurnOperation.EnchantCard, _sent[0].ActionId);
+        Assert.Equal("enchant-1", _sent[0].Control.SubjectId);
+        Assert.Equal(W101CombatTurnOperation.ApplyEnchant, _sent[1].ActionId);
+        Assert.Equal("spell-instance-1", _sent[1].Control.SubjectId);
+        Assert.Equal(W101CombatTurnOperation.SelectCard, _sent[2].ActionId);
+        Assert.Equal("spell-instance-1", _sent[2].Control.SubjectId);
+        Assert.Equal(W101CombatTurnOperation.SelectTarget, _sent[3].ActionId);
+        Assert.Equal("combatant-1", _sent[3].Control.SubjectId);
+        Assert.True(Report(receipt).GetProperty("turnVerified").GetBoolean());
+    }
+
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 }

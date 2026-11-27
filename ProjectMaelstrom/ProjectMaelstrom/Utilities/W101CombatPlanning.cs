@@ -61,14 +61,19 @@ internal static class W101CombatPlanning
                 playable.Add(card);
         }
 
+        // A partial hand cannot establish the best play or justify passing.
+        if (cardSubjects.Count != snapshot.Controls.Count(c => c.Role == W101CombatControlRole.Card))
+            return null;
+
         W101CombatTurnPlan? TryPassPlan()
         {
-            var pass = snapshot.Controls.SingleOrDefault(c => c.Role == W101CombatControlRole.Pass && c.Enabled);
+            var passes = snapshot.Controls.Where(c => c.Role == W101CombatControlRole.Pass && c.Enabled).Take(2).ToArray();
+            var pass = passes.Length == 1 ? passes[0] : null;
             return pass is null ? null : new(snapshot.Id, W101CombatPlanKind.Pass, pass.SubjectId);
         }
 
         if (playable.Count == 0)
-            return TryPassPlan();
+            return facts.Hand.Any(c => controls[c.SubjectId].Enabled && c.Model.IsCastable) ? null : TryPassPlan();
 
         // Use stable identities so a differently ordered read does not invalidate an otherwise unchanged plan.
         var decision = W101TelemetryBridge.PlanTurnFromState(player,
@@ -78,18 +83,34 @@ internal static class W101CombatPlanning
         if (decision.ActionType == "Pass")
             return TryPassPlan();
 
-        if (decision.PrimaryCard is null || decision.SecondaryEnchantCard is not null || !double.IsFinite(decision.ExpectedDamage))
+        if (decision.PrimaryCard is null || !double.IsFinite(decision.ExpectedDamage))
             return null;
 
         var selected = playable.SingleOrDefault(card => card.Model == decision.PrimaryCard);
         if (selected is null)
             return null;
 
-        if (decision.ActionType == "LethalStrike" && selected.Model.IsAoe && selected.TargetRole == W101CombatControlRole.Enemy)
-            return new(snapshot.Id, W101CombatPlanKind.Card, selected.SubjectId);
+        string? secondaryEnchantId = null;
+        if (decision.ActionType == "EnchantCast")
+        {
+            if (decision.SecondaryEnchantCard is null)
+                return null;
+            var enchant = playable.SingleOrDefault(card => card.Model == decision.SecondaryEnchantCard);
+            if (enchant is null || enchant.SubjectId == selected.SubjectId)
+                return null;
+            secondaryEnchantId = enchant.SubjectId;
+        }
+        else if (decision.SecondaryEnchantCard is not null)
+        {
+            return null;
+        }
+
+        if (decision.ActionType is "LethalStrike" or "EnchantCast" && selected.Model.IsAoe &&
+            selected.TargetRole == W101CombatControlRole.Enemy)
+            return new(snapshot.Id, W101CombatPlanKind.Card, selected.SubjectId, null, secondaryEnchantId);
 
         string? target = null;
-        if (decision.ActionType == "LethalStrike" && selected.TargetRole == W101CombatControlRole.Enemy)
+        if (decision.ActionType is "LethalStrike" or "EnchantCast" && selected.TargetRole == W101CombatControlRole.Enemy)
             enemySlots.TryGetValue(decision.TargetSlot, out target);
         else if (decision.ActionType == "EmergencyHeal" && selected.TargetRole == W101CombatControlRole.Self &&
             decision.TargetSlot == player.BattleSlot)
@@ -103,7 +124,7 @@ internal static class W101CombatPlanning
                 enemySlots.TryGetValue(decision.TargetSlot, out target);
         }
 
-        return target is null ? null : new(snapshot.Id, W101CombatPlanKind.Card, selected.SubjectId, target);
+        return target is null ? null : new(snapshot.Id, W101CombatPlanKind.Card, selected.SubjectId, target, secondaryEnchantId);
     }
 
     private static bool SupportedParticipant(W101CombatPlanningParticipant participant, bool self)
@@ -142,6 +163,8 @@ internal static class W101CombatPlanning
             "Trap" => card.TargetRole == W101CombatControlRole.Enemy &&
                       ((double.IsFinite(model.BuffPercent) && model.BuffPercent > 0) ||
                        (double.IsFinite(model.TrapPercent) && model.TrapPercent > 0)),
+            "Enchant" => (double.IsFinite(model.BaseDamage) && model.BaseDamage > 0) ||
+                         (double.IsFinite(model.BuffPercent) && model.BuffPercent > 0),
             _ => false,
         };
     }

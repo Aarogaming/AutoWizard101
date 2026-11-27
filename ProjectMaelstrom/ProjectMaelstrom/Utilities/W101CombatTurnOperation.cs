@@ -23,7 +23,7 @@ internal sealed record W101CombatSnapshot(string Id, WizwalkerTarget Target, str
     bool CleanupConfirmed = false, JsonElement PlannerInput = default,
     string? PlayerSubjectId = null, W101CombatActionObservation? ActionObserved = null);
 internal sealed record W101CombatTurnPlan(string SnapshotId, W101CombatPlanKind Kind,
-    string ControlSubjectId, string? TargetSubjectId = null);
+    string ControlSubjectId, string? TargetSubjectId = null, string? SecondaryControlSubjectId = null);
 internal sealed record W101CombatDispatch(string ProposalId, string ActionId, string SnapshotId,
     string GeometryId, W101CombatControl Control);
 internal sealed record W101CombatTurnLimits(int TimeoutSeconds = 60, int MaximumReads = 80,
@@ -52,6 +52,8 @@ internal static class W101CombatTurnOperation
     internal const string SelectCard = "combat.select-card";
     internal const string SelectTarget = "combat.select-target";
     internal const string DiscardCard = "combat.discard-card";
+    internal const string EnchantCard = "combat.enchant-card";
+    internal const string ApplyEnchant = "combat.apply-enchant";
     internal const string Pass = "combat.pass";
     internal const string Flee = "combat.flee";
     internal const string NextRoundWithoutAction = "combat-next-round-observed-action-unverified";
@@ -203,7 +205,8 @@ internal static class W101CombatTurnOperation
                     GameExperiments.WriteAtomic(Path.Combine(context.Directory, "combat-plan.json"), plan!);
                     GameExperiments.WriteAtomic(Path.Combine(context.Directory, "combat-routine.json"), graph);
                     runner = new(graph, new(W101QuestStep.TargetBinding(target), opening.GeometryId,
-                        opening.EncounterId + ".round." + opening.Round), new HashSet<string> { SelectCard, SelectTarget, DiscardCard, Pass }, context.Request.Id);
+                        opening.EncounterId + ".round." + opening.Round),
+                        new HashSet<string> { SelectCard, SelectTarget, DiscardCard, EnchantCard, ApplyEnchant, Pass }, context.Request.Id);
                 }
                 var observedTime = runtime.Clock() - TimeSpan.FromTicks(runtime.UtcTicks() - read.ObservedUtcTicks).TotalMilliseconds;
                 bool newRound = read.Phase == W101CombatPhase.Planning && read.Round == opening.Round + 1;
@@ -243,8 +246,10 @@ internal static class W101CombatTurnOperation
                     reason = NextRoundWithoutAction;
                     break;
                 }
-                var scene = verified ? "TurnVerified" : read.Phase == W101CombatPhase.Targeting &&
-                    read.SelectedCardSubjectId == plan!.ControlSubjectId ? "CardSelected" :
+                var scene = verified ? "TurnVerified" :
+                    read.Phase == W101CombatPhase.Targeting && read.SelectedCardSubjectId == plan!.ControlSubjectId ? "CardSelected" :
+                    plan!.SecondaryControlSubjectId is { } eid && read.Phase == W101CombatPhase.Targeting && read.SelectedCardSubjectId == eid ? "EnchantSelected" :
+                    plan!.SecondaryControlSubjectId is { } eid2 && read.Phase == W101CombatPhase.Planning && !read.Controls.Any(c => c.SubjectId == eid2) ? "EnchantApplied" :
                     read.Phase == W101CombatPhase.Planning ? "Ready" : "Unknown";
                 var binding = new RoutineBinding(W101QuestStep.TargetBinding(target), opening.GeometryId,
                     opening.EncounterId + ".round." + opening.Round);
@@ -279,10 +284,13 @@ internal static class W101CombatTurnOperation
                 if (fresh.PlayerSubjectId != opening.PlayerSubjectId)
                     throw new InvalidDataException("combat-wizard-unverified");
                 var selectingTarget = decision.ActionId == SelectTarget;
+                var applyingEnchant = decision.ActionId == ApplyEnchant;
+                var enchanting = decision.ActionId == EnchantCard;
                 if (selectingTarget ? fresh.Phase != W101CombatPhase.Targeting || fresh.SelectedCardSubjectId != plan!.ControlSubjectId :
+                    applyingEnchant ? fresh.Phase != W101CombatPhase.Targeting || fresh.SelectedCardSubjectId != plan!.SecondaryControlSubjectId :
                     fresh.Phase != W101CombatPhase.Planning)
                     throw new InvalidDataException("combat-selection-state-changed");
-                if (!selectingTarget)
+                if (dispatches == 0 && !selectingTarget && !applyingEnchant)
                 {
                     // A matching button alone does not renew an old decision: HP, pips,
                     // effects or metadata may have changed while the control stayed put.
@@ -292,17 +300,20 @@ internal static class W101CombatTurnOperation
                     ValidatePlan(confirmedPlan, fresh);
                     events.Add(new { kind = "plan-revalidation", fresh.Id, confirmedPlan });
                     if (confirmedPlan!.Kind != plan!.Kind || confirmedPlan.ControlSubjectId != plan.ControlSubjectId ||
-                        confirmedPlan.TargetSubjectId != plan.TargetSubjectId)
+                        confirmedPlan.TargetSubjectId != plan.TargetSubjectId ||
+                        confirmedPlan.SecondaryControlSubjectId != plan.SecondaryControlSubjectId)
                         throw new InvalidDataException("combat-plan-changed-before-input");
                     GameExperiments.WriteAtomic(Path.Combine(context.Directory, "combat-confirmed-plan.json"), confirmedPlan);
                 }
-                var subject = selectingTarget ? plan!.TargetSubjectId! : plan!.ControlSubjectId;
+                var subject = selectingTarget ? plan!.TargetSubjectId! :
+                    enchanting ? plan!.SecondaryControlSubjectId! : plan!.ControlSubjectId;
                 var control = UniqueControl(fresh, subject);
                 var expectedRole = selectingTarget ? control.Role == UniqueControl(opening, plan!.TargetSubjectId!).Role :
                     control.Role == (plan.Kind == W101CombatPlanKind.Pass ? W101CombatControlRole.Pass : W101CombatControlRole.Card);
                 if (!expectedRole || (plan.Kind != W101CombatPlanKind.Discard && !control.Enabled)) throw new InvalidDataException("combat-control-role-or-availability-changed");
                 if (selectingTarget && control.Alive != true) throw new InvalidDataException("combat-target-not-confirmed-alive");
-                if (dispatches >= 2) throw new InvalidOperationException("combat-dispatch-budget-exceeded");
+                var maxDispatches = (plan.SecondaryControlSubjectId is not null ? 2 : 0) + (plan.TargetSubjectId is not null ? 2 : 1);
+                if (dispatches >= maxDispatches) throw new InvalidOperationException("combat-dispatch-budget-exceeded");
                 bool Gate() => Ready() && runtime.UtcTicks() >= fresh.ObservedUtcTicks &&
                     runtime.UtcTicks() - fresh.ObservedUtcTicks <= TimeSpan.FromMilliseconds(limits.MaximumAgeMilliseconds).Ticks;
                 if (!Gate()) throw new InvalidOperationException("combat-dispatch-evidence-expired");
@@ -327,7 +338,9 @@ internal static class W101CombatTurnOperation
                 runner.RecordReceipt(receipt);
                 if (runner.Status.Stopped || !receipt.Accepted) { reason = "combat-dispatch-unconfirmed"; break; }
                 lastReceipt = receipt;
-                finalActionDispatched = selectingTarget || plan.TargetSubjectId is null;
+                finalActionDispatched = selectingTarget ||
+                    (decision.ActionId == SelectCard && plan.TargetSubjectId is null) ||
+                    decision.ActionId is Pass or DiscardCard;
             }
         }
         catch (OperationCanceledException) { reason = deadline.IsCancellationRequested ? "combat-turn-deadline-exceeded" : "combat-turn-cancelled"; }
@@ -404,6 +417,14 @@ internal static class W101CombatTurnOperation
         if (control.Role != (plan.Kind == W101CombatPlanKind.Pass ? W101CombatControlRole.Pass : W101CombatControlRole.Card) ||
             (plan.Kind != W101CombatPlanKind.Discard && !control.Enabled))
             throw new InvalidDataException("combat-plan-control-unavailable");
+        if (plan.SecondaryControlSubjectId is { } enchantId)
+        {
+            if (plan.Kind != W101CombatPlanKind.Card || enchantId == plan.ControlSubjectId)
+                throw new InvalidDataException("combat-plan-enchant-invalid");
+            var enchant = UniqueControl(snapshot, enchantId);
+            if (!enchant.Enabled || enchant.Role != W101CombatControlRole.Card)
+                throw new InvalidDataException("combat-plan-enchant-unavailable");
+        }
         if (plan.TargetSubjectId is not null)
         {
             var target = UniqueControl(snapshot, plan.TargetSubjectId);
@@ -417,12 +438,26 @@ internal static class W101CombatTurnOperation
     {
         double timeout = limits.TimeoutSeconds * 1000;
         var target = plan.TargetSubjectId is not null;
-        var firstAction = plan.Kind == W101CombatPlanKind.Pass ? Pass : plan.Kind == W101CombatPlanKind.Discard ? DiscardCard : SelectCard;
-        var first = new RoutineNode("choose", [new("choose", "Ready", firstAction,
-            [target ? "CardSelected" : "TurnVerified"], target ? "target" : "done", timeout, true, true)]);
+        var hasEnchant = plan.SecondaryControlSubjectId is not null;
         var done = new RoutineNode("done", [], "TurnVerified");
-        RoutineNode[] nodes = target ? [first, new("target", [new("target", "CardSelected", SelectTarget,
-            ["TurnVerified"], "done", timeout, true, true)]), done] : [first, done];
-        return new(1, "combat-one-turn", "wizard101", "choose", timeout, target ? 2 : 1, ["Loading", "Unknown"], nodes);
+        var nodes = new List<RoutineNode>();
+        if (hasEnchant)
+        {
+            nodes.Add(new("enchant", [new("enchant", "Ready", EnchantCard, ["EnchantSelected"], "apply", timeout, true, true)]));
+            nodes.Add(new("apply", [new("apply", "EnchantSelected", ApplyEnchant, ["EnchantApplied"], "choose", timeout, true, true)]));
+            nodes.Add(new("choose", [new("choose", "EnchantApplied", SelectCard,
+                [target ? "CardSelected" : "TurnVerified"], target ? "target" : "done", timeout, true, true)]));
+        }
+        else
+        {
+            var firstAction = plan.Kind == W101CombatPlanKind.Pass ? Pass : plan.Kind == W101CombatPlanKind.Discard ? DiscardCard : SelectCard;
+            nodes.Add(new("choose", [new("choose", "Ready", firstAction,
+                [target ? "CardSelected" : "TurnVerified"], target ? "target" : "done", timeout, true, true)]));
+        }
+        if (target)
+            nodes.Add(new("target", [new("target", "CardSelected", SelectTarget, ["TurnVerified"], "done", timeout, true, true)]));
+        nodes.Add(done);
+        var maxSteps = (hasEnchant ? 2 : 0) + (target ? 2 : 1);
+        return new(1, "combat-one-turn", "wizard101", hasEnchant ? "enchant" : "choose", timeout, maxSteps, ["Loading", "Unknown"], [.. nodes]);
     }
 }
