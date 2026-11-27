@@ -20,3 +20,10 @@ Each step is a span. The same `traceId` appears in C#, Rust and Python receipts;
 5. No live client, network call or process read is needed to create or validate a trace.
 
 Claims: `TRACE-CORRELATION-01`.
+
+## Receipt adoption — DONE (2026-11-26)
+
+`OperationRequest` carries optional `TraceId`/`SpanId`/`ParentSpanId` (omitted from JSON when
+null); `AttachTrace` sets them from a `TraceContext`. The scheduler journal therefore records
+the same IDs in admission and receipts — a run chain can now be reconstructed across C#/Rust/
+Python receipts. 5/5 trace tests; 524 operation/journal/trace/doctrine tests green. No live calls.

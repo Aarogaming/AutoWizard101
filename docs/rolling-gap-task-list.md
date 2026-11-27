@@ -85,3 +85,4 @@ G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f
 - Quest geocoding (root, 2026-11-26): `tools/world_geocoder.py` — text → canonical zone with confidence; 4/4 tests; real world-registry smoke; live handoff updated.
 - Native connector verification (root, 2026-11-26): `ConnectorQualificationService` replays saved connector evidence through NavigationAtlas; 3/3 tests, 229 suite green.
 - Arrival prompt registry (root, 2026-11-26): exact-match, build-gated prompts → `world.prompt.*`; 5/5 tests; Dance Game smoke ingested.
+- Trace receipt adoption (root, 2026-11-26): operation requests carry trace/span IDs; journal admission records them; 5/5 tests, 524 suite green.
