@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 """recognition_pipeline.py — join saved-frame ORB detections and temporal tracks offline.
 
-Emits candidate records in the format consumed by native DetectionQualificationService:
-label, source, dependencies (disjoint per channel), frameId, buildSha256, confidence,
-observedAtMs. No client, capture, hook, input or qualification is performed here.
+Uses `tools/detection_contract.py` for the candidate shape consumed by native
+DetectionQualificationService (label, source, disjoint dependencies, frameId, buildSha256,
+confidence, observedAtMs). No client, capture, hook, input or qualification is performed here.
 Run with `.local/envs/dance/Scripts/python.exe` (cv2 already available).
 """
 
@@ -16,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+from detection_contract import document, from_orb, from_track  # noqa: E402
 from feature_match_orb import detect, registry_from_export  # noqa: E402
 from temporal_tracker import Detection, TemporalTracker  # noqa: E402
 
@@ -57,38 +58,19 @@ def join(
             [Detection.from_record(candidate) for candidate in candidates], now
         )
         for candidate in candidates:
-            rows.append(
-                {
-                    "label": candidate["label"],
-                    "source": "orb+ransac",
-                    "dependencies": [
-                        "orb-exemplar:" + str(candidate.get("inliers", 0))
-                    ],
-                    "frameId": candidate["frameId"],
-                    "buildSha256": build,
-                    "confidence": candidate["confidence"],
-                    "observedAtMs": now,
-                }
-            )
+            rows.append(from_orb(candidate, observed_at_ms=now, build_sha256=build))
         for track in tracked:
             if track.hits < 2 or track.state != "active":
                 continue
             rows.append(
-                {
-                    "label": track.label,
-                    "source": "temporal-tracker",
-                    "dependencies": ["track-history:" + str(track.track_id)],
-                    "frameId": f"f{index}",
-                    "buildSha256": build,
-                    "confidence": 0.8,
-                    "observedAtMs": now,
-                }
+                from_track(
+                    track,
+                    build_sha256=build,
+                    frame_id=f"f{index}",
+                    observed_at_ms=now,
+                )
             )
-    return {
-        "schemaVersion": 1,
-        "detections": rows,
-        "note": "candidate detections only; native challenger must qualify before use",
-    }
+    return document(rows)
 
 
 def main() -> int:
