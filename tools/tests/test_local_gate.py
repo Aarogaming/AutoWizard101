@@ -104,6 +104,44 @@ class LocalGateTests(unittest.TestCase):
             ),
         )
 
+    def test_coordination_docs_select_board_claim_and_response_checks(self):
+        self.assertEqual(
+            ["board", "claims", "response", "encoding"],
+            local_gate.area_checks(["docs/coordination/claims.json"]),
+        )
+        self.assertEqual(
+            ["board", "claims", "response", "encoding"],
+            local_gate.area_checks(["docs/coordination/results/EXAMPLE-01.md"]),
+        )
+
+    def test_ffi_abi_changes_also_select_dotnet_checks(self):
+        self.assertEqual(
+            ["rust", "dotnet", "encoding"],
+            local_gate.area_checks(["crates/maelstrom-ffi/src/lib.rs"]),
+        )
+
+    def test_program_cli_changes_select_cli_test_classes(self):
+        root = self._tree(
+            {
+                "ProjectMaelstrom/ProjectMaelstrom/Program.cs": "internal static class Program {}\n",
+                "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromCliTests.cs": "public sealed class MaelstromCliTests {}\n",
+                "ProjectMaelstrom/ProjectMaelstrom.Tests/W101HeadingCliTests.cs": "public sealed class W101HeadingCliTests {}\n",
+            }
+        )
+        self.assertEqual(
+            ["MaelstromCliTests", "W101HeadingCliTests"],
+            local_gate.affected_dotnet(
+                ["ProjectMaelstrom/ProjectMaelstrom/Program.cs"], root
+            ),
+        )
+
+    def test_hook_docs_match_default_mode(self):
+        hook = (local_gate.ROOT / ".githooks" / "pre-commit").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('mode="--affected"', hook)
+        self.assertIn("--staged --auto --affected", local_gate.__doc__)
+
     def test_staged_snapshot_is_a_commit_built_from_the_index(self):
         calls = []
 

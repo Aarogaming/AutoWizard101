@@ -16,7 +16,8 @@ The node and MaelstromToolkit CI jobs are not part of this offline Python/C#/Rus
 shared checkout can neither break nor hide the result; that is the question "does what is committed
 build?". --staged does the same for exactly what is staged (the commit about to be made), and --auto
 runs only the checks whose areas the staged change touches. The pre-commit hook (.githooks/pre-commit)
-runs `--staged --auto --full`, and the commit-msg hook stamps a commit that passed with a
+runs `--staged --auto --affected` by default (`MAELSTROM_GATE_FULL=1` for full suites,
+`MAELSTROM_GATE_QUICK=1` for builds only), and the commit-msg hook stamps a commit that passed with a
 `Local-Gate:` trailer (`--stamp`); `--audit` lists commits without one, so a skipped or bypassed gate
 is visible. `--install-hooks` turns the hooks on for a checkout. Only one gate run builds at a time:
 others wait on a lock in the output folder, so concurrent runs cannot disturb each other's builds.
@@ -177,14 +178,22 @@ def area_checks(paths):
         for p in paths
     ):
         checks.append("rust")
-    if any(
+    dotnet_change = any(
         p.startswith(("ProjectMaelstrom/", "MaelstromNavigation/", "games/"))
         or p.endswith((".cs", ".csproj", ".props", ".targets"))
         for p in paths
-    ):
+    )
+    ffi_abi_change = any(p.startswith("crates/maelstrom-ffi/") for p in paths)
+    if dotnet_change or ffi_abi_change:
         checks.append("dotnet")
     if any(p.startswith("tools/") or p.endswith(".py") for p in paths):
         checks.append("python")
+    if any(
+        p in ("docs/coordination/claims.json", "docs/coordination/workstreams.json")
+        or p.startswith("docs/coordination/results/")
+        for p in paths
+    ):
+        checks.extend(("board", "claims", "response"))
     checks.append("encoding")
     return checks
 
@@ -197,6 +206,7 @@ DECLARED_TYPE = re.compile(
 )
 DECLARED_CLASS = re.compile(r"\bclass\s+([A-Z][A-Za-z0-9_]*)")
 MAX_TEST_CLASSES = 80
+CLI_TEST_CLASSES = ("MaelstromCliTests", "W101HeadingCliTests")
 
 
 def affected_rust(changed, cwd):
@@ -287,6 +297,8 @@ def affected_dotnet(changed, cwd):
         f for f in test_files if not any(part in ("bin", "obj") for part in f.parts)
     ]
     chosen = set()
+    if any(p == "ProjectMaelstrom/ProjectMaelstrom/Program.cs" for p in changed):
+        chosen.update(CLI_TEST_CLASSES)
     types = set()
     for path in cs:
         source = Path(cwd, path)
