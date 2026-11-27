@@ -623,14 +623,7 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "MaelstromNavigation/bridge/csharp/WaypointFeedback.cs",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FeedbackVisit.cs",
-        "MaelstromNavigation/bridge/csharp/tests/RustWaypointParityTests.cs",
-        "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/RustParity/waypoint-observations-v1.tsv",
-        "crates/maelstrom-core/src/lib.rs",
-        "MaelstromNavigation/rust/core_waypoint_feedback.rs",
-        "MaelstromNavigation/rust/tests/waypoint_parity.rs",
-        "docs/coordination/results/W101-RUST-WAYPOINT-RESUME-01.md"
+        "MaelstromNavigation/rust/core_waypoint_feedback.rs"
       ],
       "notes": "Expose the pure Rust waypoint kernel; keep chronological freshness and attempt limits across interruptions. Replay identical inputs in both languages. Measure existing observation/planner durations in navigation receipts without additional reads.",
       "release_note": "Shared fixture covers 29 cases. Rust core passed 279 checks. Native passed 153 focused and 4,482 full checks. All exit codes 0. Receipts: .local/w101-rust-waypoint-resume-01/. Live movement qualification remains separate."
@@ -3293,11 +3286,7 @@
       "owner": "root/rust_audit",
       "state": "released",
       "owned_paths": [
-        "MaelstromNavigation/rust/core_waypoint_feedback.rs",
-        "MaelstromNavigation/rust/tests/waypoint_parity.rs",
-        "MaelstromNavigation/bridge/csharp/tests/RustWaypointParityTests.cs",
-        "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/RustParity/waypoint-observations-v1.tsv",
-        "docs/coordination/results/RUST-WAYPOINT-CONFORMANCE-34.md"
+        "MaelstromNavigation/bridge/csharp/tests/RustWaypointParityTests.cs"
       ],
       "notes": "Coordinator integrated/reviewed bounded increment; results in task report. No claim of universal resumable routines or full walking-route qualification.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 5 of 5 owned repo files are committed; latest commit touching them 2026-11-13. Result doc present; its test and result claims have not been independently re-verified."
@@ -6011,9 +6000,9 @@
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
-        "docs/coordination/results/W101-CLIENT-ACTION-SURFACE-AUDIT-01.md"
+        "docs/W101_CLIENT_DECOMPILATION_20261121.md"
       ],
-      "notes": "Owner-directed 2026-11-23 read-only audit: W101 launcher decompile value; idle-state change mechanisms (input dispatch vs EventDispatcher hook vs raw memory write vs excluded packet injection) against W101_CLIENT_SIDE_EXCEPTION_20261110; callable action-registry substrate (EventDispatcher 277 SendEvent refs, 2241 renamed methods); dedicated data-farming layer (W101BackgroundReader/facts-watch/MCP telemetry). No live client, no input, no memory access, no file modification. AUTHORITY: the one result doc only. NOT AUTHORIZED: implementing hooks/injection/writes, bypassing guards, live work, releasing."
+      "notes": "Owner-directed 2026-11-23 read-only audit: W101 launcher decompile value; idle-state change mechanisms (input dispatch vs EventDispatcher hook vs raw memory write vs excluded packet injection) against W101_CLIENT_SIDE_EXCEPTION_20261110; callable action-registry substrate (EventDispatcher 277 SendEvent refs, 2241 renamed methods); dedicated data-farming layer (W101BackgroundReader/facts-watch/MCP telemetry). No live client, no input, no memory access, no file modification. AUTHORITY: the one result doc only. NOT AUTHORIZED: implementing hooks/injection/writes, bypassing guards, live work, releasing. Gate evidence path transferred to OFFLINE-GATES-01."
     },
     {
       "task_id": "OWNER-CLIENT-AUTHORIZATION-20261123",
@@ -6573,7 +6562,7 @@
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
-        "MaelstromNavigation/rust/tests/waypoint_parity.rs"
+        "docs/coordination/results/RUST-PATH-64.md"
       ],
       "notes": "2026-11-25: phase 5 Rust orchestrator parity replay (arrival, combat preemption, mob hazard); 3/3 tests, workspace check clean. AUTHORITY: offline parity evidence. NOT AUTHORIZED: live movement. Rust implementation/test paths transferred to NAV-CONSOLIDATION-RS-01."
     },
