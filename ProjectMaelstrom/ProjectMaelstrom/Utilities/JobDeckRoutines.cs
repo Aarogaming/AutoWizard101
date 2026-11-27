@@ -251,23 +251,27 @@ internal static class JobDeckRoutines
             if (!int.TryParse(card.Settings?.GetValueOrDefault("timeoutSeconds", "180") ?? "180", out var timeout) || timeout is < 1 or > 600)
                 throw new InvalidDataException("Battle timeout must be 1–600 seconds.");
             var mode = card.Settings?.GetValueOrDefault("planMode", "mcts") ?? "mcts";
-            if (mode is not ("mcts" or "pass"))
-                throw new InvalidDataException("Choose mcts or pass for planner mode.");
+            if (mode == "rust-replay" && string.IsNullOrWhiteSpace(card.Settings?.GetValueOrDefault("recording")))
+                throw new InvalidDataException("Choose a saved encounter or observer folder.");
+            if (mode is not ("mcts" or "pass" or "rust-replay"))
+                throw new InvalidDataException("Choose mcts, pass, or rust-replay for planner mode.");
         }
         routines.Add(new(new("w101.battle", "Battle", "Combat", "sword", "wizard101",
             battle is null ? "Preparation only · live combat runtime not connected" : "Verified combat specialist · admitted turns and receipts required",
             battle is not null, true, [
                 new("maxTurns", "Maximum turns (1–12)", "text", false, "6"),
                 new("timeoutSeconds", "Battle timeout (seconds)", "text", false, "180"),
-                new("planMode", "Planner mode", "choice:mcts,pass", false, "mcts")
+                new("planMode", "Planner mode", "choice:mcts,pass,rust-replay", false, "mcts"),
+                new("recording", "Saved encounter or observer folder", "text")
             ],
             "Participate in a verified combat battle under the single scheduler/input owner. Evaluates turns and verifies battle outcome and cleanup."),
             ValidateBattle, (card, facts) =>
             {
                 ValidateBattle(card);
+                if (W101BattleCardReplay.Selected(card)) return W101BattleCardReplay.Prepare(card);
                 if (battleBlock?.Invoke(card, facts) is { } reason) throw new InvalidOperationException(reason);
                 return battle?.Invoke(card, facts) ?? throw new InvalidOperationException("No trusted Battle runtime is connected.");
-            }, battleBlock));
+            }, (card, facts) => W101BattleCardReplay.Selected(card) ? W101BattleCardReplay.Block(card) : battleBlock?.Invoke(card, facts), ReadOnlyMode: W101BattleCardReplay.Selected));
         routines.AddRange(W101GoalCards.Create(routines.Select(routine => routine.Info).ToArray()));
         return routines.ToArray();
     }

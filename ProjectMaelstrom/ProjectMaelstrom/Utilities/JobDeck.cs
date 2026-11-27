@@ -35,7 +35,11 @@ internal sealed record PreparedDeckJob(OperationRequest Request,
     Func<OperationContext, CancellationToken, Task<OperationOutcome>> Execute);
 internal sealed record JobRoutine(JobRoutineInfo Info, Action<JobCardSpec> Validate,
     Func<JobCardSpec, JobFacts?, PreparedDeckJob> Prepare, Func<JobCardSpec, JobFacts?, string?>? Eligibility = null,
-    IReadOnlyList<JobFactDefinition>? Facts = null, Func<JobFacts?>? WindowEvidence = null);
+    IReadOnlyList<JobFactDefinition>? Facts = null, Func<JobFacts?>? WindowEvidence = null,
+    Func<JobCardSpec, bool>? ReadOnlyMode = null)
+{
+    internal bool WritesGame(JobCardSpec card) => Info.WritesGame && ReadOnlyMode?.Invoke(card) != true;
+}
 
 /// <summary>Data-only cards are configuration, never executable code or permission.
 /// Missing facts defer; unsupported routines remain visible without dispatch.</summary>
@@ -253,8 +257,8 @@ internal sealed class JobDeckService : IAsyncDisposable
                 card.AfterCard is { } predecessor && _state.Progress.GetValueOrDefault(predecessor, new()).ResolutionCount <= progress.ResolutionCount
                     ? "Waiting for the preceding card to complete." :
                 progress.LastAttemptUtc is { } last && _now() - last < TimeSpan.FromSeconds(card.CooldownSeconds) ? "Cooling down." :
-                JobDeckRules.FactBlock(card, _state.Deck.GameId, evidence, _now(), info.WritesGame, routine.Facts,
-                    info.WritesGame ? _writeReleasedUtc : null) ?? routine.Eligibility?.Invoke(card, evidence);
+                JobDeckRules.FactBlock(card, _state.Deck.GameId, evidence, _now(), routine.WritesGame(card), routine.Facts,
+                    routine.WritesGame(card) ? _writeReleasedUtc : null) ?? routine.Eligibility?.Invoke(card, evidence);
             yield return new(card.Id, reason is null, reason ?? "Ready");
         }
     }
@@ -358,7 +362,7 @@ internal sealed class JobDeckService : IAsyncDisposable
             _state.Progress[card.Id] = progress with { Attempts = progress.Attempts + 1, LastAttemptUtc = _now(), Status = "Preparing" };
             Save(_state with { ActiveCard = card.Id });
             var prepared = routine.Prepare(JobDeckRules.Copy(card), facts);
-            if (prepared.Request.WritesGame != routine.Info.WritesGame) throw new InvalidDataException("Adapter capability mismatch.");
+            if (prepared.Request.WritesGame != routine.WritesGame(card)) throw new InvalidDataException("Adapter capability mismatch.");
             Save(_state with { ActiveOperation = prepared.Request.Id });
             var request = prepared.Request;
             if (deadline is { } limit && request.TimeoutSeconds > 0)
@@ -368,7 +372,7 @@ internal sealed class JobDeckService : IAsyncDisposable
             }
             var admittedRevision = _state.Revision;
             var admittedAt = _state.Progress[card.Id].LastAttemptUtc;
-            var writeFloor = routine.Info.WritesGame ? _writeReleasedUtc : null;
+            var writeFloor = routine.WritesGame(card) ? _writeReleasedUtc : null;
             _active = _scheduler.Submit(request, async (context, token) =>
             {
                 token.ThrowIfCancellationRequested();
@@ -379,9 +383,9 @@ internal sealed class JobDeckService : IAsyncDisposable
                 if (deadline is { } queuedLimit && _now() >= queuedLimit)
                     return new(OperationState.TimedOut, "The deck's absolute deadline elapsed while queued.", [admission]);
                 var latest = AdmissionFacts(routine, card, _observe());
-                var blocked = JobDeckRules.FactBlock(card, _state.Deck.GameId, latest, _now(), routine.Info.WritesGame, routine.Facts,
+                var blocked = JobDeckRules.FactBlock(card, _state.Deck.GameId, latest, _now(), routine.WritesGame(card), routine.Facts,
                     writeFloor) ?? routine.Eligibility?.Invoke(card, latest);
-                if (blocked != null || routine.Info.WritesGame && (latest?.TargetId != facts?.TargetId ||
+                if (blocked != null || routine.WritesGame(card) && (latest?.TargetId != facts?.TargetId ||
                     (latest?.WizardSubject is not null || facts?.WizardSubject is not null) &&
                     !W101WizardFacts.SameSubject(latest?.WizardSubject, facts?.WizardSubject)))
                     return new(OperationState.Failed, blocked ?? "Selected target changed while queued.", [admission]);

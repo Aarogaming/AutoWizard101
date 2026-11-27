@@ -170,6 +170,16 @@ internal static class Program
             catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
             return;
         }
+        if (args.Length > 0 && args[0] == "--replay-battle-card")
+        {
+            try
+            {
+                if (args.Length != 3) throw new ArgumentException("Expected a saved encounter or observer folder and an output folder.");
+                RunBattleCardReplayAsync(args[1], args[2]).GetAwaiter().GetResult();
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+            return;
+        }
         if (args.Length > 0 && args[0] == "--replay-combat-log")
         {
             try
@@ -1321,5 +1331,23 @@ internal static class Program
         var receipt = await ticket.Completion.ConfigureAwait(false);
         Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(receipt, OperationModules.Json));
         if (receipt.State != OperationState.Completed) Environment.ExitCode = 2;
+    }
+    private static async Task RunBattleCardReplayAsync(string recording, string output)
+    {
+        if (Directory.Exists(output) || File.Exists(output)) throw new IOException("Choose a new replay output folder.");
+        var routine = JobDeckRoutines.Create(battle: (_, _) => throw new InvalidOperationException("Replay has no input adapter."))
+            .Single(r => r.Info.Id == "w101.battle");
+        var card = JobDeckRoutines.NewCard(routine.Info) with { InDeck = true };
+        card.Settings!["planMode"] = "rust-replay";
+        card.Settings["recording"] = Path.GetFullPath(recording);
+        await using var scheduler = new OperationScheduler(output);
+        await using var deck = new JobDeckService(output, scheduler, [routine], new("Battle replay", "wizard101", [card]));
+        var eligibility = deck.Preview().Single();
+        if (!eligibility.Ready) throw new InvalidOperationException(eligibility.Reason);
+        deck.Start(Guid.NewGuid().ToString("N"), false);
+        await deck.DrainAsync();
+        var progress = deck.State.Progress.GetValueOrDefault(card.Id);
+        if (progress?.Completed != 1) throw new InvalidOperationException(progress?.Reason ?? "Battle replay was not completed.");
+        Console.WriteLine(Path.Combine(Path.GetFullPath(output), "operations", progress.OperationId!, "battle-coach-replay.json"));
     }
 }

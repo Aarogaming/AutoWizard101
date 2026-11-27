@@ -7107,7 +7107,7 @@
         "crates/maelstrom-w101/tests/combat_coach_tests.rs",
         "crates/maelstrom-fallback/src/bin/maelstrom-replay.rs"
       ],
-      "notes": "Offline nameplate OCR fallback for verified caster and turn. Test Twoface samples, enemy rejection and backend precedence."
+      "notes": "Also owns coach module declaration and replay CLI integration for W101-ENCHANT-REPLAY-01. Offline nameplate OCR fallback for verified caster and turn. Test Twoface samples, enemy rejection and backend precedence."
     },
     {
       "task_id": "NAV-PULSE-COMPARISON-01",
@@ -7370,6 +7370,27 @@
         "crates/maelstrom-reflex/src/template_finder.rs"
       ],
       "notes": "Offline parity test for the previously uncalled button-row locator; predicate now receives B,G,R,A as documented. No capture or live input."
+    },
+    {
+      "task_id": "W101-ENCHANT-REPLAY-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Saved combat-turn-5e3c900f replay proposed 1387797 on 1387785 at line 158 and verified replacement 1387867 with effect 45 at line 173. Read-only advisory; cast and caster identity unverified.",
+      "owned_paths": [
+        "crates/maelstrom-w101/src/combat_coach/enchantment.rs",
+        "crates/maelstrom-fallback/src/bin/maelstrom-replay/enchantment.rs"
+      ],
+      "notes": "Reusable offline enchant planning and exact result verification. CLI and coach declaration coordinated under W101-COACH-HOVER-FACTS-01."
+    },
+    {
+      "task_id": "W101-BATTLE-CARD-COACH-REPLAY-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101BattleCardReplay.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101BattleCardReplayTests.cs",
+        "docs/coordination/results/W101-BATTLE-CARD-COACH-REPLAY-01.md"],
+      "notes": "Coordinator integrates saved-fight planner mode in JobDeckRoutines.cs, JobDeck.cs and Program.cs under shared root ownership. Offline scheduler only."
     }
   ]
 }

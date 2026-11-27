@@ -1,6 +1,9 @@
 //! Standalone offline replay verification CLI for the Maelstrom Autonomy Stack.
 //! Replays recorded session traces through MaelstromAutonomyBridge without live client interaction.
 
+#[path = "maelstrom-replay/enchantment.rs"]
+mod enchantment;
+
 use maelstrom_w101::combat_coach::{suggest_card, CombatCoachSnapshot};
 use maelstrom_w101::combat_turn_evaluator::CombatTurnEvaluator;
 use maelstrom_fallback::{AutonomyReplayHarness, AutonomyReplaySession, MaelstromAutonomyBridge};
@@ -18,6 +21,7 @@ USAGE:
     maelstrom-replay <TRACE_JSON> [OPTIONS]
     maelstrom-replay --batch-dir <DIR> [OPTIONS]
     maelstrom-replay --combat-coach <TURN_JSON>
+    maelstrom-replay --coach-sharpen-fireblade <UI_OBSERVATIONS_JSONL>
     maelstrom-replay --verify-routine <ROUTINE_JSON> <OUTPUT_REPORT_JSON>
     maelstrom-replay --replay-routine <ROUTINE_JSON> <SESSION_JSON> <OUTPUT_REPORT_JSON>
 
@@ -63,6 +67,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if let [option, path] = args.as_slice() {
+        if option == "--coach-sharpen-fireblade" {
+            return enchantment::replay(Path::new(path));
+        }
         if option == "--combat-coach" {
             return replay_combat_coach(Path::new(path));
         }
