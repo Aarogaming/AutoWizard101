@@ -1092,4 +1092,124 @@ public class MaelstromUnifiedHostTests
             if (Directory.Exists(packDir)) Directory.Delete(packDir, true);
         }
     }
+
+    [Fact]
+    public async Task CapabilityRouter_RejectsTransitionEpochChangedAfterBorrow()
+    {
+        using var registry = new ProjectMaelstrom.Utilities.ContextAnchorRegistry();
+        using var hub = new ProjectMaelstrom.Data.MaelstromDataHub(new ProjectMaelstrom.Vision.MaelstromVisionEngine(anchors: registry));
+        var router = new ProjectMaelstrom.Routing.MaelstromCapabilityRouter(hub);
+        ProjectMaelstrom.Onboarding.OnboardingRegistry.AddCapability(
+            router.Registry,
+            new ProjectMaelstrom.Onboarding.CapabilityRegistration(
+                Name: "custom.epoch.guard", Group: "Custom", RequiresFreshBorrow: true,
+                Description: "Epoch guard check.",
+                SyncHandler: (req, borrow) => new ProjectMaelstrom.Routing.CapabilityOutcome(true, req.Capability, "ready", borrow)));
+        var expected = hub.Borrow().TransitionEpoch;
+        hub.PublishLoadingTransition(true, DateTime.UtcNow.Ticks);
+        hub.PublishLoadingTransition(false, DateTime.UtcNow.Ticks);
+        Assert.NotEqual(expected, hub.Borrow().TransitionEpoch);
+        var result = await router.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest(
+            "custom.epoch.guard", ExpectedTransitionEpoch: expected));
+        Assert.False(result.Executed);
+        Assert.Equal("transition-epoch-changed", result.Reason);
+    }
+
+    [Fact]
+    public async Task DataHub_DoesNotGroundOnUnknownVisionFallback()
+    {
+        using var registry = new ProjectMaelstrom.Utilities.ContextAnchorRegistry();
+        using var hub = new ProjectMaelstrom.Data.MaelstromDataHub(new ProjectMaelstrom.Vision.MaelstromVisionEngine(anchors: registry));
+        var ticks = DateTime.UtcNow.Ticks;
+        var tree = new W101UiTreeResult(
+            1, "unknown-probe", W101UiTreeOperation.Version, string.Empty,
+            new WizwalkerTarget(1, 1, ticks, "WizardGraphicalClient", string.Empty, string.Empty),
+            "observed", "ok", false, new(), ticks, ticks, 0, true, true, 1, 1, 0, new());
+        var probe = await hub.Vision.ProbeWhereAmIAsync(tree, frame: null, token: default);
+        Assert.NotNull(probe);
+        Assert.Equal("unknown", probe!.Location);
+        Assert.False(hub.Borrow().Grounded);
+    }
+
+    [Fact]
+    public async Task JobDeckHost_CapabilityDtoCarriesGeometryAndRefusesUnrepresentablePredicates()
+    {
+        static string TinyPng()
+        {
+            using var bitmap = new System.Drawing.Bitmap(16, 16);
+            using var stream = new MemoryStream();
+            bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+            return Convert.ToBase64String(stream.ToArray());
+        }
+
+        var tempRoot = Path.Combine(Path.GetTempPath(), "maelstrom-capability-dto-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            await using var scheduler = new OperationScheduler(tempRoot, Path.Combine(tempRoot, "locks"));
+            await using var host = new JobDeckHost(tempRoot, scheduler);
+            var ticks = DateTime.UtcNow.Ticks;
+            host.IngestUiTreeObservation(new W101UiTreeResult(
+                1, "r1", W101UiTreeOperation.Version, string.Empty,
+                new WizwalkerTarget(1, 1, ticks, "WizardGraphicalClient", string.Empty, string.Empty),
+                "observed", "ok", false, new() { ["nativeIdle"] = true }, ticks, ticks, 0, true, true, 1, 1, 0,
+                new() { ["nativeIdle"] = true }, InteractionTitle: "Commons", StableInteractionTitle: "Commons"));
+
+            var trackReply = host.Handle(new JobDeckRequest("route-capability", System.Text.Json.JsonSerializer.SerializeToElement(new
+            {
+                capability = "vision.track",
+                context = "world",
+                label = "lost-soul",
+                trackBounds = new { x = 0.25, y = 0.35, width = 0.08, height = 0.12 }
+            })));
+            Assert.True(trackReply.Ok);
+            var track = Assert.IsType<ProjectMaelstrom.Routing.CapabilityOutcome>(trackReply.Result);
+            Assert.True(track.Executed);
+            Assert.StartsWith("tracked:lost-soul-", track.Reason);
+
+            var anchorReply = host.Handle(new JobDeckRequest("route-capability", System.Text.Json.JsonSerializer.SerializeToElement(new
+            {
+                capability = "onboard.anchor",
+                context = "deck",
+                label = "buy-button",
+                referenceResolution = new { width = 800, height = 600 },
+                referencePoint = new { x = 400, y = 450 }
+            })));
+            Assert.True(anchorReply.Ok);
+            var anchor = Assert.IsType<ProjectMaelstrom.Routing.CapabilityOutcome>(anchorReply.Result);
+            Assert.True(anchor.Executed);
+            Assert.Equal("onboarded-anchor", anchor.Reason);
+
+            var png = TinyPng();
+            var navReply = host.Handle(new JobDeckRequest("route-capability", System.Text.Json.JsonSerializer.SerializeToElement(new
+            {
+                capability = "nav.propose",
+                context = "deck",
+                goal = "Fountain",
+                candidateNodes = new[] { "Town/Fountain" },
+                framePngBase64 = png
+            })));
+            Assert.True(navReply.Ok);
+            var nav = Assert.IsType<ProjectMaelstrom.Routing.CapabilityOutcome>(navReply.Result);
+            Assert.False(nav.Executed);
+            Assert.Equal("vlm-disabled-or-epoch-invalidated", nav.Reason);
+
+            var actionReply = host.Handle(new JobDeckRequest("route-capability", System.Text.Json.JsonSerializer.SerializeToElement(new
+            {
+                capability = "action.bounded-click",
+                context = "deck",
+                label = "PLAY",
+                framePngBase64 = png,
+                templatePngBase64 = png
+            })));
+            Assert.True(actionReply.Ok);
+            var action = Assert.IsType<ProjectMaelstrom.Routing.CapabilityOutcome>(actionReply.Result);
+            Assert.False(action.Executed);
+            Assert.Equal("missing-action-dependencies", action.Reason);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
+    }
 }

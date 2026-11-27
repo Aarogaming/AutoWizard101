@@ -32,7 +32,8 @@ internal sealed record CapabilityRequest(
     string? AssetDirectory = null,
     Size? ReferenceResolution = null,
     Point? ReferencePoint = null,
-    IReadOnlyList<RectangleF>? CombatHandSlots = null);
+    IReadOnlyList<RectangleF>? CombatHandSlots = null,
+    long? ExpectedTransitionEpoch = null);
 
 internal sealed record CapabilityOutcome(
     bool Executed,
@@ -166,6 +167,8 @@ internal sealed class MaelstromCapabilityRouter
         long nowTicks = DateTime.UtcNow.Ticks;
         if (descriptor.RequiresFreshBorrow && !borrow.CanAct(nowTicks, borrow.TransitionEpoch))
             return new CapabilityOutcome(false, request.Capability, "stale-or-loading-borrow", borrow);
+        if (request.ExpectedTransitionEpoch is { } expected && !borrow.CanAct(nowTicks, expected))
+            return new CapabilityOutcome(false, request.Capability, "transition-epoch-changed", borrow);
 
         return await handler(request, borrow, nowTicks, token).ConfigureAwait(false);
     }

@@ -7253,6 +7253,32 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101WorldGateVisitTests.cs"
       ],
       "notes": "Recognize recorded Spiral Map title OCR variant."
+    },
+    {
+      "task_id": "CAPABILITY-GROUNDING-SAFETY-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Routing/MaelstromCapabilityRouter.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Data/MaelstromDataHub.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Vision/MaelstromVisionEngine.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromUnifiedHostTests.cs"
+      ],
+      "notes": "Offline safety fix: enforce expected transition epoch after borrow; do not ground on unknown/idle-world vision fallback. Tests added. No live work."
+    },
+    {
+      "task_id": "UI-DTO-GENERATOR-TESTS-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckHost.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101UiTreeSessionTests.cs",
+        "tools/sorcery_stones_special_model.py",
+        "tools/tests/test_sorcery_stones_special_model.py"
+      ],
+      "notes": "Offline tests for UI-tree session close contract, JSON capability DTOs, and Sorcery Stones generator parity. No live work."
     }
   ]
 }

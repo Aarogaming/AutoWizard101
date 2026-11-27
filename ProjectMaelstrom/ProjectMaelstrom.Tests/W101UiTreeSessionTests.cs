@@ -113,4 +113,25 @@ public sealed class W101UiTreeSessionTests(ITestOutputHelper output)
         await session.DisposeAsync();
         Assert.True(session.Closed?.HookRestored);
     }
+
+    [Fact]
+    public async Task UnconfirmedCloseBlocksSessionReuse()
+    {
+        if (Python() is not { } python) return;
+        var session = await W101UiTreeSession.StartAsync(python, FakeWorker, Folder(), Request('a'), 30,
+            allowUnreviewed: true, CancellationToken.None);
+        Assert.Equal("observed", (await session.ObserveAsync(Request('a'), null, CancellationToken.None))["status"]?.GetValue<string>());
+
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        var closed = await session.CloseAsync(canceled.Token);
+        Assert.Equal("no-close-confirmation", closed.Reason);
+        Assert.False(closed.HookRestored);
+        Assert.False(session.Closed!.HookRestored);
+
+        var reuse = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => session.ObserveAsync(Request('b'), null, CancellationToken.None));
+        Assert.Contains("no-close-confirmation", reuse.Message);
+        await session.DisposeAsync();
+    }
 }
