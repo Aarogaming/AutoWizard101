@@ -201,6 +201,18 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("nav.distill-anchor", "Navigation", false, "Distill an arrived Tier-2 Quest Arrow target into WorldTopologyPack and publish/persist world_topology.json."),
             (req, borrow, _, _) => Task.FromResult(RouteNavigationDistillAnchor(req, borrow)));
+
+        Registry.Register(
+            new("dungeon.evaluate", "Progression", false, "Evaluate interior sigil/dungeon room, wisp, puzzle, and boss-deck actions via Rust DungeonInstanceConductor FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteDungeonEvaluate(req, borrow)));
+
+        Registry.Register(
+            new("combat.distill-encounter", "Combat", false, "Distill a live-observed boss cheat or school immunity into CombatKnowledgePack and publish/persist combat_knowledge.json."),
+            (req, borrow, _, _) => Task.FromResult(RouteCombatDistillEncounter(req, borrow)));
+
+        Registry.Register(
+            new("progression.replay", "Progression", false, "Replay a recorded progression, navigation, and dungeon trace deterministically offline with zero desktop input."),
+            (req, borrow, _, ct) => RouteProgressionReplayAsync(req, borrow, ct));
     }
 
     internal async Task<CapabilityOutcome> DispatchAsync(CapabilityRequest request, CancellationToken token = default)
@@ -391,6 +403,56 @@ internal sealed class MaelstromCapabilityRouter
             // Leave raw payload intact so Rust returns a structured parse error if malformed.
         }
         return rawJson;
+    }
+
+    private static CapabilityOutcome RouteDungeonEvaluate(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-dungeon-evaluate-request-json", borrow);
+
+        string decisionJson = MaelstromRustBridge.EvaluateDungeonInstanceJson(req.CombatTurnRequestJson);
+        bool ok = !string.IsNullOrWhiteSpace(decisionJson) && !decisionJson.Contains("\"error\"", StringComparison.Ordinal);
+        return new(ok, req.Capability, ok ? "evaluated-dungeon-instance" : "dungeon-instance-eval-failed", borrow, decisionJson);
+    }
+
+    private CapabilityOutcome RouteCombatDistillEncounter(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-distill-encounter-request-json", borrow);
+
+        string payload = EnrichCombatRequestWithPack(req.CombatTurnRequestJson, borrow, req.CombatKnowledgeJson);
+        string updatedKnowledgeJson = MaelstromRustBridge.DistillCombatEncounterJson(payload);
+        bool ok = !string.IsNullOrWhiteSpace(updatedKnowledgeJson) && !updatedKnowledgeJson.Contains("\"error\"", StringComparison.Ordinal);
+        if (ok)
+        {
+            _hub.PublishCombatKnowledgePack(updatedKnowledgeJson);
+            if (!string.IsNullOrWhiteSpace(req.AssetDirectory))
+            {
+                string fullDir = Path.GetFullPath(req.AssetDirectory);
+                Directory.CreateDirectory(fullDir);
+                File.WriteAllText(Path.Combine(fullDir, "combat_knowledge.json"), updatedKnowledgeJson);
+            }
+        }
+        return new(ok, req.Capability, ok ? "distilled-combat-encounter" : "combat-encounter-distill-failed", _hub.Borrow(), updatedKnowledgeJson);
+    }
+
+    private static async Task<CapabilityOutcome> RouteProgressionReplayAsync(CapabilityRequest req, DataBorrow borrow, CancellationToken token)
+    {
+        string? rawTrace = !string.IsNullOrWhiteSpace(req.CombatTurnRequestJson)
+            ? req.CombatTurnRequestJson
+            : req.RouteInput;
+        if (string.IsNullOrWhiteSpace(rawTrace))
+            return new(false, req.Capability, "missing-progression-replay-trace-json", borrow);
+
+        try
+        {
+            var report = await W101ProgressionReplayRunner.ReplayFromJsonAsync(rawTrace, token).ConfigureAwait(false);
+            return new(report.Succeeded, req.Capability, report.Succeeded ? $"replayed:{report.FrameCount}-frames" : "progression-replay-failed", borrow, report);
+        }
+        catch (Exception ex)
+        {
+            return new(false, req.Capability, $"progression-replay-error:{ex.Message}", borrow);
+        }
     }
 
     private CapabilityOutcome RouteLoadPack(CapabilityRequest req, DataBorrow borrow)

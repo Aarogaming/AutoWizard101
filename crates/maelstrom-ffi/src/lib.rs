@@ -1181,6 +1181,106 @@ pub unsafe extern "C" fn maelstrom_distill_topology_anchor_json(
         .unwrap_or(std::ptr::null_mut())
 }
 
+fn eval_dungeon_instance_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::dungeon_instance_conductor::{
+        DungeonInstanceConductor, DungeonInstanceContext,
+    };
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let ctx: DungeonInstanceContext = if let Some(inner) = val.get("context") {
+        serde_json::from_value(inner.clone()).map_err(|e| e.to_string())?
+    } else {
+        serde_json::from_value(val).map_err(|e| e.to_string())?
+    };
+
+    let decision = DungeonInstanceConductor::evaluate(&ctx);
+    serde_json::to_string(&decision).map_err(|e| e.to_string())
+}
+
+/// Evaluates an active sigil/dungeon interior step via `DungeonInstanceConductor`
+/// (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_evaluate_dungeon_instance_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match eval_dungeon_instance_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+fn distill_combat_encounter_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::combat_knowledge_pack::{
+        CombatKnowledgePack, DistilledEncounterObservation,
+    };
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "request must be a JSON object".to_string())?;
+
+    let mut overlay = match obj.get("knowledge_pack").filter(|v| !v.is_null()) {
+        Some(kp_val) if !kp_val.as_str().is_some_and(|s| s.trim().is_empty()) => {
+            parse_knowledge_pack_value(kp_val)?
+        }
+        _ => CombatKnowledgePack {
+            pack_id: "w101.combat.distilled".to_string(),
+            version: 1,
+            apply_default_school_affinities: true,
+            apply_pve_damage_soft_cap: false,
+            school_affinities: Vec::new(),
+            spell_rules: Vec::new(),
+            boss_profiles: Vec::new(),
+        },
+    };
+
+    let obs: DistilledEncounterObservation = if let Some(inner) = obj.get("observation") {
+        serde_json::from_value(inner.clone()).map_err(|e| e.to_string())?
+    } else {
+        serde_json::from_value(val).map_err(|e| e.to_string())?
+    };
+
+    overlay.distill_encounter_observation(&obs);
+    serde_json::to_string_pretty(&overlay).map_err(|e| e.to_string())
+}
+
+/// Distills a live-observed boss cheat or school immunity anomaly into a `CombatKnowledgePack`
+/// overlay JSON so `combat_knowledge.json` permanently remembers the encounter mechanic
+/// (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_distill_combat_encounter_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match distill_combat_encounter_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// Evaluates a combat turn using `maelstrom_w101::combat_turn_evaluator::CombatTurnEvaluator`.
 /// Accepts a JSON object with `evaluator`, `pips`, `hand`, `player`, `enemies` and returns
 /// JSON `CombatDecision` or `{"error":"..."}` (free with `maelstrom_free_string`).
@@ -1963,6 +2063,50 @@ mod tests {
             assert!(
                 distill_out.contains("Private Quinn") && distill_out.contains("FIRECAT_ALLEY"),
                 "expected distilled topology anchor overlay JSON: {distill_out}"
+            );
+
+            // DungeonInstanceConductor evaluation + CombatKnowledgePack encounter distillation
+            let dungeon_req = serde_json::json!({
+                "context": {
+                    "dungeon_name": "Mount Olympus",
+                    "current_floor_index": 2,
+                    "total_expected_floors": 3,
+                    "is_boss_room": true,
+                    "boss_name": "Zeus Sky Father",
+                    "boss_school": "Storm",
+                    "wizard_school": "Fire",
+                    "active_deck_tag": "MobAoE",
+                    "health_ratio": 0.90,
+                    "mana_ratio": 0.90,
+                    "potions_available": 2
+                }
+            });
+            let dungeon_cstr = CString::new(dungeon_req.to_string()).unwrap();
+            let dungeon_ptr = maelstrom_evaluate_dungeon_instance_json(dungeon_cstr.as_ptr());
+            assert!(!dungeon_ptr.is_null());
+            let dungeon_out = CStr::from_ptr(dungeon_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(dungeon_ptr);
+            assert!(
+                dungeon_out.contains("SwapDungeonDeck") && dungeon_out.contains("BossFeint"),
+                "expected pre-boss SwapDungeonDeck -> BossFeint: {dungeon_out}"
+            );
+
+            let enc_distill_req = serde_json::json!({
+                "observation": {
+                    "boss_name": "Belloq",
+                    "active_round": 2,
+                    "trigger_spell_type": "BladeSelf",
+                    "anomaly": "RemovedPlayerBlades"
+                }
+            });
+            let enc_cstr = CString::new(enc_distill_req.to_string()).unwrap();
+            let enc_ptr = maelstrom_distill_combat_encounter_json(enc_cstr.as_ptr());
+            assert!(!enc_ptr.is_null());
+            let enc_out = CStr::from_ptr(enc_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(enc_ptr);
+            assert!(
+                enc_out.contains("Belloq") && enc_out.contains("ForbidBlades"),
+                "expected distilled Belloq ForbidBlades rule: {enc_out}"
             );
 
             maelstrom_destroy(h);

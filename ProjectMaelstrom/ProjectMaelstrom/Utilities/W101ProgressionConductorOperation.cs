@@ -45,6 +45,14 @@ internal sealed class W101ProgressionSessionState
     public List<(string From, string To)> BlockedNavigationEdges { get; } = [];
     public int ConsecutiveNavStalls { get; set; }
     public List<string> DistilledAnchors { get; } = [];
+
+    // Dungeon Instance & Distilled Encounter Continuity
+    public bool InDungeonInstance { get; set; }
+    public string? ActiveDungeonName { get; set; }
+    public int CurrentDungeonFloor { get; set; }
+    public int TotalDungeonFloors { get; set; } = 1;
+    public bool CurrentDungeonFloorCleared { get; set; }
+    public List<string> DistilledCombatEncounters { get; } = [];
 }
 
 /// <summary>
@@ -333,7 +341,7 @@ internal static partial class W101ProgressionConductorOperation
 
                 if (stepOutcome.State == OperationState.Completed && cleanupOk)
                 {
-                    ApplyPostStepContinuity(decision, session);
+                    ApplyPostStepContinuity(decision, session, stepOutcome.Message);
                 }
 
                 cycleRecords.Add(new
@@ -390,6 +398,7 @@ internal static partial class W101ProgressionConductorOperation
             activeDetourBookmark = session.ActiveDetourBookmark,
             blockedNavigationEdges = session.BlockedNavigationEdges.Select(e => new { from = e.From, to = e.To }).ToArray(),
             distilledAnchors = session.DistilledAnchors.ToArray(),
+            distilledCombatEncounters = session.DistilledCombatEncounters.ToArray(),
             cycles = cycleRecords,
             cleanupConfirmed = context.Input?.RecoveryRequired != true,
             elapsedMs = runtime.Clock() - started,
@@ -591,8 +600,13 @@ internal static partial class W101ProgressionConductorOperation
         return list.ToArray();
     }
 
-    private static void ApplyPostStepContinuity(W101ProgressionDecisionView decision, W101ProgressionSessionState session)
+    private static void ApplyPostStepContinuity(
+        W101ProgressionDecisionView decision,
+        W101ProgressionSessionState session,
+        string? stepMessage = null)
     {
+        bool stillInTransit = stepMessage?.StartsWith("detour-transit-in-progress:", StringComparison.Ordinal) == true;
+
         if (decision.ActionKind == "SwapDeckProfile" &&
             decision.ActionPayload.ValueKind == JsonValueKind.Object &&
             decision.ActionPayload.TryGetProperty("to", out var toEl) &&
@@ -601,6 +615,7 @@ internal static partial class W101ProgressionConductorOperation
             session.ActiveDeckTag = newTag;
         }
         else if (decision.ActionKind == "TakeMilestoneDetour" &&
+                 !stillInTransit &&
                  decision.ActionPayload.ValueKind == JsonValueKind.Object &&
                  decision.ActionPayload.TryGetProperty("milestone", out var msEl) &&
                  msEl.GetString() is { Length: > 0 } milestone)

@@ -27,6 +27,7 @@ pub mod combat_turn_evaluator;
 pub mod deck_encoder;
 pub mod deck_profile_manager;
 pub mod domain_subsystem;
+pub mod dungeon_instance_conductor;
 pub mod encounter_reactions;
 pub mod fishing_domain;
 pub mod fishing_session_orchestrator;

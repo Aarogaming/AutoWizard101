@@ -96,6 +96,32 @@ pub struct BossCombatProfile {
     pub custom_affinities: Vec<(MagicSchool, f64)>,
 }
 
+/// Live-observed boss interrupt cheat or school resistance anomaly suitable for automatic
+/// distillation into `combat_knowledge.json` (`combat.distill-encounter`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ObservedCheatKind {
+    RemovedPlayerBlades,
+    RemovedEnemyTraps,
+    PunishedHealing,
+    CappedHitDamage {
+        observed_cap: f64,
+    },
+    RequireDoTShields,
+    ObservedSchoolResist {
+        attack_school: MagicSchool,
+        resist_fraction: f64,
+    },
+}
+
+/// Observation payload emitted after live combat witnesses an unmapped boss mechanic.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DistilledEncounterObservation {
+    pub boss_name: String,
+    pub active_round: Option<u32>,
+    pub trigger_spell_type: Option<SpellCardType>,
+    pub anomaly: ObservedCheatKind,
+}
+
 /// Complete softcoded combat knowledge pack loadable from JSON per game workspace/pack.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -334,9 +360,138 @@ impl CombatKnowledgePack {
                 .iter_mut()
                 .find(|b| normalize_spell_stem(&b.boss_name) == needle)
             {
-                *existing = boss;
+                for cheat in boss.cheats {
+                    if let Some(ex_cheat) =
+                        existing.cheats.iter_mut().find(|c| c.name == cheat.name)
+                    {
+                        *ex_cheat = cheat;
+                    } else {
+                        existing.cheats.push(cheat);
+                    }
+                }
+                for (school, resist) in boss.custom_affinities {
+                    if let Some(ex_aff) = existing
+                        .custom_affinities
+                        .iter_mut()
+                        .find(|(s, _)| *s == school)
+                    {
+                        ex_aff.1 = resist;
+                    } else {
+                        existing.custom_affinities.push((school, resist));
+                    }
+                }
             } else {
                 self.boss_profiles.push(boss);
+            }
+        }
+    }
+
+    /// Distills an observed live boss cheat or school immunity anomaly into this knowledge pack
+    /// so subsequent turns and future encounters automatically counter it (`combat.distill-encounter`).
+    pub fn distill_encounter_observation(&mut self, obs: &DistilledEncounterObservation) {
+        let needle = normalize_spell_stem(&obs.boss_name);
+        if needle.is_empty() {
+            return;
+        }
+        let profile = if let Some(existing) = self
+            .boss_profiles
+            .iter_mut()
+            .find(|b| normalize_spell_stem(&b.boss_name) == needle)
+        {
+            existing
+        } else {
+            self.boss_profiles.push(BossCombatProfile {
+                boss_name: obs.boss_name.clone(),
+                cheats: Vec::new(),
+                custom_affinities: Vec::new(),
+            });
+            self.boss_profiles.last_mut().unwrap()
+        };
+
+        let fallback_trigger = if let Some(sp_type) = obs.trigger_spell_type {
+            CheatTriggerCondition::SpellCastType(sp_type)
+        } else if let Some(rnd) = obs.active_round.filter(|r| *r > 0) {
+            CheatTriggerCondition::RoundNumber {
+                modulo: rnd,
+                offset: 0,
+            }
+        } else {
+            CheatTriggerCondition::RoundNumber {
+                modulo: 1,
+                offset: 0,
+            }
+        };
+
+        match &obs.anomaly {
+            ObservedCheatKind::ObservedSchoolResist {
+                attack_school,
+                resist_fraction,
+            } => {
+                if let Some(ex) = profile
+                    .custom_affinities
+                    .iter_mut()
+                    .find(|(s, _)| s == attack_school)
+                {
+                    ex.1 = *resist_fraction;
+                } else {
+                    profile
+                        .custom_affinities
+                        .push((*attack_school, *resist_fraction));
+                }
+            }
+            ObservedCheatKind::RemovedPlayerBlades => {
+                let rule = BossCheatRule::new(
+                    format!("Distilled: {} Anti-Blade", obs.boss_name),
+                    CheatTriggerCondition::SpellCastType(SpellCardType::BladeSelf),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::RemoveCharms,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidBlades);
+                upsert_cheat(&mut profile.cheats, rule);
+            }
+            ObservedCheatKind::RemovedEnemyTraps => {
+                let rule = BossCheatRule::new(
+                    format!("Distilled: {} Anti-Trap", obs.boss_name),
+                    CheatTriggerCondition::SpellCastType(SpellCardType::TrapEnemy),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::RemoveWards,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidTraps);
+                upsert_cheat(&mut profile.cheats, rule);
+            }
+            ObservedCheatKind::PunishedHealing => {
+                let rule = BossCheatRule::new(
+                    format!("Distilled: {} Anti-Heal", obs.boss_name),
+                    CheatTriggerCondition::SpellCastType(SpellCardType::HealSelf),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::InterruptStun,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidHealing);
+                upsert_cheat(&mut profile.cheats, rule);
+            }
+            ObservedCheatKind::CappedHitDamage { observed_cap } => {
+                let rule = BossCheatRule::new(
+                    format!("Distilled: {} Damage Cap", obs.boss_name),
+                    fallback_trigger,
+                    CheatInterruptPhase::PassiveAura,
+                    CheatEffect::ApplyAura {
+                        aura_name: "DamageCap".to_string(),
+                    },
+                )
+                .with_counter_constraint(CounterConstraint::CapDamagePerHit(*observed_cap));
+                upsert_cheat(&mut profile.cheats, rule);
+            }
+            ObservedCheatKind::RequireDoTShields => {
+                let rule = BossCheatRule::new(
+                    format!("Distilled: {} DoT Required", obs.boss_name),
+                    fallback_trigger,
+                    CheatInterruptPhase::PassiveAura,
+                    CheatEffect::ApplyAura {
+                        aura_name: "DoTRequired".to_string(),
+                    },
+                )
+                .with_counter_constraint(CounterConstraint::RequireDamageOverTime);
+                upsert_cheat(&mut profile.cheats, rule);
             }
         }
     }
@@ -519,4 +674,12 @@ pub fn canonical_source_key(raw_name: &str, rule: Option<&SoftcodedSpellRule>) -
         .and_then(|r| r.source_group.clone())
         .unwrap_or_else(|| normalize_spell_stem(strip_origin_prefix(raw_name)));
     format!("{prefix}{stem}")
+}
+
+fn upsert_cheat(cheats: &mut Vec<BossCheatRule>, rule: BossCheatRule) {
+    if let Some(existing) = cheats.iter_mut().find(|c| c.name == rule.name) {
+        *existing = rule;
+    } else {
+        cheats.push(rule);
+    }
 }

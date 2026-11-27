@@ -306,11 +306,19 @@ impl NavigationConductor {
             };
         }
 
-        // 1. Returning from a completed maintenance/training detour -> RecallToMark if bookmarked!
-        if req.returning_from_detour {
+        // Resolve canonical destination zone first (checking anchor's home zone if goal_target is a known anchor/milestone!)
+        let matched_anchor = pack.find_anchor(&req.goal_target, Some(&req.goal_zone));
+        let dest_zone = if let Some(anchor) = matched_anchor {
+            pack.resolve_zone(&anchor.zone)
+        } else {
+            pack.resolve_zone(&req.goal_zone)
+        };
+
+        // 1. Returning from a completed maintenance/training detour -> RecallToMark when our goal is back in the bookmarked zone!
+        if req.returning_from_detour && cur_zone != dest_zone {
             if let Some(ref bm) = req.active_bookmark {
                 let bm_zone = pack.resolve_zone(&bm.origin_zone);
-                if bm.mark_placed && bm_zone != cur_zone {
+                if bm.mark_placed && bm_zone == dest_zone && bm_zone != cur_zone {
                     return PlannedNavigationLeg::ExecuteFastTravel {
                         action: FastTravelActionKind::RecallToMark,
                         place_mark_first: false,
@@ -324,14 +332,6 @@ impl NavigationConductor {
                 }
             }
         }
-
-        // Resolve canonical destination zone (checking anchor's home zone if goal_target is a known anchor/milestone!)
-        let matched_anchor = pack.find_anchor(&req.goal_target, Some(&req.goal_zone));
-        let dest_zone = if let Some(anchor) = matched_anchor {
-            pack.resolve_zone(&anchor.zone)
-        } else {
-            pack.resolve_zone(&req.goal_zone)
-        };
 
         // 2. Evaluate Fast-Travel / Mark-Before-Detour shortcuts for multi-zone travel
         if cur_zone != dest_zone {
