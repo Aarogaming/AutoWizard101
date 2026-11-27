@@ -20,8 +20,8 @@ serde_json = { version = "1.0", features = ["alloc"] }
 
 [[test]]
 name = "navigation_parity_tests"
-path = "../../MaelstromNavigation/rust/maelstrom-w101/tests/navigation_parity_tests.rs"
+path = "../../MaelstromNavigation/rust/tests/navigation_parity_tests.rs"
 
 [[test]]
 name = "behavior_tree_w101_tests"
-path = "../../MaelstromNavigation/rust/maelstrom-w101/tests/behavior_tree_w101_tests.rs"
+path = "../../MaelstromNavigation/rust/tests/behavior_tree_w101_tests.rs"
