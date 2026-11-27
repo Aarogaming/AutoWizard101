@@ -24,7 +24,8 @@ shims so existing CLIs, docs and tests keep working without a flag day.
   when current main-checkout fixes are temporarily overlaid (HEAD alone has unrelated compile
   errors in combat files, verified pre-existing). VM `DirectionField` stays in `maelstrom_vm.rs`
   because it is inside a larger file; splitting it is a separate bounded task.
-- Phase 4 (docs) remains.
+- Phase 4: canonical navigation docs moved to `docs/` with one-line redirects at the old paths;
+  `docs/INDEX.md` here is the entry point. Historical `docs/coordination/results/` stay in place.
 - Nothing here grants movement authority. Candidate routes are offline evidence; the native
   challenger/host and the single input owner remain the admission authority.
 - Compatibility shims load the implementation with `importlib` under a distinct module name and

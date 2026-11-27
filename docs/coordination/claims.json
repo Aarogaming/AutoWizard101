@@ -6856,6 +6856,27 @@
         "MaelstromNavigation/rust/maelstrom-w101/tests/navigation_parity_tests.rs"
       ],
       "notes": "Phase 3: Rust navigation modules and tests physically moved to MaelstromNavigation/rust with #[path] and [[test]] links; crate paths unchanged. maelstrom-core tests green; maelstrom-w101 17/17 green with current main checkout fixes overlaid temporarily (HEAD alone has unrelated pre-existing compile errors). Cargo.toml/lib.rs are coordinator-owned integration edits."
+    },
+    {
+      "task_id": "NAV-CONSOLIDATION-DOCS-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "MaelstromNavigation/docs/AUTOMATUS_ROUTE_IMPORT.md",
+        "MaelstromNavigation/docs/DESTINATION_NAVIGATION.md",
+        "MaelstromNavigation/docs/EXPERIENCE_AND_DIRECTION_WEIGHTS.md",
+        "MaelstromNavigation/docs/NAVIGATION.md",
+        "MaelstromNavigation/docs/NAVIGATION_ROUTE_PLAN.md",
+        "MaelstromNavigation/docs/NAVIGATION_STACK_AUDIT.md",
+        "MaelstromNavigation/docs/OPPORTUNISTIC_DETOUR_FILTER.md",
+        "MaelstromNavigation/docs/ROBOTICS_PATH_SMOOTHING.md",
+        "MaelstromNavigation/docs/SPATIAL_INDEXING_ROBOTICS.md",
+        "MaelstromNavigation/docs/W101_DESTINATION_NAVIGATION.md",
+        "MaelstromNavigation/docs/W101_ROUTE_DEMONSTRATION.md",
+        "MaelstromNavigation/docs/INDEX.md"
+      ],
+      "notes": "Phase 4: canonical navigation docs moved under MaelstromNavigation/docs; old paths retained as redirects. Historical result docs unchanged."
     }
   ]
 }
