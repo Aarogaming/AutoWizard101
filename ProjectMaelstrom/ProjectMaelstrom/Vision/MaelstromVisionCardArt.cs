@@ -32,8 +32,11 @@ internal static partial class MaelstromVision
                 if (size.Width < 12 || size.Height < 10) continue;
                 using var scaled = new Mat();
                 CvInvoke.Resize(original, scaled, size, interpolation: factor < 1 ? Inter.Area : Inter.Cubic);
-                foreach (var match in TemplateMatcher.FindDistinctMatches(gray, scaled, search, .82))
-                    peaks.Add((name, match, (double)size.Width / original.Width));
+                foreach (var candidate in TemplateMatcher.FindDistinctMatches(gray, scaled, search, .78))
+                {
+                    var match = candidate.Score >= .82 ? candidate : RefineHandArt(gray, original, candidate, search);
+                    if (match is not null) peaks.Add((name, match, (double)match.Location.Width / original.Width));
+                }
             }
         }
         var ranked = peaks.OrderByDescending(p => p.Match.Score).ToArray();
@@ -68,6 +71,23 @@ internal static partial class MaelstromVision
                     results[i] = results[i] with { HoverAppearance = "enlarged" };
         }
         return results.OrderBy(r => r.Artwork.Left).ToArray();
+    }
+
+    private static TemplateMatchResult? RefineHandArt(Mat frame, Mat original, TemplateMatchResult candidate, Rectangle search)
+    {
+        var region = Rectangle.Intersect(search, Rectangle.Inflate(candidate.Location, 3, 3));
+        TemplateMatchResult? best = null;
+        using var scaled = new Mat();
+        for (int dx = -2; dx <= 2; dx++)
+            for (int dy = -2; dy <= 2; dy++)
+            {
+                var size = new Size(candidate.Location.Width + dx, candidate.Location.Height + dy);
+                CvInvoke.Resize(original, scaled, size, interpolation: size.Width < original.Width ? Inter.Area : Inter.Cubic);
+                // Trying extra shapes increases accidental matches. Require stronger evidence on this path.
+                var refined = TemplateMatcher.FindDistinctMatches(frame, scaled, region, .90).FirstOrDefault();
+                if (refined is not null && (best is null || refined.Score > best.Score)) best = refined;
+            }
+        return best;
     }
 
     internal static void ReviewHandArtwork(string frame, string output)

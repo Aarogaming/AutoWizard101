@@ -15,3 +15,7 @@ The template pack contains five spell names and a deck reference. The Pixie and 
 | Raid, frame 0682 | Enlarged colored Satyr and gray Reshuffle matched with the deck obscured. This frame helped calibrate the peer-size check. |
 
 Offline receipts are in `.local/battle-prediction-e2e/art-review/`. The Twoface comparison is `final-comparison.json`, Night Orb reports are `native-round-*-review.json`, and the four Pixie reports are `holdout-review-*.json`. The focused suite recorded 12 passes in `art.trx` using the local focused targets file to exclude unrelated quest-travel and Diego test compilation issues. The Release application build passed with warnings treated as errors. Coverage is limited to the reviewed frames and named artwork. Live latency and use in dispatch remain unqualified.
+
+## Follow-up on intermediate artwork sizes
+
+The replay now refines near misses in a small neighborhood and requires correlation of at least 0.90 for a refined result. In the 2:53 frame, Immolate matched at 45 by 35 pixels with correlation 0.957. Using the ordinary 0.82 threshold for the extra sizes also mistook part of Shadow Fiend for Heck Hound at 6:05. The stricter refinement rejected that match. The 13-frame calibration set now returns all 37 annotations without extra matches. Pixie retained the expected identity and appearance in all four separate encounter frames. Final receipts use the prefix `tuned-` in the same local directory.
