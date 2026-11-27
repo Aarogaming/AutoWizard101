@@ -100,3 +100,11 @@ This connects two previously self-tested seams to a real consumer; no live host 
 so production adoption still needs owner scope. 3/3 tests; `-warnaserror` build clean; 13 filtered
 influence/detection/replay tests green. Also fixed a nullability warning in
 `DetectionQualificationService` surfaced by the strict build.
+
+## Post-audit remediation 2 — DONE (2026-11-26)
+
+`tools/recognition_pipeline.py` joins ORB detection and temporal tracking over saved frames and
+emits candidate records in the exact format consumed by native `DetectionQualificationService`
+(label, source, disjoint dependencies, frameId, buildSha256, confidence, observedAtMs). 2/2 tests;
+smoke on saved synthetic frames produced both channels (3 detections). Still no live vision or
+promotion — the native challenger qualifies candidates, never this tool.
