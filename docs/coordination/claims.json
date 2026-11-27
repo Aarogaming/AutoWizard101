@@ -1588,16 +1588,12 @@
       "task_id": "W101-COMBAT-CONNECT-06",
       "workstream_id": "W101-COMBAT",
       "state": "released",
-      "notes": "Integrated source-only rooted combat/duel observations, bounded input/battle components, secure sign-in storage, timestamp and worker-cap repairs. 2047 native /72 Python pass; corrected three-second live Idle observer clean, failed prelaunch cap check preserved and native recovery verified. No battle input/login or new installation; remaining live qualification and Gemini bridge documented.",
+      "notes": "Integrated source-only rooted combat/duel observations, bounded input/battle components, secure sign-in storage, timestamp and worker-cap repairs. 2047 native /72 Python pass; corrected three-second live Idle observer clean, failed prelaunch cap check preserved and native recovery verified. No battle input/login or new installation; remaining live qualification and Gemini bridge documented. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "owner": "root",
       "owned_paths": [
         "docs/coordination/claims.json",
         "docs/coordination/workstreams.json",
         "docs/coordination/results/W101-COMBAT-CONNECT-06.md",
-        "tools/w101_ui_tree.py",
-        "tools/tests/test_w101_ui_tree.py",
-        "tools/fixtures/w101_ui_tree_review.json",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromCli.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromCliTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckRoutines.cs",
@@ -1661,13 +1657,11 @@
         "docs/coordination/workstreams.json",
         "docs/JOB_DECK.md",
         "docs/HEADLESS_CLI.md",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromCli.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101UiTreeOperationTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromCliTests.cs",
         "tools/maelstrom_mcp_server.py",
         "tools/tests/test_maelstrom_mcp_server.py",
-        "tools/fixtures/w101_ui_tree_review.json",
         "tools/combat_turn_planner.py",
         "tools/tests/test_combat_turn_planner.py",
         "docs/coordination/results/W101-COMBAT-PLAN-03.md",
@@ -1675,11 +1669,9 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatTurnOperationTests.cs",
         "docs/coordination/results/W101-COMBAT-LOOP-04.md",
         "docs/coordination/results/W101-COMBAT-SOURCE-05.md",
-        "tools/w101_ui_tree.py",
-        "tools/tests/test_w101_ui_tree.py",
         "docs/coordination/tasks/W101-COMBAT-OBS-02.md"
       ],
-      "notes": "Installed final Setup-20261111-021218-8d09f3.1905 native,94 Python and14 installer tests; lifecycle/data preservation, installed deck replay/MCP, bundled synthetic planner and hidden card rendering verified. One3-second W101 observer: native Idle,3trees/12loading samples,zero failures,clean restoration/disconnect. No game inputs or remaining task processes. Strict planner and bounded turn executor integrated offline; Gemini bridge and live combat facts/input remain pending. See result report.",
+      "notes": "Installed final Setup-20261111-021218-8d09f3.1905 native,94 Python and14 installer tests; lifecycle/data preservation, installed deck replay/MCP, bundled synthetic planner and hidden card rendering verified. One3-second W101 observer: native Idle,3trees/12loading samples,zero failures,clean restoration/disconnect. No game inputs or remaining task processes. Strict planner and bounded turn executor integrated offline; Gemini bridge and live combat facts/input remain pending. See result report. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "task_id": "CORE-DECK-RELEASE-02",
       "state": "released",
       "workstream_id": "CORE-DELIVERY",
@@ -1714,11 +1706,9 @@
     },
     {
       "owned_paths": [
-        "docs/coordination/results/W101-COMBAT-SOURCE-05.md",
-        "tools/w101_ui_tree.py",
-        "tools/tests/test_w101_ui_tree.py"
+        "docs/coordination/results/W101-COMBAT-SOURCE-05.md"
       ],
-      "notes": "Read-only source audit of actual UI/legacy combat fields and smallest next observation extension. No code, process or game access. Coordinator extends scope to separately opted-in bounded combat structural observation with existing root hook/header bytes only; no input, extra hooks, generic text or unqualified spell/participant dereferences. Delivered frozen source and tests; root integrates pins and CLI. Peer audit completed. Frozen source accepted for coordinator integration; combined native/Python checks passed.",
+      "notes": "Read-only source audit of actual UI/legacy combat fields and smallest next observation extension. No code, process or game access. Coordinator extends scope to separately opted-in bounded combat structural observation with existing root hook/header bytes only; no input, extra hooks, generic text or unqualified spell/participant dereferences. Delivered frozen source and tests; root integrates pins and CLI. Peer audit completed. Frozen source accepted for coordinator integration; combined native/Python checks passed. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "task_id": "W101-COMBAT-SOURCE-05",
       "state": "released",
       "workstream_id": "W101-COMBAT",
@@ -1841,11 +1831,7 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "tools/w101_ui_tree.py",
-        "tools/tests/test_w101_ui_tree.py",
-        "tools/fixtures/w101_ui_tree_review.json",
         "tools/fixtures/w101_quest_context_live_20261110.json",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101QuestStep.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101QuestConversation.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101QuestConversationOperation.cs",
@@ -1868,7 +1854,7 @@
         "docs/coordination/claims.json",
         "docs/coordination/workstreams.json"
       ],
-      "notes": "Completed optional quest context and shared repeated-menu conversation. First live action turned in talk objective then exposed mid-dialogue objective changes; repaired and preserved partial evidence. Follow-up9a0c596712694b969822305e1a19afdb completed offer in12.9s with3 released advances and Fireglobe Theatre objective; all4 observers restored/disconnected,guard clean,zero remaining task processes.1688 full native/31 Python tests pass;10 conversation tests include successful live sequence replay. Scoped format/analyzers/syntax/board/diff checks pass. Workflow readiness and Dealer/deck/API/MCP architecture documented; those broader features remain planned. Source not installed. Myst was an accidental macro; no future-game entry added.",
+      "notes": "Completed optional quest context and shared repeated-menu conversation. First live action turned in talk objective then exposed mid-dialogue objective changes; repaired and preserved partial evidence. Follow-up9a0c596712694b969822305e1a19afdb completed offer in12.9s with3 released advances and Fireglobe Theatre objective; all4 observers restored/disconnected,guard clean,zero remaining task processes.1688 full native/31 Python tests pass;10 conversation tests include successful live sequence replay. Scoped format/analyzers/syntax/board/diff checks pass. Workflow readiness and Dealer/deck/API/MCP architecture documented; those broader features remain planned. Source not installed. Myst was an accidental macro; no future-game entry added. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 26 of 26 owned repo files are committed; latest commit touching them 2026-11-19. Contents not re-verified."
     },
     {
@@ -2622,10 +2608,6 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "tools/w101_ui_tree.py",
-        "tools/tests/test_w101_ui_tree.py",
-        "tools/fixtures/w101_ui_tree_review.json",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/WizwalkerOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/WizwalkerWorker.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromCli.cs",
@@ -2641,7 +2623,7 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/WizwalkerLoadingWatchTests.cs",
         "tools/fixtures/w101_ui_tree_live_20261110.json"
       ],
-      "notes": "Implemented optional bounded UI observer and exact-build maintained Deimos hook subset; initial legacy rejection preserved. Four live UI checks:130 trees,518 scheduled loading reads,zero failures,clean restoration/disconnect/guard,zero remaining task processes. User clarified quest dialogue close advances quest: final Quinn conversation left open. Seven replay fixtures;1629 native/25 Python tests. No desktop control or installation; final scoped format/analyzers/syntax,25 Python tests and30-workstream board checks pass. Source observer slice complete; shared routine consumption and installation are separate follow-ups. Reclaim paths before further edits.",
+      "notes": "Implemented optional bounded UI observer and exact-build maintained Deimos hook subset; initial legacy rejection preserved. Four live UI checks:130 trees,518 scheduled loading reads,zero failures,clean restoration/disconnect/guard,zero remaining task processes. User clarified quest dialogue close advances quest: final Quinn conversation left open. Seven replay fixtures;1629 native/25 Python tests. No desktop control or installation; final scoped format/analyzers/syntax,25 Python tests and30-workstream board checks pass. Source observer slice complete; shared routine consumption and installation are separate follow-ups. Reclaim paths before further edits. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 18 of 18 owned repo files are committed; latest commit touching them 2026-11-19. Contents not re-verified."
     },
     {
@@ -2667,9 +2649,7 @@
         "docs/coordination/results/W101-MODULE-INTEGRATION-05.md",
         "docs/coordination/claims.json",
         "docs/coordination/workstreams.json",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101UiTreeOperationTests.cs",
-        "tools/fixtures/w101_ui_tree_review.json",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromCli.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromCliTests.cs",
         "docs/HEADLESS_CLI.md",
@@ -2677,7 +2657,7 @@
         "docs/W101_AUTOMATION_READINESS.md",
         "docs/INDEX.md"
       ],
-      "notes": "Reviewed reader pin admission; offline verification; no live actions. Integrated:2173native/50Python tests, scoped formatting/analyzers pass. Second authorized read-only probe confirmed nativeIdle via tree/OCR,clean disconnect,zeroinputs. No installation or live action qualification. See W101-MODULE-INTEGRATION-05.",
+      "notes": "Reviewed reader pin admission; offline verification; no live actions. Integrated:2173native/50Python tests, scoped formatting/analyzers pass. Second authorized read-only probe confirmed nativeIdle via tree/OCR,clean disconnect,zeroinputs. No installation or live action qualification. See W101-MODULE-INTEGRATION-05. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 14 of 14 owned repo files are committed; latest commit touching them 2026-11-19. Result doc present; its test and result claims have not been independently re-verified."
     },
     {
@@ -2686,10 +2666,9 @@
       "owner": "runtime_review",
       "state": "released",
       "owned_paths": [
-        "tools/w101_ui_tree.py",
-        "tools/tests/test_w101_ui_tree.py"
+        "MaelstromNavigation/docs/NAVIGATION_STACK_AUDIT.md"
       ],
-      "notes": "Bounded optional exact-path current/stable interaction title evidence; no live or build. Root updates C# DTO and worker hash. Integrated:2173native/50Python tests, scoped formatting/analyzers pass. Second authorized read-only probe confirmed nativeIdle via tree/OCR,clean disconnect,zeroinputs. No installation or live action qualification. See W101-MODULE-INTEGRATION-05.",
+      "notes": "Bounded optional exact-path current/stable interaction title evidence; no live or build. Root updates C# DTO and worker hash. Integrated:2173native/50Python tests, scoped formatting/analyzers pass. Second authorized read-only probe confirmed nativeIdle via tree/OCR,clean disconnect,zeroinputs. No installation or live action qualification. See W101-MODULE-INTEGRATION-05. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 2 of 2 owned repo files are committed; latest commit touching them 2026-11-19. Contents not re-verified."
     },
     {
@@ -2760,14 +2739,12 @@
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ModuleObserver.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ModuleObserverTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Program.cs",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/WizwalkerWorker.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101UiTreeOperationTests.cs",
-        "tools/fixtures/w101_ui_tree_review.json",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/Modules/ModuleRecognition.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/ModuleRecognitionTests.cs"
       ],
-      "notes": "Concrete cycle/provider/input/CLI; bounded live through Maelstrom after offline tests, no purchases/quest advancement. Integrated source checkpoint:2302native/59focusedPython tests, scoped checks. Automatic Idle/wake/ensureIdle observed; no movement/route qualification or installation. See W101-CYCLE-INTEGRATION-06. Reclaim before edits.",
+      "notes": "Concrete cycle/provider/input/CLI; bounded live through Maelstrom after offline tests, no purchases/quest advancement. Integrated source checkpoint:2302native/59focusedPython tests, scoped checks. Automatic Idle/wake/ensureIdle observed; no movement/route qualification or installation. See W101-CYCLE-INTEGRATION-06. Reclaim before edits. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 20 of 20 owned repo files are committed; latest commit touching them 2026-11-19. Result doc present; its test and result claims have not been independently re-verified."
     },
     {
@@ -2833,10 +2810,9 @@
       "owner": "route_review",
       "state": "released",
       "owned_paths": [
-        "tools/w101_ui_tree.py",
-        "tools/tests/test_w101_ui_tree.py"
+        "docs/coordination/results/W101-COMBAT-READ-08.md"
       ],
-      "notes": "Optional two-tree owned snapshot, preserves watch behavior and cleanup; lightweight offline tests only. Integrated source checkpoint:2302native/59focusedPython tests, scoped checks. Automatic Idle/wake/ensureIdle observed; no movement/route qualification or installation. See W101-CYCLE-INTEGRATION-06. Reclaim before edits.",
+      "notes": "Optional two-tree owned snapshot, preserves watch behavior and cleanup; lightweight offline tests only. Integrated source checkpoint:2302native/59focusedPython tests, scoped checks. Automatic Idle/wake/ensureIdle observed; no movement/route qualification or installation. See W101-CYCLE-INTEGRATION-06. Reclaim before edits. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 2 of 2 owned repo files are committed; latest commit touching them 2026-11-19. Contents not re-verified."
     },
     {
@@ -3007,11 +2983,8 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "tools/w101_ui_tree.py",
         "tools/w101_pose_reader.py",
-        "tools/tests/test_w101_ui_tree.py",
         "tools/tests/test_w101_pose_reader.py",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromCli.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101UiTreeOperationTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromCliTests.cs",
@@ -3019,11 +2992,10 @@
         "docs/coordination/results/W101-POSE-CONNECT-15.md",
         "docs/coordination/claims.json",
         "docs/coordination/workstreams.json",
-        "tools/fixtures/w101_ui_tree_review.json",
         "MaelstromNavigation/bridge/csharp/W101NavigationVisit.cs",
         "MaelstromNavigation/bridge/csharp/tests/W101NavigationVisitTests.cs"
       ],
-      "notes": "Optional serialized player-pose observation through existing CLI owner, offline first, notified live checks only; no automatic coordinate movement until qualified. Source integrated and2378native/62Python tests pass; live pose and deflected forward movement observed. Dorm waypoint trial blocked before input by foreground. No input active; no arrival qualification.",
+      "notes": "Optional serialized player-pose observation through existing CLI owner, offline first, notified live checks only; no automatic coordinate movement until qualified. Source integrated and2378native/62Python tests pass; live pose and deflected forward movement observed. Dorm waypoint trial blocked before input by foreground. No input active; no arrival qualification. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 15 of 15 owned repo files are committed; latest commit touching them 2026-11-19. Result doc present; its test and result claims have not been independently re-verified."
     },
     {
@@ -3041,13 +3013,12 @@
         "docs/coordination/results/W101-FOREGROUND-16.md",
         "docs/coordination/claims.json",
         "docs/coordination/workstreams.json",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ModuleObserver.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ModuleObserverTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/WizwalkerOperation.cs",
         "docs/ROADMAP.md"
       ],
-      "notes": "Explicit user-authorized quiet foreground admission; retain takeover guard, fresh restarted target, bounded dorm test. Source integrated;2385native checks pass. Live restarted client changed root register/scratch profile; hook withheld,0inputs. Fixed false recovery classification and added pre-admission build check. Existing recovery not cleared; waypoint/Idle pending compatible profile and recovery.",
+      "notes": "Explicit user-authorized quiet foreground admission; retain takeover guard, fresh restarted target, bounded dorm test. Source integrated;2385native checks pass. Live restarted client changed root register/scratch profile; hook withheld,0inputs. Fixed false recovery classification and added pre-admission build check. Existing recovery not cleared; waypoint/Idle pending compatible profile and recovery. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 14 of 14 owned repo files are committed; latest commit touching them 2026-11-19. Result doc present; its test and result claims have not been independently re-verified."
     },
     {
@@ -3056,10 +3027,6 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "tools/w101_ui_tree.py",
-        "tools/tests/test_w101_ui_tree.py",
-        "tools/fixtures/w101_ui_tree_review.json",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromCli.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/CliInputRecovery.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ForegroundAdmissionTests.cs",
@@ -3068,7 +3035,7 @@
         "docs/coordination/workstreams.json",
         "docs/coordination/claims.json"
       ],
-      "notes": "Offline profile and explicit verified CLI recovery implemented. 2386 native/56 UI tests pass. Live recovery blocked by unavailable desktop; W101 absent. No movement or verified Idle; see result report.",
+      "notes": "Offline profile and explicit verified CLI recovery implemented. 2386 native/56 UI tests pass. Live recovery blocked by unavailable desktop; W101 absent. No movement or verified Idle; see result report. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 11 of 11 owned repo files are committed; latest commit touching them 2026-11-19. Result doc present; its test and result claims have not been independently re-verified."
     },
     {
@@ -3143,15 +3110,11 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "tools/w101_ui_tree.py",
-        "tools/tests/test_w101_ui_tree.py",
-        "tools/fixtures/w101_ui_tree_review.json",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
         "docs/coordination/results/W101-IDLE-PROFILE-22.md",
         "docs/coordination/claims.json",
         "docs/coordination/workstreams.json"
       ],
-      "notes": "Source Idle text profile repair;58Python/2394native tests pass. Live awake recognition/restoration passes; positiveIdle/countdown/waypoint blocked before input by rejected foreground. Architecture review recorded.",
+      "notes": "Source Idle text profile repair;58Python/2394native tests pass. Live awake recognition/restoration passes; positiveIdle/countdown/waypoint blocked before input by rejected foreground. Architecture review recorded. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 7 of 7 owned repo files are committed; latest commit touching them 2026-11-19. Result doc present; its test and result claims have not been independently re-verified."
     },
     {
@@ -3222,15 +3185,11 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/CharacterSwitchTests.cs",
         "docs/coordination/results/W101-CHARACTER-26.md",
         "docs/HEADLESS_CLI.md",
-        "tools/w101_ui_tree.py",
-        "tools/tests/test_w101_ui_tree.py",
-        "tools/fixtures/w101_ui_tree_review.json",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ModuleInput.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/LoadingTransitionGate.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/LoadingTransitionGateTests.cs"
       ],
-      "notes": "2425 native/59 reader tests; formatting/analyzers pass. Selection and loaded Fire106 evidence live; home was user-assisted; Idle independently observed. CLI qualification stages, profiles/loading gate source only; single-call deck/house qualification remains pending.",
+      "notes": "2425 native/59 reader tests; formatting/analyzers pass. Selection and loaded Fire106 evidence live; home was user-assisted; Idle independently observed. CLI qualification stages, profiles/loading gate source only; single-call deck/house qualification remains pending. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 17 of 17 owned repo files are committed; latest commit touching them 2026-11-19. Result doc present; its test and result claims have not been independently re-verified."
     },
     {
@@ -3639,14 +3598,13 @@
         "tools/w101_resources.py",
         "tools/tests/test_w101_resources.py",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ResourceFacts.cs",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101RecordedFacts.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobFactCatalog.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckHost.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ResourceFactsTests.cs",
         "docs/coordination/results/W101-RESOURCES-50.md"
       ],
-      "notes": "Offline resource adapter and canonical current/max evidence; no client attachment or new hook activation. Verified:2587native/3resource Python tests; existing observer3seconds cleaned up. Stats live qualification and demand scan runtime pending.",
+      "notes": "Offline resource adapter and canonical current/max evidence; no client attachment or new hook activation. Verified:2587native/3resource Python tests; existing observer3seconds cleaned up. Stats live qualification and demand scan runtime pending. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 9 of 9 owned repo files are committed; latest commit touching them 2026-11-19. Result doc present; its test and result claims have not been independently re-verified."
     },
     {
@@ -4131,10 +4089,9 @@
       "owner": "bridge_repair",
       "state": "released",
       "owned_paths": [
-        "tools/w101_ui_tree.py",
-        "tools/tests/test_w101_ui_tree.py"
+        "docs/coordination/results/GEM-DANCE-ENTRY-WIRING-97.md"
       ],
-      "notes": "Bounded task; root owns build/live slot. No new dependencies. Owner-directed checkpoint commits (18ea817) included this claim's files on 2026-11-15; claim remains active for its owner's review/release.",
+      "notes": "Bounded task; root owns build/live slot. No new dependencies. Owner-directed checkpoint commits (18ea817) included this claim's files on 2026-11-15; claim remains active for its owner's review/release. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "release_note": "Reconciled 2026-11-17: owner-directed commit 18ea817 included this claim's files; UI-tree tests pass in full native suite. Release records integration, not live Dance qualification."
     },
     {
@@ -4168,13 +4125,12 @@
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTree.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101DanceEntryContext.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101DanceEntryContextTests.cs",
-        "tools/fixtures/w101_ui_tree_review.json",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101HeadingCliTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ModuleObserver.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ModuleObserverTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/PetDanceSpecialistContractTests.cs"
       ],
-      "notes": "Bounded task; root owns build/live slot. No new dependencies. Path transfer 2026-11-16: ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs, ProjectMaelstrom/ProjectMaelstrom.Tests/W101UiTreeOperationTests.cs to W101-UI-OBSERVER-SHUTDOWN-01 (owner-directed bounded shutdown fix). Path transfer 2026-11-16: Program.cs transferred to MANUAL-CAPTURE-CONTROLLER-02 (owner-directed headless manual-capture controller); do not edit Program.cs under this claim until that claim releases it. Path transfer 2026-11-17: JobDeckHost.cs and JobDeckHostTests.cs to W101-BACKGROUND-API-02 for read-only facts command."
+      "notes": "Bounded task; root owns build/live slot. No new dependencies. Path transfer 2026-11-16: ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs, ProjectMaelstrom/ProjectMaelstrom.Tests/W101UiTreeOperationTests.cs to W101-UI-OBSERVER-SHUTDOWN-01 (owner-directed bounded shutdown fix). Path transfer 2026-11-16: Program.cs transferred to MANUAL-CAPTURE-CONTROLLER-02 (owner-directed headless manual-capture controller); do not edit Program.cs under this claim until that claim releases it. Path transfer 2026-11-17: JobDeckHost.cs and JobDeckHostTests.cs to W101-BACKGROUND-API-02 for read-only facts command. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch."
     },
     {
       "task_id": "GEM-ROUTE-PROVENANCE-83",
@@ -5252,12 +5208,11 @@
       "workstream_id": "CORE-CLEANUP",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/WizwalkerWorker.cs",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101UiTreeOperationTests.cs",
         "docs/coordination/results/W101-UI-OBSERVER-SHUTDOWN-01.md",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/WizwalkerWorkerTests.cs"
       ],
-      "notes": "Owner-authorized 2026-11-16 after a read-only live ui-tree-watch produced CleanupFailed and a recovery hold (since restored via verified recover-input, exit 0). Diagnosis from the failed operation receipt 3657311e...: native cooperative-stop budget 3s (WizwalkerWorker.cs:78) races the Python worker's own 3s client.close() wait (w101_ui_tree.py:2173) while startup consumed the full duration+18s budget (W101UiTreeOperation.cs:57/63), leaving 0 observations and forcing RequireRecovery. SCOPE: parameterized cooperative-stop grace (bounded, default unchanged), larger UI-tree startup allowance with a matching operation timeout, and focused offline tests. INVARIANTS: forced kill still calls RequireRecovery; no bypass of recovery guard; no live retry, no desktop/game interaction, no installation. Re-qualify offline only; a later live attempt needs fresh owner authorization. Transferred paths from DANCE-CAPTURE-82: ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs, ProjectMaelstrom/ProjectMaelstrom.Tests/W101UiTreeOperationTests.cs.",
+      "notes": "Owner-authorized 2026-11-16 after a read-only live ui-tree-watch produced CleanupFailed and a recovery hold (since restored via verified recover-input, exit 0). Diagnosis from the failed operation receipt 3657311e...: native cooperative-stop budget 3s (WizwalkerWorker.cs:78) races the Python worker's own 3s client.close() wait (w101_ui_tree.py:2173) while startup consumed the full duration+18s budget (W101UiTreeOperation.cs:57/63), leaving 0 observations and forcing RequireRecovery. SCOPE: parameterized cooperative-stop grace (bounded, default unchanged), larger UI-tree startup allowance with a matching operation timeout, and focused offline tests. INVARIANTS: forced kill still calls RequireRecovery; no bypass of recovery guard; no live retry, no desktop/game interaction, no installation. Re-qualify offline only; a later live attempt needs fresh owner authorization. Transferred paths from DANCE-CAPTURE-82: ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs, ProjectMaelstrom/ProjectMaelstrom.Tests/W101UiTreeOperationTests.cs. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "release_note": "Completed 2026-11-16 with offline verification only. Root cause from receipt 3657311e...: duration+18s startup budget exhausted before observation began, then the native 3s forced-stop raced the Python worker's 3s client.close() verification, producing CleanupFailed and a recovery hold (subsequently cleared by the verified recover-input flow, exit 0, evidence b194eabb...). Fix: bounded cooperative-stop grace (default 3s, max 10), 8s for UI-tree observations; startup allowance duration+30 and deadline duration+45; forced kill still requires recovery. Independently verified: focused 63/63, full native suite 3068 passed / 0 failed with -warnaserror, scoped whitespace and analyzers exit 0, encoding gate 0 violations, board valid. Report: docs/coordination/results/W101-UI-OBSERVER-SHUTDOWN-01.md. NO LIVE RETRY PERFORMED; a future live observation requires fresh owner authorization, and if CleanupFailed recurs the next step is investigating the Python client.close() path rather than raising budgets further."
     },
     {
@@ -5749,13 +5704,10 @@
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FactsMapper.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FactsCycle.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101FactsMapperTests.cs",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ForegroundAdmissionTests.cs",
-        "tools/tests/test_w101_ui_tree.py",
-        "tools/w101_ui_tree.py",
         "docs/coordination/results/W101-CLIENT-REVIEW-83.md"
       ],
-      "notes": "Transfer note: Claim scope transferred from auditor/peer to coordinator for implementation and offline verification, with full evidence recorded in docs/coordination/results/W101-CLIENT-REVIEW-83.md. Owner-directed 2026-11-18, single pass over two defects found during the first live facts-watch attempt (read-only, owner present; run exited 2/observer-fault with no facts published and no input dispatched). (1) DIAGNOSTICS: W101FactsSession uses a bare catch that discards the exception, so the report says only 'observer-fault' and the real fixed diagnostic code never reaches the operator; surface a bounded reason without exposing addresses, bytes or raw exceptions (UiCompatibilityError already restricts to fixed codes). (2) CLIENT REVIEW: the live client image 818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114 is not in SupportsClientImage (only 544ab726.../r13-current and d410a246.../r15-archived), so both the C# gate and tools/w101_ui_tree.py profile_for() refused with client-build-unreviewed. Read-only scan of the installed exe found both known root-entry signatures present but CURRENT_SCRATCH_PATTERN absent, so it is not a byte-identical build. Will independently scan and verify root-entry + scratch signatures against the reviewed profile and add the hash ONLY if the evidence verifies; never infer registers/offsets. Extending owned_paths as each file is touched. AUTHORITY: source edits on owned paths plus offline build/test in the serialized slot. NOT AUTHORIZED: live hooks, input dispatch, installed-file writes, network, new dependencies, commits outside owned paths.",
+      "notes": "Transfer note: Claim scope transferred from auditor/peer to coordinator for implementation and offline verification, with full evidence recorded in docs/coordination/results/W101-CLIENT-REVIEW-83.md. Owner-directed 2026-11-18, single pass over two defects found during the first live facts-watch attempt (read-only, owner present; run exited 2/observer-fault with no facts published and no input dispatched). (1) DIAGNOSTICS: W101FactsSession uses a bare catch that discards the exception, so the report says only 'observer-fault' and the real fixed diagnostic code never reaches the operator; surface a bounded reason without exposing addresses, bytes or raw exceptions (UiCompatibilityError already restricts to fixed codes). (2) CLIENT REVIEW: the live client image 818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114 is not in SupportsClientImage (only 544ab726.../r13-current and d410a246.../r15-archived), so both the C# gate and tools/w101_ui_tree.py profile_for() refused with client-build-unreviewed. Read-only scan of the installed exe found both known root-entry signatures present but CURRENT_SCRATCH_PATTERN absent, so it is not a byte-identical build. Will independently scan and verify root-entry + scratch signatures against the reviewed profile and add the hash ONLY if the evidence verifies; never infer registers/offsets. Extending owned_paths as each file is touched. AUTHORITY: source edits on owned paths plus offline build/test in the serialized slot. NOT AUTHORIZED: live hooks, input dispatch, installed-file writes, network, new dependencies, commits outside owned paths. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
       "release_note": "Complete 2026-11-18: resolved swallowed diagnostic exception in W101FactsSession by introducing SafeDiagnosticReason and updating W101FactsCycle to propagate raw.Code. Tested with two new unit tests in W101FactsMapperTests (12 passed in 47 ms). Conducted primary-source binary inspection of installed WizardGraphicalClient.exe (size: 57,099,416 bytes, SHA-256: 818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114, RootWindowHook offset 0x189340b, scratch offset 0x17ea860 / 4161-byte ret), registering and pinning it in profile_for(), tools/fixtures/w101_ui_tree_review.json (worker SHA-256: c95ce587855186a13bdb23783e7ab2ea37a8cbe022f2802f22f0a552da745d34), W101UiTreeOperation.SupportsClientImage, and associated test suites (tools/tests/test_w101_ui_tree.py: 83 tests OK in 30.3s; W101ForegroundAdmissionTests: 6 passed). All C# and Python quality gates (whitespace, analyzers, black, compileall, text encoding, board checks) verified clean with 0 errors/warnings. Released evidence in docs/coordination/results/W101-CLIENT-REVIEW-83.md."
     },
     {
@@ -7019,6 +6971,21 @@
         "crates/maelstrom-fallback/src/bin/maelstrom-goal-plan.rs"
       ],
       "notes": "Green full workspace: add platform serde/windows feature deps, adapt stale IntentDecomposer callers, accept unsupported contributor goals as empty candidate plans. cargo test --workspace green."
+    },
+    {
+      "task_id": "OFFLINE-UI-PIN-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "tools/fixtures/w101_ui_tree_review.json",
+        "tools/tests/test_w101_ui_profile_self_check.py",
+        "tools/tests/test_w101_ui_tree.py",
+        "tools/w101_ui_profile_self_check.py",
+        "tools/w101_ui_tree.py",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs"
+      ],
+      "notes": "Relayed current UI worker-pin fixes from the shared checkout into this isolated integration branch; Python suite green. Shared checkout files were not modified."
     }
   ]
 }

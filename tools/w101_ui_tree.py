@@ -37,7 +37,7 @@ NAVIGATION_READERS = {
     "w101_moving_pose": "59c279dde2a8e97d03e0fc1823d7fbb85528c85803a9bffc73abec4dd45eb4b6",
 }
 IDENTITY_READER_SHA256 = (
-    "52929165b01c3f5a7793f68cc2219436df83809c8bc8752156908059f92da09e"
+    "4ffcda7b211133edb07c5e0353a48469cfd83197dd13ced059bdde5efd5e145b"
 )
 MAX_NODES = 384
 MAX_DEPTH = 16
@@ -112,10 +112,21 @@ ARCHIVED_LAYOUT_IMAGE_SHA256 = (
 REVIEWED_BUILD_20261118_SHA256 = (
     "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114"
 )
+# Owner-accepted 2026-11-24, NOT reviewed: the owner asked for the patched client to be usable. No decompile
+# diff or offset review exists for this image. It borrows the r13-current profile only to reach the
+# worker's own byte-signature checks (root-signature, root-instruction, scratch-signature), which still fail
+# closed before any write if the patch moved the hook. Combat/identity readers keep their own per-build gates.
+OWNER_ACCEPTED_BUILD_20261124_SHA256 = (
+    "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960"
+)
 
 
 def profile_for(image):
-    if image in (CURRENT_IMAGE_SHA256, REVIEWED_BUILD_20261118_SHA256):
+    if image in (
+        CURRENT_IMAGE_SHA256,
+        REVIEWED_BUILD_20261118_SHA256,
+        OWNER_ACCEPTED_BUILD_20261124_SHA256,
+    ):
         return "r13-current", CURRENT_ROOT_ENTRY, 4100
     if image == ARCHIVED_LAYOUT_IMAGE_SHA256:
         return "r15-archived", bytes.fromhex("49 8b 8f d8 00 00 00"), 3900
@@ -302,10 +313,10 @@ def validate_request(request):
         raise ValueError("Invalid owner stream identity")
     if (
         type(stream_seconds) is not int
-        or not 0 <= stream_seconds <= 3
+        or not (0 <= stream_seconds <= 3 or (stream_seconds == 55 and request.get("includeQuestContext") is True and request.get("durationSeconds") == 3))
         or (stream_seconds and not request.get("includePoseContext"))
     ):
-        raise ValueError("Moving stream requires pose opt-in and 1 through 3 seconds")
+        raise ValueError("Unsupported pose stream duration or context")
     duration = request.get("durationSeconds")
     if type(duration) is not int or not 1 <= duration <= 60:
         raise ValueError("Bound UI observation to 1 through 60 seconds")
@@ -462,6 +473,29 @@ class RootScope:
         self.restored = True
 
 
+COMBAT_DUEL_ANCHOR_MAX_TICKS = 120 * 10_000_000
+
+
+def combat_duel_continuity(anchor, duel, now):
+    """Carry a freshly re-read phase, with its previous owner evidence kept separate."""
+    if (
+        anchor is None
+        or duel.get("status") != "matched"
+        or duel.get("duelId") != anchor["duelId"]
+        or anchor["wizardOwnerId"] not in duel.get("participantOwnerIds", [])
+        or type(duel.get("round")) is not int
+        or duel.get("round", -1) < anchor["round"]
+        or not 0 <= now - anchor["observedUtcTicks"] <= COMBAT_DUEL_ANCHOR_MAX_TICKS
+    ):
+        return None
+    return {
+        "wizardOwnerId": anchor["wizardOwnerId"],
+        "anchorUtcTicks": anchor["observedUtcTicks"],
+        "anchorRound": anchor["round"],
+        "duel": duel,
+    }
+
+
 class UiClient:
     def __init__(
         self,
@@ -482,6 +516,7 @@ class UiClient:
         self.include_combat_context = include_combat_context
         self.combat_reader = combat_reader_module() if include_combat_context else None
         self.duel_reader = duel_reader_module() if include_combat_context else None
+        self.combat_duel_anchor = None
         try:
             profile, entry, scratch_size = profile_for(target["imageSha256"])
         except UiCompatibilityError:
@@ -514,7 +549,10 @@ class UiClient:
         await self.scope.open()
 
     async def loading(self):
-        return await self.client.is_loading()
+        loading = await self.client.is_loading()
+        if loading is not False:
+            self.combat_duel_anchor = None
+        return loading
 
     async def tree(self):
         self.resource_acquired = common.utc_ticks()
@@ -553,7 +591,12 @@ class UiClient:
             if fields
             else []
         )
-        if self.duel_reader is not None and owners:
+        anchor = getattr(self, "combat_duel_anchor", None)
+        if anchor is not None:
+            anchor_age = self.resource_acquired - anchor["observedUtcTicks"]
+            if not 0 <= anchor_age <= COMBAT_DUEL_ANCHOR_MAX_TICKS:
+                self.combat_duel_anchor = anchor = None
+        if self.duel_reader is not None and (owners or anchor is not None):
             try:
                 from pymem.process import module_from_name
 
@@ -570,15 +613,45 @@ class UiClient:
                 duel = await self.duel_reader.read_duel_context(
                     read,
                     manager,
-                    owners,
+                    owners or [anchor["wizardOwnerId"]],
                     layout_id="deimos-development-df2283f",
                     client_image=self.image_sha256,
                     image_base=module.lpBaseOfDll,
                 )
                 if struct.unpack("<Q", await read(slot, 8))[0] != manager:
                     raise ValueError("Changed duel binding")
-                tree["duelCandidates"] = duel
+                continuation = combat_duel_continuity(
+                    anchor, duel, self.resource_acquired
+                )
+                if owners:
+                    tree["duelCandidates"] = duel
+                    players = [
+                        candidate
+                        for candidate in fields["participants"]
+                        if candidate["isPlayer"] is True
+                    ]
+                    if (
+                        duel["status"] == "matched"
+                        and duel["phase"] == "planning"
+                        and len(players) == 1
+                        and (players[0].get("health") or 0) > 0
+                        and len(fields["participants"]) == len(owners)
+                        and set(owners) == set(duel["participantOwnerIds"])
+                    ):
+                        self.combat_duel_anchor = {
+                            "wizardOwnerId": players[0]["ownerId"],
+                            "duelId": duel["duelId"],
+                            "round": duel["round"],
+                            "observedUtcTicks": self.resource_acquired,
+                        }
+                    elif continuation is None:
+                        self.combat_duel_anchor = None
+                elif continuation is not None:
+                    tree["duelContinuityCandidate"] = continuation
+                else:
+                    self.combat_duel_anchor = None
             except (ValueError, OSError, KeyError, AttributeError):
+                self.combat_duel_anchor = None
                 tree["duelCandidates"] = None
         return tree
 
@@ -1678,6 +1751,7 @@ def combat_context(tree):
         controls=controls,
         fieldCandidates=tree.get("combatFieldCandidates"),
         duelCandidates=tree.get("duelCandidates"),
+        duelContinuityCandidate=tree.get("duelContinuityCandidate"),
     )
 
 
@@ -2311,6 +2385,16 @@ async def observe(request, factory, identity, stop, emit, prepare=lambda: None):
                         result["resourceCandidate"] = dict(
                             status="unknown", reason="stats-candidate-unavailable"
                         )
+                if request.get("movingPoseSeconds") == 55:
+                    # UI observations precede the teaching interval. Only loading is fresh.
+                    result.update(
+                        loading=None,
+                        observedUtcTicks=common.utc_ticks(),
+                        states=dict.fromkeys(STATES), stableStates=dict.fromkeys(STATES),
+                        statesObservedUtcTicks=0, questContext=None, stableQuestContext=None,
+                        interactionTitle=None, stableInteractionTitle=None,
+                        combatContext=None, danceEntryContext=None,
+                    )
                 await asyncio.wait_for(client.close(), 3)
                 result.update(cleanupConfirmed=True, hookRestored=True)
                 if stop():
