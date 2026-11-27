@@ -994,5 +994,11 @@ public class MaelstromUnifiedHostTests
         var allowed = await router.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest("custom.bazaar.buy"));
         Assert.True(allowed.Executed);
         Assert.Equal("bazaar-ready", allowed.Reason);
+
+        // 4. Built-in onboard.route capability converts routes directly through router
+        var onboarded = await router.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest(
+            "onboard.route", Context: "Krokotopia", RouteInput: "1, 2, 0, Oasis\n3, 4"));
+        Assert.True(onboarded.Executed);
+        Assert.Equal("onboarded:2-nodes", onboarded.Reason);
     }
 }

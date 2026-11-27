@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using ProjectMaelstrom.Data;
+using ProjectMaelstrom.Onboarding;
 using ProjectMaelstrom.Utilities;
 using ProjectMaelstrom.Vision;
 
@@ -25,7 +26,9 @@ internal sealed record CapabilityRequest(
     double Confidence = 0.90,
     Func<ContextAnchor, int, bool>? DispatchAtAnchor = null,
     Func<int, bool>? UntilSatisfied = null,
-    bool AllowVlm = false);
+    bool AllowVlm = false,
+    string? RouteInput = null,
+    string RouteFormat = "auto");
 
 internal sealed record CapabilityOutcome(
     bool Executed,
@@ -84,6 +87,7 @@ internal sealed class MaelstromCapabilityRouter
 {
     private readonly MaelstromDataHub _hub;
     internal MaelstromCapabilityRegistry Registry { get; } = new();
+    internal OnboardingRegistry Onboarding { get; } = new();
 
     internal MaelstromCapabilityRouter(MaelstromDataHub hub)
     {
@@ -120,6 +124,10 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("learn.distill", "Learning", false, "Crop and register a Tier 2 template patch from a normalized point."),
             (req, borrow, _, _) => Task.FromResult(RouteLearnDistill(req, borrow)));
+
+        Registry.Register(
+            new("onboard.route", "Onboarding", false, "Import JSON/CSV/custom waypoints into native RouteBundle nodes."),
+            (req, borrow, _, _) => Task.FromResult(RouteOnboardWaypoints(req, borrow)));
     }
 
     internal async Task<CapabilityOutcome> DispatchAsync(CapabilityRequest request, CancellationToken token = default)
@@ -194,6 +202,14 @@ internal sealed class MaelstromCapabilityRouter
             req.UntilSatisfied);
 
         return new(loopResult.Satisfied, req.Capability, loopResult.Reason, _hub.Borrow(), loopResult);
+    }
+
+    private CapabilityOutcome RouteOnboardWaypoints(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.RouteInput))
+            return new(false, req.Capability, "missing-route-input", borrow);
+        var bundle = Onboarding.ImportRoute(req.RouteInput, req.RouteFormat, req.Context);
+        return new(true, req.Capability, $"onboarded:{bundle.Nodes.Count}-nodes", borrow, bundle);
     }
 
     private CapabilityOutcome RouteLearnDistill(CapabilityRequest req, DataBorrow borrow)
