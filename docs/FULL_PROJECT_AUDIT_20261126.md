@@ -133,3 +133,10 @@ post-patch gate, board check). It does **not** edit the build script or copy fil
 owner decides what to add. 3/3 tests; real script smoke reports no missing files, exit 0. G11
 actually packaging those tools still needs coordination because the build script is owned by
 another agent.
+
+## Post-audit remediation 4b — DONE (2026-11-26)
+
+`tools/path_navigator.py` is now explicitly labeled **RESEARCH-ONLY / NOT HOST-ADOPTED** in its
+module and class docstrings, with discoverable `STATUS` and `SHARED_ROUTE_CONTRACT` constants
+pointing at `tools/waypoint_contract.py`. No behavior changed; the third steering stack is now
+unambiguously a research plugin, not a live authority. 6/6 PathNavigator tests green.

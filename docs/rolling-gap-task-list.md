@@ -94,3 +94,4 @@ G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f
 - Trace auto-attach (root, 2026-11-26): scheduler assigns root trace/span IDs; caller traces preserved; 5138 tests green.
 - Neutral waypoint contract (root, 2026-11-26): `tools/waypoint_contract.py` cross-language route format; 3/3 tests; no steering rewiring.
 - Package manifest audit (root, 2026-11-26): `tools/check_desktop_package.py` read-only gap report; 3/3 tests; build script untouched.
+- PathNavigator labeled research-only (root, 2026-11-26): explicit banner + shared-route pointer; 6/6 tests; no behavior change.
