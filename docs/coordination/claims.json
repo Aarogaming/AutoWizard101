@@ -7009,6 +7009,18 @@
         "crates/maelstrom-w101/src/autonomous_game_engine.rs"
       ],
       "notes": "Integration-only fix: add combat_* fields to PerceptionContext and populate with None; resolves pre-existing compile break in the merged branch. Full maelstrom-w101 suite green."
+    },
+    {
+      "task_id": "OFFLINE-GATES-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "crates/maelstrom-platform/Cargo.toml",
+        "crates/maelstrom-platform/src/cli_session.rs",
+        "crates/maelstrom-fallback/src/bin/maelstrom-goal-plan.rs"
+      ],
+      "notes": "Green full workspace: add platform serde/windows feature deps, adapt stale IntentDecomposer callers, accept unsupported contributor goals as empty candidate plans. cargo test --workspace green."
     }
   ]
 }

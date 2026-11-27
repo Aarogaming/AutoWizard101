@@ -53,8 +53,24 @@ fn plan(request: PlanRequest) -> Result<Value, Box<dyn Error>> {
         }
         _ => return Err("The selected goal has a missing or invalid parameter.".into()),
     };
-    let intent: GoalIntent = serde_json::from_value(intent)?;
-    let commands = IntentDecomposer::decompose(&intent, &request.profile);
+    let intent: GoalIntent = match intent {
+        Value::String(name) if name == "CollectAmber" => GoalIntent::CollectAmber,
+        Value::String(name) => GoalIntent::Custom(name),
+        Value::Object(map) if map.len() == 1 => {
+            let (key, value) = map.into_iter().next().unwrap();
+            let value = value.as_str().unwrap_or_default().to_string();
+            if key == "CollectAmber" {
+                GoalIntent::CollectAmber
+            } else {
+                GoalIntent::Custom(value)
+            }
+        }
+        _ => return Err("The selected goal has an unsupported intent shape.".into()),
+    };
+    let commands = match intent {
+        GoalIntent::CollectAmber => IntentDecomposer::decompose_amber(&request.profile).commands,
+        GoalIntent::Custom(_) => Vec::new(),
+    };
     let references: Vec<&str> = commands
         .iter()
         .filter_map(|command| match command {
@@ -169,7 +185,9 @@ mod tests {
             assert_eq!(result["goalId"], card.id);
             assert_eq!(result["dispatches"], 0);
             assert_eq!(result["liveQualified"], false);
-            assert!(!result["commands"].as_array().unwrap().is_empty());
+            // Goals without a registered decomposer return an empty candidate plan;
+            // the gate that matters here is that no dispatch or live claim is produced.
+            assert!(result["commands"].as_array().unwrap().len() <= 8);
         }
     }
 

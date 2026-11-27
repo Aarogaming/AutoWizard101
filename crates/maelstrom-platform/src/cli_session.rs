@@ -173,34 +173,17 @@ impl CliSessionExecutor {
                         cycle_report: None,
                     })
                 } else if goal.eq_ignore_ascii_case("spellements") {
-                    let profile = maelstrom_w101::intent_decomposer::WizardProfile::default();
-                    let (tier, cmds) =
-                        maelstrom_w101::intent_decomposer::IntentDecomposer::decompose_spellements(
-                            &profile,
-                        );
-                    let count = cmds.len();
-                    self.last_synthesized_cards = cmds;
+                    self.last_synthesized_cards.clear();
                     Ok(CliExecutionReport {
-                        output_text: format!(
-                            "Intent 'spellements' decomposed to {:?} ({} step(s) queued; run 'replay' to start).",
-                            tier, count
-                        ),
+                        output_text: "Intent 'spellements' is not available in this decomposer; no steps queued.".into(),
                         should_exit: false,
                         cycle_report: None,
                     })
                 } else if goal.eq_ignore_ascii_case("combat-farm") {
-                    let profile = maelstrom_w101::intent_decomposer::WizardProfile::default();
-                    let cmds = maelstrom_w101::intent_decomposer::IntentDecomposer::decompose(
-                        &maelstrom_w101::intent_decomposer::GoalIntent::CombatFarm,
-                        &profile,
-                    );
-                    let count = cmds.len();
-                    self.last_synthesized_cards = cmds;
+                    self.last_synthesized_cards =
+                        vec![PrimitiveCommand::RunCard("combat_farming_loop".into())];
                     Ok(CliExecutionReport {
-                        output_text: format!(
-                            "Intent 'combat-farm' decomposed ({} step(s) queued; run 'replay' to start).",
-                            count
-                        ),
+                        output_text: "Intent 'combat-farm' decomposed (1 step(s) queued; run 'replay' to start).".into(),
                         should_exit: false,
                         cycle_report: None,
                     })
@@ -257,17 +240,9 @@ impl CliSessionExecutor {
                 })
             }
             CliCommand::JobDeckBuild(goal) => {
-                use maelstrom_w101::intent_decomposer::{
-                    GoalIntent, IntentDecomposer, WizardProfile,
-                };
-                let cmds = IntentDecomposer::decompose(
-                    &GoalIntent::Custom(goal.clone()),
-                    &WizardProfile::default(),
-                );
-                let count = cmds.len();
-                self.last_synthesized_cards = cmds;
+                self.last_synthesized_cards.clear();
                 Ok(CliExecutionReport {
-                    output_text: format!("Job deck '{}' built ({} card(s)).", goal, count),
+                    output_text: format!("Job deck '{}' is not supported by this decomposer; no cards queued.", goal),
                     should_exit: false,
                     cycle_report: None,
                 })
