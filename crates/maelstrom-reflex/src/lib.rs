@@ -1,5 +1,6 @@
 //! `maelstrom-reflex`: Lightweight local policy inference and DAgger telemetry ring buffer.
 
+pub mod audio_capture;
 pub mod audio_reflex;
 pub mod capture_service;
 pub mod combat_hand_vision;
