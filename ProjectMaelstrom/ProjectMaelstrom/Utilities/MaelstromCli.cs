@@ -353,7 +353,8 @@ internal static class MaelstromCli
         if (command is "navigation-probe" or "navigation-visit")
         {
             navigationKey = Required("--key");
-            if (navigationKey is not ("W" or "S" or "A" or "D" or "HOME" or "END") ||
+            var diagnostic = command == "navigation-probe" && navigationKey is ("W-background" or "W-foreground");
+            if (!diagnostic && navigationKey is not ("W" or "S" or "A" or "D" or "HOME" or "END") ||
                 !int.TryParse(Required("--pulse-ms"), NumberStyles.None, CultureInfo.InvariantCulture, out pulseMs) || pulseMs < (untilInteraction is not null ? 0 : 1) || pulseMs > (untilInteraction is not null ? 30000 : walkUntilLoading ? 15000 : assistedHold ? 3000 : 300) || assistedHold && navigationKey is not ("W" or "S"))
                 throw new ArgumentException("Navigation teaching requires W, A or D and a 1–300 millisecond pulse.");
         }
@@ -517,7 +518,7 @@ internal static class MaelstromCli
                     moduleObserve = "module-observe requires selected identity, --enable-client-observation and --enable-ui-tree. One UI-tree reading followed by current game-only capture and local OCR; no input or navigation. Records candidate prompt, menu controls and cleanup evidence without qualifying gameplay.",
                     autoAttach = "module-observe and idle-cycle accept --auto-attach-w101 in place of the identity flags. Each invocation selects one visible Wizard101 window and pins its exact process identity. Missing or ambiguous windows return exit 2 before client access.",
                     idleCycle = "idle-cycle additionally requires --enable-module-actions and W101 foreground. --cycle-mode round-trip (default) wakes from verified Idle, returns to Idle and checks again under the same owner. A fresh Options view can admit one additional Idle click. wake leaves Idle and closes Options; idle enters or verifies Idle and checks again. Loading pauses and takeover stops. No movement, purchases or quest progression.",
-                    navigationProbe = "navigation-probe requires the same observation/action opt-ins, --key W|A|D and --pulse-ms 1..300. One explicitly selected teaching pulse with before/after evidence; no automatic pathfinding or arrival claim. W101 must be foreground, awake and outside menus/dialogue/loading.",
+                    navigationProbe = "For one measured W use --key W-background or W-foreground, with --pulse-ms 1..150. navigation-probe requires the same observation/action opt-ins, --key W|A|D and --pulse-ms 1..300. One explicitly selected teaching pulse with before/after evidence; no automatic pathfinding or arrival claim. W101 must be foreground, awake and outside menus/dialogue/loading.",
                     navigationVisit = "navigation-visit owns wake, one teaching pulse and return to Idle within 85 seconds. W101 must already be foreground in native Idle. No route arrival is inferred.",
                     idleRecovery = "navigation-visit: --idle-retries 0..2 (default 2), --resume-after-quiet true|false (default false), --quiet-seconds 2..10 (default 2). Retries use fresh Idle observations within 40 seconds. Quiet recovery resumes only cleanup, never gameplay. Escape, cancellation and uncertain cleanup stop input.",
                     conversation = "quest-conversation requires all three observation opt-ins, --enable-quest-actions and --selection <json>. Up to 12 selected dialogue pages by default, 60 seconds; changed pages required between Space pulses; verify a new objective after closing. Stops on desktop activity. No navigation, combat or Idle cleanup.",
@@ -582,18 +583,25 @@ internal static class MaelstromCli
                     await using var host = new JobDeckHost(subscriberRoot, scheduler);
                     var subscriber = new W101ObservationSubscriber(streamDir);
                     var events = new List<StructuredObservationEvent>();
-                    var deadline = DateTime.UtcNow.AddSeconds(options.DurationSeconds);
+                    using var watchCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    watchCts.CancelAfter(TimeSpan.FromSeconds(options.DurationSeconds));
                     var reason = "duration-limit";
-                    while (!token.IsCancellationRequested && DateTime.UtcNow < deadline)
+                    try
+                    {
+                        await subscriber.WatchAsync(batch =>
+                        {
+                            events.AddRange(batch);
+                            if (options.StopFile != null && File.Exists(options.StopFile))
+                            {
+                                reason = "cancelled";
+                                watchCts.Cancel();
+                            }
+                        }, host, options.LogJsonl, watchCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!token.IsCancellationRequested)
                     {
                         if (options.StopFile != null && File.Exists(options.StopFile))
-                        {
                             reason = "cancelled";
-                            break;
-                        }
-                        var batch = subscriber.PollStructured(host, options.LogJsonl);
-                        if (batch.Count > 0) events.AddRange(batch);
-                        await Task.Delay(50, token).ConfigureAwait(false);
                     }
                     if (Directory.Exists(subscriberRoot)) try { Directory.Delete(subscriberRoot, true); } catch { }
                     var latestFacts = events.LastOrDefault(e => e.Facts is not null)?.Facts;
