@@ -100,7 +100,9 @@ internal interface IFairgroundsGamePlayer
 /// records its board so a player can be built from the frames.</summary>
 internal static class W101FairgroundsPlayers
 {
-    private static readonly IFairgroundsGamePlayer[] Players = [new SkullRidersPlayer(), new DoodleDougPlayer()];
+    // Pointer games join only once calibrated (reader, replay timing, qualified pointer adapter).
+    private static readonly IFairgroundsGamePlayer[] Players =
+        [new SkullRidersPlayer(), new DoodleDougPlayer(), .. W101FairgroundsPointerCalibrations.All.Select(c => new PointerGamePlayer(c))];
 
     private sealed class DoodleDougPlayer : IFairgroundsGamePlayer
     {
