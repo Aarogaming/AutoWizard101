@@ -7281,6 +7281,18 @@
         "crates/maelstrom-reflex/src/template_finder.rs"
       ],
       "notes": "Offline parity test for the previously uncalled button-row locator; predicate now receives B,G,R,A as documented. No capture or live input."
+    },
+    {
+      "task_id": "CORE-SEAM-PARITY-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "tools/fixtures/core_seam_parity_v1.json",
+        "crates/maelstrom-core/tests/core_seam_parity.rs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/CoreSeamParityTests.cs"
+      ],
+      "notes": "Read-only cross-language parity tests for data-hub epoch/staleness, IPC JSON-line framing and pack manifest shape. No production wiring or live work."
     }
   ]
 }
