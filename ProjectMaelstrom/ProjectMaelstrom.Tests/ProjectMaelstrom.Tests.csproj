@@ -38,4 +38,8 @@
     <None Include="..\..\tools\fixtures\game_packs\dodge-context-v12\pack.json" Link="TestData\DodgeContextV12\pack.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- MaelstromNavigation: physically relocated navigation tests; namespaces unchanged. -->
+  <ItemGroup>
+    <Compile Include="..\..\MaelstromNavigation\bridge\csharp\tests\*.cs" Link="Navigation\%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

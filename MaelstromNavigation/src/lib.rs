@@ -1,0 +1,21 @@
+//! MaelstromNavigation — one game-neutral Rust core for routes, steering, influences and arrival.
+//!
+//! All inputs are candidate evidence supplied by the caller. This crate sends no input, opens no
+//! client handle and never claims a live outcome; it only computes bounded, explainable results.
+
+pub mod arrival;
+pub mod geometry;
+pub mod influence;
+pub mod planner;
+pub mod steering;
+
+pub use arrival::{
+    evaluate as evaluate_arrival, ArrivalContract, ArrivalKind, ArrivalObservation, ArrivalResult,
+};
+pub use geometry::{EvidenceGrade, Route, Waypoint};
+pub use influence::{
+    velocity_influences, DirectionField, DirectionFieldOptions, DirectionInfluence,
+    DirectionResolution, VelocityObstacle,
+};
+pub use planner::{choose_connector, route_legs, visited_zones, ConnectorCandidate, ZoneGraph};
+pub use steering::{Pose2D, PurePursuit, SteeringCommand};

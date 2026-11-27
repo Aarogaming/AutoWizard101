@@ -1850,6 +1850,7 @@ dependencies = [
  "maelstrom-core",
  "maelstrom-platform",
  "maelstrom-w101",
+ "serde_json",
 ]
 
 [[package]]
@@ -1868,6 +1869,10 @@ dependencies = [
  "toml",
  "uuid",
 ]
+
+[[package]]
+name = "maelstrom-navigation"
+version = "0.1.0"
 
 [[package]]
 name = "maelstrom-platform"

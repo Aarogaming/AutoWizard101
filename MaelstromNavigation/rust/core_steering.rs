@@ -400,9 +400,8 @@ impl PurePursuitController {
         let curvature = (2.0 * sin_alpha) / dist;
         let abs_alpha = alpha.abs();
 
-        let scaled_forward_ms = ((self.forward_cadence_ms as f64)
-            * cur.speed_scale.clamp(0.15, 1.0))
-        .round() as u32;
+        let scaled_forward_ms =
+            ((self.forward_cadence_ms as f64) * cur.speed_scale.clamp(0.15, 1.0)).round() as u32;
 
         if abs_alpha > self.turn_in_place_threshold_rad {
             let turn_ms = ((abs_alpha / self.turn_rate_rad_per_sec) * 1000.0) as u32;
