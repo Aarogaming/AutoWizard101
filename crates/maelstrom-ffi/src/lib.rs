@@ -22,9 +22,12 @@ use maelstrom_platform::PlatformError;
 #[cfg(windows)]
 use maelstrom_platform::{WinScreenCapturer, WinWindowTracker, WindowsFocusController};
 use maelstrom_w101::autonomous_game_engine::AutonomousEngineConfig;
+use maelstrom_w101::combat_deck_builder::{CombatDeckBuilder, SpellInventoryEntry};
 use maelstrom_w101::combat_turn_evaluator::{
     CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState, MagicSchool,
 };
+use maelstrom_w101::deck_profile_manager::DeckCardEntry;
+use maelstrom_w101::intent_decomposer::WizardProfile;
 
 struct FfiNoopBackend;
 impl RawInputBackend for FfiNoopBackend {
@@ -762,6 +765,66 @@ pub unsafe extern "C" fn maelstrom_evaluate_combat_options_json(
         .unwrap_or(std::ptr::null_mut())
 }
 
+fn plan_deck_from_json(raw: &str) -> Result<String, String> {
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "request must be a JSON object".to_string())?;
+    let profile: WizardProfile = obj
+        .get("profile")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let tag: maelstrom_core::goap::DeckProfileTag = obj
+        .get("tag")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or(maelstrom_core::goap::DeckProfileTag::MobAoE);
+    let unlocked: Vec<SpellInventoryEntry> = obj
+        .get("unlocked")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let current_deck: Vec<DeckCardEntry> = obj
+        .get("current_deck")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let plan = CombatDeckBuilder::synthesize_from_unlocked(&profile, tag, &unlocked, &current_deck);
+    serde_json::to_string(&plan).map_err(|e| e.to_string())
+}
+
+/// Synthesizes a lean combat `DeckProfile` and removal-first `DeckDiffOp[]` via `CombatDeckBuilder`.
+/// Accepts JSON `{ profile?, tag?, unlocked?, current_deck? }` and returns JSON `DeckBuildPlan`
+/// or `{"error":"..."}` (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_plan_deck_json(request_json: *const c_char) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match plan_deck_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// Executes a single CLI command line against the handle. Caller must free returned string with `maelstrom_free_string`.
 ///
 /// # Safety
@@ -1140,6 +1203,16 @@ mod tests {
             assert!(
                 opts_out.contains("Pass"),
                 "expected Pass option: {opts_out}"
+            );
+
+            let deck_req = CString::new(r#"{"tag":"MobAoE"}"#).unwrap();
+            let deck_ptr = maelstrom_plan_deck_json(deck_req.as_ptr());
+            assert!(!deck_ptr.is_null());
+            let deck_out = CStr::from_ptr(deck_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(deck_ptr);
+            assert!(
+                deck_out.contains("target_deck"),
+                "unexpected deck plan: {deck_out}"
             );
 
             maelstrom_destroy(h);
