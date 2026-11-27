@@ -6439,10 +6439,9 @@
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "crates/maelstrom-platform/src/host_telemetry.rs",
-        "crates/maelstrom-platform/Cargo.toml",
         "crates/maelstrom-fallback/src/maelstrom_bridge.rs"
       ],
-      "notes": "2026-11-25 Phase 1 done: read-only C# snapshot ingestion into PlatformRuntimeRunner via first-party maelstrom-fallback dep (no new external dep, no cycle). 2/2 telemetry tests, platform suite green, workspace check clean, CLI smoke. AUTHORITY: code+tests. NOT AUTHORIZED: live pipe/hook, combat field reads, live runs."
+      "notes": "2026-11-25 Phase 1 done: read-only C# snapshot ingestion into PlatformRuntimeRunner via first-party maelstrom-fallback dep (no new external dep, no cycle). 2/2 telemetry tests, platform suite green, workspace check clean, CLI smoke. AUTHORITY: code+tests. NOT AUTHORIZED: live pipe/hook, combat field reads, live runs. Cargo/cli path transferred to OFFLINE-GATES-01."
     },
     {
       "task_id": "RUST-PHASE3-PREP-01",
