@@ -71,13 +71,12 @@
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101DeckbookOverlay.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101GoalCardsTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101DeckbookOverlayTests.cs",
-        "crates/maelstrom-fallback/src/bin/maelstrom-goal-plan.rs",
         "scripts/build_desktop.ps1",
         "PACKAGING.md",
         "docs/JOB_DECK.md",
         "docs/coordination/results/W101-GOAL-CARDS-01.md"
       ],
-      "notes": "Put every contributor GoalIntent into the existing native catalog as an editable offline planning card. Reuse root-owned resource/artwork and selector scope from W101-COACH-TRANSITION-REPLAY-01, deck editor from DANCE-CAPTURE-82, and Workshop from CARD-PROTOTYPE-81. Add a default emblem and shared per-card artwork library. Keep contributor intent source read-only. Wire the Rust planner through the existing scheduler and optional Rust preview packaging. Check native and Rust parity and one isolated CLI deck. No game input."
+      "notes": "Put every contributor GoalIntent into the existing native catalog as an editable offline planning card. Reuse root-owned resource/artwork and selector scope from W101-COACH-TRANSITION-REPLAY-01, deck editor from DANCE-CAPTURE-82, and Workshop from CARD-PROTOTYPE-81. Add a default emblem and shared per-card artwork library. Keep contributor intent source read-only. Wire the Rust planner through the existing scheduler and optional Rust preview packaging. Check native and Rust parity and one isolated CLI deck. No game input. Goal-plan path transferred to OFFLINE-GATES-01."
     },
     {
       "task_id": "W101-COACH-TRANSITION-REPLAY-01",
