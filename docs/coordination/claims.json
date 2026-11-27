@@ -7388,9 +7388,22 @@
       "workstream_id": "W101-COMBAT",
       "owner": "root",
       "state": "active",
-      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101BattleCardReplay.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101BattleCardReplayTests.cs",
-        "docs/coordination/results/W101-BATTLE-CARD-COACH-REPLAY-01.md"],
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101BattleCardReplay.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101BattleCardReplayTests.cs",
+        "docs/coordination/results/W101-BATTLE-CARD-COACH-REPLAY-01.md"
+      ],
       "notes": "Coordinator integrates saved-fight planner mode in JobDeckRoutines.cs, JobDeck.cs and Program.cs under shared root ownership. Offline scheduler only."
+    },
+    {
+      "task_id": "NAV-HOST-PARITY-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "MaelstromNavigation/bridge/csharp/tests/NativeNavigationBridgeCorpusTests.cs"
+      ],
+      "notes": "Offline C# host parity over the saved waypoint corpus with explicit native-absent assertions. No live input or game access."
     }
   ]
 }
