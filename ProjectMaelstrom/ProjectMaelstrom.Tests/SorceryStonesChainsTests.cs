@@ -60,6 +60,76 @@ public sealed class SorceryStonesChainsTests(ITestOutputHelper output)
         Assert.Equal(0, move.FollowUpValue);
     }
 
+    [Fact]
+    public void WithNoClearAvailableItSetsUpTheBestChainInsteadOfWaiting()
+    {
+        var board = Board("00000", "00000", "00000", "00022", "01021", "13411", "23122");
+        var move = SorceryStonesBoard.Plan(board, settled: true);
+        Assert.NotNull(move);
+        Assert.True(move.Setup);
+        Assert.Equal((4, 3), (move.Row, move.LeftColumn));
+        Assert.Equal(9, move.FollowUpValue);   // the swap it enables next is a 2-wave chain
+        Assert.Equal(0, move.PredictedWaves);
+    }
+
+    [Fact]
+    public void TakesASetupOnlyWhenItClearlyBeatsClearingNow()
+    {
+        var beats = SorceryStonesBoard.Plan(Board("00000", "00000", "00000", "04404", "03343", "44223", "12342"), settled: true);
+        Assert.True(beats!.Setup);                 // next chain worth 6 (540) against a 3-stone clear (300)
+        Assert.Equal((4, 2), (beats.Row, beats.LeftColumn));
+        var loses = SorceryStonesBoard.Plan(Board("00000", "00000", "00000", "00003", "03032", "33143", "44132"), settled: true);
+        Assert.False(loses!.Setup);                // worth 4 (360): better, but not by the 150% margin
+        Assert.Equal(300, loses.Score);            // a 3-stone clear now (two tie; scan order takes the first)
+    }
+
+    [Fact]
+    public void NeverSetsUpWhenTheStackIsNearTheTopOrBlocksAreOnTheBoard()
+    {
+        Assert.Null(SorceryStonesBoard.Plan(Board("00022", "01021", "13411", "23122"), settled: true));        // danger
+        Assert.Null(SorceryStonesBoard.Plan(Board("00000", "00000", "#0000", "00022", "01021", "13411", "23122"), settled: true));
+    }
+
+    private static readonly string[] SetupBoard = ["00000", "00000", "00000", "00022", "01021", "13411", "23122"];
+
+    private static SorceryStonesGridObservation Observation(double stamp, char hash, float originY, string[] rows)
+    {
+        Size geometry = new(480, 360);
+        var frame = new ModuleVisualFrame(new(hash, 64), stamp, geometry, new("w101", "480x360", "stones"), "manual-annotation");
+        return new(frame, new SorceryStonesVisualGrid(geometry, new(100, originY), new(30, 30), 7, 5), Board(rows));
+    }
+
+    [Theory]
+    [InlineData("swapped", 82, true)]
+    [InlineData("swapped-score-unread", null, true)]
+    [InlineData("score-rose", 130, false)]
+    [InlineData("not-swapped", 82, false)]
+    [InlineData("extra-change", 82, false)]
+    public void VerifiesASetupOnlyAsTheExactSwappedBoardWithNoScore(string scenario, int? afterScore, bool expected)
+    {
+        var earlier = Observation(100, 'a', 100, SetupBoard);
+        var baseline = Observation(160, 'b', 97, SetupBoard);
+        var proposal = Assert.IsType<SorceryStonesSwapEvidence>(SorceryStonesSwapGate.Propose(earlier, baseline, 170));
+        Assert.True(proposal.Move.Setup);
+        string[] seen = scenario switch
+        {
+            "not-swapped" => SetupBoard,
+            "extra-change" => ["00000", "00000", "00000", "00022", "01012", "13412", "23122"],
+            _ => ["00000", "00000", "00000", "00022", "01012", "13411", "23122"]
+        };
+        var after = Observation(490, 'c', 94, seen);
+        var confirmed = Observation(552, 'd', 92, seen);
+        var receipt = new RoutineReceipt("setup-1", SorceryStonesSwapGate.SwapActionId, 180, true, true);
+        var score = scenario == "swapped-score-unread" ? (int?)null : 82;
+        var outcome = SorceryStonesSwapGate.Verify(proposal, receipt.ProposalId, receipt, new(baseline, score, 4),
+            new(after, afterScore, 4), new(confirmed, afterScore, 4), 560, scoreOptional: true);
+        Assert.Equal(expected, outcome is not null);
+        if (outcome is null) return;
+        Assert.True(outcome.Setup);
+        Assert.Equal(0, outcome.ClearWaves);
+        Assert.Equal(afterScore, outcome.AfterScore);
+    }
+
     /// <summary>The chain simulator must agree with the cascade replay the live verifier already uses
     /// (ResolveOrdinarySwap) on every planned swap: same final board and same number of waves.</summary>
     [Fact]

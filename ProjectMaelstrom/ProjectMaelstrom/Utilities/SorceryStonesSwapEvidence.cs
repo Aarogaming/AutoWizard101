@@ -8,7 +8,7 @@ internal sealed record SorceryStonesScoredGrid(SorceryStonesGridObservation Grid
 
 internal sealed record SorceryStonesSwapOutcome(string ProposalId, int? BeforeScore, int? AfterScore,
     double ReleaseToObservationMs, ModuleVisualFrame Frame, ModuleVisualFrame ConfirmationFrame, int ClearWaves,
-    int IncomingRows = 0);
+    int IncomingRows = 0, bool Setup = false);
 
 /// <summary>Admits a replay proposal using two recent reads in the same rising board.</summary>
 internal static class SorceryStonesSwapGate
@@ -98,6 +98,9 @@ internal static class SorceryStonesSwapGate
         rise += incoming * pitch;
         var confirmedRise = basis.Grid.TopLeft.Y - confirmed.Grid.TopLeft.Y + incoming * pitch;
         var verifiedScore = W101MinigameResultReader.AgreedScoreIncrease(before.Score, after.Score, confirmation.Score);
+        // A setup clears nothing, so its evidence is an unchanged score (and the exact swapped board below).
+        var setup = proposal.Move.Setup;
+        int? unchangedScore = before.Score is { } held && after.Score == held && confirmation.Score == held ? held : null;
         if (string.IsNullOrWhiteSpace(expectedProposalId) || receipt.ProposalId != expectedProposalId ||
             receipt.ActionId != SwapActionId || !receipt.Accepted || !receipt.InputReleased ||
             !double.IsFinite(receipt.TimeMs) || !double.IsFinite(nowMs) || !double.IsFinite(admitted) ||
@@ -113,7 +116,8 @@ internal static class SorceryStonesSwapGate
             confirmedRise < -1 || confirmedRise >= pitch / 2 ||
             !AgreeOnRisingBoard(outcome, confirmed, confirmationIntervalMs) ||
             before.Level is not (> 0) || before.Level != after.Level || after.Level != confirmation.Level ||
-            !scoreOptional && verifiedScore is null) return null;
+            !scoreOptional && (setup ? unchangedScore is null : verifiedScore is null) ||
+            setup && verifiedScore is not null) return null;
 
         var planned = SorceryStonesBoard.Plan(basis.Stones, settled: true);
         if (planned is null || !SameSwap(planned, proposal.Move) ||
@@ -122,6 +126,7 @@ internal static class SorceryStonesSwapGate
         var clearWaves = 1;
         if (basis.Stones.Any(row => row.Any(stone => stone.State == SorceryStoneState.Blocked)))
         {
+            if (setup) return null;
             if (incoming != 0) return null;
             // Continue to verify only single clears when the board includes opaque blocks.
             var cleared = planned.Matches.ToHashSet();
@@ -140,6 +145,9 @@ internal static class SorceryStonesSwapGate
             clearWaves = settled.ClearWaves;
         }
 
+        if (setup)
+            return clearWaves == 0 ? new(receipt.ProposalId, unchangedScore, unchangedScore, delay, outcome.Frame, confirmed.Frame,
+                0, incoming, Setup: true) : null;
         return new(receipt.ProposalId, verifiedScore.HasValue ? before.Score : null, verifiedScore,
             delay, outcome.Frame, confirmed.Frame, clearWaves, incoming);
     }

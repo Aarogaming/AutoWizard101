@@ -70,6 +70,19 @@ internal static class SorceryStonesChains
         return (now, followUp, now.Value * 100 + followUp * FollowUpPercent);
     }
 
+    /// <summary>A setup is taken over the best clear only when worth this much more (percent): it gives nothing
+    /// now and the stack keeps rising while the chain it prepares waits for the next move.</summary>
+    internal const int SetupMarginPercent = 150;
+
+    /// <summary>Value of a non-clearing swap: the best chain the next move can make on the board it leaves.
+    /// Swapping two ordinary stones moves nothing else (no gravity), so the board after it is exact.</summary>
+    internal static int SetupValue(byte[] cells, int width, int row, int column)
+    {
+        var board = (byte[])cells.Clone();
+        Swap(board, width, row, column);
+        return BestClear(board, width);
+    }
+
     /// <summary>Best single-swap chain value on a settled board (0 when no swap clears).</summary>
     internal static int BestClear(byte[] cells, int width)
     {

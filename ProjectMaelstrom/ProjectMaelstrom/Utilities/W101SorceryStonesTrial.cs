@@ -171,7 +171,8 @@ internal static class W101SorceryStonesTrial
                             admittedAtMs: admittedAtMs, scoreOptional: true) is { } verified)
                         {
                             outcome = verified;
-                            reason = verified.AfterScore.HasValue ? "scoring-swap-verified" : "board-clear-verified-score-unknown";
+                            reason = verified.Setup ? "setup-swap-verified" :
+                                verified.AfterScore.HasValue ? "scoring-swap-verified" : "board-clear-verified-score-unknown";
                             break;
                         }
                         outcomeFrame = current;
@@ -211,7 +212,7 @@ internal static class W101SorceryStonesTrial
                 lastObservedScore = outcomeFrame?.Score, lastObservedLevel = outcomeFrame?.Level });
             if (outcome is null) break;
             verifiedMoves++;
-            if (outcome.AfterScore.HasValue) scoredMoves++;
+            if (outcome.AfterScore.HasValue && !outcome.Setup) scoredMoves++;
             nextEvidenceAfter = outcome.ConfirmationFrame.CapturedMs;
             lastVerifiedScore = outcome.AfterScore;
         }

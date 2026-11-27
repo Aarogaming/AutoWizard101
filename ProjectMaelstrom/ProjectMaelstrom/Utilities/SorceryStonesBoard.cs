@@ -10,7 +10,11 @@ internal readonly record struct SorceryStone(SorceryStoneState State, int Color 
 /// <summary>A planned swap. Matches is the first wave; PredictedWaves/ChainValue come from the full cascade
 /// and FollowUpValue from the best clearing reply on the board it leaves (SorceryStonesChains).</summary>
 internal sealed record SorceryStoneSwap(int Row, int LeftColumn, (int Row, int Column)[] Matches, int HighestStackRelief,
-    int PredictedWaves = 1, int ChainValue = 0, int FollowUpValue = 0, int Score = 0);
+    int PredictedWaves = 1, int ChainValue = 0, int FollowUpValue = 0, int Score = 0)
+{
+    /// <summary>A setup clears nothing now: it only arranges stones for the chain FollowUpValue predicts next.</summary>
+    internal bool Setup => Matches.Length == 0;
+}
 
 /// <summary>Ranks horizontal swaps of ordinary adjacent stones in a settled, rising grid. Survival first when
 /// the highest stack is in the top third of the board (relieve it, then the best chain); otherwise the
@@ -53,7 +57,10 @@ internal static class SorceryStonesBoard
         var danger = highest < DangerRows(height);
         var cells = SorceryStonesChains.Encode(board);
         var predictGravity = !board.Any(row => row.Any(stone => stone.State == SorceryStoneState.Blocked));
-        SorceryStoneSwap? best = null;
+        // Setups (swaps that clear nothing but prepare a chain) only away from danger and only where the
+        // whole board can be predicted (no blocked stones).
+        var setups = !danger && predictGravity;
+        SorceryStoneSwap? best = null, setup = null;
         for (int row = 0; row < height; row++)
             for (int column = 0; column < width - 1; column++)
             {
@@ -67,14 +74,23 @@ internal static class SorceryStonesBoard
                 FindLines(board, row, column + 1, left, matched);
                 board[row][column] = left;
                 board[row][column + 1] = right;
-                if (matched.Count == 0) continue;
+                if (matched.Count == 0)
+                {
+                    if (!setups) continue;
+                    var next = SorceryStonesChains.SetupValue(cells, width, row, column);
+                    if (next > 0 && (setup is null || next > setup.FollowUpValue))
+                        setup = new(row, column, [], 0, 0, 0, next, next * SorceryStonesChains.FollowUpPercent);
+                    continue;
+                }
                 int relief = matched.Count(cell => top[cell.Column] == highest && cell.Row < contiguousEnd[cell.Column]);
                 var (now, followUp, score) = SorceryStonesChains.Evaluate(cells, width, row, column, predictGravity);
                 var candidate = new SorceryStoneSwap(row, column, matched.OrderBy(cell => cell.Row).ThenBy(cell => cell.Column).ToArray(),
                     relief, now.Waves, now.Value, followUp, score);
                 if (best is null || Better(candidate, best, danger)) best = candidate;
             }
-        return best;
+        // With no clear available a setup is the only progress; otherwise it must clearly beat the best clear.
+        return setup is not null && (best is null || (long)setup.Score * 100 > (long)best.Score * SorceryStonesChains.SetupMarginPercent)
+            ? setup : best;
     }
 
     // Strictly better only, so the first swap in scan order wins ties and re-planning is deterministic.
