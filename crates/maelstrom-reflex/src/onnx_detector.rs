@@ -1,5 +1,6 @@
-//! `onnx_detector`: Local ONNX UI/entity bounding-box decoder and optional
-//! dynamic-loaded `ort` session runner for `5–15 ms` on-device inference.
+//! `onnx_detector`: pure decoder for normalized ONNX UI/entity bounding-box rows plus
+//! a runtime availability probe. No inference session runner is wired yet; keeping that
+//! path absent avoids claiming an unqualified 5-15 ms host integration.
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UiDetectionBox {
@@ -60,5 +61,28 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].class_id, 3);
         assert!((hits[0].confidence - 0.92).abs() < 1e-5);
+    }
+
+    #[test]
+    fn rejects_short_strides_and_non_finite_confidence() {
+        assert!(decode_detection_rows(&[], 6, 0.5).is_empty());
+        assert!(decode_detection_rows(&[0.1; 5], 6, 0.5).is_empty());
+        assert!(decode_detection_rows(&[0.1; 12], 5, 0.5).is_empty());
+        let nan_row = [0.5, 0.5, 0.1, 0.1, f32::NAN, 1.0];
+        let infinite_row = [0.5, 0.5, 0.1, 0.1, f32::INFINITY, 1.0];
+        let rows: Vec<f32> = nan_row.into_iter().chain(infinite_row).collect();
+        assert!(decode_detection_rows(&rows, 6, 0.5).is_empty());
+    }
+
+    #[test]
+    fn clamps_geometry_and_negative_class_ids() {
+        let rows = [-1.0, 2.0, 3.0, -2.0, 0.90, -4.0];
+        let hits = decode_detection_rows(&rows, 6, 0.5);
+        assert_eq!(1, hits.len());
+        assert_eq!(0.0, hits[0].cx);
+        assert_eq!(1.0, hits[0].cy);
+        assert_eq!(1.0, hits[0].width);
+        assert_eq!(0.0, hits[0].height);
+        assert_eq!(0, hits[0].class_id);
     }
 }

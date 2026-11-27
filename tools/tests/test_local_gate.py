@@ -168,6 +168,35 @@ class LocalGateTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             local_gate.main(["--only", "rust,banana"])
 
+    def test_ci_board_claim_and_response_gates_are_available(self):
+        self.assertEqual(
+            ("rust", "dotnet", "python", "board", "claims", "response", "encoding"),
+            local_gate.CHECKS,
+        )
+        board, _ = local_gate.commands("board", False, Path("C:/tmp"))
+        self.assertEqual(
+            board[0][1:],
+            [
+                "tools/check_project_board.py",
+                "--allow-missing-local",
+                "--strict-claims",
+            ],
+        )
+        claims, _ = local_gate.commands("claims", False, Path("C:/tmp"))
+        self.assertEqual(claims[0][1:], ["tools/check_claim_evidence.py", "--strict"])
+        response, _ = local_gate.commands("response", False, Path("C:/tmp"))
+        self.assertEqual(
+            response[0][1:], ["tools/check_response_format.py", "--strict"]
+        )
+
+    def test_full_python_builds_the_navigation_bridge_for_ctypes_tests(self):
+        lines, env = local_gate.commands("python", True, Path("C:/tmp"))
+        self.assertEqual(lines[0][1:], ["-m", "compileall", "-q", "tools"])
+        self.assertEqual(lines[1][:4], ["cargo", "build", "-p", "maelstrom-navigation"])
+        self.assertIn("--offline", lines[1])
+        self.assertEqual(lines[-1][:3], [sys.executable, "-m", "unittest"])
+        self.assertEqual("target", env["CARGO_TARGET_DIR"])
+
 
 if __name__ == "__main__":
     unittest.main()

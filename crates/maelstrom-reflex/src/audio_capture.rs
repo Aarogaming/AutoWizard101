@@ -1,4 +1,6 @@
-//! `audio_capture`: Live `cpal` audio-device enumeration and PCM-to-Goertzel cue bridge.
+//! `audio_capture`: pure PCM-to-Goertzel cue helper plus a diagnostic default-input probe.
+//! The probe is not a capture owner and is not invoked by tests or production; live audio
+//! capture remains with the existing single-owner desktop bridge.
 
 use cpal::traits::{DeviceTrait, HostTrait};
 
@@ -10,7 +12,8 @@ pub struct AudioInputInfo {
     pub channels: u16,
 }
 
-/// Lists available default audio input configuration without failing if no mic/loopback exists.
+/// Diagnostic-only default-input configuration lookup. This does not open, hold or read a device
+/// and is not used by production capture; the desktop bridge remains the single audio owner.
 pub fn probe_default_audio_input() -> Option<AudioInputInfo> {
     let host = cpal::default_host();
     let device = host.default_input_device()?;
@@ -61,8 +64,18 @@ mod tests {
             "expected strong 880Hz Goertzel energy, got {hit}"
         );
         assert!(miss < 1.0, "expected low 440Hz energy, got {miss}");
+    }
 
-        // Probe must never panic even on headless runners without an audio device.
-        let _ = probe_default_audio_input();
+    #[test]
+    fn rejects_empty_or_invalid_pcm_inputs_without_touching_devices() {
+        assert_eq!(0.0, detect_pcm_cue_energy(&[], 16_000.0, 880.0));
+        assert_eq!(0.0, detect_pcm_cue_energy(&[0.0; 32], 0.0, 880.0));
+        assert_eq!(0.0, detect_pcm_cue_energy(&[0.0; 32], 16_000.0, 0.0));
+        assert_eq!(0.0, detect_pcm_cue_energy(&[0.0; 32], -16_000.0, 880.0));
+    }
+
+    #[test]
+    fn reports_zero_energy_for_silence() {
+        assert_eq!(0.0, detect_pcm_cue_energy(&[0.0; 512], 16_000.0, 880.0));
     }
 }

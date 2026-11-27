@@ -133,9 +133,13 @@ internal sealed class MaelstromDataHub : IDisposable
         lock (_ownerGate)
         {
             _latestVision = ev;
-            if (!string.IsNullOrWhiteSpace(ev.Location))
+            // Unknown/idle-world are vision fallbacks, not grounded location facts.
+            var location = ev.Location;
+            if (!string.IsNullOrWhiteSpace(location) &&
+                !location.Equals("unknown", StringComparison.OrdinalIgnoreCase) &&
+                !location.Equals("idle-world", StringComparison.OrdinalIgnoreCase))
             {
-                _location = ev.Location;
+                _location = location;
                 _grounded = true;
             }
             _metaTags = ev.MetaTags;

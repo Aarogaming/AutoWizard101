@@ -541,7 +541,17 @@ impl DomainSubsystem for CombatSessionOrchestrator {
         }
     }
     fn step(&mut self, ctx: &PerceptionContext<'_>, supervisor: &DispatchSupervisor) -> SubsystemStepResult {
-        let s = self.step(ctx.now_ms, ctx.in_combat, ctx.health_ratio, None, None, None, None, supervisor, ctx.verified);
+        let s = self.step(
+            ctx.now_ms,
+            ctx.in_combat,
+            ctx.health_ratio,
+            ctx.combat_pips,
+            ctx.combat_hand,
+            ctx.combat_player,
+            ctx.combat_enemies,
+            supervisor,
+            ctx.verified,
+        );
         SubsystemStepResult { events: s.events, consumed_tick: true, telemetry: self.telemetry() }
     }
     fn stop(&mut self) -> Vec<InputEvent> {
