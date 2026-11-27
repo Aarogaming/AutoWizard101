@@ -1,10 +1,12 @@
 """Local gate tests (offline; commands are recorded, never run)."""
 
+import io
 import json
 import subprocess
 import time
 import sys
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -219,6 +221,28 @@ class LocalGateTests(unittest.TestCase):
         finally:
             local_gate.git_output = original
         self.assertEqual(["bbb2222"], [m["commit"] for m in missing])
+
+    def test_default_audit_exempts_history_older_than_the_stamping_hook(self):
+        original = local_gate.git_output
+        calls = []
+
+        def fake(*args, keep_index=False):
+            calls.append(args)
+            if args[:2] == ("log", "--diff-filter=A"):
+                return "hook\n"
+            if args[0] == "show":
+                return "2026-11-27T11:33:00-05:00"
+            return ""
+
+        local_gate.git_output = fake
+        try:
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(0, local_gate.main(["--audit"]))
+        finally:
+            local_gate.git_output = original
+        listing = [c for c in calls if c[0] == "log" and "--no-merges" in c][0]
+        self.assertIn("--since=2026-11-27T11:33:00-05:00", listing)
+        self.assertEqual("hook..HEAD", listing[-1])
 
     def _tree(self, files):
         import tempfile

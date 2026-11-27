@@ -424,11 +424,15 @@ def stamp(message_file):
     return 0
 
 
-def audit(revisions):
-    """Commits in `revisions` (non-merge) without a Local-Gate trailer."""
+def audit(revisions, since=None):
+    """Commits in `revisions` (non-merge) without a Local-Gate trailer.
+
+    `since` (a committer timestamp) drops older commits: a merge can bring in branch history
+    committed before the stamping hook existed, which no hook could have stamped."""
+    options = ["--no-merges"] + ([f"--since={since}"] if since else [])
     lines = git_output(
         "log",
-        "--no-merges",
+        *options,
         "--format=%h%x09%an%x09%(trailers:key=Local-Gate,valueonly,separator=;)%x09%s",
         revisions,
     ).splitlines()
@@ -625,9 +629,15 @@ def main(argv=None):
             added = git_output(
                 "log", "--diff-filter=A", "--format=%H", "--", ".githooks/commit-msg"
             ).splitlines()
-            # Commits after the one that added the stamping hook (that commit predates its own stamp).
+            # Commits after the one that added the stamping hook (that commit predates its own stamp),
+            # committed no earlier than it: merged-in branch history older than the hook is exempt.
+            since = None
+            if added:
+                since = git_output("show", "-s", "--format=%cI", added[-1]).strip()
             args.audit = f"{added[-1]}..HEAD" if added else "HEAD~1..HEAD"
-        missing = audit(args.audit)
+            missing = audit(args.audit, since=since)
+        else:
+            missing = audit(args.audit)
         for row in missing:
             print(f"UNGATED  {row['commit']}  {row['author']}  {row['subject']}")
         print(
