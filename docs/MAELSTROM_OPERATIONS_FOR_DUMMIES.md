@@ -45,15 +45,18 @@ Claude what you want, Claude runs the command, and Claude reports what happened.
 ## What works now
 
 - Window and status checks.
+- `facts-subscribe`: read-only subscriber that tails an active capture's `ui-observations.jsonl` stream (zero game contact, no `scheduler.lock` needed) and writes timestamped `.events.jsonl` + `DataService` facts.
 - `module-observe`: one quick look at what the game shows (Idle, prompts, quest objective). No key presses.
 - Quest-only `ui-tree-watch`: objective, prompts and Idle/loading state over 15-60 seconds.
 - Screen recordings (video, optional your own key presses, optional quest info). They never press anything.
 - `idle-cycle --cycle-mode idle` is ready to try: if you are already in Idle it presses nothing; otherwise one Escape
   and one click on Idle. Not yet run on this build.
+- Offline dataset export (`python tools/export_vision_training_dataset.py`): turns saved captures into `dataset.jsonl` + `manifest.json` for Wizard101 or generic RPGs. See [MaelstromVision](MAELSTROM_VISION.md) and [Codex live handoff](CODEX_LIVE_HANDOFF_VISION_HUB.md).
 
 ## Typical requests you can make
 
 - "Check the game is ready" → windows, hash, status (no game contact).
+- "Subscribe to the active capture" → `facts-subscribe` (no game contact, safe alongside an active recording).
 - "Take a look at the game" → one `module-observe`.
 - "Record me questing" → screen + your keys + quest info; loading screens split the recording into segments.
 - "Put me in Idle" → `idle-cycle` (needs the game in front and your hands off).
