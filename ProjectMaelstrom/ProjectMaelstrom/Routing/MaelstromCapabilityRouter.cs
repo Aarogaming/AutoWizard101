@@ -170,6 +170,10 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("progression.evaluate", "Progression", false, "Evaluate Tutorial-to-Endgame progression action via Rust ProgressionSupervisor FFI."),
             (req, borrow, _, _) => Task.FromResult(RouteProgressionEvaluate(req, borrow)));
+
+        Registry.Register(
+            new("inventory.plan-cleanup", "Inventory", false, "Plan gear upgrades, banking, Bazaar/quick-sell, and gold-cap sinks via Rust InventoryManager FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteInventoryPlanCleanup(req, borrow)));
     }
 
     internal async Task<CapabilityOutcome> DispatchAsync(CapabilityRequest request, CancellationToken token = default)
@@ -360,6 +364,16 @@ internal sealed class MaelstromCapabilityRouter
         string decisionJson = MaelstromRustBridge.EvaluateProgressionJson(req.CombatTurnRequestJson);
         bool ok = !string.IsNullOrWhiteSpace(decisionJson) && !decisionJson.Contains("\"error\"", StringComparison.Ordinal);
         return new(ok, req.Capability, ok ? "evaluated-progression" : "progression-eval-failed", borrow, decisionJson);
+    }
+
+    private CapabilityOutcome RouteInventoryPlanCleanup(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-inventory-request-json", borrow);
+
+        string planJson = MaelstromRustBridge.PlanInventoryJson(req.CombatTurnRequestJson);
+        bool ok = !string.IsNullOrWhiteSpace(planJson) && !planJson.Contains("\"error\"", StringComparison.Ordinal);
+        return new(ok, req.Capability, ok ? "planned-inventory-cleanup" : "inventory-plan-failed", borrow, planJson);
     }
 
     private CapabilityOutcome RouteLearnDistill(CapabilityRequest req, DataBorrow borrow)

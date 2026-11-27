@@ -31,6 +31,7 @@ pub mod fishing_domain;
 pub mod fishing_session_orchestrator;
 pub mod gardening_session_orchestrator;
 pub mod intent_decomposer;
+pub mod inventory_manager;
 pub mod ladder_interlock_engine;
 pub mod minigame_domain;
 #[path = "../../../MaelstromNavigation/rust/w101_navigation_session_orchestrator.rs"]

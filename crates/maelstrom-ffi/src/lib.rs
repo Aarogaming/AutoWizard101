@@ -884,6 +884,62 @@ pub unsafe extern "C" fn maelstrom_evaluate_progression_json(
         .unwrap_or(std::ptr::null_mut())
 }
 
+fn plan_inventory_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::inventory_manager::{InventoryManager, InventorySnapshot};
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let (mgr, snap): (InventoryManager, InventorySnapshot) = if let Some(obj) = val.as_object() {
+        if obj.contains_key("snapshot") {
+            let m: InventoryManager = obj
+                .get("manager")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|e| e.to_string())?
+                .unwrap_or_default();
+            let s: InventorySnapshot = obj
+                .get("snapshot")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|e| e.to_string())?
+                .unwrap_or_default();
+            (m, s)
+        } else {
+            (
+                InventoryManager::default(),
+                serde_json::from_value(val).map_err(|e| e.to_string())?,
+            )
+        }
+    } else {
+        return Err("request must be a JSON object".to_string());
+    };
+    let plan = mgr.plan_cleanup(&snap);
+    serde_json::to_string(&plan).map_err(|e| e.to_string())
+}
+
+/// Plans gear upgrades, protected banking, Bazaar/quick-sell liquidation, and gold-cap sinks
+/// via `InventoryManager::plan_cleanup`. Returns JSON `InventoryCleanupPlan` or `{"error":"..."}`
+/// (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_plan_inventory_json(request_json: *const c_char) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match plan_inventory_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// Executes a single CLI command line against the handle. Caller must free returned string with `maelstrom_free_string`.
 ///
 /// # Safety
@@ -1285,6 +1341,19 @@ mod tests {
             assert!(
                 prog_out.contains("CompleteTutorialPrompt"),
                 "unexpected progression decision: {prog_out}"
+            );
+
+            let inv_req = CString::new(
+                r#"{"current_gold":49000,"max_gold":50000,"items":[{"item_id":"t1","name":"Junk","category":"Trash"}]}"#,
+            )
+            .unwrap();
+            let inv_ptr = maelstrom_plan_inventory_json(inv_req.as_ptr());
+            assert!(!inv_ptr.is_null());
+            let inv_out = CStr::from_ptr(inv_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(inv_ptr);
+            assert!(
+                inv_out.contains("GoldSinkPurchase"),
+                "unexpected inventory plan: {inv_out}"
             );
 
             maelstrom_destroy(h);
