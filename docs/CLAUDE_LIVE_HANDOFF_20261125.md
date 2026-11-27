@@ -88,6 +88,8 @@ still governs every live run. Details and evidence: `docs/FULL_PROJECT_AUDIT_202
   --exemplars <dir> --build <client-build-sha256> --output <candidates.json>` joins ORB+RANSAC with
   temporal tracks and emits the exact candidate shape `DetectionQualificationService` reads.
   Dependencies are disjoint per channel; the native challenger qualifies — this tool never does.
+  Serialization is shared with `tools/detection_contract.py`, which also normalizes Diego,
+  conjuration and C# exemplar predictions into the same candidate shape.
 - `OperationScheduler.Submit` auto-attaches a root `TraceContext` when the caller supplies none;
   caller traces are preserved. Receipts now always carry `traceId`/`spanId` for run evidence.
 - `tools/waypoint_contract.py` exchanges routes between C# `PathPoint`, Rust `Vec2D` and Python

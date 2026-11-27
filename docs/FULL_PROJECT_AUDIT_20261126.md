@@ -140,3 +140,14 @@ another agent.
 module and class docstrings, with discoverable `STATUS` and `SHARED_ROUTE_CONTRACT` constants
 pointing at `tools/waypoint_contract.py`. No behavior changed; the third steering stack is now
 unambiguously a research plugin, not a live authority. 6/6 PathNavigator tests green.
+
+## Post-audit remediation 7 — DONE (2026-11-26)
+
+`tools/detection_contract.py` gives the four visual detectors a shared candidate shape matching
+native `DetectionQualificationService.ReadSaved` (label, source, nonblank evidence dependencies,
+frameId, buildSha256, confidence, observedAtMs). Adapters cover ORB+RANSAC, temporal tracks, Diego
+exemplar detections, conjuration slot evidence and C# `VisualStateRecognizer` predictions; all
+require caller-supplied frame/build/clock facts and fail closed on invalid values. `recognition_pipeline.py`
+now emits through that contract instead of duplicating serialization. 4/4 contract tests, 2/2
+pipeline tests; saved-frame smoke still produces both channels (3 detections). No detector was
+rewired and nothing is qualified here — the native challenger remains admission authority.
