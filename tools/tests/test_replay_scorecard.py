@@ -1,0 +1,373 @@
+"""Offline tests for tools/replay_scorecard.py."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+TOOLS = ROOT / "tools"
+sys.path.insert(0, str(TOOLS))
+
+from replay_scorecard import (  # noqa: E402
+    SCHEMA_VERSION,
+    ReportError,
+    main,
+    score_report,
+)
+
+MISSING = object()
+
+
+def make_case(
+    case_id: str,
+    encounter_id: str,
+    *,
+    expected: object = MISSING,
+    recommended: str | None = None,
+    actual: str | None = None,
+    override: bool = False,
+    outcome: str = "unknown",
+    counterfactual: bool = False,
+) -> dict:
+    case = {"id": case_id, "encounterId": encounter_id}
+    if expected is not MISSING:
+        case["expectedAction"] = expected
+    case.update(
+        {
+            "recommendedAction": recommended,
+            "actualAction": actual,
+            "override": override,
+            "outcome": outcome,
+            "counterfactual": counterfactual,
+        }
+    )
+    return case
+
+
+def make_report(cases: list[dict]) -> dict:
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "source": "synthetic test",
+        "snapshotRevision": "snap-test",
+        "packRevision": "pack-test",
+        "cases": cases,
+    }
+
+
+class ReplayScorecardTests(unittest.TestCase):
+    def test_all_labeled_correct_passes(self) -> None:
+        cases = [
+            make_case(
+                f"case-{index}",
+                f"fight-{index % 2}",
+                expected="fire-dragon",
+                recommended="fire-dragon",
+                actual="fire-dragon",
+                outcome="verified",
+            )
+            for index in range(20)
+        ]
+        result = score_report(make_report(cases))
+
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["reasons"], [])
+        self.assertEqual(result["totalCases"], 20)
+        self.assertEqual(result["observedCases"], 20)
+        self.assertEqual(result["scoredCases"], 20)
+        self.assertEqual(result["unscoredCases"], 0)
+        self.assertEqual(result["labeledCoverage"], 1.0)
+        self.assertEqual(result["distinctEncounterCount"], 2)
+        self.assertEqual(result["correct"], 20)
+        self.assertEqual(result["accuracyOnLabeledCases"], 1.0)
+        self.assertEqual(result["verifiedOutcomes"], 20)
+        self.assertTrue(result["provenanceComplete"])
+
+    def test_unlabeled_cases_are_unscored_and_hold(self) -> None:
+        cases = [
+            make_case(
+                "labeled",
+                "fight-1",
+                expected="a",
+                recommended="a",
+                actual="a",
+                outcome="verified",
+            )
+        ]
+        cases.extend(make_case(f"unlabeled-{index}", "fight-1") for index in range(99))
+        result = score_report(make_report(cases))
+
+        self.assertEqual(result["status"], "HOLD")
+        self.assertEqual(result["scoredCases"], 1)
+        self.assertEqual(result["unscoredCases"], 99)
+        self.assertAlmostEqual(result["labeledCoverage"], 0.01)
+        self.assertTrue(any("labeled cases" in reason for reason in result["reasons"]))
+        self.assertTrue(
+            any("labeled coverage" in reason for reason in result["reasons"])
+        )
+
+    def test_wrong_and_withheld_recommendations_are_scored(self) -> None:
+        cases = [
+            make_case(
+                "wrong-action",
+                "fight-1",
+                expected="a",
+                recommended="b",
+                actual="b",
+                outcome="unknown",
+            ),
+            make_case(
+                "withheld-correct",
+                "fight-1",
+                expected=None,
+                recommended=None,
+                actual=None,
+                outcome="n/a",
+            ),
+            make_case(
+                "withheld-wrong",
+                "fight-2",
+                expected="a",
+                recommended=None,
+                actual=None,
+                outcome="unknown",
+            ),
+            make_case(
+                "acted-when-withhold-expected",
+                "fight-2",
+                expected=None,
+                recommended="a",
+                actual="a",
+                outcome="unknown",
+            ),
+        ]
+        result = score_report(
+            make_report(cases),
+            min_labeled_cases=4,
+            min_labeled_coverage=1.0,
+            min_accuracy=0.25,
+        )
+
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["scoredCases"], 4)
+        self.assertEqual(result["correct"], 1)
+        self.assertEqual(result["wrong"], 3)
+        self.assertEqual(result["withheldCorrect"], 1)
+        self.assertEqual(result["withheldWrong"], 1)
+        self.assertEqual(result["accuracyOnLabeledCases"], 0.25)
+
+    def test_missing_expected_action_is_unscored(self) -> None:
+        result = score_report(
+            make_report([make_case("no-label", "fight-1", recommended="a")]),
+            min_labeled_cases=0,
+            min_labeled_coverage=0.0,
+        )
+
+        self.assertEqual(result["status"], "HOLD")
+        self.assertEqual(result["scoredCases"], 0)
+        self.assertEqual(result["unscoredCases"], 1)
+        self.assertIsNone(result["accuracyOnLabeledCases"])
+        self.assertTrue(any("no labeled" in reason for reason in result["reasons"]))
+
+    def test_counterfactual_cases_are_excluded_from_observed_metrics(self) -> None:
+        cases = [
+            make_case(
+                "observed",
+                "fight-1",
+                expected="a",
+                recommended="a",
+                actual="a",
+                outcome="verified",
+            ),
+            make_case(
+                "counterfactual",
+                "fight-9",
+                expected="a",
+                recommended="b",
+                actual=None,
+                outcome="n/a",
+                counterfactual=True,
+            ),
+        ]
+        result = score_report(
+            make_report(cases),
+            min_labeled_cases=1,
+            min_labeled_coverage=1.0,
+        )
+
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["totalCases"], 2)
+        self.assertEqual(result["observedCases"], 1)
+        self.assertEqual(result["counterfactualCases"], 1)
+        self.assertEqual(result["scoredCases"], 1)
+        self.assertEqual(result["distinctEncounters"], ["fight-1"])
+        self.assertEqual(result["verifiedOutcomes"], 1)
+
+    def test_override_and_outcome_counts(self) -> None:
+        cases = [
+            make_case(
+                "override",
+                "fight-1",
+                expected="a",
+                recommended="a",
+                actual="b",
+                override=True,
+                outcome="verified",
+            ),
+            make_case(
+                "unknown",
+                "fight-1",
+                expected="a",
+                recommended="a",
+                actual="a",
+                outcome="unknown",
+            ),
+            make_case(
+                "failed",
+                "fight-2",
+                expected="a",
+                recommended="a",
+                actual="a",
+                outcome="failed",
+            ),
+            make_case(
+                "not-applicable",
+                "fight-2",
+                expected="a",
+                recommended="a",
+                actual="a",
+                outcome="n/a",
+            ),
+        ]
+        result = score_report(make_report(cases), min_labeled_cases=4)
+
+        self.assertEqual(result["overrides"], 1)
+        self.assertEqual(result["verifiedOutcomes"], 1)
+        self.assertEqual(result["unknownOutcomes"], 1)
+        self.assertEqual(result["failedOutcomes"], 1)
+        self.assertEqual(result["naOutcomes"], 1)
+        self.assertEqual(result["actualActionMissing"], 0)
+
+    def test_malformed_reports_are_invalid(self) -> None:
+        bad_reports = [
+            {"schemaVersion": "wrong", "cases": []},
+            {"schemaVersion": SCHEMA_VERSION},
+            make_report([]),
+            make_report(
+                [
+                    make_case("dup", "fight-1"),
+                    make_case("dup", "fight-2"),
+                ]
+            ),
+            make_report(
+                [
+                    make_case(
+                        "bad-outcome",
+                        "fight-1",
+                        expected="a",
+                        recommended="a",
+                        outcome="maybe",
+                    )
+                ]
+            ),
+            make_report(
+                [
+                    make_case(
+                        "verified-without-action",
+                        "fight-1",
+                        expected="a",
+                        recommended="a",
+                        actual=None,
+                        outcome="verified",
+                    )
+                ]
+            ),
+            make_report(
+                [
+                    make_case(
+                        "counterfactual-verified",
+                        "fight-1",
+                        expected="a",
+                        recommended="a",
+                        actual="a",
+                        outcome="verified",
+                        counterfactual=True,
+                    )
+                ]
+            ),
+        ]
+        for index, report in enumerate(bad_reports):
+            with self.subTest(index=index):
+                with self.assertRaises(ReportError):
+                    score_report(report)
+
+    def test_cli_exit_codes_and_stdout_json(self) -> None:
+        script = TOOLS / "replay_scorecard.py"
+        valid_report = make_report(
+            [
+                make_case(
+                    "case-1",
+                    "fight-1",
+                    expected="a",
+                    recommended="a",
+                    actual="a",
+                    outcome="verified",
+                )
+            ]
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.json"
+            path.write_text(json.dumps(valid_report), encoding="utf-8")
+
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(script),
+                    str(path),
+                    "--min-labeled-cases",
+                    "1",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(completed.returncode, 0)
+            payload = json.loads(completed.stdout)
+            self.assertEqual(payload["status"], "PASS")
+            self.assertEqual(completed.stderr, "")
+
+            missing = subprocess.run(
+                [sys.executable, str(script), str(Path(tmp) / "missing.json")],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(missing.returncode, 2)
+            self.assertEqual(json.loads(missing.stdout)["status"], "INVALID")
+
+    def test_main_returns_hold_for_labeled_accuracy_below_threshold(self) -> None:
+        report = make_report(
+            [
+                make_case(
+                    "wrong",
+                    "fight-1",
+                    expected="a",
+                    recommended="b",
+                    actual="b",
+                    outcome="unknown",
+                )
+            ]
+        )
+        result = score_report(
+            report, min_labeled_cases=1, min_labeled_coverage=1.0, min_accuracy=1.0
+        )
+        self.assertEqual(result["status"], "HOLD")
+
+
+if __name__ == "__main__":
+    unittest.main()
