@@ -570,4 +570,90 @@ public class MaelstromUnifiedHostTests
         using (var g = System.Drawing.Graphics.FromImage(blank)) g.Clear(System.Drawing.Color.DimGray);
         Assert.Null(TemplateButtonFinder.Find(blank, template, "play-button"));
     }
+
+    [Fact]
+    public void ContextAnchorRegistry_AndScreenBoundedLoop_AdaptToResizeAndStopOnScreenPredicate()
+    {
+        using var template = new System.Drawing.Bitmap(24, 12);
+        using (var g = System.Drawing.Graphics.FromImage(template))
+        {
+            g.Clear(System.Drawing.Color.Navy);
+            g.FillRectangle(System.Drawing.Brushes.Gold, 3, 3, 18, 6);
+        }
+
+        System.Drawing.Bitmap MakeFrame(int w, int h, int bx, int by, int bw, int bh)
+        {
+            var bmp = new System.Drawing.Bitmap(w, h);
+            using var g = System.Drawing.Graphics.FromImage(bmp);
+            g.Clear(System.Drawing.Color.FromArgb(20, 20, 24));
+            g.DrawImage(template, new System.Drawing.Rectangle(bx, by, bw, bh));
+            return bmp;
+        }
+
+        var registry = new ContextAnchorRegistry();
+        long epoch = 1;
+        bool predicateMet = false;
+        int dispatched = 0;
+
+        // 1. Run loop at 320x180 -> resolves anchor, dispatches once, stops immediately when predicate becomes true
+        var result1 = ScreenBoundedActionLoop.Run(
+            context: "fairgrounds",
+            label: "play-button",
+            registry: registry,
+            captureFrame: () => MakeFrame(320, 180, 200, 120, 24, 12),
+            template: template,
+            currentEpoch: () => epoch,
+            isLoading: () => false,
+            dispatchAtAnchor: (anchor, _) =>
+            {
+                dispatched++;
+                Assert.InRange(anchor.PixelBounds.X, 198, 202);
+                predicateMet = true;
+                return true;
+            },
+            untilSatisfied: _ => predicateMet);
+
+        Assert.True(result1.Satisfied);
+        Assert.Equal("screen-predicate-satisfied", result1.Reason);
+        Assert.Equal(1, dispatched);
+        Assert.Equal(1, registry.Count);
+
+        // 2. Resolution changes to 640x360 and button moves/scales -> registry re-acquires automatically
+        predicateMet = false;
+        var result2 = ScreenBoundedActionLoop.Run(
+            context: "fairgrounds",
+            label: "play-button",
+            registry: registry,
+            captureFrame: () => MakeFrame(640, 360, 480, 260, 30, 15),
+            template: template,
+            currentEpoch: () => epoch,
+            isLoading: () => false,
+            dispatchAtAnchor: (anchor, _) =>
+            {
+                Assert.Equal(new System.Drawing.Size(640, 360), anchor.FrameSize);
+                Assert.InRange(anchor.PixelBounds.X, 476, 484);
+                predicateMet = true;
+                return true;
+            },
+            untilSatisfied: _ => predicateMet);
+
+        Assert.True(result2.Satisfied);
+        Assert.Equal(1, result2.StepsExecuted);
+
+        // 3. Loading screen starts -> loop aborts immediately without dispatching
+        var aborted = ScreenBoundedActionLoop.Run(
+            context: "fairgrounds",
+            label: "play-button",
+            registry: registry,
+            captureFrame: () => MakeFrame(640, 360, 480, 260, 30, 15),
+            template: template,
+            currentEpoch: () => epoch,
+            isLoading: () => true,
+            dispatchAtAnchor: (_, _) => true,
+            untilSatisfied: _ => false);
+
+        Assert.False(aborted.Satisfied);
+        Assert.Equal("aborted-loading-entered", aborted.Reason);
+        Assert.Equal(0, aborted.StepsExecuted);
+    }
 }

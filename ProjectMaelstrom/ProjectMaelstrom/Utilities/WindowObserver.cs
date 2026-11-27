@@ -68,8 +68,10 @@ internal sealed class WindowObserver : IAsyncDisposable
     private Direct3D11CaptureFramePool? _pool;
     private GraphicsCaptureSession? _session;
     private Windows.Graphics.SizeInt32 _size;
+    private readonly int _framePoolCapacity;
     private volatile bool _disposed;
     private long _nextHealthCheck;
+    public event Action<Size>? SizeChanged;
     public GameWindow Target { get; }
     public int Width => _size.Width;
     public int Height => _size.Height;
@@ -78,6 +80,7 @@ internal sealed class WindowObserver : IAsyncDisposable
     {
         Target = target;
         if (framePoolCapacity is < 2 or > 16) throw new ArgumentOutOfRangeException(nameof(framePoolCapacity));
+        _framePoolCapacity = framePoolCapacity;
         if (!GameWindows.IsCurrent(target)) throw new InvalidOperationException("That window has closed. Refresh and select the game again.");
         if (!GraphicsCaptureSession.IsSupported()) throw new NotSupportedException("Windows window capture is unavailable on this computer.");
         try
@@ -111,7 +114,7 @@ internal sealed class WindowObserver : IAsyncDisposable
                 frame = sender.TryGetNextFrame();
                 if (frame == null) return;
                 if (frame.ContentSize.Width != _size.Width || frame.ContentSize.Height != _size.Height)
-                    throw new InvalidOperationException("Game size changed. Reconnect to refresh the capture area.");
+                    RecreatePoolForSize(frame.ContentSize);
                 _surfaceReceiver(frame);
                 frame = null; // The receiver owns it.
             }
@@ -268,12 +271,22 @@ internal sealed class WindowObserver : IAsyncDisposable
             var frame = _pool!.TryGetNextFrame();
             if (frame != null && (frame.ContentSize.Width != _size.Width || frame.ContentSize.Height != _size.Height))
             {
+                var nextSize = frame.ContentSize;
                 frame.Dispose();
-                throw new InvalidOperationException("Game size changed. Reconnect to refresh the capture area.");
+                RecreatePoolForSize(nextSize);
+                return null;
             }
             return frame;
         }
         finally { _gate.Release(); }
+    }
+
+    private void RecreatePoolForSize(Windows.Graphics.SizeInt32 nextSize)
+    {
+        CheckSize(nextSize.Width, nextSize.Height);
+        _size = nextSize;
+        _pool!.Recreate(_device!, DirectXPixelFormat.B8G8R8A8UIntNormalized, _framePoolCapacity, _size);
+        SizeChanged?.Invoke(new Size(_size.Width, _size.Height));
     }
 
     private void ReturnPixels(byte[] pixels)
