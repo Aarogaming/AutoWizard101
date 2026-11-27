@@ -23,6 +23,13 @@ internal static class W101WorldGateVisit
             normalized.Contains("GOTOWORLD") && normalized.Contains("EXIT");
     }
 
+    internal static UnifiedRouteResult PlanWorldGateRoute(
+        string here, string destinationX, MaelstromRustBridge? rustBridge = null, double nowMs = 0) =>
+        MaelstromUnifiedHost.RouteHereTo(here, destinationX, rustBridge, nowMs);
+
+    internal static MaelstromUnifiedHost.SensorVoteSummary VerifyGateChannelAgreement(string memoryState, string visualState) =>
+        MaelstromUnifiedHost.VoteSensorChannels(memoryState, visualState);
+
     internal static PreparedDeckJob Prepare(WizwalkerSession session, WizwalkerLaunch launch, bool enabled, bool closeOnly = false, bool travelCurrent = false, W101TravelOptions? options = null)
     {
         options?.Validate();

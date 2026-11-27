@@ -3,6 +3,32 @@ using System.Runtime.InteropServices;
 
 namespace ProjectMaelstrom.Utilities
 {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MaelstromHotTelemetry
+    {
+        public ulong Sequence;
+        public double TimestampMs;
+        public double HealthRatio;
+        public double ManaRatio;
+        public double EnergyRegenPerMin;
+        public double EnergyEtaFullSec;
+        public double HomeCooldownSec;
+        public double CommonsCooldownSec;
+        public double SigilRemainingSec;
+        public uint Potions;
+        public uint TriggeredCount;
+        public uint Flags;
+        public uint RecommendedTickMs;
+        public ulong ReflexSkips;
+
+        public bool InCombat => (Flags & (1u << 0)) != 0;
+        public bool RecoveryActive => (Flags & (1u << 1)) != 0;
+        public bool HomeTeleportReady => (Flags & (1u << 2)) != 0;
+        public bool CommonsTeleportReady => (Flags & (1u << 3)) != 0;
+        public bool SigilActive => (Flags & (1u << 4)) != 0;
+        public bool IsClean => (Flags & (1u << 5)) != 0;
+    }
+
     /// <summary>
     /// P/Invoke bridge to the native Rust <c>maelstrom_ffi.dll</c> runtime.
     /// </summary>
@@ -85,6 +111,29 @@ namespace ProjectMaelstrom.Utilities
         private static extern IntPtr maelstrom_vote_sensor_channels(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string memoryState,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string visualState);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr maelstrom_ingest_ui_tree(
+            IntPtr handle,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string snapshotJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr maelstrom_poll_triggered_outputs(
+            IntPtr handle,
+            int drain);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr maelstrom_w101_timer_event(
+            IntPtr handle,
+            double nowMs,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string eventKind,
+            double valueA,
+            double valueB);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int maelstrom_read_hot_telemetry(
+            IntPtr handle,
+            out MaelstromHotTelemetry telemetry);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern void maelstrom_free_string(IntPtr ptr);
@@ -234,6 +283,50 @@ namespace ProjectMaelstrom.Utilities
 
         public static string VoteSensorChannels(string memoryState, string visualState) =>
             ReadAndFreeUtf8(maelstrom_vote_sensor_channels(memoryState ?? "Unknown", visualState ?? "Unknown"));
+
+        public string IngestUiTree(string snapshotJson)
+        {
+            if (_handle == IntPtr.Zero || string.IsNullOrWhiteSpace(snapshotJson))
+            {
+                return string.Empty;
+            }
+
+            return ReadAndFreeUtf8(maelstrom_ingest_ui_tree(_handle, snapshotJson));
+        }
+
+        public string PollTriggeredOutputs(bool drain = false)
+        {
+            if (_handle == IntPtr.Zero)
+            {
+                return "[]";
+            }
+
+            return ReadAndFreeUtf8(maelstrom_poll_triggered_outputs(_handle, drain ? 1 : 0));
+        }
+
+        public string NotifyW101TimerEvent(double nowMs, string eventKind, double valueA = 0, double valueB = 0)
+        {
+            if (_handle == IntPtr.Zero)
+            {
+                return "{}";
+            }
+
+            return ReadAndFreeUtf8(maelstrom_w101_timer_event(_handle, nowMs, eventKind ?? "snapshot", valueA, valueB));
+        }
+
+        public string GetW101TimersSnapshot(double nowMs) =>
+            NotifyW101TimerEvent(nowMs, "snapshot");
+
+        public bool ReadHotTelemetry(out MaelstromHotTelemetry telemetry)
+        {
+            if (_handle == IntPtr.Zero)
+            {
+                telemetry = default;
+                return false;
+            }
+
+            return maelstrom_read_hot_telemetry(_handle, out telemetry) == 1;
+        }
 
         private static string ReadAndFreeUtf8(IntPtr ptr)
         {

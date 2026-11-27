@@ -17,11 +17,13 @@ use maelstrom_core::costmap::Vec2D;
 use maelstrom_core::costmap_kinematics::KinematicLimits;
 use maelstrom_core::dispatch_supervisor::{DispatchState, OperatingMode};
 use maelstrom_core::maelstrom_vm::{
-    ChannelVoteResult, ClientMemorySample, DirectionField, DirectionInfluence, DirectionResolution,
-    DualChannelVoter, EpisodeRecord, EpisodeRecorder, EpisodeScore, EpisodeScorer,
-    FlightRecorderBuffer, FlightRecorderFrame, InnovationGateVerdict, KinematicInnovationGate,
+    BackendInteractionPolicy, ChannelVoteResult, ClientMemorySample, DirectionField,
+    DirectionInfluence, DirectionResolution, DualChannelVoter, EpisodeRecord, EpisodeRecorder,
+    EpisodeScore, EpisodeScorer, FlightRecorderBuffer, FlightRecorderFrame, InnovationGateVerdict,
+    InteractionChannel, InteractionDecision, InteractionLayer, KinematicInnovationGate,
     MemoryValidationReport, MotionTrainingSample, MovementProfileRegistry, RecoveryMonitor,
-    RecoveryPhase, RoutePlan, ShadowComparisonReport, ShadowObserver, WrapperCyclePhase,
+    RecoveryPhase, RoutePlan, ShadowComparisonReport, ShadowObserver, TriggerBus, TriggeredOutput,
+    UiTreeTelemetrySnapshot, WrapperCyclePhase,
 };
 use maelstrom_core::normalized_interaction::{InteractionViewport, NormalizedInteractionScaler};
 use maelstrom_core::spline_path::{plan_speed_profile, SpeedProfileSample};
@@ -71,6 +73,7 @@ use maelstrom_w101::quest_route_synthesizer::{QuestChain, QuestRoute};
 use maelstrom_w101::silver_chest_orchestrator::{SilverChestOrchestrator, SilverChestPhase};
 use maelstrom_w101::treasure_card_quiver::{SideboardQuiver, TcCategory};
 use maelstrom_w101::vitals_recovery_manager::{VitalsRecoveryConfig, VitalsRecoveryManager};
+use maelstrom_w101::w101_timer_monitor::{W101TimerAndRegenMonitor, W101TimerSnapshot};
 use maelstrom_w101::RungEvaluationResult;
 
 use crate::client_probe::{ClientProcessProbe, WindowsClientProcessProbe};
@@ -520,6 +523,14 @@ pub struct PlatformRuntimeRunner {
     last_sensor_vote: Option<ChannelVoteResult>,
     last_innovation_verdict: Option<InnovationGateVerdict>,
     incident_dumps: Vec<(String, Vec<FlightRecorderFrame>)>,
+    continuous_data_supply: bool,
+    memory_probe_interval_ticks: u64,
+    last_ui_tree: Option<UiTreeTelemetrySnapshot>,
+    trigger_bus: TriggerBus,
+    w101_timers: W101TimerAndRegenMonitor,
+    last_visual_reflex: Option<VisualReflexInput>,
+    reflex_skips: u64,
+    interaction_policy: BackendInteractionPolicy,
     attached_hwnd: Option<u64>,
     client_bounds: (i32, i32, u32, u32),
     cycle_counter: u64,
@@ -610,6 +621,14 @@ impl PlatformRuntimeRunner {
             last_sensor_vote: None,
             last_innovation_verdict: None,
             incident_dumps: Vec::new(),
+            continuous_data_supply: true,
+            memory_probe_interval_ticks: 10,
+            last_ui_tree: None,
+            trigger_bus: TriggerBus::new(),
+            w101_timers: W101TimerAndRegenMonitor::default(),
+            last_visual_reflex: None,
+            reflex_skips: 0,
+            interaction_policy: BackendInteractionPolicy::w101_exception_default(),
             attached_hwnd: None,
             client_bounds: fallback_bounds,
             cycle_counter: 0,
@@ -906,6 +925,95 @@ impl PlatformRuntimeRunner {
 
     pub fn incident_dumps(&self) -> &[(String, Vec<FlightRecorderFrame>)] {
         &self.incident_dumps
+    }
+
+    pub fn w101_timers(&self) -> &W101TimerAndRegenMonitor {
+        &self.w101_timers
+    }
+
+    pub fn w101_timers_mut(&mut self) -> &mut W101TimerAndRegenMonitor {
+        &mut self.w101_timers
+    }
+
+    pub fn w101_timer_snapshot(&self, now_ms: f64) -> W101TimerSnapshot {
+        self.w101_timers.snapshot(now_ms)
+    }
+
+    pub fn reflex_skips(&self) -> u64 {
+        self.reflex_skips
+    }
+
+    /// Adaptive tick interval: 15ms during active combat/routing/recovery, 100ms in steady Idle.
+    pub fn recommended_tick_ms(&self) -> u64 {
+        let active_ui = self
+            .last_ui_tree
+            .as_ref()
+            .is_some_and(|t| t.in_combat || !t.native_idle);
+        if self.active_route_plan.is_some() || self.recovery_monitor.is_active() || active_ui {
+            15
+        } else {
+            100
+        }
+    }
+
+    pub fn set_interaction_policy(&mut self, policy: BackendInteractionPolicy) {
+        self.interaction_policy = policy;
+    }
+
+    pub fn authorize_interaction(&self, channel: InteractionChannel) -> InteractionDecision {
+        let build_matched = self.data_server.memory_registry.observed_candidate.is_none();
+        InteractionLayer::authorize(channel, &self.interaction_policy, build_matched)
+    }
+
+    pub fn set_continuous_data_supply(&mut self, enabled: bool, memory_probe_interval_ticks: u64) {
+        self.continuous_data_supply = enabled;
+        self.memory_probe_interval_ticks = memory_probe_interval_ticks.max(1);
+    }
+
+    pub fn last_ui_tree(&self) -> Option<&UiTreeTelemetrySnapshot> {
+        self.last_ui_tree.as_ref()
+    }
+
+    pub fn triggered_outputs(&self) -> Vec<TriggeredOutput> {
+        self.trigger_bus.recent()
+    }
+
+    pub fn drain_triggered_outputs(&mut self) -> Vec<TriggeredOutput> {
+        self.trigger_bus.drain()
+    }
+
+    pub fn accept_build_hash(&mut self, approved_hash: impl Into<String>) {
+        self.data_server.memory_registry.accept_build_hash(approved_hash);
+    }
+
+    /// Ingests live UI-tree and passive read-only hook/diagnostic KV observations,
+    /// immediately evaluating edge triggers and updating the continuous runtime state.
+    pub fn ingest_ui_tree_snapshot(&mut self, snapshot: UiTreeTelemetrySnapshot) -> usize {
+        if !snapshot.zone.is_empty() {
+            self.set_current_zone(&snapshot.zone);
+        }
+        let ts = snapshot.timestamp_ms;
+        let in_combat = snapshot.in_combat;
+        let native_idle = snapshot.native_idle;
+        let agreed = self.last_sensor_vote.as_ref().map_or(true, |v| v.agreed);
+        let candidate_hash = self
+            .data_server
+            .memory_registry
+            .observed_candidate
+            .as_ref()
+            .map(|c| c.observed_hash.clone());
+        self.trigger_bus.evaluate(
+            ts,
+            self.engine.current_zone(),
+            in_combat,
+            native_idle,
+            agreed,
+            None,
+            Some(&snapshot),
+            candidate_hash.as_deref(),
+        );
+        self.last_ui_tree = Some(snapshot);
+        self.trigger_bus.recent().len()
     }
 
     pub fn score_latest_episode(&self) -> Result<EpisodeScore, &'static str> {
@@ -1472,6 +1580,26 @@ impl PlatformRuntimeRunner {
                     overlay_book_expanded = manager.coordinator().is_book_expanded;
                 }
 
+                let mut offline_facts = self.w101_timers.to_broadcast_kv(now_ms);
+                offline_facts.insert("truth_provider".to_string(), "data_service_first".to_string());
+                offline_facts.insert("engine_state".to_string(), format!("{:?}", output.state));
+                let _ = self.data_server.publish_tick(
+                    now_ms,
+                    self.engine.current_zone(),
+                    current_pose.map(|p| [p.x, p.y, p.yaw_rad]),
+                    visual.in_combat,
+                    visual.health_ratio,
+                    visual.mana_ratio,
+                    output.available_potions,
+                    &self.recovery_monitor,
+                    None,
+                    WrapperCyclePhase::Idle,
+                    0,
+                    None,
+                    self.capture_service.stats(),
+                    offline_facts,
+                );
+
                 self.flight_recorder.record(FlightRecorderFrame {
                     sequence: 0,
                     timestamp_ms: now_ms,
@@ -1599,7 +1727,23 @@ impl PlatformRuntimeRunner {
                     PixelFormat::Bgra8,
                     (now_ms.max(0.0) * 1000.0) as u64,
                 );
-                let v = self.extract_visual_observation_from_bundle(buf, w, h, bundle.as_ref());
+                let any_dirty = bundle
+                    .as_ref()
+                    .map_or(true, |b| b.grid_panes.is_empty() || b.grid_panes.iter().any(|p| p.dirty));
+                let v = if !any_dirty {
+                    if let Some(cached) = self.last_visual_reflex {
+                        self.reflex_skips += 1;
+                        cached
+                    } else {
+                        let computed = self.extract_visual_observation_from_bundle(buf, w, h, bundle.as_ref());
+                        self.last_visual_reflex = Some(computed);
+                        computed
+                    }
+                } else {
+                    let computed = self.extract_visual_observation_from_bundle(buf, w, h, bundle.as_ref());
+                    self.last_visual_reflex = Some(computed);
+                    computed
+                };
                 self.last_appropriated = bundle;
                 (v, true)
             }
@@ -1690,8 +1834,104 @@ impl PlatformRuntimeRunner {
             None
         };
 
-        // 4. Executive game autonomy step
-        let effective_focus = is_focused && capture_ok;
+        // 3c. Data Service Truth Provider (Owner): refresh memory/hashes, timers, UI tree,
+        // and TriggerBus BEFORE any executive call so the executable borrows verified truth first.
+        if self.continuous_data_supply
+            && self
+                .authorize_interaction(InteractionChannel::BackendMemoryRead)
+                .allowed
+            && (self.cycle_counter == 1
+                || self.cycle_counter % self.memory_probe_interval_ticks.max(1) == 0)
+        {
+            if let Some(sample) = self.client_probe.sample_hwnd(hwnd) {
+                let _ = self.validate_fresh_run_memory(now_ms, &sample);
+            }
+        }
+        let candidate_hash = self
+            .data_server
+            .memory_registry
+            .observed_candidate
+            .as_ref()
+            .map(|c| c.observed_hash.clone());
+        let native_idle_est = self.last_ui_tree.as_ref().map_or(
+            !visual.in_combat && !visual.is_loading && self.recovery_monitor.is_idle_verified(),
+            |t| t.native_idle,
+        );
+        self.trigger_bus.evaluate(
+            now_ms,
+            self.engine.current_zone(),
+            visual.in_combat,
+            native_idle_est,
+            sensor_vote.agreed,
+            visual.health_ratio,
+            self.last_ui_tree.as_ref(),
+            candidate_hash.as_deref(),
+        );
+        self.w101_timers
+            .record_vitals(now_ms, visual.health_ratio, visual.mana_ratio, visual.in_combat);
+        let mut pre_truth_facts = std::collections::BTreeMap::new();
+        pre_truth_facts.insert("truth_provider".to_string(), "data_service_first".to_string());
+        pre_truth_facts.insert("is_loading".to_string(), visual.is_loading.to_string());
+        pre_truth_facts.insert(
+            "continuous_data_supply".to_string(),
+            self.continuous_data_supply.to_string(),
+        );
+        pre_truth_facts.insert(
+            "triggered_count".to_string(),
+            self.trigger_bus.recent().len().to_string(),
+        );
+        if let Some(ref ch) = candidate_hash {
+            pre_truth_facts.insert("build_hash_candidate".to_string(), ch.clone());
+        }
+        if let Some(ref tree) = self.last_ui_tree {
+            pre_truth_facts.insert("ui_tree_scene".to_string(), tree.scene.clone());
+            if let Some(ref title) = tree.interaction_title {
+                pre_truth_facts.insert("ui_tree_prompt".to_string(), title.clone());
+            }
+            for (k, v) in &tree.passive_hook_kv {
+                pre_truth_facts.insert(format!("hook.{}", k), v.clone());
+            }
+        }
+        for (k, v) in self.w101_timers.to_broadcast_kv(now_ms) {
+            pre_truth_facts.insert(k, v);
+        }
+        let pre_capture_stats = self.capture_service.stats();
+        let pre_cycle_ph = if self.recovery_monitor.is_active() {
+            WrapperCyclePhase::GamePart
+        } else {
+            WrapperCyclePhase::Idle
+        };
+        let pre_dest = self.active_route_plan.as_ref().map(|r| r.destination.clone());
+        let pre_pos = current_pose.map(|p| [p.x, p.y, p.yaw_rad]);
+        let _ = self.data_server.publish_tick(
+            now_ms,
+            self.engine.current_zone(),
+            pre_pos,
+            visual.in_combat,
+            visual.health_ratio,
+            visual.mana_ratio,
+            0,
+            &self.recovery_monitor,
+            None,
+            pre_cycle_ph,
+            0,
+            pre_dest,
+            pre_capture_stats,
+            pre_truth_facts,
+        );
+
+        // 4. Executive Game Autonomy Step (Borrower): reads borrowed DataService truth first
+        // to verify "requirements met, constraints not triggered" before emitting intentions.
+        let truth_constraints_clear = {
+            let truth = self.data_server.latest_snapshot();
+            !matches!(
+                truth.recovery_phase,
+                RecoveryPhase::DrainingNonIdle
+                    | RecoveryPhase::QuietVerification
+                    | RecoveryPhase::Quarantined
+            )
+        };
+        let effective_focus = is_focused && capture_ok && truth_constraints_clear;
         let output: EngineCycleOutput = self.engine.step(
             now_ms,
             visual,
@@ -1861,50 +2101,50 @@ impl PlatformRuntimeRunner {
             overlay_book_expanded = manager.coordinator().is_book_expanded;
         }
 
-        // 7b. Publish live world, capture, recovery, and mapped/deducible data to broadcast server
-        let mut broadcast_facts = std::collections::BTreeMap::new();
-        broadcast_facts.insert(
-            "engine_state".to_string(),
-            format!("{:?}", output.state),
-        );
-        broadcast_facts.insert(
-            "is_loading".to_string(),
-            visual.is_loading.to_string(),
-        );
-        let active_sub = self
-            .engine
-            .subsystem_telemetry()
-            .into_iter()
-            .find(|t| t.is_active)
-            .map(|t| t.subsystem_name.to_string());
-        let active_dest = self
-            .active_route_plan
-            .as_ref()
-            .map(|r| r.destination.clone());
-        let pos_arr = current_pose.map(|p| [p.x, p.y, p.yaw_rad]);
-        let capture_stats = self.capture_service.stats();
-        let rec_ref = &self.recovery_monitor;
-        let cycle_ph = if rec_ref.is_active() {
-            WrapperCyclePhase::GamePart
-        } else {
-            WrapperCyclePhase::Idle
-        };
-        let _ = self.data_server.publish_tick(
-            now_ms,
-            self.engine.current_zone(),
-            pos_arr,
-            visual.in_combat,
-            visual.health_ratio,
-            visual.mana_ratio,
-            output.available_potions,
-            rec_ref,
-            active_sub,
-            cycle_ph,
-            0,
-            active_dest,
-            capture_stats,
-            broadcast_facts,
-        );
+        // 7b. Delta-only post-executive DataService update (skip duplicate publish when unchanged)
+        if dispatched_count > 0 || completed_route || output.is_arrived {
+            let mut broadcast_facts = std::collections::BTreeMap::new();
+            broadcast_facts.insert("truth_provider".to_string(), "data_service_post".to_string());
+            broadcast_facts.insert("engine_state".to_string(), format!("{:?}", output.state));
+            broadcast_facts.insert("is_loading".to_string(), visual.is_loading.to_string());
+            for (k, v) in self.w101_timers.to_broadcast_kv(now_ms) {
+                broadcast_facts.insert(k, v);
+            }
+            let active_sub = self
+                .engine
+                .subsystem_telemetry()
+                .into_iter()
+                .find(|t| t.is_active)
+                .map(|t| t.subsystem_name.to_string());
+            let active_dest = self
+                .active_route_plan
+                .as_ref()
+                .map(|r| r.destination.clone());
+            let pos_arr = current_pose.map(|p| [p.x, p.y, p.yaw_rad]);
+            let capture_stats = self.capture_service.stats();
+            let rec_ref = &self.recovery_monitor;
+            let cycle_ph = if rec_ref.is_active() {
+                WrapperCyclePhase::GamePart
+            } else {
+                WrapperCyclePhase::Idle
+            };
+            let _ = self.data_server.publish_tick(
+                now_ms,
+                self.engine.current_zone(),
+                pos_arr,
+                visual.in_combat,
+                visual.health_ratio,
+                visual.mana_ratio,
+                output.available_potions,
+                rec_ref,
+                active_sub,
+                cycle_ph,
+                0,
+                active_dest,
+                capture_stats,
+                broadcast_facts,
+            );
+        }
 
         // 7c. Dead-man's latch watchdog audit & aircraft black-box Flight Recorder WAL
         if !self.actuator.is_clean() && dispatched_count == 0 {
@@ -3452,5 +3692,6 @@ mod tests {
         assert!(runner.last_innovation_verdict().unwrap().accepted);
         assert!(runner.flight_recorder().len() >= 2);
         assert!(runner.shadow_report().sample_count >= 1);
+        assert!(runner.reflex_skips() >= 1);
     }
 }

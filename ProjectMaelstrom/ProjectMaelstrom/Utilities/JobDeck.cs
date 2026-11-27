@@ -8,13 +8,18 @@ internal sealed record JobFilter(string Fact, string[] Include, string[] Exclude
 internal sealed record JobCardSpec(string Id, string RoutineId, string Title, bool InDeck = false,
     int Priority = 50, int Runs = 1, int AttemptLimit = 3, int CooldownSeconds = 5,
     Dictionary<string, string>? Settings = null, JobCondition[]? Conditions = null, JobFilter[]? Filters = null, string[]? DataRequests = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ArtworkId = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ArtworkId = null,
+    bool AutoPlay = false, bool RecycleOnResolve = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AfterCard = null);
 internal sealed record JobDeckDocument(string Name, string GameId, JobCardSpec[] Cards,
     int AttemptLimit = 50, int DurationSeconds = 600, int SchemaVersion = 1);
 internal sealed record JobFacts(string GameId, string TargetId, DateTime ObservedUtc,
     Dictionary<string, JsonElement> Values, string Source, W101WizardSubject? WizardSubject = null);
 internal sealed record JobCardProgress(int Attempts = 0, int Completed = 0, DateTime? LastAttemptUtc = null,
-    string Status = "Waiting", string? OperationId = null, string? Reason = null);
+    string Status = "Waiting", string? OperationId = null, string? Reason = null, int? TotalResolved = null)
+{
+    internal int ResolutionCount => TotalResolved ?? Completed;
+}
 internal sealed record JobDeckState(JobDeckDocument Deck, long Revision, string Status,
     Dictionary<string, JobCardProgress> Progress, string? ActiveCard = null, string? ActiveOperation = null,
     DateTime? StartedUtc = null, string? LastRunRequest = null, string? Error = null, string[]? RunRequests = null,
@@ -93,6 +98,18 @@ internal static class JobDeckRules
                     throw new InvalidDataException("Filters need bounded exact values.");
             }
             if (card.InDeck) routine.Validate(card);
+        }
+        var cards = deck.Cards.ToDictionary(c => c.Id, StringComparer.Ordinal);
+        foreach (var card in deck.Cards.Where(c => c.AfterCard is not null))
+        {
+            var visited = new HashSet<string>(StringComparer.Ordinal) { card.Id };
+            var current = card;
+            while (current.AfterCard is { } predecessor)
+            {
+                if (!visited.Add(predecessor) || !cards.TryGetValue(predecessor, out var parent))
+                    throw new InvalidDataException("Card completion triggers require an existing card and cannot form a cycle.");
+                current = parent;
+            }
         }
     }
     private static void CheckFact(string fact)
@@ -209,7 +226,7 @@ internal sealed class JobDeckService : IAsyncDisposable
     internal void RefreshEligibility()
     {
         lock (_gate)
-            if (_state.Status == "Waiting") AdvanceContinuous();
+            if (_state.Status is "Waiting" or "Running") AdvanceContinuous();
     }
     internal JobEligibility[] Preview(JobFacts? simulation = null)
     {
@@ -233,6 +250,8 @@ internal sealed class JobDeckService : IAsyncDisposable
             var progress = _state.Progress.GetValueOrDefault(card.Id, new());
             string? reason = !card.InDeck ? "In collection; not dealt." : !info.Available ? info.Qualification :
                 progress.Completed >= card.Runs ? "All copies completed." : progress.Attempts >= card.AttemptLimit ? "Attempt limit reached." :
+                card.AfterCard is { } predecessor && _state.Progress.GetValueOrDefault(predecessor, new()).ResolutionCount <= progress.ResolutionCount
+                    ? "Waiting for the preceding card to complete." :
                 progress.LastAttemptUtc is { } last && _now() - last < TimeSpan.FromSeconds(card.CooldownSeconds) ? "Cooling down." :
                 JobDeckRules.FactBlock(card, _state.Deck.GameId, evidence, _now(), info.WritesGame, routine.Facts,
                     info.WritesGame ? _writeReleasedUtc : null) ?? routine.Eligibility?.Invoke(card, evidence);
@@ -402,10 +421,17 @@ internal sealed class JobDeckService : IAsyncDisposable
         {
             if (ticket.Request.WritesGame) _writeReleasedUtc = _now();
             var progress = _state.Progress[card.Id];
-            _state.Progress[card.Id] = progress with { Status = receipt.State.ToString(), Reason = receipt.Message,
-                Completed = progress.Completed + (receipt.State == OperationState.Completed ? 1 : 0) };
+            bool resolved = receipt.State == OperationState.Completed;
+            bool recycleToDeck = resolved && (card.RecycleOnResolve || card.AutoPlay) && progress.Attempts < card.AttemptLimit;
+            _state.Progress[card.Id] = progress with
+            {
+                Status = recycleToDeck ? "Recycled" : receipt.State.ToString(),
+                Reason = receipt.Message,
+                TotalResolved = progress.ResolutionCount + (resolved ? 1 : 0),
+                Completed = recycleToDeck ? 0 : progress.Completed + (resolved ? 1 : 0)
+            };
             _active = null;
-            if (receipt.State != OperationState.Completed) _continuous = false;
+            if (!resolved) _continuous = false;
             var status = _storageFailed ? _state.Status : _continuous ? "Running" :
                 receipt.State == OperationState.Completed && _state.Status is not ("Stopping" or "Pausing") ? "Stopped" : "Paused";
             _state = _state with { ActiveCard = null, ActiveOperation = null, Status = status };

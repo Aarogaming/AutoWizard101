@@ -23,6 +23,9 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private readonly Task _refreshLoop;
     private readonly DeckObservationRefresh _refresh = new();
     private JobFacts? _facts;
+    private JobFacts? _dataServiceFacts;
+    private MaelstromRustBridge? _dataServiceBridge;
+    private MaelstromUnifiedHost.MaelstromDataSubscriber? _dataSubscriber;
     private W101UiTreeResult? _questReading;
     private WizwalkerSession? _session;
     private WizwalkerLaunch? _launch;
@@ -56,7 +59,26 @@ internal sealed class JobDeckHost : IAsyncDisposable
             // "Preparation only" rather than report fabricated success.
             inventory: PrepareInventory, inventoryBlock: (card, facts) => InventoryBlock(card, facts),
             inspectCurrentWizard: () => _session?.Target);
-        Deck = new(_dataRoot, scheduler, routines, JobDeckRoutines.Initial(routines), () => Volatile.Read(ref _facts));
+        try
+        {
+            _dataServiceBridge = new MaelstromRustBridge();
+            if (_dataServiceBridge.IsCreated)
+            {
+                _dataSubscriber = new MaelstromUnifiedHost.MaelstromDataSubscriber(
+                    _dataServiceBridge, "wizard101", "w101-client", () => DateTime.UtcNow);
+                _dataSubscriber.Subscribe(f =>
+                {
+                    Volatile.Write(ref _dataServiceFacts, f);
+                    if (_session != null) Deck?.RefreshEligibility();
+                });
+                _dataServiceBridge.TickAndIsClean(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                _dataSubscriber.PollAndNotify();
+            }
+        }
+        catch (DllNotFoundException) { }
+        catch (EntryPointNotFoundException) { }
+        Deck = new(_dataRoot, scheduler, routines, JobDeckRoutines.Initial(routines),
+            () => Volatile.Read(ref _facts) ?? (_session != null ? Volatile.Read(ref _dataServiceFacts) : null));
         // Construct synchronously so a duplicate host fails visibly before being advertised.
         var pipe = NewPipe(); _server = ServeAsync(pipe);
         _refreshLoop = RefreshAsync();
@@ -96,13 +118,14 @@ internal sealed class JobDeckHost : IAsyncDisposable
         {
             lock (_gate)
             {
-                if ((_stop.IsCancellationRequested || _draining) && request.Command is not ("state" or "catalog" or "snapshot" or "preview" or "validate-routine" or "capabilities" or "deckbook" or "combat-readiness"))
+                if ((_stop.IsCancellationRequested || _draining) && request.Command is not ("state" or "catalog" or "snapshot" or "preview" or "validate-routine" or "capabilities" or "deckbook" or "combat-readiness" or "data-service"))
                     throw new InvalidOperationException("The deck owner is draining work. New actions are blocked.");
                 var args = request.Arguments;
                 object? result = request.Command switch
                 {
                     "catalog" => Deck.Catalog,
                     "combat-readiness" => CombatReadiness(),
+                    "data-service" => QueryDataService(),
                     "facts" => new { schemaVersion = 1, facts = W101BackgroundFacts.Snapshot(), note = "Read-only candidate facts from the owned reader. Unknown means absent or expired; no fact here authorizes an action." },
                     "capabilities" => new { schemaVersion = 1, facts = JobFactCatalog.All, routineFacts = Deck.FactDefinitions.ToDictionary(p => p.Key, p => p.Value.Where(f => !JobFactCatalog.All.Any(shared => shared.Id == f.Id)).ToArray()), aliases = JobAliasRegister.Snapshot(null, DateTime.UtcNow), routines = Deck.Catalog, liveQualified = false, note = "Catalog availability is not session readiness or permission." },
                     "validate-routine" => ValidateRoutine(args),
@@ -786,11 +809,35 @@ internal sealed class JobDeckHost : IAsyncDisposable
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
         finally { pipe.Dispose(); }
     }
+    private object QueryDataService()
+    {
+        if (_dataServiceBridge is { IsCreated: true } && _dataSubscriber is not null)
+        {
+            _dataServiceBridge.TickAndIsClean(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            _dataSubscriber.PollAndNotify();
+            return new
+            {
+                connected = true,
+                sequence = _dataSubscriber.LastSequence,
+                candidateBuildHash = _dataSubscriber.CandidateBuildHash,
+                facts = Volatile.Read(ref _dataServiceFacts),
+                snapshot = _dataServiceBridge.BroadcastSnapshot(),
+                triggers = _dataServiceBridge.PollTriggeredOutputs()
+            };
+        }
+        return new { connected = false, sequence = 0L };
+    }
+
     public async ValueTask DisposeAsync()
     {
         lock (_gate) { _observationGeneration++; _pendingStart = null; _stop.Cancel(); _observer?.Cancel(); }
         try { await _server.ConfigureAwait(false); await _refreshLoop.ConfigureAwait(false); await _observation.ConfigureAwait(false); }
-        finally { try { await Deck.DisposeAsync().ConfigureAwait(false); } finally { _stop.Dispose(); } }
+        finally
+        {
+            _dataSubscriber?.Dispose();
+            _dataServiceBridge?.Dispose();
+            try { await Deck.DisposeAsync().ConfigureAwait(false); } finally { _stop.Dispose(); }
+        }
     }
     internal bool IsBusy { get { lock (_gate) return _observer != null || Deck.IsBusy; } }
     internal async Task StopAndDrainAsync()

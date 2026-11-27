@@ -143,4 +143,160 @@ public class MaelstromUnifiedHostTests
         string ffiJson = MaelstromRustBridge.SmoothSpeedProfile("[[0,0],[80,0],[80,80]]", 8);
         Assert.Contains("\"target_velocity\":0.0", ffiJson);
     }
+
+    [Fact]
+    public void RoutineWrappersAndVisits_DelegateLayoutRoutingVoterAndInnovationGateToMaelstrom()
+    {
+        var layout = W101FairgroundsVisit.SharedNormalizedLayout();
+        Assert.Equal(MaelstromUnifiedHost.SharedFairgroundsButtonsNormalized(), layout);
+
+        var agreed = W101FairgroundsVisit.VerifyChannelAgreement(false, false);
+        Assert.True(agreed.Agreed);
+        var disagreed = W101FairgroundsVisit.VerifyChannelAgreement(true, false);
+        Assert.False(disagreed.Agreed);
+        Assert.True(disagreed.FallbackToVisual);
+
+        var gateRoute = W101WorldGateVisit.PlanWorldGateRoute("TheCommons", "bazaar");
+        Assert.True(gateRoute.Found);
+        Assert.Equal("OldeTown.Bazaar", gateRoute.Destination);
+        Assert.False(W101WorldGateVisit.VerifyGateChannelAgreement("Combat", "Idle").Agreed);
+
+        var validJump = MaelstromUnifiedHost.EvaluateInnovationGate(0, 0, 20, 0, 100);
+        Assert.True(validJump.Accepted);
+        var teleportJump = MaelstromUnifiedHost.EvaluateInnovationGate(0, 0, 1000, 0, 10);
+        Assert.False(teleportJump.Accepted);
+    }
+
+    [Fact]
+    public void ContinuousDataSupply_UiTreeIngestionAndTriggeredOutputs_WorkAcrossFfi()
+    {
+        using var bridge = new MaelstromRustBridge();
+        Assert.True(bridge.IsCreated);
+
+        // New unreviewed build hash automatically flagged as candidate without bypassing review
+        string memReport = bridge.ValidateMemory(
+            100.0,
+            """{"process_id":58724,"image_hash":"12fe6958-next","module_base":140700000000,"observed_blocks":[]}""");
+        Assert.Contains("\"fresh_run_id\":1", memReport);
+
+        string ingest = bridge.IngestUiTree(
+            """{"timestamp_ms":120.0,"zone":"TheCommons","scene":"Outside","interaction_title":"World Gate","is_loading":false,"in_dialogue":false,"in_menu":false,"in_combat":false,"native_idle":true,"visible_controls":["btnIdle"],"passive_hook_kv":{"build_status":"candidate"}}""");
+        Assert.Contains("\"ingested\":true", ingest);
+
+        string triggers = bridge.PollTriggeredOutputs(drain: true);
+        Assert.Contains("UiPromptDetected", triggers);
+        Assert.Contains("World Gate", triggers);
+    }
+
+    [Fact]
+    public void W101TimersAndRegenMonitor_TracksEnergyRegenTeleportsAndSigilAcrossFfi()
+    {
+        using var bridge = new MaelstromRustBridge();
+        Assert.True(bridge.IsCreated);
+
+        // Energy ticks (50 -> 51 over 5 min) + Home teleport cooldown + 15s Sigil countdown
+        bridge.NotifyW101TimerEvent(0.0, "energy", 50.0, 100.0);
+        bridge.NotifyW101TimerEvent(300_000.0, "energy", 51.0, 100.0);
+        bridge.NotifyW101TimerEvent(300_000.0, "home_teleport");
+        string active = bridge.NotifyW101TimerEvent(300_000.0, "sigil", 15.0);
+
+        Assert.Contains("\"home_teleport_ready\":false", active);
+        Assert.Contains("\"sigil_active\":true", active);
+        Assert.Contains("\"energy_current\":51.0", active);
+
+        string after = bridge.GetW101TimersSnapshot(430_000.0);
+        Assert.Contains("\"home_teleport_ready\":true", after);
+        Assert.Contains("\"sigil_active\":false", after);
+        Assert.NotNull(JobFactCatalog.Find("energy.regen_per_min"));
+        Assert.NotNull(JobFactCatalog.Find("teleport.home_ready"));
+    }
+
+    [Fact]
+    public void DataServiceSubscriber_PublishesTruthFactsMonotonicallyToConsumers()
+    {
+        using var bridge = new MaelstromRustBridge();
+        Assert.True(bridge.TickAndIsClean(100.0));
+
+        using var subscriber = new MaelstromUnifiedHost.MaelstromDataSubscriber(
+            bridge,
+            gameId: "wizard101",
+            targetId: "pid-58724");
+
+        int notifications = 0;
+        JobFacts? received = null;
+        subscriber.Subscribe(f => { notifications++; received = f; });
+
+        var first = subscriber.PollAndNotify();
+        Assert.NotNull(first);
+        Assert.Equal(1, notifications);
+        Assert.Equal("maelstrom.data-service", received!.Source);
+        Assert.True(received.Values.ContainsKey("energy.regen_per_min"));
+        Assert.True(received.Values.ContainsKey("teleport.home_ready"));
+
+        // Polling again without a new DataService sequence tick must not re-notify stale frame
+        Assert.Null(subscriber.PollAndNotify());
+        Assert.Equal(1, notifications);
+
+        // Advancing runtime emits sequence 2 -> consumer receives fresh truth
+        Assert.True(bridge.TickAndIsClean(200.0));
+        var second = subscriber.PollAndNotify();
+        Assert.NotNull(second);
+        Assert.Equal(2, notifications);
+    }
+
+    [Fact]
+    public async Task JobDeckHost_ConnectsToMaelstromDataServiceSubscriberEndToEnd()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "maelstrom-host-ds-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            await using var scheduler = new OperationScheduler(tempRoot, Path.Combine(tempRoot, "locks"));
+            await using var host = new JobDeckHost(tempRoot, scheduler);
+            var reply = host.Handle(new JobDeckRequest("data-service", System.Text.Json.JsonSerializer.SerializeToElement(new { })));
+            Assert.True(reply.Ok);
+            string json = System.Text.Json.JsonSerializer.Serialize(reply.Result);
+            Assert.Contains("\"connected\":true", json);
+            Assert.Contains("data_service_first", json);
+            Assert.Contains("timers.energy_regen_per_min", json);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
+    }
+
+    [Fact]
+    public void HotTelemetryStruct_ReadsZeroAllocFromRustFfi()
+    {
+        using var bridge = new MaelstromRustBridge();
+        Assert.True(bridge.TickAndIsClean(125.0));
+
+        Assert.True(bridge.ReadHotTelemetry(out var hot));
+        Assert.True(hot.Sequence >= 1);
+        Assert.Equal(125.0, hot.TimestampMs);
+        Assert.True(hot.IsClean);
+        Assert.True(hot.HomeTeleportReady);
+        Assert.True(hot.EnergyRegenPerMin >= 0.1);
+        Assert.True(hot.RecommendedTickMs > 0);
+    }
+
+    [Fact]
+    public void InteractionLayer_AllowsFrontendByDefaultAndGatesBackendPerGame()
+    {
+        var generic = new MaelstromUnifiedHost.BackendInteractionPolicy("generic");
+        Assert.True(MaelstromUnifiedHost.AuthorizeInteraction(
+            MaelstromUnifiedHost.InteractionChannel.FrontendUi, generic, buildHashMatched: false).Allowed);
+        Assert.False(MaelstromUnifiedHost.AuthorizeInteraction(
+            MaelstromUnifiedHost.InteractionChannel.BackendMemoryRead, generic).Allowed);
+        Assert.False(MaelstromUnifiedHost.AuthorizeInteraction(
+            MaelstromUnifiedHost.InteractionChannel.PacketOrBinaryInjection,
+            MaelstromUnifiedHost.BackendInteractionPolicy.W101ExceptionDefault()).Allowed);
+
+        var w101 = MaelstromUnifiedHost.BackendInteractionPolicy.W101ExceptionDefault();
+        Assert.True(MaelstromUnifiedHost.AuthorizeInteraction(
+            MaelstromUnifiedHost.InteractionChannel.BackendMemoryRead, w101).Allowed);
+        Assert.False(MaelstromUnifiedHost.AuthorizeInteraction(
+            MaelstromUnifiedHost.InteractionChannel.BackendHook, w101, buildHashMatched: false).Allowed);
+    }
 }

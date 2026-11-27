@@ -571,4 +571,192 @@ internal static class MaelstromUnifiedHost
         double aligned = errorsRad.Count(r => r <= 0.35) / (double)errorsRad.Count;
         return new(errorsRad.Count, meanErrDeg, meanCos, aligned);
     }
+
+    internal static (bool Accepted, double Displacement, double MaxAllowed, string Reason) EvaluateInnovationGate(
+        double startX, double startY, double endX, double endY,
+        double elapsedMs, double maxSpeedPerSec = 400.0, double marginUnits = 35.0)
+    {
+        if (!double.IsFinite(startX) || !double.IsFinite(startY) ||
+            !double.IsFinite(endX) || !double.IsFinite(endY) ||
+            !double.IsFinite(elapsedMs) || elapsedMs < 0)
+            return (false, double.NaN, 0, "Non-finite pose or negative elapsed time.");
+        double disp = Math.Sqrt(Math.Pow(endX - startX, 2) + Math.Pow(endY - startY, 2));
+        double maxAllowed = Math.Max(1.0, maxSpeedPerSec) * (elapsedMs / 1000.0) + marginUnits;
+        return disp <= maxAllowed
+            ? (true, disp, maxAllowed, "Pose displacement within kinematic envelope.")
+            : (false, disp, maxAllowed, $"Pose teleport outlier rejected: disp={disp:F1} > allowed={maxAllowed:F1}.");
+    }
+
+    // -----------------------------------------------------------------------
+    // Provider / Consumer + Owner / Borrower Data-Service Truth Bridge
+    // -----------------------------------------------------------------------
+
+    /// <summary>
+    /// Converts a Rust <c>MaelstromDataServer</c> <c>BroadcastSnapshot</c> JSON payload (the single
+    /// Data Service truth) into <see cref="JobFacts"/> for <see cref="JobDeckService"/> and UI consumers.
+    /// </summary>
+    internal static JobFacts SnapshotToJobFacts(
+        string broadcastJson,
+        string gameId,
+        string targetId,
+        DateTime observedUtc)
+    {
+        if (string.IsNullOrWhiteSpace(broadcastJson))
+            throw new InvalidDataException("BroadcastSnapshot JSON cannot be empty.");
+        using var doc = JsonDocument.Parse(broadcastJson);
+        var root = doc.RootElement;
+        var values = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+
+        if (root.TryGetProperty("zone", out var z) && z.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(z.GetString()))
+            values["area"] = JsonSerializer.SerializeToElement(z.GetString()!);
+        if (root.TryGetProperty("potions", out var pot) && pot.ValueKind == JsonValueKind.Number)
+            values["potions"] = pot.Clone();
+        if (root.TryGetProperty("health_ratio", out var hr) && hr.ValueKind == JsonValueKind.Number)
+            values["health"] = JsonSerializer.SerializeToElement(hr.GetDouble() * 100.0);
+        if (root.TryGetProperty("mana_ratio", out var mr) && mr.ValueKind == JsonValueKind.Number)
+            values["mana"] = JsonSerializer.SerializeToElement(mr.GetDouble() * 100.0);
+        if (root.TryGetProperty("in_combat", out var ic) && ic.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            values["nativeIdle"] = JsonSerializer.SerializeToElement(!ic.GetBoolean());
+
+        if (root.TryGetProperty("derived_facts", out var df) && df.ValueKind == JsonValueKind.Object)
+        {
+            static bool TryNum(JsonElement obj, string key, out double val)
+            {
+                val = 0;
+                return obj.TryGetProperty(key, out var p) && p.ValueKind == JsonValueKind.String &&
+                       double.TryParse(p.GetString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out val) &&
+                       double.IsFinite(val);
+            }
+            static bool TryBool(JsonElement obj, string key, out bool val)
+            {
+                val = false;
+                return obj.TryGetProperty(key, out var p) && p.ValueKind == JsonValueKind.String &&
+                       bool.TryParse(p.GetString(), out val);
+            }
+
+            if (TryNum(df, "timers.energy_regen_per_min", out var er)) values["energy.regen_per_min"] = JsonSerializer.SerializeToElement(er);
+            if (TryNum(df, "timers.energy_eta_full_sec", out var ee)) values["energy.eta_full_sec"] = JsonSerializer.SerializeToElement(ee);
+            if (TryNum(df, "timers.health_eta_full_sec", out var he)) values["health.eta_full_sec"] = JsonSerializer.SerializeToElement(he);
+            if (TryNum(df, "timers.mana_eta_full_sec", out var me)) values["mana.eta_full_sec"] = JsonSerializer.SerializeToElement(me);
+            if (TryBool(df, "timers.home_teleport_ready", out var htr)) values["teleport.home_ready"] = JsonSerializer.SerializeToElement(htr);
+            if (TryNum(df, "timers.home_cooldown_sec", out var hcs)) values["teleport.home_cooldown_sec"] = JsonSerializer.SerializeToElement(hcs);
+            if (TryBool(df, "timers.commons_teleport_ready", out var ctr)) values["teleport.commons_ready"] = JsonSerializer.SerializeToElement(ctr);
+            if (TryNum(df, "timers.commons_cooldown_sec", out var ccs)) values["teleport.commons_cooldown_sec"] = JsonSerializer.SerializeToElement(ccs);
+            if (TryNum(df, "timers.sigil_remaining_sec", out var srs)) values["sigil.remaining_sec"] = JsonSerializer.SerializeToElement(srs);
+
+            if (df.TryGetProperty("ui_tree_prompt", out var promptEl) && promptEl.ValueKind == JsonValueKind.String)
+                values["interactionPrompt"] = JsonSerializer.SerializeToElement(!string.IsNullOrWhiteSpace(promptEl.GetString()));
+        }
+
+        return new JobFacts(gameId, targetId, observedUtc, values, "maelstrom.data-service");
+    }
+
+    /// <summary>
+    /// Monotonic consumer subscription borrowing truth from <see cref="MaelstromRustBridge.BroadcastSnapshot"/>
+    /// and publishing verified <see cref="JobFacts"/> to all downstream subscribers (<see cref="JobDeckService"/>, UI).
+    /// </summary>
+    internal sealed class MaelstromDataSubscriber : IDisposable
+    {
+        private readonly Func<string> _pullJson;
+        private readonly string _gameId;
+        private readonly string _targetId;
+        private readonly Func<DateTime> _clock;
+        private readonly List<Action<JobFacts>> _consumers = [];
+        private bool _disposed;
+
+        public long LastSequence { get; private set; }
+        public JobFacts? LatestFacts { get; private set; }
+        public string? CandidateBuildHash { get; private set; }
+
+        internal MaelstromDataSubscriber(MaelstromRustBridge bridge, string gameId = "wizard101",
+            string targetId = "w101-client", Func<DateTime>? clock = null)
+            : this(() => bridge.BroadcastSnapshot(), gameId, targetId, clock)
+        {
+            ArgumentNullException.ThrowIfNull(bridge);
+        }
+
+        internal MaelstromDataSubscriber(Func<string> pullJson, string gameId = "wizard101",
+            string targetId = "w101-client", Func<DateTime>? clock = null)
+        {
+            _pullJson = pullJson ?? throw new ArgumentNullException(nameof(pullJson));
+            _gameId = gameId;
+            _targetId = targetId;
+            _clock = clock ?? (() => DateTime.UtcNow);
+        }
+
+        public void Subscribe(Action<JobFacts> consumer)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            ArgumentNullException.ThrowIfNull(consumer);
+            _consumers.Add(consumer);
+        }
+
+        public JobFacts? PollAndNotify()
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            string json = _pullJson();
+            if (string.IsNullOrWhiteSpace(json)) return null;
+
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            long seq = root.TryGetProperty("sequence", out var s) && s.TryGetInt64(out var val) ? val : 0;
+            if (seq > 0 && seq <= LastSequence) return null; // Ignore stale/duplicate broadcast frame
+
+            if (root.TryGetProperty("derived_facts", out var df) &&
+                df.ValueKind == JsonValueKind.Object &&
+                df.TryGetProperty("build_hash_candidate", out var ch) &&
+                ch.ValueKind == JsonValueKind.String)
+            {
+                CandidateBuildHash = ch.GetString();
+            }
+
+            LastSequence = Math.Max(LastSequence, seq);
+            var facts = SnapshotToJobFacts(json, _gameId, _targetId, _clock());
+            LatestFacts = facts;
+            foreach (var consumer in _consumers) consumer(facts);
+            return facts;
+        }
+
+        public void Dispose()
+        {
+            _disposed = true;
+            _consumers.Clear();
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Front-End Allowed by Default vs Per-Game Gated Back-End Interaction Layer
+    // -----------------------------------------------------------------------
+
+    internal enum InteractionChannel { FrontendUi, BackendMemoryRead, BackendHook, BackendWrite, PacketOrBinaryInjection }
+
+    internal sealed record BackendInteractionPolicy(string GameId, bool AllowBackendMemoryReads = false,
+        bool AllowBackendHooks = false, bool AllowBackendWrites = false)
+    {
+        internal static BackendInteractionPolicy W101ExceptionDefault() =>
+            new("wizard101", AllowBackendMemoryReads: true, AllowBackendHooks: true, AllowBackendWrites: false);
+    }
+
+    internal sealed record InteractionDecision(bool Allowed, InteractionChannel Channel, string Reason);
+
+    internal static InteractionDecision AuthorizeInteraction(
+        InteractionChannel channel,
+        BackendInteractionPolicy policy,
+        bool buildHashMatched = true) => channel switch
+    {
+        InteractionChannel.FrontendUi => new(true, channel, "Frontend UI controller allowed by default."),
+        InteractionChannel.PacketOrBinaryInjection => new(false, channel, "Packet/binary injection is permanently excluded."),
+        InteractionChannel.BackendMemoryRead => policy.AllowBackendMemoryReads
+            ? new(true, channel, $"Backend memory read permitted for {policy.GameId}.")
+            : new(false, channel, $"Backend memory read denied by {policy.GameId} policy."),
+        InteractionChannel.BackendHook => policy.AllowBackendHooks && buildHashMatched
+            ? new(true, channel, $"Backend hook permitted for {policy.GameId}.")
+            : new(false, channel, !buildHashMatched
+                ? "Backend hook blocked: unreviewed/mismatched build hash."
+                : $"Backend hook denied by {policy.GameId} policy."),
+        InteractionChannel.BackendWrite => policy.AllowBackendWrites && buildHashMatched
+            ? new(true, channel, $"Backend write permitted for {policy.GameId}.")
+            : new(false, channel, $"Backend write denied for {policy.GameId} policy."),
+        _ => new(false, channel, "Unknown interaction channel.")
+    };
 }

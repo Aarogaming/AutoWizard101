@@ -454,12 +454,29 @@ fn run_runner_session(
 
         if !verbose_dry_run && tick < max_ticks {
             let elapsed = frame_start.elapsed();
-            if elapsed < frame_period {
-                std::thread::sleep(frame_period - elapsed);
+            let adaptive_period = std::time::Duration::from_millis(
+                runner
+                    .recommended_tick_ms()
+                    .min(frame_period.as_millis().max(1) as u64),
+            );
+            if elapsed < adaptive_period {
+                std::thread::sleep(adaptive_period - elapsed);
             }
         }
     }
 
+    let bc = runner.last_broadcast();
+    let timer_snap = runner.w101_timer_snapshot(bc.timestamp_ms);
+    println!(
+        "[DataService] seq={} build={} timers(energy_regen={:.3}/min, home_ready={}, commons_ready={}) triggers={} wal_frames={}",
+        bc.sequence,
+        bc.available_data.build_hash,
+        timer_snap.energy_regen_per_min,
+        timer_snap.home_teleport_ready,
+        timer_snap.commons_teleport_ready,
+        runner.triggered_outputs().len(),
+        runner.flight_recorder().len()
+    );
     runner.detach();
     Ok(())
 }

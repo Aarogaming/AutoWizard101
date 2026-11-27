@@ -1668,11 +1668,20 @@ pub struct AvailableDataManifest {
     pub derived_kv: BTreeMap<String, String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildHashCandidateRecord {
+    pub observed_hash: String,
+    pub first_seen_ms: u64,
+    pub last_seen_ms: u64,
+    pub review_status: String,
+}
+
 /// Houses backend client memory descriptors, detects ASLR/patch shifts on every fresh run,
 /// defragments dead/unverified regions, and produces the broadcast manifest.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MemoryMapRegistry {
     pub expected_build_hash: String,
+    pub observed_candidate: Option<BuildHashCandidateRecord>,
     pub slots: Vec<Option<MemoryBlockDescriptor>>,
     pub run_counter: u64,
     pub last_report: Option<MemoryValidationReport>,
@@ -1682,10 +1691,42 @@ impl MemoryMapRegistry {
     pub fn new(expected_build_hash: impl Into<String>) -> Self {
         Self {
             expected_build_hash: expected_build_hash.into(),
+            observed_candidate: None,
             slots: Vec::new(),
             run_counter: 0,
             last_report: None,
         }
+    }
+
+    /// Automatically records a candidate build-hash shift without bypassing review:
+    /// unreviewed hashes fail closed on non-deducible memory blocks until owner-accepted.
+    pub fn observe_build_hash_shift(&mut self, now_ms: f64, observed_hash: &str) -> bool {
+        let trimmed = observed_hash.trim();
+        if trimmed.is_empty() || self.expected_build_hash.eq_ignore_ascii_case(trimmed) {
+            return false;
+        }
+        let ts = now_ms.max(0.0) as u64;
+        match self.observed_candidate.as_mut() {
+            Some(c) if c.observed_hash.eq_ignore_ascii_case(trimmed) => {
+                c.last_seen_ms = ts;
+                false
+            }
+            _ => {
+                self.observed_candidate = Some(BuildHashCandidateRecord {
+                    observed_hash: trimmed.to_string(),
+                    first_seen_ms: ts,
+                    last_seen_ms: ts,
+                    review_status: "candidate-unreviewed".to_string(),
+                });
+                true
+            }
+        }
+    }
+
+    pub fn accept_build_hash(&mut self, approved_hash: impl Into<String>) {
+        let hash = approved_hash.into();
+        self.expected_build_hash = hash;
+        self.observed_candidate = None;
     }
 
     pub fn register_block(&mut self, block: MemoryBlockDescriptor) {
@@ -1725,6 +1766,9 @@ impl MemoryMapRegistry {
             || self
                 .expected_build_hash
                 .eq_ignore_ascii_case(&sample.image_hash);
+        if !build_hash_matched {
+            let _ = self.observe_build_hash_shift(now_ms, &sample.image_hash);
+        }
 
         let mut shifts_detected = Vec::new();
         let mut invalidated_blocks = Vec::new();
@@ -2871,6 +2915,437 @@ impl DeclarativeReconciler {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 16. Continuous UI-Tree / Hook Telemetry & Edge-Triggered Outputs Engine
+// ---------------------------------------------------------------------------
+
+/// Continuous snapshot ingested from UI-tree observers and passive read-only hooks.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UiTreeTelemetrySnapshot {
+    pub timestamp_ms: f64,
+    pub zone: String,
+    pub scene: String,
+    pub interaction_title: Option<String>,
+    pub is_loading: bool,
+    pub in_dialogue: bool,
+    pub in_menu: bool,
+    pub in_combat: bool,
+    pub native_idle: bool,
+    pub visible_controls: Vec<String>,
+    pub passive_hook_kv: BTreeMap<String, String>,
+    #[serde(default)]
+    pub reagent_observed: bool,
+    #[serde(default)]
+    pub wooden_chest_observed: bool,
+    #[serde(default)]
+    pub new_quest_available: bool,
+    #[serde(default)]
+    pub turn_in_quest_ready: bool,
+    #[serde(default)]
+    pub quest_guide_arrow_heading: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TriggerKind {
+    BuildHashShifted,
+    UiPromptDetected,
+    EnteringCombat,
+    DialogueStarted,
+    SensorDisagreement,
+    ZoneChanged,
+    IdleRestored,
+    VitalsLow,
+    ReagentObserved,
+    WoodenChestObserved,
+    NewQuestAvailable,
+    TurnInQuestReady,
+    QuestGuideArrowUpdated,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TriggeredOutput {
+    pub sequence: u64,
+    pub timestamp_ms: f64,
+    pub kind: TriggerKind,
+    pub severity: String,
+    pub message: String,
+    pub recommended_action: String,
+    pub metadata: BTreeMap<String, String>,
+}
+
+/// Edge-triggered runtime event bus converting continuous data-supply streams into
+/// bounded, deduplicated triggered outputs without bypassing single input ownership.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TriggerBus {
+    next_seq: u64,
+    outputs: VecDeque<TriggeredOutput>,
+    last_zone: Option<String>,
+    last_prompt: Option<String>,
+    was_in_combat: bool,
+    was_in_dialogue: bool,
+    was_idle: bool,
+    last_candidate_hash: Option<String>,
+    last_sensor_agreed: bool,
+}
+
+impl TriggerBus {
+    pub fn new() -> Self {
+        Self {
+            last_sensor_agreed: true,
+            ..Self::default()
+        }
+    }
+
+    fn push(&mut self, mut item: TriggeredOutput) {
+        self.next_seq += 1;
+        item.sequence = self.next_seq;
+        if self.outputs.len() >= 128 {
+            self.outputs.pop_front();
+        }
+        self.outputs.push_back(item);
+    }
+
+    pub fn evaluate(
+        &mut self,
+        now_ms: f64,
+        zone: &str,
+        in_combat: bool,
+        native_idle: bool,
+        sensor_agreed: bool,
+        health_ratio: Option<f64>,
+        ui_tree: Option<&UiTreeTelemetrySnapshot>,
+        candidate_hash: Option<&str>,
+    ) {
+        if let Some(hash) = candidate_hash {
+            if self.last_candidate_hash.as_deref() != Some(hash) {
+                self.last_candidate_hash = Some(hash.to_string());
+                let mut meta = BTreeMap::new();
+                meta.insert("candidate_hash".to_string(), hash.to_string());
+                self.push(TriggeredOutput {
+                    sequence: 0,
+                    timestamp_ms: now_ms,
+                    kind: TriggerKind::BuildHashShifted,
+                    severity: "warning".to_string(),
+                    message: format!("Observed new unreviewed build hash: {}", hash),
+                    recommended_action: "FailClosedMemoryAndAwaitReview".to_string(),
+                    metadata: meta,
+                });
+            }
+        }
+
+        if !zone.is_empty() && self.last_zone.as_deref() != Some(zone) {
+            let prev = self.last_zone.replace(zone.to_string());
+            if prev.is_some() {
+                let mut meta = BTreeMap::new();
+                meta.insert("zone".to_string(), zone.to_string());
+                self.push(TriggeredOutput {
+                    sequence: 0,
+                    timestamp_ms: now_ms,
+                    kind: TriggerKind::ZoneChanged,
+                    severity: "info".to_string(),
+                    message: format!("Zone transitioned to {}", zone),
+                    recommended_action: "RefreshRouteAndMemoryDescriptors".to_string(),
+                    metadata: meta,
+                });
+            }
+        }
+
+        if in_combat && !self.was_in_combat {
+            self.push(TriggeredOutput {
+                sequence: 0,
+                timestamp_ms: now_ms,
+                kind: TriggerKind::EnteringCombat,
+                severity: "info".to_string(),
+                message: "Combat transition detected by continuous runtime".to_string(),
+                recommended_action: "EngageBoundedCombatOrHold".to_string(),
+                metadata: BTreeMap::new(),
+            });
+        }
+        self.was_in_combat = in_combat;
+
+        if native_idle && !self.was_idle {
+            self.push(TriggeredOutput {
+                sequence: 0,
+                timestamp_ms: now_ms,
+                kind: TriggerKind::IdleRestored,
+                severity: "info".to_string(),
+                message: "Native Idle verified".to_string(),
+                recommended_action: "ReadyForNextRoutine".to_string(),
+                metadata: BTreeMap::new(),
+            });
+        }
+        self.was_idle = native_idle;
+
+        if !sensor_agreed && self.last_sensor_agreed {
+            self.push(TriggeredOutput {
+                sequence: 0,
+                timestamp_ms: now_ms,
+                kind: TriggerKind::SensorDisagreement,
+                severity: "critical".to_string(),
+                message: "Memory and visual channels disagree".to_string(),
+                recommended_action: "PauseAndFallbackToVisual".to_string(),
+                metadata: BTreeMap::new(),
+            });
+        }
+        self.last_sensor_agreed = sensor_agreed;
+
+        if let Some(hp) = health_ratio {
+            if hp.is_finite() && hp < 0.35 {
+                let mut meta = BTreeMap::new();
+                meta.insert("health_ratio".to_string(), format!("{:.2}", hp));
+                self.push(TriggeredOutput {
+                    sequence: 0,
+                    timestamp_ms: now_ms,
+                    kind: TriggerKind::VitalsLow,
+                    severity: "warning".to_string(),
+                    message: format!("Wizard health low ({:.0}%)", hp * 100.0),
+                    recommended_action: "TriggerPotionOrSafetyRetreat".to_string(),
+                    metadata: meta,
+                });
+            }
+        }
+
+        if let Some(tree) = ui_tree {
+            if tree.in_dialogue && !self.was_in_dialogue {
+                self.push(TriggeredOutput {
+                    sequence: 0,
+                    timestamp_ms: now_ms,
+                    kind: TriggerKind::DialogueStarted,
+                    severity: "info".to_string(),
+                    message: "Dialogue overlay detected in UI tree".to_string(),
+                    recommended_action: "AdvanceDialogueOrHoldMovement".to_string(),
+                    metadata: BTreeMap::new(),
+                });
+            }
+            self.was_in_dialogue = tree.in_dialogue;
+
+            let prompt = tree
+                .interaction_title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(p) = prompt {
+                if self.last_prompt.as_deref() != Some(p) {
+                    let mut meta = BTreeMap::new();
+                    meta.insert("prompt".to_string(), p.to_string());
+                    self.push(TriggeredOutput {
+                        sequence: 0,
+                        timestamp_ms: now_ms,
+                        kind: TriggerKind::UiPromptDetected,
+                        severity: "info".to_string(),
+                        message: format!("Interaction prompt detected: {}", p),
+                        recommended_action: "EvaluateInteractOrRoute".to_string(),
+                        metadata: meta,
+                    });
+                }
+                self.last_prompt = Some(p.to_string());
+            } else {
+                self.last_prompt = None;
+            }
+
+            if tree.reagent_observed {
+                self.push(TriggeredOutput {
+                    sequence: 0,
+                    timestamp_ms: now_ms,
+                    kind: TriggerKind::ReagentObserved,
+                    severity: "info".to_string(),
+                    message: "Reagent candidate observed in UI/vision feed".to_string(),
+                    recommended_action: "CollectReagent".to_string(),
+                    metadata: BTreeMap::new(),
+                });
+            }
+            if tree.wooden_chest_observed {
+                self.push(TriggeredOutput {
+                    sequence: 0,
+                    timestamp_ms: now_ms,
+                    kind: TriggerKind::WoodenChestObserved,
+                    severity: "info".to_string(),
+                    message: "Wooden Chest observed".to_string(),
+                    recommended_action: "OpenWoodenChest".to_string(),
+                    metadata: BTreeMap::new(),
+                });
+            }
+            if tree.new_quest_available {
+                self.push(TriggeredOutput {
+                    sequence: 0,
+                    timestamp_ms: now_ms,
+                    kind: TriggerKind::NewQuestAvailable,
+                    severity: "info".to_string(),
+                    message: "New quest available from NPC".to_string(),
+                    recommended_action: "AcceptNewQuestFromNpc".to_string(),
+                    metadata: BTreeMap::new(),
+                });
+            }
+            if tree.turn_in_quest_ready {
+                self.push(TriggeredOutput {
+                    sequence: 0,
+                    timestamp_ms: now_ms,
+                    kind: TriggerKind::TurnInQuestReady,
+                    severity: "info".to_string(),
+                    message: "Quest turn-in ready at NPC".to_string(),
+                    recommended_action: "TurnInQuestAtNpc".to_string(),
+                    metadata: BTreeMap::new(),
+                });
+            }
+            if let Some(arrow_rad) = tree.quest_guide_arrow_heading {
+                if arrow_rad.is_finite() {
+                    let mut meta = BTreeMap::new();
+                    meta.insert("heading_rad".to_string(), format!("{:.4}", arrow_rad));
+                    self.push(TriggeredOutput {
+                        sequence: 0,
+                        timestamp_ms: now_ms,
+                        kind: TriggerKind::QuestGuideArrowUpdated,
+                        severity: "info".to_string(),
+                        message: "Quest guide arrow updated".to_string(),
+                        recommended_action: "FollowQuestGuideArrow".to_string(),
+                        metadata: meta,
+                    });
+                }
+            }
+        }
+    }
+
+    pub fn recent(&self) -> Vec<TriggeredOutput> {
+        self.outputs.iter().cloned().collect()
+    }
+
+    pub fn drain(&mut self) -> Vec<TriggeredOutput> {
+        self.outputs.drain(..).collect()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 17. Front-End Allowed by Default vs Per-Game Gated Back-End Interaction Layer
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InteractionChannel {
+    /// Front-of-house UI, window focus, normalized clicks, key pulses, overlay HUD.
+    FrontendUi,
+    /// Back-of-house read-only client memory probe / offset validation.
+    BackendMemoryRead,
+    /// Back-of-house client hook (e.g., pose/UI-tree hook).
+    BackendHook,
+    /// Back-of-house reviewed client-side write/action.
+    BackendWrite,
+    /// Excluded network/packet/binary manipulation.
+    PacketOrBinaryInjection,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackendInteractionPolicy {
+    pub game_id: String,
+    pub allow_backend_memory_reads: bool,
+    pub allow_backend_hooks: bool,
+    pub allow_backend_writes: bool,
+}
+
+impl Default for BackendInteractionPolicy {
+    /// Default generic policy: front-end UI only; back-end capabilities fail closed.
+    fn default() -> Self {
+        Self {
+            game_id: "generic".to_string(),
+            allow_backend_memory_reads: false,
+            allow_backend_hooks: false,
+            allow_backend_writes: false,
+        }
+    }
+}
+
+impl BackendInteractionPolicy {
+    /// Wizard101 reviewed exception policy (`docs/W101_CLIENT_SIDE_EXCEPTION_20261110.md`).
+    pub fn w101_exception_default() -> Self {
+        Self {
+            game_id: "wizard101".to_string(),
+            allow_backend_memory_reads: true,
+            allow_backend_hooks: true,
+            allow_backend_writes: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionDecision {
+    pub allowed: bool,
+    pub channel: InteractionChannel,
+    pub reason: String,
+}
+
+/// Enforces the architectural split:
+/// - Front-end controller actions are allowed by default (single input owner still governs).
+/// - Back-end interactions are strictly gated by per-game `BackendInteractionPolicy` + build-hash state.
+pub struct InteractionLayer;
+
+impl InteractionLayer {
+    pub fn authorize(
+        channel: InteractionChannel,
+        policy: &BackendInteractionPolicy,
+        build_hash_matched: bool,
+    ) -> InteractionDecision {
+        match channel {
+            InteractionChannel::FrontendUi => InteractionDecision {
+                allowed: true,
+                channel,
+                reason: "Frontend UI controller allowed by default".to_string(),
+            },
+            InteractionChannel::PacketOrBinaryInjection => InteractionDecision {
+                allowed: false,
+                channel,
+                reason: "Packet/binary injection is permanently excluded".to_string(),
+            },
+            InteractionChannel::BackendMemoryRead => {
+                if policy.allow_backend_memory_reads {
+                    InteractionDecision {
+                        allowed: true,
+                        channel,
+                        reason: format!("Backend memory read permitted for {}", policy.game_id),
+                    }
+                } else {
+                    InteractionDecision {
+                        allowed: false,
+                        channel,
+                        reason: format!("Backend memory read denied by {} policy", policy.game_id),
+                    }
+                }
+            }
+            InteractionChannel::BackendHook => {
+                if policy.allow_backend_hooks && build_hash_matched {
+                    InteractionDecision {
+                        allowed: true,
+                        channel,
+                        reason: format!("Backend hook permitted for {}", policy.game_id),
+                    }
+                } else {
+                    InteractionDecision {
+                        allowed: false,
+                        channel,
+                        reason: if !build_hash_matched {
+                            "Backend hook blocked: unreviewed/mismatched build hash".to_string()
+                        } else {
+                            format!("Backend hook denied by {} policy", policy.game_id)
+                        },
+                    }
+                }
+            }
+            InteractionChannel::BackendWrite => {
+                if policy.allow_backend_writes && build_hash_matched {
+                    InteractionDecision {
+                        allowed: true,
+                        channel,
+                        reason: format!("Backend write permitted for {}", policy.game_id),
+                    }
+                } else {
+                    InteractionDecision {
+                        allowed: false,
+                        channel,
+                        reason: format!("Backend write denied for {}", policy.game_id),
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3859,5 +4334,60 @@ mod tests {
             )
             .converged
         );
+
+        // 6. Auto build-hash shift detection (fail closed) + TriggerBus edge triggers
+        let mut mem_reg = MemoryMapRegistry::new("build-old");
+        assert!(mem_reg.observe_build_hash_shift(100.0, "build-new-12fe"));
+        assert!(!mem_reg.observe_build_hash_shift(120.0, "build-new-12fe")); // deduped
+        assert_eq!(
+            mem_reg.observed_candidate.as_ref().unwrap().review_status,
+            "candidate-unreviewed"
+        );
+        mem_reg.accept_build_hash("build-new-12fe");
+        assert!(mem_reg.observed_candidate.is_none());
+
+        let mut bus = TriggerBus::new();
+        let tree = UiTreeTelemetrySnapshot {
+            timestamp_ms: 50.0,
+            zone: "TheCommons".into(),
+            interaction_title: Some("World Gate".into()),
+            in_combat: true,
+            reagent_observed: true,
+            wooden_chest_observed: true,
+            new_quest_available: true,
+            turn_in_quest_ready: true,
+            quest_guide_arrow_heading: Some(1.25),
+            ..UiTreeTelemetrySnapshot::default()
+        };
+        bus.evaluate(
+            50.0,
+            "TheCommons",
+            true,
+            false,
+            false,
+            Some(0.25),
+            Some(&tree),
+            Some("build-new-12fe"),
+        );
+        let kinds: Vec<TriggerKind> = bus.recent().iter().map(|t| t.kind).collect();
+        assert!(kinds.contains(&TriggerKind::BuildHashShifted));
+        assert!(kinds.contains(&TriggerKind::EnteringCombat));
+        assert!(kinds.contains(&TriggerKind::SensorDisagreement));
+        assert!(kinds.contains(&TriggerKind::VitalsLow));
+        assert!(kinds.contains(&TriggerKind::UiPromptDetected));
+        assert!(kinds.contains(&TriggerKind::ReagentObserved));
+        assert!(kinds.contains(&TriggerKind::WoodenChestObserved));
+        assert!(kinds.contains(&TriggerKind::NewQuestAvailable));
+        assert!(kinds.contains(&TriggerKind::TurnInQuestReady));
+        assert!(kinds.contains(&TriggerKind::QuestGuideArrowUpdated));
+
+        // 7. Front-end allowed by default vs per-game gated back-end interaction layer
+        let generic = BackendInteractionPolicy::default();
+        assert!(InteractionLayer::authorize(InteractionChannel::FrontendUi, &generic, false).allowed);
+        assert!(!InteractionLayer::authorize(InteractionChannel::BackendMemoryRead, &generic, true).allowed);
+        let w101 = BackendInteractionPolicy::w101_exception_default();
+        assert!(InteractionLayer::authorize(InteractionChannel::BackendMemoryRead, &w101, true).allowed);
+        assert!(!InteractionLayer::authorize(InteractionChannel::BackendHook, &w101, false).allowed);
+        assert!(!InteractionLayer::authorize(InteractionChannel::PacketOrBinaryInjection, &w101, true).allowed);
     }
 }

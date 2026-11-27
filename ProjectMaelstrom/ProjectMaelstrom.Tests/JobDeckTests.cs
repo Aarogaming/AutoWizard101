@@ -398,6 +398,45 @@ public sealed class JobDeckTests : IDisposable
         var routine = Routine(); var card = Card() with { Runs = runs, AttemptLimit = attempts };
         Assert.Throws<InvalidDataException>(() => JobDeckRules.Validate(Document(card), new Dictionary<string, JobRoutine> { ["test"] = routine }));
     }
+    [Fact]
+    public async Task AutoPlayEventTriggeredCard_RecyclesBackIntoDeckAndFiresAgainOnNewW101Event()
+    {
+        await using var scheduler = Scheduler();
+        var reagentCard = Card() with
+        {
+            Title = "Auto-Collect Reagent",
+            AttemptLimit = 5,
+            CooldownSeconds = 1,
+            AutoPlay = true,
+            RecycleOnResolve = true,
+            Conditions = [new("world.reagent_observed", "eq", JsonSerializer.SerializeToElement(true))]
+        };
+        _facts = new("test-game", "target", _now,
+            new() { ["world.reagent_observed"] = JsonSerializer.SerializeToElement(true) }, "synthetic");
+        await using var deck = Service(scheduler, Document(reagentCard));
+        deck.Start(Id(), true);
+        await Wait(deck);
+        Assert.Equal(1, _executions);
+        Assert.Equal(0, deck.State.Progress[reagentCard.Id].Completed); // Recycled back into deck
+        Assert.Equal("Recycled", deck.State.Progress[reagentCard.Id].Status);
+
+        // Cooldown expires, but event is false -> waits safely without firing
+        _now = _now.AddSeconds(2);
+        _facts = new("test-game", "target", _now,
+            new() { ["world.reagent_observed"] = JsonSerializer.SerializeToElement(false) }, "synthetic");
+        deck.RefreshEligibility();
+        Assert.Equal(1, _executions);
+
+        // New reagent observed event -> Auto-Play card triggers again automatically
+        _facts = new("test-game", "target", _now,
+            new() { ["world.reagent_observed"] = JsonSerializer.SerializeToElement(true) }, "synthetic");
+        var preview = deck.Preview().Single();
+        Assert.True(preview.Ready, $"{preview.Reason} | Status={deck.State.Status} | Err={deck.State.Error}");
+        deck.RefreshEligibility();
+        await Wait(deck);
+        await deck.DrainAsync();
+        Assert.True(_executions == 2, $"Exec={_executions} | Status={deck.State.Status} | Err={deck.State.Error} | CardStatus={deck.State.Progress[reagentCard.Id].Status} | CardReason={deck.State.Progress[reagentCard.Id].Reason}");
+    }
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 }
 

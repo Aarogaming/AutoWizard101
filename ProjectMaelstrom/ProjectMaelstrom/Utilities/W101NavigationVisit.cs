@@ -106,11 +106,16 @@ internal static class W101NavigationVisit
         var a = before.PoseCandidate!.Position!; var b = after.PoseCandidate?.Position;
         double? distance = valid && !crossed ? Math.Sqrt(Math.Pow(b!.X - a.X, 2) + Math.Pow(b.Y - a.Y, 2)) : null;
         double? remaining = valid && waypoint is not null ? Math.Sqrt(Math.Pow(b!.X - waypoint.X, 2) + Math.Pow(b.Y - waypoint.Y, 2)) : null;
+        var elapsedMs = valid ? Math.Max(1.0, (after.PoseCandidate!.ObservedUtcTicks - before.PoseCandidate!.ObservedUtcTicks) / (double)TimeSpan.TicksPerMillisecond) : 0.0;
+        var innovation = valid && !crossed && b is not null
+            ? MaelstromUnifiedHost.EvaluateInnovationGate(a.X, a.Y, b.X, b.Y, elapsedMs)
+            : (Accepted: false, Displacement: 0.0, MaxAllowed: 0.0, Reason: "pose-unavailable-or-transitioned");
         var arrived = remaining is <= 10;
         var report = Path.Combine(context.Directory, "movement-measurement.json");
         GameExperiments.WriteAtomic(report, new { before = before.PoseCandidate, after = after.PoseCandidate,
             measurementsValid = valid, coordinateSpaceChanged = crossed, planarDistance = distance, waypoint, distanceToWaypoint = remaining,
-            waypointCandidateReached = arrived, arrivalVerified = false, routeQualified = false });
+            waypointCandidateReached = arrived, arrivalVerified = false, routeQualified = false,
+            innovationAccepted = innovation.Accepted, innovationReason = innovation.Reason });
         return new(valid && (waypoint is null || arrived) ? outcome.State : OperationState.Failed,
             !valid ? "movement-end-pose-unavailable" : waypoint is null ? "movement-measured-arrival-not-inferred" :
             arrived ? "nearby-waypoint-coordinate-candidate-observed" : "nearby-waypoint-not-reached", [.. outcome.Artifacts, report]);

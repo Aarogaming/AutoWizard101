@@ -334,6 +334,169 @@ pub unsafe extern "C" fn maelstrom_vote_sensor_channels(
     CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
+/// Ingests a continuous UI-tree / passive hook telemetry snapshot into Maelstrom's
+/// `PlatformRuntimeRunner` (`TriggerBus` + `MaelstromDataServer` `broadcast_facts`).
+///
+/// # Safety
+/// `handle` and `snapshot_json` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_ingest_ui_tree(
+    handle: *mut MaelstromHandle,
+    snapshot_json: *const c_char,
+) -> *mut c_char {
+    if handle.is_null() || snapshot_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let h = &mut *handle;
+    let Ok(raw) = CStr::from_ptr(snapshot_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let snap: maelstrom_core::maelstrom_vm::UiTreeTelemetrySnapshot = match serde_json::from_str(raw)
+    {
+        Ok(s) => s,
+        Err(err) => {
+            let msg = format!(r#"{{"error":"Invalid UI-tree snapshot JSON: {}"}}"#, err);
+            return CString::new(msg).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut());
+        }
+    };
+    let count = h.runner.ingest_ui_tree_snapshot(snap);
+    let json = format!(r#"{{"ingested":true,"triggered_count":{}}}"#, count);
+    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// Polls (and optionally drains when `drain != 0`) recent `TriggerBus` outputs.
+///
+/// # Safety
+/// `handle` must be a valid `MaelstromHandle` pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_poll_triggered_outputs(
+    handle: *mut MaelstromHandle,
+    drain: i32,
+) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let h = &mut *handle;
+    let items = if drain != 0 {
+        h.runner.drain_triggered_outputs()
+    } else {
+        h.runner.triggered_outputs()
+    };
+    let json = serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string());
+    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// Updates or snapshots W101 timers (`"snapshot"`, `"home_teleport"`, `"commons_teleport"`,
+/// `"sigil"`, `"energy"`, `"vitals"`) through the W101 adapter (`W101TimerAndRegenMonitor`).
+///
+/// # Safety
+/// `handle` must be a valid `MaelstromHandle` pointer; `event_kind` may be null for `"snapshot"`.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_w101_timer_event(
+    handle: *mut MaelstromHandle,
+    now_ms: f64,
+    event_kind: *const c_char,
+    value_a: f64,
+    value_b: f64,
+) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let h = &mut *handle;
+    let kind = if event_kind.is_null() {
+        "snapshot"
+    } else {
+        CStr::from_ptr(event_kind).to_str().unwrap_or("snapshot")
+    };
+    let timers = h.runner.w101_timers_mut();
+    match kind {
+        "home_teleport" => timers.mark_home_teleport_used(now_ms),
+        "commons_teleport" => timers.mark_commons_teleport_used(now_ms),
+        "sigil" => timers.start_sigil_countdown(now_ms, value_a),
+        "energy" => timers.record_energy(now_ms, value_a, value_b),
+        "vitals" => timers.record_vitals(now_ms, Some(value_a), Some(value_b), false),
+        _ => {}
+    }
+    let snap = timers.snapshot(now_ms);
+    let json = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
+    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// Zero-allocation C-ABI snapshot of hot runtime state (no JSON/UTF-8 allocation on tick).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MaelstromHotTelemetry {
+    pub sequence: u64,
+    pub timestamp_ms: f64,
+    pub health_ratio: f64,
+    pub mana_ratio: f64,
+    pub energy_regen_per_min: f64,
+    pub energy_eta_full_sec: f64,
+    pub home_cooldown_sec: f64,
+    pub commons_cooldown_sec: f64,
+    pub sigil_remaining_sec: f64,
+    pub potions: u32,
+    pub triggered_count: u32,
+    /// Bitmask: bit0=in_combat, bit1=recovery_active, bit2=home_ready, bit3=commons_ready, bit4=sigil_active, bit5=is_clean
+    pub flags: u32,
+    pub recommended_tick_ms: u32,
+    pub reflex_skips: u64,
+}
+
+/// Reads hot telemetry directly into caller-provided `MaelstromHotTelemetry` with zero heap allocations.
+/// Returns `1` on success, `0` if pointers are null.
+///
+/// # Safety
+/// `handle` and `out` must be valid aligned pointers.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_read_hot_telemetry(
+    handle: *mut MaelstromHandle,
+    out: *mut MaelstromHotTelemetry,
+) -> i32 {
+    if handle.is_null() || out.is_null() {
+        return 0;
+    }
+    let h = &*handle;
+    let bc = h.runner.last_broadcast();
+    let timers = h.runner.w101_timer_snapshot(bc.timestamp_ms);
+    let mut flags: u32 = 0;
+    if bc.in_combat {
+        flags |= 1 << 0;
+    }
+    if bc.recovery_active {
+        flags |= 1 << 1;
+    }
+    if timers.home_teleport_ready {
+        flags |= 1 << 2;
+    }
+    if timers.commons_teleport_ready {
+        flags |= 1 << 3;
+    }
+    if timers.sigil_active {
+        flags |= 1 << 4;
+    }
+    if h.runner.actuator().is_clean() {
+        flags |= 1 << 5;
+    }
+    *out = MaelstromHotTelemetry {
+        sequence: bc.sequence,
+        timestamp_ms: bc.timestamp_ms,
+        health_ratio: bc.health_ratio.unwrap_or(-1.0),
+        mana_ratio: bc.mana_ratio.unwrap_or(-1.0),
+        energy_regen_per_min: timers.energy_regen_per_min,
+        energy_eta_full_sec: timers.energy_eta_full_sec,
+        home_cooldown_sec: timers.home_cooldown_remaining_sec,
+        commons_cooldown_sec: timers.commons_cooldown_remaining_sec,
+        sigil_remaining_sec: timers.sigil_remaining_sec,
+        potions: bc.potions,
+        triggered_count: h.runner.triggered_outputs().len() as u32,
+        flags,
+        recommended_tick_ms: h.runner.recommended_tick_ms() as u32,
+        reflex_skips: h.runner.reflex_skips(),
+    };
+    1
+}
+
 /// Executes a single CLI command line against the handle. Caller must free returned string with `maelstrom_free_string`.
 ///
 /// # Safety
