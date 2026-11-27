@@ -44,8 +44,12 @@ public sealed class CombatGroupMatrixTests
         var plan = W101CombatPlanning.Plan(snap, new("hand", new("wizard", player), enemies, [new("spell", spell, targetRole)]));
         if (scenario == "partial") { Assert.Null(plan); return; }
         var target = scenario switch { "heal" or "setup" => "wizard", "target" => $"enemy-{count - 1}", _ => null };
+        // The decision is compared without its telemetry explanation (Rationale, added for runtime reports);
+        // a card play must still say why it was chosen.
+        Assert.NotNull(plan);
         Assert.Equal(new W101CombatTurnPlan("hand", scenario == "pass" ? W101CombatPlanKind.Pass : W101CombatPlanKind.Card,
-            scenario == "pass" ? "pass" : "spell", target), plan);
+            scenario == "pass" ? "pass" : "spell", target), plan with { Rationale = null });
+        if (plan.Kind == W101CombatPlanKind.Card) Assert.False(string.IsNullOrWhiteSpace(plan.Rationale));
     }
 
     public static IEnumerable<object[]> DuelFixtures()

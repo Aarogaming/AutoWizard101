@@ -27,7 +27,8 @@ public sealed class W101CombatBattleOperationTests : IDisposable
     private W101CombatTurnRuntime Runtime((W101CombatPhase Phase, int Round)[] states,
         Func<W101CombatSnapshot, int, W101CombatSnapshot>? alter = null,
         Func<W101CombatDispatch, RoutineReceipt>? dispatch = null,
-        bool observeActions = true)
+        bool observeActions = true,
+        Func<W101CombatSnapshot, W101CombatTurnPlan?>? plan = null)
     {
         var observedDispatches = 0;
         return new(_ => true, () => _activity, (_, _) => true,
@@ -65,6 +66,7 @@ public sealed class W101CombatBattleOperationTests : IDisposable
             (snapshot, _) =>
             {
                 _plannedRounds.Add(snapshot.Round!.Value);
+                if (plan is not null) return Task.FromResult(plan(snapshot));
                 return Task.FromResult<W101CombatTurnPlan?>(new(snapshot.Id,
                     snapshot.Round == 1 ? W101CombatPlanKind.Pass : W101CombatPlanKind.Card,
                     snapshot.Round == 1 ? "pass" : "spell-round-" + snapshot.Round));
