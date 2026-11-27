@@ -529,4 +529,45 @@ public class MaelstromUnifiedHostTests
             if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
         }
     }
+
+    [Fact]
+    public void TemplateButtonFinder_LocatesLabeledButtonAcrossResolutionScaleAndPositionChanges()
+    {
+        using var template = new System.Drawing.Bitmap(32, 16);
+        using (var g = System.Drawing.Graphics.FromImage(template))
+        {
+            g.Clear(System.Drawing.Color.FromArgb(30, 40, 90));
+            g.FillRectangle(System.Drawing.Brushes.Gold, 4, 4, 24, 8);
+            g.FillEllipse(System.Drawing.Brushes.Crimson, 12, 5, 8, 6);
+        }
+
+        // Frame at different resolution (640x360) with button moved to (420, 250) and scaled to 1.25x (40x20)
+        using var frame = new System.Drawing.Bitmap(640, 360);
+        using (var g = System.Drawing.Graphics.FromImage(frame))
+        {
+            g.Clear(System.Drawing.Color.FromArgb(18, 22, 28));
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+            g.DrawImage(template, new System.Drawing.Rectangle(420, 250, 40, 20));
+        }
+
+        // Even with a wrong stale hint region, full-frame fallback locates the scaled/moved button
+        var match = TemplateButtonFinder.Find(
+            frame,
+            template,
+            "play-button",
+            hintRegion: new System.Drawing.Rectangle(0, 0, 80, 80),
+            minConfidence: 0.85);
+
+        Assert.NotNull(match);
+        Assert.Equal("play-button", match!.Label);
+        Assert.Equal(1.25, match.Scale, 2);
+        Assert.InRange(match.PixelBounds.X, 417, 423);
+        Assert.InRange(match.PixelBounds.Y, 247, 253);
+        Assert.True(match.Confidence >= 0.85);
+
+        // Absent button must return null
+        using var blank = new System.Drawing.Bitmap(320, 180);
+        using (var g = System.Drawing.Graphics.FromImage(blank)) g.Clear(System.Drawing.Color.DimGray);
+        Assert.Null(TemplateButtonFinder.Find(blank, template, "play-button"));
+    }
 }
