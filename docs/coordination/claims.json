@@ -6989,9 +6989,11 @@
         "MaelstromNavigation/src/steering.rs",
         "MaelstromNavigation/tests/unified.rs",
         "MaelstromNavigation/src/world.rs",
-        "MaelstromNavigation/tests/world.rs"
+        "MaelstromNavigation/tests/world.rs",
+        "MaelstromNavigation/src/qualification.rs",
+        "MaelstromNavigation/tests/qualification.rs"
       ],
-      "notes": "Nav-only Rust core: flatten MaelstromNavigation into one Rust crate with unified contracts, demote C#/Python to thin bridges. Exact path list updated after moves. Offline only. Added world.rs: saved candidate influences in Rust; 2/2 tests."
+      "notes": "Nav-only Rust core: flatten MaelstromNavigation into one Rust crate with unified contracts, demote C#/Python to thin bridges. Exact path list updated after moves. Offline only. Added world.rs: saved candidate influences in Rust; 2/2 tests. Added qualification.rs: build-gated connector qualification in Rust; 2/2 tests."
     }
   ]
 }
