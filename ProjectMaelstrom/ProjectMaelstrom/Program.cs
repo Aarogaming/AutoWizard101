@@ -941,9 +941,11 @@ internal static class Program
         {
             try
             {
-                if (args.Length is < 3 or > 5) throw new ArgumentException("Expected a saved frame, new output path and optional reduced width and expected card count.");
-                MaelstromVision.ReviewHandArtwork(args[1], args[2], args.Length >= 4 ? int.Parse(args[3]) : null,
-                    args.Length == 5 ? int.Parse(args[4]) : null);
+                var hasCatalog = args.Length >= 5 && args[^2] == "--catalog";
+                var length = args.Length - (hasCatalog ? 2 : 0);
+                if (length is < 3 or > 5) throw new ArgumentException("Expected frame, output, optional reduced width and hand count, then optional --catalog <joined.json>.");
+                MaelstromVision.ReviewHandArtwork(args[1], args[2], length >= 4 ? int.Parse(args[3]) : null,
+                    length == 5 ? int.Parse(args[4]) : null, hasCatalog ? args[^1] : null);
             }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             return;

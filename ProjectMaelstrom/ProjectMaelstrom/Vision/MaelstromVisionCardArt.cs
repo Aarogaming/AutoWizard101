@@ -106,11 +106,40 @@ internal static partial class MaelstromVision
         return new("original", original.Size, first.Count, ReadHandArtwork(original, pack));
     }
 
-    internal static void ReviewHandArtwork(string frame, string output, int? reducedWidth = null, int? expectedCount = null)
+    internal sealed record CatalogHandCard(HandArtObservation Observation, IReadOnlyList<JsonElement> Candidates);
+    internal sealed record CatalogHandReview(string JournalSha256, string Source, Size SourceSize, IReadOnlyList<CatalogHandCard> Cards);
+
+    // A visual name can belong to several archive members. Preserve all candidates, including treasure variants.
+    internal static CatalogHandReview CompareSpellCatalog(HandArtReview hand, Stream catalog)
+    {
+        using var document = JsonDocument.Parse(catalog);
+        var root = document.RootElement;
+        var journal = root.GetProperty("journal_sha256").GetString();
+        if (journal?.Length != 64 || !journal.All(Uri.IsHexDigit)) throw new InvalidDataException("Invalid archive journal digest.");
+        var byName = hand.Cards.Select(card => card.VisualName).Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(name => name, _ => new List<JsonElement>(), StringComparer.OrdinalIgnoreCase);
+        foreach (var row in root.GetProperty("records").EnumerateArray())
+        {
+            if (row.GetProperty("kind").GetString() is "spell" or "treasure" &&
+                row.TryGetProperty("display_name", out var label) && label.GetString() is string name &&
+                byName.TryGetValue(name, out var candidates))
+                candidates.Add(row.Clone());
+        }
+        return new(journal, hand.Source, hand.SourceSize,
+            hand.Cards.Select(card => new CatalogHandCard(card, byName[card.VisualName])).ToArray());
+    }
+
+    internal static void ReviewHandArtwork(string frame, string output, int? reducedWidth = null, int? expectedCount = null, string? catalogPath = null)
     {
         using var image = new Mat(frame, ImreadModes.Color);
         var pack = Path.Combine(AppContext.BaseDirectory, "Resources", "Templates", "CombatHandArt");
-        object matches = reducedWidth is int width ? ReviewFromCapture(image, pack, width, expectedCount) : ReadHandArtwork(image, pack);
+        var hand = ReviewFromCapture(image, pack, reducedWidth ?? image.Width, expectedCount);
+        object matches = reducedWidth.HasValue ? hand : hand.Cards;
+        if (catalogPath is not null)
+        {
+            using var catalog = File.OpenRead(catalogPath);
+            matches = CompareSpellCatalog(hand, catalog);
+        }
         using var file = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         JsonSerializer.Serialize(file, matches);
     }

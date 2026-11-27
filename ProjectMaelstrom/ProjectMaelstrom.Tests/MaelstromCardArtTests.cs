@@ -8,6 +8,23 @@ namespace ProjectMaelstrom.Tests;
 public sealed class MaelstromCardArtTests
 {
     [Fact]
+    public void CatalogPreservesAmbiguousVariantsAndUnknownVisualNames()
+    {
+        var json = """
+            {"journal_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","records":[
+              {"kind":"spell","display_name":"Pixie"},{"kind":"treasure","display_name":"PIXIE"},
+              {"kind":"snack","display_name":"Pixie"},{"kind":"spell","display_name":null}]}
+            """;
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json));
+        var pixie = new HandArtObservation("Pixie", Rectangle.Empty, "gray-looking", "enlarged", .95);
+        var report = MaelstromVision.CompareSpellCatalog(new("original", new(1280, 720), 0,
+            [pixie, pixie with { VisualName = "Unknown" }]), stream);
+        Assert.Equal(2, report.Cards[0].Candidates.Count);
+        Assert.Empty(report.Cards[1].Candidates);
+        Assert.Null(report.Cards[0].Observation.Playable);
+    }
+
+    [Fact]
     public void GrayEnlargedAndColoredDuplicatesRetainTheirNamesOnly()
     {
         var pack = Path.Combine(AppContext.BaseDirectory, "Resources", "Templates", "CombatHandArt");

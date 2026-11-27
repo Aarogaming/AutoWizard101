@@ -25,3 +25,9 @@ The replay now refines near misses in a small neighborhood and requires correlat
 Append a reduced width and optional independently observed hand count to the review command. For example, `--review-hand-art raid.png report.json 1280 7` starts with a 1280-wide copy of the original. A missing or mismatched count or uncertain appearance requests the original. When the input is already at or below that width it is reviewed directly. The report identifies the selected source and its pixel dimensions for interpreting artwork bounds. The original command still returns its existing array.
 
 The raid replay returned one name at 1280, then recovered enlarged Satyr and gray Reshuffle from the original. Reshuffle size remained uncertain. In encounter ea10dbc4 at 599 seconds, the 640-wide pass returned zero names and the original recovered gray Pixie, two Immolates and Satyr. Receipts are raid-auto-real.json and pixie-auto-real.json in the replay evidence directory above.
+
+## Archive candidate lookup
+
+Append `--catalog <joined-catalog.json>` to a saved-hand review (optionally after reduced width and expected count). The report includes the catalog journal digest and preserves one observation and candidate list per visible card. Lookup uses the exact localized display name, ignoring case, across spell and treasure records. Each candidate retains its archive member and available decoded fields. An unrecognized name has an empty list. Candidate count alone never identifies the hand instance or its playability. The chosen archive snapshot must be supplied by the caller.
+
+The Twoface 319-second frame produced 11 candidates for gray Reshuffle and six for colored Pixie. A separate encounter at 599 seconds produced six for gray Pixie and 32 for each of two gray Immolates. Receipts are catalog-319.json and catalog-review-599.json in the replay folder. The artwork pack still covers five spell names; this lookup adds candidate metadata to recognized artwork.
