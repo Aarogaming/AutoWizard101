@@ -228,20 +228,17 @@ internal static class PetDanceMenuOcrRescue
     }
 }
 
-/// <summary>Local Windows OCR used only for slow menu transitions. No network,
-/// model service, microphone or client-memory access. The caller owns the bitmap.</summary>
+/// <summary>W101 game-pack OCR adapter delegating general text-reading and pixel-bound
+/// mapping to <see cref="MaelstromVision"/> while retaining game-specific contrast,
+/// regions, and Idle/menu vocabulary. The caller owns the bitmap.</summary>
 internal sealed class PetDanceMenuOcr
 {
     private bool _prepared;
-    private readonly OcrEngine _engine = OcrEngine.TryCreateFromLanguage(new Language("en-US"))
-        ?? throw new InvalidOperationException("English text recognition is unavailable in Windows. Native Idle needs manual confirmation.");
 
     internal async Task PrepareAsync(CancellationToken token)
     {
         if (_prepared) return;
-        using var blank = new Bitmap(64, 64, PixelFormat.Format32bppArgb);
-        using (var graphics = Graphics.FromImage(blank)) graphics.Clear(Color.White);
-        _ = await ReadRegionAsync(blank, new(Point.Empty, blank.Size), 1, token).ConfigureAwait(false);
+        await MaelstromVision.PrepareOcrAsync(token).ConfigureAwait(false);
         _prepared = true;
     }
 
@@ -265,44 +262,10 @@ internal sealed class PetDanceMenuOcr
         return new(image.Size, distinct);
     }
 
-    internal async Task<IReadOnlyList<PetDanceMenuWord>> ReadRegionAsync(Bitmap image, Rectangle region, int scale, CancellationToken token,
-        PetDanceTextContrast contrast = PetDanceTextContrast.Color, int whitePadding = 0)
-    {
-        token.ThrowIfCancellationRequested();
-        var raster = PetDanceOcrRaster.Create(region.Size, scale, (int)OcrEngine.MaxImageDimension, whitePadding);
-        var width = raster.Size.Width + 2 * whitePadding;
-        var height = raster.Size.Height + 2 * whitePadding;
-        // Centered menus and the Idle/sigil banners use small decorative text.
-        // Enlarge a broad center region instead of relying on tiny fixed buttons.
-        using var copy = new Bitmap(width, height, PixelFormat.Format32bppArgb);
-        using (var graphics = Graphics.FromImage(copy))
-        {
-            if (whitePadding > 0) graphics.Clear(Color.White);
-            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-            graphics.DrawImage(image, new Rectangle(new Point(whitePadding, whitePadding), raster.Size), region, GraphicsUnit.Pixel);
-        }
-        var data = copy.LockBits(new Rectangle(Point.Empty, copy.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        var pixels = new byte[checked(copy.Width * copy.Height * 4)];
-        try
-        {
-            for (var y = 0; y < copy.Height; y++)
-                Marshal.Copy(data.Scan0 + y * data.Stride, pixels, y * copy.Width * 4, copy.Width * 4);
-        }
-        finally { copy.UnlockBits(data); }
-        PetDanceMenuOcrContrast.Apply(pixels, contrast);
-        using var writer = new DataWriter(); writer.WriteBytes(pixels);
-        using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(writer.DetachBuffer(), BitmapPixelFormat.Bgra8,
-            copy.Width, copy.Height, BitmapAlphaMode.Ignore);
-        var result = await _engine.RecognizeAsync(bitmap).AsTask(token).ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
-        return result.Lines.SelectMany(line => line.Words).Select(word =>
-        {
-            var box = word.BoundingRect;
-            return new PetDanceMenuWord(word.Text, new(region.X + (float)((box.X - whitePadding) / raster.ScaleX),
-                region.Y + (float)((box.Y - whitePadding) / raster.ScaleY),
-                (float)(box.Width / raster.ScaleX), (float)(box.Height / raster.ScaleY)));
-        }).ToArray();
-    }
+    internal Task<IReadOnlyList<PetDanceMenuWord>> ReadRegionAsync(Bitmap image, Rectangle region, int scale, CancellationToken token,
+        PetDanceTextContrast contrast = PetDanceTextContrast.Color, int whitePadding = 0) =>
+        MaelstromVision.ReadTextRegionAsync(image, region, scale, token,
+            pixels => PetDanceMenuOcrContrast.Apply(pixels, contrast), whitePadding);
 
     /// <summary>Offline inspection of explicitly supplied image files; no window capture or input.</summary>
     public static async Task ReviewAsync(string output, IEnumerable<string> images)

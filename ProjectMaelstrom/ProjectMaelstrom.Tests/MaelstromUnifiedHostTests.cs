@@ -656,4 +656,48 @@ public class MaelstromUnifiedHostTests
         Assert.Equal("aborted-loading-entered", aborted.Reason);
         Assert.Equal(0, aborted.StepsExecuted);
     }
+
+    [Fact]
+    public async Task MaelstromVisionEngine_RoutesOcrLabelLookupAndWhereAmIGrounding()
+    {
+        var engine = new ProjectMaelstrom.Vision.MaelstromVisionEngine();
+
+        using var frame = new System.Drawing.Bitmap(400, 200);
+        using (var g = System.Drawing.Graphics.FromImage(frame))
+        {
+            g.Clear(System.Drawing.Color.White);
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            using var font = new System.Drawing.Font("Segoe UI", 28, System.Drawing.FontStyle.Bold);
+            g.DrawString("COMMONS", font, System.Drawing.Brushes.Black, new System.Drawing.PointF(90, 4));
+            g.DrawString("PLAY", font, System.Drawing.Brushes.Black, new System.Drawing.PointF(140, 115));
+        }
+
+        if (engine.Ocr.IsAvailable)
+        {
+            var raw = await engine.Ocr.RecognizeAsync(frame);
+            var playWord = await engine.FindControlByLabelAsync(frame, "PLAY");
+            Assert.True(playWord is not null, $"OCR read: '{raw.Text}' ({raw.Words.Count} words)");
+            Assert.InRange(playWord!.PixelBounds.Y, 100, 180);
+
+            var grounded = await engine.ProbeWhereAmIAsync(tree: null, frame: frame);
+            Assert.NotNull(grounded);
+            Assert.Contains("COMMONS", grounded!.Location, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("windows-media-ocr", grounded.Source);
+        }
+        else
+        {
+            // Fallback route when OS OCR language pack is unavailable
+            var ticks = DateTime.UtcNow.Ticks;
+            var tree = new W101UiTreeResult(
+                1, "r1", W101UiTreeOperation.Version, string.Empty,
+                new WizwalkerTarget(1, 1, ticks, "WizardGraphicalClient", string.Empty, string.Empty),
+                "observed", "ok", false,
+                new() { ["nativeIdle"] = true }, ticks, ticks, 0, true, true, 1, 1, 0,
+                new() { ["nativeIdle"] = true },
+                InteractionTitle: "Commons", StableInteractionTitle: "Commons");
+            var grounded = await engine.ProbeWhereAmIAsync(tree, frame);
+            Assert.NotNull(grounded);
+            Assert.Equal("Commons", grounded!.Location);
+        }
+    }
 }
