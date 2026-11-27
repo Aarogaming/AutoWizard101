@@ -26,12 +26,24 @@ use maelstrom_w101::combat_turn_evaluator::{CombatTurnEvaluator, MagicSchool};
 
 struct FfiNoopBackend;
 impl RawInputBackend for FfiNoopBackend {
-    fn post_key_down(&self, _hwnd: u64, _key_code: u32) -> Result<(), PlatformError> { Ok(()) }
-    fn post_key_up(&self, _hwnd: u64, _key_code: u32) -> Result<(), PlatformError> { Ok(()) }
-    fn post_mouse_move(&self, _hwnd: u64, _x: i32, _y: i32) -> Result<(), PlatformError> { Ok(()) }
-    fn post_mouse_down(&self, _hwnd: u64, _b: u8, _x: i32, _y: i32) -> Result<(), PlatformError> { Ok(()) }
-    fn post_mouse_up(&self, _hwnd: u64, _b: u8, _x: i32, _y: i32) -> Result<(), PlatformError> { Ok(()) }
-    fn is_window_foreground(&self, _hwnd: u64) -> bool { true }
+    fn post_key_down(&self, _hwnd: u64, _key_code: u32) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn post_key_up(&self, _hwnd: u64, _key_code: u32) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn post_mouse_move(&self, _hwnd: u64, _x: i32, _y: i32) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn post_mouse_down(&self, _hwnd: u64, _b: u8, _x: i32, _y: i32) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn post_mouse_up(&self, _hwnd: u64, _b: u8, _x: i32, _y: i32) -> Result<(), PlatformError> {
+        Ok(())
+    }
+    fn is_window_foreground(&self, _hwnd: u64) -> bool {
+        true
+    }
 }
 
 /// Opaque handle to a Maelstrom runtime + CLI session.
@@ -96,7 +108,9 @@ pub unsafe extern "C" fn maelstrom_create_live(
     {
         let wt = Arc::new(WinWindowTracker);
         let cap = Arc::new(WinScreenCapturer);
-        let act = Arc::new(FailSafeInputActuator::new_native(SafeActuatorConfig::default()));
+        let act = Arc::new(FailSafeInputActuator::new_native(
+            SafeActuatorConfig::default(),
+        ));
         let cfg = PlatformRunnerConfig {
             target_title: title,
             auto_attach: true,
@@ -160,7 +174,9 @@ pub unsafe extern "C" fn maelstrom_resolve_direction(
         Ok(res) => serde_json::to_string(&res).unwrap_or_else(|_| "{}".to_string()),
         Err(err) => format!(r#"{{"error":"{}"}}"#, err),
     };
-    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Scores the latest completed movement/mission episode (enforcing receipt requirement).
@@ -179,7 +195,9 @@ pub unsafe extern "C" fn maelstrom_score_latest_episode(
         Ok(score) => serde_json::to_string(&score).unwrap_or_else(|_| "{}".to_string()),
         Err(err) => format!(r#"{{"error":"{}"}}"#, err),
     };
-    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Samples a Catmull-Rom spline over `[ [x,y], ... ]` waypoints and computes the S-curve
@@ -218,7 +236,9 @@ pub unsafe extern "C" fn maelstrom_smooth_speed_profile(
         Ok(profile) => serde_json::to_string(&profile).unwrap_or_else(|_| "[]".to_string()),
         Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
     };
-    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Runs Rust `MovementProfileRegistry::qualify_ab` over saved baseline vs candidate JSON
@@ -245,8 +265,11 @@ pub unsafe extern "C" fn maelstrom_qualify_episodes_ab(
                 match serde_json::from_str::<MovementProfile>(raw_prof) {
                     Ok(prof) => h.runner.profile_registry_mut().register_candidate(prof),
                     Err(err) => {
-                        let msg = format!(r#"{{"error":"Invalid candidate profile JSON: {}"}}"#, err);
-                        return CString::new(msg).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut());
+                        let msg =
+                            format!(r#"{{"error":"Invalid candidate profile JSON: {}"}}"#, err);
+                        return CString::new(msg)
+                            .map(|c| c.into_raw())
+                            .unwrap_or(std::ptr::null_mut());
                     }
                 }
             }
@@ -264,14 +287,18 @@ pub unsafe extern "C" fn maelstrom_qualify_episodes_ab(
         Ok(v) => v,
         Err(err) => {
             let msg = format!(r#"{{"error":"Invalid baseline episodes JSON: {}"}}"#, err);
-            return CString::new(msg).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut());
+            return CString::new(msg)
+                .map(|c| c.into_raw())
+                .unwrap_or(std::ptr::null_mut());
         }
     };
     let candidate_eps: Vec<EpisodeRecord> = match serde_json::from_str(cand_raw) {
         Ok(v) => v,
         Err(err) => {
             let msg = format!(r#"{{"error":"Invalid candidate episodes JSON: {}"}}"#, err);
-            return CString::new(msg).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut());
+            return CString::new(msg)
+                .map(|c| c.into_raw())
+                .unwrap_or(std::ptr::null_mut());
         }
     };
 
@@ -284,7 +311,9 @@ pub unsafe extern "C" fn maelstrom_qualify_episodes_ab(
         Ok(report) => serde_json::to_string(&report).unwrap_or_else(|_| "{}".to_string()),
         Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
     };
-    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Dumps the aircraft black-box `FlightRecorderBuffer` ring frames as JSON for deterministic replay.
@@ -307,7 +336,9 @@ pub unsafe extern "C" fn maelstrom_dump_flight_recorder(
     };
     let frames = h.runner.flight_recorder().dump_snapshot(tag_str);
     let json = serde_json::to_string(&frames).unwrap_or_else(|_| "[]".to_string());
-    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Aerospace dual-channel sensor voter comparing memory-hook state vs visual HUD state.
@@ -331,7 +362,9 @@ pub unsafe extern "C" fn maelstrom_vote_sensor_channels(
     };
     let vote = DualChannelVoter::vote(mem, vis);
     let json = serde_json::to_string(&vote).unwrap_or_else(|_| "{}".to_string());
-    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Ingests a continuous UI-tree / passive hook telemetry snapshot into Maelstrom's
@@ -351,17 +384,21 @@ pub unsafe extern "C" fn maelstrom_ingest_ui_tree(
     let Ok(raw) = CStr::from_ptr(snapshot_json).to_str() else {
         return std::ptr::null_mut();
     };
-    let snap: maelstrom_core::maelstrom_vm::UiTreeTelemetrySnapshot = match serde_json::from_str(raw)
-    {
-        Ok(s) => s,
-        Err(err) => {
-            let msg = format!(r#"{{"error":"Invalid UI-tree snapshot JSON: {}"}}"#, err);
-            return CString::new(msg).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut());
-        }
-    };
+    let snap: maelstrom_core::maelstrom_vm::UiTreeTelemetrySnapshot =
+        match serde_json::from_str(raw) {
+            Ok(s) => s,
+            Err(err) => {
+                let msg = format!(r#"{{"error":"Invalid UI-tree snapshot JSON: {}"}}"#, err);
+                return CString::new(msg)
+                    .map(|c| c.into_raw())
+                    .unwrap_or(std::ptr::null_mut());
+            }
+        };
     let count = h.runner.ingest_ui_tree_snapshot(snap);
     let json = format!(r#"{{"ingested":true,"triggered_count":{}}}"#, count);
-    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Polls (and optionally drains when `drain != 0`) recent `TriggerBus` outputs.
@@ -383,7 +420,9 @@ pub unsafe extern "C" fn maelstrom_poll_triggered_outputs(
         h.runner.triggered_outputs()
     };
     let json = serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string());
-    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Updates or snapshots W101 timers (`"snapshot"`, `"home_teleport"`, `"commons_teleport"`,
@@ -419,7 +458,9 @@ pub unsafe extern "C" fn maelstrom_w101_timer_event(
     }
     let snap = timers.snapshot(now_ms);
     let json = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
-    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Zero-allocation C-ABI snapshot of hot runtime state (no JSON/UTF-8 allocation on tick).
@@ -497,6 +538,86 @@ pub unsafe extern "C" fn maelstrom_read_hot_telemetry(
     1
 }
 
+#[repr(C)]
+pub struct MaelstromTemplateMatch {
+    pub found: i32,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub scale: f64,
+    pub confidence: f64,
+}
+
+/// Zero-GC multi-scale ZNCC template search over raw BGRA frame &amp; template buffers.
+/// Returns `1` on match (populating `out`), `0` if not found or invalid input.
+///
+/// # Safety
+/// `frame_bgra` must point to at least `frame_w * frame_h * 4` bytes,
+/// `tpl_bgra` must point to at least `tpl_w * tpl_h * 4` bytes, and `out` must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_find_template_bgra(
+    frame_bgra: *const u8,
+    frame_w: u32,
+    frame_h: u32,
+    tpl_bgra: *const u8,
+    tpl_w: u32,
+    tpl_h: u32,
+    min_confidence: f64,
+    out: *mut MaelstromTemplateMatch,
+) -> i32 {
+    if frame_bgra.is_null() || tpl_bgra.is_null() || out.is_null() {
+        return 0;
+    }
+    let fw = frame_w as usize;
+    let fh = frame_h as usize;
+    let tw = tpl_w as usize;
+    let th = tpl_h as usize;
+    let Some(f_len) = fw.checked_mul(fh).and_then(|v| v.checked_mul(4)) else {
+        return 0;
+    };
+    let Some(t_len) = tw.checked_mul(th).and_then(|v| v.checked_mul(4)) else {
+        return 0;
+    };
+    let frame_slice = std::slice::from_raw_parts(frame_bgra, f_len);
+    let tpl_slice = std::slice::from_raw_parts(tpl_bgra, t_len);
+    match maelstrom_reflex::template_finder::find_template_bgra(
+        frame_slice,
+        fw,
+        fh,
+        tpl_slice,
+        tw,
+        th,
+        &[],
+        min_confidence,
+    ) {
+        Some(m) => {
+            *out = MaelstromTemplateMatch {
+                found: 1,
+                x: m.x as i32,
+                y: m.y as i32,
+                width: m.width as i32,
+                height: m.height as i32,
+                scale: m.scale,
+                confidence: m.confidence,
+            };
+            1
+        }
+        None => {
+            *out = MaelstromTemplateMatch {
+                found: 0,
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+                scale: 0.0,
+                confidence: 0.0,
+            };
+            0
+        }
+    }
+}
+
 /// Executes a single CLI command line against the handle. Caller must free returned string with `maelstrom_free_string`.
 ///
 /// # Safety
@@ -536,8 +657,14 @@ pub unsafe extern "C" fn maelstrom_tick_and_is_clean(
         return 0;
     }
     let h = &mut *handle;
-    let rep = h.runner.tick(now_ms, None, &[], None, None, None, None, false, true);
-    if rep.is_clean { 1 } else { 0 }
+    let rep = h
+        .runner
+        .tick(now_ms, None, &[], None, None, None, None, false, true);
+    if rep.is_clean {
+        1
+    } else {
+        0
+    }
 }
 
 /// Validates client memory descriptors on a fresh run, detecting shifts and defragmenting
@@ -570,7 +697,9 @@ pub unsafe extern "C" fn maelstrom_validate_memory(
     };
     let report = h.runner.validate_fresh_run_memory(now_ms, &sample);
     let json = serde_json::to_string(&report).unwrap_or_else(|_| "{}".to_string());
-    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Returns the latest Maelstrom `BroadcastSnapshot` JSON (free with `maelstrom_free_string`).
@@ -584,7 +713,9 @@ pub unsafe extern "C" fn maelstrom_broadcast_snapshot(handle: *mut MaelstromHand
     }
     let h = &mut *handle;
     let json = h.runner.data_server().latest_json();
-    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Plans a "Google Maps" route from the runner's current zone (`Here`) to `destination_x`,
@@ -609,7 +740,9 @@ pub unsafe extern "C" fn maelstrom_route_to(
         Ok(plan) => serde_json::to_string(&plan).unwrap_or_else(|_| "{}".to_string()),
         Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
     };
-    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Triggers a non-idle safe stop cleanly through `RecoveryMonitor` (never panic-stops),
@@ -633,8 +766,14 @@ pub unsafe extern "C" fn maelstrom_safe_stop(
         CStr::from_ptr(reason).to_str().unwrap_or("ffi-safe-stop")
     };
     let phase = h.runner.safe_stop(why, now_ms);
-    let json = format!(r#"{{"phase":"{:?}","clean":{}}}"#, phase, h.runner.actuator().is_clean());
-    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+    let json = format!(
+        r#"{{"phase":"{:?}","clean":{}}}"#,
+        phase,
+        h.runner.actuator().is_clean()
+    );
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// Frees a C string allocated by `maelstrom_execute_cli`.
@@ -707,11 +846,15 @@ mod tests {
             assert!(!score_ptr.is_null());
             maelstrom_free_string(score_ptr);
 
-            let prof_json = CString::new(serde_json::to_string(&MovementProfile {
-                version: 2,
-                name: "w101-ffi-v2".to_string(),
-                ..MovementProfile::default()
-            }).unwrap()).unwrap();
+            let prof_json = CString::new(
+                serde_json::to_string(&MovementProfile {
+                    version: 2,
+                    name: "w101-ffi-v2".to_string(),
+                    ..MovementProfile::default()
+                })
+                .unwrap(),
+            )
+            .unwrap();
             let base_eps = CString::new(r#"[{"episode_id":"b1","profile_version":1,"zone":"Commons","destination":"OldeTown","planned_distance":100.0,"traveled_distance":125.0,"started_ms":0.0,"ended_ms":100.0,"near_misses":0,"recovery_stops":1,"goal_completed":true,"cleanup_receipt_confirmed":true,"steps":[]}]"#).unwrap();
             let cand_eps = CString::new(r#"[{"episode_id":"c1","profile_version":2,"zone":"Commons","destination":"OldeTown","planned_distance":100.0,"traveled_distance":102.0,"started_ms":0.0,"ended_ms":80.0,"near_misses":0,"recovery_stops":0,"goal_completed":true,"cleanup_receipt_confirmed":true,"steps":[]}]"#).unwrap();
             let ab_ptr = maelstrom_qualify_episodes_ab(
@@ -747,6 +890,46 @@ mod tests {
             let stop_str = CStr::from_ptr(stop_ptr).to_str().unwrap();
             assert!(stop_str.contains("\"clean\":true"));
             maelstrom_free_string(stop_ptr);
+
+            let tpl = vec![20u8; 16 * 8 * 4];
+            let mut frame = vec![10u8; 64 * 48 * 4];
+            for y in 2..6 {
+                for x in 3..13 {
+                    let t_idx = (y * 16 + x) * 4;
+                    let f_idx = ((10 + y) * 64 + (20 + x)) * 4;
+                    frame[f_idx..f_idx + 4].copy_from_slice(&[0, 215, 255, 255]);
+                    let _ = t_idx;
+                }
+            }
+            let mut tpl_mut = tpl;
+            for y in 2..6 {
+                for x in 3..13 {
+                    let t_idx = (y * 16 + x) * 4;
+                    tpl_mut[t_idx..t_idx + 4].copy_from_slice(&[0, 215, 255, 255]);
+                }
+            }
+            let mut m = MaelstromTemplateMatch {
+                found: 0,
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+                scale: 0.0,
+                confidence: 0.0,
+            };
+            let ok = maelstrom_find_template_bgra(
+                frame.as_ptr(),
+                64,
+                48,
+                tpl_mut.as_ptr(),
+                16,
+                8,
+                0.85,
+                &mut m,
+            );
+            assert_eq!(ok, 1);
+            assert_eq!(m.found, 1);
+            assert!((18..=22).contains(&m.x));
 
             maelstrom_destroy(h);
         }

@@ -9,6 +9,7 @@ pub mod pane_signature;
 pub mod pane_subscription;
 pub mod reflex_coordinator;
 pub mod replay_ring;
+pub mod template_finder;
 pub mod visual_reflex;
 
 pub use capture_service::{
