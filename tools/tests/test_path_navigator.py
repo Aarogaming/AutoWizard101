@@ -7,6 +7,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import path_navigator
 from path_navigator import PathNavigator, RoamingEnemy, UnstickStage
 from steered_walker import (
     Pose,
@@ -33,6 +34,13 @@ class TestPathNavigator(unittest.TestCase):
             controller=self.controller,
             corner_safety_margin=50.0,
             enemy_safe_distance=300.0,
+        )
+
+    def test_research_only_banner_is_discoverable(self):
+        self.assertEqual(path_navigator.STATUS, "research-only")
+        self.assertIn("RESEARCH-ONLY", path_navigator.__doc__)
+        self.assertEqual(
+            path_navigator.SHARED_ROUTE_CONTRACT, "tools/waypoint_contract.py"
         )
 
     def test_corner_safety_inset_applies_on_sharp_turns(self):

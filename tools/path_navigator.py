@@ -1,5 +1,10 @@
 """Path Navigator for Wizard101 with Enemy Avoidance and Anti-Stuck FSM.
 
+RESEARCH-ONLY / NOT HOST-ADOPTED. Kept for experiments; it has no production caller and
+is not an owner-scoped live driver. The shared route format is `tools/waypoint_contract.py`
+and the adopted steering implementation is C# `PathFollower`. Do not treat this module as
+clearance, reachability or input authority.
+
 Solves:
 1. Non-straight, curving roads via Waypoint Graph and Lookahead Pure Pursuit.
 2. Dynamic Enemy Avoidance via real-time threat radii and sidewalk preference.
@@ -16,6 +21,9 @@ from pathlib import Path
 import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
+
+STATUS = "research-only"
+SHARED_ROUTE_CONTRACT = "tools/waypoint_contract.py"
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -57,7 +65,7 @@ class RoamingEnemy:
 
 
 class PathNavigator:
-    """High-level navigation planner coordinating steered walking, enemy avoidance, and recovery."""
+    """Research-only planner; no host adoption or live authority (see module banner)."""
 
     def __init__(
         self,
