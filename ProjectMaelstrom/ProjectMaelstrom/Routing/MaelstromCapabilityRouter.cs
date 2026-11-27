@@ -31,7 +31,8 @@ internal sealed record CapabilityRequest(
     string RouteFormat = "auto",
     string? AssetDirectory = null,
     Size? ReferenceResolution = null,
-    Point? ReferencePoint = null);
+    Point? ReferencePoint = null,
+    IReadOnlyList<RectangleF>? CombatHandSlots = null);
 
 internal sealed record CapabilityOutcome(
     bool Executed,
@@ -147,6 +148,10 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("onboard.load-pack", "Onboarding", false, "Load a saved game pack manifest and templates into ContextAnchorRegistry."),
             (req, borrow, _, _) => Task.FromResult(RouteLoadPack(req, borrow)));
+
+        Registry.Register(
+            new("combat.inspect-hand", "Combat", true, "Inspect normalized combat hand slots via Rust combat_hand_vision FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteCombatInspectHand(req, borrow)));
     }
 
     internal async Task<CapabilityOutcome> DispatchAsync(CapabilityRequest request, CancellationToken token = default)
@@ -265,6 +270,36 @@ internal sealed class MaelstromCapabilityRouter
         return manifest is null
             ? new(false, req.Capability, "pack-not-found", borrow)
             : new(true, req.Capability, $"loaded-pack:{manifest.Anchors.Count}-anchors", _hub.Borrow(), manifest);
+    }
+
+    private CapabilityOutcome RouteCombatInspectHand(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (req.Frame is null || req.CombatHandSlots is null || req.CombatHandSlots.Count == 0)
+            return new(false, req.Capability, "missing-frame-or-hand-slots", borrow);
+
+        var rectFloats = new float[req.CombatHandSlots.Count * 4];
+        for (int i = 0; i < req.CombatHandSlots.Count; i++)
+        {
+            var r = req.CombatHandSlots[i];
+            rectFloats[i * 4 + 0] = r.X;
+            rectFloats[i * 4 + 1] = r.Y;
+            rectFloats[i * 4 + 2] = r.Width;
+            rectFloats[i * 4 + 3] = r.Height;
+        }
+
+        var data = req.Frame.LockBits(new Rectangle(Point.Empty, req.Frame.Size), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        byte[] bgra;
+        try
+        {
+            int rowBytes = req.Frame.Width * 4;
+            bgra = new byte[rowBytes * req.Frame.Height];
+            for (int y = 0; y < req.Frame.Height; y++)
+                System.Runtime.InteropServices.Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), bgra, y * rowBytes, rowBytes);
+        }
+        finally { req.Frame.UnlockBits(data); }
+
+        var slots = MaelstromRustBridge.InspectCombatHandSlots(bgra, req.Frame.Width, req.Frame.Height, rectFloats);
+        return new(slots.Length > 0, req.Capability, $"inspected:{slots.Length}-slots", _hub.Borrow(), slots);
     }
 
     private CapabilityOutcome RouteLearnDistill(CapabilityRequest req, DataBorrow borrow)

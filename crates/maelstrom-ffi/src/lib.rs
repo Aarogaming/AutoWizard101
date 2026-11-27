@@ -618,6 +618,71 @@ pub unsafe extern "C" fn maelstrom_find_template_bgra(
     }
 }
 
+#[repr(C)]
+pub struct MaelstromHandSlotObservation {
+    pub slot_index: u32,
+    pub is_occupied: i32,
+    pub is_castable: i32,
+    pub is_enchanted: i32,
+    pub mean_luma: f32,
+    pub mean_chroma: f32,
+}
+
+/// Inspects up to 7 normalized combat hand slot rectangles `[x, y, w, h]` over a raw BGRA8 frame.
+/// Returns the number of slots written to `out_slots`.
+///
+/// # Safety
+/// `frame_bgra` must point to `frame_w * frame_h * 4` bytes, `slot_rects_xywh` must point to
+/// `slot_count * 4` floats, and `out_slots` must hold `slot_count` entries.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_inspect_combat_hand_bgra(
+    frame_bgra: *const u8,
+    frame_w: u32,
+    frame_h: u32,
+    slot_rects_xywh: *const f32,
+    slot_count: u32,
+    out_slots: *mut MaelstromHandSlotObservation,
+) -> u32 {
+    if frame_bgra.is_null()
+        || slot_rects_xywh.is_null()
+        || out_slots.is_null()
+        || slot_count == 0
+        || slot_count > 16
+    {
+        return 0;
+    }
+    let Some(f_len) = (frame_w as usize)
+        .checked_mul(frame_h as usize)
+        .and_then(|v| v.checked_mul(4))
+    else {
+        return 0;
+    };
+    let frame_slice = std::slice::from_raw_parts(frame_bgra, f_len);
+    let rect_floats = std::slice::from_raw_parts(slot_rects_xywh, (slot_count as usize) * 4);
+    let rects: Vec<maelstrom_core::viewport_grid::NormalizedRect> = rect_floats
+        .chunks_exact(4)
+        .map(|c| maelstrom_core::viewport_grid::NormalizedRect::new(c[0], c[1], c[2], c[3]))
+        .collect();
+    let results = maelstrom_reflex::combat_hand_vision::inspect_combat_hand_slots(
+        frame_slice,
+        frame_w,
+        frame_h,
+        &rects,
+    );
+    let out_slice = std::slice::from_raw_parts_mut(out_slots, results.len());
+    for (dst, src) in out_slice.iter_mut().zip(results.iter()) {
+        *dst = MaelstromHandSlotObservation {
+            slot_index: src.slot_index as u32,
+            is_occupied: i32::from(src.is_occupied),
+            is_castable: i32::from(src.is_castable),
+            is_enchanted: i32::from(src.is_enchanted),
+            mean_luma: src.mean_luma,
+            mean_chroma: src.mean_chroma,
+        };
+    }
+    results.len() as u32
+}
+
 /// Executes a single CLI command line against the handle. Caller must free returned string with `maelstrom_free_string`.
 ///
 /// # Safety
@@ -930,6 +995,31 @@ mod tests {
             assert_eq!(ok, 1);
             assert_eq!(m.found, 1);
             assert!((18..=22).contains(&m.x));
+
+            let rects = [0.25f32, 0.20, 0.25, 0.25];
+            let mut slot_frame = vec![0u8; 64 * 48 * 4];
+            for px in slot_frame.chunks_exact_mut(4) {
+                px.copy_from_slice(&[40, 180, 240, 255]);
+            }
+            let mut slot_out = MaelstromHandSlotObservation {
+                slot_index: 0,
+                is_occupied: 0,
+                is_castable: 0,
+                is_enchanted: 0,
+                mean_luma: 0.0,
+                mean_chroma: 0.0,
+            };
+            let inspected = maelstrom_inspect_combat_hand_bgra(
+                slot_frame.as_ptr(),
+                64,
+                48,
+                rects.as_ptr(),
+                1,
+                &mut slot_out,
+            );
+            assert_eq!(inspected, 1);
+            assert_eq!(slot_out.is_occupied, 1);
+            assert_eq!(slot_out.is_castable, 1);
 
             maelstrom_destroy(h);
         }

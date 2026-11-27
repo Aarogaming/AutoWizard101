@@ -44,6 +44,17 @@ namespace ProjectMaelstrom.Utilities
         public double Confidence;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MaelstromHandSlotObservation
+    {
+        public uint SlotIndex;
+        public int IsOccupied;
+        public int IsCastable;
+        public int IsEnchanted;
+        public float MeanLuma;
+        public float MeanChroma;
+    }
+
     public sealed class MaelstromRustBridge : IDisposable
     {
         private const string DllName = "maelstrom_ffi.dll";
@@ -157,6 +168,15 @@ namespace ProjectMaelstrom.Utilities
             uint tplH,
             double minConfidence,
             out MaelstromTemplateMatch match);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern uint maelstrom_inspect_combat_hand_bgra(
+            byte[] frameBgra,
+            uint frameW,
+            uint frameH,
+            float[] slotRectsXywh,
+            uint slotCount,
+            [Out] MaelstromHandSlotObservation[] outSlots);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern void maelstrom_free_string(IntPtr ptr);
@@ -401,6 +421,30 @@ namespace ProjectMaelstrom.Utilities
             catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
             {
                 return false;
+            }
+        }
+
+        public static MaelstromHandSlotObservation[] InspectCombatHandSlots(
+            byte[] frameBgra,
+            int frameW,
+            int frameH,
+            float[] slotRectsXywh)
+        {
+            if (frameBgra is null || slotRectsXywh is null || frameW <= 0 || frameH <= 0 ||
+                slotRectsXywh.Length < 4 || slotRectsXywh.Length % 4 != 0)
+                return [];
+            int count = Math.Min(16, slotRectsXywh.Length / 4);
+            var output = new MaelstromHandSlotObservation[count];
+            try
+            {
+                uint written = maelstrom_inspect_combat_hand_bgra(
+                    frameBgra, (uint)frameW, (uint)frameH,
+                    slotRectsXywh, (uint)count, output);
+                return written == count ? output : output.Take((int)written).ToArray();
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return [];
             }
         }
 
