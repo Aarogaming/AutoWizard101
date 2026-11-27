@@ -78,3 +78,16 @@ counting, removal after `maximum_lost`, and `Detection.from_record()` to consume
 candidates directly. Tracks remain candidates; no input or gameplay identity is inferred.
 6/6 tests (stable ID across motion, lost/reappeared same ID, removal, label gating, invalid
 inputs, ORB record bridge). No live vision.
+
+## Phase 3 status — DONE (2026-11-26, research verdict: keep ORB)
+
+`tools/embedding_research.py` (runs only in `model-research` env, isolated torch/torchvision/cv2)
+trained a tiny contrastive CNN on synthetic rotations/scales of the 9 saved Diego tutorial frames
+and compared it with ORB on 40 held-out pairs, using the **original full-resolution** frames for
+ORB. Result (`.local/live/embedding-research.json`, seed 20261126, 4 epochs):
+embedding separation 0.0673 / threshold accuracy 0.50 (chance); ORB separation 0.9883 / accuracy 1.00.
+
+Verdict: **do not adopt a learned embedding** for this workload yet — there is too little training
+data, and the invariant descriptor already separates positives from negatives cleanly. No new
+production dependency, no model promotion, no live vision. Revisit only with a larger reviewed
+capture set where ORB demonstrably fails (e.g. heavy occlusion or viewpoint change).

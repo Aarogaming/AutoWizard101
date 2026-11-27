@@ -80,3 +80,4 @@ G9 is not started. G7 (`KnowledgeDb`) and G8 (`maelstrom-w101` crate split, `37f
 - Vision target registry (root, 2026-11-26): versioned, qualified detection contract for enemies/buttons/items/blocks; 4/4 tests; stdlib only.
 - ORB exemplar matching (root, 2026-11-26): `tools/feature_match_orb.py` — ORB+RANSAC with hash-verified exemplars, candidate detections; 4/4 tests in dance env; no live vision.
 - Temporal tracker (root, 2026-11-26): `tools/temporal_tracker.py` — stable IDs, velocity prediction, lost/reappeared states, ORB record bridge; 6/6 tests.
+- Embedding research (root, 2026-11-26): tiny contrastive CNN vs ORB on 9 saved frames — ORB separation 0.988 vs embedding 0.067 (chance); keep ORB, no model adoption.
