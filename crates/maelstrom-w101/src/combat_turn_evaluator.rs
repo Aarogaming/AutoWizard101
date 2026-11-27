@@ -370,20 +370,17 @@ impl CombatPips {
     /// Computes effective pip capacity for a given card school relative to player primary school
     /// and active Archmastery school pips.
     pub fn effective_pips(&self, card_school: MagicSchool, player_school: MagicSchool) -> u32 {
-        let matching_school_pips = self.get_school_pips(card_school) as u32;
-        let other_school_pips = self
-            .total_school_pips()
-            .saturating_sub(matching_school_pips);
-
-        let power_value = if card_school == player_school || card_school == MagicSchool::Balance {
-            self.power_pips.saturating_mul(2)
+        let same_school = card_school == player_school;
+        let doubled_school_pips = if same_school {
+            self.total_school_pips()
         } else {
-            self.power_pips
+            u32::from(self.get_school_pips(card_school))
         };
         self.regular_pips
-            .saturating_add(power_value)
-            .saturating_add(other_school_pips)
-            .saturating_add(matching_school_pips * 2)
+            .saturating_add(self.power_pips)
+            .saturating_add(if same_school { self.power_pips } else { 0 })
+            .saturating_add(self.total_school_pips())
+            .saturating_add(doubled_school_pips)
     }
 
     /// Evaluates if a candidate card can be afforded this turn.
@@ -873,6 +870,7 @@ impl CombatTurnEvaluator {
         }
 
         // 4. Multi-enemy AoE priority: in multi-enemy encounters (2+ alive), prioritize AoE damage spells
+        // unless every enemy has a heavy ward (>= 50%) and the AoE is non-lethal (setup/ward-break first).
         if alive_enemies.len() >= 2 && !require_dot {
             if let Some(aoe) = affordable
                 .iter()
@@ -881,15 +879,20 @@ impl CombatTurnEvaluator {
                 let any_kill = alive_enemies
                     .iter()
                     .any(|e| self.damage_estimate(aoe, &player.blades, e).can_finish(e));
-                let first_est = self.estimate_damage(aoe, &player.blades, alive_enemies[0]);
-                return CombatDecision::PlayCard {
-                    slot_index: aoe.slot_index,
-                    total_cards,
-                    target_index: 0, // AoE always targets pedestal 0
-                    spell_name: aoe.name.clone(),
-                    estimated_damage: first_est,
-                    is_lethal: any_kill,
-                };
+                let all_heavily_warded = alive_enemies
+                    .iter()
+                    .all(|e| e.wards.iter().any(|&w| w >= 0.50));
+                if any_kill || !all_heavily_warded {
+                    let first_est = self.estimate_damage(aoe, &player.blades, alive_enemies[0]);
+                    return CombatDecision::PlayCard {
+                        slot_index: aoe.slot_index,
+                        total_cards,
+                        target_index: 0, // AoE always targets pedestal 0
+                        spell_name: aoe.name.clone(),
+                        estimated_damage: first_est,
+                        is_lethal: any_kill,
+                    };
+                }
             }
         }
 
@@ -1013,13 +1016,23 @@ impl CombatTurnEvaluator {
                     .unwrap_or(core::cmp::Ordering::Equal)
             });
             let target_enemy = sorted_enemies[0];
-            let damage = self.damage_estimate(best_card, &player.blades, target_enemy);
+            let has_heavy_ward = target_enemy.wards.iter().any(|&w| w >= 0.50);
+            let chosen_card = if has_heavy_ward && best_card.pip_cost >= 3 {
+                damage_spells
+                    .iter()
+                    .copied()
+                    .find(|c| c.pip_cost == 0 && c.card_type == SpellCardType::DamageSingle)
+                    .unwrap_or(best_card)
+            } else {
+                best_card
+            };
+            let damage = self.damage_estimate(chosen_card, &player.blades, target_enemy);
 
             return CombatDecision::PlayCard {
-                slot_index: best_card.slot_index,
+                slot_index: chosen_card.slot_index,
                 total_cards,
                 target_index: target_enemy.pedestal_index,
-                spell_name: best_card.name.clone(),
+                spell_name: chosen_card.name.clone(),
                 estimated_damage: damage.expected,
                 is_lethal: damage.can_finish(target_enemy),
             };

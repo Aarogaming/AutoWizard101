@@ -11,10 +11,10 @@ fn test_power_pip_accounting_same_school_vs_off_school() {
     // Same school (Fire card for Fire player): 1 + 2*2 = 5 effective pips
     assert_eq!(pips.effective_pips(MagicSchool::Fire, MagicSchool::Fire), 5);
 
-    // Balance school (treated universally): 1 + 2*2 = 5 effective pips
+    // Balance is off-school for Fire without mastery: 1 + 2 = 3.
     assert_eq!(
         pips.effective_pips(MagicSchool::Balance, MagicSchool::Fire),
-        5
+        3
     );
 
     // Off-school (Storm card for Fire player without mastery): 1 + 2*1 = 3 effective pips
@@ -956,6 +956,8 @@ fn test_archmastery_school_pips_and_spellement_costs() {
     // Player is Fire, has 1 regular pip, 1 power pip, and 1 Life school pip (Archmastery)
     let pips = CombatPips::new(1, 1, 0).with_school_pip(MagicSchool::Life, 1);
 
+    assert_eq!(pips.effective_pips(MagicSchool::Fire, MagicSchool::Fire), 5);
+
     // 1. Off-school Life spell: 1 regular pip (1) + 1 power pip (1) + 1 Life school pip (2) = 4 effective Life pips
     assert_eq!(pips.effective_pips(MagicSchool::Life, MagicSchool::Fire), 4);
 
@@ -1284,18 +1286,31 @@ fn m3_dump_scenarios_for_comparison() {
     let (pips, _player, enemies, hand) = s1_setup();
     let no_blade = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
     let s1 = match no_blade.evaluate_turn(&pips, &hand, &players_no_blades(), &enemies) {
-        CombatDecision::PlayCard { spell_name, estimated_damage, is_lethal, .. } =>
-            format!("PlayCard {spell_name} dmg={estimated_damage:.1} lethal={is_lethal}"),
+        CombatDecision::PlayCard {
+            spell_name,
+            estimated_damage,
+            is_lethal,
+            ..
+        } => format!("PlayCard {spell_name} dmg={estimated_damage:.1} lethal={is_lethal}"),
         other => format!("{other:?}"),
     };
     let s2 = match no_blade.evaluate_turn(&pips, &hand, &players_with_blades(), &enemies) {
-        CombatDecision::PlayCard { spell_name, estimated_damage, is_lethal, .. } =>
-            format!("PlayCard {spell_name} dmg={estimated_damage:.1} lethal={is_lethal}"),
+        CombatDecision::PlayCard {
+            spell_name,
+            estimated_damage,
+            is_lethal,
+            ..
+        } => format!("PlayCard {spell_name} dmg={estimated_damage:.1} lethal={is_lethal}"),
         other => format!("{other:?}"),
     };
-    let expensive =
-        CombatCardCandidate::new(0, "Disintegrate", MagicSchool::Fire, 10, SpellCardType::DamageSingle)
-            .with_damage(400.0);
+    let expensive = CombatCardCandidate::new(
+        0,
+        "Disintegrate",
+        MagicSchool::Fire,
+        10,
+        SpellCardType::DamageSingle,
+    )
+    .with_damage(400.0);
     let s3 = match no_blade.evaluate_turn(&pips, &[expensive], &players_no_blades(), &enemies) {
         CombatDecision::Pass { reason } => format!("Pass reason={reason}"),
         other => format!("{other:?}"),
@@ -1311,28 +1326,40 @@ fn m3_dump_scenarios_for_comparison() {
 #[test]
 fn m3_pinning_blade_unit_is_fractional() {
     let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
-    let card =
-        CombatCardCandidate::new(0, "Firecat", MagicSchool::Fire, 4, SpellCardType::DamageSingle)
-            .with_damage(60.0);
+    let card = CombatCardCandidate::new(
+        0,
+        "Firecat",
+        MagicSchool::Fire,
+        4,
+        SpellCardType::DamageSingle,
+    )
+    .with_damage(60.0);
     let enemies = vec![CombatantState::new(0, "Hubert", MagicSchool::Life, 10000.0)];
     let base = evaluator.estimate_damage(&card, &[], &enemies[0]);
     let one_blade = evaluator.estimate_damage(&card, &[0.35], &enemies[0]);
     assert!((base - 60.0).abs() < 1e-6, "no-blade baseline: {base}");
-    assert!((one_blade - 81.0).abs() < 1e-6, "0.35 blade must be +35%: {one_blade}");
+    assert!(
+        (one_blade - 81.0).abs() < 1e-6,
+        "0.35 blade must be +35%: {one_blade}"
+    );
 }
 
 // M3 follow-up: gear/trap/resist/critical models dumped for cross-engine comparison
 // (docs/W101_COMBAT_EVAL_COMPARE.md). All values are expected-value estimates, not rolls.
 #[test]
 fn m3_dump_defense_scenarios_for_comparison() {
-    let card =
-        CombatCardCandidate::new(0, "Firecat", MagicSchool::Fire, 4, SpellCardType::DamageSingle)
-            .with_damage(100.0);
+    let card = CombatCardCandidate::new(
+        0,
+        "Firecat",
+        MagicSchool::Fire,
+        4,
+        SpellCardType::DamageSingle,
+    )
+    .with_damage(100.0);
     let plain = CombatantState::new(0, "Hubert", MagicSchool::Life, 100000.0);
     let base = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
     let gear = CombatTurnEvaluator::new(MagicSchool::Fire, 0.25);
-    let crit = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0)
-        .with_critical_hit(0.5, 0.5);
+    let crit = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0).with_critical_hit(0.5, 0.5);
     let trapped = plain.clone().with_traps(vec![0.25]);
     let resisted = plain.clone().with_resistance(0.2);
     let gear_base = base.estimate_damage(&card, &[], &plain);
@@ -1352,7 +1379,10 @@ fn m3_dump_defense_scenarios_for_comparison() {
         ("resist_020", resist_020, 80.0),
         ("crit_50x50", crit_50x50, 125.0),
     ] {
-        assert!((value - expected).abs() < 1e-6, "{name}: {value} != {expected}");
+        assert!(
+            (value - expected).abs() < 1e-6,
+            "{name}: {value} != {expected}"
+        );
     }
 }
 
@@ -1369,20 +1399,106 @@ fn m3_dump_dot_scenario_for_comparison() {
     .with_counter_constraint(CounterConstraint::RequireDamageOverTime);
     let enemy = CombatantState::new(0, "Boss", MagicSchool::Death, 10000.0).with_cheat(cheat);
     let hand = vec![
-        CombatCardCandidate::new(0, "Big Hit", MagicSchool::Fire, 8, SpellCardType::DamageSingle)
-            .with_damage(500.0),
-        CombatCardCandidate::new(1, "Fire Dragon", MagicSchool::Fire, 7, SpellCardType::DamageOverTime)
-            .with_damage(100.0),
+        CombatCardCandidate::new(
+            0,
+            "Big Hit",
+            MagicSchool::Fire,
+            8,
+            SpellCardType::DamageSingle,
+        )
+        .with_damage(500.0),
+        CombatCardCandidate::new(
+            1,
+            "Fire Dragon",
+            MagicSchool::Fire,
+            7,
+            SpellCardType::DamageOverTime,
+        )
+        .with_damage(100.0),
     ];
-    let decision = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0)
-        .evaluate_turn(&CombatPips::new(10, 0, 0), &hand,
-                       &CombatantState::new(4, "Hero", MagicSchool::Fire, 1000.0), &[enemy]);
+    let decision = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0).evaluate_turn(
+        &CombatPips::new(10, 0, 0),
+        &hand,
+        &CombatantState::new(4, "Hero", MagicSchool::Fire, 1000.0),
+        &[enemy],
+    );
     match decision {
-        CombatDecision::PlayCard { spell_name, estimated_damage, .. } => {
+        CombatDecision::PlayCard {
+            spell_name,
+            estimated_damage,
+            ..
+        } => {
             println!("M3-RUST dot_selected={spell_name} total={estimated_damage:.1}");
             assert_eq!(spell_name, "Fire Dragon");
             assert_eq!(estimated_damage, 100.0);
         }
         other => panic!("expected DoT card, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_heavy_wards_defer_non_lethal_aoe_to_blade_setup() {
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let pips = CombatPips::new(4, 0, 0);
+    let player = CombatantState::new(4, "Pyromancer", MagicSchool::Fire, 1000.0);
+    let e1 = CombatantState::new(0, "Guard A", MagicSchool::Ice, 800.0).with_wards(vec![0.80]);
+    let e2 = CombatantState::new(1, "Guard B", MagicSchool::Ice, 800.0).with_wards(vec![0.50]);
+    let hand = vec![
+        CombatCardCandidate::new(
+            0,
+            "Meteor Strike",
+            MagicSchool::Fire,
+            4,
+            SpellCardType::DamageAoE,
+        )
+        .with_damage(300.0),
+        CombatCardCandidate::new(
+            1,
+            "Fireblade",
+            MagicSchool::Fire,
+            0,
+            SpellCardType::BladeSelf,
+        )
+        .with_buff(0.35),
+    ];
+
+    let decision = evaluator.evaluate_turn(&pips, &hand, &player, &[e1, e2]);
+    match decision {
+        CombatDecision::PlayCard { spell_name, .. } => assert_eq!(spell_name, "Fireblade"),
+        other => panic!("expected Fireblade setup over shielded non-lethal AoE, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_zero_pip_wand_hit_breaks_heavy_ward_instead_of_wasting_expensive_hit() {
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let pips = CombatPips::new(4, 0, 0);
+    let player = CombatantState::new(4, "Pyromancer", MagicSchool::Fire, 1000.0)
+        .with_blades(vec![0.35, 0.45]); // already >= 2 blades
+    let enemy =
+        CombatantState::new(0, "Tower Boss", MagicSchool::Ice, 1200.0).with_wards(vec![0.80]);
+    let hand = vec![
+        CombatCardCandidate::new(
+            0,
+            "Phoenix",
+            MagicSchool::Fire,
+            4,
+            SpellCardType::DamageSingle,
+        )
+        .with_damage(500.0),
+        CombatCardCandidate::new(
+            1,
+            "Wand Strike",
+            MagicSchool::Fire,
+            0,
+            SpellCardType::DamageSingle,
+        )
+        .with_damage(80.0),
+    ];
+
+    let decision = evaluator.evaluate_turn(&pips, &hand, &player, &[enemy]);
+    match decision {
+        CombatDecision::PlayCard { spell_name, .. } => assert_eq!(spell_name, "Wand Strike"),
+        other => panic!("expected 0-pip wand hit to pop heavy ward, got {other:?}"),
     }
 }
