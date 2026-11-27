@@ -11,6 +11,10 @@ internal static class NativeNavigationBridge
     [DllImport(Library, EntryPoint = "mn_route_validate", CallingConvention = CallingConvention.Cdecl)]
     private static extern int RouteValidate(nuint count, double[] xs, double[] ys, double[] zs, double[] clearances);
 
+    [DllImport(Library, EntryPoint = "mn_direction_heading", CallingConvention = CallingConvention.Cdecl)]
+    private static extern double DirectionHeading(double goal, nuint count, double[] headings,
+        double[] weights, double[] confidences, double previous, int hasPrevious);
+
     internal static bool? ValidateWaypoints(IReadOnlyList<PathPoint> points)
     {
         if (points is null || points.Count is 0 or > 4096) return false;
@@ -28,6 +32,23 @@ internal static class NativeNavigationBridge
                 clearances[index] = points[index].Clearance;
             }
             return RouteValidate((nuint)points.Count, xs, ys, zs, clearances) == 1;
+        }
+        catch (DllNotFoundException) { return null; }
+        catch (EntryPointNotFoundException) { return null; }
+    }
+
+    internal static double? ResolveHeading(double goal, IReadOnlyList<DirectionInfluence> influences,
+        double? previous = null)
+    {
+        if (influences is null || influences.Count > 4096) return null;
+        try
+        {
+            var headings = influences.Select(item => item.Heading).ToArray();
+            var weights = influences.Select(item => item.Weight).ToArray();
+            var confidences = influences.Select(item => item.Confidence).ToArray();
+            var result = DirectionHeading(goal, (nuint)influences.Count, headings, weights,
+                confidences, previous ?? 0.0, previous is null ? 0 : 1);
+            return double.IsNaN(result) ? null : result;
         }
         catch (DllNotFoundException) { return null; }
         catch (EntryPointNotFoundException) { return null; }
