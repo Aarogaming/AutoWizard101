@@ -16,21 +16,27 @@ internal static class W101InspectCurrentWizard
     private static readonly ModuleAction OpenOptions = new("game.open-menu", "keyboard-pulse", "ESCAPE", 40, "outside-menu-command");
 
     internal sealed record Sheet(string? Name, int Level);
-    private sealed record Observation(ModuleVisualFrame Frame, string Scene, Sheet? Sheet = null, RectangleF? Idle = null);
+    private sealed record Observation(ModuleVisualFrame Frame, string Scene, Sheet? Sheet = null, RectangleF? Idle = null, Rectangle? AdvancedTab = null);
 
-    internal static JobRoutine Card(Func<WizwalkerTarget?>? selected)
+    internal static JobRoutine Card(Func<WizwalkerTarget?>? selected, Func<W101UiTreeResult?>? evidence = null)
     {
         string? Block() => selected?.Invoke() is { } target && target.IsCurrent() ? null : "Connect the current Wizard101 window first.";
         JobFacts? ReadWindow() => selected?.Invoke() is { } target && target.IsCurrent()
             ? new("wizard101", W101QuestStep.TargetBinding(target), DateTime.UtcNow, [], "selected-window-identity") : null;
         return new(new(Id, "Inspect Current Wizard", "W101 Operations", "cards", "wizard101",
             "Visual inspection at the Mini Game Sigil", selected is not null, true,
-            [new(ExpectedSetting, "Expected wizard (optional)", "text")],
+            [new(ExpectedSetting, "Expected wizard (optional)", "text"),
+                new("inspection", "Character sheet", "choice:identity,full", false, "identity")],
             "Start in native Idle at the Mini Game Sigil. Read the character sheet, close it, and verify Idle again."),
-            card => ValidateName(card.Settings?.GetValueOrDefault(ExpectedSetting)),
+            card => { ValidateName(card.Settings?.GetValueOrDefault(ExpectedSetting)); Full(card); },
             (card, _) => Prepare(selected?.Invoke() ?? throw new InvalidOperationException("Connect the current Wizard101 window first."),
-                card.Settings?.GetValueOrDefault(ExpectedSetting)), (_, _) => Block(), WindowEvidence: ReadWindow);
+                card.Settings?.GetValueOrDefault(ExpectedSetting), false, Full(card), evidence), (_, _) => Block(), WindowEvidence: ReadWindow);
     }
+
+    private static bool Full(JobCardSpec card) => card.Settings?.GetValueOrDefault("inspection") switch
+    {
+        null or "identity" => false, "full" => true, _ => throw new InvalidDataException("Choose identity or full inspection.")
+    };
 
     private static string? ValidateName(string? name)
     {
@@ -42,18 +48,27 @@ internal static class W101InspectCurrentWizard
 
     internal static PreparedDeckJob Prepare(WizwalkerTarget target, string? expectedName) => Prepare(target, expectedName, false);
 
-    private static PreparedDeckJob Prepare(WizwalkerTarget target, string? expectedName, bool restoreIdle)
+    private static PreparedDeckJob Prepare(WizwalkerTarget target, string? expectedName, bool restoreIdle, bool full = false, Func<W101UiTreeResult?>? evidence = null)
     {
         expectedName = ValidateName(expectedName);
         var request = new OperationRequest(Guid.NewGuid().ToString("N"), Id, "w101-inspect-current-wizard-v1",
-            60, true, FormattableString.Invariant($"pid-{target.ProcessId}-start-{target.StartedUtcTicks}"),
+            full ? 180 : 60, true, FormattableString.Invariant($"pid-{target.ProcessId}-start-{target.StartedUtcTicks}"),
             new Dictionary<string, string> { [target.ImagePath] = target.ImageSha256 }, PersistentFocusWait: true);
-        return new(request, (owner, token) => InspectAsync(owner, target, expectedName, restoreIdle, token));
+        return new(request, (owner, token) => InspectAsync(owner, target, expectedName, restoreIdle, full, evidence, token));
     }
 
     internal static async Task<bool> RunShortcutAsync(string[] args)
     {
-        var restoreIdle = args.Length == 7 && args[5] == "--restore-idle";
+        var full = args.ElementAtOrDefault(1) == "--full";
+        if (full && args.ElementAtOrDefault(2) == "--screens")
+        {
+            if (args.Length is not (6 or 7)) throw new ArgumentException("Supply main.png advanced.png new-profile.json [capture-receipt.json].");
+            await W101FullWizardProfile.FromFilesAsync(args[3], args[4], args[5], CancellationToken.None,
+                capture: args.Length == 7 ? GameExperiments.Read<W101FullWizardProfile.Capture>(args[6]) : null).ConfigureAwait(false);
+            return true;
+        }
+        if (full) args = [args[0], .. args.Skip(2)];
+        var restoreIdle = !full && args.Length == 7 && args[5] == "--restore-idle";
         if (args.Length < 5 || args.Length > 6 && !restoreIdle || !long.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var handle) ||
             !int.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out var pid) ||
             !long.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out var started))
@@ -64,7 +79,7 @@ internal static class W101InspectCurrentWizard
         var root = Path.GetFullPath(args[4]);
         if (Directory.Exists(root) || File.Exists(root)) throw new IOException("Choose a new inspection output folder.");
         var target = WizwalkerTarget.FromWindow(window);
-        var job = Prepare(target, args.Length == 6 ? args[5] : null, restoreIdle);
+        var job = Prepare(target, args.Length == 6 ? args[5] : null, restoreIdle, full);
         if (restoreIdle)
         {
             var prior = JsonSerializer.Deserialize<OperationReceipt>(GameExperiments.BoundedBytes(args[6], 65536));
@@ -124,10 +139,10 @@ internal static class W101InspectCurrentWizard
         Math.Abs((double)size.Width / size.Height - (double)ReviewedGeometry.Width / ReviewedGeometry.Height) <= .12;
 
     private static async Task<OperationOutcome> InspectAsync(OperationContext owner, WizwalkerTarget target,
-        string? expectedName, bool restoreIdle, CancellationToken token)
+        string? expectedName, bool restoreIdle, bool full, Func<W101UiTreeResult?>? evidence, CancellationToken token)
     {
         var geometry = WindowObserver.GetCaptureSize(target.Window);
-        if (!SupportsCapture(geometry)) return new(OperationState.Failed, "The character-sheet capture is outside the supported aspect ratio or size.", []);
+        if (!(full ? geometry.Width is >= 960 and <= 3840 && geometry.Height is >= 540 and <= 2160 && geometry.Width > geometry.Height : SupportsCapture(geometry))) return new(OperationState.Failed, "The character-sheet capture is outside the supported aspect ratio or size.", []);
         var ocr = new PetDanceMenuOcr();
         await ocr.PrepareAsync(token).ConfigureAwait(false);
         await using var scope = await W101ControlScope.CreateAsync(owner, target.Window, GameWindows.ClientSize(target.Window),
@@ -138,6 +153,10 @@ internal static class W101InspectCurrentWizard
         var receipts = new List<RoutineReceipt>();
         PetDanceMenuReceipt? idleClick = null;
         Sheet? identity = null;
+        var advancedPath = Path.Combine(owner.Directory, "character-sheet-advanced.png");
+        var fullPath = Path.Combine(owner.Directory, "wizard-build.json");
+        long mainTicks = 0, advancedTicks = 0;
+        W101UiTreeResult? mainEvidence = null, advancedEvidence = null;
         bool idleConfirmed = false;
         var after = double.NegativeInfinity;
         var resumeCount = 0;
@@ -146,7 +165,7 @@ internal static class W101InspectCurrentWizard
         {
             GameExperiments.WriteAtomic(reportPath, new { schemaVersion = 1, source = "visible-character-sheet", identity,
                 target.ImageSha256, expectedName, idleConfirmed, receipts, idleClick, message });
-            return new(state, message, File.Exists(imagePath) ? [reportPath, imagePath] : [reportPath]);
+            return new(state, message, new[] { reportPath, imagePath, advancedPath, fullPath }.Where(File.Exists).ToArray());
         }
 
         async Task<Observation?> ObserveAsync(string wanted, int refreshMs = 2500, string? waitForChangeFrom = null)
@@ -162,11 +181,27 @@ internal static class W101InspectCurrentWizard
                     await using var reader = new W101ModuleObserver.FrameReader(target, geometry, scope.Ready);
                     observation = await reader.ReadAsync(async (bitmap, stamp, ct) =>
                     {
+                        var time = DateTime.UtcNow.Ticks;
                         using var data = new MemoryStream();
                         bitmap.Save(data, ImageFormat.Png);
                         var frame = new ModuleVisualFrame(Convert.ToHexString(SHA256.HashData(data.GetBuffer().AsSpan(0, (int)data.Length))),
                             stamp, geometry, binding, "local-windows-ocr");
-                        if (wanted is "CharacterSheet" or "Cleanup" && await ReadSheetAsync(bitmap, ocr, ct).ConfigureAwait(false) is { } sheet)
+                        if (full && wanted is ("CharacterSheet" or "AdvancedSheet" or "Cleanup"))
+                        {
+                            var advanced = wanted == "AdvancedSheet" || wanted == "Cleanup" &&
+                                await W101FullStatSheet.LocateAsync(bitmap, true, ct).ConfigureAwait(false) is not null;
+                            if (await W101FullStatSheet.LocateAsync(bitmap, advanced, ct).ConfigureAwait(false) is { } tab)
+                            {
+                                if (wanted != "Cleanup")
+                                {
+                                    await File.WriteAllBytesAsync(advanced ? advancedPath : imagePath, data.ToArray(), ct).ConfigureAwait(false);
+                                    if (advanced) { advancedTicks = time; advancedEvidence = evidence?.Invoke(); }
+                                    else { mainTicks = time; mainEvidence = evidence?.Invoke(); }
+                                }
+                                return new Observation(frame, advanced ? "AdvancedSheet" : "CharacterSheet", AdvancedTab: tab);
+                            }
+                        }
+                        if (!full && wanted is ("CharacterSheet" or "Cleanup") && await ReadSheetAsync(bitmap, ocr, ct).ConfigureAwait(false) is { } sheet)
                         {
                             if (wanted == "CharacterSheet") await File.WriteAllBytesAsync(imagePath, data.ToArray(), ct).ConfigureAwait(false);
                             return new Observation(frame, "CharacterSheet", sheet);
@@ -196,7 +231,7 @@ internal static class W101InspectCurrentWizard
                 if (observation.Frame.CapturedMs <= after) continue;
                 after = observation.Frame.CapturedMs;
                 if (observation.Scene != waitForChangeFrom && (observation.Scene == wanted ||
-                    (wanted == "Cleanup" && (observation.Scene is "NativeIdle" or "CharacterSheet" or "OutsideCandidate" || observation.Idle.HasValue))))
+                    (wanted == "Cleanup" && (observation.Scene is "NativeIdle" or "CharacterSheet" or "AdvancedSheet" or "OutsideCandidate" || observation.Idle.HasValue))))
                     return observation;
                 await Task.Delay(180, token).ConfigureAwait(false);
             } while (FrameTimeline.TimestampMs() < refreshUntil);
@@ -225,6 +260,14 @@ internal static class W101InspectCurrentWizard
                 if (!receipts[^1].InputReleased) return End(OperationState.CleanupFailed, "Character sheet key release was not verified.");
                 var first = await ObserveAsync("CharacterSheet").ConfigureAwait(false);
                 var second = first is null ? null : await ObserveAsync("CharacterSheet").ConfigureAwait(false);
+                if (full && second?.AdvancedTab is { } tab)
+                {
+                    var click = await new PetDanceMenuInput(scope.Tag).DispatchAsync(new(PetDanceLifecycleAction.InspectAdvancedStats,
+                        true, "observed-character-stat-tab", tab), target.Window, geometry, () => Ready(second), token, scope.Ready).ConfigureAwait(false);
+                    if (!click.InputReleased) return End(OperationState.CleanupFailed, "Stat tab click release was not confirmed.");
+                    after = FrameTimeline.TimestampMs();
+                    if (click.Accepted) await ObserveAsync("AdvancedSheet", 15000).ConfigureAwait(false);
+                }
                 if (first?.Sheet is { Name: not null } a && second?.Sheet is { } b &&
                     a.Level == b.Level && string.Equals(a.Name, b.Name, StringComparison.OrdinalIgnoreCase)) identity = a;
             }
@@ -238,7 +281,7 @@ internal static class W101InspectCurrentWizard
                     idleConfirmed = await ObserveAsync("NativeIdle", 15000).ConfigureAwait(false) is not null;
                     if (idleConfirmed) break;
                 }
-                else if (current?.Scene == "CharacterSheet" && !restoreIdle)
+                else if (current?.Scene is ("CharacterSheet" or "AdvancedSheet") && !restoreIdle)
                 {
                     transitionFrom = await PressAsync(W101CharacterOperation.CharacterInfo, current).ConfigureAwait(false) ? current.Scene : null;
                     continue;
@@ -263,10 +306,21 @@ internal static class W101InspectCurrentWizard
             }
             if (!idleConfirmed) return End(OperationState.CleanupFailed, "The original native Idle state still needs verification.");
             if (restoreIdle) return End(OperationState.Completed, idleClick?.Accepted == true ? "Native Idle restored and verified twice." : "Native Idle was already active and verified twice.");
+            if (full)
+            {
+                if (!File.Exists(advancedPath)) return End(OperationState.Unknown, "Native Idle verified; advanced page was not confirmed.");
+                var profile = await W101FullWizardProfile.FromFilesAsync(imagePath, advancedPath, fullPath, token,
+                    target, mainTicks, advancedTicks, mainEvidence, advancedEvidence, expectedName).ConfigureAwait(false);
+                identity = new(profile.Name, profile.Level);
+            }
             if (identity?.Name is not { } name) return End(OperationState.Unknown, "Native Idle verified. The wizard name remains uncertain.");
             if (expectedName is not null && !name.Equals(expectedName, StringComparison.OrdinalIgnoreCase))
                 return End(OperationState.Failed, $"The sheet read {name}, not the expected wizard. Native Idle verified.");
             return End(OperationState.Completed, $"{name}, level {identity.Level}. Native Idle verified.");
+        }
+        catch (InvalidDataException error) when (idleConfirmed)
+        {
+            return End(OperationState.Unknown, $"Native Idle verified. {error.Message}");
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or OperationCanceledException)
         {

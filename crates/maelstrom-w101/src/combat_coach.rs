@@ -4,6 +4,7 @@
 //! suggestion carries no input permission or click geometry.
 
 pub mod enchantment;
+pub mod profile;
 
 use crate::combat_turn_evaluator::{
     CombatCardCandidate, CombatDecision, CombatPips, CombatTurnEvaluator, CombatantState,

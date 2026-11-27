@@ -30,7 +30,9 @@ internal sealed class PetDanceMenuInput(nuint tag)
         if (plan.Action is not (PetDanceLifecycleAction.Next or PetDanceLifecycleAction.FinishWithoutSnack or
             PetDanceLifecycleAction.OpenMenu or PetDanceLifecycleAction.SelectIdle or PetDanceLifecycleAction.QuitToCharacterSelection or PetDanceLifecycleAction.SelectWizardCandidate or PetDanceLifecycleAction.EnterSelectedWizard or PetDanceLifecycleAction.ExitWorldGate or PetDanceLifecycleAction.TravelWorldGate or PetDanceLifecycleAction.SelectWorldGate or
             PetDanceLifecycleAction.InteractX or PetDanceLifecycleAction.ChooseLevel or PetDanceLifecycleAction.Play or
-            PetDanceLifecycleAction.CloseFairgroundsSelector or PetDanceLifecycleAction.ConjurationFlip or PetDanceLifecycleAction.SorceryResume or PetDanceLifecycleAction.SorcerySwap)) return new(false, true, "action-not-allowed");
+            PetDanceLifecycleAction.CloseFairgroundsSelector or PetDanceLifecycleAction.ConjurationFlip or PetDanceLifecycleAction.SorceryResume or PetDanceLifecycleAction.SorcerySwap or PetDanceLifecycleAction.InspectAdvancedStats)) return new(false, true, "action-not-allowed");
+        if (plan.Action == PetDanceLifecycleAction.InspectAdvancedStats && owner?.Owner != W101InspectCurrentWizard.Id)
+            return new(false, true, "action-not-allowed-for-owner");
         if (plan.Action is (PetDanceLifecycleAction.CloseFairgroundsSelector or PetDanceLifecycleAction.ConjurationFlip or PetDanceLifecycleAction.SorceryResume or PetDanceLifecycleAction.SorcerySwap) &&
             owner?.Owner != W101FairgroundsVisit.Id)
             return new(false, true, "action-not-allowed-for-owner");

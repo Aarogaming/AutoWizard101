@@ -53,7 +53,7 @@ internal static class JobDeckRoutines
         Func<JobCardSpec, JobFacts?, PreparedDeckJob>? potions = null, Func<JobCardSpec, JobFacts?, string?>? potionsBlock = null,
         Func<JobCardSpec, JobFacts?, PreparedDeckJob>? inventory = null, Func<JobCardSpec, JobFacts?, string?>? inventoryBlock = null,
         Func<JobCardSpec, JobFacts?, PreparedDeckJob>? farming = null, Func<JobCardSpec, JobFacts?, string?>? farmingBlock = null,
-        Func<WizwalkerTarget?>? inspectCurrentWizard = null)
+        Func<WizwalkerTarget?>? inspectCurrentWizard = null, Func<W101UiTreeResult?>? inspectionEvidence = null)
     {
         var combatReviewAvailable = File.Exists(W101CombatLogReplay.LocalReviewer);
         var routines = new List<JobRoutine>
@@ -202,7 +202,7 @@ internal static class JobDeckRoutines
             new("action", "Menu action", "choice:open-menu", false, "open-menu"), new("timeoutSeconds", "Time limit (seconds)", "text", false, "30"));
         BoundModule("w101.auto-idle", "Auto-Idle", "native-idle", "idle", "Enter verified native Idle through the game menu. Wake/resume and automatic between-run scheduling are separate operations.",
             new("method", "Method", "choice:native-idle,spin,step,routine", false, "native-idle"), new("timeoutSeconds", "Time limit (seconds)", "text", false, "30"));
-        routines.Add(W101InspectCurrentWizard.Card(inspectCurrentWizard));
+        routines.Add(W101InspectCurrentWizard.Card(inspectCurrentWizard, inspectionEvidence));
         routines.Add(new(new(W101TravelCard.Id, "Travel", "W101 Operations", "replay", "wizard101",
             "Bounded World Gate selection — live qualification required", travel is not null, true,
             [new("destination", "Destination world", "text", true, "Zafaria"),

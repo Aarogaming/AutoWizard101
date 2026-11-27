@@ -58,7 +58,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
             // routine's result (JobFactCatalog has no zone/kill/loot fact), so it stays
             // "Preparation only" rather than report fabricated success.
             inventory: PrepareInventory, inventoryBlock: (card, facts) => InventoryBlock(card, facts),
-            inspectCurrentWizard: () => _session?.Target);
+            inspectCurrentWizard: () => _session?.Target, inspectionEvidence: () => Volatile.Read(ref _questReading));
         try
         {
             _dataServiceBridge = new MaelstromRustBridge();

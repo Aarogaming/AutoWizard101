@@ -51,6 +51,7 @@ internal sealed class JobDeckForm : Form
         AddButton("Observe once", () => ShowResult(_host.Handle(Request("observe"))));
         AddButton("New", AddCard); AddButton("Load card", ImportCard); AddButton("Export", Export); AddButton("Import", Import);
         AddButton("Workshop", () => { using var editor = new CardPrototypeForm(_host.DataRoot, _host.Deck.State.Deck.GameId); editor.ShowDialog(this); });
+        AddButton("Wizard profile", () => { using var builder = new WizardBuildForm(_host.DataRoot); builder.ShowDialog(this); });
         toolbar.Controls.Add(_count);
         var footer = new Panel { Dock = DockStyle.Bottom, Height = 84 }; footer.Controls.Add(_status);
         Controls.Add(_cards); Controls.Add(footer); Controls.Add(toolbar); Controls.Add(header);

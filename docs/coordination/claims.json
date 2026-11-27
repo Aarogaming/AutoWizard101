@@ -7404,6 +7404,42 @@
         "MaelstromNavigation/bridge/csharp/tests/NativeNavigationBridgeCorpusTests.cs"
       ],
       "notes": "Offline C# host parity over the saved waypoint corpus with explicit native-absent assertions. No live input or game access."
+    },
+    {
+      "task_id": "W101-INSPECT-FULL-PROFILE-01",
+      "owner": "root",
+      "state": "released",
+      "workstream_id": "W101-COMBAT",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101InspectCurrentWizard.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FullStatSheet.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FullWizardProfile.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101WizardBuildEvidence.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDanceMenuInput.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/WizardSheet/MainAnchor.png",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/WizardSheet/AdvancedAnchor.png",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/WizardSheet/TabAnchor.png",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/WizardSheet/SchoolMain.png",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/WizardSheet/SchoolAdvanced.png",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/WizardSheet/Digits.png",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101WizardBuildEvidenceTests.cs",
+        "docs/coordination/results/W101-INSPECT-FULL-PROFILE-01.md",
+        "ProjectMaelstrom/ProjectMaelstrom/WizardBuildForm.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/JobDeckForm.cs",
+        "crates/maelstrom-w101/src/combat_coach/profile.rs",
+        "crates/maelstrom-w101/tests/combat_coach_tests.rs",
+        "crates/maelstrom-fallback/src/bin/maelstrom-combat-log.rs",
+        "crates/maelstrom-w101/src/combat_turn_evaluator.rs",
+        "crates/maelstrom-w101/src/combat_coach.rs",
+        "crates/maelstrom-fallback/src/bin/maelstrom-replay.rs",
+        "ProjectMaelstrom/ProjectMaelstrom/ProjectMaelstrom.csproj",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckHost.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckRoutines.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDanceLifecycle.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101FullWizardProfileTests.cs"
+      ],
+      "notes": "Full visual profile, backend evidence review and Rust replay. Existing root paths coordinated: ProjectMaelstrom/ProjectMaelstrom/ProjectMaelstrom.csproj, ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDanceLifecycle.cs, crates/maelstrom-w101/src/combat_coach.rs, crates/maelstrom-fallback/src/bin/maelstrom-replay.rs",
+      "release_note": "Both stat sheets read offline and imported into Rust profile replay. 51 numerical values verified. Verified equipment and current combat owner remain required for bound use."
     }
   ]
 }

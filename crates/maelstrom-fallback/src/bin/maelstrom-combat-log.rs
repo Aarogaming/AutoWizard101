@@ -4,6 +4,7 @@ use maelstrom_core::combat_round::{
     resolve_round, Combatant, PlayerAction, RoundEffect, RoundRemainder, RoundState,
     ScheduledDamage,
 };
+use maelstrom_w101::combat_coach::profile::{CombatProfile, ProfileMode};
 use maelstrom_w101::combat_coach::{
     suggest_observed_card, CombatCoachCard, CombatCoachContext, CombatCoachParticipant,
     CombatCoachTarget, CombatCoachView,
@@ -21,6 +22,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 #[serde(rename_all = "PascalCase")]
 struct Read {
     target: Value,
+    gear_id: Option<String>,
     observed_utc_ticks: u64,
     cleanup_confirmed: bool,
     combat_context: Context,
@@ -182,6 +184,7 @@ fn school(id: u32) -> Option<MagicSchool> {
         2448141 => Some(MagicSchool::Myth),
         2330892 => Some(MagicSchool::Life),
         78318724 => Some(MagicSchool::Death),
+        1429009101 => Some(MagicSchool::Shadow),
         1027491821 => Some(MagicSchool::Balance),
         _ => None,
     }
@@ -268,7 +271,14 @@ impl Card {
 }
 
 fn forecast(read: &Read) -> Value {
-    let mut receipt = choose(read);
+    forecast_with_profile(read, None)
+}
+
+fn forecast_with_profile(read: &Read, profile: Option<(&CombatProfile, ProfileMode)>) -> Value {
+    let mut receipt = choose(read, profile);
+    if let Some((_, mode)) = profile {
+        receipt["profileMode"] = json!(mode);
+    }
     receipt["basis"] = json!({
         "duelId": read.duel().id, "wizard": read.player().owner_id, "round": read.duel().round,
         "observedUtcTicks": read.observed_utc_ticks.to_string()
@@ -351,7 +361,7 @@ fn candidate_receipt(read: &Read, slot: usize, card: &Card) -> Value {
     entry
 }
 
-fn choose(read: &Read) -> Value {
+fn choose(read: &Read, profile: Option<(&CombatProfile, ProfileMode)>) -> Value {
     let ctx = &read.combat_context;
     let fields = &ctx.field_candidates;
     let wait = |reason| json!({"support": "waiting", "reason": reason, "proposal": null});
@@ -420,6 +430,13 @@ fn choose(read: &Read) -> Value {
         hand: &hand,
     };
     let evaluator = CombatTurnEvaluator::new(player.model.school, 0.0);
+    let evaluator = match profile {
+        Some((p, mode)) => match p.for_observed_hand(&evaluator, &context.wizard_id, &hand, read.gear_id.as_deref(), mode) {
+            Ok(evaluator) => evaluator,
+            Err(reason) => return wait(reason),
+        },
+        None => evaluator,
+    };
     let Some(advice) = suggest_observed_card(&evaluator, &view, context.observed_ms) else {
         return wait("no-supported-observed-castable-play");
     };
@@ -439,6 +456,7 @@ fn choose(read: &Read) -> Value {
         "support": "base-model-advisory", "castability": "recorded-candidate",
         "coach": {"context": advice.context, "actorSubjectId": advice.actor_subject_id,
             "cardSubjectId": advice.card_subject_id},
+        "estimatedDamage": advice.estimated_damage,
         "unknownModifiers": ["wards", "charms", "resistance", "critical", "gear", "cheats", "numericPipCost"],
         "proposal": {"instanceId": fields.cards[chosen.model.slot_index].spell_id, "name": advice.spell_name, "target": target}
     })
@@ -730,10 +748,25 @@ fn reconcile_cast(
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let (single, path) = match args.as_slice() {
-        [bundle] => (false, bundle),
-        [mode, path] if mode == "--predict-hand" => (true, path),
-        _ => return Err("Expected <bundle> or --predict-hand <planning-read>".into()),
+    let (single, path, profile) = match args.as_slice() {
+        [bundle] => (false, bundle, None),
+        [mode, path] if mode == "--predict-hand" => (true, path, None),
+        [mode, path, flag, file] if mode == "--predict-hand" => {
+            let mode = match flag.to_str() {
+                Some("--bound-profile") => ProfileMode::Bound,
+                Some("--what-if-profile") => ProfileMode::WhatIf,
+                _ => return Err("Expected --bound-profile or --what-if-profile".into()),
+            };
+            let mut bytes = Vec::new();
+            File::open(file)?.take(65537).read_to_end(&mut bytes)?;
+            if bytes.len() > 65536 {
+                return Err("Profile exceeded 64 KiB".into());
+            }
+            let mut document: Value = serde_json::from_slice(&bytes)?;
+            let profile = document.get_mut("combat_profile").map(Value::take).unwrap_or(document);
+            (true, path, Some((serde_json::from_value::<CombatProfile>(profile)?, mode)))
+        }
+        _ => return Err("Expected <bundle> or --predict-hand <planning-read> [--bound-profile|--what-if-profile <profile>]".into()),
     };
     let mut data = Vec::new();
     const LIMIT: u64 = 8 * 1024 * 1024;
@@ -743,7 +776,7 @@ fn main() -> Result<()> {
     }
     let input = serde_json::from_slice(&data)?;
     let report = if single {
-        forecast(&parse(&input)?)
+        forecast_with_profile(&parse(&input)?, profile.as_ref().map(|(p, mode)| (p, *mode)))
     } else {
         project(&input)?
     };

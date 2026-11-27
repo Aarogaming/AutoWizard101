@@ -105,3 +105,42 @@ fn an_area_spell_has_no_fabricated_pedestal_target() {
     let suggestion = suggest_card(&evaluator, &snapshot, 4_100).unwrap();
     assert_eq!(suggestion.target, CombatCoachTarget::AllEnemies);
 }
+
+#[test]
+fn profile_uses_the_spell_school_and_replaces_aggregate_gear_stats() {
+    use maelstrom_w101::combat_coach::profile::{CombatProfile, ProfileMode};
+    let mut hand = snapshot();
+    hand.enemies.truncate(1);
+    hand.enemies[0].model.school_resistance = 0.30;
+    hand.hand[0].model.base_damage = 100.0;
+    let mut life = hand.hand[0].clone();
+    life.model.school = MagicSchool::Life;
+    life.model.slot_index = 4;
+    life.model.name = "Second attack".into();
+    life.subject_id = "spell-copy-8".into();
+    hand.hand.push(life);
+    let eval = CombatTurnEvaluator::new(MagicSchool::Fire, 1.0).with_pierce(0.8);
+    let digest = "a".repeat(64);
+    let mut profile: CombatProfile = serde_json::from_value(serde_json::json!({
+        "wizard_id": "wizard-a", "gear_id": digest, "schools": {
+            "Fire": {"damage_percent":80, "armor_piercing_percent":15},
+            "Life": {"damage_percent":10, "armor_piercing_percent":10, "critical_rating":106}
+        }
+    })).unwrap();
+    let first = profile.evaluator_for(&eval, &hand, Some(&digest), ProfileMode::Bound).unwrap();
+    let advice = suggest_card(&first, &hand, 4000).unwrap();
+    assert_eq!(advice.card_subject_id, "spell-copy-7");
+    assert!((advice.estimated_damage - 153.0).abs() < 1e-9);
+    assert!(profile.evaluator_for(&eval, &hand, None, ProfileMode::Bound).is_err());
+    assert!(profile.evaluator_for(&eval, &hand, Some(&"b".repeat(64)), ProfileMode::Bound).is_err());
+    profile.wizard_id = Some("other wizard".into());
+    assert!(profile.evaluator_for(&eval, &hand, Some(&digest), ProfileMode::Bound).is_err());
+    let row = profile.schools.get_mut(&MagicSchool::Life).unwrap();
+    row.damage_percent = Some(100);
+    let alternate = profile.evaluator_for(&eval, &hand, None, ProfileMode::WhatIf).unwrap();
+    let advice = suggest_card(&alternate, &hand, 4000).unwrap();
+    assert_eq!(advice.card_subject_id, "spell-copy-8");
+    assert!((advice.estimated_damage - 160.0).abs() < 1e-9);
+    profile.schools.remove(&MagicSchool::Life);
+    assert!(profile.evaluator_for(&eval, &hand, None, ProfileMode::WhatIf).is_err());
+}

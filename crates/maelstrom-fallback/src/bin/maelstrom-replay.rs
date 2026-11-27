@@ -5,6 +5,7 @@
 mod enchantment;
 
 use maelstrom_w101::combat_coach::{suggest_card, CombatCoachSnapshot};
+use maelstrom_w101::combat_coach::profile::{CombatProfile, ProfileMode};
 use maelstrom_w101::combat_turn_evaluator::CombatTurnEvaluator;
 use maelstrom_fallback::{AutonomyReplayHarness, AutonomyReplaySession, MaelstromAutonomyBridge};
 use serde::Deserialize;
@@ -20,7 +21,7 @@ fn print_help() {
 USAGE:
     maelstrom-replay <TRACE_JSON> [OPTIONS]
     maelstrom-replay --batch-dir <DIR> [OPTIONS]
-    maelstrom-replay --combat-coach <TURN_JSON>
+    maelstrom-replay --combat-coach <TURN_JSON> [--bound-profile|--what-if-profile <PROFILE_JSON>]
     maelstrom-replay --coach-sharpen-fireblade <UI_OBSERVATIONS_JSONL>
     maelstrom-replay --verify-routine <ROUTINE_JSON> <OUTPUT_REPORT_JSON>
     maelstrom-replay --replay-routine <ROUTINE_JSON> <SESSION_JSON> <OUTPUT_REPORT_JSON>
@@ -66,12 +67,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         print_help();
         return Ok(());
     }
+    if let [option, turn, profile_mode, profile] = args.as_slice() {
+        if option == "--combat-coach" {
+            let mode = match profile_mode.as_str() {
+                "--what-if-profile" => ProfileMode::WhatIf,
+                "--bound-profile" => ProfileMode::Bound,
+                _ => return Err("Expected --bound-profile or --what-if-profile".into()),
+            };
+            return replay_combat_coach(Path::new(turn), Some((Path::new(profile), mode)));
+        }
+    }
     if let [option, path] = args.as_slice() {
         if option == "--coach-sharpen-fireblade" {
             return enchantment::replay(Path::new(path));
         }
         if option == "--combat-coach" {
-            return replay_combat_coach(Path::new(path));
+            return replay_combat_coach(Path::new(path), None);
         }
     }
     if args.len() == 3 && args[0] == "--verify-routine" {
@@ -289,9 +300,12 @@ struct CombatCoachReplay {
     now_ms: u64,
     evaluator: CombatTurnEvaluator,
     snapshot: CombatCoachSnapshot,
+    gear_id: Option<String>,
+    combat_profile: Option<CombatProfile>,
+    profile_mode: Option<ProfileMode>,
 }
 
-fn replay_combat_coach(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+fn read_coach_input(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     const MAX_INPUT_BYTES: u64 = 65536;
     let mut bytes = Vec::new();
     File::open(path)?
@@ -300,16 +314,41 @@ fn replay_combat_coach(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     if bytes.len() as u64 > MAX_INPUT_BYTES {
         return Err("Combat coach snapshot exceeds 64 KiB".into());
     }
-    let replay: CombatCoachReplay = serde_json::from_slice(&bytes)?;
+    Ok(bytes)
+}
+
+fn replay_combat_coach(path: &Path, external: Option<(&Path, ProfileMode)>) -> Result<(), Box<dyn std::error::Error>> {
+    let replay: CombatCoachReplay = serde_json::from_slice(&read_coach_input(path)?)?;
     if replay.schema_version != 1 {
         return Err("Unsupported combat coach snapshot schema".into());
     }
-    let suggestion = suggest_card(&replay.evaluator, &replay.snapshot, replay.now_ms);
+    let (profile, mode) = if let Some((file, mode)) = external {
+        if replay.combat_profile.is_some() || replay.profile_mode.is_some() {
+            return Err("Choose either embedded or separate profile evidence".into());
+        }
+        let mut document: serde_json::Value = serde_json::from_slice(&read_coach_input(file)?)?;
+        let profile = document.get_mut("combat_profile").map(|v| v.take()).unwrap_or(document);
+        (Some(serde_json::from_value(profile)?), Some(mode))
+    } else {
+        (replay.combat_profile, replay.profile_mode)
+    };
+    if mode.is_some() && profile.is_none() {
+        return Err("A profile mode requires a combat profile".into());
+    }
+    let mode = mode.unwrap_or_default();
+    let evaluator = match &profile {
+        Some(p) => p.evaluator_for(&replay.evaluator, &replay.snapshot, replay.gear_id.as_deref(), mode)?,
+        None => replay.evaluator,
+    };
+    let suggestion = suggest_card(&evaluator, &replay.snapshot, replay.now_ms);
+    let mut report = serde_json::json!({"schema_version": 1, "suggestion": suggestion});
+    if profile.is_some() {
+        report["profile_mode"] = serde_json::json!(mode);
+        report["dispatch_authorized"] = serde_json::json!(false);
+    }
     println!(
         "{}",
-        serde_json::to_string_pretty(&serde_json::json!({
-            "schema_version": 1, "suggestion": suggestion,
-        }))?
+        serde_json::to_string_pretty(&report)?
     );
     Ok(())
 }

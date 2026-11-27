@@ -23,12 +23,13 @@
 //! caller supplies for wards/crit as its own estimate, the same way `gear_damage_multiplier`
 //! already is.
 
-use alloc::string::String;
+use alloc::{collections::BTreeMap, string::String};
+use crate::combat_coach::profile::SchoolTotals;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 /// Magic schools in Wizard101.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum MagicSchool {
     Fire,
     Ice,
@@ -661,6 +662,9 @@ pub struct CombatTurnEvaluator {
     pub pierce: f64,
     #[serde(default)]
     pub remaining_deck: Vec<DeckRemainingEntry>,
+    // Installed only by the bound profile or explicit offline comparison adapter.
+    #[serde(skip)]
+    pub(crate) sheet_totals: BTreeMap<MagicSchool, SchoolTotals>,
 }
 
 /// Piecewise StatRebalance resistance curve extracted from `CombatResolver::ProcessEquipmentEffectWards` (`0x1420efb20`).
@@ -714,6 +718,7 @@ impl CombatTurnEvaluator {
             critical_damage_bonus: 0.0,
             pierce: 0.0,
             remaining_deck: Vec::new(),
+            sheet_totals: BTreeMap::new(),
         }
     }
 
@@ -762,7 +767,10 @@ impl CombatTurnEvaluator {
             return DamageEstimate::default();
         }
 
-        let mut multiplier = 1.0 + self.gear_damage_multiplier;
+        let school = self.sheet_totals.get(&card.school);
+        let gear_damage = school.and_then(|row| row.damage_percent)
+            .map_or(self.gear_damage_multiplier, |pct| f64::from(pct) / 100.0);
+        let mut multiplier = 1.0 + gear_damage;
 
         // Apply player blades
         for blade in player_blades {
@@ -775,7 +783,9 @@ impl CombatTurnEvaluator {
         }
 
         // Apply target wards first (consuming gear + card pierce), then remaining pierce reduces school_resistance.
-        let mut remaining_pierce = (self.pierce.max(0.0) + card.pierce.max(0.0)).clamp(0.0, 1.0);
+        let gear_pierce = school.and_then(|row| row.armor_piercing_percent)
+            .map_or(self.pierce, |pct| f64::from(pct) / 100.0);
+        let mut remaining_pierce = (gear_pierce.max(0.0) + card.pierce.max(0.0)).clamp(0.0, 1.0);
         for &ward in &target.wards {
             let ward_val = ward.max(0.0);
             let effective_ward = (ward_val - remaining_pierce).max(0.0);
