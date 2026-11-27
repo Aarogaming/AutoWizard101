@@ -92,7 +92,8 @@ still governs every live run. Details and evidence: `docs/FULL_PROJECT_AUDIT_202
   caller traces are preserved. Receipts now always carry `traceId`/`spanId` for run evidence.
 - `tools/waypoint_contract.py` exchanges routes between C# `PathPoint`, Rust `Vec2D` and Python
   zone-plan legs. Routes carry build digest and evidence grade; they are candidate geometry, not
-  clearance, reachability or input authority.
+  clearance, reachability or input authority. Python `tools/path_navigator.py` is explicitly
+  **research-only** — do not treat it as a live steering driver.
 - `python tools/check_desktop_package.py` is a read-only report on the missing backend tools in
   `scripts/build_desktop.ps1`. The packaging owner (not root) edits that script.
 
