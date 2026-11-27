@@ -115,3 +115,10 @@ no input on look/watch, goal verification, no recovery), with absent fields coun
 and a minimum sample count. `canary()` produces a promote/hold decision with a rollback target,
 never a live change. 6/6 tests; CLI smoke on synthetic evidence produced a decision record.
 All four engineering phases are now implemented offline.
+
+## Experience loop closure — DONE (2026-11-26)
+
+`tools/experience_loop.py` records versioned episodes (trace, build, profile, monotonic steps,
+terminal receipt) and scores efficiency/smoothness/safety into `slo_evidence`; that evidence feeds
+`run_slo.score` and `canary()` directly. 4/4 tests; smoke: 25 candidate episodes → SLO pass →
+`promote-candidate` decision with rollback target. No behavior change, no live run, no self-modification.
