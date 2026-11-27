@@ -55,6 +55,7 @@ internal sealed class MaelstromVisionEngine
     private long _sequence;
 
     internal ContextAnchorRegistry Anchors { get; }
+    internal EntityTrackletRegistry Tracks { get; }
     internal IOcrBackend Ocr { get; }
     internal MaelstromVisionVlm Vlm { get; }
     internal MaelstromVisionOptions Options { get; }
@@ -65,9 +66,11 @@ internal sealed class MaelstromVisionEngine
         MaelstromVisionVlm? vlm = null,
         MaelstromVisionOptions? options = null,
         MaelstromRustBridge? dataService = null,
-        MaelstromUnifiedHost.MaelstromDataSubscriber? dataSubscriber = null)
+        MaelstromUnifiedHost.MaelstromDataSubscriber? dataSubscriber = null,
+        EntityTrackletRegistry? tracks = null)
     {
         Anchors = anchors ?? new ContextAnchorRegistry();
+        Tracks = tracks ?? new EntityTrackletRegistry();
         Ocr = ocr ?? new WindowsOcrBackend();
         Vlm = vlm ?? new MaelstromVisionVlm();
         Options = options ?? MaelstromVisionOptions.FromEnvironment();
@@ -287,6 +290,38 @@ internal sealed class MaelstromVisionEngine
         Publish(new VisionObservationEvent(1, Interlocked.Increment(ref _sequence), observedTicks,
             source, "where-am-i", null, location, null, null, 1.0, tags));
         return grounded;
+    }
+
+    // ---- Route: Tracking (moving enemies, NPCs, orbs, sigils across frames) ----
+
+    internal EntityTracklet TrackEntity(
+        string label,
+        RectangleF normalizedBounds,
+        double confidence,
+        long observedUtcTicks,
+        string context = "world")
+    {
+        var track = Tracks.Update(label, normalizedBounds, confidence, observedUtcTicks);
+        var predicted = track.PredictCenter(horizonMs: 100);
+        Publish(new VisionObservationEvent(
+            SchemaVersion: 1,
+            Sequence: Interlocked.Increment(ref _sequence),
+            ObservedUtcTicks: observedUtcTicks,
+            Route: "tier2-entity-track",
+            Context: context,
+            Label: track.Label,
+            Location: null,
+            NormalizedCenter: predicted,
+            PixelBounds: null,
+            Confidence: track.Confidence,
+            MetaTags:
+            [
+                $"track:{track.TrackId}",
+                $"hits:{track.HitCount}",
+                $"vx:{track.VelocityPerSecond.X:0.000}",
+                $"vy:{track.VelocityPerSecond.Y:0.000}"
+            ]));
+        return track;
     }
 
     // ---- Route: Execution (context-relative, screen-bounded action loop) ----

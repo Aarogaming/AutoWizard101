@@ -764,4 +764,30 @@ public class MaelstromUnifiedHostTests
         Assert.NotNull(latestFacts);
         Assert.Equal("maelstrom.data-service", latestFacts!.Source);
     }
+
+    [Fact]
+    public void EntityTrackletRegistry_TracksMovingEnemyAndPredictsVelocity()
+    {
+        using var bridge = new MaelstromRustBridge();
+        var visionEvents = new List<ProjectMaelstrom.Vision.VisionObservationEvent>();
+        var engine = new ProjectMaelstrom.Vision.MaelstromVisionEngine(dataService: bridge);
+        engine.Subscribe(visionEvents.Add);
+
+        long t0 = DateTime.UtcNow.Ticks;
+        var t1 = engine.TrackEntity("lost-soul", new System.Drawing.RectangleF(0.20f, 0.40f, 0.08f, 0.12f), 0.92, t0);
+        Assert.Equal(1, t1.HitCount);
+
+        // Enemy moves +0.10 normalized X over 500 ms -> velocity ~ +0.20/sec
+        long t500 = t0 + TimeSpan.FromMilliseconds(500).Ticks;
+        var t2 = engine.TrackEntity("lost-soul", new System.Drawing.RectangleF(0.30f, 0.40f, 0.08f, 0.12f), 0.95, t500);
+        Assert.Equal(t1.TrackId, t2.TrackId);
+        Assert.Equal(2, t2.HitCount);
+        Assert.InRange(t2.VelocityPerSecond.X, 0.18f, 0.22f);
+
+        // Predict 500 ms ahead from center (0.34, 0.46) -> ~ (0.44, 0.46)
+        var predicted = t2.PredictCenter(500);
+        Assert.InRange(predicted.X, 0.42f, 0.46f);
+        Assert.Equal(2, visionEvents.Count);
+        Assert.Equal("tier2-entity-track", visionEvents[1].Route);
+    }
 }

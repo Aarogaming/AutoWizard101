@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -25,7 +26,11 @@ internal sealed record ButtonMatchResult(
 /// </summary>
 internal static class TemplateButtonFinder
 {
+    private sealed record CachedScaledTemplate(int Width, int Height, float[] Luma, double Mean, double Std);
+
     internal static readonly double[] DefaultScales = [0.65, 0.75, 0.85, 1.0, 1.15, 1.25, 1.40];
+    private static readonly ConcurrentDictionary<(long Signature, double Scale), CachedScaledTemplate> ScaleCache = new();
+    private static double _lastMatchedScale = 1.0;
 
     /// <summary>
     /// Searches <paramref name="frame"/> for <paramref name="template"/> (labeled <paramref name="label"/>),
@@ -47,7 +52,10 @@ internal static class TemplateButtonFinder
             return null;
 
         var sw = Stopwatch.StartNew();
-        var scaleList = scales is { Length: > 0 } ? scales : DefaultScales;
+        var scaleList = scales is { Length: > 0 }
+            ? scales
+            : OrderScalesAroundLastMatched(DefaultScales, Volatile.Read(ref _lastMatchedScale));
+        long tplSig = ComputeTemplateSignature(template);
 
         // Fast path: check expanded hint region first if supplied.
         if (hintRegion is { } hint)
@@ -55,18 +63,58 @@ internal static class TemplateButtonFinder
             var clippedHint = Rectangle.Intersect(hint, new Rectangle(0, 0, frame.Width, frame.Height));
             if (clippedHint.Width >= 8 && clippedHint.Height >= 8)
             {
-                var local = SearchRegion(frame, template, label, clippedHint, scaleList, minConfidence, sw);
-                if (local is not null) return local;
+                var local = SearchRegion(frame, template, tplSig, label, clippedHint, scaleList, minConfidence, sw);
+                if (local is not null)
+                {
+                    Volatile.Write(ref _lastMatchedScale, local.Scale);
+                    return local;
+                }
             }
         }
 
         // Full-frame fallback when button moved or resolution/scale shifted outside hint.
-        return SearchRegion(frame, template, label, new Rectangle(0, 0, frame.Width, frame.Height), scaleList, minConfidence, sw);
+        var match = SearchRegion(frame, template, tplSig, label, new Rectangle(0, 0, frame.Width, frame.Height), scaleList, minConfidence, sw);
+        if (match is not null) Volatile.Write(ref _lastMatchedScale, match.Scale);
+        return match;
+    }
+
+    private static double[] OrderScalesAroundLastMatched(double[] scales, double preferred) =>
+        scales.OrderBy(s => Math.Abs(s - preferred)).ToArray();
+
+    private static long ComputeTemplateSignature(Bitmap template)
+    {
+        var luma = ExtractLuma(template, new Rectangle(0, 0, template.Width, template.Height), out int w, out int h);
+        unchecked
+        {
+            long hash = 17;
+            hash = hash * 31 + w;
+            hash = hash * 31 + h;
+            int step = Math.Max(1, luma.Length / 32);
+            for (int i = 0; i < luma.Length; i += step)
+                hash = hash * 31 + (int)luma[i];
+            return hash;
+        }
+    }
+
+    private static CachedScaledTemplate? GetOrCreateScaledTemplate(Bitmap template, long sig, double scale)
+    {
+        if (ScaleCache.Count > 128) ScaleCache.Clear();
+        return ScaleCache.GetOrAdd((sig, scale), key =>
+        {
+            int tW = Math.Max(4, (int)Math.Round(template.Width * key.Scale));
+            int tH = Math.Max(4, (int)Math.Round(template.Height * key.Scale));
+            using var scaledTpl = ResizeBitmap(template, tW, tH);
+            var tplLuma = ExtractLuma(scaledTpl, new Rectangle(0, 0, tW, tH), out _, out _);
+            if (!ComputeTemplateStats(tplLuma, out double tplMean, out double tplStd))
+                return new CachedScaledTemplate(tW, tH, tplLuma, 0, 0);
+            return new CachedScaledTemplate(tW, tH, tplLuma, tplMean, tplStd);
+        });
     }
 
     private static ButtonMatchResult? SearchRegion(
         Bitmap frame,
         Bitmap template,
+        long tplSig,
         string label,
         Rectangle region,
         double[] scales,
@@ -78,14 +126,12 @@ internal static class TemplateButtonFinder
 
         foreach (var scale in scales)
         {
-            int tW = Math.Max(4, (int)Math.Round(template.Width * scale));
-            int tH = Math.Max(4, (int)Math.Round(template.Height * scale));
+            var cached = GetOrCreateScaledTemplate(template, tplSig, scale);
+            if (cached is null || cached.Std < 1e-3) continue;
+            int tW = cached.Width, tH = cached.Height;
             if (tW > fW || tH > fH) continue;
-
-            using var scaledTpl = ResizeBitmap(template, tW, tH);
-            var tplLuma = ExtractLuma(scaledTpl, new Rectangle(0, 0, tW, tH), out _, out _);
-            if (!ComputeTemplateStats(tplLuma, out double tplMean, out double tplStd) || tplStd < 1e-3)
-                continue;
+            var tplLuma = cached.Luma;
+            double tplMean = cached.Mean, tplStd = cached.Std;
 
             int coarseStep = Math.Max(1, Math.Min(tW, tH) >= 24 ? 3 : 2);
             double bestCoarseScore = double.NegativeInfinity;

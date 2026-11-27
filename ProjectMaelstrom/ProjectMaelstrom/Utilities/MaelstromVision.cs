@@ -96,15 +96,25 @@ internal static class MaelstromVision
         int step = Math.Max(1, (image.Width + 959) / 960);
         int w = (image.Width + step - 1) / step, h = (image.Height + step - 1) / step;
         var mask = new bool[w * h];
-        for (int y = 0; y < h; y++)
+        var locked = image.LockBits(new Rectangle(Point.Empty, image.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
         {
-            token.ThrowIfCancellationRequested();
-            for (int x = 0; x < w; x++)
+            int stride = locked.Stride;
+            byte[] rowBytes = new byte[Math.Abs(stride)];
+            for (int y = 0; y < h; y++)
             {
-                var c = image.GetPixel(x * step, y * step);
-                mask[y * w + x] = matchesInterior(c);
+                token.ThrowIfCancellationRequested();
+                Marshal.Copy(IntPtr.Add(locked.Scan0, y * step * stride), rowBytes, 0, rowBytes.Length);
+                int rowOffset = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    int px = x * step * 4;
+                    var c = Color.FromArgb(rowBytes[px + 3], rowBytes[px + 2], rowBytes[px + 1], rowBytes[px]);
+                    mask[rowOffset + x] = matchesInterior(c);
+                }
             }
         }
+        finally { image.UnlockBits(locked); }
         var boxes = new List<Rectangle>();
         var queue = new Queue<int>();
         for (int i = 0; i < mask.Length; i++)

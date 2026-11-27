@@ -24,9 +24,22 @@ internal sealed class MaelstromVisionVlm
     internal const string DefaultEndpoint = "http://127.0.0.1:11434/api/generate";
     internal const int DefaultTimeoutSeconds = 45;
 
+    private static readonly HttpClient SharedClient = CreateSharedClient();
+
     internal string Model { get; }
     internal string Endpoint { get; }
     internal TimeSpan Timeout { get; }
+
+    private static HttpClient CreateSharedClient()
+    {
+        var handler = new SocketsHttpHandler
+        {
+            UseProxy = false,
+            AllowAutoRedirect = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        };
+        return new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(5) };
+    }
 
     internal MaelstromVisionVlm(string? model = null, string? endpoint = null, int? timeoutSeconds = null)
     {
@@ -57,19 +70,21 @@ internal sealed class MaelstromVisionVlm
         using var cropped = region.Size != frame.Size && region.Width >= 2 && region.Height >= 2
             ? frame.Clone(region, frame.PixelFormat)
             : null;
+        var source = cropped ?? frame;
+        using var resized = DownscaleIfWide(source, maxDimension: 768);
         using var encoded = new MemoryStream();
-        (cropped ?? frame).Save(encoded, ImageFormat.Png);
+        (resized ?? source).Save(encoded, ImageFormat.Jpeg);
 
-        using var handler = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false };
-        using var client = new HttpClient(handler) { Timeout = Timeout };
-        using var response = await client.PostAsJsonAsync(Endpoint, new
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        cts.CancelAfter(Timeout);
+        using var response = await SharedClient.PostAsJsonAsync(Endpoint, new
         {
             model = Model,
             prompt,
             images = new[] { Convert.ToBase64String(encoded.ToArray()) },
             stream = false,
             options = new { temperature = 0, num_predict = 128 }
-        }, token).ConfigureAwait(false);
+        }, cts.Token).ConfigureAwait(false);
 
         response.EnsureSuccessStatusCode();
         using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false), cancellationToken: token).ConfigureAwait(false);
@@ -128,6 +143,20 @@ internal sealed class MaelstromVisionVlm
     }
 
     internal static PointF? TryParseNormalizedPoint(string? text) => TryParseGroundingPayload(text).Point;
+
+    private static Bitmap? DownscaleIfWide(Bitmap source, int maxDimension)
+    {
+        int max = Math.Max(source.Width, source.Height);
+        if (max <= maxDimension) return null;
+        double scale = maxDimension / (double)max;
+        int w = Math.Max(2, (int)Math.Round(source.Width * scale));
+        int h = Math.Max(2, (int)Math.Round(source.Height * scale));
+        var dest = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(dest);
+        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+        g.DrawImage(source, new Rectangle(0, 0, w, h), new Rectangle(0, 0, source.Width, source.Height), GraphicsUnit.Pixel);
+        return dest;
+    }
 
     private static string ResolveSetting(string? explicitValue, string envVar, string fallback)
     {
