@@ -112,6 +112,42 @@ internal static class SorceryStonesChains
         return (now, followUp, now.Value * 100 + followUp * FollowUpPercent);
     }
 
+    /// <summary>First moves (clears and setups, ranked by the two-ply score) that get the third ply.
+    /// Fixed so re-planning is deterministic; measured at about 1 ms extra per plan on full 14×7 boards.</summary>
+    internal const int BeamWidth = 6;
+
+    /// <summary>Three-ply score of a first move, scaled ×10000: its own chain value, then FollowUpPercent of the
+    /// best second move (a clear with its own best reply, or a setup worth only that reply). No deeper prediction
+    /// follows an uncertain wave.</summary>
+    internal static long DeepScore(byte[] cells, int width, int row, int column, bool predictGravity)
+    {
+        var board = (byte[])cells.Clone();
+        Swap(board, width, row, column);
+        var now = Resolve(board, width, predictGravity);
+        if (!predictGravity || now.Uncertain) return now.Value * 10000L;
+        return now.Value * 10000L + FollowUpPercent * (long)BestTwoPly(board, width);
+    }
+
+    /// <summary>Best second move on a settled board, scaled ×100: value×100 plus FollowUpPercent of its best reply.
+    /// Setups (moves that clear nothing) count only that reply.</summary>
+    internal static int BestTwoPly(byte[] cells, int width)
+    {
+        int height = cells.Length / width, best = 0;
+        var scratch = new byte[cells.Length];
+        for (int row = 0; row < height; row++)
+            for (int column = 0; column < width - 1; column++)
+            {
+                byte left = cells[row * width + column], right = cells[row * width + column + 1];
+                if (!Matchable(left) || !Matchable(right) || left == right) continue;
+                Array.Copy(cells, scratch, cells.Length);
+                Swap(scratch, width, row, column);
+                var now = Resolve(scratch, width, predictGravity: true);
+                var score = now.Uncertain ? (now.Waves > 0 ? now.Value * 100 : 0) : now.Value * 100 + FollowUpPercent * BestClear(scratch, width);
+                best = Math.Max(best, score);
+            }
+        return best;
+    }
+
     /// <summary>Value of a non-clearing swap: the best chain the next move can make on the board it leaves.
     /// A swap that clears nothing moves nothing else (no gravity), so the board after it is exact.</summary>
     internal static int SetupValue(byte[] cells, int width, int row, int column)

@@ -16,10 +16,11 @@ internal readonly record struct SorceryStone(SorceryStoneState State, int Color 
     internal bool IsSpecial => State == SorceryStoneState.Ordinary && Kind != SorceryStoneKind.Plain;
 }
 
-/// <summary>A planned swap. Matches is the first wave; PredictedWaves/ChainValue come from the full cascade
-/// and FollowUpValue from the best clearing reply on the board it leaves (SorceryStonesChains).</summary>
+/// <summary>A planned swap. Matches is the first wave; PredictedWaves/ChainValue come from the full cascade,
+/// FollowUpValue from the best clearing reply on the board it leaves, Score is the two-ply score and DeepScore
+/// the three-ply score when the beam search ran (SorceryStonesChains).</summary>
 internal sealed record SorceryStoneSwap(int Row, int LeftColumn, (int Row, int Column)[] Matches, int HighestStackRelief,
-    int PredictedWaves = 1, int ChainValue = 0, int FollowUpValue = 0, int Score = 0)
+    int PredictedWaves = 1, int ChainValue = 0, int FollowUpValue = 0, int Score = 0, long DeepScore = 0)
 {
     /// <summary>A setup clears nothing now: it only arranges stones for the chain FollowUpValue predicts next.</summary>
     internal bool Setup => Matches.Length == 0;
@@ -73,6 +74,7 @@ internal static class SorceryStonesBoard
         // whole board can be predicted (no blocked stones).
         var setups = !danger && predictGravity;
         SorceryStoneSwap? best = null, setup = null;
+        var candidates = new List<SorceryStoneSwap>();
         for (int row = 0; row < height; row++)
             for (int column = 0; column < width - 1; column++)
             {
@@ -95,19 +97,44 @@ internal static class SorceryStonesBoard
                     // A swap that only lines up three wild stones has no documented outcome: never take it.
                     if (!setups || specials && SorceryStonesChains.Evaluate(cells, width, row, column, predictGravity).Now.Uncertain) continue;
                     var next = SorceryStonesChains.SetupValue(cells, width, row, column);
-                    if (next > 0 && (setup is null || next > setup.FollowUpValue))
-                        setup = new(row, column, [], 0, 0, 0, next, next * SorceryStonesChains.FollowUpPercent);
+                    var setupCandidate = new SorceryStoneSwap(row, column, [], 0, 0, 0, next, next * SorceryStonesChains.FollowUpPercent);
+                    candidates.Add(setupCandidate);
+                    if (next > 0 && (setup is null || next > setup.FollowUpValue)) setup = setupCandidate;
                     continue;
                 }
                 int relief = matched.Count(cell => top[cell.Column] == highest && cell.Row < contiguousEnd[cell.Column]);
                 var (now, followUp, score) = SorceryStonesChains.Evaluate(cells, width, row, column, predictGravity);
                 var candidate = new SorceryStoneSwap(row, column, matched.OrderBy(cell => cell.Row).ThenBy(cell => cell.Column).ToArray(),
                     relief, now.Waves, now.Value, followUp, score);
+                candidates.Add(candidate);
                 if (best is null || Better(candidate, best, danger)) best = candidate;
             }
+        if (!danger && predictGravity && candidates.Count > 0) return DeepChoice(candidates, cells, width);
         // With no clear available a setup is the only progress; otherwise it must clearly beat the best clear.
         return setup is not null && (best is null || (long)setup.Score * 100 > (long)best.Score * SorceryStonesChains.SetupMarginPercent)
             ? setup : best;
+    }
+
+    /// <summary>Beam search: the BeamWidth best clears and BeamWidth best setups by two-ply score (scan order breaks ties) get the
+    /// three-ply score; a setup must still beat clearing by SetupMarginPercent. Only moves that lead somewhere
+    /// (a clear now, or a setup with a reply) are taken.</summary>
+    private static SorceryStoneSwap? DeepChoice(List<SorceryStoneSwap> candidates, byte[] cells, int width)
+    {
+        SorceryStoneSwap? chosen = null;
+        long chosenValue = 0;
+        // The top clears and the top setups each get a place, so setups can never crowd out every clear.
+        var beam = candidates.Where(item => !item.Setup).OrderByDescending(item => item.Score).Take(SorceryStonesChains.BeamWidth)
+            .Concat(candidates.Where(item => item.Setup).OrderByDescending(item => item.Score).Take(SorceryStonesChains.BeamWidth));
+        foreach (var candidate in beam)
+        {
+            if (candidate.Setup && candidate.FollowUpValue == 0) continue;
+            var deep = SorceryStonesChains.DeepScore(cells, width, candidate.Row, candidate.LeftColumn, predictGravity: true);
+            var effective = candidate.Setup ? deep * 100 / SorceryStonesChains.SetupMarginPercent : deep;
+            if (chosen is null || effective > chosenValue ||
+                effective == chosenValue && (candidate.HighestStackRelief, candidate.Matches.Length).CompareTo((chosen.HighestStackRelief, chosen.Matches.Length)) > 0)
+                (chosen, chosenValue) = (candidate with { DeepScore = deep }, effective);
+        }
+        return chosen;
     }
 
     // Strictly better only, so the first swap in scan order wins ties and re-planning is deterministic.

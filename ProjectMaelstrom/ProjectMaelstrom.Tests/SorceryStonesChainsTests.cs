@@ -172,9 +172,18 @@ public sealed class SorceryStonesChainsTests(ITestOutputHelper output)
     [Fact]
     public void TakesASetupOnlyWhenItClearlyBeatsClearingNow()
     {
-        var beats = SorceryStonesBoard.Plan(Board("00000", "00000", "00000", "04404", "03343", "44223", "12342"), settled: true);
-        Assert.True(beats!.Setup);                 // next chain worth 6 (540) against a 3-stone clear (300)
-        Assert.Equal((4, 2), (beats.Row, beats.LeftColumn));
+        // Three plies (independent model): this setup leads to 72900 (48600 after the margin) against 30000 for
+        // the best clear.
+        var beats = SorceryStonesBoard.Plan(Board("00000", "00000", "00000", "10010", "40241", "22442", "21232"), settled: true);
+        Assert.True(beats!.Setup);
+        Assert.Equal((5, 3), (beats.Row, beats.LeftColumn));
+        Assert.Equal(72900, beats.DeepScore);
+        // Two plies preferred a setup here (540 against 300); one ply further the clear at (4,3) leads to more
+        // (54300 against the setup's 54000 before its margin), so the deeper search clears.
+        var deeper = SorceryStonesBoard.Plan(Board("00000", "00000", "00000", "04404", "03343", "44223", "12342"), settled: true);
+        Assert.False(deeper!.Setup);
+        Assert.Equal((4, 3), (deeper.Row, deeper.LeftColumn));
+        Assert.Equal(54300, deeper.DeepScore);
         var loses = SorceryStonesBoard.Plan(Board("00000", "00000", "00000", "00003", "03032", "33143", "44132"), settled: true);
         Assert.False(loses!.Setup);                // worth 4 (360): better, but not by the 150% margin
         Assert.Equal(300, loses.Score);            // a 3-stone clear now (two tie; scan order takes the first)
