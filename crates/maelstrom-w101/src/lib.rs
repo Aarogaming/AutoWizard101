@@ -20,6 +20,7 @@ pub mod combat_coach;
 pub mod combat_deck_builder;
 pub mod combat_farming_loop;
 pub mod combat_geometry;
+pub mod combat_knowledge_pack;
 pub mod combat_session_orchestrator;
 pub mod combat_turn_evaluator;
 #[cfg(feature = "deck_codec")]

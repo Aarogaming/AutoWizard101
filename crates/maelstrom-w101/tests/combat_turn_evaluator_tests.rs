@@ -1694,3 +1694,333 @@ fn test_hypergeometric_draw_prob_and_remaining_deck_context() {
     let score_without = without_hits.evaluate_all_options(&pips, &hand, &player, &[enemy])[0].score;
     assert!(score_with > score_without);
 }
+
+#[test]
+fn test_non_stacking_blade_deduplication_and_sharpened_blade_pairing() {
+    use maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack;
+
+    let pack = CombatKnowledgePack::w101_default();
+    let mut evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let pips = CombatPips::new(2, 0, 0);
+
+    // Player already has a trained Fireblade (+35%) active
+    let mut player = CombatantState::new(4, "Pyromancer", MagicSchool::Fire, 1000.0)
+        .with_blades(vec![0.35])
+        .with_active_blade_keys(vec!["Fireblade".to_string()]);
+    let mut enemies = vec![CombatantState::new(0, "Boss", MagicSchool::Ice, 2000.0)];
+
+    // Hand has another trained Fireblade (slot 0) and a Sun Sharpened Blade (slot 1)
+    let mut hand = vec![
+        CombatCardCandidate::new(
+            0,
+            "Fireblade",
+            MagicSchool::Fire,
+            0,
+            SpellCardType::BladeSelf,
+        )
+        .with_buff(0.35),
+        CombatCardCandidate::new(
+            1,
+            "Sharpened Blade",
+            MagicSchool::Sun,
+            0,
+            SpellCardType::EnchantDamage,
+        ),
+    ];
+
+    pack.enrich_turn(&mut evaluator, &mut player, &mut enemies, &mut hand);
+
+    // Plain Fireblade must be demoted below Pass (0.5 < 1.0), while Sharpened+Fireblade (+45%) wins!
+    let options = evaluator.evaluate_all_options(&pips, &hand, &player, &enemies);
+    assert_eq!(options[0].enchant_slot_index, Some(1));
+    assert_eq!(options[0].enchant_name.as_deref(), Some("Sharpened Blade"));
+    match &options[0].decision {
+        CombatDecision::PlayCard { spell_name, .. } => assert_eq!(spell_name, "Fireblade"),
+        other => panic!("expected Sharpened+Fireblade play, got {other:?}"),
+    }
+
+    // Without Sharpened Blade in hand, duplicate Fireblade yields to Pass rather than wasting a turn
+    let solo_dup_options = evaluator.evaluate_all_options(&pips, &hand[..1], &player, &enemies);
+    assert!(
+        matches!(solo_dup_options[0].decision, CombatDecision::Pass { .. }),
+        "duplicate non-stacking blade must yield to Pass, got {:?}",
+        solo_dup_options[0]
+    );
+}
+
+#[test]
+fn test_softcoded_prism_placement_and_damage_school_conversion() {
+    use maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack;
+
+    let pack = CombatKnowledgePack::w101_default();
+    let mut evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let pips = CombatPips::new(4, 0, 0);
+    let mut player = CombatantState::new(4, "Pyromancer", MagicSchool::Fire, 1000.0);
+    let mut enemies = vec![CombatantState::new(
+        0,
+        "Flame Guardian",
+        MagicSchool::Fire,
+        500.0,
+    )];
+    let mut hand = vec![
+        CombatCardCandidate::new(
+            0,
+            "Sunbird",
+            MagicSchool::Fire,
+            3,
+            SpellCardType::DamageSingle,
+        )
+        .with_damage(345.0),
+        CombatCardCandidate::new(
+            1,
+            "Fire Prism",
+            MagicSchool::Fire,
+            0,
+            SpellCardType::TrapEnemy,
+        ),
+    ];
+
+    pack.enrich_turn(&mut evaluator, &mut player, &mut enemies, &mut hand);
+
+    // 1. Before Prism: Fire Guardian resists 80% Fire -> 345 * 0.20 = 69 dmg (non-lethal), so Fire Prism wins!
+    assert!((evaluator.estimate_damage(&hand[0], &[], &enemies[0]) - 69.0).abs() < 1e-6);
+    let decision = evaluator.evaluate_turn(&pips, &hand, &player, &enemies);
+    match decision {
+        CombatDecision::PlayCard { spell_name, .. } => assert_eq!(spell_name, "Fire Prism"),
+        other => panic!("expected Fire Prism before hitting same-school boss, got {other:?}"),
+    }
+
+    // 2. Once "Fire Prism" is observed in enemy.active_trap_keys, enrich_turn flips Fire->Ice (+35% boost!)
+    enemies[0].active_trap_keys.push("Fire Prism".to_string());
+    pack.enrich_turn(&mut evaluator, &mut player, &mut enemies, &mut hand);
+
+    // 345 * 1.35 = 465.75 dmg, AND second Fire Prism is suppressed so we don't double-flip!
+    let boosted = evaluator.estimate_damage(&hand[0], &[], &enemies[0]);
+    assert!((boosted - 465.75).abs() < 1e-6, "got {boosted}");
+    let after_prism = evaluator.evaluate_turn(&pips, &hand, &player, &enemies);
+    match after_prism {
+        CombatDecision::PlayCard { spell_name, .. } => assert_eq!(spell_name, "Sunbird"),
+        other => panic!("expected Sunbird after prism is active, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_death_drain_lifesteal_beats_pure_heal_when_lethal_at_critical_hp() {
+    use maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack;
+
+    let pack = CombatKnowledgePack::w101_default();
+    let mut evaluator = CombatTurnEvaluator::new(MagicSchool::Death, 0.0);
+    let pips = CombatPips::new(0, 4, 0); // 8 Death pips (4 regular for Life Pixie)
+    let mut player =
+        CombatantState::new(4, "Necromancer", MagicSchool::Death, 200.0).with_max_health(1000.0); // 20% HP (< 30% emergency threshold)
+    let mut enemies = vec![CombatantState::new(
+        0,
+        "Skeleton",
+        MagicSchool::Balance,
+        350.0,
+    )];
+    let mut hand = vec![
+        CombatCardCandidate::new(0, "Pixie", MagicSchool::Life, 2, SpellCardType::HealSelf)
+            .with_heal(400.0),
+        CombatCardCandidate::new(
+            1,
+            "Scarecrow",
+            MagicSchool::Death,
+            7,
+            SpellCardType::DamageAoE,
+        )
+        .with_damage(400.0),
+    ];
+
+    pack.enrich_turn(&mut evaluator, &mut player, &mut enemies, &mut hand);
+    assert!((hand[1].drain_ratio - 0.50).abs() < 1e-6);
+
+    // Scarecrow wipes all enemies AND heals 200 HP -> strictly beats pure Pixie heal!
+    let decision = evaluator.evaluate_turn(&pips, &hand, &player, &enemies);
+    match decision {
+        CombatDecision::PlayCard {
+            spell_name,
+            is_lethal,
+            ..
+        } => {
+            assert_eq!(spell_name, "Scarecrow");
+            assert!(is_lethal);
+        }
+        other => panic!("expected lethal lifesteal Scarecrow, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_stunned_timer_guard_enemy_pip_threat_and_dynamic_cheat_rounds() {
+    // 1. Stunned player immediately returns Pass
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let pips = CombatPips::new(4, 0, 0);
+    let stunned_player =
+        CombatantState::new(4, "Pyromancer", MagicSchool::Fire, 1000.0).as_stunned();
+    let enemy = CombatantState::new(0, "Mob", MagicSchool::Ice, 100.0);
+    let hand = vec![CombatCardCandidate::new(
+        0,
+        "Firecat",
+        MagicSchool::Fire,
+        1,
+        SpellCardType::DamageSingle,
+    )
+    .with_damage(200.0)];
+    assert!(matches!(
+        evaluator.evaluate_turn(&pips, &hand, &stunned_player, &[enemy.clone()]),
+        CombatDecision::Pass { .. }
+    ));
+
+    // 2. Planning timer < 4.0s suppresses 4-click two-card Enchant combos
+    let low_timer_eval = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0).with_planning_timer(2.5);
+    let normal_player = CombatantState::new(4, "Pyromancer", MagicSchool::Fire, 1000.0);
+    let tough_enemy = CombatantState::new(0, "Skeleton", MagicSchool::Death, 350.0);
+    let enchant_hand = vec![
+        CombatCardCandidate::new(
+            0,
+            "Firecat",
+            MagicSchool::Fire,
+            1,
+            SpellCardType::DamageSingle,
+        )
+        .with_damage(100.0),
+        CombatCardCandidate::new(1, "Epic", MagicSchool::Sun, 0, SpellCardType::EnchantDamage)
+            .with_damage(300.0),
+    ];
+    let fast_opts =
+        low_timer_eval.evaluate_all_options(&pips, &enchant_hand, &normal_player, &[tough_enemy]);
+    assert!(
+        fast_opts.iter().all(|o| o.enchant_slot_index.is_none()),
+        "under <4s timer guard, 4-click enchant pairings must be suppressed"
+    );
+
+    // 3. High enemy pips + blades triggers proactive ShieldSelf even at 90% HP
+    let full_ish_player =
+        CombatantState::new(4, "Pyromancer", MagicSchool::Fire, 900.0).with_max_health(1000.0);
+    let boss_with_8_pips = CombatantState::new(0, "Warlord", MagicSchool::Storm, 4000.0)
+        .with_enemy_pips(8)
+        .with_blades(vec![0.35]);
+    let shield_hand = vec![
+        CombatCardCandidate::new(
+            0,
+            "Tower Shield",
+            MagicSchool::Ice,
+            0,
+            SpellCardType::ShieldSelf,
+        )
+        .with_buff(0.50),
+        CombatCardCandidate::new(
+            1,
+            "Fireblade",
+            MagicSchool::Fire,
+            0,
+            SpellCardType::BladeSelf,
+        )
+        .with_buff(0.35),
+    ];
+    match evaluator.evaluate_turn(&pips, &shield_hand, &full_ish_player, &[boss_with_8_pips]) {
+        CombatDecision::PlayCard { spell_name, .. } => assert_eq!(spell_name, "Tower Shield"),
+        other => panic!("expected proactive Tower Shield vs 8-pip bladed boss, got {other:?}"),
+    }
+
+    // 4. Dynamic RoundNumber modulo cheat toggles off on non-matching rounds
+    let round_cheat = BossCheatRule::new(
+        "Every 4th Round Blade Wipe",
+        CheatTriggerCondition::RoundNumber {
+            modulo: 4,
+            offset: 0,
+        },
+        CheatInterruptPhase::StartOfRound,
+        CheatEffect::RemoveCharms,
+    )
+    .with_counter_constraint(CounterConstraint::ForbidBlades);
+    let cheat_boss =
+        CombatantState::new(0, "Cycle Boss", MagicSchool::Death, 5000.0).with_cheat(round_cheat);
+    let blade_only = vec![CombatCardCandidate::new(
+        0,
+        "Fireblade",
+        MagicSchool::Fire,
+        0,
+        SpellCardType::BladeSelf,
+    )
+    .with_buff(0.35)];
+
+    let eval_r2 = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0).with_round_context(2, 1);
+    let eval_r4 = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0).with_round_context(4, 1);
+    assert!(matches!(
+        eval_r2.evaluate_turn(&pips, &blade_only, &normal_player, &[cheat_boss.clone()]),
+        CombatDecision::PlayCard { .. }
+    ));
+    assert!(matches!(
+        eval_r4.evaluate_turn(&pips, &blade_only, &normal_player, &[cheat_boss]),
+        CombatDecision::Pass { .. }
+    ));
+}
+
+#[test]
+fn test_softcoded_knowledge_pack_json_overlay_merges_custom_boss_and_spell_rules() {
+    use maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack;
+
+    let custom_json = r#"{
+        "pack_id": "w101.karamelle.overlay",
+        "version": 2,
+        "spell_rules": [
+            {
+                "spell_name": "Custom Drain Strike",
+                "drain_ratio": 0.65
+            }
+        ],
+        "boss_profiles": [
+            {
+                "boss_name": "Aberrant Paradox",
+                "cheats": [
+                    {
+                        "name": "No Traps Allowed",
+                        "trigger": { "RoundNumber": { "modulo": 1, "offset": 0 } },
+                        "phase": "ImmediateReaction",
+                        "effect": "RemoveWards",
+                        "counter_constraint": "ForbidTraps"
+                    }
+                ]
+            }
+        ]
+    }"#;
+
+    let overlay: CombatKnowledgePack = serde_json::from_str(custom_json).unwrap();
+    let mut pack = CombatKnowledgePack::w101_default();
+    pack.merge(overlay);
+
+    let mut evaluator = CombatTurnEvaluator::new(MagicSchool::Death, 0.0);
+    let pips = CombatPips::new(4, 0, 0);
+    let mut player = CombatantState::new(4, "Necromancer", MagicSchool::Death, 800.0);
+    let mut enemies = vec![CombatantState::new(
+        0,
+        "Aberrant Paradox",
+        MagicSchool::Storm,
+        5000.0,
+    )];
+    let mut hand = vec![
+        CombatCardCandidate::new(0, "Feint", MagicSchool::Death, 1, SpellCardType::TrapEnemy)
+            .with_buff(0.70),
+        CombatCardCandidate::new(
+            1,
+            "Custom Drain Strike",
+            MagicSchool::Death,
+            3,
+            SpellCardType::DamageSingle,
+        )
+        .with_damage(300.0),
+    ];
+
+    pack.enrich_turn(&mut evaluator, &mut player, &mut enemies, &mut hand);
+    assert!((hand[1].drain_ratio - 0.65).abs() < 1e-6);
+    assert_eq!(enemies[0].cheats.len(), 1);
+
+    // Feint trap is forbidden by softcoded boss profile -> selects Custom Drain Strike
+    match evaluator.evaluate_turn(&pips, &hand, &player, &enemies) {
+        CombatDecision::PlayCard { spell_name, .. } => {
+            assert_eq!(spell_name, "Custom Drain Strike");
+        }
+        other => panic!("expected Custom Drain Strike, got {other:?}"),
+    }
+}

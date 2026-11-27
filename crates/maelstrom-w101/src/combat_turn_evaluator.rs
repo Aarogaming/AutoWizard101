@@ -23,9 +23,9 @@
 //! caller supplies for wards/crit as its own estimate, the same way `gear_damage_multiplier`
 //! already is.
 
-use alloc::{collections::BTreeMap, string::String};
 use crate::combat_coach::profile::SchoolTotals;
 use alloc::vec::Vec;
+use alloc::{collections::BTreeMap, string::String};
 use serde::{Deserialize, Serialize};
 
 /// Magic schools in Wizard101.
@@ -124,9 +124,9 @@ pub enum CounterConstraint {
 
 /// Declarative Boss Cheat Rule representing a scripted encounter mechanic.
 ///
-/// Only `counter_constraint` is read by `CombatTurnEvaluator`, and it applies for as long as the enemy
-/// carrying the rule is alive. `trigger`, `phase` and `effect` are descriptive data that nothing
-/// evaluates, so a rule never switches on or off by round, health, player count or phase.
+/// Evaluated dynamically by `CombatTurnEvaluator` against `active_round`, `player_count`, and
+/// enemy `health_ratio()` when those telemetry fields are supplied (falling back to conservatively
+/// active when round/player-count are unspecified).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BossCheatRule {
     pub name: String,
@@ -213,6 +213,24 @@ pub struct CombatCardCandidate {
     pub pierce: f64,
     #[serde(default = "default_accuracy")]
     pub accuracy: f64,
+    /// For School Prisms (e.g. *Fire Prism* -> `Some(MagicSchool::Ice)`).
+    #[serde(default)]
+    pub converts_to_school: Option<MagicSchool>,
+    /// Lifesteal / Death Drain heal return fraction (e.g. `0.50` for *Scarecrow*, *Wraith*).
+    #[serde(default)]
+    pub drain_ratio: f64,
+    /// Sun buff-enchantment (*Sharpened Blade*, *Potent Trap*) that pairs with `BladeSelf`/`TrapEnemy`.
+    #[serde(default)]
+    pub is_buff_enchant: bool,
+    /// Personal 4-round aura (*Frenzy*, *Berserk*, *Fortify*).
+    #[serde(default)]
+    pub is_aura: bool,
+    /// Global field bubble (*Wyldfire*, *Balefire*, *Sanctuary*).
+    #[serde(default)]
+    pub is_global: bool,
+    /// Canonical stacking group key; identical keys on a target/caster do not stack.
+    #[serde(default)]
+    pub source_key: Option<String>,
 }
 
 impl CombatCardCandidate {
@@ -238,7 +256,50 @@ impl CombatCardCandidate {
             spellement_tier: None,
             pierce: 0.0,
             accuracy: 1.0,
+            converts_to_school: None,
+            drain_ratio: 0.0,
+            is_buff_enchant: false,
+            is_aura: false,
+            is_global: false,
+            source_key: None,
         }
+    }
+
+    pub fn with_prism(mut self, converts_to: MagicSchool) -> Self {
+        self.converts_to_school = Some(converts_to);
+        self
+    }
+
+    pub fn with_drain(mut self, drain_ratio: f64) -> Self {
+        self.drain_ratio = drain_ratio.clamp(0.0, 2.0);
+        self
+    }
+
+    pub fn as_buff_enchant(mut self, bonus_buff: f64) -> Self {
+        self.is_buff_enchant = true;
+        self.buff_percentage = bonus_buff.max(0.0);
+        self
+    }
+
+    pub fn as_aura(mut self) -> Self {
+        self.is_aura = true;
+        self
+    }
+
+    pub fn as_global(mut self) -> Self {
+        self.is_global = true;
+        self
+    }
+
+    pub fn with_source_key(mut self, key: impl Into<String>) -> Self {
+        self.source_key = Some(key.into());
+        self
+    }
+
+    pub fn effective_source_key(&self) -> String {
+        self.source_key
+            .clone()
+            .unwrap_or_else(|| crate::combat_knowledge_pack::canonical_source_key(&self.name, None))
     }
 
     pub fn with_pierce(mut self, pierce: f64) -> Self {
@@ -508,6 +569,27 @@ pub struct CombatantState {
     pub critical_block_chance: f64,
     pub cheats: Vec<BossCheatRule>,
     pub shadow_transformation: Option<ShadowTransformationState>,
+    /// Canonical source keys of blades currently active on this combatant (for non-stacking checks).
+    #[serde(default)]
+    pub active_blade_keys: Vec<String>,
+    /// Canonical source keys of traps currently active on this combatant (for non-stacking checks).
+    #[serde(default)]
+    pub active_trap_keys: Vec<String>,
+    /// Active school conversion prisms `(from_school, to_school)` placed on this combatant.
+    #[serde(default)]
+    pub active_prisms: Vec<(MagicSchool, MagicSchool)>,
+    /// Innate per-school resist (`> 0.0`) or opposite-school boost (`< 0.0`) fractions.
+    #[serde(default)]
+    pub school_affinities: Vec<(MagicSchool, f64)>,
+    /// Effective pips accumulated by this enemy (used for incoming burst threat prediction).
+    #[serde(default)]
+    pub enemy_effective_pips: u32,
+    /// True if this combatant is stunned this round and cannot execute a card play.
+    #[serde(default)]
+    pub is_stunned: bool,
+    /// Currently active personal 4-round aura name on this combatant, if any.
+    #[serde(default)]
+    pub active_aura: Option<String>,
 }
 
 impl CombatantState {
@@ -531,7 +613,49 @@ impl CombatantState {
             critical_block_chance: 0.0,
             cheats: Vec::new(),
             shadow_transformation: None,
+            active_blade_keys: Vec::new(),
+            active_trap_keys: Vec::new(),
+            active_prisms: Vec::new(),
+            school_affinities: Vec::new(),
+            enemy_effective_pips: 0,
+            is_stunned: false,
+            active_aura: None,
         }
+    }
+
+    pub fn with_active_blade_keys(mut self, keys: Vec<String>) -> Self {
+        self.active_blade_keys = keys;
+        self
+    }
+
+    pub fn with_active_trap_keys(mut self, keys: Vec<String>) -> Self {
+        self.active_trap_keys = keys;
+        self
+    }
+
+    pub fn with_prism(mut self, from: MagicSchool, to: MagicSchool) -> Self {
+        self.active_prisms.push((from, to));
+        self
+    }
+
+    pub fn with_school_affinities(mut self, affinities: Vec<(MagicSchool, f64)>) -> Self {
+        self.school_affinities = affinities;
+        self
+    }
+
+    pub fn with_enemy_pips(mut self, effective_pips: u32) -> Self {
+        self.enemy_effective_pips = effective_pips;
+        self
+    }
+
+    pub fn as_stunned(mut self) -> Self {
+        self.is_stunned = true;
+        self
+    }
+
+    pub fn with_active_aura(mut self, aura_name: impl Into<String>) -> Self {
+        self.active_aura = Some(aura_name.into());
+        self
     }
 
     pub fn with_shadow_transformation(mut self, transformation: ShadowTransformationState) -> Self {
@@ -589,6 +713,26 @@ impl CombatantState {
         } else {
             self.current_health / self.max_health
         }
+    }
+
+    /// Resolves incoming attack school after chaining any active prisms on this target.
+    pub fn resolve_prism_school(&self, initial_school: MagicSchool) -> MagicSchool {
+        let mut current = initial_school;
+        for &(from, to) in &self.active_prisms {
+            if current == from {
+                current = to;
+            }
+        }
+        current
+    }
+
+    /// Looks up innate school affinity resist (`> 0.0`) or boost (`< 0.0`) for `attack_school`.
+    pub fn affinity_for(&self, attack_school: MagicSchool) -> f64 {
+        self.school_affinities
+            .iter()
+            .find(|(s, _)| *s == attack_school)
+            .map(|(_, r)| *r)
+            .unwrap_or(0.0)
     }
 }
 
@@ -662,6 +806,24 @@ pub struct CombatTurnEvaluator {
     pub pierce: f64,
     #[serde(default)]
     pub remaining_deck: Vec<DeckRemainingEntry>,
+    /// Current 1-based combat round for dynamic `RoundNumber` cheat trigger evaluation.
+    #[serde(default)]
+    pub active_round: Option<u32>,
+    /// Allied wizard count in the sigil for `PlayerCount` cheat trigger evaluation.
+    #[serde(default)]
+    pub player_count: Option<usize>,
+    /// Seconds left in the 30s planning timer; `< 4.0s` suppresses slow 4-click enchant combos.
+    #[serde(default)]
+    pub planning_seconds_remaining: Option<f64>,
+    /// Enables StatRebalance outgoing PvE gear damage diminishing returns above `1.50` (+150%).
+    #[serde(default)]
+    pub apply_pve_damage_soft_cap: bool,
+    /// Active global field bubble name (e.g. `"Wyldfire"`, `"Sanctuary"`).
+    #[serde(default)]
+    pub active_global_name: Option<String>,
+    /// Active global field damage bonus fraction applied to outgoing hits (e.g. `0.25` for *Wyldfire*).
+    #[serde(default)]
+    pub active_global_bonus: f64,
     // Installed only by the bound profile or explicit offline comparison adapter.
     #[serde(skip)]
     pub(crate) sheet_totals: BTreeMap<MagicSchool, SchoolTotals>,
@@ -680,6 +842,29 @@ pub fn stat_rebalance_resistance(raw_resist: f64, intersection_threshold: f64) -
     } else {
         let excess = raw_resist - threshold;
         let scale = 1.0 - threshold;
+        #[cfg(feature = "std")]
+        let diminished = scale * (1.0 - (-excess / scale).exp());
+        #[cfg(not(feature = "std"))]
+        let diminished = {
+            let u = excess / scale;
+            let exp_neg = 1.0 / (1.0 + u + (u * u) * 0.5);
+            scale * (1.0 - exp_neg)
+        };
+        threshold + diminished
+    }
+}
+
+/// Piecewise PvE outgoing gear damage bonus soft-cap curve (`intersection_threshold` default `1.50` = +150%).
+pub fn stat_rebalance_damage_bonus(raw_bonus: f64, intersection_threshold: f64) -> f64 {
+    if raw_bonus <= 0.0 {
+        return raw_bonus;
+    }
+    let threshold = intersection_threshold.max(0.25);
+    if raw_bonus <= threshold {
+        raw_bonus
+    } else {
+        let excess = raw_bonus - threshold;
+        let scale = 1.00;
         #[cfg(feature = "std")]
         let diminished = scale * (1.0 - (-excess / scale).exp());
         #[cfg(not(feature = "std"))]
@@ -718,7 +903,59 @@ impl CombatTurnEvaluator {
             critical_damage_bonus: 0.0,
             pierce: 0.0,
             remaining_deck: Vec::new(),
+            active_round: None,
+            player_count: None,
+            planning_seconds_remaining: None,
+            apply_pve_damage_soft_cap: false,
+            active_global_name: None,
+            active_global_bonus: 0.0,
             sheet_totals: BTreeMap::new(),
+        }
+    }
+
+    pub fn with_round_context(mut self, round: u32, player_count: usize) -> Self {
+        self.active_round = Some(round);
+        self.player_count = Some(player_count);
+        self
+    }
+
+    pub fn with_planning_timer(mut self, seconds_remaining: f64) -> Self {
+        self.planning_seconds_remaining = Some(seconds_remaining);
+        self
+    }
+
+    pub fn with_global_field(mut self, name: impl Into<String>, bonus: f64) -> Self {
+        self.active_global_name = Some(name.into());
+        self.active_global_bonus = bonus;
+        self
+    }
+
+    pub fn with_pve_damage_soft_cap(mut self, enabled: bool) -> Self {
+        self.apply_pve_damage_soft_cap = enabled;
+        self
+    }
+
+    /// Evaluates whether a boss cheat rule is currently active given round, player count, and boss HP.
+    pub fn is_cheat_active(&self, cheat: &BossCheatRule, enemy: &CombatantState) -> bool {
+        match &cheat.trigger {
+            CheatTriggerCondition::RoundNumber { modulo, offset } => {
+                if *modulo <= 1 {
+                    true
+                } else if let Some(round) = self.active_round {
+                    (round % modulo) == (offset % modulo)
+                } else {
+                    true
+                }
+            }
+            CheatTriggerCondition::HealthThreshold { ratio } => enemy.health_ratio() <= *ratio,
+            CheatTriggerCondition::PlayerCount { count } => {
+                if let Some(pc) = self.player_count {
+                    pc >= *count
+                } else {
+                    true
+                }
+            }
+            CheatTriggerCondition::SpellCastType(_) | CheatTriggerCondition::LateJoiner => true,
         }
     }
 
@@ -768,9 +1005,19 @@ impl CombatTurnEvaluator {
         }
 
         let school = self.sheet_totals.get(&card.school);
-        let gear_damage = school.and_then(|row| row.damage_percent)
+        let raw_gear_damage = school
+            .and_then(|row| row.damage_percent)
             .map_or(self.gear_damage_multiplier, |pct| f64::from(pct) / 100.0);
+        let gear_damage = if self.apply_pve_damage_soft_cap {
+            stat_rebalance_damage_bonus(raw_gear_damage, 1.50)
+        } else {
+            raw_gear_damage
+        };
         let mut multiplier = 1.0 + gear_damage;
+
+        if self.active_global_bonus != 0.0 {
+            multiplier *= (1.0 + self.active_global_bonus).max(0.0);
+        }
 
         // Apply player blades
         for blade in player_blades {
@@ -782,8 +1029,12 @@ impl CombatTurnEvaluator {
             multiplier *= 1.0 + trap;
         }
 
-        // Apply target wards first (consuming gear + card pierce), then remaining pierce reduces school_resistance.
-        let gear_pierce = school.and_then(|row| row.armor_piercing_percent)
+        // Resolve effective school after any active Prisms on the target
+        let effective_school = target.resolve_prism_school(card.school);
+
+        // Apply target wards first (consuming gear + card pierce), then remaining pierce reduces resist.
+        let gear_pierce = school
+            .and_then(|row| row.armor_piercing_percent)
             .map_or(self.pierce, |pct| f64::from(pct) / 100.0);
         let mut remaining_pierce = (gear_pierce.max(0.0) + card.pierce.max(0.0)).clamp(0.0, 1.0);
         for &ward in &target.wards {
@@ -793,9 +1044,23 @@ impl CombatTurnEvaluator {
             multiplier *= (1.0 - effective_ward).max(0.0);
         }
 
-        // Apply target resistance via authoritative StatRebalance curve after leftover pierce
+        // Apply innate per-school affinity (resist > 0 mitigated by pierce; boost < 0 unmitigated)
+        let affinity_resist = target.affinity_for(effective_school);
+        if affinity_resist > 0.0 {
+            let eff_affinity = (affinity_resist - remaining_pierce).max(0.0);
+            remaining_pierce = (remaining_pierce - affinity_resist).max(0.0);
+            multiplier *= (1.0 - eff_affinity).max(0.0);
+        } else if affinity_resist < 0.0 {
+            multiplier *= 1.0 - affinity_resist;
+        }
+
+        // Apply target flat/gear resistance via authoritative StatRebalance curve after leftover pierce
         let raw_resist = stat_rebalance_resistance(target.school_resistance, 0.50);
-        let effective_resist = (raw_resist - remaining_pierce).max(0.0);
+        let effective_resist = if raw_resist > 0.0 {
+            (raw_resist - remaining_pierce).max(0.0)
+        } else {
+            raw_resist
+        };
         let resist_factor = (1.0 - effective_resist).max(0.0);
         multiplier *= resist_factor;
 
@@ -805,10 +1070,13 @@ impl CombatTurnEvaluator {
         let effective_crit_chance =
             (self.critical_chance * (1.0 - target.critical_block_chance)).clamp(0.0, 1.0);
         let with_crit = raw_damage * (1.0 + self.critical_damage_bonus);
-        // A per-hit cap applies to each possible outcome before averaging.
+        // A per-hit cap applies to each possible outcome before averaging (only when cheat trigger is active).
         let mut without_crit = raw_damage;
         let mut with_crit_capped = with_crit;
         for cheat in &target.cheats {
+            if !self.is_cheat_active(cheat, target) {
+                continue;
+            }
             if let Some(CounterConstraint::CapDamagePerHit(cap)) = cheat.counter_constraint {
                 if cap > 0.0 && without_crit > cap {
                     without_crit = cap;
@@ -896,6 +1164,18 @@ impl CombatTurnEvaluator {
         enemies: &[CombatantState],
         is_eligible: impl Fn(&CombatCardCandidate) -> bool,
     ) -> Vec<ScoredCombatOption> {
+        if player.is_stunned {
+            return vec![ScoredCombatOption {
+                decision: CombatDecision::Pass {
+                    reason: String::from("Player is stunned this round"),
+                },
+                score: 1.0,
+                rationale: String::from("Player stunned -> forced Pass"),
+                enchant_slot_index: None,
+                enchant_name: None,
+            }];
+        }
+
         let total_cards = hand.len();
         if total_cards == 0 {
             return vec![ScoredCombatOption {
@@ -933,6 +1213,9 @@ impl CombatTurnEvaluator {
 
         for enemy in &alive_enemies {
             for cheat in &enemy.cheats {
+                if !self.is_cheat_active(cheat, enemy) {
+                    continue;
+                }
                 match cheat.counter_constraint {
                     Some(CounterConstraint::ForbidTraps) => forbid_traps = true,
                     Some(CounterConstraint::ForbidBlades) => forbid_blades = true,
@@ -961,6 +1244,44 @@ impl CombatTurnEvaluator {
         let health_ratio = player.health_ratio();
         let missing_hp = (player.max_health - player.current_health).max(0.0);
 
+        // Incoming enemy burst threat: enemy pips amplified by active enemy blades
+        let incoming_threat_pressure: f64 = alive_enemies
+            .iter()
+            .map(|e| {
+                let blade_amp = 1.0 + e.blades.iter().copied().filter(|b| *b > 0.0).sum::<f64>();
+                (e.enemy_effective_pips as f64) * blade_amp
+            })
+            .sum();
+
+        let has_hand_attack = hand.iter().any(|c| {
+            matches!(
+                c.card_type,
+                SpellCardType::DamageSingle
+                    | SpellCardType::DamageAoE
+                    | SpellCardType::DamageOverTime
+            )
+        });
+        let follow_up_factor = if has_hand_attack || self.remaining_deck.is_empty() {
+            1.0
+        } else {
+            let total_rem: u32 = self.remaining_deck.iter().map(|e| e.copies).sum();
+            let attack_rem: u32 = self
+                .remaining_deck
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e.card_type,
+                        SpellCardType::DamageSingle
+                            | SpellCardType::DamageAoE
+                            | SpellCardType::DamageOverTime
+                    )
+                })
+                .map(|e| e.copies)
+                .sum();
+            let draws = (7usize.saturating_sub(total_cards.saturating_sub(1))).max(1) as u32;
+            0.5 + 0.5 * hypergeometric_draw_prob(total_rem, attack_rem, draws)
+        };
+
         for card in &affordable {
             match card.card_type {
                 SpellCardType::HealSelf => {
@@ -968,10 +1289,16 @@ impl CombatTurnEvaluator {
                         continue;
                     }
                     let effective_heal = card.heal_amount.min(missing_hp);
-                    let score = if health_ratio < 0.30 {
+                    let urgent_threshold = if incoming_threat_pressure >= 6.0 {
+                        0.45
+                    } else {
+                        0.30
+                    };
+                    let score = if health_ratio < urgent_threshold {
                         50_000.0 + effective_heal
                     } else if health_ratio < 0.65 {
                         effective_heal * (1.0 - health_ratio) * 1.5
+                            + incoming_threat_pressure * 25.0
                     } else {
                         // Paying for mostly overheal can consume every new pip indefinitely.
                         let overheal = (card.heal_amount - effective_heal).max(0.0);
@@ -1003,11 +1330,40 @@ impl CombatTurnEvaluator {
                     });
                 }
                 SpellCardType::ShieldSelf => {
-                    if health_ratio >= 0.85 {
+                    if card.is_aura
+                        && player
+                            .active_aura
+                            .as_ref()
+                            .is_some_and(|a| a.eq_ignore_ascii_case(&card.name))
+                    {
+                        options.push(ScoredCombatOption {
+                            decision: CombatDecision::PlayCard {
+                                slot_index: card.slot_index,
+                                total_cards,
+                                target_index: player.pedestal_index,
+                                spell_name: card.name.clone(),
+                                estimated_damage: 0.0,
+                                is_lethal: false,
+                            },
+                            score: 0.5,
+                            rationale: format!("Defensive aura {} already active", card.name),
+                            enchant_slot_index: None,
+                            enchant_name: None,
+                        });
                         continue;
                     }
-                    let threat = (alive_enemies.len() as f64).min(4.0) * (1.0 - health_ratio);
-                    let score = 220.0 * card.buff_percentage.max(0.25) * threat;
+                    if health_ratio >= 0.85 && incoming_threat_pressure < 6.0 {
+                        continue;
+                    }
+                    let shield_mag = card.buff_percentage.abs().max(0.25);
+                    let base_threat =
+                        (alive_enemies.len() as f64).min(4.0) * (1.0 - health_ratio).max(0.15);
+                    let pip_burst_bonus = if incoming_threat_pressure >= 6.0 {
+                        incoming_threat_pressure * 380.0 * shield_mag
+                    } else {
+                        incoming_threat_pressure * 40.0 * shield_mag
+                    };
+                    let score = 220.0 * shield_mag * base_threat + pip_burst_bonus;
                     options.push(ScoredCombatOption {
                         decision: CombatDecision::PlayCard {
                             slot_index: card.slot_index,
@@ -1019,7 +1375,7 @@ impl CombatTurnEvaluator {
                         },
                         score,
                         rationale: format!(
-                            "ShieldSelf: hp_ratio={health_ratio:.2}, enemies={}",
+                            "ShieldSelf: hp_ratio={health_ratio:.2}, enemies={}, threat={incoming_threat_pressure:.1}",
                             alive_enemies.len()
                         ),
                         enchant_slot_index: None,
@@ -1027,46 +1383,77 @@ impl CombatTurnEvaluator {
                     });
                 }
                 SpellCardType::BladeSelf => {
-                    if forbid_blades {
+                    if forbid_blades && !card.is_aura && !card.is_global {
                         continue;
                     }
-                    let has_hand_attack = hand.iter().any(|c| {
-                        matches!(
-                            c.card_type,
-                            SpellCardType::DamageSingle
-                                | SpellCardType::DamageAoE
-                                | SpellCardType::DamageOverTime
-                        )
-                    });
-                    let follow_up_factor = if has_hand_attack || self.remaining_deck.is_empty() {
-                        1.0
-                    } else {
-                        let total_rem: u32 = self.remaining_deck.iter().map(|e| e.copies).sum();
-                        let attack_rem: u32 = self
-                            .remaining_deck
+                    let card_key = card.effective_source_key();
+                    let is_duplicate_blade = !card.is_aura
+                        && !card.is_global
+                        && player
+                            .active_blade_keys
                             .iter()
-                            .filter(|e| {
-                                matches!(
-                                    e.card_type,
-                                    SpellCardType::DamageSingle
-                                        | SpellCardType::DamageAoE
-                                        | SpellCardType::DamageOverTime
-                                )
-                            })
-                            .map(|e| e.copies)
-                            .sum();
-                        let draws =
-                            (7usize.saturating_sub(total_cards.saturating_sub(1))).max(1) as u32;
-                        0.5 + 0.5 * hypergeometric_draw_prob(total_rem, attack_rem, draws)
-                    };
-                    let raw_score = if player.blades.len() < 2 {
-                        1_500.0 + card.buff_percentage * 1_000.0 - (card.pip_cost as f64) * 10.0
-                    } else if player.blades.len() == 2 {
-                        350.0 + card.buff_percentage * 500.0
+                            .any(|k| k.eq_ignore_ascii_case(&card_key));
+                    let is_duplicate_aura = card.is_aura
+                        && player
+                            .active_aura
+                            .as_ref()
+                            .is_some_and(|a| a.eq_ignore_ascii_case(&card.name));
+                    let is_duplicate_global = card.is_global
+                        && self
+                            .active_global_name
+                            .as_ref()
+                            .is_some_and(|g| g.eq_ignore_ascii_case(&card.name));
+
+                    let (score, rationale) = if is_duplicate_blade
+                        || is_duplicate_aura
+                        || is_duplicate_global
+                    {
+                        (
+                            0.5,
+                            format!("Non-stacking buff '{}' is already active", card.name),
+                        )
+                    } else if card.is_aura {
+                        let s = (1_600.0 + card.buff_percentage * 1_000.0
+                            - (card.pip_cost as f64) * 10.0)
+                            * follow_up_factor;
+                        (
+                            s,
+                            format!(
+                                "AuraSelf {}: buff={:.0}%, follow_up={follow_up_factor:.2}",
+                                card.name,
+                                card.buff_percentage * 100.0
+                            ),
+                        )
+                    } else if card.is_global {
+                        let s = (1_450.0 + card.buff_percentage * 900.0
+                            - (card.pip_cost as f64) * 10.0)
+                            * follow_up_factor;
+                        (
+                            s,
+                            format!(
+                                "GlobalField {}: buff={:.0}%, follow_up={follow_up_factor:.2}",
+                                card.name,
+                                card.buff_percentage * 100.0
+                            ),
+                        )
                     } else {
-                        50.0 + card.buff_percentage * 100.0
+                        let raw_score = if player.blades.len() < 2 {
+                            1_500.0 + card.buff_percentage * 1_000.0 - (card.pip_cost as f64) * 10.0
+                        } else if player.blades.len() == 2 {
+                            350.0 + card.buff_percentage * 500.0
+                        } else {
+                            50.0 + card.buff_percentage * 100.0
+                        };
+                        (
+                                raw_score * follow_up_factor,
+                                format!(
+                                    "BladeSelf: existing_blades={}, buff={:.0}%, follow_up={follow_up_factor:.2}",
+                                    player.blades.len(),
+                                    card.buff_percentage * 100.0
+                                ),
+                            )
                     };
-                    let score = raw_score * follow_up_factor;
+
                     options.push(ScoredCombatOption {
                         decision: CombatDecision::PlayCard {
                             slot_index: card.slot_index,
@@ -1077,11 +1464,7 @@ impl CombatTurnEvaluator {
                             is_lethal: false,
                         },
                         score,
-                        rationale: format!(
-                            "BladeSelf: existing_blades={}, buff={:.0}%, follow_up={follow_up_factor:.2}",
-                            player.blades.len(),
-                            card.buff_percentage * 100.0
-                        ),
+                        rationale,
                         enchant_slot_index: None,
                         enchant_name: None,
                     });
@@ -1090,12 +1473,102 @@ impl CombatTurnEvaluator {
                     if forbid_traps {
                         continue;
                     }
+                    let card_key = card.effective_source_key();
                     for enemy in &alive_enemies {
-                        let base = if enemy.traps.is_empty() {
-                            900.0 + card.buff_percentage * 800.0 + enemy.current_health * 0.05
-                                - (card.pip_cost as f64) * 10.0
+                        // School Prism evaluation (converts_to_school == Some(to_school))
+                        if let Some(to_school) = card.converts_to_school {
+                            let from_school = card.school;
+                            let already_prismed =
+                                enemy.active_prisms.contains(&(from_school, to_school));
+                            let current_resist = enemy.affinity_for(from_school).max(
+                                if enemy.school == from_school {
+                                    enemy.school_resistance
+                                } else {
+                                    0.0
+                                },
+                            );
+                            let (score, rationale) = if already_prismed {
+                                (
+                                    0.5,
+                                    format!(
+                                        "Prism {} already active on {} (avoiding double-flip)",
+                                        card.name, enemy.name
+                                    ),
+                                )
+                            } else if current_resist >= 0.25 {
+                                (
+                                    2_400.0 + current_resist * 600.0
+                                        - (card.pip_cost as f64) * 10.0,
+                                    format!(
+                                        "Prism {} on {}: converts {:?}->{:?} bypassing {:.0}% resist",
+                                        card.name,
+                                        enemy.name,
+                                        from_school,
+                                        to_school,
+                                        current_resist * 100.0
+                                    ),
+                                )
+                            } else {
+                                (
+                                    15.0,
+                                    format!(
+                                        "Prism {} unnecessary on {} (resist={:.0}%)",
+                                        card.name,
+                                        enemy.name,
+                                        current_resist * 100.0
+                                    ),
+                                )
+                            };
+                            options.push(ScoredCombatOption {
+                                decision: CombatDecision::PlayCard {
+                                    slot_index: card.slot_index,
+                                    total_cards,
+                                    target_index: enemy.pedestal_index,
+                                    spell_name: card.name.clone(),
+                                    estimated_damage: 0.0,
+                                    is_lethal: false,
+                                },
+                                score,
+                                rationale,
+                                enchant_slot_index: None,
+                                enchant_name: None,
+                            });
+                            continue;
+                        }
+
+                        let is_duplicate_trap = enemy
+                            .active_trap_keys
+                            .iter()
+                            .any(|k| k.eq_ignore_ascii_case(&card_key));
+                        let (base, rationale) = if is_duplicate_trap {
+                            (
+                                0.5,
+                                format!(
+                                    "Non-stacking trap '{}' already active on {}",
+                                    card.name, enemy.name
+                                ),
+                            )
+                        } else if enemy.traps.is_empty() {
+                            (
+                                900.0 + card.buff_percentage * 800.0 + enemy.current_health * 0.05
+                                    - (card.pip_cost as f64) * 10.0,
+                                format!(
+                                    "TrapEnemy on {}: existing_traps={}, buff={:.0}%",
+                                    enemy.name,
+                                    enemy.traps.len(),
+                                    card.buff_percentage * 100.0
+                                ),
+                            )
                         } else {
-                            200.0 + card.buff_percentage * 300.0
+                            (
+                                200.0 + card.buff_percentage * 300.0,
+                                format!(
+                                    "TrapEnemy on {}: existing_traps={}, buff={:.0}%",
+                                    enemy.name,
+                                    enemy.traps.len(),
+                                    card.buff_percentage * 100.0
+                                ),
+                            )
                         };
                         options.push(ScoredCombatOption {
                             decision: CombatDecision::PlayCard {
@@ -1107,12 +1580,7 @@ impl CombatTurnEvaluator {
                                 is_lethal: false,
                             },
                             score: base,
-                            rationale: format!(
-                                "TrapEnemy on {}: existing_traps={}, buff={:.0}%",
-                                enemy.name,
-                                enemy.traps.len(),
-                                card.buff_percentage * 100.0
-                            ),
+                            rationale,
                             enchant_slot_index: None,
                             enchant_name: None,
                         });
@@ -1123,9 +1591,11 @@ impl CombatTurnEvaluator {
                         continue;
                     }
                     let mut total_clamped = 0.0;
+                    let mut total_raw_expected = 0.0;
                     let mut kills = 0usize;
                     for enemy in &alive_enemies {
                         let est = self.damage_estimate(card, &player.blades, enemy);
+                        total_raw_expected += est.expected;
                         total_clamped += est.expected.min(enemy.current_health);
                         if est.can_finish(enemy) {
                             kills += 1;
@@ -1137,7 +1607,23 @@ impl CombatTurnEvaluator {
                         .all(|e| e.wards.iter().any(|&w| w >= 0.50));
                     let first_est = self.estimate_damage(card, &player.blades, alive_enemies[0]);
                     let acc = card.accuracy.clamp(0.0, 1.0);
-                    let score = if kills == alive_enemies.len() {
+                    let drain_heal = if card.drain_ratio > 0.0 && !forbid_healing {
+                        (total_raw_expected * card.drain_ratio * acc).min(missing_hp)
+                    } else {
+                        0.0
+                    };
+                    let drain_bonus = if drain_heal > 0.0 && health_ratio < 0.30 {
+                        if kills == alive_enemies.len() {
+                            35_000.0 + drain_heal
+                        } else {
+                            30_000.0 + drain_heal
+                        }
+                    } else if drain_heal > 0.0 && health_ratio < 0.75 {
+                        drain_heal * (1.0 - health_ratio) * 2.5
+                    } else {
+                        0.0
+                    };
+                    let score = (if kills == alive_enemies.len() {
                         25_000.0 + acc * 50.0 + total_clamped - (card.pip_cost as f64) * 5.0
                     } else if any_kill {
                         11_000.0 + acc * 50.0 + (kills as f64) * 2_000.0 + total_clamped
@@ -1147,7 +1633,7 @@ impl CombatTurnEvaluator {
                         total_clamped * acc * 0.25
                     } else {
                         total_clamped * acc
-                    };
+                    }) + drain_bonus;
                     options.push(ScoredCombatOption {
                         decision: CombatDecision::PlayCard {
                             slot_index: card.slot_index,
@@ -1178,7 +1664,23 @@ impl CombatTurnEvaluator {
                         let enemy_low_hp_bonus =
                             (1.0 - (enemy.current_health / enemy.max_health.max(1.0))) * 10.0;
                         let acc = card.accuracy.clamp(0.0, 1.0);
-                        let score = if is_lethal {
+                        let drain_heal = if card.drain_ratio > 0.0 && !forbid_healing {
+                            (est.expected * card.drain_ratio * acc).min(missing_hp)
+                        } else {
+                            0.0
+                        };
+                        let drain_bonus = if drain_heal > 0.0 && health_ratio < 0.30 {
+                            if is_lethal {
+                                45_000.0 + drain_heal
+                            } else {
+                                30_000.0 + drain_heal
+                            }
+                        } else if drain_heal > 0.0 && health_ratio < 0.75 {
+                            drain_heal * (1.0 - health_ratio) * 2.5
+                        } else {
+                            0.0
+                        };
+                        let score = (if is_lethal {
                             10_000.0 + acc * 50.0 - (card.pip_cost as f64) * 5.0 + clamped * 0.001
                         } else if require_dot && card.card_type == SpellCardType::DamageOverTime {
                             8_000.0 + card.base_damage * acc + enemy_low_hp_bonus
@@ -1197,7 +1699,7 @@ impl CombatTurnEvaluator {
                                 + ward_pop_bonus
                                 + enemy_low_hp_bonus
                                 + 0.01 * card.base_damage
-                        };
+                        }) + drain_bonus;
                         options.push(ScoredCombatOption {
                             decision: CombatDecision::PlayCard {
                                 slot_index: card.slot_index,
@@ -1221,120 +1723,267 @@ impl CombatTurnEvaluator {
             }
         }
 
-        // Evaluate two-card EnchantDamage + Attack pairings
-        for enchant in affordable
-            .iter()
-            .filter(|c| c.card_type == SpellCardType::EnchantDamage)
-        {
-            let enchant_bonus = if enchant.base_damage > 0.0 {
-                enchant.base_damage
-            } else {
-                enchant.buff_percentage
-            };
-            if enchant_bonus <= 0.0 {
-                continue;
-            }
-            for base_card in &affordable {
-                if !matches!(
-                    base_card.card_type,
-                    SpellCardType::DamageSingle
-                        | SpellCardType::DamageAoE
-                        | SpellCardType::DamageOverTime
-                ) {
-                    continue;
-                }
-                if require_dot && base_card.card_type != SpellCardType::DamageOverTime {
-                    continue;
-                }
-                let mut enchanted = (*base_card).clone();
-                enchanted.base_damage += enchant_bonus;
+        // Suppress slow 4-click two-card enchant combos when < 4.0s remain in the planning timer
+        let allow_two_card_enchants = self
+            .planning_seconds_remaining
+            .map_or(true, |secs| secs >= 4.0);
 
-                if enchanted.card_type == SpellCardType::DamageAoE {
-                    let mut total_clamped = 0.0;
-                    let mut kills = 0usize;
-                    for enemy in &alive_enemies {
-                        let est = self.damage_estimate(&enchanted, &player.blades, enemy);
-                        total_clamped += est.expected.min(enemy.current_health);
-                        if est.can_finish(enemy) {
-                            kills += 1;
+        // Evaluate two-card Enchant + Card pairings (Damage Enchants AND Buff Enchants like Sharpened Blade / Potent Trap)
+        if allow_two_card_enchants {
+            for enchant in affordable
+                .iter()
+                .filter(|c| c.card_type == SpellCardType::EnchantDamage)
+            {
+                if enchant.is_buff_enchant {
+                    let buff_bonus = enchant.buff_percentage.max(0.10);
+                    let enchant_stem = enchant.effective_source_key();
+                    for base_card in &affordable {
+                        if base_card.slot_index == enchant.slot_index {
+                            continue;
+                        }
+                        if base_card.card_type == SpellCardType::BladeSelf
+                            && !forbid_blades
+                            && !base_card.is_aura
+                            && !base_card.is_global
+                            && enchant_stem.contains("blade")
+                        {
+                            let enchanted_key = format!(
+                                "enchanted:{}+{}",
+                                enchant_stem,
+                                base_card.effective_source_key()
+                            );
+                            if player
+                                .active_blade_keys
+                                .iter()
+                                .any(|k| k.eq_ignore_ascii_case(&enchanted_key))
+                            {
+                                continue;
+                            }
+                            let total_buff = base_card.buff_percentage + buff_bonus;
+                            let raw_score = if player.blades.len() < 2 {
+                                1_500.0 + total_buff * 1_000.0 - (base_card.pip_cost as f64) * 10.0
+                            } else if player.blades.len() == 2 {
+                                350.0 + total_buff * 500.0
+                            } else {
+                                50.0 + total_buff * 100.0
+                            };
+                            options.push(ScoredCombatOption {
+                                decision: CombatDecision::PlayCard {
+                                    slot_index: base_card.slot_index,
+                                    total_cards,
+                                    target_index: player.pedestal_index,
+                                    spell_name: base_card.name.clone(),
+                                    estimated_damage: 0.0,
+                                    is_lethal: false,
+                                },
+                                score: raw_score * follow_up_factor,
+                                rationale: format!(
+                                    "Enchanted Blade {}+{}: buff={:.0}% (stacks separately)",
+                                    enchant.name,
+                                    base_card.name,
+                                    total_buff * 100.0
+                                ),
+                                enchant_slot_index: Some(enchant.slot_index),
+                                enchant_name: Some(enchant.name.clone()),
+                            });
+                        } else if base_card.card_type == SpellCardType::TrapEnemy
+                            && !forbid_traps
+                            && base_card.converts_to_school.is_none()
+                            && enchant_stem.contains("trap")
+                        {
+                            let enchanted_key = format!(
+                                "enchanted:{}+{}",
+                                enchant_stem,
+                                base_card.effective_source_key()
+                            );
+                            let total_buff = base_card.buff_percentage + buff_bonus;
+                            for enemy in &alive_enemies {
+                                if enemy
+                                    .active_trap_keys
+                                    .iter()
+                                    .any(|k| k.eq_ignore_ascii_case(&enchanted_key))
+                                {
+                                    continue;
+                                }
+                                let score = if enemy.traps.len() <= 1 {
+                                    900.0 + total_buff * 800.0 + enemy.current_health * 0.05
+                                        - (base_card.pip_cost as f64) * 10.0
+                                } else {
+                                    200.0 + total_buff * 300.0
+                                };
+                                options.push(ScoredCombatOption {
+                                    decision: CombatDecision::PlayCard {
+                                        slot_index: base_card.slot_index,
+                                        total_cards,
+                                        target_index: enemy.pedestal_index,
+                                        spell_name: base_card.name.clone(),
+                                        estimated_damage: 0.0,
+                                        is_lethal: false,
+                                    },
+                                    score,
+                                    rationale: format!(
+                                        "Enchanted Trap {}+{} on {}: buff={:.0}% (stacks separately)",
+                                        enchant.name,
+                                        base_card.name,
+                                        enemy.name,
+                                        total_buff * 100.0
+                                    ),
+                                    enchant_slot_index: Some(enchant.slot_index),
+                                    enchant_name: Some(enchant.name.clone()),
+                                });
+                            }
                         }
                     }
-                    let any_kill = kills > 0;
-                    let all_heavily_warded = alive_enemies
-                        .iter()
-                        .all(|e| e.wards.iter().any(|&w| w >= 0.50));
-                    let first_est =
-                        self.estimate_damage(&enchanted, &player.blades, alive_enemies[0]);
-                    let acc = enchanted.accuracy.clamp(0.0, 1.0);
-                    let score = if kills == alive_enemies.len() {
-                        25_000.0 + acc * 50.0 + total_clamped - (enchanted.pip_cost as f64) * 5.0
-                    } else if any_kill {
-                        11_000.0 + acc * 50.0 + (kills as f64) * 2_000.0 + total_clamped
-                    } else if alive_enemies.len() >= 2 && !all_heavily_warded {
-                        4_000.0 + total_clamped * acc
-                    } else if all_heavily_warded {
-                        total_clamped * acc * 0.25
-                    } else {
-                        total_clamped * acc
-                    };
-                    options.push(ScoredCombatOption {
-                        decision: CombatDecision::PlayCard {
-                            slot_index: enchanted.slot_index,
-                            total_cards,
-                            target_index: 0,
-                            spell_name: enchanted.name.clone(),
-                            estimated_damage: first_est,
-                            is_lethal: any_kill,
-                        },
-                        score,
-                        rationale: format!(
-                            "Enchanted AoE {}+{}: kills={kills}, total_est={total_clamped:.0}",
-                            enchant.name, enchanted.name
-                        ),
-                        enchant_slot_index: Some(enchant.slot_index),
-                        enchant_name: Some(enchant.name.clone()),
-                    });
+                    continue;
+                }
+
+                let enchant_bonus = if enchant.base_damage > 0.0 {
+                    enchant.base_damage
                 } else {
-                    for enemy in &alive_enemies {
-                        let est = self.damage_estimate(&enchanted, &player.blades, enemy);
-                        let clamped = est.expected.min(enemy.current_health);
-                        let is_lethal = est.can_finish(enemy);
-                        let has_heavy_ward = enemy.wards.iter().any(|&w| w >= 0.50);
-                        let enemy_low_hp_bonus =
-                            (1.0 - (enemy.current_health / enemy.max_health.max(1.0))) * 10.0;
-                        let score = if is_lethal {
-                            10_000.0 - (enchanted.pip_cost as f64) * 5.0 + clamped * 0.001
-                        } else if require_dot
-                            && enchanted.card_type == SpellCardType::DamageOverTime
-                        {
-                            8_000.0 + enchanted.base_damage + enemy_low_hp_bonus
+                    enchant.buff_percentage
+                };
+                if enchant_bonus <= 0.0 {
+                    continue;
+                }
+                for base_card in &affordable {
+                    if !matches!(
+                        base_card.card_type,
+                        SpellCardType::DamageSingle
+                            | SpellCardType::DamageAoE
+                            | SpellCardType::DamageOverTime
+                    ) {
+                        continue;
+                    }
+                    if require_dot && base_card.card_type != SpellCardType::DamageOverTime {
+                        continue;
+                    }
+                    let mut enchanted = (*base_card).clone();
+                    enchanted.base_damage += enchant_bonus;
+
+                    if enchanted.card_type == SpellCardType::DamageAoE {
+                        let mut total_clamped = 0.0;
+                        let mut total_raw_expected = 0.0;
+                        let mut kills = 0usize;
+                        for enemy in &alive_enemies {
+                            let est = self.damage_estimate(&enchanted, &player.blades, enemy);
+                            total_raw_expected += est.expected;
+                            total_clamped += est.expected.min(enemy.current_health);
+                            if est.can_finish(enemy) {
+                                kills += 1;
+                            }
+                        }
+                        let any_kill = kills > 0;
+                        let all_heavily_warded = alive_enemies
+                            .iter()
+                            .all(|e| e.wards.iter().any(|&w| w >= 0.50));
+                        let first_est =
+                            self.estimate_damage(&enchanted, &player.blades, alive_enemies[0]);
+                        let acc = enchanted.accuracy.clamp(0.0, 1.0);
+                        let drain_heal = if enchanted.drain_ratio > 0.0 && !forbid_healing {
+                            (total_raw_expected * enchanted.drain_ratio * acc).min(missing_hp)
                         } else {
-                            let ward_factor = if has_heavy_ward && enchanted.pip_cost >= 3 {
-                                0.15
-                            } else {
-                                1.0
-                            };
-                            clamped * ward_factor
-                                + enemy_low_hp_bonus
-                                + 0.01 * enchanted.base_damage
+                            0.0
                         };
+                        let drain_bonus = if drain_heal > 0.0 && health_ratio < 0.30 {
+                            if kills == alive_enemies.len() {
+                                35_000.0 + drain_heal
+                            } else {
+                                30_000.0 + drain_heal
+                            }
+                        } else if drain_heal > 0.0 && health_ratio < 0.75 {
+                            drain_heal * (1.0 - health_ratio) * 2.5
+                        } else {
+                            0.0
+                        };
+                        let score = (if kills == alive_enemies.len() {
+                            25_000.0 + acc * 50.0 + total_clamped
+                                - (enchanted.pip_cost as f64) * 5.0
+                        } else if any_kill {
+                            11_000.0 + acc * 50.0 + (kills as f64) * 2_000.0 + total_clamped
+                        } else if alive_enemies.len() >= 2 && !all_heavily_warded {
+                            4_000.0 + total_clamped * acc
+                        } else if all_heavily_warded {
+                            total_clamped * acc * 0.25
+                        } else {
+                            total_clamped * acc
+                        }) + drain_bonus;
                         options.push(ScoredCombatOption {
                             decision: CombatDecision::PlayCard {
                                 slot_index: enchanted.slot_index,
                                 total_cards,
-                                target_index: enemy.pedestal_index,
+                                target_index: 0,
                                 spell_name: enchanted.name.clone(),
-                                estimated_damage: est.expected,
-                                is_lethal,
+                                estimated_damage: first_est,
+                                is_lethal: any_kill,
                             },
                             score,
                             rationale: format!(
-                                "Enchanted {}+{} on {}: est={:.0}, lethal={is_lethal}",
-                                enchant.name, enchanted.name, enemy.name, est.expected
+                                "Enchanted AoE {}+{}: kills={kills}, total_est={total_clamped:.0}",
+                                enchant.name, enchanted.name
                             ),
                             enchant_slot_index: Some(enchant.slot_index),
                             enchant_name: Some(enchant.name.clone()),
                         });
+                    } else {
+                        for enemy in &alive_enemies {
+                            let est = self.damage_estimate(&enchanted, &player.blades, enemy);
+                            let clamped = est.expected.min(enemy.current_health);
+                            let is_lethal = est.can_finish(enemy);
+                            let has_heavy_ward = enemy.wards.iter().any(|&w| w >= 0.50);
+                            let enemy_low_hp_bonus =
+                                (1.0 - (enemy.current_health / enemy.max_health.max(1.0))) * 10.0;
+                            let acc = enchanted.accuracy.clamp(0.0, 1.0);
+                            let drain_heal = if enchanted.drain_ratio > 0.0 && !forbid_healing {
+                                (est.expected * enchanted.drain_ratio * acc).min(missing_hp)
+                            } else {
+                                0.0
+                            };
+                            let drain_bonus = if drain_heal > 0.0 && health_ratio < 0.30 {
+                                if is_lethal {
+                                    45_000.0 + drain_heal
+                                } else {
+                                    30_000.0 + drain_heal
+                                }
+                            } else if drain_heal > 0.0 && health_ratio < 0.75 {
+                                drain_heal * (1.0 - health_ratio) * 2.5
+                            } else {
+                                0.0
+                            };
+                            let score = (if is_lethal {
+                                10_000.0 + acc * 50.0 - (enchanted.pip_cost as f64) * 5.0
+                                    + clamped * 0.001
+                            } else if require_dot
+                                && enchanted.card_type == SpellCardType::DamageOverTime
+                            {
+                                8_000.0 + enchanted.base_damage * acc + enemy_low_hp_bonus
+                            } else {
+                                let ward_factor = if has_heavy_ward && enchanted.pip_cost >= 3 {
+                                    0.15
+                                } else {
+                                    1.0
+                                };
+                                clamped * acc * ward_factor
+                                    + enemy_low_hp_bonus
+                                    + 0.01 * enchanted.base_damage
+                            }) + drain_bonus;
+                            options.push(ScoredCombatOption {
+                                decision: CombatDecision::PlayCard {
+                                    slot_index: enchanted.slot_index,
+                                    total_cards,
+                                    target_index: enemy.pedestal_index,
+                                    spell_name: enchanted.name.clone(),
+                                    estimated_damage: est.expected,
+                                    is_lethal,
+                                },
+                                score,
+                                rationale: format!(
+                                    "Enchanted {}+{} on {}: est={:.0}, lethal={is_lethal}",
+                                    enchant.name, enchanted.name, enemy.name, est.expected
+                                ),
+                                enchant_slot_index: Some(enchant.slot_index),
+                                enchant_name: Some(enchant.name.clone()),
+                            });
+                        }
                     }
                 }
             }
