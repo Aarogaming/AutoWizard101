@@ -6946,9 +6946,11 @@
         "MaelstromNavigation/tests/prompt.rs",
         "MaelstromNavigation/src/ffi.rs",
         "tools/mn_ffi.py",
-        "tools/tests/test_mn_ffi.py"
+        "tools/tests/test_mn_ffi.py",
+        "MaelstromNavigation/bridge/csharp/NativeNavigationBridge.cs",
+        "MaelstromNavigation/bridge/csharp/tests/NativeNavigationBridgeTests.cs"
       ],
-      "notes": "Nav-only Rust core: flatten MaelstromNavigation into one Rust crate with unified contracts, demote C#/Python to thin bridges. Exact path list updated after moves. Offline only. Added world.rs: saved candidate influences in Rust; 2/2 tests. Added qualification.rs: build-gated connector qualification in Rust; 2/2 tests. Added location.rs: qualified zone+pose location join in Rust; 2/2 tests. Added prompt.rs: exact build-gated arrival prompts in Rust; 2/2 tests. Pose-stream bridge path transferred to OFFLINE-UI-PIN-01. Added C ABI ffi.rs and optional Python ctypes bridge; waypoint contract prefers Rust validation when DLL is available."
+      "notes": "Nav-only Rust core: flatten MaelstromNavigation into one Rust crate with unified contracts, demote C#/Python to thin bridges. Exact path list updated after moves. Offline only. Added world.rs: saved candidate influences in Rust; 2/2 tests. Added qualification.rs: build-gated connector qualification in Rust; 2/2 tests. Added location.rs: qualified zone+pose location join in Rust; 2/2 tests. Added prompt.rs: exact build-gated arrival prompts in Rust; 2/2 tests. Pose-stream bridge path transferred to OFFLINE-UI-PIN-01. Added C ABI ffi.rs and optional Python ctypes bridge; waypoint contract prefers Rust validation when DLL is available. Added C# P/Invoke bridge with native-absent fallback; 2/2 tests."
     },
     {
       "task_id": "NAV-INTEGRATION-W101-FIX-01",
