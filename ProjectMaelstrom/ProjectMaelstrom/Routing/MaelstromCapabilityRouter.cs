@@ -157,6 +157,10 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("combat.evaluate-turn", "Combat", false, "Evaluate a combat turn snapshot via Rust CombatTurnEvaluator FFI."),
             (req, borrow, _, _) => Task.FromResult(RouteCombatEvaluateTurn(req, borrow)));
+
+        Registry.Register(
+            new("combat.evaluate-options", "Combat", false, "Evaluate and rank all legal combat options via Rust CombatTurnEvaluator FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteCombatEvaluateOptions(req, borrow)));
     }
 
     internal async Task<CapabilityOutcome> DispatchAsync(CapabilityRequest request, CancellationToken token = default)
@@ -315,6 +319,16 @@ internal sealed class MaelstromCapabilityRouter
         string decisionJson = MaelstromRustBridge.EvaluateCombatTurnJson(req.CombatTurnRequestJson);
         bool ok = !string.IsNullOrWhiteSpace(decisionJson) && !decisionJson.Contains("\"error\"", StringComparison.Ordinal);
         return new(ok, req.Capability, ok ? "evaluated-combat-turn" : "combat-turn-eval-failed", borrow, decisionJson);
+    }
+
+    private CapabilityOutcome RouteCombatEvaluateOptions(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-combat-turn-request-json", borrow);
+
+        string optionsJson = MaelstromRustBridge.EvaluateCombatOptionsJson(req.CombatTurnRequestJson);
+        bool ok = !string.IsNullOrWhiteSpace(optionsJson) && !optionsJson.Contains("\"error\"", StringComparison.Ordinal);
+        return new(ok, req.Capability, ok ? "evaluated-combat-options" : "combat-options-eval-failed", borrow, optionsJson);
     }
 
     private CapabilityOutcome RouteLearnDistill(CapabilityRequest req, DataBorrow borrow)

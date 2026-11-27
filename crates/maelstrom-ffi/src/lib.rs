@@ -685,7 +685,7 @@ pub unsafe extern "C" fn maelstrom_inspect_combat_hand_bgra(
     results.len() as u32
 }
 
-fn eval_combat_turn_from_json(raw: &str) -> Result<String, String> {
+fn eval_combat_turn_from_json(raw: &str, all_options: bool) -> Result<String, String> {
     let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
     let obj = val
         .as_object()
@@ -704,8 +704,13 @@ fn eval_combat_turn_from_json(raw: &str) -> Result<String, String> {
         serde_json::from_value(get("player")?).map_err(|e| e.to_string())?;
     let enemies: Vec<CombatantState> =
         serde_json::from_value(get("enemies")?).map_err(|e| e.to_string())?;
-    let decision = evaluator.evaluate_turn(&pips, &hand, &player, &enemies);
-    serde_json::to_string(&decision).map_err(|e| e.to_string())
+    if all_options {
+        let options = evaluator.evaluate_all_options(&pips, &hand, &player, &enemies);
+        serde_json::to_string(&options).map_err(|e| e.to_string())
+    } else {
+        let decision = evaluator.evaluate_turn(&pips, &hand, &player, &enemies);
+        serde_json::to_string(&decision).map_err(|e| e.to_string())
+    }
 }
 
 /// Evaluates a combat turn using `maelstrom_w101::combat_turn_evaluator::CombatTurnEvaluator`.
@@ -724,7 +729,31 @@ pub unsafe extern "C" fn maelstrom_evaluate_combat_turn_json(
     let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
         return std::ptr::null_mut();
     };
-    let json = match eval_combat_turn_from_json(raw) {
+    let json = match eval_combat_turn_from_json(raw, false) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// Evaluates and ranks every legal combat option (`ScoredCombatOption[]`) for a turn.
+/// Accepts the same JSON payload as `maelstrom_evaluate_combat_turn_json` (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_evaluate_combat_options_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match eval_combat_turn_from_json(raw, true) {
         Ok(out) => out,
         Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
     };
@@ -1098,6 +1127,19 @@ mod tests {
             assert!(
                 eval_out.contains("Fire Cat"),
                 "unexpected decision: {eval_out}"
+            );
+
+            let opts_ptr = maelstrom_evaluate_combat_options_json(eval_cstr.as_ptr());
+            assert!(!opts_ptr.is_null());
+            let opts_out = CStr::from_ptr(opts_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(opts_ptr);
+            assert!(
+                opts_out.contains("rationale"),
+                "unexpected options: {opts_out}"
+            );
+            assert!(
+                opts_out.contains("Pass"),
+                "expected Pass option: {opts_out}"
             );
 
             maelstrom_destroy(h);
