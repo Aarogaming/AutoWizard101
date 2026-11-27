@@ -6988,6 +6988,358 @@
         "MaelstromNavigation/bridge/csharp/W101PoseStreamObservation.cs"
       ],
       "notes": "Relayed current UI worker-pin fixes from the shared checkout into this isolated integration branch; Python suite green. Shared checkout files were not modified."
+    },
+    {
+      "task_id": "COMBAT-HAND-BRANCHES-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "crates/maelstrom-w101/src/combat_turn_evaluator.rs",
+        "crates/maelstrom-w101/tests/hand_branch_tests.rs"
+      ],
+      "notes": "Compare affordable area-hit alternatives in the existing Rust evaluator and weight capped critical branches correctly. Offline decisions only."
+    },
+    {
+      "task_id": "TURN-OBSERVATION-CALIBRATION-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "tools/turn_calibration.py",
+        "tools/tests/test_turn_calibration.py",
+        "docs/coordination/results/TURN-OBSERVATION-CALIBRATION-01.md"
+      ],
+      "notes": "Generic offline turn observation coverage and W101 mentorship recording adapter. No live control."
+    },
+    {
+      "task_id": "AMBER-BATTLE-EXIT-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "crates/maelstrom-w101/src/combat_farming_loop.rs"
+      ],
+      "notes": "Separate observed duel exits from wins and keep the encounter budget bounded. Offline tests."
+    },
+    {
+      "task_id": "AMBER-STACK-OUTCOMES-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/Routines/farm-amber.json",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/Routines/amber/session.json",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/Routines/amber/events.jsonl"
+      ],
+      "notes": "Native scheduler Review graph and outcome-bound synthetic replay."
+    },
+    {
+      "task_id": "FALLBACK-SUBDECK-RECEIPT-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "crates/maelstrom-fallback/src/lib.rs",
+        "crates/maelstrom-fallback/tests/phase2_runner.rs"
+      ],
+      "notes": "Resolve shared subdecks by identity, verify nesting, bounded execution and missing targets. Offline runner only."
+    },
+    {
+      "task_id": "MISSION-RECEIPT-FLOOR-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "crates/maelstrom-core/src/mission.rs",
+        "crates/maelstrom-core/tests/mission_tests.rs"
+      ],
+      "notes": "Guard the current mission step against delayed receipts from earlier steps. Offline tests only."
+    },
+    {
+      "task_id": "RUN-SLO-CANARY-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/run_slo.py",
+        "tools/tests/test_run_slo.py"
+      ],
+      "notes": "2026-11-26: SLO scoring with strict denominators + canary promote/hold decision with rollback; 6/6 tests. AUTHORITY: decision records only. NOT AUTHORIZED: live changes, promotion."
+    },
+    {
+      "task_id": "VISION-TARGET-REGISTRY-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-VISION",
+      "owned_paths": [
+        "docs/RECOGNITION_STACK_FOR_FPS.md",
+        "tools/vision_target_registry.py",
+        "tools/tests/test_vision_target_registry.py"
+      ],
+      "notes": "2026-11-26: vision target registry + FPS recognition design; 4/4 tests. AUTHORITY: candidate detection contract. NOT AUTHORIZED: live vision, input, learned model promotion."
+    },
+    {
+      "task_id": "VISION-ORB-MATCH-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-VISION",
+      "owned_paths": [
+        "tools/feature_match_orb.py",
+        "tools/tests/test_feature_match_orb.py"
+      ],
+      "notes": "2026-11-26: ORB+RANSAC exemplar matching, hash-verified, candidate output; 4/4 tests in dance env. AUTHORITY: candidate detections. NOT AUTHORIZED: live vision, input, learned models."
+    },
+    {
+      "task_id": "VISION-TEMPORAL-TRACKER-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-VISION",
+      "owned_paths": [
+        "tools/temporal_tracker.py",
+        "tools/tests/test_temporal_tracker.py"
+      ],
+      "notes": "2026-11-26: stable-ID temporal association with prediction/lost states and ORB record bridge; 6/6 tests. AUTHORITY: candidate tracks. NOT AUTHORIZED: live vision, input."
+    },
+    {
+      "task_id": "VISION-EMBEDDING-RESEARCH-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-VISION",
+      "owned_paths": [
+        "tools/embedding_research.py"
+      ],
+      "notes": "2026-11-26: isolated-env contrastive embedding research on saved Diego frames; ORB wins (0.988 vs 0.067 separation), no model adoption. AUTHORITY: research report only. NOT AUTHORIZED: production model, live vision."
+    },
+    {
+      "task_id": "W101-WORLD-REGISTRY-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/world_registry_adapter.py",
+        "tools/tests/test_world_registry_adapter.py"
+      ],
+      "notes": "2026-11-26: saved W101 nav artifacts â†’ qualified backend world context; 3/3 tests, real artifacts ingested; no live reads. AUTHORITY: candidate world facts. NOT AUTHORIZED: movement, clearance, live qualification."
+    },
+    {
+      "task_id": "W101-GEOCODER-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/world_geocoder.py",
+        "tools/tests/test_world_geocoder.py"
+      ],
+      "notes": "2026-11-26: quest text -> canonical world zone with confidence, fail-closed; 4/4 tests. AUTHORITY: candidate destination facts. NOT AUTHORIZED: movement, live input."
+    },
+    {
+      "task_id": "CONNECTOR-QUALIFICATION-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/ConnectorQualificationService.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/ConnectorQualificationServiceTests.cs"
+      ],
+      "notes": "2026-11-26: offline connector qualification through real NavigationAtlas with host-supplied evidence grade; 3/3 tests, 229 suite green. AUTHORITY: candidate plan. NOT AUTHORIZED: live movement, clearance claims."
+    },
+    {
+      "task_id": "ARRIVAL-PROMPT-REGISTRY-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/arrival_prompt_registry.py",
+        "tools/tests/test_arrival_prompt_registry.py"
+      ],
+      "notes": "2026-11-26: exact-match build-gated arrival prompts as candidate world.prompt.* entries; 5/5 tests. AUTHORITY: candidate prompt facts. NOT AUTHORIZED: live gate, input."
+    },
+    {
+      "task_id": "WORLD-REGISTRY-READER-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/WorldRegistryReader.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/WorldRegistryReaderTests.cs"
+      ],
+      "notes": "2026-11-26: native world registry reader; candidate prompts -> unverified NavigationDestination, build gate; 3/3 tests, 261 suite green. AUTHORITY: candidate navigation facts. NOT AUTHORIZED: live prompt verification, input."
+    },
+    {
+      "task_id": "EXPERIENCE-LOOP-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/experience_loop.py",
+        "tools/tests/test_experience_loop.py"
+      ],
+      "notes": "2026-11-26: episode recorder/scorer feeding SLO + canary; 4/4 tests, smoke promote-candidate. AUTHORITY: offline evidence only. NOT AUTHORIZED: behavior changes, live runs, promotion."
+    },
+    {
+      "task_id": "DETECTION-QUALIFICATION-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-VISION",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/DetectionQualificationService.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/DetectionQualificationServiceTests.cs"
+      ],
+      "notes": "2026-11-26: native challenger-driven qualification of saved ORB/tracker detections; 3/3 tests, 144 suite green. AUTHORITY: candidate recognition verdicts. NOT AUTHORIZED: live capture, input, promotion."
+    },
+    {
+      "task_id": "FULL-PROJECT-AUDIT-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "docs/FULL_PROJECT_AUDIT_20261126.md",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/WorldInfluenceService.cs",
+        "tools/recognition_pipeline.py",
+        "tools/waypoint_contract.py",
+        "tools/check_desktop_package.py",
+        "tools/tests/test_check_desktop_package.py",
+        "tools/path_navigator.py",
+        "tools/detection_contract.py",
+        "tools/tests/test_detection_contract.py"
+      ],
+      "notes": "2026-11-26: full project audit (build/test/board health + duplication/disconnection map). Measured: Rust 769, C# 5131, Python 1308 (8 skipped), board valid. AUTHORITY: analysis doc. NOT AUTHORIZED: live, adopting seams without owner scope. Remediation 1: WorldInfluenceService connects saved candidates to existing direction-field seams; 3/3 tests. Remediation 2: ORB+tracker joined into native candidate format; 2/2 tests. Remediation 4: neutral waypoint/route contract with cross-language converters; 3/3 tests. Packaging prep: read-only package manifest audit; 3/3 tests; build script untouched. Remediation 4b: PathNavigator labeled research-only with shared route contract pointer; 6/6 tests. Remediation 7: shared detection contract across four detector shapes; pipeline uses it; 4/4 + 2/2 tests."
+    },
+    {
+      "task_id": "W101-COACH-HOVER-FACTS-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "crates/maelstrom-w101/src/combat_coach.rs",
+        "crates/maelstrom-w101/tests/combat_coach_tests.rs",
+        "crates/maelstrom-fallback/src/bin/maelstrom-replay.rs"
+      ],
+      "notes": "Offline nameplate OCR fallback for verified caster and turn. Test Twoface samples, enemy rejection and backend precedence."
+    },
+    {
+      "task_id": "NAV-PULSE-COMPARISON-01",
+      "state": "released",
+      "release_note": "Foreground and background dispatched once each, 75 tests passed. Background displacement anomalous; remain diagnostic-only. See NAV-PULSE-COMPARISON-01.md.",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ControlScope.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromCli.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101NavigationInput.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101NavigationProbe.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ControlScopeTests.cs"
+      ],
+      "notes": "One measured window-addressed W per focus condition. Normal waypoint behavior unchanged."
+    },
+    {
+      "task_id": "NAV-NAMED-CARD-01",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Named Travel card, existing Bastion route executor and registry; 30 focused tests; already-at-destination live receipt .local/named-sigil-test/final.json. Nonzero route and Rust subscriber remain without joint live evidence.",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckHost.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101TravelCard.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101WorldGateVisit.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckRoutines.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101NamedNavigation.cs",
+        "games/w101/navigation-destinations.json",
+        "games/w101/cards/bastion-minigames.json",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101NamedNavigationTests.cs"
+      ],
+      "notes": "Local named travel card, planner routing, Bastion live admission and arrival."
+    },
+    {
+      "task_id": "LUKE-POSE-12FE-01",
+      "state": "released",
+      "release_note": "Luke owner verified on patched build. Named card walked 160.680 units, verified prompt and native Idle. See LUKE-POSE-12FE-01.md.",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "tools/tests/test_w101_identity.py",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveBattleReturn.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101NamedNavigation.cs",
+        "tools/w101_identity.py",
+        "tools/w101_ui_tree.py",
+        "tools/fixtures/w101_ui_tree_review.json",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs"
+      ],
+      "notes": "Static cross-build verification of seven identity guards and live pose endpoint test."
+    },
+    {
+      "task_id": "BASTION-MOTION-CALIBRATION-01",
+      "state": "released",
+      "release_note": "Direct movement and named Bastion arrival verified live; 120 focused checks passed.",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101NavigationProbeTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101NavigationVisit.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101NavigationProbe.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveBattleReturn.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/HeadingFeedback.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/HeadingFeedbackTests.cs",
+        "docs/coordination/results/BASTION-MOTION-CALIBRATION-01.md"
+      ],
+      "notes": "Measure named-card heading correction and forward response."
+    },
+    {
+      "task_id": "BASTION-FAST-FEED-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101NavigationProbe.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101NavigationVisit.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101SteeringCalibration.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101NamedNavigation.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveBattleReturn.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101PoseStreamObservation.cs"
+      ],
+      "notes": "Bind checked samples to the Bastion destination reader."
+    },
+    {
+      "task_id": "ZONE-TEACHING-POSE-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/TeachingTelemetryLoop.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101TeachingStateImport.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/TeachingTelemetryLoopTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/TeachingRecordingCli.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/SessionTimelineForm.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
+        "tools/w101_ui_tree.py",
+        "tools/fixtures/w101_ui_tree_review.json"
+      ],
+      "notes": "Merge overlapping teaching batches and attach verified subject pose timestamps."
+    },
+    {
+      "task_id": "QUEST-TRAVEL-REPLAY-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101Adapter.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101QuestTravelReplayTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/QuestTravel/luke.json"
+      ],
+      "notes": "Offline W101 adapter objective replay."
+    },
+    {
+      "task_id": "QUEST-POLARIS-GATE-OCR-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101WorldGateVisit.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101WorldGateVisitTests.cs"
+      ],
+      "notes": "Recognize recorded Spiral Map title OCR variant."
     }
   ]
 }

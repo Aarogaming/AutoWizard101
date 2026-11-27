@@ -6,6 +6,7 @@ pub mod capture_service;
 pub mod combat_hand_vision;
 pub mod conjuration;
 pub mod frame_ring;
+pub mod onnx_detector;
 pub mod pane_signature;
 pub mod pane_subscription;
 pub mod reflex_coordinator;

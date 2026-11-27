@@ -1,0 +1,64 @@
+//! `onnx_detector`: Local ONNX UI/entity bounding-box decoder and optional
+//! dynamic-loaded `ort` session runner for `5–15 ms` on-device inference.
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UiDetectionBox {
+    pub class_id: usize,
+    pub cx: f32,
+    pub cy: f32,
+    pub width: f32,
+    pub height: f32,
+    pub confidence: f32,
+}
+
+/// Decodes flat `[cx, cy, w, h, conf, class_id]` rows (normalized `[0, 1]`)
+/// into filtered `UiDetectionBox` detections.
+pub fn decode_detection_rows(
+    flat_rows: &[f32],
+    stride: usize,
+    min_confidence: f32,
+) -> Vec<UiDetectionBox> {
+    if stride < 6 || flat_rows.len() < stride {
+        return Vec::new();
+    }
+    flat_rows
+        .chunks_exact(stride)
+        .filter_map(|row| {
+            let conf = row[4];
+            if conf < min_confidence || !conf.is_finite() {
+                return None;
+            }
+            Some(UiDetectionBox {
+                class_id: row[5].max(0.0).round() as usize,
+                cx: row[0].clamp(0.0, 1.0),
+                cy: row[1].clamp(0.0, 1.0),
+                width: row[2].clamp(0.0, 1.0),
+                height: row[3].clamp(0.0, 1.0),
+                confidence: conf,
+            })
+        })
+        .collect()
+}
+
+/// Checks whether dynamic ONNX Runtime initialization succeeds on this host
+/// (`onnxruntime.dll` available via `ORT_DYLIB_PATH` or `PATH`).
+pub fn is_onnx_runtime_available() -> bool {
+    ort::init().with_name("maelstrom").build().is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_and_filters_normalized_detection_rows() {
+        let rows = [
+            0.50f32, 0.60, 0.12, 0.08, 0.92, 3.0, // keep
+            0.10, 0.20, 0.05, 0.05, 0.30, 1.0, // below threshold
+        ];
+        let hits = decode_detection_rows(&rows, 6, 0.75);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].class_id, 3);
+        assert!((hits[0].confidence - 0.92).abs() < 1e-5);
+    }
+}

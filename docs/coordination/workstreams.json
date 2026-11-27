@@ -641,15 +641,15 @@
       "owner": "root",
       "verification": {
         "review": "coordinator_reviewed_archived_and_current_Deimos_root_hook_scratch_restoration_current_text_layout_and_quest_dialogue_consequence_boundary",
-        "code": "Native Deckbook opens Card Workshop at a released checkpoint and displays typed routine-scoped variables from the existing host. Patch History fingerprints installed W101 artifacts and saves allowlisted graphics settings through Tool Center and CLI.",
-        "offline": "4,448 native checks passed in the full source checkout. Player Emulation policy, persistent focus accounting, alias authoring, and saved minigame replays passed. See W101-PLAYER-EMULATION-01 and MAELSTROM-UNFINISHED-DECISIONS-01.",
+        "code": "The native verify-routine command checks a text graph without a host and optionally replays saved observations through the existing runner. The native Dealer schedules authored graph replay as review.routine. Deckbook exposes Card Workshop and typed variables at released checkpoints.",
+        "offline": "111 focused native checks passed for graph validation, replay, Workshop prototypes and the deck host. The compiled verifier accepted a graph, rejected a broken one and replayed recorded evidence. An isolated native Dealer completed the same graph as a Job Card with eight recorded receipts and zero desktop dispatches. See CODEX_WORK.md.",
         "live": "November 22 Eastern: original Idle-only run survived two Alt-Tab intervals. A later Player Emulation Bastion trial independently verified native Idle. Movement was withheld because client 818dbe66 lacks a qualified moving-pose wizard owner. Popup and mid-movement resume are unqualified."
       },
       "lineage": [
         "LP01",
         "LP06"
       ],
-      "next_task": "Qualify wizard ownership in image 818dbe66, then repeat released movement and popup trials. Connect Deckbook active transport to the scope. Give Spellbook access to the native Workshop and typed variable watch. Qualify Safe Harbor corridors and current Potions observations.",
+      "next_task": "Prove focus-triggered read-only preparation and one durable Dealer handoff offline. Reconcile a stable child ID after restart and block dispatch on unresolved cleanup, takeover or stale facts. Then bind Inspect Current Wizard and verified Idle through the same scheduler, with UI actions gated by the countdown.",
       "acceptance_criteria": [
         "Keep proposal, dispatch receipt and observed outcome distinct.",
         "Reject receipts from another run; use deterministic fake-clock replays.",
@@ -659,6 +659,48 @@
         "Recovery clears the guard only after actual worker drain, fresh application-owned release checks under exclusive ownership, and preservation of original evidence; no automatic replay or settings escalation."
       ],
       "evidence": [
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-UI-HELPER-ISOLATION-01.md",
+          "scope": "Reviewed UI helper separation, native request pins and the separate optional-reader gap.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-DECOMPILE-BACKEND-TEST-AUDIT-02.md",
+          "scope": "Independent decompile review, installed reward tier table, saved-run recount, and ordered replay requirements for capture, outcomes and cleanup.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-DECOMPILE-FOREGROUND-AUDIT-01.md",
+          "scope": "Installed-client provenance, decompile-to-runtime comparison, and offline foreground dispatch verification.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-IDLE-DOUBLE-CHECK-01.md",
+          "scope": "Failed upkeep incident, same-owner Idle recheck and recovery, and read-only evidence after the owner restored Idle.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "live_report",
+          "path": "docs/coordination/results/WORKSPACE-SHARED-CAPTURE-01.md",
+          "scope": "Completed November 21 wake-to-Idle cycle with stable focus, two released inputs and an independent zero-input recheck.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-ATTACHMENT-REFRESH-01.md",
+          "scope": "Exact-process window refresh, opt-in current-client discovery, and one shared fresh-frame retry after confirmed capture release.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-VISUAL-TRANSITION-AGREEMENT-01.md",
+          "scope": "Idle observation keeps conflicting UI-tree and visual states unknown. Sorcery Stones withholds proposals based on the same pixels under new timestamps.",
+          "path_status": "existing"
+        },
         {
           "kind": "code",
           "path": "ProjectMaelstrom/ProjectMaelstrom/Utilities/RoutineGraph.cs",
@@ -888,7 +930,7 @@
       "verification": {
         "review": "available",
         "code": "integrated_offline",
-        "offline": "32_focused_tests_and_1017_native_suite_passed",
+        "offline": "Commits 780ac324, a14e2d0 and a281ad5 include the frame publisher, capture sectors, cadence reader, selected-window source and shared crop OCR. All 31 focused OCR and delivery tests passed with the battle and Options/Idle fixtures enabled. The cadence CLI read 3,530 saved Diego timestamps with zero repeats. Per-visit cleanup still needs the frozen integrated build.",
         "live": "new_build_pending"
       },
       "lineage": [
@@ -954,14 +996,14 @@
       "owner": "unassigned",
       "verification": {
         "review": "available",
-        "code": "screen_modules_and_existing_scheduler_integrated_source",
-        "offline": "1316_native_tests_and_saved_pixel_scheduled_review_passed_20261110",
+        "code": "Observe, the Gameplay Sampler and Timeline share one selected-window capture. REAL and REDUCED use the source timestamp with independent subscriber rates. Timeline can opt into OCR crops for numbered screen sectors while retaining each word's position in the selected view.",
+        "offline": "All 252 focused and 3865 full native tests passed. Six saved battle frames verified timestamp agreement across paired preview and REAL stills and raw video delivery across recording chunks. Prior encounter replay covered 39313 timestamps.",
         "live": "new_source_not_installed_or_live_qualified"
       },
       "lineage": [
         "LP05"
       ],
-      "next_task": "Collect independent-layout/session evidence for menu controls and native Idle; qualify navigation landmarks/motion and initial sigil identity separately. Current6-screenshot menu corpus is same-layout evidence, not live navigation.",
+      "next_task": "Use the tested Rust publication and subscriber continuity contract in the broker integration. Count skipped frames separately and keep the previous stamp until a new capture commits. Check dimensions and budget for the staging frame before allocation. Replay expected-cue fallback with capture and action-context binding before qualifying OCR consumers.",
       "acceptance_criteria": [
         "Use one coordinate conversion and normalized regions.",
         "Cover absent, stale, occluded, faded, nonsquare and scaled samples.",
@@ -969,6 +1011,30 @@
         "Offline matching never dispatches inputs."
       ],
       "evidence": [
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/CAPTURE-FRAME-SUBSCRIPTIONS-01.md",
+          "scope": "Paired views, sample rate and on-demand publishing, shared local OCR, and saved battle replay. Live readback cost and platform capture qualification remain open.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/WORKSPACE-SHARED-CAPTURE-01.md",
+          "scope": "One workspace source for Observe, Gameplay Sampler and Timeline. Saved combat frames verified source timestamps, independent delivery and chunk handoff. Live Windows capture cadence remains open.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-MODULE-CAPTURE-LATENCY-01.md",
+          "scope": "Direct bitmap recognition keeps the original frame timestamp and evidence hash. Offline checks passed. The live Bastion observer verified UI cleanup but received no usable frame to time the new path.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-SHARED-FRAME-READER-01.md",
+          "scope": "Shared source verified offline and in a 200.8 ms live read-only observation. The follow-up wake revealed unchanged pixels despite newer timestamps and a Settings transition in the UI tree; no return to Idle was verified.",
+          "path_status": "existing"
+        },
         {
           "kind": "source_review",
           "path": "docs/W101_LEGACY_QUALIFICATION.md",
@@ -985,6 +1051,12 @@
           "kind": "offline_report",
           "path": "docs/MODULE_SCREEN_EVIDENCE_20261110.md",
           "scope": "Six original1282x760 PNGs and unchanged saved OCR pinned by hashes. Fresh OCR exercised through scheduled review; original capture/command alignment unknown.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/FAIRGROUNDS-CAPTURE-CADENCE-01.md",
+          "scope": "Native capture cadence and stage review, shared operation timing, event-driven Fairgrounds capture and bounded response reads. All 209 focused and 3757 full native tests passed. No new live capture rate or response qualification.",
           "path_status": "existing"
         }
       ],
@@ -1123,14 +1195,14 @@
       "owner": "/root",
       "verification": {
         "review": "architecture_cards_reuse_and_knowledge_audited_20261111",
-        "code": "Replay detailed summary exposed IDs, hashes, stop reason, counts and live qualification boundary to existing editor review surfaces; bool replay API preserved.",
-        "offline": "15 focused RoutineReplayTests pass; scoped whitespace/analyzers pass; warnings-as-errors build pass. No install; CLI remains exit-code-only.",
-        "live": "stats54probe4:12 UI-correlated resource facts/aliases; exact-build globe maxima and PotionButton agreement; cleanup verified/no inputs/no install"
+        "code": "Deckbook connects to the running host through its local API and binds Play, Pause, Stop and edits to the selected foreground game. Inspect Current Wizard is an editable visual-only card with scene-based Idle recovery. Saved-frame Image Search finds text and image templates. Offline alignment fits two anchors, validates held-out anchors and publishes hash-linked comparison and hypothesis revisions. Teaching review extracts human gestures and writes undealt Workshop prototypes when before and after evidence is present.",
+        "offline": "4,630 native checks passed in the shared November 24 checkout. The catalog and scan-demand checkpoint a4e2a54 passed 83 focused checks in the isolated app candidate. The fresh clean Git archive resolves W101FairgroundsGame and reports 18 remaining compiler diagnostics. Earlier offline host verification accepted Play, Pause and Stop. Physical Alt-Tab remains unqualified.",
+        "live": "November 24: the interactive Inspect Current Wizard card waited for foreground, completed on 12fe6958, read Luke SkyWalker level 107, closed the sheet and verified native Idle twice. 197 focused checks passed including resized and shifted captures. Backend combat and Twoface's Lair remain pending on this build. Earlier stats54probe4 verified 12 UI-correlated resource facts and aliases."
       },
       "lineage": [
         "LP11"
       ],
-      "next_task": "After active DANCE-CAPTURE-82 releases its JobDeckHost reservation, add bounded native observation-operation receipts keyed by operation ID, then expose the same progress/terminal-result contract through the local API, CLI, and MCP. Do not infer completion from observer disappearance or global facts. Next, move teaching capture/review behind the same headless owner and qualify teach → pack → replay → bounded-run.",
+      "next_task": "Reconcile the remaining Fairgrounds, Dance, and observer dependencies into a checkpoint that builds from Git alone. The bordered-window checkpoint resolves the missing window inventory API and leaves 10 compiler diagnostics in the clean candidate. Review the exact manifest and ownership before committing. After DANCE-CAPTURE-82 releases JobDeckHost, add bounded operation receipts and expose progress through the local API, CLI and MCP. Then qualify teach → pack → replay → bounded-run.",
       "acceptance_criteria": [
         "Show the actual method and qualification scope.",
         "Provide clear Start/Stop and resource/cleanup outcomes.",
@@ -1140,6 +1212,24 @@
         "CLI, local API, MCP and UI share operation IDs, typed arguments, scheduler ownership, cancellation, and truthful outcome receipts."
       ],
       "evidence": [
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/CLAIM-BASELINE-RATCHET-02.md",
+          "scope": "Strict baseline comparison against a Git revision. Archived report citations removed 210 of 297 grandfathered entries. The first remote CI run is pending.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/AUTOWIZARD-NEGATIVE-CONTRACTS-01.md",
+          "scope": "Executable contracts cover duplicate polling, bounded jitter, required template variables and degraded encoded-frame OCR.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "architecture",
+          "path": "docs/coordination/results/COPILOT-ONTOLOGY-AUDIT-01.md",
+          "scope": "Six-primitive mapping of state, transitions, relationships, constraints, trust and perspective across C#, Rust and Python contracts.",
+          "path_status": "existing"
+        },
         {
           "kind": "architecture",
           "path": "docs/BACKEND_CONTROL_PLANE.md",
@@ -1179,7 +1269,7 @@
         {
           "kind": "offline_report",
           "path": "docs/coordination/results/CARD-WORKSHOP-FIT-81.md",
-          "scope": "Offscreen source audit found fixed 790px window exceeds a 720p working area; sizing helper and pure regression case added. Focused .NET test/build and updated render stalled before output, so repair is pending verification; no install/live use.",
+          "scope": "Offscreen source audit found fixed 790px window exceeds a 720p working area; sizing helper and pure regression case added. Latest filtered no-build run launched testhost but stalled at WaitForRequestHandlerConnection (90s timeout); cancelled after 30s with no case result. Local trace: .local/diagnostics/vstest-card-dance-20261120-0019.diag. Sizing remains unverified; no install/live use.",
           "path_status": "existing"
         },
         {
@@ -1571,23 +1661,37 @@
       "owner": "/root",
       "verification": {
         "review": "available",
-        "code": "integrated_offline_candidate",
-        "offline": "integrated_checkpoint_20261110_passed",
-        "live": "not_newly_qualified"
+        "code": "Rust compares the 42-cell board with per-slot back references. Full play can recover an empty preview and corroborate a cleared slot against two peers after a score increase. Full Game defaults to a natural result and still requires a verified match. Explicit test stops and Quick Refill are separate. Transition receipts distinguish an unverified loading exit from an observed inactivity dialog.",
+        "offline": "The no-limit checkpoint passed 4,227 native tests. Later focused replay exercised hidden-board recovery, fresh face-down reset evidence, and late score/peer arrival without assuming a clear from one frame. The 272-check admission suite replays windowed and borderless sigil frames and verifies the borderless selector's close and Conjuration controls. Obscuring either title or footer withholds its respective admission.",
+        "live": "The November 23 scheduled Full Game reached level 33 at 105,572, confirmed natural Rewards, continued through High Scores and independently verified native Idle at the Bastion Mini Game Sigil. Same-wizard window evidence verified a gain from two to three usable potions in 22 minutes 29 seconds. Mana remained at 543 and net gold was unmeasured. This extends the prior timed level 24 holdout at 75,218. See the scheduled Full Game receipt in CODEX_WORK.md."
       },
       "lineage": [
         "LP05",
         "LP06"
       ],
-      "next_task": "Use the prepared collection plan for actual board/preview/flip/outcome images when authorized; then curate calibration/held-out episodes and export to the existing recognition replay. Current17frames remain one instructions image.",
+      "next_task": "Rotate natural-finish Conjuration and Potion Motion. Verify the scheduled foreground request on an eligible quiet client and compare repeat natural finishes using actual mana, potion and gold deltas. Qualify Quick Refill separately.",
       "acceptance_criteria": [
         "Preview, hidden-card and removal/new-board transitions are distinct.",
         "Shuffled boards produce different actions; no fixed click script.",
         "Unknown card identity withholds unsupported matches.",
         "A rejected receipt cannot erase a permanent observation conflict.",
-        "Removed card slots remain terminal until an explicit reset or new board."
+        "Removed card slots remain terminal until an explicit reset or new board.",
+        "A fresh live round verifies a match, the final result or reward, and return to native Idle.",
+        "An unattended Quick Refill reaches level three, sends no level-three card flips, and verifies an additional usable potion and native Idle."
       ],
       "evidence": [
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-BACKEND-REPLAY-FOLLOWUP-01.md",
+          "scope": "Ordered preview recovery, installed score references, the interrupted and level-four visits, and verified level-five Rewards continuation, native Idle and a visible potion lower bound.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "live_evidence_index",
+          "path": "docs/coordination/results/W101-CONJURATION-LIVE-EVIDENCE-01.md",
+          "scope": "Saved CLI receipts for a Rust-backed live match, two earlier bottle increases, assisted play to level 21 and a full-bottle Quick Refill skip.",
+          "path_status": "existing"
+        },
         {
           "kind": "code",
           "path": "tools/conjuration_memory.py",
@@ -1614,6 +1718,12 @@
         },
         {
           "kind": "offline_report",
+          "path": "docs/coordination/results/W101-CONJURATION-INSTRUCTIONS-01.md",
+          "scope": "Shared Windows OCR recognizes the saved first page, and pixel checks corroborate the Play, Next and Close artwork. All 96 focused tests passed. The second page has synthetic evidence only. Live dismissal, page changes and board capture remain pending.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
           "path": "docs/W101_OFFLINE_QUALIFICATION_20261110.md",
           "scope": "Bounded original-byte collection draft prepared; board reset and duplicate card-label consistency validated;80 combined Conjuration tests pass. No actual card gallery yet.",
           "path_status": "existing"
@@ -1621,7 +1731,73 @@
         {
           "kind": "offline_report",
           "path": "docs/CONJURATION_CARD_COLLECTION.md",
-          "scope": "Bounded original-byte collection draft prepared; board reset and duplicate card-label consistency validated;80 combined Conjuration tests pass. No actual card gallery yet.",
+          "scope": "The original draft had instructions only. A live Bastion visit added 12 preview frames across 4.63 s. All 18 top label candidates matched manual slot labels across two frames from the same capture; no face identities passed temporal stability. No independent board replay or matching outcome yet.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/CONJURATION_RECOGNITION.md",
+          "scope": "Exact card-region reuse reduced gallery searches from 108 to 96. A later uninterrupted replay accepted all 44 frames plus 27 references and reported one preview candidate with zero click or outcome evidence. All 90 focused offline tests passed. The live memory decision path remains pending.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "live_report",
+          "path": "docs/coordination/results/W101-BASTION-OBSERVE-01.md",
+          "scope": "Window-only capture confirms native Idle and the fairgrounds sigil prompt. Selector entry and board states remain untested.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-FAIRGROUNDS-VISION-01.md",
+          "scope": "Saved large and 1282x759 Bastion frames recognize separate Idle and sigil cues. The small-window replay restores the missing title word from its pixels and rejects a masked title. The scheduled attempt withheld all input before this offline repair.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-FAIRGROUNDS-SELECTOR-01.md",
+          "scope": "Selector and individual title recognition verified with annotated and synthetic inputs. 82 focused tests passed, including saved sigil and disconnect regressions. Unobscured live selector and board evidence remain pending.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-FAIRGROUNDS-VISIT-01.md",
+          "scope": "58 focused tests passed. Prepared visit uses one real scheduler owner with simulated transports and separate selector, dismissal, and Idle evidence. Production close control and live runtime remain pending.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-FAIRGROUNDS-CLOSE-01.md",
+          "scope": "67 focused tests passed. Selector-bound pixel matching supplies a close control on synthetic images. Live close pixels, runtime and outcomes remain unqualified.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "live_report",
+          "path": "docs/coordination/results/W101-FAIRGROUNDS-RUNTIME-01.md",
+          "scope": "CLI runtime wired; 146 offline tests pass. Fresh preflight saw native Idle at sigil; first scheduler run stopped before countdown or input. Live selector outcome pending.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "live_report",
+          "path": "docs/coordination/results/W101-FAIRGROUNDS-FOCUS-01.md",
+          "scope": "Quiet focus opt-in and guarded sigil OCR repair. 158 offline tests passed. Both live admissions reached countdown; the second read the sigil but withheld X. No game inputs or selector outcomes.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "live_report",
+          "path": "docs/coordination/results/W101-FAIRGROUNDS-FRAME-01.md",
+          "scope": "414.1 ms rejected admission reduced to 212.0 ms after direct bitmap recognition; 146 focused tests pass. One X accepted and released, but same game view remained in native Idle. No clicks or game selection.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "live_report",
+          "path": "docs/coordination/results/W101-FAIRGROUNDS-FOREGROUND-X-01.md",
+          "scope": "137 focused tests passed. One foreground X was released and the selector visibly opened beneath an inactivity disconnect dialog. No clicks, reconnect, game selection or Idle verification.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-DISCONNECT-DIALOG-01.md",
+          "scope": "Both recorded disconnect frames recognized with no controls; 96 tests passed. Simulated visits stop before any subsequent input. Connected-client selector and dismissal remain pending.",
           "path_status": "existing"
         }
       ],
@@ -1636,18 +1812,18 @@
       "title": "Potion Motion",
       "track": "fairground",
       "status": "integration_pending",
-      "owner": "unassigned",
+      "owner": "/root",
       "verification": {
         "review": "research_and_sample_fixtures",
-        "code": "offline_planner_implemented",
-        "offline": "fixtures_pending_or_partial",
-        "live": "not_qualified"
+        "code": "Potion Motion uses fresh settled-board pairs, bounded footer OCR retries and delayed diagnostics. Full play accepts changed-board progress with unreadable scores and replans an unchanged grid after 15 seconds of grace, excluding the previous swipe. The one-drag diagnostic retains the score check. The level-six palette recognizes the gold ring.",
+        "offline": "The wider right margin reads 10,240 at level 14 and 10,540 at level 15 on both retained frames. Earlier level-three, level-five, level-11 and gold-ring fixtures remain covered. All 156 focused and 4,257 native tests passed. The terminal replay found 25 fresh reads of 20,080 on the level-27 holdout after the final drag, with board settlement still unverified.",
+        "live": "The best visit verified all 274 slides through 24,140 at level 33, natural Rewards and independent native Idle. A fresh visit recorded 231 of 232 slides through 20,050 at level 27. On November 23 the scheduled repeat verified all 205 slides through 17,730 at level 24 and natural Rewards. The separate Idle recheck confirmed the same wizard at the Mini Game Sigil and four usable potions from three before the visit. See CODEX_WORK.md. Alternate layouts and repeat yield comparisons remain open."
       },
       "lineage": [
         "LP05",
         "LP06"
       ],
-      "next_task": "Use the existing offline planner; qualify current board/animation recognition, wrapping/rule behavior and shared-owner moves before claiming an autonomous game player.",
+      "next_task": "Alternate natural-finish Potion Motion and Conjuration visits. Compare verified usable-potion, direct mana and net gold yields per visit minute across repeat runs. Retain the 24,140 baseline. Improve evidence at the last slide and natural Rewards boundary, then qualify focus recovery and alternate layouts.",
       "acceptance_criteria": [
         "Bent connected groups work.",
         "Candidate moves are simulated from the observed board.",
@@ -1658,6 +1834,24 @@
           "kind": "reference",
           "path": "docs/MINIGAME_RESEARCH.md",
           "scope": "Existing research baseline, not a current complete-player qualification.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-POTION-MOTION-BOARD-PROGRESS-02.md",
+          "scope": "Three saved last-drag boards decoded without using score. The settled-grid fallback needs a live holdout.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/POTION-PLANNER-01.md",
+          "scope": "Planner parity, proportional viewport replay, post-slide capture refresh, and live scoring on a gold-ring board through level 11. Alternate live layouts and potion gain remain open.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "reference",
+          "path": "docs/coordination/results/W101-MINIGAME-PLUGINS-01.md",
+          "scope": "Read-only pinned plugin analysis with a cross-check against the settled opening score of both qualified visits. Other rule branches and reward thresholds need separate live evidence.",
           "path_status": "existing"
         }
       ],
@@ -1671,19 +1865,19 @@
       "id": "W101-SORCERY-STONES",
       "title": "Sorcery Stones",
       "track": "fairground",
-      "status": "backlog",
-      "owner": "unassigned",
+      "status": "integration_pending",
+      "owner": "/root",
       "verification": {
-        "review": "research_only",
-        "code": "player_not_qualified",
-        "offline": "fixtures_pending_or_partial",
-        "live": "not_qualified"
+        "review": "Read-only installed archive inventory verified 12 selected Sorcery Stones DDS references for the title, countdown, score, level, Game Over and tile variants. Their live placement remains unqualified.",
+        "code": "The CLI can capture a live opening board, recover from an existing panel, or attempt consecutive board clears on the calibrated 2544 × 1372 Bastion layout. Each new swap requires fresh settled board evidence. Numeric score verification is separate, and recognized result panels hand control to cleanup.",
+        "offline": "Retained Tiny UI fixtures verify score and block counts, an incoming row, separate admission and release clocks, delayed cascades and fresh-pair acquisition. The November 24 run passed 135 board tests with ten hash-matched Bastion fixtures and the archived references. Native glyph checks distinguish 2,100 from 2,700 and withhold the two/four misreads of the retained 1,200 and 2,400 images.",
+        "live": "The best visit verified seven consecutive swaps to 2,100 and 79 blocks. The latest holdout verified its first three swaps through 900. The fourth was recorded as 1,400, while the exit frame shows 1,200 and 88 blocks remaining. No fifth swap was sent. A separate read confirmed native Idle at 21:41:52 Eastern. Full-level play remains open."
       },
       "lineage": [
         "LP05",
         "LP06"
       ],
-      "next_task": "Label grid, special stones and settling states, then evaluate bounded swap/cascade fixtures.",
+      "next_task": "Verify score-optional progress and result cleanup on a fresh board. Continue toward a full level, level transitions and natural results.",
       "acceptance_criteria": [
         "Animating boards do not produce new swap actions.",
         "Special-state unknowns stay explicit.",
@@ -1694,6 +1888,12 @@
           "kind": "reference",
           "path": "docs/MINIGAME_RESEARCH.md",
           "scope": "Existing research baseline, not a current complete-player qualification.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/SORCERY-STONES-SWAP-01.md",
+          "scope": "Ordinary-block swap replay, two live instructions visits with verified close and Idle, and receipt-driven card generation. Gameplay remains unqualified.",
           "path_status": "existing"
         }
       ],
@@ -1707,19 +1907,19 @@
       "id": "W101-CHOO-CHOO-ZOO",
       "title": "Choo-Choo Zoo",
       "track": "fairground",
-      "status": "backlog",
-      "owner": "unassigned",
+      "status": "integration_pending",
+      "owner": "/root",
       "verification": {
         "review": "research_only",
-        "code": "player_not_qualified",
-        "offline": "fixtures_pending_or_partial",
-        "live": "not_qualified"
+        "code": "The labeled-track planner can route to observed animals before the castle appears. It admits a timed quarter-turn only on the tile immediately ahead of the train and budgets all needed turns on that tile. Two readings and supplied limits can bound entry. Castle arrival requires the observed castle and verified animal coverage.",
+        "offline": "The retained Tiny selector establishes the game tile and close glyph. Commit 02367fc5 passed 99 isolated module checks and 217 focused shared-checkout checks covering timed quarter-turns, capture-lag variation, pickup and castle arrival. Live train timing remains unmeasured.",
+        "live": "The Bastion instructions visit verified selector entry, the game's current instructions and close, and separate native Idle. The instructions confirm the castle appears after the final animal. No gameplay action was sent."
       },
       "lineage": [
         "LP05",
         "LP06"
       ],
-      "next_task": "Build tile connectivity and train/animal/castle fixtures with legal rotation proposals.",
+      "next_task": "Collect rendered track crops and verify board alignment. Test shape and central appearance agreement on ordinary and special tiles, including selection and train occlusion. The combined cue rejected all three false east-west matches in the synthetic atlas probe. Verify gameplay and exit recognition, then qualify one rotation and pickup.",
       "acceptance_criteria": [
         "Occupied-tile constraints are represented.",
         "Replan from changed observed tiles.",
@@ -1730,6 +1930,12 @@
           "kind": "reference",
           "path": "docs/MINIGAME_RESEARCH.md",
           "scope": "Existing research baseline, not a current complete-player qualification.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/CHOO-CHOO-TRACK-01.md",
+          "scope": "Synthetic route and owned capture replay with retained selector qualification. No live timing or game input.",
           "path_status": "existing"
         }
       ],
@@ -1743,19 +1949,19 @@
       "id": "W101-DOODLE-DOUG",
       "title": "Doodle Doug",
       "track": "fairground",
-      "status": "backlog",
-      "owner": "unassigned",
+      "status": "integration_pending",
+      "owner": "/root",
       "verification": {
         "review": "research_only",
-        "code": "player_not_qualified",
-        "offline": "fixtures_pending_or_partial",
+        "code": "The offline maze planner can wait without input in a covered cell and verify movement against the original hazard evidence. Maze clear requires compatible walls, an observed pickup and complete gem counts on both frames. A separate frame from the same visit qualifies the next level or Rewards after the final gem.",
+        "offline": "Commit 5f506553 passed 73 isolated module tests. The earlier shared run passed 142 focused checks. Synthetic replay separately confirmed the next level or Rewards 232 ms after a verified maze clear, and withheld ambiguous, repeated, late and unrelated frames. Live timing remains unmeasured.",
         "live": "not_qualified"
       },
       "lineage": [
         "LP05",
         "LP06"
       ],
-      "next_task": "Create maze/player/gem/enemy/bomb labels and bounded hazard-route simulations.",
+      "next_task": "Qualify the shared instructions-only visit. Verify rendered grid alignment and the bounded tile-shift comparison against board gems, empty cells and hazards. Annotate player movement and measure capture cadence and cue-to-outcome timing before verifying a level transition or Rewards.",
       "acceptance_criteria": [
         "Moving enemies alter the route.",
         "Bomb timing is measured or remains unknown.",
@@ -1766,6 +1972,12 @@
           "kind": "reference",
           "path": "docs/MINIGAME_RESEARCH.md",
           "scope": "Existing research baseline, not a current complete-player qualification.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/DOODLE-DOUG-MAZE-01.md",
+          "scope": "Synthetic hazard windows, movement receipt verification and separate gem pickup evidence.",
           "path_status": "existing"
         }
       ],
@@ -1779,19 +1991,19 @@
       "id": "W101-DUELING-DIEGO",
       "title": "Dueling Diego",
       "track": "fairground",
-      "status": "backlog",
-      "owner": "unassigned",
+      "status": "integration_pending",
+      "owner": "/root",
       "verification": {
         "review": "offline_observer_and_reference",
-        "code": "observer_partial",
-        "offline": "fixtures_pending_or_partial",
-        "live": "not_qualified"
+        "code": "The Diego visit uses the shared selector and input lease. It releases forward between separated barrels and can hold strike range for a recognized ship archer through a brief missed reading. Ship arrows use outline and template evidence and two fresh closing observations. A close shot can also use a full outline and a visible archer behind it. The same arena frames verify landing and heart changes. The visit verifies a natural result before returning to Idle.",
+        "offline": "Native replay covers bat heights, captain recoil, shield switching and falls, visible hearts, arrow outlines, archer poses before a shot, archer distance through brief dropouts, and spaced or tight barrel groups. All 5,090 native tests passed on November 26.",
+        "live": "The native best remains 197 with two visibly defeated shield guards. The 178-point run verified two live arrow-outline dodges. The latest run reached 166, kept three hearts through nine barrel jumps, and confirmed ten landings including an arrow jump. It dispatched two earlier opposite-height shield counters and returned to verified Idle. Close-shot recovery, stage-two clearance and a full win remain unqualified."
       },
       "lineage": [
         "LP05",
         "LP06"
       ],
-      "next_task": "Reuse cue/action/outcome episodes and test randomized enemy order without depending on the blocked Flash player.",
+      "next_task": "Verify the archer distance hold and close-shot cue when Wizard101 is foreground. Repeat the no-heart-loss barrel clear on other layouts and verify earlier shield counter outcomes before qualifying stage-two clearance.",
       "acceptance_criteria": [
         "No full-game linear action sequence.",
         "Separate opponent type, pose, distance and uncertainty.",
@@ -1802,6 +2014,30 @@
           "kind": "reference",
           "path": "docs/MINIGAME_RESEARCH.md",
           "scope": "Existing research baseline, not a current complete-player qualification.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/DIEGO_OBSERVER.md",
+          "scope": "Repeated play-area pixels, source-frame gaps and broken Diego associations cannot extend threat motion tracking. The later headless check passed 21 tests. No game input or live qualification.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/DIEGO-SAVED-HUD-01.md",
+          "scope": "Native HUD replay, archived Rewards checks, and live selector-to-board entry, shared-feed frame cadence and Idle exit. Live gameplay inputs remain open.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/FAIRGROUNDS-CAPTURE-CADENCE-01.md",
+          "scope": "Source-timestamp review of the Diego archive and independent higher-rate Wizard101 recordings. Input latency remains unmeasured.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "live_report",
+          "path": "docs/coordination/results/W101-DIEGO-NATIVE-PLAY-01.md",
+          "scope": "Native input receipts, replay-calibrated recognition, natural defeat, and verified Idle.",
           "path_status": "existing"
         }
       ],
@@ -1815,19 +2051,19 @@
       "id": "W101-SKULL-RIDERS",
       "title": "Skull Riders",
       "track": "fairground",
-      "status": "backlog",
-      "owner": "unassigned",
+      "status": "integration_pending",
+      "owner": "/root",
       "verification": {
         "review": "research_only",
-        "code": "player_not_qualified",
-        "offline": "fixtures_pending_or_partial",
+        "code": "The offline flight policy ranks clearance for Hold, Left, Right and Lift sweeps. Movement verification recalculates the original proposal and requires an independent hazard reading for the observed endpoint. Pickup replay requires contact, disappearance and a score increase without competing visible contact.",
+        "offline": "Commit a426fd52 passed 67 isolated tests. The earlier shared run passed 136 focused tests. Replay withheld verification for missing hazard coverage or inadequate clearance and verified 50 px of rise in the clear-endpoint fixture. Live timing is unmeasured.",
         "live": "not_qualified"
       },
       "lineage": [
         "LP05",
         "LP06"
       ],
-      "next_task": "Create altitude/player/enemy/ground labels and a bounded collision-risk policy fixture set.",
+      "next_task": "Qualify the shared instructions-only visit, then annotate recorded rider, altitude, lift readiness, collision, ground and skull-score cues. Measure capture cadence and response before verifying live movement or pickup.",
       "acceptance_criteria": [
         "Player/ground visibility uncertainty is explicit.",
         "Policy compares changing threats, not elapsed-time commands.",
@@ -1838,6 +2074,12 @@
           "kind": "reference",
           "path": "docs/MINIGAME_RESEARCH.md",
           "scope": "Existing research baseline, not a current complete-player qualification.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/SKULL-RIDERS-FLIGHT-01.md",
+          "scope": "Synthetic swept clearance and independently observed movement timing.",
           "path_status": "existing"
         }
       ],
@@ -1851,19 +2093,19 @@
       "id": "W101-HOT-SHOTS",
       "title": "Hot Shots",
       "track": "fairground",
-      "status": "backlog",
-      "owner": "unassigned",
+      "status": "integration_pending",
+      "owner": "/root",
       "verification": {
         "review": "research_only",
-        "code": "player_not_qualified",
-        "offline": "fixtures_pending_or_partial",
+        "code": "Hot Shots verification rechecks the original timing calibration, the fresh target set around release, the remaining time for that target and the independent outcome. Scoring shots require clear aim and a gain after release.",
+        "offline": "Commit a727cc22 passed 63 isolated tests. The earlier shared run passed 132 focused checks. Replay withheld a hit after the aim refresh removed the result allowance and verified a 70 ms hold and 32 ms release-to-result interval in the clear-shot fixture. Live charge timing remains unmeasured.",
         "live": "not_qualified"
       },
       "lineage": [
         "LP05",
         "LP06"
       ],
-      "next_task": "Create target/projectile/aim/charge fixtures and a bounded calibration specification.",
+      "next_task": "Qualify the shared instructions-only visit, then annotate charge readiness, the moving target before release, and outcome and score cues. Measure release-aim age and release-to-outcome timing before qualifying a live profile.",
       "acceptance_criteria": [
         "Do not invent charge-to-velocity values.",
         "Aim and charge decisions are distinct from receipt/outcome.",
@@ -1874,6 +2116,12 @@
           "kind": "reference",
           "path": "docs/MINIGAME_RESEARCH.md",
           "scope": "Existing research baseline, not a current complete-player qualification.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/HOT-SHOTS-REPLAY-01.md",
+          "scope": "Synthetic cue windows, original timing-set re-selection and independent visual result evidence.",
           "path_status": "existing"
         }
       ],
@@ -1891,15 +2139,15 @@
       "owner": "/root",
       "verification": {
         "review": "native_player_with_partial_live_evidence",
-        "code": "screen_modules_and_existing_scheduler_integrated_source",
-        "offline": "2837 full native tests passed before seven additional scheduler regressions;28 focused scheduled-visit tests now pass. Scoped whitespace/analyzers clean. Source only, full live visit unqualified.",
+        "code": "native_deck_host_bound_to_shared_dance_countdown_energy_and_visit_under_one_owner",
+        "offline": "767 focused C# checks and four Rust replay checks passed after native deck wiring. Shared Dance sequence replay matched 390 observations across 15 fixtures. Full live visit unqualified.",
         "live": "Commons and approach motions verified separately; Pavilion crossing released movement but client stuck loading. Arrival/Idle and Dance energy cost unverified."
       },
       "lineage": [
         "LP02",
         "LP11"
       ],
-      "next_task": "Finish production entry runtime and native selection geometry; await usable client for energy and full visit qualification. Primed capture/first-Watch binding remains offline tested; no automatic card promotion. See CODEX_WORK.md.",
+      "next_task": "When live testing is authorized, validate the exact Dance title, the displayed energy labels and capture geometry read-only. Then try one scheduled Wizard City sigil visit with countdown, no-feed exit and independently verified native Idle. See DANCE-INTEGRATION-82.md.",
       "acceptance_criteria": [
         "Verify presented and sent sequences, feedback and complete-game result.",
         "Return native Idle only after verified valid completion, not user stop.",
@@ -1907,6 +2155,12 @@
         "NeverFeed remains default; other snack modes plan only."
       ],
       "evidence": [
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/DANCE-INTEGRATION-82.md",
+          "scope": "Test host recovery, 720p Workshop fit, native schedule and offline Rust parity. A subsequent 64-test run verified Dance menu disconnect handling, cleanup and evidence retention. Live full visit remains pending.",
+          "path_status": "existing"
+        },
         {
           "kind": "reference",
           "path": "docs/PET_TRAINING_LEVELS_AND_SNACKS.md",
@@ -2156,7 +2410,7 @@
       "owner": "root",
       "verification": {
         "review": "available",
-        "code": "Bounded candidate continuous pose stream, canonical heading conversion, typed coordinate/prompt/portal arrival gates and scheduler handoff; persistent qualified live follower binding still pending.",
+        "code": "Bounded candidate continuous pose stream, canonical heading conversion, typed arrival gates and scheduler handoff. Safe Harbor proposal policy is implemented for verified retreat, authorized native ports, and sanctuary Idle. Live follower and Safe Harbor bindings are pending.",
         "offline": "Shared C# and Rust waypoint replay passed 29 cases covering freshness, arrival and the move budget after interruption. The native waypoint receipt records pose read, pose age and planner timings. All 4,482 native and 279 Rust core checks passed. See W101-RUST-WAYPOINT-RESUME-01. Seven earlier Safe Harbor policy checks passed. Commons and Pavilion connector clearance and arrival still require qualification.",
         "live": "The Hive feedback visit reached a 95-unit waypoint in two released pulses and confirmed native Idle. The longer 80 ms trial moved 68.88 units and released the key. Control readiness withheld the correction, no foreground transition was recorded and Idle was not verified in that trial. See W101-LIVE-WAYPOINT-AND-SOLO-PREFLIGHT-01.",
         "tests": "2941 native tests passed;83 UI reader,28 pure moving-reader and10 stream-owner Python checks tracked in task112; scoped formatting/analyzers verified."
@@ -2165,13 +2419,25 @@
         "LP06",
         "LP09"
       ],
-      "next_task": "Resolve Maelstrom's desktop focus/target routing and qualify Observe without any game input; confirm native Idle through the shared owner before resuming experiments. Then continue fresh-pose empirical connector qualification using bounded feedback and verified Idle. Corroborate sourced BCD full-dimension construction, classify collider roles, and resolve player-body clearance. Do not claim graph vertex or portal arrival from local coordinate-arrival.",
+      "next_task": "Qualify fresh pose, verified overworld departure and one sanctuary corridor or native port landing before binding Safe Harbor under the original scheduler lease. Continue empirical connector qualification with verified target, release, focus, collision roles and player clearance. Include the offline-checked window-style binding in the next authorized bordered-window recovery test.",
       "acceptance_criteria": [
         "Wrong-world, obstruction, loading and arrival replays.",
         "Map labels are not teleport controls.",
         "Human demonstrations are not autonomous-route qualifications."
       ],
       "evidence": [
+        {
+          "kind": "code",
+          "path": "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101SafeHarborPolicy.cs",
+          "scope": "Offline recovery proposals preserve stop, input release, focus, loading, action outcome and fresh observation guards.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "report",
+          "path": "docs/coordination/results/W101-SAFE-HARBOR-BINDING-REVIEW-01.md",
+          "scope": "Existing scheduler binding points, 9 replay scenarios and live evidence requirements for combat departure, retreat, travel and native Idle.",
+          "path_status": "existing"
+        },
         {
           "kind": "reference",
           "path": "docs/W101_DESTINATION_NAVIGATION.md",
@@ -2409,8 +2675,8 @@
       "owner": "unassigned",
       "verification": {
         "review": "available",
-        "code": "generic_intent_parser_and_configurable_conversation_card",
-        "offline": "generic_parser_host_scope_and_conversation_card_checks_passed",
+        "code": "Generic intent parser, configurable conversation card, and an opt-in Find pointer with local OCR and data-only catalogs.",
+        "offline": "Conversation card checks passed. Five Iron Butterflies archive placements were decoded and their catalog reproduced byte-for-byte. Current journal and live overlay placement remain untested.",
         "live": "quinn_turnin_and_followup_offer_observed_not_full_autoquest"
       },
       "lineage": [
@@ -2447,6 +2713,54 @@
           "path": "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101QuestIntent.cs",
           "scope": "Pure bounded parser with explicit unknowns; objective destination is not proof of the current zone.",
           "path_status": "existing"
+        },
+        {
+          "kind": "offline_review",
+          "path": "docs/coordination/results/W101-COMBAT-REPLAY-01.md",
+          "scope": "Read-only archive review found IronButterfly instance records in four Khrysalis zone members. Coordinates and quest binding remain unverified.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_review",
+          "path": "docs/coordination/results/W101-FIND-POINTER-01.md",
+          "scope": "Localized quest and item strings paired with five archive placement candidates including one interior. Offline Find pointer and catalog workflow with area or pin display.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_review",
+          "path": "docs/coordination/results/W101-FIND-LIVE-02.md",
+          "scope": "Two HUD targets observed at one sigil. The Find tracker scopes pickup evidence to one Observe capture and invalidates conflicting counts for the pinned area on a mixed HUD. All 175 focused tests passed with saved HUD and panel fixtures. Live pickup and bearings remain unverified.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "report",
+          "path": "docs/coordination/results/W101-FIND-JOURNAL-LIVE-03.md",
+          "scope": "Saved HUD and character-school replays pass. The visit withholds C and Q on recognized covered-world views, and withholds Q when the character header persists. All 176 focused tests passed. Live C-to-Q, N and journal outcome remain unverified.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-FIND-SELECTION-CUE-01.md",
+          "scope": "The Find tracker clears prior evidence when a fresh character-selection footer appears within the same Observe capture. Three saved selection frames matched and two saved Tiny HUDs rejected the cue. All 107 focused tests passed. Live switch and wizard identity remain unverified.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-QUEST-ROUTE-GAP-01.md",
+          "scope": "The quest adviser shows the final Fireglobe interior link as guidance and waits for a new objective when a displayed count reaches its total. All 96 focused tests passed, including the in-progress Fire Elf objective. No live route or completion qualification.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-FIREGLOBE-ROUTE-EVIDENCE-01.md",
+          "scope": "The decoded archive yields five zones through Fireglobe Theatre. Imported quest and transfer records corroborate the interior and name the entry sigil. Zero coordinate bindings. All six zone-route tests passed.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-FIREGLOBE-INSTALLED-METADATA-01.md",
+          "scope": "Installed records supply both Fireglobe Theatre arrival markers. The street return agrees with historical evidence within 0.001 units. Two matching receipts, six rejected malformed variants and 15 focused tests verify the offline probe. Live post-load identity, spawn range and approach clearance remain unqualified.",
+          "path_status": "existing"
         }
       ],
       "depends_on": [],
@@ -2463,21 +2777,99 @@
       "owner": "coordinator + Gemini",
       "verification": {
         "review": "available",
-        "code": "The native host collects candidate combat evidence under explicit session opt-in and exposes read-only combat-readiness. Battle requires an independently qualified live turn adapter. Amber workflow separates Standard solo combat, permitted Team Up training and noncombat sources.",
-        "offline": "The exact 818dbe66 participant reader cross-checks corrected health fields against visible HUD values. The current-build duel manager and class variants feed original unique-owner and stable-round checks. The gold shimmer preview consumes the Rust coach result with exact snapshot and reviewed geometry. All 4,486 native and 125 Python checks passed. See W101-COMBAT-TEAM-UP-RECOGNITION-01 and W101-RUST-COACH-SHIMMER-01.",
-        "live": "Maelstrom closed Graphics and entered the Arachna fight from the parked setup. All forward pulses released. The paired combat recording verified one wizard, two distinct Gladiator owners, and 49 planning samples across rounds 2 and 3. Two Fire Dragon copies bind in verified replay frames. The live pilot withheld the click when the current foreground image had no matching planning hand. No live cast or Battle card outcome qualified. See W101-LIVE-COMBAT-ENTRY-01 and W101-COACH-HAND-BINDING-01."
+        "code": "The native host exposes read-only combat readiness. The supervised Twoface's Lair CLI composes exact sigil entry, the measured interior approach, a paired live Battle adapter and bounded Bastion recovery under the scheduler. The standalone Battle card still requires qualification.",
+        "offline": "The exact 818dbe66 participant reader cross-checks corrected health fields against visible HUD values. The current-build duel manager and class variants feed original unique-owner and stable-round checks. The gold shimmer preview consumes the Rust coach with exact snapshot and reviewed geometry. The Bastion finalizer adds a same-lease terminal watch and a separately verified Safe Harbor and Idle result for a supplied qualified runtime. See W101-BASTION-TRAINING-01.",
+        "live": "Supervised Twoface's Lair visits verified entry, Fire Dragon damage and return to native Idle at the Mini Game Sigil after both standard World Gate and alternate Bastion landings. The windowed 1440p retest also verified the Fireblade self-target selection, two exact same-round discards and a resumed walk from a fresh ramp checkpoint. Power Link disappeared from the next hand after the enemy Health control was clicked, with its effect unverified. Both duels ended without victory. See W101-LIVE-BATTLE-VISIT-01."
       },
       "lineage": [
         "LP08"
       ],
-      "next_task": "Connect the same Battle runner to approach, live turns, terminal outcome and verified recovery. Standalone combat entry is blocked. Qualify a spell click and outcome in an already-active solo duel before enabling automatic entry or chaining Bastion travel and potion refills.",
+      "next_task": "Qualify the patched client adapter and a live ActionObserved producer on current evidence. Keep encounter lookup, equipped deck and a complete monitored win and Idle return as prerequisites before repeat boss duels.",
       "acceptance_criteria": [
         "Repeated calls do not mutate results.",
         "Enchant, resistance, pierce and boost tests use independent expected values.",
-        "Observed hand/turn outcomes required before combat dispatch.",
+        "A fresh owned planning hand and semantic targets are required before dispatch. Action attribution requires a later observation for the same wizard, round, spell or pass, and target.",
         "Experimental legacy damage curves and fixed geometry are not authoritative game facts or victory evidence; qualify independent current mode/school/layout fixtures."
       ],
       "evidence": [
+        {
+          "kind": "offline_review",
+          "path": "docs/coordination/CODEX_WORK.md",
+          "scope": "Combat Review completed through the native Deck service, scheduler and packaged Deck API. The portable Rust payload reproduced the same three saved-hand suggestions and report byte for byte, with zero dispatches. Installation remains pending.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "live_observation",
+          "path": "docs/coordination/CODEX_WORK.md",
+          "scope": "Current 12fe6958 client only. Screen-only capture works out of focus. An eight-minute recording starting unfocused paired video and hook-free loading with two observed loading sequences and verified cleanup. Automatic recording passed saved planning, animation, loading and exit replay. The first live clip closed on verified exit after Kozak Blackheart's defeat and the watcher re-armed. The retained original exit frame reproduced the HUD check. The sampled terminal MP4 frames remained unknown. Current-build UI-tree, combat authority and minimized capture remain separate qualification items.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "live_observation",
+          "path": "docs/coordination/results/W101-LIVE-BATTLE-VISIT-01.md",
+          "scope": "Supervised exact-sigil CLI with live entry, verified Fire Dragon effects, exact hand discards, terminal Bastion landings, and verified recovery to native Idle at the Mini Game Sigil. Victory and targeted effect attribution remain pending.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_review",
+          "path": "docs/coordination/results/W101-COMBAT-ROUND-HANDOFF-01.md",
+          "scope": "The same scheduler owner can act on a verified consecutive planning round without crediting a missing previous spell result. Simulated victory and Idle recovery exercised; live sigil admission remains blocked.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "live_observation",
+          "path": "docs/coordination/results/W101-FEED-OWNER-LIVE-01.md",
+          "scope": "Original installed combat and Diego DML schemas, passive exact-process Idle capture, and offline decoder, Diego and combat replays. No recognizable frames in the Idle sample. No active combat wire data or live cast.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_review",
+          "path": "docs/coordination/results/W101-BASTION-TRAINING-01.md",
+          "scope": "Same-owner terminal monitoring and Safe Harbor finalization in scheduler tests. Also records the separate live refill preflight and any attempted potion gain.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "live_observation",
+          "path": "docs/coordination/results/W101-COMBAT-LIVE-BINDING-03.md",
+          "scope": "Complete Albino Lasher encounter, paired display-health verification and observer cleanup receipts. Earlier clips establish type variants and remaining field gates. No casting qualification.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-COMBAT-LETHAL-ESTIMATE-01.md",
+          "scope": "Rust keeps expected damage and uses the non-critical estimate for finisher priority. All 254 Rust core tests passed; no live combat qualification.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "reference",
+          "path": "docs/coordination/results/W101-CARD-CATALOG-SOURCES-01.md",
+          "scope": "Decoded top-level archive templates joined by exact localization keys. 17,225 display-name joins include 15,164 spells, 1,583 treasure cards and 478 snacks. Numeric IDs, effect details and live use remain unqualified.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_review",
+          "path": "docs/coordination/results/W101-COMBAT-ACTION-EVIDENCE-02.md",
+          "scope": "Screen-only dungeon evidence, typed planning and simulated scheduler dispatch, action attribution and recovery under unknown frames. No combat card enabled or live cast verified.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_review",
+          "path": "docs/coordination/results/W101-COMBAT-REPLAY-01.md",
+          "scope": "Three independently timed sessions validated through the shared reader. Reviewed visual cues, source hashes, paired backend samples and historical X receipt.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_review",
+          "path": "docs/coordination/results/W101-COMBAT-TURN-01.md",
+          "scope": "Authorized one-shot sigil entry, paired manual turn and visible victory. Current backend limits and clean observer shutdown.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_review",
+          "path": "docs/coordination/results/W101-COMBAT-TEACHER-01.md",
+          "scope": "Analysis of bounded manual combat observations, partial card metadata, paired hidden-hand evidence and clean observer shutdown.",
+          "path_status": "existing"
+        },
         {
           "kind": "reference",
           "path": "docs/W101_LEGACY_QUALIFICATION.md",
@@ -2605,12 +2997,12 @@
       "id": "W101-GARDENING",
       "title": "One-plant gardening workflow",
       "track": "home",
-      "status": "backlog",
-      "owner": "unassigned",
+      "status": "integration_pending",
+      "owner": "/root",
       "verification": {
         "review": "available",
-        "code": "existing_reference_or_partial",
-        "offline": "see_linked_component_scope",
+        "code": "one-plant condition and outcome adapter over shared RoutineRunner. No live dispatcher.",
+        "offline": "42 scoped checks passed using synthetic need, cost, cooldown, receipt and outcome evidence.",
         "live": "full_workflow_not_qualified"
       },
       "lineage": [
@@ -2618,7 +3010,7 @@
         "LP06",
         "LP07"
       ],
-      "next_task": "Repair interrupted key release and build one need/action/outcome dry run.",
+      "next_task": "Deferred while auto-combat is the priority. Resume with guided Farm Finder in Farming card setup, using shared destination resolution, route recording and wizard-house binding. Qualify automated travel and verify plant need, spell cost, cooldown and post-cast state before enabling live gardening.",
       "acceptance_criteria": [
         "Verified plant need and resource cost.",
         "Cancellation releases inputs.",
@@ -2629,6 +3021,12 @@
           "kind": "reference",
           "path": "docs/W101_LEGACY_WORK_PACKAGES.md",
           "scope": "Existing foundation; next integration gate remains open.",
+          "path_status": "existing"
+        },
+        {
+          "kind": "offline_report",
+          "path": "docs/coordination/results/W101-GARDEN-DRY-RUN-01.md",
+          "scope": "One plant, bounded cost/cooldown, release and same-need outcome rehearsal. 42 focused tests passed; no live gardening.",
           "path_status": "existing"
         }
       ],
