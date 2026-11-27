@@ -937,6 +937,16 @@ internal static class Program
             catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
             return;
         }
+        if (args.Length > 0 && args[0] == "--review-hand-art")
+        {
+            try
+            {
+                if (args.Length != 3) throw new ArgumentException("Expected a saved frame and a new output path.");
+                MaelstromVision.ReviewHandArtwork(args[1], args[2]);
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
+            return;
+        }
         if (args.Length > 0 && args[0] == "--review-w101-coach-hand")
         {
             try

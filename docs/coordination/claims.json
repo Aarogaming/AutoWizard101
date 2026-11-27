@@ -7301,6 +7301,27 @@
         "docs/coordination/results/COMBAT-OFFLINE-MATRIX-01.md"
       ],
       "notes": "Replay complete and partial hands, fallback blade setup and grouped enemy scenarios offline."
+    },
+    {
+      "task_id": "VISION-HAND-ART-01",
+      "owner": "root",
+      "state": "active",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromCardArtTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromVision.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Vision/MaelstromVisionCardArt.cs",
+        "docs/coordination/results/VISION-HAND-ART-01.md",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Deck.png",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Reshuffle-gray.png",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Reshuffle-color.png",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Pixie-gray.png",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Pixie-color.png",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Satyr.png",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Heck_Hound.png",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Immolate.png"
+      ],
+      "notes": "Read-only artwork review and held-out fight. Existing root claim covers Program.cs."
     }
   ]
 }

@@ -14,7 +14,7 @@ namespace ProjectMaelstrom.Utilities;
 
 /// <summary>Read-only queries on an existing frame. The caller owns the image.
 /// Game adapters supply appearance, labels and the evidence needed to act.</summary>
-internal static class MaelstromVision
+internal static partial class MaelstromVision
 {
     private static readonly Lazy<OcrEngine?> SharedEnglishOcr = new(() =>
         OcrEngine.TryCreateFromLanguage(new Language("en-US")) ??
