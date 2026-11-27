@@ -1030,6 +1030,8 @@ impl AutonomousGameEngine {
                 health_ratio: visual.health_ratio,
                 mana_ratio: visual.mana_ratio,
                 current_energy: self.cantrip_energy().0,
+                // VisualReflexInput has no qualified combat-fact source yet; adapters must not
+                // fabricate pips, hand, player or enemies from visual-only observations.
                 combat_pips: None,
                 combat_hand: None,
                 combat_player: None,

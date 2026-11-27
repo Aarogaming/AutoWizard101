@@ -382,6 +382,7 @@ impl CombatSessionOrchestrator {
 mod tests {
     use super::*;
     use crate::combat_turn_evaluator::{MagicSchool, SpellCardType};
+    use crate::domain_subsystem::{DomainSubsystem, PerceptionContext};
     use maelstrom_core::dispatch_supervisor::OperatingMode;
     use maelstrom_core::normalized_interaction::InteractionViewport;
 
@@ -437,6 +438,44 @@ mod tests {
         assert_eq!(orchestrator.phase(), CombatSessionPhase::Inactive);
         assert_eq!(orchestrator.current_round(), 0);
         assert!(orchestrator.receipts().is_empty());
+    }
+
+    #[test]
+    fn domain_subsystem_forwards_qualified_combat_facts_to_evaluator() {
+        let (mut orchestrator, supervisor) = setup_test_orchestrator();
+        let cards = sample_cards();
+        let player = sample_player();
+        let enemies = sample_enemies();
+        let pips = CombatPips::new(2, 0, 0);
+        let mut ctx = PerceptionContext {
+            now_ms: 0.0,
+            player_pose: None,
+            prompt_text: None,
+            in_combat: true,
+            is_loading: false,
+            health_ratio: Some(1.0),
+            mana_ratio: None,
+            current_energy: 0,
+            combat_pips: None,
+            combat_hand: None,
+            combat_player: None,
+            combat_enemies: None,
+            verified: true,
+        };
+
+        DomainSubsystem::step(&mut orchestrator, &ctx, &supervisor);
+        ctx.now_ms = 250.0;
+        DomainSubsystem::step(&mut orchestrator, &ctx, &supervisor);
+        assert_eq!(orchestrator.phase(), CombatSessionPhase::TurnReady);
+
+        ctx.now_ms = 260.0;
+        ctx.combat_pips = Some(&pips);
+        ctx.combat_hand = Some(&cards);
+        ctx.combat_player = Some(&player);
+        ctx.combat_enemies = Some(&enemies);
+        let stepped = DomainSubsystem::step(&mut orchestrator, &ctx, &supervisor);
+        assert_eq!(orchestrator.phase(), CombatSessionPhase::ExecutingActuation);
+        assert!(stepped.consumed_tick);
     }
 
     #[test]
