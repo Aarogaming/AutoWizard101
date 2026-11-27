@@ -201,8 +201,7 @@ public static class W101TelemetryBridge
             return null;
 
         // An aggregate school-pip count cannot populate the seven school-specific Rust fields.
-        // Keep that case and variable-cost spells on the native fallback.
-        if (player.SchoolPips > 0 || handCards.Any(c => c.IsDpp))
+        if (player.SchoolPips > 0)
             return null;
 
         castableCards = handCards.Where(c => c.IsCastable).ToList();
@@ -235,9 +234,21 @@ public static class W101TelemetryBridge
             },
             hand = castableCards.Select(c =>
             {
-                double baseDmg = c.SpellType == "Enchant"
-                    ? Math.Max(0.0, c.BaseDamage > 0 ? c.BaseDamage : c.BuffPercent)
-                    : (c.DoTRounds > 0 && c.DoTDamage > 0 ? c.DoTDamage : Math.Max(0.0, c.BaseDamage));
+                double baseDmg;
+                if (c.SpellType == "Enchant")
+                {
+                    baseDmg = Math.Max(0.0, c.BaseDamage > 0 ? c.BaseDamage : c.BuffPercent);
+                }
+                else if (c.IsDpp && c.DppMultiplier > 0)
+                {
+                    bool sameSchool = string.Equals(c.School, player.School, StringComparison.OrdinalIgnoreCase);
+                    int effectivePips = Math.Max(1, player.NormalPips + player.PowerPips * (sameSchool ? 2 : 1));
+                    baseDmg = c.DppMultiplier * effectivePips;
+                }
+                else
+                {
+                    baseDmg = c.DoTRounds > 0 && c.DoTDamage > 0 ? c.DoTDamage : Math.Max(0.0, c.BaseDamage);
+                }
                 if (baseDmg > 0 && c.SpellType == "Attack")
                     baseDmg += flatDamageBonus;
                 return new

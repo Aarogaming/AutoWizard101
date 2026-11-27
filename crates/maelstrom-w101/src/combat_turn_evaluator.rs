@@ -1056,16 +1056,17 @@ impl CombatTurnEvaluator {
                         .iter()
                         .all(|e| e.wards.iter().any(|&w| w >= 0.50));
                     let first_est = self.estimate_damage(card, &player.blades, alive_enemies[0]);
+                    let acc = card.accuracy.clamp(0.0, 1.0);
                     let score = if kills == alive_enemies.len() {
-                        25_000.0 + total_clamped - (card.pip_cost as f64) * 5.0
+                        25_000.0 + acc * 50.0 + total_clamped - (card.pip_cost as f64) * 5.0
                     } else if any_kill {
-                        11_000.0 + (kills as f64) * 2_000.0 + total_clamped
+                        11_000.0 + acc * 50.0 + (kills as f64) * 2_000.0 + total_clamped
                     } else if alive_enemies.len() >= 2 && !all_heavily_warded {
-                        4_000.0 + total_clamped
+                        4_000.0 + total_clamped * acc
                     } else if all_heavily_warded {
-                        total_clamped * 0.25
+                        total_clamped * acc * 0.25
                     } else {
-                        total_clamped
+                        total_clamped * acc
                     };
                     options.push(ScoredCombatOption {
                         decision: CombatDecision::PlayCard {
@@ -1184,16 +1185,17 @@ impl CombatTurnEvaluator {
                         .all(|e| e.wards.iter().any(|&w| w >= 0.50));
                     let first_est =
                         self.estimate_damage(&enchanted, &player.blades, alive_enemies[0]);
+                    let acc = enchanted.accuracy.clamp(0.0, 1.0);
                     let score = if kills == alive_enemies.len() {
-                        25_000.0 + total_clamped - (enchanted.pip_cost as f64) * 5.0
+                        25_000.0 + acc * 50.0 + total_clamped - (enchanted.pip_cost as f64) * 5.0
                     } else if any_kill {
-                        11_000.0 + (kills as f64) * 2_000.0 + total_clamped
+                        11_000.0 + acc * 50.0 + (kills as f64) * 2_000.0 + total_clamped
                     } else if alive_enemies.len() >= 2 && !all_heavily_warded {
-                        4_000.0 + total_clamped
+                        4_000.0 + total_clamped * acc
                     } else if all_heavily_warded {
-                        total_clamped * 0.25
+                        total_clamped * acc * 0.25
                     } else {
-                        total_clamped
+                        total_clamped * acc
                     };
                     options.push(ScoredCombatOption {
                         decision: CombatDecision::PlayCard {
