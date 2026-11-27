@@ -6853,7 +6853,7 @@
         "crates/maelstrom-w101/src/domain_subsystem.rs",
         "crates/maelstrom-w101/src/autonomous_game_engine.rs"
       ],
-      "notes": "Integration-only fix: add combat_* fields to PerceptionContext and populate with None; resolves pre-existing compile break in the merged branch. Full maelstrom-w101 suite green."
+      "notes": "Integration-only fix: add combat_* fields to PerceptionContext and populate with None; resolves pre-existing compile break in the merged branch. Full maelstrom-w101 suite green. Combat context facts are now forwarded by the DomainSubsystem adapter; engine ingest remains None until a qualified visual source exists."
     },
     {
       "task_id": "OFFLINE-GATES-01",
@@ -6919,7 +6919,7 @@
       "owned_paths": [
         "crates/maelstrom-w101/src/combat_farming_loop.rs"
       ],
-      "notes": "Separate observed duel exits from wins and keep the encounter budget bounded. Offline tests."
+      "notes": "Separate observed duel exits from wins and keep the encounter budget bounded. Offline tests. Combat farming DomainSubsystem adapter now forwards qualified context facts."
     },
     {
       "task_id": "AMBER-STACK-OUTCOMES-01",
