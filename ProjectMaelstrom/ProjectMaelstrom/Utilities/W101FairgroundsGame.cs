@@ -22,7 +22,7 @@ internal sealed record W101FairgroundsGame(string Id, string Name, string SceneP
     };
 
     /// <summary>Games the routine host can play (inspection games plus migrated proven players).</summary>
-    internal static W101FairgroundsGame? ForPlay(string id) => id switch { "potion-motion" => PotionMotion, "conjuration" => Conjuration, _ => ForInspection(id) };
+    internal static W101FairgroundsGame? ForPlay(string id) => id switch { "potion-motion" => PotionMotion, "conjuration" => Conjuration, "dueling-diego" => DuelingDiego, _ => ForInspection(id) };
 
     internal string Instructions => ScenePrefix + "Instructions";
     internal string Board => ScenePrefix + "Board";

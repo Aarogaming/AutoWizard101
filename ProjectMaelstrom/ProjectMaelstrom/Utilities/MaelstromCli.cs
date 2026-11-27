@@ -129,7 +129,7 @@ internal static class MaelstromCli
                     throw new ArgumentException("Only fairgrounds-visit accepts one Fairgrounds play option.");
                 playGame = name == "--play-skull-riders" ? W101FairgroundsGame.SkullRiders :
                     i + 1 < args.Length && W101FairgroundsGame.ForPlay(args[++i]) is { } chosen ? chosen :
-                    throw new ArgumentException("Choose one Fairgrounds game to play: potion-motion, conjuration, sorcery-stones, choo-choo-zoo, doodle-doug, skull-riders, or hot-shots.");
+                    throw new ArgumentException("Choose one Fairgrounds game to play: potion-motion, conjuration, dueling-diego, sorcery-stones, choo-choo-zoo, doodle-doug, skull-riders, or hot-shots.");
                 continue;
             }
             if (name is "--start-guided-dueling-diego" or "--finish-guided-dueling-diego")

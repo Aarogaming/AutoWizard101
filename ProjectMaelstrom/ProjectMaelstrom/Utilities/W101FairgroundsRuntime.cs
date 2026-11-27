@@ -24,8 +24,14 @@ internal static class W101FairgroundsRuntime
     {
         // One shared wrapper (tile, PLAY!, close/continue, Idle) for every game; Skull Riders adds its play loop.
         var playSkullRiders = playGame == W101FairgroundsGame.SkullRiders;
-        if (playGame is not null && (inspectGame is not null || captureDuelingDiego || capturePotionMotion || captureConjuration ||
-            sorceryHudReference is not null))
+        // Diego and Sorcery Stones keep their proven option sets (sprite pack; HUD reference + swaps); the routine host
+        // drives the cycle and calls their players as the round step.
+        var diegoViaRoutine = playGame == W101FairgroundsGame.DuelingDiego && captureDuelingDiego && diegoPlayPack is not null;
+        var sorceryViaRoutine = playGame == W101FairgroundsGame.SorceryStones && sorceryHudReference is not null && sorcerySwapCount > 0;
+        if (playGame == W101FairgroundsGame.DuelingDiego && !diegoViaRoutine)
+            throw new ArgumentException("Dueling Diego play requires --play-dueling-diego <sprite pack>.");
+        if (playGame is not null && (inspectGame is not null || captureDuelingDiego && !diegoViaRoutine || capturePotionMotion || captureConjuration ||
+            sorceryHudReference is not null && !sorceryViaRoutine))
             throw new ArgumentException("A Fairgrounds game play visit requires its own visit.");
         // Conjuration through the routine host: its proven matcher-backed full game is the round player.
         var playConjuration = playGame == W101FairgroundsGame.Conjuration;
