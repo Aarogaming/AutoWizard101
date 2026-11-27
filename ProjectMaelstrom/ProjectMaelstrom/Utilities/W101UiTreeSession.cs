@@ -11,9 +11,9 @@ internal sealed record W101UiTreeSessionClosed(string Reason, bool HookRestored,
 
 /// <summary>Client for tools/w101_ui_session.py: one Python worker and one attached client for many UI-tree
 /// reads, instead of a new process, attach, hook install and restore per read (about 2.1 s each in saved runs).
-/// UNREVIEWED: the worker is pinned as a candidate only. Starting it against a real client is refused until
-/// <see cref="ReviewedSha256"/> holds the owner-reviewed digest; tests use a fake worker with
-/// allowUnreviewed. Not wired into any live operation yet.
+/// Reviewed 2026-11-27 (docs/W101_UI_SESSION_REVIEW_20261127.md): the real worker starts only when its digest
+/// equals <see cref="ReviewedSha256"/>; allowUnreviewed runs fake workers only. Not wired into any live
+/// operation yet; a supervised live run measures it first.
 /// Each read result says sessionHookHeld=true and cleanupConfirmed=false while the session lives; only
 /// <see cref="CloseAsync"/> reports whether the hook was restored. Callers that need a confirmed cleanup per
 /// read must keep using <see cref="W101UiTreeOperation"/>.</summary>
@@ -22,9 +22,11 @@ internal sealed class W101UiTreeSession : IAsyncDisposable
     internal const string WorkerFileName = "w101_ui_session.py";
     internal const string SessionVersion = "w101-ui-session-v1";
     /// <summary>Digest of the worker as written; a test fails if the file changes without updating it.</summary>
-    internal const string CandidateSha256 = "95158ffb1ae6cb0b20cb94cf09b98a80dfcc05f582214260c2b1c891f354f9bf";
-    /// <summary>Set to the reviewed digest after owner review; until then only fake workers may run.</summary>
-    internal static readonly string? ReviewedSha256 = null;
+    internal const string CandidateSha256 = "63697ce42f454aa4fb83e1f9a07613911df586746e382e21e7fe982fa0d5c70c";
+    /// <summary>The reviewed digest (docs/W101_UI_SESSION_REVIEW_20261127.md, owner-delegated review). A changed
+    /// worker no longer matches and is refused until it is reviewed and re-pinned.</summary>
+    internal static readonly string? ReviewedSha256 = "63697ce42f454aa4fb83e1f9a07613911df586746e382e21e7fe982fa0d5c70c";
+    internal const int MaximumIdleSeconds = 120;
     private static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(8);
 
@@ -47,10 +49,13 @@ internal sealed class W101UiTreeSession : IAsyncDisposable
     internal static async Task<W101UiTreeSession> StartAsync(string python, string worker, string directory, JsonObject template,
         int idleSeconds, bool allowUnreviewed, CancellationToken token)
     {
+        // allowUnreviewed exists for fake workers in tests only: it never runs the real worker file.
+        if (allowUnreviewed && Path.GetFileName(worker).Equals(WorkerFileName, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The real session worker always requires the reviewed digest.");
         if (!allowUnreviewed && (ReviewedSha256 is null ||
             !GameExperiments.Digest(worker).Equals(ReviewedSha256, StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidOperationException("The UI-tree session worker has not been reviewed. Use W101UiTreeOperation for live reads.");
-        if (idleSeconds is < 1 or > 600) throw new ArgumentOutOfRangeException(nameof(idleSeconds));
+            throw new InvalidOperationException("The UI-tree session worker does not match its reviewed digest. Use W101UiTreeOperation for live reads.");
+        if (idleSeconds is < 1 or > MaximumIdleSeconds) throw new ArgumentOutOfRangeException(nameof(idleSeconds));
         Directory.CreateDirectory(directory);
         var info = new ProcessStartInfo(python)
         {
@@ -93,10 +98,14 @@ internal sealed class W101UiTreeSession : IAsyncDisposable
     {
         if (_closed is not null) throw new InvalidOperationException($"The session has ended ({_closed.Reason}).");
         var runId = request["runId"]?.GetValue<string>() ?? throw new ArgumentException("A read needs a runId.", nameof(request));
+        // A read never waits longer than its own window plus its setup budget and a margin.
+        var budget = (request["durationSeconds"]?.GetValue<int>() ?? 60) + (request["timeoutSeconds"]?.GetValue<int>() ?? 30) + 15;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(budget, 1, 120)));
         await SendAsync(new JsonObject { ["op"] = "observe", ["request"] = request.DeepClone() }).ConfigureAwait(false);
         while (true)
         {
-            var message = await ReceiveAsync(token).ConfigureAwait(false)
+            var message = await ReceiveAsync(deadline.Token).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("The session worker exited during a read.");
             switch (message["op"]?.GetValue<string>())
             {

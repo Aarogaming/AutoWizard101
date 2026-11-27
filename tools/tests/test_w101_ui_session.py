@@ -100,10 +100,12 @@ class BlockingStdin:
         return b""
 
 
-def run(stdin, client, identity=lambda _: True, stop=lambda: False):
-    out = io.StringIO()
+def run(
+    stdin, client, identity=lambda _: True, stop=lambda: False, factory=None, out=None
+):
+    out = out or io.StringIO()
     closed = session.run_session(
-        stdin, out, lambda _: client, identity, stop, lambda: None
+        stdin, out, factory or (lambda _: client), identity, stop, lambda: None
     )
     return closed, [json.loads(line) for line in out.getvalue().splitlines()]
 
@@ -264,6 +266,113 @@ class SessionTests(unittest.TestCase):
                 )
                 self.assertEqual("unknown-message", closed["reason"])
                 self.assertTrue(closed["hookRestored"])
+
+
+class PartialOpen(Client):
+    """Writes part of the hook, then fails: the reviewed scope must still be restored."""
+
+    def __init__(self, fail_close=False):
+        super().__init__(fail_close)
+        self.touched = False
+
+    async def open(self):
+        self.opens += 1
+        self.touched = True
+        raise OSError("hook setup failed half way")
+
+    async def close(self):
+        await super().close()
+        self.touched = False
+
+
+class BrokenOut(io.StringIO):
+    """A parent that disappears: stdout fails after the ready line."""
+
+    def __init__(self):
+        super().__init__()
+        self.lines = 0
+
+    def write(self, value):
+        self.lines += 1
+        if self.lines > 2:
+            raise BrokenPipeError("parent gone")
+        return super().write(value)
+
+
+class ReviewFindingTests(unittest.TestCase):
+    def test_a_failed_attach_restores_its_partial_hook_immediately(self):
+        made = []
+
+        def factory(_):
+            made.append(PartialOpen())
+            return made[-1]
+
+        closed, out = run(
+            lines(
+                opening(),
+                dict(op="observe", request=request("a")),
+                dict(op="observe", request=request("d")),
+                dict(op="close"),
+            ),
+            None,
+            factory=factory,
+        )
+        self.assertEqual(
+            2, len(made)
+        )  # each failed attach starts a fresh client next time
+        for client in made:
+            self.assertEqual(1, client.closes)
+            self.assertFalse(client.touched)
+        for r in results(out):
+            self.assertNotEqual("observed", r["status"])
+            self.assertFalse(r["sessionHookHeld"])
+            self.assertTrue(r["cleanupConfirmed"])
+        self.assertTrue(closed["hookRestored"])
+
+    def test_a_failed_restore_after_a_failed_attach_is_reported(self):
+        closed, out = run(
+            lines(
+                opening(), dict(op="observe", request=request("a")), dict(op="close")
+            ),
+            PartialOpen(fail_close=True),
+        )
+        r = results(out)[0]
+        self.assertEqual("cleanup_failed", r["status"])
+        self.assertFalse(r["cleanupConfirmed"])
+        self.assertFalse(r["hookRestored"])
+
+    def test_a_broken_stdout_still_restores_the_hook(self):
+        client = Client()
+        with self.assertRaises(BrokenPipeError):
+            run(
+                lines(opening(), dict(op="observe", request=request("a"))),
+                client,
+                out=BrokenOut(),
+            )
+        self.assertEqual((1, 1), (client.opens, client.closes))
+
+    def test_idle_limit_is_two_minutes(self):
+        session.validate_opening(opening(idle=120))
+        with self.assertRaises(ValueError):
+            session.validate_opening(opening(idle=121))
+
+    def test_trace_output_is_bounded_per_read(self):
+        client = Client()
+        original = ui.MAX_TRACE_BYTES
+        ui.MAX_TRACE_BYTES = 10
+        try:
+            closed, out = run(
+                lines(
+                    opening(),
+                    dict(op="observe", request=request("a")),
+                    dict(op="close"),
+                ),
+                client,
+            )
+        finally:
+            ui.MAX_TRACE_BYTES = original
+        self.assertNotEqual("observed", results(out)[0]["status"])
+        self.assertTrue(closed["hookRestored"])
 
 
 if __name__ == "__main__":

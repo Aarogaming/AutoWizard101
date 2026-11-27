@@ -47,14 +47,23 @@ public sealed class W101UiTreeSessionTests(ITestOutputHelper output)
     {
         var worker = TestRepository.Combine("tools", W101UiTreeSession.WorkerFileName);
         Assert.Equal(W101UiTreeSession.CandidateSha256, GameExperiments.Digest(worker));
-        Assert.Null(W101UiTreeSession.ReviewedSha256);   // flips only after owner review
+        Assert.Equal(W101UiTreeSession.CandidateSha256, W101UiTreeSession.ReviewedSha256);
     }
 
     [Fact]
-    public async Task AnUnreviewedWorkerIsRefusedWithoutStartingAnything()
+    public async Task TheRealWorkerNeedsItsReviewedDigestAndNeverRunsUnreviewed()
     {
         var worker = TestRepository.Combine("tools", W101UiTreeSession.WorkerFileName);
+        // The review bypass is for fakes only: naming the real worker with it is refused before any process starts.
         await Assert.ThrowsAsync<InvalidOperationException>(() => W101UiTreeSession.StartAsync(
+            "python-not-run.exe", worker, Folder(), Request('a'), 30, allowUnreviewed: true, CancellationToken.None));
+        // A changed copy of the worker no longer matches the reviewed digest.
+        var changed = Path.Combine(Folder(), W101UiTreeSession.WorkerFileName);
+        File.WriteAllText(changed, File.ReadAllText(worker) + "\n# edited\n");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => W101UiTreeSession.StartAsync(
+            "python-not-run.exe", changed, Folder(), Request('a'), 30, allowUnreviewed: false, CancellationToken.None));
+        // The reviewed file passes the review check (the start itself fails on the missing interpreter).
+        await Assert.ThrowsAnyAsync<System.ComponentModel.Win32Exception>(() => W101UiTreeSession.StartAsync(
             "python-not-run.exe", worker, Folder(), Request('a'), 30, allowUnreviewed: false, CancellationToken.None));
     }
 

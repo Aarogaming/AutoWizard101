@@ -37,7 +37,7 @@ import w101_ui_tree as tree  # noqa: E402
 
 SESSION_VERSION = "w101-ui-session-v1"
 MAX_LINE = 32768
-MAX_IDLE_SECONDS = 600
+MAX_IDLE_SECONDS = 120
 MAX_SESSION_SECONDS = 3600
 MAX_READS = 10000
 SHUTDOWN_SECONDS = 3
@@ -56,12 +56,14 @@ class SessionClient:
     """One reviewed UiClient held open across reads. `observe` closes its client after every read;
     here that close only ends the read, and `shutdown` restores the hook."""
 
-    _own = ("_inner", "opened", "reads")
+    _own = ("_inner", "opened", "reads", "failed", "restore_failed")
 
     def __init__(self, inner):
         object.__setattr__(self, "_inner", inner)
         object.__setattr__(self, "opened", False)
         object.__setattr__(self, "reads", 0)
+        object.__setattr__(self, "failed", False)
+        object.__setattr__(self, "restore_failed", False)
 
     def __getattr__(self, name):
         return getattr(self._inner, name)
@@ -73,8 +75,20 @@ class SessionClient:
             setattr(self._inner, name, value)
 
     async def open(self):
+        if self.failed:
+            raise ValueError("Session client already failed")
         if not self.opened:
-            await self._inner.open()
+            try:
+                await self._inner.open()
+            except BaseException:
+                # The reviewed scope marks itself touched before writing, so a failed open may
+                # leave partial hook bytes: restore them now, exactly as a single-shot read does.
+                object.__setattr__(self, "failed", True)
+                try:
+                    await asyncio.wait_for(self._inner.close(), SHUTDOWN_SECONDS)
+                except BaseException:
+                    object.__setattr__(self, "restore_failed", True)
+                raise
             object.__setattr__(self, "opened", True)
         object.__setattr__(self, "reads", self.reads + 1)
 
@@ -94,7 +108,7 @@ def validate_opening(opening):
         raise ValueError("Unsupported session version")
     idle = opening.get("idleSeconds")
     if type(idle) is not int or not 1 <= idle <= MAX_IDLE_SECONDS:
-        raise ValueError("Bound the idle timeout to 1 through 600 seconds")
+        raise ValueError("Bound the idle timeout to 1 through 120 seconds")
     template = tree.validate_request(opening.get("request"))
     if any(template.get(name) for name in REFUSED_CONTEXTS):
         raise ValueError("Pose and resource contexts are not available in a session")
@@ -133,8 +147,15 @@ class Session:
             self.prepare()
             self.client = SessionClient(self.factory(self.template["target"]))
 
+        written = 0
+
         async def emit(value):
-            await self.write(dict(op="event", runId=run_id, value=value))
+            nonlocal written
+            line = dict(op="event", runId=run_id, value=value)
+            written += len(json.dumps(line, allow_nan=False))
+            if written > tree.MAX_TRACE_BYTES:
+                raise ValueError("Trace budget exceeded")
+            await self.write(line)
 
         result = await tree.observe(
             request,
@@ -144,13 +165,20 @@ class Session:
             emit,
             prepare=lambda: None,
         )
-        held = self.client.opened
+        client = self.client
+        held = client.opened
+        if client.failed:
+            # The attach failed and was undone; a later read starts from a fresh client.
+            self.client = None
+        restored = not client.restore_failed and result.get("cleanupConfirmed", False)
         result.update(
-            hookRestored=False if held else result.get("hookRestored", False),
+            hookRestored=False if held else restored,
             sessionHookHeld=held,
-            cleanupConfirmed=False if held else result.get("cleanupConfirmed", False),
-            sessionReads=self.client.reads,
+            cleanupConfirmed=False if held else restored,
+            sessionReads=client.reads,
         )
+        if client.restore_failed:
+            result.update(status="cleanup_failed", code="ui-restoration-unconfirmed")
         await self.write(dict(op="result", runId=run_id, result=result))
 
     async def shutdown(self, reason):
@@ -162,12 +190,15 @@ class Session:
             reads = self.client.reads
             try:
                 await asyncio.wait_for(self.client.shutdown(), SHUTDOWN_SECONDS)
-            except Exception:
+            except BaseException:
                 restored = False
         self.closed = dict(
             op="closed", reason=reason, hookRestored=restored, reads=reads
         )
-        await self.write(self.closed)
+        try:
+            await self.write(self.closed)
+        except Exception:
+            pass  # the parent may be gone; the restore above has already run
         return self.closed
 
 
@@ -242,7 +273,12 @@ def run_session(stdin, stdout, factory, identity, stop, prepare):
         await write(dict(op="ready", sessionVersion=SESSION_VERSION))
         queue = asyncio.Queue()
         start_reader(stdin, asyncio.get_running_loop(), queue)
-        return await serve(session, queue)
+        try:
+            return await serve(session, queue)
+        except BaseException:
+            # Any failure (a broken stdout, an interrupt) still restores the hook first.
+            await session.shutdown("worker-error")
+            raise
 
     return asyncio.run(main())
 
@@ -273,7 +309,10 @@ def main():
             raw = self.stream.readline(limit)
             if self.first:
                 self.first = False
-                holder["template"] = json.loads(raw).get("request", {})
+                opening = json.loads(raw) if raw else {}
+                holder["template"] = (
+                    opening.get("request", {}) if isinstance(opening, dict) else {}
+                )
             return raw
 
     run_session(
