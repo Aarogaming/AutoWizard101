@@ -1616,3 +1616,37 @@ fn test_pierce_reduces_wards_then_school_resistance() {
     // 0.60 gear + 0.20 card = 0.80 total pierce -> 0.50 ward + 0.30 resist = 0.0 -> 100.0
     assert!((pierce_eval.estimate_damage(&card_pierce, &[], &target) - 100.0).abs() < 1e-6);
 }
+
+#[test]
+fn test_higher_accuracy_lethal_beats_lower_accuracy_lethal_at_same_cost() {
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Storm, 0.0);
+    let pips = CombatPips::new(2, 0, 0);
+    let player = CombatantState::new(4, "Diviner", MagicSchool::Storm, 1000.0);
+    let enemy = CombatantState::new(0, "Mob", MagicSchool::Myth, 100.0);
+    let hand = vec![
+        CombatCardCandidate::new(
+            0,
+            "Storm Snake",
+            MagicSchool::Storm,
+            1,
+            SpellCardType::DamageSingle,
+        )
+        .with_damage(110.0)
+        .with_accuracy(0.70),
+        CombatCardCandidate::new(
+            1,
+            "Sun Serpent TC",
+            MagicSchool::Storm,
+            1,
+            SpellCardType::DamageSingle,
+        )
+        .with_damage(110.0)
+        .with_accuracy(0.95),
+    ];
+
+    let decision = evaluator.evaluate_turn(&pips, &hand, &player, &[enemy]);
+    match decision {
+        CombatDecision::PlayCard { spell_name, .. } => assert_eq!(spell_name, "Sun Serpent TC"),
+        other => panic!("expected higher-accuracy lethal Sun Serpent TC, got {other:?}"),
+    }
+}

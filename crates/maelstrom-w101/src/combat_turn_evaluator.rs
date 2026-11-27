@@ -190,6 +190,10 @@ impl SpellementTier {
 }
 
 /// Candidate spell card in hand.
+fn default_accuracy() -> f64 {
+    1.0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CombatCardCandidate {
     pub slot_index: usize,
@@ -206,6 +210,8 @@ pub struct CombatCardCandidate {
     pub spellement_tier: Option<SpellementTier>,
     #[serde(default)]
     pub pierce: f64,
+    #[serde(default = "default_accuracy")]
+    pub accuracy: f64,
 }
 
 impl CombatCardCandidate {
@@ -230,11 +236,17 @@ impl CombatCardCandidate {
             is_pet_will_cast: false,
             spellement_tier: None,
             pierce: 0.0,
+            accuracy: 1.0,
         }
     }
 
     pub fn with_pierce(mut self, pierce: f64) -> Self {
         self.pierce = pierce.clamp(0.0, 1.0);
+        self
+    }
+
+    pub fn with_accuracy(mut self, accuracy: f64) -> Self {
+        self.accuracy = accuracy.clamp(0.0, 1.0);
         self
     }
 
@@ -1084,10 +1096,11 @@ impl CombatTurnEvaluator {
                         let has_heavy_ward = enemy.wards.iter().any(|&w| w >= 0.50);
                         let enemy_low_hp_bonus =
                             (1.0 - (enemy.current_health / enemy.max_health.max(1.0))) * 10.0;
+                        let acc = card.accuracy.clamp(0.0, 1.0);
                         let score = if is_lethal {
-                            10_000.0 - (card.pip_cost as f64) * 5.0 + clamped * 0.001
+                            10_000.0 + acc * 50.0 - (card.pip_cost as f64) * 5.0 + clamped * 0.001
                         } else if require_dot && card.card_type == SpellCardType::DamageOverTime {
-                            8_000.0 + card.base_damage + enemy_low_hp_bonus
+                            8_000.0 + card.base_damage * acc + enemy_low_hp_bonus
                         } else {
                             let ward_factor = if has_heavy_ward && card.pip_cost >= 3 {
                                 0.15
@@ -1099,7 +1112,7 @@ impl CombatTurnEvaluator {
                             } else {
                                 0.0
                             };
-                            clamped * ward_factor
+                            clamped * acc * ward_factor
                                 + ward_pop_bonus
                                 + enemy_low_hp_bonus
                                 + 0.01 * card.base_damage

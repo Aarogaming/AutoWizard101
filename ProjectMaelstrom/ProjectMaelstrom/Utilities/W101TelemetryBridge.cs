@@ -255,6 +255,7 @@ public static class W101TelemetryBridge
                     is_pet_will_cast = false,
                     spellement_tier = (object?)null,
                     pierce = Math.Clamp(c.PiercePercent / 100.0, 0.0, 1.0),
+                    accuracy = Math.Clamp(c.Accuracy / 100.0, 0.0, 1.0),
                 };
             }).ToArray(),
             player = ToRustCombatant(player),
