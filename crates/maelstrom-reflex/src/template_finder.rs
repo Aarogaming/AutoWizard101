@@ -258,6 +258,132 @@ pub fn find_template_bgra(
     best
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PixelRect {
+    pub left: usize,
+    pub top: usize,
+    pub right: usize,
+    pub bottom: usize,
+}
+
+impl PixelRect {
+    pub fn width(self) -> usize {
+        self.right.saturating_sub(self.left)
+    }
+    pub fn height(self) -> usize {
+        self.bottom.saturating_sub(self.top)
+    }
+}
+
+/// Zero-GDI connected-component button-row locator over raw BGRA frame slices.
+pub fn find_button_rows_bgra<F>(
+    frame_bgra: &[u8],
+    width: usize,
+    height: usize,
+    button_count: usize,
+    matches_interior: F,
+) -> Vec<Vec<PixelRect>>
+where
+    F: Fn(u8, u8, u8, u8) -> bool,
+{
+    if !(2..=16).contains(&button_count)
+        || width < 4
+        || height < 4
+        || frame_bgra.len() < width * height * 4
+    {
+        return Vec::new();
+    }
+    let step = (width + 959) / 960;
+    let w = (width + step - 1) / step;
+    let h = (height + step - 1) / step;
+    let mut mask = vec![false; w * h];
+    for y in 0..h {
+        let sy = y * step;
+        for x in 0..w {
+            let idx = (sy * width + x * step) * 4;
+            mask[y * w + x] = matches_interior(
+                frame_bgra[idx + 2],
+                frame_bgra[idx + 1],
+                frame_bgra[idx],
+                frame_bgra[idx + 3],
+            );
+        }
+    }
+
+    let mut boxes = Vec::new();
+    let mut queue = Vec::new();
+    for i in 0..mask.len() {
+        if !mask[i] {
+            continue;
+        }
+        mask[i] = false;
+        queue.clear();
+        queue.push(i);
+        let (mut left, mut top, mut right, mut bottom, mut count) = (w, h, 0, 0, 0usize);
+        let mut head = 0;
+        while head < queue.len() {
+            let n = queue[head];
+            head += 1;
+            let (x, y) = (n % w, n / w);
+            left = left.min(x);
+            right = right.max(x);
+            top = top.min(y);
+            bottom = bottom.max(y);
+            count += 1;
+            if x > 0 && mask[n - 1] {
+                mask[n - 1] = false;
+                queue.push(n - 1);
+            }
+            if x + 1 < w && mask[n + 1] {
+                mask[n + 1] = false;
+                queue.push(n + 1);
+            }
+            if y > 0 && mask[n - w] {
+                mask[n - w] = false;
+                queue.push(n - w);
+            }
+            if y + 1 < h && mask[n + w] {
+                mask[n + w] = false;
+                queue.push(n + w);
+            }
+        }
+        let bw = right - left + 1;
+        let bh = bottom - top + 1;
+        if bh >= 3 && bw >= 2 * bh && bw <= 9 * bh && (count as f64) >= (bw * bh) as f64 * 0.55 {
+            boxes.push(PixelRect {
+                left: left * step,
+                top: top * step,
+                right: ((right + 1) * step).min(width),
+                bottom: ((bottom + 1) * step).min(height),
+            });
+        }
+    }
+
+    let mut rows = Vec::new();
+    for &first in &boxes {
+        let mut row: Vec<PixelRect> = boxes
+            .iter()
+            .copied()
+            .filter(|r| {
+                r.left >= first.left
+                    && r.right <= first.left + first.width() * (button_count + 1)
+                    && r.top.abs_diff(first.top) <= first.height() / 3
+                    && r.width().abs_diff(first.width()) <= first.width() / 4
+                    && r.height().abs_diff(first.height()) <= first.height() / 3
+            })
+            .collect();
+        row.sort_by_key(|r| r.left);
+        if row.len() == button_count
+            && row
+                .windows(2)
+                .all(|p| p[1].left >= p[0].right && p[1].left - p[0].right < first.width() / 2)
+        {
+            rows.push(row);
+        }
+    }
+    rows
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NormRect {
     pub x: f32,

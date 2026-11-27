@@ -17,6 +17,7 @@ pub mod capability_token;
 pub mod combat_round;
 pub mod costmap;
 pub mod costmap_kinematics;
+pub mod data_hub;
 pub mod dispatch_supervisor;
 pub mod goap;
 pub mod kinematics;
@@ -45,9 +46,7 @@ pub use costmap_kinematics::{
 pub use dispatch_supervisor::{
     DispatchSnapshot, DispatchState, DispatchSupervisor, OperatingMode, PauseTrigger,
 };
-pub use locomotion_streamer::{
-    LocomotionKey, LocomotionPhase, LocomotionStep, LocomotionStreamer,
-};
+pub use locomotion_streamer::{LocomotionKey, LocomotionPhase, LocomotionStep, LocomotionStreamer};
 pub use mimicry::{
     GenericAutoCardSynthesizer, GenericDemoSample, GenericDemonstrationTrace, ObservationSnapshot,
 };
@@ -64,11 +63,13 @@ pub use routine_graph::{
 };
 pub use safety_veto::{SafetyVetoFilter, SafetyVetoOutcome, SafetyVetoReason, SafetyVetoStats};
 pub use spline_path::{
-    path_length, plan_corridor_speed_profile, plan_speed_profile, smooth_polyline, CorridorWaypoint,
-    SpeedProfileSample,
+    path_length, plan_corridor_speed_profile, plan_speed_profile, smooth_polyline,
+    CorridorWaypoint, SpeedProfileSample,
 };
 pub use trajectory_streamer::{MotionIntent, StreamStep, StreamerPhase, TrajectoryStreamer};
-pub use viewport_grid::{GridPane3x3, NormalizedPoint, NormalizedRect, ViewFidelity, ViewportScaler};
+pub use viewport_grid::{
+    GridPane3x3, NormalizedPoint, NormalizedRect, ViewFidelity, ViewportScaler,
+};
 
 /// School theme determining card frame styling, syntax accents, and IDE filtering.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
