@@ -38,7 +38,8 @@ Plus the tests for the code you changed (commands: `AGENTS.md`, "How to run the 
 exactly what you commit (the pre-commit hook runs it; to run it yourself first):
 
 ```text
-python tools/local_gate.py --staged --auto --full
+python tools/local_gate.py --staged --auto --affected   # what the hook runs
+python tools/local_gate.py --head --full                # everything, before handing back
 ```
 
 ## Report block

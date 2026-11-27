@@ -220,6 +220,117 @@ class LocalGateTests(unittest.TestCase):
             local_gate.git_output = original
         self.assertEqual(["bbb2222"], [m["commit"] for m in missing])
 
+    def _tree(self, files):
+        import tempfile
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text, encoding="utf-8")
+        return root
+
+    def test_rust_tests_the_changed_crate_and_its_dependents_only(self):
+        root = self._tree(
+            {
+                "crates/core/Cargo.toml": '[package]\nname = "m-core"\n',
+                "crates/w101/Cargo.toml": '[package]\nname = "m-w101"\n[dependencies]\nm-core = { path = "../core" }\n',
+                "crates/plat/Cargo.toml": '[package]\nname = "m-plat"\n[dependencies]\nm-w101 = { path = "../w101" }\n',
+                "crates/ide/Cargo.toml": '[package]\nname = "m-ide"\n',
+            }
+        )
+        self.assertEqual(
+            ["m-plat", "m-w101"],
+            local_gate.affected_rust(["crates/w101/src/lib.rs"], root),
+        )
+        self.assertEqual(
+            ["m-ide"], local_gate.affected_rust(["crates/ide/src/a.rs"], root)
+        )
+        # core feeds w101 and plat; with ide untouched that is still a subset, not everything
+        self.assertEqual(
+            ["m-core", "m-plat", "m-w101"],
+            local_gate.affected_rust(["crates/core/src/x.rs"], root),
+        )
+        for workspace in ("Cargo.lock", "MaelstromNavigation/rust/x.rs"):
+            self.assertEqual(
+                local_gate.ALL_TESTS, local_gate.affected_rust([workspace], root)
+            )
+
+    def test_python_tests_the_changed_tool_and_its_importers_only(self):
+        files = {f"tools/tests/test_other{i}.py": "import os\n" for i in range(6)}
+        files.update(
+            {
+                "tools/thing.py": "x = 1\n",
+                "tools/tests/test_thing.py": "import thing\n",
+                "tools/tests/test_user.py": "from thing import x\n",
+            }
+        )
+        root = self._tree(files)
+        self.assertEqual(
+            ["test_thing.py", "test_user.py"],
+            local_gate.affected_python(["tools/thing.py"], root),
+        )
+        self.assertEqual([], local_gate.affected_python(["tools/untested.py"], root))
+        self.assertEqual(
+            local_gate.ALL_TESTS,
+            local_gate.affected_python(["tools/fixtures/a.json"], root),
+        )
+
+    def test_dotnet_tests_classes_that_mention_a_changed_type(self):
+        root = self._tree(
+            {
+                "ProjectMaelstrom/ProjectMaelstrom/Utilities/Planner.cs": "internal sealed record TurnPlan(int A);\ninternal static class Planner {}\n",
+                "ProjectMaelstrom/ProjectMaelstrom.Tests/PlannerTests.cs": "public sealed class PlannerTests { TurnPlan p; }\n",
+                "ProjectMaelstrom/ProjectMaelstrom.Tests/MatrixTests.cs": "public sealed class MatrixTests { Planner q; }\n",
+                "ProjectMaelstrom/ProjectMaelstrom.Tests/OtherTests.cs": "public sealed class OtherTests { }\n",
+            }
+        )
+        self.assertEqual(
+            ["MatrixTests", "PlannerTests"],
+            local_gate.affected_dotnet(
+                ["ProjectMaelstrom/ProjectMaelstrom/Utilities/Planner.cs"], root
+            ),
+        )
+        self.assertEqual(
+            ["OtherTests"],
+            local_gate.affected_dotnet(
+                ["ProjectMaelstrom/ProjectMaelstrom.Tests/OtherTests.cs"], root
+            ),
+        )
+        self.assertEqual(
+            local_gate.ALL_TESTS,
+            local_gate.affected_dotnet(
+                ["ProjectMaelstrom/ProjectMaelstrom/Resources/a.json"], root
+            ),
+        )
+        self.assertEqual(
+            local_gate.ALL_TESTS,
+            local_gate.affected_dotnet(
+                ["ProjectMaelstrom/ProjectMaelstrom/Utilities/Gone.cs"], root
+            ),
+        )
+
+    def test_selected_tests_become_targeted_commands(self):
+        out = Path("C:/tmp")
+        rust, _ = local_gate.commands("rust", False, out, tests=["m-a", "m-b"])
+        self.assertEqual(
+            ["cargo", "test", "--offline", "--no-fail-fast", "-p", "m-a", "-p", "m-b"],
+            rust[0],
+        )
+        dotnet, _ = local_gate.commands("dotnet", False, out, tests=["PlannerTests"])
+        self.assertIn("FullyQualifiedName~.PlannerTests.", dotnet[-1])
+        self.assertEqual("test", dotnet[-1][1])
+        build_only, _ = local_gate.commands("dotnet", False, out, tests=[])
+        self.assertEqual("build", build_only[-1][1])
+        python, _ = local_gate.commands("python", False, out, tests=["test_a.py"])
+        self.assertEqual(2, len(python))
+        self.assertEqual("test_a.py", python[1][-1])
+        everything, _ = local_gate.commands(
+            "rust", False, out, tests=local_gate.ALL_TESTS
+        )
+        self.assertIn("--workspace", everything[0])
+
     def test_auto_needs_staged(self):
         with self.assertRaises(SystemExit):
             local_gate.main(["--auto"])

@@ -33,11 +33,13 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,18 +47,25 @@ CHECKS = ("rust", "dotnet", "python", "board", "claims", "response", "encoding")
 TEST_PROJECT = "ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj"
 
 
-def commands(check, full, out_dir, restore=False):
-    """The command lines (and extra environment) for one check."""
+def commands(check, full, out_dir, restore=False, tests=None):
+    """The command lines (and extra environment) for one check. `tests` (--affected) narrows the test
+    run: ALL_TESTS runs every test like --full, a list runs those tests, an empty list builds only.
+    """
+    if tests == ALL_TESTS:
+        full, tests = True, None
     if check == "rust":
         env = {
             "CARGO_BUILD_JOBS": "2",
             "CARGO_TARGET_DIR": str(out_dir / "cargo-target"),
         }
-        verb = (
-            ["test", "--workspace", "--offline", "--no-fail-fast"]
-            if full
-            else ["check", "--workspace", "--offline", "--all-targets"]
-        )
+        if full:
+            verb = ["test", "--workspace", "--offline", "--no-fail-fast"]
+        elif tests:
+            verb = ["test", "--offline", "--no-fail-fast"]
+            for package in tests:
+                verb += ["-p", package]
+        else:
+            verb = ["check", "--workspace", "--offline", "--all-targets"]
         return [["cargo", *verb]], env
     if check == "dotnet":
         env = {"DOTNET_PROCESSOR_COUNT": "2"}
@@ -69,10 +78,14 @@ def commands(check, full, out_dir, restore=False):
             "-warnaserror",
             f"-p:BaseOutputPath={out_dir / 'dotnet-bin'}{os.sep}",
         ]
-        verb = "test" if full else "build"
+        run_tests = full or bool(tests)
+        verb = "test" if run_tests else "build"
+        if tests and not full:
+            # FullyQualifiedName contains ".Class." for every test method of that class.
+            common += ["--filter", "|".join(f"FullyQualifiedName~.{c}." for c in tests)]
         # A fresh checkout (--head) has no restore output yet: restore first (from the local cache).
         steps = [["dotnet", "restore", TEST_PROJECT]] if restore else []
-        if full:
+        if run_tests:
             # The FFI tests load target/release/maelstrom_ffi.dll, which the project copies only when it
             # exists. Build it once into the shared output folder (incremental across runs) and copy it
             # into the checkout, so they run instead of failing for want of the library.
@@ -96,6 +109,22 @@ def commands(check, full, out_dir, restore=False):
         # Compile every tool first: a syntax error in a script no test imports still fails the gate.
         steps = [[sys.executable, "-m", "compileall", "-q", "tools"]]
         env = {}
+        if tests is not None and not full:
+            # Targeted: one discover per affected test file (none: compile only).
+            for name in tests:
+                steps.append(
+                    [
+                        sys.executable,
+                        "-m",
+                        "unittest",
+                        "discover",
+                        "-s",
+                        "tools/tests",
+                        "-p",
+                        name,
+                    ]
+                )
+            return steps, env
         if full:
             # tools/mn_ffi.py loads target/debug/maelstrom_navigation.dll; build it in --full
             # so the ctypes bridge tests run instead of skipping on a fresh checkout.
@@ -158,6 +187,128 @@ def area_checks(paths):
         checks.append("python")
     checks.append("encoding")
     return checks
+
+
+ALL_TESTS = "all"
+WORKSPACE_FILES = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
+TESTS_PREFIX = "ProjectMaelstrom/ProjectMaelstrom.Tests/"
+DECLARED_TYPE = re.compile(
+    r"\b(?:class|record|struct|enum|interface)\s+([A-Z][A-Za-z0-9_]*)"
+)
+DECLARED_CLASS = re.compile(r"\bclass\s+([A-Z][A-Za-z0-9_]*)")
+MAX_TEST_CLASSES = 80
+
+
+def affected_rust(changed, cwd):
+    """Packages to test: the changed crates and every crate that depends on them (ALL_TESTS when the
+    workspace files, Rust outside crates/ or every crate is affected)."""
+    if any(
+        p in WORKSPACE_FILES or (p.endswith(".rs") and not p.startswith("crates/"))
+        for p in changed
+    ):
+        return ALL_TESTS
+    dirs = {
+        p.split("/")[1]
+        for p in changed
+        if p.startswith("crates/") and p.count("/") >= 2
+    }
+    if not dirs:
+        return []
+    crates = {}
+    for manifest in Path(cwd, "crates").glob("*/Cargo.toml"):
+        data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        deps = set()
+        for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+            for spec in data.get(section, {}).values():
+                if isinstance(spec, dict) and str(spec.get("path", "")).startswith(
+                    "../"
+                ):
+                    deps.add(spec["path"][3:].strip("/"))
+        crates[manifest.parent.name] = (data["package"]["name"], deps)
+    affected = {d for d in dirs if d in crates}
+    if affected != dirs:
+        return ALL_TESTS  # a crate was added or removed
+    grew = True
+    while grew:
+        grew = False
+        for folder, (_, deps) in crates.items():
+            if folder not in affected and deps & affected:
+                affected.add(folder)
+                grew = True
+    return (
+        ALL_TESTS if affected == set(crates) else sorted(crates[d][0] for d in affected)
+    )
+
+
+def affected_python(changed, cwd):
+    """Test files to run: changed tests plus tests importing a changed tool (ALL_TESTS for fixture or
+    shared test-helper changes, or when more than half the suite is affected)."""
+    tests = Path(cwd, "tools", "tests")
+    if any(
+        p.startswith("tools/fixtures/")
+        or (p.startswith("tools/tests/") and not Path(p).name.startswith("test_"))
+        for p in changed
+    ):
+        return ALL_TESTS
+    chosen = {
+        Path(p).name
+        for p in changed
+        if p.startswith("tools/tests/") and p.endswith(".py")
+    }
+    modules = {
+        Path(p).stem
+        for p in changed
+        if p.startswith("tools/")
+        and not p.startswith("tools/tests/")
+        and p.endswith(".py")
+    }
+    every = sorted(tests.glob("test_*.py"))
+    if modules:
+        patterns = [
+            re.compile(rf"\b(?:import|from)\s+{re.escape(m)}\b") for m in modules
+        ]
+        for test in every:
+            text = test.read_text(encoding="utf-8", errors="replace")
+            if any(p.search(text) for p in patterns):
+                chosen.add(test.name)
+    chosen = {name for name in chosen if Path(tests, name).exists()}
+    return ALL_TESTS if every and len(chosen) > len(every) // 2 else sorted(chosen)
+
+
+def affected_dotnet(changed, cwd):
+    """Test classes to run: changed test files plus test files that mention a type declared in a
+    changed source file (ALL_TESTS for non-C# changes such as resources or project files, deleted
+    sources, or more than MAX_TEST_CLASSES classes)."""
+    cs = [p for p in changed if p.endswith(".cs")]
+    if len(cs) != len([p for p in changed if area_checks([p])[0] == "dotnet"]):
+        return ALL_TESTS
+    test_files = sorted(Path(cwd, TESTS_PREFIX).rglob("*.cs"))
+    test_files = [
+        f for f in test_files if not any(part in ("bin", "obj") for part in f.parts)
+    ]
+    chosen = set()
+    types = set()
+    for path in cs:
+        source = Path(cwd, path)
+        if not source.exists():
+            return ALL_TESTS
+        text = source.read_text(encoding="utf-8", errors="replace")
+        if path.startswith(TESTS_PREFIX):
+            chosen.update(DECLARED_CLASS.findall(text))
+        else:
+            types.update(DECLARED_TYPE.findall(text))
+    if types:
+        pattern = re.compile(
+            r"\b(?:" + "|".join(sorted(map(re.escape, types))) + r")\b"
+        )
+        for test in test_files:
+            text = test.read_text(encoding="utf-8", errors="replace")
+            if pattern.search(text):
+                chosen.update(DECLARED_CLASS.findall(text))
+    return ALL_TESTS if len(chosen) > MAX_TEST_CLASSES else sorted(chosen)
+
+
+AFFECTED = {"rust": affected_rust, "python": affected_python, "dotnet": affected_dotnet}
 
 
 def staged_snapshot(runner=subprocess.run):
@@ -239,9 +390,9 @@ def marker_path():
     return Path(ROOT, git_output("rev-parse", "--git-path", "local-gate-pass"))
 
 
-def write_marker(tree, checks, full):
+def write_marker(tree, checks, mode):
     marker_path().write_text(
-        json.dumps(dict(tree=tree, checks=checks, full=full)), encoding="utf-8"
+        json.dumps(dict(tree=tree, checks=checks, mode=mode)), encoding="utf-8"
     )
 
 
@@ -257,7 +408,7 @@ def stamp(message_file):
     tree = git_output("write-tree", keep_index=True)
     if record.get("tree") != tree:
         return 0
-    mode = "full" if record.get("full") else "quick"
+    mode = record.get("mode") or ("full" if record.get("full") else "quick")
     value = f"passed ({', '.join(record.get('checks', []))}; {mode}; tree {tree[:12]})"
     git_output(
         "interpret-trailers",
@@ -288,9 +439,11 @@ def audit(revisions):
     return missing
 
 
-def run_check(check, cwd, full, out_dir, runner=subprocess.run, restore=False):
+def run_check(
+    check, cwd, full, out_dir, runner=subprocess.run, restore=False, tests=None
+):
     """Runs one check; returns a result record with the tail of its output."""
-    lines, env = commands(check, full, out_dir, restore)
+    lines, env = commands(check, full, out_dir, restore, tests)
     started = time.monotonic()
     tail = ""
     ok = True
@@ -363,14 +516,29 @@ def remove_checkout(path, runner=subprocess.run):
     shutil.rmtree(path.parent, ignore_errors=True)
 
 
-def gate(selected, head, full, out_dir, runner=subprocess.run, ref="HEAD"):
-    """Runs the selected checks in a throwaway checkout of `ref` (head=True) or in the shared checkout."""
+def gate(
+    selected, head, full, out_dir, runner=subprocess.run, ref="HEAD", changed=None
+):
+    """Runs the selected checks in a throwaway checkout of `ref` (head=True) or in the shared checkout.
+    With `changed` (--affected), each check's tests are narrowed to what the change can affect,
+    worked out from the checkout itself."""
     cwd = head_checkout(runner, ref) if head else ROOT
     try:
-        return [
-            run_check(check, cwd, full, out_dir, runner, restore=head)
-            for check in selected
-        ]
+        results = []
+        for check in selected:
+            tests = None
+            if changed is not None and check in AFFECTED:
+                tests = AFFECTED[check](changed, cwd)
+                shown = (
+                    "all"
+                    if tests == ALL_TESTS
+                    else (", ".join(tests) or "none (build only)")
+                )
+                print(f"gate: {check} tests: {shown}", flush=True)
+            results.append(
+                run_check(check, cwd, full, out_dir, runner, restore=head, tests=tests)
+            )
+        return results
     finally:
         if head:
             remove_checkout(cwd, runner)
@@ -395,6 +563,11 @@ def main(argv=None):
     )
     parser.add_argument(
         "--full", action="store_true", help="run test suites, not only builds"
+    )
+    parser.add_argument(
+        "--affected",
+        action="store_true",
+        help="with --staged: run only the tests the staged change can affect (always builds)",
     )
     parser.add_argument("--stamp", metavar="MESSAGE_FILE", help=argparse.SUPPRESS)
     parser.add_argument(
@@ -447,10 +620,13 @@ def main(argv=None):
         return 1 if missing else 0
     if args.auto and not args.staged:
         parser.error("--auto needs --staged")
+    if args.affected and not args.staged:
+        parser.error("--affected needs --staged")
     if args.head and args.staged:
         parser.error("use --head or --staged, not both")
     ref = "HEAD"
     tree = None
+    changed = None
     if args.staged:
         ref, changed, tree = staged_snapshot()
         if args.auto:
@@ -461,7 +637,14 @@ def main(argv=None):
         )
     args.out.mkdir(parents=True, exist_ok=True)
     with gate_lock(args.out):
-        results = gate(selected, args.head or args.staged, args.full, args.out, ref=ref)
+        results = gate(
+            selected,
+            args.head or args.staged,
+            args.full,
+            args.out,
+            ref=ref,
+            changed=changed if args.affected and not args.full else None,
+        )
     for result in results:
         print(
             f"{'PASS' if result['ok'] else 'FAIL'}  {result['check']:<8} {result['seconds']:>6}s"
@@ -484,7 +667,11 @@ def main(argv=None):
             encoding="utf-8",
         )
     if passed and args.staged and tree:
-        write_marker(tree, selected, args.full)
+        write_marker(
+            tree,
+            selected,
+            "full" if args.full else "affected" if args.affected else "quick",
+        )
     print("gate:", "passed" if passed else "FAILED")
     return 0 if passed else 1
 
