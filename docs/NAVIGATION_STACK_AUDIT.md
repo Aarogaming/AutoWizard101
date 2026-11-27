@@ -107,3 +107,15 @@ target-lifetime change; 352 navigation/path/location/arrival tests green. The li
 `NavigationSessionOrchestrator`: 3/3 tests (arrival like the C# phase 4 follower, combat
 preemption, mob hazard → EvadingHazard). Dump: phases 1/1/4, indices 1/1/2, arrived=true.
 `cargo check --workspace` clean. No live client, hook or input.
+
+## World context pre-establishment — DONE (2026-11-26)
+
+`tools/world_registry_adapter.py` converts saved W101 nav artifacts (zone map, candidate binding,
+route plan) into backend `world.*` entries: evidence hashes, zones, aliases, connectors with
+approach/arrival + evidence SHA-256, and routes with zoneSequence. All entries are `candidate`,
+`runtimeEnabled: false`, and `requiresLocalAtlas: true` for connectors; artifacts with no route
+fields never invent a route. 3/3 tests; real smoke on `master-zone-map-121.json` +
+`commons-pavilion-route-122.json` produced 8 qualified world entries.
+
+Still open before live motion: prompt vocabulary (arrival prompts) and `quest.area` → canonical
+zone geocoding, native connector verification via `NavigationAtlas`, and owner-scoped walk.
