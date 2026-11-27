@@ -108,3 +108,10 @@ emits candidate records in the exact format consumed by native `DetectionQualifi
 (label, source, disjoint dependencies, frameId, buildSha256, confidence, observedAtMs). 2/2 tests;
 smoke on saved synthetic frames produced both channels (3 detections). Still no live vision or
 promotion — the native challenger qualifies candidates, never this tool.
+
+## Post-audit remediation 3 — DONE (2026-11-26)
+
+`OperationScheduler.Submit` now auto-attaches a root `TraceContext` when the caller did not supply
+one; caller-supplied traces are preserved. Every receipt therefore carries qualified `traceId`/
+`spanId`, closing the "inert trace" finding without touching each host. 7/7 trace tests; full suite
+**5138 passed** with `-warnaserror`. No live calls.
