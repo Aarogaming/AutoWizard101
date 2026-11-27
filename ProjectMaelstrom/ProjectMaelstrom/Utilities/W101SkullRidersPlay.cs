@@ -178,15 +178,24 @@ internal static class W101SkullRidersPlay
         }
     }
 
-    // Rider displacement envelopes per action over ~250 ms, measured from recorded play logs
-    // (tools/skull_riders_motion_calibration.py, 4 runs, p10..p90). SkullRidersFlight assumes no speeds itself.
-    private static readonly Dictionary<SkullRidersMove, (float Dx0, float Dx1, float Dy0, float Dy1, float EndDx, float EndDy)> Sweeps = new()
-    {
-        [SkullRidersMove.Hold] = (-36, 40, -60, 56, 0, 0),
-        [SkullRidersMove.Lift] = (-68, 44, -100, 0, 0, -40),
-        [SkullRidersMove.Left] = (-144, 4, -68, 56, -30, 0),
-        [SkullRidersMove.Right] = (-4, 72, -64, 44, 30, 0)
-    };
+    internal readonly record struct Envelope(float Dx0, float Dx1, float Dy0, float Dy1);
+
+    /// <summary>Rider displacement per action, in arena pixels (769×577), measured from 12 recorded rounds
+    /// (2026-11-25/26, 29k+ samples) with tools/skull_riders_motion_calibration.py conservative_sweeps:
+    /// clean samples only (no other key inside the window), tracker swaps over 96 px/frame dropped,
+    /// p5..p95, rounded outward to 4 px, union of the pooled and both split-half envelopes.
+    /// Early = 0..125 ms; Late = 125..250 ms, i.e. the union of the 125 and 250 ms envelopes because the
+    /// rider can be anywhere along the way (motion is not linear: a flap gives most of its lift early).
+    /// End = median 250 ms displacement. SkullRidersFlight assumes no speeds itself.
+    /// tools/tests/test_skull_riders_motion_calibration.py fails if new logs fall outside these.</summary>
+    internal static readonly IReadOnlyDictionary<SkullRidersMove, (Envelope Early, Envelope Late, float EndDx, float EndDy)> Sweeps =
+        new Dictionary<SkullRidersMove, (Envelope, Envelope, float, float)>
+        {
+            [SkullRidersMove.Hold] = (new(-28, 24, -64, 40), new(-32, 36, -72, 72), 0, 0),
+            [SkullRidersMove.Lift] = (new(-40, 28, -88, 8), new(-52, 48, -128, 8), 0, -88),
+            [SkullRidersMove.Left] = (new(-80, 8, -80, 44), new(-168, 8, -80, 64), -44, 20),
+            [SkullRidersMove.Right] = (new(-12, 48, -84, 44), new(-12, 80, -88, 72), 40, 20)
+        };
     internal const double EnemyPxPerMs = 0.35;   // conservative enemy reach for hazard windows
 
     /// <summary>One movement step from SkullRidersFlight.Choose: two windows (125/250 ms), each option sweeping
@@ -210,13 +219,13 @@ internal static class W101SkullRidersPlay
         var options = new List<SkullRidersFlightOption>();
         foreach (var (move, s) in Sweeps)
         {
-            RectangleF Sweep(float k) => Clip(RectangleF.FromLTRB(rider.Left + Math.Min(0, s.Dx0 * k), rider.Top + Math.Min(0, s.Dy0 * k),
-                rider.Right + Math.Max(0, s.Dx1 * k), rider.Bottom + Math.Max(0, s.Dy1 * k)));
-            var full = Sweep(1f);
+            RectangleF Sweep(Envelope e) => Clip(RectangleF.FromLTRB(rider.Left + Math.Min(0, e.Dx0), rider.Top + Math.Min(0, e.Dy0),
+                rider.Right + Math.Max(0, e.Dx1), rider.Bottom + Math.Max(0, e.Dy1)));
+            var (early, late) = (Sweep(s.Early), Sweep(s.Late));
             var end = Clip(new RectangleF(rider.X + s.EndDx, rider.Y + s.EndDy, rider.Width, rider.Height));
             if (move == SkullRidersMove.Hold) end = RectangleF.Inflate(rider, 2, 2);
-            if (!full.Contains(end) || !Sweep(0.5f).Contains(rider)) continue;
-            options.Add(new(move, [Sweep(0.5f), full], end, move == SkullRidersMove.Hold ? null : new(60, 100)));
+            if (!late.Contains(end) || !early.Contains(rider)) continue;
+            options.Add(new(move, [early, late], end, move == SkullRidersMove.Hold ? null : new(60, 100)));
         }
         var advice = SkullRidersFlight.Choose(seen, windows, options, 6, now);
         if (advice is null) return (false, null);
