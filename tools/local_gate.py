@@ -3,18 +3,22 @@
 CI (.github/workflows/ci.yml) only runs on pushes and pull requests to main, so work that stays on a
 local branch is never checked there. This runs the same families of checks locally:
 
-  rust     cargo check --workspace --all-targets   (--full: cargo test --workspace)
-  dotnet   warnings-as-errors build of the test project (--full: dotnet test)
-  python   python -m unittest discover -s tools/tests
-  encoding python tools/check_text_encoding.py
+  rust      cargo check --workspace --all-targets   (--full: cargo test --workspace)
+  dotnet    warnings-as-errors build of the test project (--full: dotnet test)
+  python    python -m unittest discover -s tools/tests (--full: build maelstrom-navigation first)
+  board     python tools/check_project_board.py --allow-missing-local --strict-claims
+  claims    python tools/check_claim_evidence.py --strict
+  response  python tools/check_response_format.py --strict
+  encoding  python tools/check_text_encoding.py --quiet
 
+The node and MaelstromToolkit CI jobs are not part of this offline Python/C#/Rust gate.
 --head runs everything in a throwaway checkout of HEAD, so other agents' uncommitted files in the
 shared checkout can neither break nor hide the result; that is the question "does what is committed
-build?". Build output goes to a folder outside the repository (default: the system temp folder), so a
-running Maelstrom that locks bin/Release does not fail the gate. Exit code 0 only when every selected
-check passes. Nothing here touches the game, installs anything or writes to the repository.
+build?". C#/Rust build outputs go outside the repository by default, except that --full builds the
+Rust FFI and navigation bridges into target/ because the C#/Python loaders resolve them there. Exit
+code 0 only when every selected check passes. Nothing here touches the game or installs anything.
 
-Usage: python tools/local_gate.py [--head] [--full] [--only rust,dotnet,python,encoding]
+Usage: python tools/local_gate.py [--head] [--full] [--only rust,dotnet,python,board,claims,response,encoding]
                                   [--out <dir>] [--report <file.json>]
 """
 
@@ -29,7 +33,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("rust", "dotnet", "python", "encoding")
+CHECKS = ("rust", "dotnet", "python", "board", "claims", "response", "encoding")
 TEST_PROJECT = "ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj"
 
 
@@ -70,7 +74,14 @@ def commands(check, full, out_dir, restore=False):
             env["CARGO_TARGET_DIR"] = "target"
         return [*steps, ["dotnet", verb, TEST_PROJECT, *common]], env
     if check == "python":
-        return [
+        steps = []
+        env = {}
+        if full:
+            # tools/mn_ffi.py loads target/debug/maelstrom_navigation.dll; build it in --full
+            # so the ctypes bridge tests run instead of skipping on a fresh checkout.
+            steps.append(["cargo", "build", "-p", "maelstrom-navigation", "--offline"])
+            env = {"CARGO_BUILD_JOBS": "2", "CARGO_TARGET_DIR": "target"}
+        steps.append(
             [
                 sys.executable,
                 "-m",
@@ -81,7 +92,21 @@ def commands(check, full, out_dir, restore=False):
                 "-p",
                 "test_*.py",
             ]
+        )
+        return steps, env
+    if check == "board":
+        return [
+            [
+                sys.executable,
+                "tools/check_project_board.py",
+                "--allow-missing-local",
+                "--strict-claims",
+            ]
         ], {}
+    if check == "claims":
+        return [[sys.executable, "tools/check_claim_evidence.py", "--strict"]], {}
+    if check == "response":
+        return [[sys.executable, "tools/check_response_format.py", "--strict"]], {}
     if check == "encoding":
         return [[sys.executable, "tools/check_text_encoding.py", "--quiet"]], {}
     raise ValueError(f"unknown check {check}")
