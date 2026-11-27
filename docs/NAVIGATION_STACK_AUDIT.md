@@ -117,8 +117,7 @@ approach/arrival + evidence SHA-256, and routes with zoneSequence. All entries a
 fields never invent a route. 3/3 tests; real smoke on `master-zone-map-121.json` +
 `commons-pavilion-route-122.json` produced 8 qualified world entries.
 
-Still open before live motion: prompt vocabulary (arrival prompts) and `quest.area` → canonical
-zone geocoding, native connector verification via `NavigationAtlas`, and owner-scoped walk.
+Still open before live motion: arrival-prompt vocabulary and owner-scoped walk.
 
 ## Geocoding status — DONE (2026-11-26)
 
@@ -127,3 +126,12 @@ zone geocoding, native connector verification via `NavigationAtlas`, and owner-s
 0.6; unknown/ambiguous text stays unresolved with a reason. No coordinates or routes are invented.
 4/4 tests; real smoke on `.local/live/world-registry.json` resolved Commons/Pet Dance/WC_Hub and
 rejected "Nowhere". Claude's live handoff now points at this registry + geocoder as reference input.
+
+## Native connector verification — DONE (2026-11-26)
+
+`ConnectorQualificationService` feeds saved `world.connector.*` evidence (exact pose, vertex,
+evidence digests, host-supplied evidence grade and destination anchor) through the real
+`NavigationAtlas.PlanFromObservations` in an offline replay. A plan is produced only with a
+settled pose, verified connectors, qualified corridor evidence and reviewed geometry; failures
+carry the atlas's own rejection reason. 3/3 tests; 229 connector/navigation/atlas/location tests
+green. No client, capture, lease or input.
