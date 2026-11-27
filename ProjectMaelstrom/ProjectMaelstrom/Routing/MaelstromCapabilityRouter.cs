@@ -166,6 +166,10 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("deck.build-profile", "Combat", false, "Synthesize a lean combat DeckProfile and diff ops via Rust CombatDeckBuilder FFI."),
             (req, borrow, _, _) => Task.FromResult(RouteDeckBuildProfile(req, borrow)));
+
+        Registry.Register(
+            new("progression.evaluate", "Progression", false, "Evaluate Tutorial-to-Endgame progression action via Rust ProgressionSupervisor FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteProgressionEvaluate(req, borrow)));
     }
 
     internal async Task<CapabilityOutcome> DispatchAsync(CapabilityRequest request, CancellationToken token = default)
@@ -346,6 +350,16 @@ internal sealed class MaelstromCapabilityRouter
         string planJson = MaelstromRustBridge.PlanDeckJson(req.CombatTurnRequestJson);
         bool ok = !string.IsNullOrWhiteSpace(planJson) && !planJson.Contains("\"error\"", StringComparison.Ordinal);
         return new(ok, req.Capability, ok ? "built-deck-profile" : "deck-build-failed", borrow, planJson);
+    }
+
+    private CapabilityOutcome RouteProgressionEvaluate(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-progression-request-json", borrow);
+
+        string decisionJson = MaelstromRustBridge.EvaluateProgressionJson(req.CombatTurnRequestJson);
+        bool ok = !string.IsNullOrWhiteSpace(decisionJson) && !decisionJson.Contains("\"error\"", StringComparison.Ordinal);
+        return new(ok, req.Capability, ok ? "evaluated-progression" : "progression-eval-failed", borrow, decisionJson);
     }
 
     private CapabilityOutcome RouteLearnDistill(CapabilityRequest req, DataBorrow borrow)

@@ -1,0 +1,541 @@
+//! `progression_supervisor`: Top-level Tutorial-to-Endgame progression arbiter.
+//!
+//! Arbitrates between scripted tutorial popups, NPC dialogue, active turn-based combat,
+//! out-of-combat vitals recovery (potions / Commons refill), inventory/gold overflow
+//! detours, safe-zone `DeckProfileTag` switching (`MobAoE` vs `BossFeint` vs `SchoolPrism`),
+//! level-gated training/gear milestones (Feint Lv26, Olympus Lv30, Sun Enchants Lv50/64/110),
+//! and active quest objective execution (`W101QuestFact`).
+
+use alloc::format;
+use alloc::string::String;
+use serde::{Deserialize, Serialize};
+
+use maelstrom_core::goap::DeckProfileTag;
+
+use crate::combat_turn_evaluator::MagicSchool;
+use crate::quest_interpreter::{QuestArchetype, W101QuestFact};
+
+/// Macro progression stage from Tutorial (Lv1) through Endgame (Lv170+).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProgressionStage {
+    Tutorial,
+    Arc1WizardCityToDragonspyre,
+    Arc2CelestiaToKhrysalis,
+    Arc3PolarisToEmpyrea,
+    Arc4Endgame,
+}
+
+/// High-leverage training or gear milestones triggered automatically at level thresholds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProgressionMilestone {
+    TrainFeintLv26,
+    FarmSkyIronHastaLv30,
+    TrainGargantuanLv50,
+    FarmWaterworksGearLv60,
+    TrainColossalLv64,
+    FarmDarkmoorGearLv100,
+    TrainEpicLv110,
+}
+
+/// Complete observed world/character state fed into `ProgressionSupervisor::evaluate`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProgressionContext {
+    pub level: u32,
+    pub school: MagicSchool,
+    pub tutorial_active: bool,
+    pub tutorial_prompt_id: Option<String>,
+    pub dialogue_open: bool,
+    pub in_combat: bool,
+    pub in_dungeon_instance: bool,
+    pub is_safe_from_mobs: bool,
+    pub health_ratio: f64,
+    pub mana_ratio: f64,
+    pub potions_available: u32,
+    pub backpack_used: u32,
+    pub backpack_max: u32,
+    pub current_gold: u32,
+    pub max_gold: u32,
+    pub active_deck_tag: DeckProfileTag,
+    pub gear_damage_bonus: f64,
+    pub has_feint_trained: bool,
+    pub has_sky_iron_hasta: bool,
+    pub highest_sun_enchant_bonus: u32,
+    pub target_enemy_school: Option<MagicSchool>,
+    pub active_quest: Option<W101QuestFact>,
+}
+
+impl Default for ProgressionContext {
+    fn default() -> Self {
+        Self {
+            level: 1,
+            school: MagicSchool::Fire,
+            tutorial_active: false,
+            tutorial_prompt_id: None,
+            dialogue_open: false,
+            in_combat: false,
+            in_dungeon_instance: false,
+            is_safe_from_mobs: true,
+            health_ratio: 1.0,
+            mana_ratio: 1.0,
+            potions_available: 2,
+            backpack_used: 10,
+            backpack_max: 80,
+            current_gold: 1_000,
+            max_gold: 50_000,
+            active_deck_tag: DeckProfileTag::MobAoE,
+            gear_damage_bonus: 0.0,
+            has_feint_trained: false,
+            has_sky_iron_hasta: false,
+            highest_sun_enchant_bonus: 0,
+            target_enemy_school: None,
+            active_quest: None,
+        }
+    }
+}
+
+/// Selected top-level progression action with rationale for Maelstrom telemetry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProgressionDecision {
+    pub stage: ProgressionStage,
+    pub action: ProgressionAction,
+    pub rationale: String,
+}
+
+/// Concrete high-level action selected by `ProgressionSupervisor`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ProgressionAction {
+    CompleteTutorialPrompt {
+        prompt_id: String,
+    },
+    AdvanceDialogue,
+    ExecuteCombatTurn,
+    ConsumePotion,
+    DivertToCommonsRefill,
+    DivertToInventoryCleanup {
+        backpack_used: u32,
+        backpack_max: u32,
+    },
+    DivertToGoldSink {
+        current_gold: u32,
+        max_gold: u32,
+    },
+    SwapDeckProfile {
+        from: DeckProfileTag,
+        to: DeckProfileTag,
+    },
+    TakeMilestoneDetour {
+        milestone: ProgressionMilestone,
+        target_zone: String,
+    },
+    NavigateAndInteract {
+        zone: String,
+        target: String,
+        archetype: QuestArchetype,
+    },
+    EngageQuestMobs {
+        zone: String,
+        target_mob: String,
+        remaining: u32,
+    },
+    EnterSigilInstance {
+        zone: String,
+        target: String,
+    },
+    IdleAwaitQuest,
+}
+
+/// Threshold configuration for `ProgressionSupervisor`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProgressionConfig {
+    pub min_safe_health_ratio: f64,
+    pub min_safe_mana_ratio: f64,
+    pub backpack_cleanup_ratio: f64,
+    pub gold_sink_ratio: f64,
+    pub enable_milestone_detours: bool,
+}
+
+impl Default for ProgressionConfig {
+    fn default() -> Self {
+        Self {
+            min_safe_health_ratio: 0.30,
+            min_safe_mana_ratio: 0.12,
+            backpack_cleanup_ratio: 0.85,
+            gold_sink_ratio: 0.95,
+            enable_milestone_detours: true,
+        }
+    }
+}
+
+/// Stateless, deterministic Tutorial-to-Endgame progression supervisor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ProgressionSupervisor {
+    pub config: ProgressionConfig,
+}
+
+impl ProgressionSupervisor {
+    pub fn new(config: ProgressionConfig) -> Self {
+        Self { config }
+    }
+
+    /// Classifies the wizard's current macro progression stage.
+    pub fn classify_stage(ctx: &ProgressionContext) -> ProgressionStage {
+        if ctx.tutorial_active {
+            ProgressionStage::Tutorial
+        } else if ctx.level < 50 {
+            ProgressionStage::Arc1WizardCityToDragonspyre
+        } else if ctx.level <= 100 {
+            ProgressionStage::Arc2CelestiaToKhrysalis
+        } else if ctx.level <= 130 {
+            ProgressionStage::Arc3PolarisToEmpyrea
+        } else {
+            ProgressionStage::Arc4Endgame
+        }
+    }
+
+    /// Recommends the required `DeckProfileTag` for the upcoming encounter/quest.
+    pub fn recommend_deck_tag(ctx: &ProgressionContext) -> DeckProfileTag {
+        if ctx.target_enemy_school == Some(ctx.school) && ctx.level >= 8 {
+            return DeckProfileTag::SchoolPrism;
+        }
+        if let Some(q) = &ctx.active_quest {
+            if q.archetype == QuestArchetype::BossSigilInstance {
+                return DeckProfileTag::BossFeint;
+            }
+        }
+        DeckProfileTag::MobAoE
+    }
+
+    /// Checks whether a high-leverage spell training or gear milestone is due.
+    pub fn check_milestone(
+        ctx: &ProgressionContext,
+    ) -> Option<(ProgressionMilestone, &'static str)> {
+        if ctx.level >= 110 && ctx.highest_sun_enchant_bonus < 300 {
+            return Some((ProgressionMilestone::TrainEpicLv110, "Arcanum"));
+        }
+        if ctx.level >= 100 && ctx.gear_damage_bonus < 0.75 {
+            return Some((ProgressionMilestone::FarmDarkmoorGearLv100, "Darkmoor"));
+        }
+        if ctx.level >= 64 && ctx.highest_sun_enchant_bonus < 275 {
+            return Some((
+                ProgressionMilestone::TrainColossalLv64,
+                "Zafaria_DrumJungle",
+            ));
+        }
+        if ctx.level >= 60 && ctx.gear_damage_bonus < 0.45 {
+            return Some((
+                ProgressionMilestone::FarmWaterworksGearLv60,
+                "CrabAlley_Waterworks",
+            ));
+        }
+        if ctx.level >= 50 && ctx.highest_sun_enchant_bonus < 225 {
+            return Some((
+                ProgressionMilestone::TrainGargantuanLv50,
+                "Celestia_BaseCamp",
+            ));
+        }
+        if ctx.level >= 30 && !ctx.has_sky_iron_hasta && ctx.level < 60 {
+            return Some((
+                ProgressionMilestone::FarmSkyIronHastaLv30,
+                "Aquila_MountOlympus",
+            ));
+        }
+        if ctx.level >= 26 && !ctx.has_feint_trained && ctx.school != MagicSchool::Death {
+            return Some((
+                ProgressionMilestone::TrainFeintLv26,
+                "Nightside_DeathSchool",
+            ));
+        }
+        None
+    }
+
+    /// Evaluates the full `ProgressionContext` and returns the highest-priority `ProgressionDecision`.
+    pub fn evaluate(&self, ctx: &ProgressionContext) -> ProgressionDecision {
+        let stage = Self::classify_stage(ctx);
+
+        // 1. Scripted tutorial popups & modal NPC dialogue take top UI priority.
+        if ctx.tutorial_active {
+            if let Some(prompt) = &ctx.tutorial_prompt_id {
+                return ProgressionDecision {
+                    stage,
+                    action: ProgressionAction::CompleteTutorialPrompt {
+                        prompt_id: prompt.clone(),
+                    },
+                    rationale: format!(
+                        "Tutorial prompt '{prompt}' active; completing scripted step"
+                    ),
+                };
+            }
+        }
+        if ctx.dialogue_open {
+            return ProgressionDecision {
+                stage,
+                action: ProgressionAction::AdvanceDialogue,
+                rationale: String::from("Modal NPC dialogue open; advancing conversation"),
+            };
+        }
+
+        // 2. Active turn-based combat owns execution until Victory/Defeat.
+        if ctx.in_combat {
+            return ProgressionDecision {
+                stage,
+                action: ProgressionAction::ExecuteCombatTurn,
+                rationale: String::from(
+                    "Character is in active combat; delegating to battle engine",
+                ),
+            };
+        }
+
+        // 3. Out-of-combat vitals check (potions first, Commons refill fallback).
+        if ctx.health_ratio < self.config.min_safe_health_ratio
+            || ctx.mana_ratio < self.config.min_safe_mana_ratio
+        {
+            if ctx.potions_available > 0 {
+                return ProgressionDecision {
+                    stage,
+                    action: ProgressionAction::ConsumePotion,
+                    rationale: format!(
+                        "Vitals low (hp={:.0}%, mana={:.0}%); consuming potion ({} left)",
+                        ctx.health_ratio * 100.0,
+                        ctx.mana_ratio * 100.0,
+                        ctx.potions_available
+                    ),
+                };
+            }
+            if !ctx.in_dungeon_instance {
+                return ProgressionDecision {
+                    stage,
+                    action: ProgressionAction::DivertToCommonsRefill,
+                    rationale: format!(
+                        "Vitals low (hp={:.0}%, mana={:.0}%) with 0 potions; diverting to Commons refill",
+                        ctx.health_ratio * 100.0,
+                        ctx.mana_ratio * 100.0
+                    ),
+                };
+            }
+        }
+
+        // 4. Inventory & Gold overflow detours (only outside dungeons and safe from mobs).
+        if ctx.is_safe_from_mobs && !ctx.in_dungeon_instance {
+            if ctx.backpack_max > 0 {
+                let bag_ratio = f64::from(ctx.backpack_used) / f64::from(ctx.backpack_max);
+                if bag_ratio >= self.config.backpack_cleanup_ratio {
+                    return ProgressionDecision {
+                        stage,
+                        action: ProgressionAction::DivertToInventoryCleanup {
+                            backpack_used: ctx.backpack_used,
+                            backpack_max: ctx.backpack_max,
+                        },
+                        rationale: format!(
+                            "Backpack {:.0}% full ({}/{}); diverting to quick-sell/Bazaar cleanup",
+                            bag_ratio * 100.0,
+                            ctx.backpack_used,
+                            ctx.backpack_max
+                        ),
+                    };
+                }
+            }
+            if ctx.max_gold > 0 {
+                let gold_ratio = f64::from(ctx.current_gold) / f64::from(ctx.max_gold);
+                if gold_ratio >= self.config.gold_sink_ratio {
+                    return ProgressionDecision {
+                        stage,
+                        action: ProgressionAction::DivertToGoldSink {
+                            current_gold: ctx.current_gold,
+                            max_gold: ctx.max_gold,
+                        },
+                        rationale: format!(
+                            "Gold {:.0}% of cap ({}/{}); diverting to Empower TC / pet snack sink",
+                            gold_ratio * 100.0,
+                            ctx.current_gold,
+                            ctx.max_gold
+                        ),
+                    };
+                }
+            }
+        }
+
+        // 5. Safe-zone DeckProfileTag alignment (MobAoE vs BossFeint vs SchoolPrism).
+        if ctx.is_safe_from_mobs {
+            let desired_tag = Self::recommend_deck_tag(ctx);
+            if ctx.active_deck_tag != desired_tag {
+                return ProgressionDecision {
+                    stage,
+                    action: ProgressionAction::SwapDeckProfile {
+                        from: ctx.active_deck_tag,
+                        to: desired_tag,
+                    },
+                    rationale: format!(
+                        "Safe zone: swapping deck profile {:?} -> {:?} for upcoming objective",
+                        ctx.active_deck_tag, desired_tag
+                    ),
+                };
+            }
+        }
+
+        // 6. Progression milestone detours (Feint, Sun Enchants, Olympus/Waterworks/Darkmoor).
+        if self.config.enable_milestone_detours
+            && ctx.is_safe_from_mobs
+            && !ctx.in_dungeon_instance
+            && !ctx.tutorial_active
+        {
+            if let Some((milestone, zone)) = Self::check_milestone(ctx) {
+                return ProgressionDecision {
+                    stage,
+                    action: ProgressionAction::TakeMilestoneDetour {
+                        milestone,
+                        target_zone: String::from(zone),
+                    },
+                    rationale: format!(
+                        "Level {} milestone {:?} unlocked; detouring to {}",
+                        ctx.level, milestone, zone
+                    ),
+                };
+            }
+        }
+
+        // 7. Active quest objective execution.
+        if let Some(q) = &ctx.active_quest {
+            let remaining = q.required_count.saturating_sub(q.current_count).max(1);
+            return match q.archetype {
+                QuestArchetype::TalkToNpc
+                | QuestArchetype::ExploreLandmark
+                | QuestArchetype::InteractGather => ProgressionDecision {
+                    stage,
+                    action: ProgressionAction::NavigateAndInteract {
+                        zone: q.target_zone.clone(),
+                        target: q.target_entity_or_landmark.clone(),
+                        archetype: q.archetype,
+                    },
+                    rationale: format!(
+                        "Pursuing {:?} '{}' in '{}'",
+                        q.archetype, q.target_entity_or_landmark, q.target_zone
+                    ),
+                },
+                QuestArchetype::DefeatCount | QuestArchetype::DefeatAndCollect => {
+                    ProgressionDecision {
+                        stage,
+                        action: ProgressionAction::EngageQuestMobs {
+                            zone: q.target_zone.clone(),
+                            target_mob: q.target_entity_or_landmark.clone(),
+                            remaining,
+                        },
+                        rationale: format!(
+                            "Engaging '{}' in '{}' ({remaining} remaining)",
+                            q.target_entity_or_landmark, q.target_zone
+                        ),
+                    }
+                }
+                QuestArchetype::BossSigilInstance => ProgressionDecision {
+                    stage,
+                    action: ProgressionAction::EnterSigilInstance {
+                        zone: q.target_zone.clone(),
+                        target: q.target_entity_or_landmark.clone(),
+                    },
+                    rationale: format!(
+                        "Entering boss sigil '{}' in '{}'",
+                        q.target_entity_or_landmark, q.target_zone
+                    ),
+                },
+            };
+        }
+
+        ProgressionDecision {
+            stage,
+            action: ProgressionAction::IdleAwaitQuest,
+            rationale: String::from("No active quest or immediate maintenance needed"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_priority_arbitration_from_tutorial_to_endgame() {
+        let sup = ProgressionSupervisor::default();
+
+        // 1. Tutorial prompt overrides everything
+        let mut ctx = ProgressionContext {
+            tutorial_active: true,
+            tutorial_prompt_id: Some("click-radial-card".into()),
+            in_combat: true,
+            ..Default::default()
+        };
+        let d1 = sup.evaluate(&ctx);
+        assert_eq!(d1.stage, ProgressionStage::Tutorial);
+        assert!(matches!(
+            d1.action,
+            ProgressionAction::CompleteTutorialPrompt { .. }
+        ));
+
+        // 2. Active combat beats low health potion / inventory cleanup
+        ctx.tutorial_active = false;
+        ctx.health_ratio = 0.15;
+        ctx.backpack_used = 78;
+        let d2 = sup.evaluate(&ctx);
+        assert_eq!(d2.action, ProgressionAction::ExecuteCombatTurn);
+
+        // 3. Out of combat low health consumes potion (or diverts to Commons when 0 left)
+        ctx.in_combat = false;
+        ctx.potions_available = 1;
+        assert_eq!(sup.evaluate(&ctx).action, ProgressionAction::ConsumePotion);
+        ctx.potions_available = 0;
+        assert_eq!(
+            sup.evaluate(&ctx).action,
+            ProgressionAction::DivertToCommonsRefill
+        );
+
+        // 4. Healthy, backpack >= 85% triggers inventory cleanup
+        ctx.health_ratio = 1.0;
+        assert!(matches!(
+            sup.evaluate(&ctx).action,
+            ProgressionAction::DivertToInventoryCleanup { .. }
+        ));
+
+        // 5. Boss quest swaps MobAoE -> BossFeint before entering sigil
+        ctx.backpack_used = 10;
+        ctx.level = 28;
+        ctx.has_feint_trained = true;
+        ctx.active_quest = Some(W101QuestFact {
+            quest_title: "Foulgaze Tower".into(),
+            is_mainline: true,
+            archetype: QuestArchetype::BossSigilInstance,
+            target_entity_or_landmark: "Foulgaze".into(),
+            target_zone: "OldeTown".into(),
+            current_count: 0,
+            required_count: 1,
+            fallback_bearing_deg: None,
+        });
+        assert_eq!(
+            sup.evaluate(&ctx).action,
+            ProgressionAction::SwapDeckProfile {
+                from: DeckProfileTag::MobAoE,
+                to: DeckProfileTag::BossFeint
+            }
+        );
+
+        // 6. Once BossFeint is active, Lv52 without Gargantuan triggers milestone detour
+        ctx.active_deck_tag = DeckProfileTag::BossFeint;
+        ctx.level = 52;
+        ctx.has_sky_iron_hasta = true;
+        let d6 = sup.evaluate(&ctx);
+        assert_eq!(d6.stage, ProgressionStage::Arc2CelestiaToKhrysalis);
+        assert!(matches!(
+            d6.action,
+            ProgressionAction::TakeMilestoneDetour {
+                milestone: ProgressionMilestone::TrainGargantuanLv50,
+                ..
+            }
+        ));
+
+        // 7. With milestone satisfied, enters Boss Sigil instance
+        ctx.highest_sun_enchant_bonus = 225;
+        assert!(matches!(
+            sup.evaluate(&ctx).action,
+            ProgressionAction::EnterSigilInstance { .. }
+        ));
+    }
+}

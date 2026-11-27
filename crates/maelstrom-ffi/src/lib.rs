@@ -825,6 +825,65 @@ pub unsafe extern "C" fn maelstrom_plan_deck_json(request_json: *const c_char) -
         .unwrap_or(std::ptr::null_mut())
 }
 
+fn eval_progression_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::progression_supervisor::{ProgressionContext, ProgressionSupervisor};
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let (sup, ctx): (ProgressionSupervisor, ProgressionContext) = if let Some(obj) = val.as_object()
+    {
+        if obj.contains_key("context") {
+            let s: ProgressionSupervisor = obj
+                .get("supervisor")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|e| e.to_string())?
+                .unwrap_or_default();
+            let c: ProgressionContext = obj
+                .get("context")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|e| e.to_string())?
+                .unwrap_or_default();
+            (s, c)
+        } else {
+            (
+                ProgressionSupervisor::default(),
+                serde_json::from_value(val).map_err(|e| e.to_string())?,
+            )
+        }
+    } else {
+        return Err("request must be a JSON object".to_string());
+    };
+    let decision = sup.evaluate(&ctx);
+    serde_json::to_string(&decision).map_err(|e| e.to_string())
+}
+
+/// Evaluates Tutorial-to-Endgame progression via `ProgressionSupervisor`.
+/// Accepts JSON `ProgressionContext` (or `{ supervisor?, context }`) and returns JSON `ProgressionDecision`
+/// or `{"error":"..."}` (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_evaluate_progression_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match eval_progression_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// Executes a single CLI command line against the handle. Caller must free returned string with `maelstrom_free_string`.
 ///
 /// # Safety
@@ -1213,6 +1272,19 @@ mod tests {
             assert!(
                 deck_out.contains("target_deck"),
                 "unexpected deck plan: {deck_out}"
+            );
+
+            let prog_req = CString::new(
+                r#"{"context":{"tutorial_active":true,"tutorial_prompt_id":"step-1"}}"#,
+            )
+            .unwrap();
+            let prog_ptr = maelstrom_evaluate_progression_json(prog_req.as_ptr());
+            assert!(!prog_ptr.is_null());
+            let prog_out = CStr::from_ptr(prog_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(prog_ptr);
+            assert!(
+                prog_out.contains("CompleteTutorialPrompt"),
+                "unexpected progression decision: {prog_out}"
             );
 
             maelstrom_destroy(h);
