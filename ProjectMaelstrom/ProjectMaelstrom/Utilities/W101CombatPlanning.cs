@@ -77,12 +77,14 @@ internal static class W101CombatPlanning
                     .ThenBy(c => c.Model.HandIndex)
                     .FirstOrDefault();
                 if (discardCandidate is not null)
-                    return new(snapshot.Id, W101CombatPlanKind.Discard, discardCandidate.SubjectId);
+                    return new(snapshot.Id, W101CombatPlanKind.Discard, discardCandidate.SubjectId,
+                        Rationale: $"Cycle clogged hand card {discardCandidate.Model.Name} (cost={discardCandidate.Model.PipCost})");
             }
 
             var passes = snapshot.Controls.Where(c => c.Role == W101CombatControlRole.Pass && c.Enabled).Take(2).ToArray();
             var pass = passes.Length == 1 ? passes[0] : null;
-            return pass is null ? null : new(snapshot.Id, W101CombatPlanKind.Pass, pass.SubjectId);
+            return pass is null ? null : new(snapshot.Id, W101CombatPlanKind.Pass, pass.SubjectId,
+                Rationale: "Pass to accumulate pips");
         }
 
         if (playable.Count == 0)
@@ -125,7 +127,7 @@ internal static class W101CombatPlanning
 
         if (decision.ActionType is "LethalStrike" or "EnchantCast" && selected.Model.IsAoe &&
             selected.TargetRole == W101CombatControlRole.Enemy)
-            return new(snapshot.Id, W101CombatPlanKind.Card, selected.SubjectId, null, secondaryEnchantId);
+            return new(snapshot.Id, W101CombatPlanKind.Card, selected.SubjectId, null, secondaryEnchantId, decision.Reasoning);
 
         string? target = null;
         if (decision.ActionType is "LethalStrike" or "EnchantCast" && selected.TargetRole == W101CombatControlRole.Enemy)
@@ -142,7 +144,7 @@ internal static class W101CombatPlanning
                 enemySlots.TryGetValue(decision.TargetSlot, out target);
         }
 
-        return target is null ? null : new(snapshot.Id, W101CombatPlanKind.Card, selected.SubjectId, target, secondaryEnchantId);
+        return target is null ? null : new(snapshot.Id, W101CombatPlanKind.Card, selected.SubjectId, target, secondaryEnchantId, decision.Reasoning);
     }
 
     private static bool SupportedParticipant(W101CombatPlanningParticipant participant, bool self)

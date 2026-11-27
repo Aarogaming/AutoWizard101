@@ -23,7 +23,8 @@ internal sealed record W101CombatSnapshot(string Id, WizwalkerTarget Target, str
     bool CleanupConfirmed = false, JsonElement PlannerInput = default,
     string? PlayerSubjectId = null, W101CombatActionObservation? ActionObserved = null);
 internal sealed record W101CombatTurnPlan(string SnapshotId, W101CombatPlanKind Kind,
-    string ControlSubjectId, string? TargetSubjectId = null, string? SecondaryControlSubjectId = null);
+    string ControlSubjectId, string? TargetSubjectId = null, string? SecondaryControlSubjectId = null,
+    string? Rationale = null);
 internal sealed record W101CombatDispatch(string ProposalId, string ActionId, string SnapshotId,
     string GeometryId, W101CombatControl Control);
 internal sealed record W101CombatTurnLimits(int TimeoutSeconds = 60, int MaximumReads = 80,
