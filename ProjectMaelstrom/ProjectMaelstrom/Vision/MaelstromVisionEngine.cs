@@ -2,21 +2,52 @@ using ProjectMaelstrom.Utilities;
 
 namespace ProjectMaelstrom.Vision;
 
+internal sealed record MaelstromVisionOptions(
+    double MinTemplateConfidence = 0.80,
+    bool EnableOcrFallback = true,
+    bool EnableVlmFallback = false,
+    RectangleF? ZoneBannerNormalizedRoi = null)
+{
+    internal RectangleF EffectiveZoneBannerRoi => ZoneBannerNormalizedRoi ?? new RectangleF(0.15f, 0.0f, 0.70f, 0.25f);
+
+    internal static MaelstromVisionOptions FromEnvironment()
+    {
+        double conf = double.TryParse(Environment.GetEnvironmentVariable("MAELSTROM_VISION_MIN_CONFIDENCE"), out var c) && c is > 0.1 and <= 1.0 ? c : 0.80;
+        bool ocr = !string.Equals(Environment.GetEnvironmentVariable("MAELSTROM_VISION_OCR"), "false", StringComparison.OrdinalIgnoreCase);
+        bool vlm = string.Equals(Environment.GetEnvironmentVariable("MAELSTROM_VISION_VLM"), "true", StringComparison.OrdinalIgnoreCase);
+        return new MaelstromVisionOptions(conf, ocr, vlm);
+    }
+}
+
+internal sealed record ResolvedControlTarget(
+    string Label,
+    string TierRoute,
+    PointF NormalizedCenter,
+    Rectangle? PixelBounds,
+    double Confidence);
+
 /// <summary>
 /// Unified <c>MaelstromVision</c> facade grouping capture/anchor matching, ROI OCR,
-/// post-transition grounding, and screen-bounded execution behind clean domain routes.
+/// Win32 UI automation, optional local VLM grounding, post-transition grounding,
+/// and screen-bounded execution behind clean domain routes.
 /// </summary>
 internal sealed class MaelstromVisionEngine
 {
     internal ContextAnchorRegistry Anchors { get; }
     internal IOcrBackend Ocr { get; }
     internal MaelstromVisionVlm Vlm { get; }
+    internal MaelstromVisionOptions Options { get; }
 
-    internal MaelstromVisionEngine(ContextAnchorRegistry? anchors = null, IOcrBackend? ocr = null, MaelstromVisionVlm? vlm = null)
+    internal MaelstromVisionEngine(
+        ContextAnchorRegistry? anchors = null,
+        IOcrBackend? ocr = null,
+        MaelstromVisionVlm? vlm = null,
+        MaelstromVisionOptions? options = null)
     {
         Anchors = anchors ?? new ContextAnchorRegistry();
         Ocr = ocr ?? new WindowsOcrBackend();
         Vlm = vlm ?? new MaelstromVisionVlm();
+        Options = options ?? MaelstromVisionOptions.FromEnvironment();
     }
 
     // ---- Route: Anchors (multi-scale ZNCC + context cache) ----
@@ -27,8 +58,8 @@ internal sealed class MaelstromVisionEngine
         Bitmap frame,
         Bitmap template,
         long transitionEpoch,
-        double minConfidence = 0.80) =>
-        Anchors.ResolveOrFind(context, label, frame, template, transitionEpoch, minConfidence);
+        double? minConfidence = null) =>
+        Anchors.ResolveOrFind(context, label, frame, template, transitionEpoch, minConfidence ?? Options.MinTemplateConfidence);
 
     internal int InvalidateOnResize(Size newSize) => Anchors.InvalidateFrameSize(newSize);
     internal int InvalidateOnEpoch(long currentEpoch) => Anchors.InvalidateEpoch(currentEpoch);
@@ -67,6 +98,58 @@ internal sealed class MaelstromVisionEngine
             w.Text.Contains(labelText, StringComparison.OrdinalIgnoreCase));
     }
 
+    // ---- Route: Unified Tiered Control Resolution (UIA -> Anchors -> OCR -> VLM) ----
+
+    internal async Task<ResolvedControlTarget?> ResolveControlAsync(
+        nint windowHwnd,
+        Bitmap? frame,
+        string label,
+        Bitmap? template = null,
+        string context = "desktop",
+        long transitionEpoch = 1,
+        bool? allowVlm = null,
+        CancellationToken token = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(label);
+
+        // Tier 1: Zero-OCR Win32 child control bounds when available
+        if (windowHwnd != 0 && DesktopUiAutomation.FindControlByText(windowHwnd, label) is { } uia &&
+            uia.ClientBounds.Width > 0 && uia.ClientBounds.Height > 0 && frame is not null)
+        {
+            var center = new PointF(
+                (uia.ClientBounds.X + uia.ClientBounds.Width / 2f) / frame.Width,
+                (uia.ClientBounds.Y + uia.ClientBounds.Height / 2f) / frame.Height);
+            return new ResolvedControlTarget(label, "tier1-desktop-uia", center, uia.ClientBounds, 1.0);
+        }
+
+        // Tier 2a: Cached / multi-scale template anchor
+        if (frame is not null && template is not null &&
+            ResolveAnchor(context, label, frame, template, transitionEpoch) is { } anchor)
+        {
+            return new ResolvedControlTarget(label, "tier2-template-anchor", anchor.NormalizedCenter, anchor.PixelBounds, anchor.Confidence);
+        }
+
+        // Tier 2b: ROI / frame OCR label match
+        if (frame is not null && Options.EnableOcrFallback && Ocr.IsAvailable &&
+            await FindControlByLabelAsync(frame, label, token: token).ConfigureAwait(false) is { } word)
+        {
+            var center = new PointF(
+                (word.PixelBounds.X + word.PixelBounds.Width / 2f) / frame.Width,
+                (word.PixelBounds.Y + word.PixelBounds.Height / 2f) / frame.Height);
+            return new ResolvedControlTarget(label, "tier2-windows-ocr", center, word.PixelBounds, 0.90);
+        }
+
+        // Tier 3: Optional local VLM zero-shot grounding
+        if (frame is not null && (allowVlm ?? Options.EnableVlmFallback))
+        {
+            var vlmResult = await Vlm.LocateLabeledControlAsync(frame, label, token: token).ConfigureAwait(false);
+            if (vlmResult.NormalizedPoint is { } pt)
+                return new ResolvedControlTarget(label, $"tier3-vlm:{vlmResult.Model}", pt, PixelBounds: null, Confidence: 0.70);
+        }
+
+        return null;
+    }
+
     // ---- Route: Grounding ("where am I" combining UI-tree + optional zone-banner OCR) ----
 
     internal async Task<GroundingProbeResult?> ProbeWhereAmIAsync(
@@ -90,10 +173,9 @@ internal sealed class MaelstromVisionEngine
                 : tree.StableInteractionTitle ?? tree.InteractionTitle;
         }
 
-        if (string.IsNullOrWhiteSpace(location) && frame is not null && Ocr.IsAvailable)
+        if (string.IsNullOrWhiteSpace(location) && frame is not null && Options.EnableOcrFallback && Ocr.IsAvailable)
         {
-            // Top-center zone banner / header ROI
-            var banner = await ReadNormalizedRegionAsync(frame, new RectangleF(0.15f, 0.0f, 0.70f, 0.25f), token).ConfigureAwait(false);
+            var banner = await ReadNormalizedRegionAsync(frame, Options.EffectiveZoneBannerRoi, token).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(banner.Text))
             {
                 location = banner.Text;
@@ -132,9 +214,9 @@ internal sealed class MaelstromVisionEngine
         Func<int, bool> untilSatisfied,
         int maxSteps = 5,
         int maxBudgetMs = 2000,
-        double minConfidence = 0.80) =>
+        double? minConfidence = null) =>
         ScreenBoundedActionLoop.Run(
             context, label, Anchors, captureFrame, template,
             currentEpoch, isLoading, dispatchAtAnchor, untilSatisfied,
-            maxSteps, maxBudgetMs, minConfidence);
+            maxSteps, maxBudgetMs, minConfidence ?? Options.MinTemplateConfidence);
 }

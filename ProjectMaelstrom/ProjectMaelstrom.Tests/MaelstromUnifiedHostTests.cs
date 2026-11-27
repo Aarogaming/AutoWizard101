@@ -702,14 +702,33 @@ public class MaelstromUnifiedHostTests
     }
 
     [Fact]
-    public void MaelstromVisionVlm_AndDesktopUiAutomation_ParseCoordinatesAndInspectSafeHandles()
+    public async Task MaelstromVisionVlm_AndDesktopUiAutomation_ParseCoordinatesAndInspectSafeHandles()
     {
-        var pt = ProjectMaelstrom.Vision.MaelstromVisionVlm.TryParseNormalizedPoint("Click at {\"x\": 0.42, \"y\": 0.78} to continue.");
+        var (pt, parsedLabel) = ProjectMaelstrom.Vision.MaelstromVisionVlm.TryParseGroundingPayload("{\"x\": 0.42, \"y\": 0.78, \"label\": \"PLAY\"}");
         Assert.NotNull(pt);
         Assert.Equal(0.42f, pt!.Value.X, 2);
         Assert.Equal(0.78f, pt.Value.Y, 2);
+        Assert.Equal("PLAY", parsedLabel);
         Assert.Null(ProjectMaelstrom.Vision.MaelstromVisionVlm.TryParseNormalizedPoint("{\"x\": 1.5, \"y\": 0.5}"));
         Assert.Empty(ProjectMaelstrom.Vision.DesktopUiAutomation.InspectChildControls(0));
         Assert.Null(ProjectMaelstrom.Vision.DesktopUiAutomation.FindControlByText(0, "Play"));
+
+        var engine = new ProjectMaelstrom.Vision.MaelstromVisionEngine();
+        using var tpl = new System.Drawing.Bitmap(20, 10);
+        using (var g = System.Drawing.Graphics.FromImage(tpl))
+        {
+            g.Clear(System.Drawing.Color.DarkBlue);
+            g.FillRectangle(System.Drawing.Brushes.Gold, 3, 3, 14, 4);
+        }
+        using var frame = new System.Drawing.Bitmap(160, 90);
+        using (var g = System.Drawing.Graphics.FromImage(frame))
+        {
+            g.Clear(System.Drawing.Color.Black);
+            g.DrawImage(tpl, new System.Drawing.Rectangle(90, 50, 20, 10));
+        }
+
+        var resolved = await engine.ResolveControlAsync(0, frame, "PLAY", template: tpl, context: "menu", transitionEpoch: 1);
+        Assert.NotNull(resolved);
+        Assert.Equal("tier2-template-anchor", resolved!.TierRoute);
     }
 }

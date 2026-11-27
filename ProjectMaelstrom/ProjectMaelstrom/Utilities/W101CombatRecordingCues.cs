@@ -11,7 +11,6 @@ internal enum W101RecordingScene { Unknown, Planning, Overworld }
 /// <summary>Recognizes positive cues for starting or finishing a recording. These cues grant no input authority.</summary>
 internal sealed class W101CombatRecordingCues : IDisposable
 {
-    private readonly PetDanceMenuOcr _ocr = new();
     private readonly Mat _spellbook = new(Path.Combine(AppContext.BaseDirectory,
         "Resources", "2256x1504", "Combat", "Utils", "spellbook.png"), ImreadModes.Color);
 
@@ -22,11 +21,11 @@ internal sealed class W101CombatRecordingCues : IDisposable
 
         var pass = SavedFrameSearch.ProjectRegion(new NormalizedRect(.365, .561, .078, .076), image.Size);
         var flee = SavedFrameSearch.ProjectRegion(new NormalizedRect(.558, .561, .078, .076), image.Size);
-        if (!HasWord(await _ocr.ReadRegionAsync(image, pass, 2, token, PetDanceTextContrast.YellowText, 8).ConfigureAwait(false), "PASS") &&
-            !HasWord(await _ocr.ReadRegionAsync(image, pass, 2, token, whitePadding: 8).ConfigureAwait(false), "PASS"))
+        if (!HasWord(await MaelstromVision.ReadTextRegionAsync(image, pass, 2, token, pixels => PetDanceMenuOcrContrast.Apply(pixels, PetDanceTextContrast.YellowText), 8).ConfigureAwait(false), "PASS") &&
+            !HasWord(await MaelstromVision.ReadTextRegionAsync(image, pass, 2, token, whitePadding: 8).ConfigureAwait(false), "PASS"))
             return W101RecordingScene.Unknown;
-        return HasWord(await _ocr.ReadRegionAsync(image, flee, 2, token, whitePadding: 8).ConfigureAwait(false), "FLEE") ||
-            HasWord(await _ocr.ReadRegionAsync(image, flee, 2, token, PetDanceTextContrast.YellowText, 8).ConfigureAwait(false), "FLEE")
+        return HasWord(await MaelstromVision.ReadTextRegionAsync(image, flee, 2, token, whitePadding: 8).ConfigureAwait(false), "FLEE") ||
+            HasWord(await MaelstromVision.ReadTextRegionAsync(image, flee, 2, token, pixels => PetDanceMenuOcrContrast.Apply(pixels, PetDanceTextContrast.YellowText), 8).ConfigureAwait(false), "FLEE")
             ? W101RecordingScene.Planning : W101RecordingScene.Unknown;
     }
 

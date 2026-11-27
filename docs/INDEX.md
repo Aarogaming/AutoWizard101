@@ -1,6 +1,7 @@
 # Documentation map
 
 - [Worker manual](../WORKER_MANUAL.md) — one-page entry point for agents: claim, stay in scope, prove with evidence, hand back.
+- [MaelstromVision](MAELSTROM_VISION.md) — unified OCR, multi-scale template matching, `ContextAnchorRegistry`, desktop UIA, and tiered VLM grounding.
 - [Current roadmap](ROADMAP.md) — ordered integration work, current installed/source distinction and acceptance gates.
 - [W101 automation readiness](W101_AUTOMATION_READINESS.md) — task-by-task progress, remaining gates and dependency order; live demonstrations distinguished from complete unattended routines.
 - [Cards, routines and decks](ROUTINE_EXECUTION_MODEL.md) — Action Cards, Routine Cards and the Routine Deck; shared constraints, verified results and controlled interruption in game-player terms.
