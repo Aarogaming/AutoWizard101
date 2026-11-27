@@ -943,47 +943,55 @@ public class MaelstromUnifiedHostTests
     }
 
     [Fact]
-    public async Task LegacyOnboardingPipeline_NativizesWaypointsFixedCoordsAssetsAndCapabilities()
+    public async Task CustomOnboardingRegistry_NativizesFlexibleRoutesAnchorsAndCustomCapabilities()
     {
-        // 1. Deimos/Automatus waypoint JSON -> native RouteNodes
-        var bundle = ProjectMaelstrom.Legacy.LegacyOnboardingPipeline.ConvertWaypointsJson(
-            "[{\"x\":12.5,\"y\":34.0,\"z\":0.0,\"zone\":\"Commons\",\"label\":\"Bartleby\"},[50,60]]");
-        Assert.Equal(2, bundle.Nodes.Count);
-        Assert.Equal("Commons/Bartleby", bundle.CandidateNodeNames[0]);
-        Assert.Equal("WizardCity/wp-2", bundle.CandidateNodeNames[1]);
+        var onboarding = new ProjectMaelstrom.Onboarding.CustomOnboardingRegistry();
 
-        // 2. Fixed 800x600 coordinate -> normalized + distilled Tier 2 patch -> survives resolution change
+        // 1. Auto-detects JSON with flexible aliases and CSV/newline waypoint formats
+        var jsonBundle = onboarding.ImportCustomRoute(
+            "[{\"posX\":12.5,\"posY\":34.0,\"area\":\"Commons\",\"name\":\"Bartleby\"},[50,60]]",
+            defaultZone: "WizardCity");
+        Assert.Equal(2, jsonBundle.Nodes.Count);
+        Assert.Equal("Commons/Bartleby", jsonBundle.CandidateNodeNames[0]);
+        Assert.Equal("WizardCity/wp-2", jsonBundle.CandidateNodeNames[1]);
+
+        var csvBundle = onboarding.ImportCustomRoute("10.5, 20.5, 0, Fountain\n30, 40", defaultZone: "Town");
+        Assert.Equal(2, csvBundle.Nodes.Count);
+        Assert.Equal("Town/Fountain", csvBundle.CandidateNodeNames[0]);
+
+        // 2. Register custom fixed-resolution anchor -> distilled Tier 2 patch
         using var registry = new ContextAnchorRegistry();
-        using var legacyFrame = new System.Drawing.Bitmap(800, 600);
-        using (var g = System.Drawing.Graphics.FromImage(legacyFrame))
+        using var refFrame = new System.Drawing.Bitmap(800, 600);
+        using (var g = System.Drawing.Graphics.FromImage(refFrame))
         {
             g.Clear(System.Drawing.Color.FromArgb(15, 20, 30));
             g.FillRectangle(System.Drawing.Brushes.Gold, 380, 440, 40, 20);
             g.FillEllipse(System.Drawing.Brushes.Crimson, 392, 444, 16, 12);
         }
-        var norm = ProjectMaelstrom.Legacy.LegacyOnboardingPipeline.ConvertFixedCoordinateToAnchor(
-            "bazaar", "buy-button", new System.Drawing.Size(800, 600), new System.Drawing.Point(400, 450), registry, legacyFrame);
+        var norm = ProjectMaelstrom.Onboarding.CustomOnboardingRegistry.RegisterCustomAnchor(
+            "bazaar", "buy-button", new System.Drawing.Size(800, 600), new System.Drawing.Point(400, 450), registry, refFrame);
         Assert.Equal(0.5f, norm.X, 2);
         Assert.Equal(0.75f, norm.Y, 2);
         Assert.True(registry.TryGetDistilledTemplate("bazaar", "buy-button", out _));
 
-        // 3. Register a legacy Bazaar capability behind DataHub freshness gate
+        // 3. Register a custom capability behind DataHub freshness gate
         using var hub = new ProjectMaelstrom.Data.MaelstromDataHub(new ProjectMaelstrom.Vision.MaelstromVisionEngine(anchors: registry));
         var router = new ProjectMaelstrom.Routing.MaelstromCapabilityRouter(hub);
-        ProjectMaelstrom.Legacy.LegacyOnboardingPipeline.RegisterLegacyCapability(
+        ProjectMaelstrom.Onboarding.CustomOnboardingRegistry.RegisterCustomCapability(
             router.Registry,
-            "legacy.bazaar.buy",
-            "Wizard101",
-            "Nativized legacy bazaar buy check.",
-            (req, borrow) => new ProjectMaelstrom.Routing.CapabilityOutcome(true, req.Capability, "bazaar-ready", borrow));
+            new ProjectMaelstrom.Onboarding.CustomCapabilityRegistration(
+                Name: "custom.bazaar.buy",
+                Group: "Custom",
+                RequiresFreshBorrow: true,
+                Description: "Custom onboarded bazaar buy check.",
+                SyncHandler: (req, borrow) => new ProjectMaelstrom.Routing.CapabilityOutcome(true, req.Capability, "bazaar-ready", borrow)));
 
-        // Blocked while stale/unobserved, succeeds once loading=false published
-        var blocked = await router.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest("legacy.bazaar.buy"));
+        var blocked = await router.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest("custom.bazaar.buy"));
         Assert.False(blocked.Executed);
         Assert.Equal("stale-or-loading-borrow", blocked.Reason);
 
         hub.PublishLoadingTransition(false, DateTime.UtcNow.Ticks);
-        var allowed = await router.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest("legacy.bazaar.buy"));
+        var allowed = await router.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest("custom.bazaar.buy"));
         Assert.True(allowed.Executed);
         Assert.Equal("bazaar-ready", allowed.Reason);
     }
