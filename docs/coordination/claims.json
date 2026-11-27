@@ -6573,7 +6573,7 @@
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
-        "docs/coordination/results/RUST-CONFORMANCE-32.md"
+        "MaelstromNavigation/rust/tests/waypoint_parity.rs"
       ],
       "notes": "2026-11-25: phase 5 Rust orchestrator parity replay (arrival, combat preemption, mob hazard); 3/3 tests, workspace check clean. AUTHORITY: offline parity evidence. NOT AUTHORIZED: live movement. Rust implementation/test paths transferred to NAV-CONSOLIDATION-RS-01."
     },
