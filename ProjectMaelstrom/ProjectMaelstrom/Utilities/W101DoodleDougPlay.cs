@@ -138,11 +138,43 @@ internal static class W101DoodleDougPlay
     internal const int BombRadius = 2;        // cells around a dropped bomb treated as its blast
     internal const double BombFuseMs = 3500;  // how long that blast area stays off limits
 
-    /// <summary>Per-round memory: the last bomb dropped (so Doug never stands in his own blast).</summary>
+    // Bomb budget. The live HUD showed 6 bombs (2026-11-26) and the instructions give 6; whether they refill per
+    // life was not recorded, so the budget refills only on positive evidence of a new level and every SPACE
+    // sent counts as spent (it can under-count bombs left, never over-spend them).
+    internal const int BombsPerLevel = 6;
+    internal const double LevelStableMs = 1000;   // the gem count must hold (within ±1) this long to count
+    internal const int LevelGemRise = 3;          // a stable rise of this many gems means a new level
+
+    /// <summary>Per-round memory: the last bomb dropped (so Doug never stands in his own blast) and the
+    /// bomb budget for the current level.</summary>
     internal sealed class Memory
     {
+        private readonly Queue<(double T, int Gems)> _gems = new();
+        private int? _stableGems;
+
         internal double LastBombMs = double.NegativeInfinity;
         internal Point? BombCell;
+        internal int BombsLeft = BombsPerLevel;
+        internal int Refills;
+
+        /// <summary>Feed the gem count of each positively seen board. Gems only fall within a level, so a
+        /// count that rises by LevelGemRise and then holds for LevelStableMs is a new level: refill bombs.
+        /// One-frame misreads (logged 10→16, 0→68 spikes) never hold, so they never refill.</summary>
+        internal void ObserveGems(double now, int gems)
+        {
+            _gems.Enqueue((now, gems));
+            while (_gems.Count > 0 && now - _gems.Peek().T > LevelStableMs) _gems.Dequeue();
+            if (_gems.Count < 3 || now - _gems.Peek().T < LevelStableMs * 0.8) return;
+            int low = int.MaxValue, high = int.MinValue;
+            foreach (var (_, g) in _gems) { low = Math.Min(low, g); high = Math.Max(high, g); }
+            if (high - low > 1) return;
+            if (_stableGems is { } before && low >= before + LevelGemRise)
+            {
+                BombsLeft = BombsPerLevel;
+                Refills++;
+            }
+            _stableGems = low;
+        }
         internal bool BombLive(double now) => BombCell is not null && now - LastBombMs < BombFuseMs;
         internal bool InBlast(int x, int y, double now) =>
             BombLive(now) && Math.Abs(x - BombCell!.Value.X) + Math.Abs(y - BombCell.Value.Y) <= BombRadius;
@@ -207,10 +239,11 @@ internal static class W101DoodleDougPlay
 
         // 2. Trap an enemy coming along the tunnel, but only when there is a way out away from it.
         var exits = Moves.Count(m => Open(doug.X + m.Dx, doug.Y + m.Dy) && StepsAt(doug.X + m.Dx, doug.Y + m.Dy) >= here);
-        if (here <= BombTunnelSteps && exits > 0 && !memory.BombLive(now))
+        if (here <= BombTunnelSteps && exits > 0 && !memory.BombLive(now) && memory.BombsLeft > 0)
         {
             memory.LastBombMs = now;
             memory.BombCell = doug;
+            memory.BombsLeft--;
             return new("SPACE", 40, Bomb: true);
         }
 
@@ -395,10 +428,11 @@ internal static class W101DoodleDougPlay
                 if (!double.IsNaN(noBoardSince) && stamp - noBoardSince > 2000) { natural = true; reason = "game-over-panel"; break; }
 
                 var planFrame = new ModuleVisualFrame(frameHash, stamp, geometry, binding, "selected-window-capture");
+                if (!covered && boardVisible) memory.ObserveGems(stamp, board.Gems.Count);
                 var step = covered || !boardVisible ? null : Choose(board, FrameTimeline.TimestampMs(), memory, planFrame);
                 if (samples.Count < 6000)
                     samples.Add(new { t = Math.Round(stamp - origin), d = board.Doug, g = board.Gems.Count, e = board.Enemies.Count,
-                        dirt = Math.Round(board.DirtFraction, 2), sky = Math.Round(skyShare, 2), a = step?.Key });
+                        dirt = Math.Round(board.DirtFraction, 2), sky = Math.Round(skyShare, 2), b = memory.BombsLeft, a = step?.Key });
                 if (step is null) continue;
                 var result = await pulse.RunAsync(target, clientSize, step.Key, step.HoldMs, stamp, token,
                     maximumCaptureAgeMs: FreshMs + 60, allowJump: true).ConfigureAwait(false);
@@ -416,6 +450,7 @@ internal static class W101DoodleDougPlay
         finally
         {
             GameExperiments.WriteAtomic(path, new { reason, natural, grid, frames, dougFrames, moves, bombs,
+                bombsLeft = memory.BombsLeft, levelRefills = memory.Refills,
                 pauses = gate.Pauses, pausedMs = Math.Round(gate.PausedMs),
                 durationMs = Math.Round(FrameTimeline.TimestampMs() - origin), receipts, samples });
         }

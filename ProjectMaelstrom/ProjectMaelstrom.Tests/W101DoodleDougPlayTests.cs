@@ -35,8 +35,12 @@ public sealed class W101DoodleDougPlayTests
             {
                 cells[x, y] = lines[y][x] switch
                 {
-                    '_' => DoodleCell.Tunnel, 'G' => DoodleCell.Gem, 'R' => DoodleCell.Rock, 'D' => DoodleCell.Doug,
-                    'E' => DoodleCell.Enemy, _ => DoodleCell.Dirt
+                    '_' => DoodleCell.Tunnel,
+                    'G' => DoodleCell.Gem,
+                    'R' => DoodleCell.Rock,
+                    'D' => DoodleCell.Doug,
+                    'E' => DoodleCell.Enemy,
+                    _ => DoodleCell.Dirt
                 };
                 if (lines[y][x] == 'D') doug = new(x, y);
                 if (lines[y][x] == 'E') enemies.Add(new(x, y));
@@ -83,6 +87,73 @@ public sealed class W101DoodleDougPlayTests
         Assert.True(W101DoodleDougPlay.Choose(board, 1000, memory)?.Bomb);
         var next = W101DoodleDougPlay.Choose(board, 1100, memory); // bomb on cooldown: route around, not through
         Assert.NotEqual("RIGHT", next?.Key);
+    }
+
+    [Fact]
+    public void BombBudgetStopsSpaceAtZeroAndCountsEveryBombSent()
+    {
+        var memory = new W101DoodleDougPlay.Memory();
+        var board = Board("""
+            ...............
+            ....._D_E....G.
+            ...............
+            """);
+        var sent = 0;
+        for (var t = 0; t < 10; t++)   // each fuse ends before the next try, so only the budget limits bombs
+            if (W101DoodleDougPlay.Choose(board, 1000 + t * (W101DoodleDougPlay.BombFuseMs + 1), memory)?.Bomb == true) sent++;
+        Assert.Equal(W101DoodleDougPlay.BombsPerLevel, sent);
+        Assert.Equal(0, memory.BombsLeft);
+        var after = W101DoodleDougPlay.Choose(board, 100_000, memory);
+        Assert.NotEqual("SPACE", after?.Key);   // out of bombs: it runs instead
+    }
+
+    [Fact]
+    public void BombsRefillOnlyWhenARisenGemCountHolds()
+    {
+        var memory = new W101DoodleDougPlay.Memory { BombsLeft = 0 };
+        for (var t = 0; t <= 1500; t += 50) memory.ObserveGems(t, 3);          // level ending: 3 gems left
+        memory.ObserveGems(1550, 12);                                            // one-frame misread spike
+        for (var t = 1600; t <= 2400; t += 50) memory.ObserveGems(t, 3);
+        Assert.Equal(0, memory.Refills);
+        for (var t = 2500; t <= 3800; t += 50) memory.ObserveGems(t, 10);       // new level: 10 gems, held
+        Assert.Equal(1, memory.Refills);
+        Assert.Equal(W101DoodleDougPlay.BombsPerLevel, memory.BombsLeft);
+    }
+
+    [Fact]
+    public void CollectingGemsNeverRefillsBombs()
+    {
+        var memory = new W101DoodleDougPlay.Memory { BombsLeft = 2 };
+        var gems = 10;
+        for (var t = 0; t <= 20_000; t += 50)
+        {
+            if (t % 2000 == 0 && gems > 0) gems--;
+            memory.ObserveGems(t, gems + (t / 50 % 2));   // ±1 reader flicker
+        }
+        Assert.Equal(0, memory.Refills);
+        Assert.Equal(2, memory.BombsLeft);
+    }
+
+    /// <summary>Opt-in: MAELSTROM_DOODLE_DOUG_LOGS lists doodle-doug-play.json files (';'-separated). No saved round
+    /// ever finished a level, so replaying their gem counts (misreads included) must never refill the budget.</summary>
+    [Fact]
+    public void SavedRoundsNeverRefillFromMisreads()
+    {
+        var list = Environment.GetEnvironmentVariable("MAELSTROM_DOODLE_DOUG_LOGS");
+        if (string.IsNullOrEmpty(list)) return;
+        foreach (var path in list.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            using var log = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+            var memory = new W101DoodleDougPlay.Memory();
+            var fed = 0;
+            foreach (var sample in log.RootElement.GetProperty("samples").EnumerateArray())
+            {
+                memory.ObserveGems(sample.GetProperty("t").GetDouble(), sample.GetProperty("g").GetInt32());
+                fed++;
+            }
+            Assert.True(fed > 1000, $"{path}: only {fed} samples");
+            Assert.True(memory.Refills == 0, $"{path}: {memory.Refills} refills");
+        }
     }
 
     [Fact]
