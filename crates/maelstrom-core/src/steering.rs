@@ -5,6 +5,7 @@
 //! Adheres strictly to `Facts ≠ Authority ≠ Actions`.
 
 use crate::costmap::Vec2D;
+use crate::spline_path::SpeedProfileSample;
 use serde::{Deserialize, Serialize};
 
 /// 2D pose with orientation (position and heading angle).
@@ -332,6 +333,103 @@ impl PurePursuitController {
 
             SteeringCommand {
                 forward_pulse_ms: forward_ms,
+                turn_left_pulse_ms: turn_left_ms,
+                turn_right_pulse_ms: turn_right_ms,
+                reverse_pulse_ms: 0,
+                curvature,
+                angle_error_rad: alpha,
+                is_arrived: false,
+            }
+        }
+    }
+
+    /// Robotics Phase 2: speed-adaptive Pure Pursuit over a smoothed `SpeedProfileSample` curve,
+    /// optionally bent within bounds by `DirectionField` (`desired_heading_override`).
+    pub fn compute_steering_adaptive(
+        &self,
+        pose: &Pose2D,
+        profile: &[SpeedProfileSample],
+        desired_heading_override: Option<f64>,
+    ) -> SteeringCommand {
+        if profile.is_empty() {
+            return SteeringCommand::idle();
+        }
+        let final_wp = profile[profile.len() - 1].point;
+        if pose.distance_to(&final_wp) <= self.arrival_threshold {
+            return SteeringCommand::arrived();
+        }
+
+        let mut closest_idx = 0;
+        let mut min_d = f64::INFINITY;
+        for (i, sample) in profile.iter().enumerate() {
+            let d = pose.distance_to(&sample.point);
+            if d < min_d {
+                min_d = d;
+                closest_idx = i;
+            }
+        }
+
+        let cur = &profile[closest_idx];
+        let adaptive_ld = cur.lookahead_distance.max(8.0);
+        let mut target = final_wp;
+        for s in &profile[closest_idx..] {
+            if pose.distance_to(&s.point) >= adaptive_ld {
+                target = s.point;
+                break;
+            }
+        }
+
+        let raw_alpha = pose.relative_angle_to(&target);
+        let alpha = match desired_heading_override {
+            Some(hdg) if hdg.is_finite() => {
+                let two_pi = 2.0 * core::f64::consts::PI;
+                let mut diff = (hdg - pose.yaw_rad + core::f64::consts::PI) % two_pi;
+                if diff < 0.0 {
+                    diff += two_pi;
+                }
+                diff - core::f64::consts::PI
+            }
+            _ => raw_alpha,
+        };
+
+        let dist = pose.distance_to(&target).max(1.0);
+        #[cfg(feature = "std")]
+        let sin_alpha = alpha.sin();
+        #[cfg(not(feature = "std"))]
+        let sin_alpha = alpha - (alpha * alpha * alpha) / 6.0;
+        let curvature = (2.0 * sin_alpha) / dist;
+        let abs_alpha = alpha.abs();
+
+        let scaled_forward_ms = ((self.forward_cadence_ms as f64)
+            * cur.speed_scale.clamp(0.15, 1.0))
+        .round() as u32;
+
+        if abs_alpha > self.turn_in_place_threshold_rad {
+            let turn_ms = ((abs_alpha / self.turn_rate_rad_per_sec) * 1000.0) as u32;
+            let clamped = turn_ms.min(500);
+            SteeringCommand {
+                forward_pulse_ms: 0,
+                turn_left_pulse_ms: if alpha > 0.0 { clamped } else { 0 },
+                turn_right_pulse_ms: if alpha < 0.0 { clamped } else { 0 },
+                reverse_pulse_ms: 0,
+                curvature,
+                angle_error_rad: alpha,
+                is_arrived: false,
+            }
+        } else {
+            let mut turn_left_ms = 0;
+            let mut turn_right_ms = 0;
+            if abs_alpha > self.heading_tolerance_rad {
+                let turn_ms = ((abs_alpha / self.turn_rate_rad_per_sec) * 1000.0) as u32;
+                let clamped = turn_ms.min(scaled_forward_ms.max(40));
+                if alpha > 0.0 {
+                    turn_left_ms = clamped;
+                } else {
+                    turn_right_ms = clamped;
+                }
+            }
+            SteeringCommand {
+                forward_pulse_ms: scaled_forward_ms.max(40),
                 turn_left_pulse_ms: turn_left_ms,
                 turn_right_pulse_ms: turn_right_ms,
                 reverse_pulse_ms: 0,

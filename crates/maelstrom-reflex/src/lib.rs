@@ -1,6 +1,8 @@
 //! `maelstrom-reflex`: Lightweight local policy inference and DAgger telemetry ring buffer.
 
 pub mod audio_reflex;
+pub mod capture_service;
+pub mod combat_hand_vision;
 pub mod conjuration;
 pub mod frame_ring;
 pub mod pane_signature;
@@ -9,6 +11,11 @@ pub mod reflex_coordinator;
 pub mod replay_ring;
 pub mod visual_reflex;
 
+pub use capture_service::{
+    AppropriatedCaptureBundle, AppropriatedPane, CaptureAppropriationRequest, CaptureService,
+    CaptureServiceStats, CaptureViewSelection, PaneFidelity, ReducedFrame,
+};
+pub use combat_hand_vision::{inspect_combat_hand_slots, HandSlotObservation};
 pub use frame_ring::{FrameRingConfig, FrameRingError, FrameSlot, SpatialFrameRing};
 pub use pane_subscription::{
     BrokerMetrics, PaneDelivery, PaneSlice, PaneSubscription, PaneSubscriptionBroker, PixelFormat,

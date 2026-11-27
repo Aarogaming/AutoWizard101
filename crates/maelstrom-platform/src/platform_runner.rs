@@ -14,15 +14,30 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use maelstrom_core::costmap::Vec2D;
+use maelstrom_core::costmap_kinematics::KinematicLimits;
 use maelstrom_core::dispatch_supervisor::{DispatchState, OperatingMode};
+use maelstrom_core::maelstrom_vm::{
+    ChannelVoteResult, ClientMemorySample, DirectionField, DirectionInfluence, DirectionResolution,
+    DualChannelVoter, EpisodeRecord, EpisodeRecorder, EpisodeScore, EpisodeScorer,
+    FlightRecorderBuffer, FlightRecorderFrame, InnovationGateVerdict, KinematicInnovationGate,
+    MemoryValidationReport, MotionTrainingSample, MovementProfileRegistry, RecoveryMonitor,
+    RecoveryPhase, RoutePlan, ShadowComparisonReport, ShadowObserver, WrapperCyclePhase,
+};
 use maelstrom_core::normalized_interaction::{InteractionViewport, NormalizedInteractionScaler};
-use maelstrom_core::steering::Pose2D;
+use maelstrom_core::spline_path::{plan_speed_profile, SpeedProfileSample};
+use maelstrom_core::steering::{Pose2D, PurePursuitController};
 use maelstrom_core::viewport_grid::{GridPane3x3, NormalizedRect};
 use maelstrom_core::InputEvent;
 
+use maelstrom_reflex::capture_service::{
+    AppropriatedCaptureBundle, CaptureAppropriationRequest, CaptureService, CaptureViewSelection,
+    PaneFidelity,
+};
 use maelstrom_reflex::combat_hand_vision::{inspect_combat_hand_slots, HandSlotObservation};
 use maelstrom_reflex::pane_subscription::{PaneSlice, PixelFormat};
 use maelstrom_reflex::visual_reflex::VisualReflexEngine;
+
+use maelstrom_w101::w101_game_pack::W101GamePack;
 
 use maelstrom_w101::autonomous_game_engine::{
     AutonomousEngineConfig, AutonomousGameEngine, CombatDecision, CombatSessionPhase,
@@ -58,6 +73,8 @@ use maelstrom_w101::treasure_card_quiver::{SideboardQuiver, TcCategory};
 use maelstrom_w101::vitals_recovery_manager::{VitalsRecoveryConfig, VitalsRecoveryManager};
 use maelstrom_w101::RungEvaluationResult;
 
+use crate::client_probe::{ClientProcessProbe, WindowsClientProcessProbe};
+use crate::data_server::{BroadcastSnapshot, MaelstromDataServer};
 use crate::deckbook_overlay::{DeckbookOverlayCoordinator, DeckbookOverlayEvent, PhysicalRect};
 use crate::focus_supervisor::{FocusState, FocusSupervisor, WindowFocusController};
 use crate::overlay_window::DeckbookOverlayManager;
@@ -467,8 +484,9 @@ pub struct PlatformCycleReport {
     pub overlay_surface_rendered: bool,
 }
 
-/// End-to-end platform execution runner coupling window tracking, vision reflex,
-/// autonomous game decision logic, and fail-safe input actuation.
+/// End-to-end platform execution runner coupling window tracking, capture service appropriation,
+/// always-active recovery guard, backend memory/broadcast server, autonomous game decision logic,
+/// and fail-safe input actuation.
 pub struct PlatformRuntimeRunner {
     config: PlatformRunnerConfig,
     window_tracker: Arc<dyn WindowTracker>,
@@ -477,15 +495,52 @@ pub struct PlatformRuntimeRunner {
     overlay_manager: Option<DeckbookOverlayManager>,
     screen_capturer: Arc<dyn ScreenCapturer>,
     actuator: Arc<FailSafeInputActuator>,
+    client_probe: Arc<dyn ClientProcessProbe>,
     reflex_engine: VisualReflexEngine,
     engine: AutonomousGameEngine,
+    recovery_monitor: RecoveryMonitor,
+    capture_service: CaptureService,
+    capture_request: CaptureAppropriationRequest,
+    last_appropriated: Option<AppropriatedCaptureBundle>,
+    data_server: MaelstromDataServer,
+    active_route_plan: Option<RoutePlan>,
+    active_speed_profile: Vec<SpeedProfileSample>,
+    route_hop_cursor: usize,
+    route_hop_started_ms: f64,
+    profile_registry: MovementProfileRegistry,
+    active_episode: Option<EpisodeRecorder>,
+    completed_episodes: Vec<EpisodeRecord>,
+    previous_resolved_heading: Option<f64>,
+    last_direction: Option<DirectionResolution>,
+    last_adaptive_steering: Option<maelstrom_core::steering::SteeringCommand>,
+    flight_recorder: FlightRecorderBuffer,
+    innovation_gate: KinematicInnovationGate,
+    shadow_observer: ShadowObserver,
+    shadow_mode_enabled: bool,
+    last_sensor_vote: Option<ChannelVoteResult>,
+    last_innovation_verdict: Option<InnovationGateVerdict>,
+    incident_dumps: Vec<(String, Vec<FlightRecorderFrame>)>,
     attached_hwnd: Option<u64>,
     client_bounds: (i32, i32, u32, u32),
     cycle_counter: u64,
 }
 
+impl Drop for PlatformRuntimeRunner {
+    fn drop(&mut self) {
+        // Guarantee no panic-stop / uncleaned drop while attached or non-idle
+        if let Some(hwnd) = self.attached_hwnd {
+            let _ = self.actuator.release_all_held(hwnd);
+        }
+        let mut cleanup_events = Vec::new();
+        let mut dummy_latches = maelstrom_core::maelstrom_vm::InputLatchTracker::new();
+        self.recovery_monitor
+            .request_safe_stop("runner-dropped-while-active", &mut dummy_latches, &mut cleanup_events);
+    }
+}
+
 impl PlatformRuntimeRunner {
-    /// Constructs a new `PlatformRuntimeRunner`.
+    /// Constructs a new `PlatformRuntimeRunner` with always-active `RecoveryMonitor`,
+    /// `CaptureService` (`Real` + `Reduced` + `GridPane3x3`), `MaelstromDataServer`, and W101 `MapRouter`.
     pub fn new(
         config: PlatformRunnerConfig,
         window_tracker: Arc<dyn WindowTracker>,
@@ -504,6 +559,8 @@ impl PlatformRuntimeRunner {
             config.fallback_dimensions.0,
             config.fallback_dimensions.1,
         );
+        let mut data_server = MaelstromDataServer::new_w101_default("");
+        data_server.router = W101GamePack::default_map_router();
 
         Self {
             config,
@@ -513,12 +570,55 @@ impl PlatformRuntimeRunner {
             overlay_manager: None,
             screen_capturer,
             actuator,
+            client_probe: Arc::new(WindowsClientProcessProbe),
             reflex_engine: VisualReflexEngine::default(),
             engine,
+            recovery_monitor: RecoveryMonitor::default(),
+            capture_service: CaptureService::new(
+                fallback_bounds.2.max(1),
+                fallback_bounds.3.max(1),
+                PixelFormat::Bgra8,
+            ),
+            capture_request: CaptureAppropriationRequest::for_panes(
+                "maelstrom.runner",
+                CaptureViewSelection::PanesOnly,
+                vec![
+                    GridPane3x3::TopRight,
+                    GridPane3x3::Center,
+                    GridPane3x3::BottomLeft,
+                    GridPane3x3::BottomCenter,
+                    GridPane3x3::BottomRight,
+                ],
+                PaneFidelity::Real,
+            ),
+            last_appropriated: None,
+            data_server,
+            active_route_plan: None,
+            active_speed_profile: Vec::new(),
+            route_hop_cursor: 0,
+            route_hop_started_ms: 0.0,
+            profile_registry: MovementProfileRegistry::default(),
+            active_episode: None,
+            completed_episodes: Vec::new(),
+            previous_resolved_heading: None,
+            last_direction: None,
+            last_adaptive_steering: None,
+            flight_recorder: FlightRecorderBuffer::default(),
+            innovation_gate: KinematicInnovationGate::default(),
+            shadow_observer: ShadowObserver::default(),
+            shadow_mode_enabled: false,
+            last_sensor_vote: None,
+            last_innovation_verdict: None,
+            incident_dumps: Vec::new(),
             attached_hwnd: None,
             client_bounds: fallback_bounds,
             cycle_counter: 0,
         }
+    }
+
+    pub fn with_client_probe(mut self, probe: Arc<dyn ClientProcessProbe>) -> Self {
+        self.client_probe = probe;
+        self
     }
 
     /// Attaches an active `FocusSupervisor` to enforce focus lock, inverted safety retreat,
@@ -594,19 +694,41 @@ impl PlatformRuntimeRunner {
     }
 
     /// Attempts to discover and attach to the target client window.
+    /// Automatically arms the active recovery monitor, resizes capture, and probes client memory.
     pub fn attach(&mut self) -> Result<u64, PlatformError> {
         let hwnd = self.window_tracker.find_window(&self.config.target_title)?;
         let bounds = self.window_tracker.get_client_bounds(hwnd)?;
         self.attached_hwnd = Some(hwnd);
         self.client_bounds = bounds;
+        self.recovery_monitor.arm_run(0.0);
+        self.capture_service =
+            CaptureService::new(bounds.2.max(1), bounds.3.max(1), PixelFormat::Bgra8);
+        if let Some(sample) = self.client_probe.sample_hwnd(hwnd) {
+            if !sample.image_hash.is_empty() || !sample.observed_blocks.is_empty() {
+                let _ = self.data_server.validate_fresh_run(0.0, &sample);
+            }
+        }
         Ok(hwnd)
     }
 
-    /// Detaches from the client window, releasing any active input latches.
+    /// Detaches from the client window, releasing any active input latches via safe non-idle drain.
     pub fn detach(&mut self) {
         if let Some(hwnd) = self.attached_hwnd {
             let _ = self.actuator.release_all_held(hwnd);
         }
+        if let Some(ep) = self.active_episode.take() {
+            let finished = ep.finish(
+                0.0,
+                self.recovery_monitor.safe_stops_completed as u32,
+                false,
+                self.actuator.is_clean(),
+            );
+            self.completed_episodes.push(finished);
+        }
+        let mut events = Vec::new();
+        let mut latches = maelstrom_core::maelstrom_vm::InputLatchTracker::new();
+        self.recovery_monitor
+            .request_safe_stop("runner-detach", &mut latches, &mut events);
         self.attached_hwnd = None;
     }
 
@@ -634,18 +756,215 @@ impl PlatformRuntimeRunner {
         &mut self.engine
     }
 
-    /// Commands the supervisory dispatch gate to enter Running state.
+    pub fn recovery_monitor(&self) -> &RecoveryMonitor {
+        &self.recovery_monitor
+    }
+
+    pub fn recovery_monitor_mut(&mut self) -> &mut RecoveryMonitor {
+        &mut self.recovery_monitor
+    }
+
+    pub fn capture_service(&self) -> &CaptureService {
+        &self.capture_service
+    }
+
+    pub fn set_capture_request(&mut self, request: CaptureAppropriationRequest) {
+        self.capture_request = request;
+    }
+
+    pub fn last_appropriated_capture(&self) -> Option<&AppropriatedCaptureBundle> {
+        self.last_appropriated.as_ref()
+    }
+
+    pub fn data_server(&self) -> &MaelstromDataServer {
+        &self.data_server
+    }
+
+    pub fn data_server_mut(&mut self) -> &mut MaelstromDataServer {
+        &mut self.data_server
+    }
+
+    pub fn last_broadcast(&self) -> &BroadcastSnapshot {
+        self.data_server.latest_snapshot()
+    }
+
+    pub fn subscribe_broadcasts(&mut self) -> std::sync::mpsc::Receiver<BroadcastSnapshot> {
+        self.data_server.subscribe()
+    }
+
+    /// Validates client-reported memory descriptors on every fresh run, detecting memory shifts
+    /// and defragmenting available memory before exposing mapped data via broadcast.
+    pub fn validate_fresh_run_memory(
+        &mut self,
+        now_ms: f64,
+        sample: &ClientMemorySample,
+    ) -> MemoryValidationReport {
+        self.recovery_monitor.arm_run(now_ms);
+        self.data_server.validate_fresh_run(now_ms, sample)
+    }
+
+    /// Plans a Google-Maps style multi-hop route from current zone (`Here`) to `destination_x`,
+    /// smooths the polyline via Catmull-Rom spline + `KinematicLimits` S-curve speed profile,
+    /// initializes episode experience recording, and sets the navigation path.
+    pub fn route_to(&mut self, destination_x: &str, now_ms: f64) -> Result<RoutePlan, String> {
+        let here = self.engine.current_zone().to_string();
+        let plan = self.data_server.router.route(&here, destination_x)?;
+        self.active_route_plan = Some(plan.clone());
+        self.route_hop_cursor = 0;
+        self.route_hop_started_ms = now_ms;
+        self.previous_resolved_heading = None;
+        self.last_direction = None;
+        self.last_adaptive_steering = None;
+
+        let mut cursor = Pose2D::new(0.0, 0.0, 0.0);
+        let mut raw_waypoints = Vec::with_capacity(plan.hops.len() + 1);
+        raw_waypoints.push(Vec2D::new(0.0, 0.0));
+        let mut planned_distance = 0.0;
+        for hop in &plan.hops {
+            let rad = hop.heading_deg.to_radians();
+            cursor.x += hop.distance_units * rad.cos();
+            cursor.y += hop.distance_units * rad.sin();
+            planned_distance += hop.distance_units.max(0.0);
+            raw_waypoints.push(Vec2D::new(cursor.x, cursor.y));
+        }
+
+        let prof = self.profile_registry.active_profile();
+        self.active_speed_profile = if raw_waypoints.len() >= 2 {
+            plan_speed_profile(&raw_waypoints, 4, &KinematicLimits::default()).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+
+        let nav_points: Vec<Vec2D> = if !self.active_speed_profile.is_empty() {
+            self.active_speed_profile.iter().map(|s| s.point).collect()
+        } else {
+            raw_waypoints.into_iter().skip(1).collect()
+        };
+
+        let ep_id = format!("ep-{}-{}", self.cycle_counter, self.completed_episodes.len() + 1);
+        self.active_episode = Some(EpisodeRecorder::start(
+            ep_id,
+            prof.version,
+            plan.origin.clone(),
+            plan.destination.clone(),
+            planned_distance,
+            now_ms,
+        ));
+        if !nav_points.is_empty() {
+            self.engine.set_navigation_path(nav_points, now_ms);
+        }
+        Ok(plan)
+    }
+
+    pub fn active_speed_profile(&self) -> &[SpeedProfileSample] {
+        &self.active_speed_profile
+    }
+
+    pub fn last_adaptive_steering(&self) -> Option<&maelstrom_core::steering::SteeringCommand> {
+        self.last_adaptive_steering.as_ref()
+    }
+
+    pub fn active_route_plan(&self) -> Option<&RoutePlan> {
+        self.active_route_plan.as_ref()
+    }
+
+    pub fn last_direction(&self) -> Option<&DirectionResolution> {
+        self.last_direction.as_ref()
+    }
+
+    pub fn profile_registry(&self) -> &MovementProfileRegistry {
+        &self.profile_registry
+    }
+
+    pub fn profile_registry_mut(&mut self) -> &mut MovementProfileRegistry {
+        &mut self.profile_registry
+    }
+
+    pub fn completed_episodes(&self) -> &[EpisodeRecord] {
+        &self.completed_episodes
+    }
+
+    pub fn flight_recorder(&self) -> &FlightRecorderBuffer {
+        &self.flight_recorder
+    }
+
+    pub fn shadow_report(&self) -> ShadowComparisonReport {
+        self.shadow_observer.report()
+    }
+
+    pub fn set_shadow_mode(&mut self, enabled: bool) {
+        self.shadow_mode_enabled = enabled;
+    }
+
+    pub fn last_sensor_vote(&self) -> Option<&ChannelVoteResult> {
+        self.last_sensor_vote.as_ref()
+    }
+
+    pub fn last_innovation_verdict(&self) -> Option<&InnovationGateVerdict> {
+        self.last_innovation_verdict.as_ref()
+    }
+
+    pub fn incident_dumps(&self) -> &[(String, Vec<FlightRecorderFrame>)] {
+        &self.incident_dumps
+    }
+
+    pub fn score_latest_episode(&self) -> Result<EpisodeScore, &'static str> {
+        let ep = self
+            .completed_episodes
+            .last()
+            .ok_or("No completed episode available to score")?;
+        EpisodeScorer::score(ep)
+    }
+
+    pub fn record_route_training_sample(&mut self, sample: MotionTrainingSample) {
+        self.data_server.router.record_training_sample(sample);
+    }
+
+    /// Prevents panic-stops while non-idle: releases all held keys/buttons and routes
+    /// through `RecoveryMonitor` rather than leaving latches or state dirty.
+    pub fn safe_stop(&mut self, reason: &str, now_ms: f64) -> RecoveryPhase {
+        if let Some(hwnd) = self.attached_hwnd {
+            let _ = self.actuator.release_all_held(hwnd);
+        }
+        if !self.flight_recorder.is_empty() {
+            self.incident_dumps
+                .push((reason.to_string(), self.flight_recorder.dump_snapshot(reason)));
+        }
+        self.engine.supervisor_mut().explicit_pause(now_ms);
+        let mut events = Vec::new();
+        let mut latches = maelstrom_core::maelstrom_vm::InputLatchTracker::new();
+        self.recovery_monitor
+            .request_safe_stop(reason, &mut latches, &mut events);
+        self.recovery_monitor.phase
+    }
+
+    /// Commands the supervisory dispatch gate to enter Running state and arms recovery.
     pub fn start(&mut self, now_ms: f64) {
+        self.recovery_monitor.arm_run(now_ms);
         self.engine.supervisor_mut().start(now_ms);
     }
 
-    /// Sets an explicit pause latch on the supervisor.
+    /// Sets an explicit pause latch on the supervisor and engages non-idle recovery drain.
     pub fn pause(&mut self, now_ms: f64) {
+        if let Some(hwnd) = self.attached_hwnd {
+            let _ = self.actuator.release_all_held(hwnd);
+        }
+        let mut events = Vec::new();
+        let mut latches = maelstrom_core::maelstrom_vm::InputLatchTracker::new();
+        self.recovery_monitor
+            .request_safe_stop("supervisor-pause", &mut latches, &mut events);
         self.engine.supervisor_mut().explicit_pause(now_ms);
     }
 
-    /// Latches a permanent hard stop on the supervisor.
+    /// Latches a permanent hard stop on the supervisor after releasing latches into recovery.
     pub fn stop(&mut self, now_ms: f64) {
+        if let Some(hwnd) = self.attached_hwnd {
+            let _ = self.actuator.release_all_held(hwnd);
+        }
+        let mut events = Vec::new();
+        let mut latches = maelstrom_core::maelstrom_vm::InputLatchTracker::new();
+        self.recovery_monitor
+            .request_safe_stop("supervisor-stop", &mut latches, &mut events);
         self.engine.supervisor_mut().stop(now_ms);
     }
 
@@ -1000,35 +1319,40 @@ impl PlatformRuntimeRunner {
             .collect()
     }
 
-    /// Performs zero-copy 3x3 pane analysis on a raw BGRA8 frame buffer.
-    pub fn extract_visual_observation(
+    /// Performs zero-copy 3x3 pane analysis on an already-appropriated `AppropriatedCaptureBundle`,
+    /// falling back to `raw_buffer` slices only for any pane not included in the bundle.
+    pub fn extract_visual_observation_from_bundle(
         &mut self,
-        buffer: &[u8],
+        raw_buffer: &[u8],
         width: u32,
         height: u32,
+        bundle: Option<&AppropriatedCaptureBundle>,
     ) -> VisualReflexInput {
         let bpp = PixelFormat::Bgra8.bytes_per_pixel();
         let expected_len = (width as usize) * (height as usize) * bpp;
-        if buffer.len() < expected_len || width == 0 || height == 0 {
+        if raw_buffer.len() < expected_len || width == 0 || height == 0 {
             return VisualReflexInput::default();
         }
 
-        let make_slice = |pane: GridPane3x3| -> PaneSlice<'_> {
-            let (x, y, w, h) = pane.normalized_bounds().to_pixel_rect(width, height);
-            PaneSlice {
-                pane,
-                x,
-                y,
-                width: w,
-                height: h,
-                parent_width: width,
-                format: PixelFormat::Bgra8,
-                parent_buffer: buffer,
+        let slice_for = |pane: GridPane3x3| -> PaneSlice<'_> {
+            if let Some(p) = bundle.and_then(|b| b.pane(pane)) {
+                p.as_pane_slice(PixelFormat::Bgra8)
+            } else {
+                let (x, y, w, h) = pane.normalized_bounds().to_pixel_rect(width, height);
+                PaneSlice {
+                    pane,
+                    x,
+                    y,
+                    width: w,
+                    height: h,
+                    parent_width: width,
+                    format: PixelFormat::Bgra8,
+                    parent_buffer: raw_buffer,
+                }
             }
         };
 
-        // 1. Center pane: Loading screen, visual quietness/motion, and interact prompt ("Press X to Talk")
-        let center_slice = make_slice(GridPane3x3::Center);
+        let center_slice = slice_for(GridPane3x3::Center);
         let (is_loading, _, _) = self.reflex_engine.loading_detector.evaluate(&center_slice);
         let motion = self
             .reflex_engine
@@ -1040,8 +1364,7 @@ impl PlatformRuntimeRunner {
             .detect_prompt(&center_slice)
             .prompt_visible;
 
-        // 2. BottomCenter pane: Turn-based combat spell hand OR dialogue window
-        let bottom_center_slice = make_slice(GridPane3x3::BottomCenter);
+        let bottom_center_slice = slice_for(GridPane3x3::BottomCenter);
         let combat_state = self
             .reflex_engine
             .combat_detector
@@ -1051,35 +1374,25 @@ impl PlatformRuntimeRunner {
             .dialogue_detector
             .detect_dialogue(&bottom_center_slice);
 
-        // In W101, an active dialogue speech window displaces the combat hand deck
         let in_combat = combat_state.deck_visible && !dialogue_state.dialogue_visible;
         let in_dialogue = dialogue_state.dialogue_visible;
 
-        // 3. BottomLeft pane: Health globe fill ratio
-        let bottom_left_slice = make_slice(GridPane3x3::BottomLeft);
+        let bottom_left_slice = slice_for(GridPane3x3::BottomLeft);
         let health_reading = self
             .reflex_engine
             .health_gauge
             .estimate_fill(&bottom_left_slice, NormalizedRect::new(0.1, 0.1, 0.9, 0.9));
 
-        // 4. BottomRight pane: Mana globe fill ratio
-        let bottom_right_slice = make_slice(GridPane3x3::BottomRight);
+        let bottom_right_slice = slice_for(GridPane3x3::BottomRight);
         let mana_reading = self
             .reflex_engine
             .mana_gauge
             .estimate_fill(&bottom_right_slice, NormalizedRect::new(0.1, 0.1, 0.9, 0.9));
 
-        let health_ratio = if health_reading.confidence >= 0.5 {
-            Some(health_reading.fill_ratio as f64)
-        } else {
-            None
-        };
-
-        let mana_ratio = if mana_reading.confidence >= 0.5 {
-            Some(mana_reading.fill_ratio as f64)
-        } else {
-            None
-        };
+        let health_ratio =
+            (health_reading.confidence >= 0.5).then_some(health_reading.fill_ratio as f64);
+        let mana_ratio =
+            (mana_reading.confidence >= 0.5).then_some(mana_reading.fill_ratio as f64);
 
         VisualReflexInput::new(
             in_combat,
@@ -1089,6 +1402,16 @@ impl PlatformRuntimeRunner {
             mana_ratio,
         )
         .with_dialogue(interact_prompt, in_dialogue)
+    }
+
+    /// Performs zero-copy 3x3 pane analysis on a raw BGRA8 frame buffer.
+    pub fn extract_visual_observation(
+        &mut self,
+        buffer: &[u8],
+        width: u32,
+        height: u32,
+    ) -> VisualReflexInput {
+        self.extract_visual_observation_from_bundle(buffer, width, height, None)
     }
 
     /// Advances the platform runtime runner by host clock time `now_ms`.
@@ -1148,6 +1471,20 @@ impl PlatformRuntimeRunner {
                     overlay_dock_visible = manager.coordinator().is_dock_visible;
                     overlay_book_expanded = manager.coordinator().is_book_expanded;
                 }
+
+                self.flight_recorder.record(FlightRecorderFrame {
+                    sequence: 0,
+                    timestamp_ms: now_ms,
+                    zone: self.engine.current_zone().to_string(),
+                    pose_xy: current_pose.map(|p| (p.x, p.y)),
+                    yaw_rad: current_pose.map(|p| p.yaw_rad),
+                    predicted_heading_rad: None,
+                    rationale: "unattached-offline-tick".to_string(),
+                    recovery_phase: self.recovery_monitor.phase,
+                    sensor_agreed: true,
+                    action_count: 0,
+                    incident_tag: None,
+                });
 
                 return PlatformCycleReport {
                     cycle_number: self.cycle_counter,
@@ -1248,15 +1585,28 @@ impl PlatformRuntimeRunner {
             self.window_tracker.is_in_foreground(hwnd)
         };
 
-        // 3. Capture client screen area and evaluate visual reflex state
+        // 3. Appropriate GridPane3x3 slices via CaptureService and run zero-copy visual reflex on those slices
         let capture_res = self.screen_capturer.capture_client_area(hwnd);
         let (visual, capture_ok) = match capture_res {
             Ok(ref buf) => {
                 let w = self.client_bounds.2.max(1);
                 let h = self.client_bounds.3.max(1);
-                (self.extract_visual_observation(buf, w, h), true)
+                let bundle = self.capture_service.appropriate(
+                    &self.capture_request,
+                    buf,
+                    w,
+                    h,
+                    PixelFormat::Bgra8,
+                    (now_ms.max(0.0) * 1000.0) as u64,
+                );
+                let v = self.extract_visual_observation_from_bundle(buf, w, h, bundle.as_ref());
+                self.last_appropriated = bundle;
+                (v, true)
             }
-            Err(_) => (VisualReflexInput::default(), false),
+            Err(_) => {
+                self.last_appropriated = None;
+                (VisualReflexInput::default(), false)
+            }
         };
 
         let pixel_hand = if hand.is_none() && visual.in_combat {
@@ -1300,6 +1650,46 @@ impl PlatformRuntimeRunner {
             None
         };
 
+        // 3b. Dual-channel aerospace voter (Memory vs Visual HUD) + Kinematic Innovation Gate
+        let mem_channel = if hand.is_some() || player.is_some() {
+            "Combat"
+        } else if verified {
+            "Idle"
+        } else {
+            "Unknown"
+        };
+        let vis_channel = if visual.is_loading {
+            "Loading"
+        } else if visual.in_combat {
+            "Combat"
+        } else {
+            "Idle"
+        };
+        let sensor_vote = DualChannelVoter::vote(mem_channel, vis_channel);
+        self.last_sensor_vote = Some(sensor_vote.clone());
+        if !sensor_vote.agreed && !self.flight_recorder.is_empty() {
+            self.incident_dumps.push((
+                "sensor-disagreement".to_string(),
+                self.flight_recorder.dump_snapshot("sensor-disagreement"),
+            ));
+        }
+
+        let gated_pose = if let Some(pose) = current_pose {
+            let verdict = self.innovation_gate.evaluate(pose.x, pose.y, now_ms);
+            self.last_innovation_verdict = Some(verdict.clone());
+            if verdict.accepted {
+                Some(pose)
+            } else {
+                self.incident_dumps.push((
+                    "innovation-outlier".to_string(),
+                    self.flight_recorder.dump_snapshot("innovation-outlier"),
+                ));
+                None
+            }
+        } else {
+            None
+        };
+
         // 4. Executive game autonomy step
         let effective_focus = is_focused && capture_ok;
         let output: EngineCycleOutput = self.engine.step(
@@ -1319,6 +1709,112 @@ impl PlatformRuntimeRunner {
             human_mouse_moved,
             verified,
         );
+
+        // 4b. Closed-loop DirectionField resolution, Shadow Mode observer, Episode recording & MapRouter training
+        if let Some(pose) = gated_pose {
+            let prof = self.profile_registry.active_profile();
+            let goal_heading = if let Some(ref plan) = self.active_route_plan {
+                plan.hops
+                    .get(self.route_hop_cursor)
+                    .map_or(pose.yaw_rad, |h| h.heading_deg.to_radians())
+            } else {
+                pose.yaw_rad
+            };
+            let mut influences = Vec::with_capacity(hazards.len());
+            let mut min_clearance = f64::INFINITY;
+            for (idx, h) in hazards.iter().enumerate() {
+                let dx = pose.x - h.x;
+                let dy = pose.y - h.y;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let clearance = (dist - h.radius).max(0.0);
+                if clearance < min_clearance {
+                    min_clearance = clearance;
+                }
+                if dist > 1e-6 && clearance < 60.0 {
+                    let repel_heading = dy.atan2(dx);
+                    let conf = (1.0 - (clearance / 60.0)).clamp(0.1, 1.0);
+                    influences.push(DirectionInfluence {
+                        name: format!("mob_{}", idx),
+                        heading_rad: repel_heading,
+                        weight: prof.enemy_repel_weight,
+                        confidence: conf,
+                        source: "mob_hazard".to_string(),
+                    });
+                }
+            }
+            if let Ok(resolved) = DirectionField::resolve(
+                goal_heading,
+                &influences,
+                &prof.field_options,
+                self.previous_resolved_heading,
+            ) {
+                self.previous_resolved_heading = Some(resolved.heading_rad);
+                if self.shadow_mode_enabled {
+                    self.shadow_observer
+                        .record(now_ms, resolved.heading_rad, pose.yaw_rad);
+                }
+                if !self.active_speed_profile.is_empty() {
+                    let ctrl = PurePursuitController::new(prof.lookahead_distance, 3.0, 10.0);
+                    self.last_adaptive_steering = Some(ctrl.compute_steering_adaptive(
+                        pose,
+                        &self.active_speed_profile,
+                        Some(resolved.heading_rad),
+                    ));
+                }
+                if let Some(ref mut rec) = self.active_episode {
+                    rec.record_step(
+                        now_ms,
+                        goal_heading,
+                        &resolved,
+                        influences.len(),
+                        min_clearance,
+                        0.0,
+                        !output.events.is_empty(),
+                        verified,
+                    );
+                }
+                self.last_direction = Some(resolved);
+            }
+        }
+
+        // Advance active MapRouter hop & record training duration sample on arrival/zone transition
+        let mut completed_route = false;
+        if let Some(ref plan) = self.active_route_plan {
+            if self.route_hop_cursor < plan.hops.len() {
+                let hop = &plan.hops[self.route_hop_cursor];
+                let resolved_zone = self.data_server.router.resolve_node(self.engine.current_zone());
+                let hop_arrived = resolved_zone.eq_ignore_ascii_case(&hop.to)
+                    || (output.is_arrived && self.route_hop_cursor + 1 == plan.hops.len());
+                if hop_arrived {
+                    let dur = (now_ms - self.route_hop_started_ms).max(50.0);
+                    self.data_server.router.record_training_sample(MotionTrainingSample {
+                        from: hop.from.clone(),
+                        to: hop.to.clone(),
+                        observed_duration_ms: dur,
+                        arrival_error_units: 0.0,
+                        succeeded: true,
+                    });
+                    self.route_hop_cursor += 1;
+                    self.route_hop_started_ms = now_ms;
+                    if self.route_hop_cursor >= plan.hops.len() {
+                        completed_route = true;
+                    }
+                }
+            }
+        }
+        if completed_route {
+            self.active_route_plan = None;
+            self.active_speed_profile.clear();
+            if let Some(ep) = self.active_episode.take() {
+                let finished = ep.finish(
+                    now_ms,
+                    self.recovery_monitor.safe_stops_completed as u32,
+                    true,
+                    verified && self.actuator.is_clean(),
+                );
+                self.completed_episodes.push(finished);
+            }
+        }
 
         // 5. Fail-safe input actuation dispatch
         let mut dispatched_count = 0;
@@ -1364,6 +1860,82 @@ impl PlatformRuntimeRunner {
             overlay_dock_visible = manager.coordinator().is_dock_visible;
             overlay_book_expanded = manager.coordinator().is_book_expanded;
         }
+
+        // 7b. Publish live world, capture, recovery, and mapped/deducible data to broadcast server
+        let mut broadcast_facts = std::collections::BTreeMap::new();
+        broadcast_facts.insert(
+            "engine_state".to_string(),
+            format!("{:?}", output.state),
+        );
+        broadcast_facts.insert(
+            "is_loading".to_string(),
+            visual.is_loading.to_string(),
+        );
+        let active_sub = self
+            .engine
+            .subsystem_telemetry()
+            .into_iter()
+            .find(|t| t.is_active)
+            .map(|t| t.subsystem_name.to_string());
+        let active_dest = self
+            .active_route_plan
+            .as_ref()
+            .map(|r| r.destination.clone());
+        let pos_arr = current_pose.map(|p| [p.x, p.y, p.yaw_rad]);
+        let capture_stats = self.capture_service.stats();
+        let rec_ref = &self.recovery_monitor;
+        let cycle_ph = if rec_ref.is_active() {
+            WrapperCyclePhase::GamePart
+        } else {
+            WrapperCyclePhase::Idle
+        };
+        let _ = self.data_server.publish_tick(
+            now_ms,
+            self.engine.current_zone(),
+            pos_arr,
+            visual.in_combat,
+            visual.health_ratio,
+            visual.mana_ratio,
+            output.available_potions,
+            rec_ref,
+            active_sub,
+            cycle_ph,
+            0,
+            active_dest,
+            capture_stats,
+            broadcast_facts,
+        );
+
+        // 7c. Dead-man's latch watchdog audit & aircraft black-box Flight Recorder WAL
+        if !self.actuator.is_clean() && dispatched_count == 0 {
+            let _ = self.actuator.release_all_held(hwnd);
+            if !self.flight_recorder.is_empty() {
+                self.incident_dumps.push((
+                    "deadman-latch-watchdog".to_string(),
+                    self.flight_recorder.dump_snapshot("deadman-latch-watchdog"),
+                ));
+            }
+        }
+        self.flight_recorder.record(FlightRecorderFrame {
+            sequence: 0,
+            timestamp_ms: now_ms,
+            zone: self.engine.current_zone().to_string(),
+            pose_xy: current_pose.map(|p| (p.x, p.y)),
+            yaw_rad: current_pose.map(|p| p.yaw_rad),
+            predicted_heading_rad: self.last_direction.as_ref().map(|d| d.heading_rad),
+            rationale: self
+                .last_direction
+                .as_ref()
+                .map_or_else(|| sensor_vote.reason.clone(), |d| d.rationale.clone()),
+            recovery_phase: self.recovery_monitor.phase,
+            sensor_agreed: sensor_vote.agreed,
+            action_count: dispatched_count,
+            incident_tag: if !sensor_vote.agreed {
+                Some("sensor-disagreement".to_string())
+            } else {
+                None
+            },
+        });
 
         PlatformCycleReport {
             cycle_number: self.cycle_counter,
@@ -2818,5 +3390,67 @@ mod tests {
         assert_eq!(runner.total_tapestry_teleports(), 1);
 
         runner.stop_castle_magic();
+    }
+
+    #[test]
+    fn test_runner_probe_panes_only_direction_field_and_episode_scoring_loop() {
+        use crate::client_probe::MockClientProcessProbe;
+
+        let window_tracker = Arc::new(MockWindowTracker::new());
+        let capturer = Arc::new(MockScreenCapturer::new());
+        window_tracker.register_window("WizardGraphicalClient", 0x9001, (0, 0, 1280, 720));
+        window_tracker.set_foreground(Some(0x9001));
+        capturer.set_solid_color(1280, 720, 90, 110, 130);
+
+        let probe = Arc::new(MockClientProcessProbe {
+            sample: ClientMemorySample {
+                process_id: 4242,
+                image_hash: "build-live-test".into(),
+                module_base: 0x7FF6_1234_0000,
+                observed_blocks: vec![(
+                    "w101.ui_tree_root".into(),
+                    0x7FF6_1234_0000,
+                    0x44,
+                    true,
+                )],
+            },
+        });
+        let (mut runner, _) = build_test_runner(window_tracker, capturer);
+        runner = runner.with_client_probe(probe);
+        runner.set_current_zone("TheCommons");
+        runner.attach().unwrap();
+
+        // Memory probe automatically ran validation & shift check on attach()
+        let bc = runner.last_broadcast();
+        assert!(bc.last_memory_report.as_ref().unwrap().build_hash_matched);
+
+        // Plan a single-hop route Commons -> Ravenwood
+        runner.route_to("Ravenwood", 10.0).unwrap();
+        let pose = Pose2D::new(0.0, 0.0, 0.0);
+        let hazard = MobHazard::new(15.0, 10.0, 8.0);
+        let _rep1 = runner.tick(50.0, Some(&pose), &[hazard], None, None, None, None, false, true);
+
+        // Zero-copy PanesOnly bundle populated without raw full-frame duplication
+        let bundle = runner.last_appropriated_capture().unwrap();
+        assert!(bundle.real_buffer.is_none());
+        assert!(!bundle.grid_panes.is_empty());
+
+        // DirectionField resolved heading + speed-adaptive Pure Pursuit steering
+        assert_eq!(runner.active_speed_profile().len(), 5);
+        assert!(runner.last_adaptive_steering().is_some());
+        let dir = runner.last_direction().unwrap();
+        assert!(dir.rationale.contains("influences="));
+
+        // Transition zone to Ravenwood to close MapRouter training & finish episode
+        runner.set_shadow_mode(true);
+        runner.set_current_zone("Ravenwood");
+        let _rep2 = runner.tick(120.0, Some(&pose), &[], None, None, None, None, false, true);
+        let score = runner.score_latest_episode().unwrap();
+        assert!(score.receipt_verified);
+        assert_eq!(score.goal_completion, 1.0);
+        assert!(runner.last_sensor_vote().unwrap().agreed);
+        assert!(runner.last_innovation_verdict().unwrap().accepted);
+        assert!(runner.flight_recorder().len() >= 2);
+        assert!(runner.shadow_report().sample_count >= 1);
     }
 }

@@ -6,8 +6,12 @@ use std::os::raw::c_char;
 use std::sync::Arc;
 
 use maelstrom_core::dispatch_supervisor::OperatingMode;
+use maelstrom_core::maelstrom_vm::{
+    DirectionField, DirectionInfluence, DualChannelVoter, EpisodeRecord, MovementProfile,
+};
 use maelstrom_core::normalized_interaction::{InteractionViewport, NormalizedInteractionScaler};
 use maelstrom_platform::cli_session::CliSessionExecutor;
+use maelstrom_platform::focus_supervisor::{FocusSupervisor, FocusSupervisorConfig};
 use maelstrom_platform::platform_runner::{
     MockScreenCapturer, MockWindowTracker, PlatformRunnerConfig, PlatformRuntimeRunner,
 };
@@ -15,6 +19,8 @@ use maelstrom_platform::safe_input_actuator::{
     FailSafeInputActuator, RawInputBackend, SafeActuatorConfig,
 };
 use maelstrom_platform::PlatformError;
+#[cfg(windows)]
+use maelstrom_platform::{WinScreenCapturer, WinWindowTracker, WindowsFocusController};
 use maelstrom_w101::autonomous_game_engine::AutonomousEngineConfig;
 use maelstrom_w101::combat_turn_evaluator::{CombatTurnEvaluator, MagicSchool};
 
@@ -60,6 +66,274 @@ pub extern "C" fn maelstrom_create_offline() -> *mut MaelstromHandle {
     }))
 }
 
+/// Creates a live Windows `MaelstromHandle` tracking `target_title` with native GDI/Win32
+/// screen capture, `WindowsRawBackend` input actuation, always-active `FocusSupervisor`,
+/// `RecoveryMonitor`, and read-only `WindowsClientProcessProbe` memory validation.
+/// On non-Windows hosts this falls back cleanly to the offline handle.
+///
+/// # Safety
+/// `target_title` may be null (defaults to `"WizardGraphicalClient"`) or a valid UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_create_live(
+    target_title: *const c_char,
+    safe_mode: i32,
+) -> *mut MaelstromHandle {
+    let title = if target_title.is_null() {
+        "WizardGraphicalClient".to_string()
+    } else {
+        CStr::from_ptr(target_title)
+            .to_str()
+            .unwrap_or("WizardGraphicalClient")
+            .to_string()
+    };
+    let mode = if safe_mode != 0 {
+        OperatingMode::Safe
+    } else {
+        OperatingMode::Normal
+    };
+
+    #[cfg(windows)]
+    {
+        let wt = Arc::new(WinWindowTracker);
+        let cap = Arc::new(WinScreenCapturer);
+        let act = Arc::new(FailSafeInputActuator::new_native(SafeActuatorConfig::default()));
+        let cfg = PlatformRunnerConfig {
+            target_title: title,
+            auto_attach: true,
+            fallback_dimensions: (1280, 720),
+        };
+        let mut runner = PlatformRuntimeRunner::new(
+            cfg,
+            wt,
+            cap,
+            act,
+            AutonomousEngineConfig::default(),
+            CombatTurnEvaluator::new(MagicSchool::Fire, 1.0),
+            NormalizedInteractionScaler::new(InteractionViewport::new(1280, 720)),
+            mode,
+            1,
+        );
+
+        if let Ok(hwnd) = runner.attach() {
+            let fsup = FocusSupervisor::new(hwnd, FocusSupervisorConfig::default(), 0.0);
+            runner = runner.with_focus_supervisor(fsup, Arc::new(WindowsFocusController));
+        }
+
+        Box::into_raw(Box::new(MaelstromHandle {
+            runner,
+            session: CliSessionExecutor::new(),
+        }))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (title, mode);
+        maelstrom_create_offline()
+    }
+}
+
+/// Resolves a desired movement heading using Maelstrom's weighted `DirectionField`
+/// (intent-clamped, deadband/smoothing applied, explainable rationale).
+///
+/// # Safety
+/// `handle` and `influences_json` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_resolve_direction(
+    handle: *mut MaelstromHandle,
+    goal_heading: f64,
+    influences_json: *const c_char,
+) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let h = &*handle;
+    let influences: Vec<DirectionInfluence> = if influences_json.is_null() {
+        Vec::new()
+    } else {
+        let Ok(raw) = CStr::from_ptr(influences_json).to_str() else {
+            return std::ptr::null_mut();
+        };
+        serde_json::from_str(raw).unwrap_or_default()
+    };
+    let opts = h.runner.profile_registry().active_profile().field_options;
+    let prev = h.runner.last_direction().map(|d| d.heading_rad);
+    let json = match DirectionField::resolve(goal_heading, &influences, &opts, prev) {
+        Ok(res) => serde_json::to_string(&res).unwrap_or_else(|_| "{}".to_string()),
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err),
+    };
+    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// Scores the latest completed movement/mission episode (enforcing receipt requirement).
+///
+/// # Safety
+/// `handle` must be a valid `MaelstromHandle` pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_score_latest_episode(
+    handle: *mut MaelstromHandle,
+) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let h = &*handle;
+    let json = match h.runner.score_latest_episode() {
+        Ok(score) => serde_json::to_string(&score).unwrap_or_else(|_| "{}".to_string()),
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err),
+    };
+    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// Samples a Catmull-Rom spline over `[ [x,y], ... ]` waypoints and computes the S-curve
+/// speed profile constrained by `KinematicLimits` (`v_max`, `omega_max`, `accel`, `decel`).
+///
+/// # Safety
+/// `waypoints_json` must be a valid UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_smooth_speed_profile(
+    waypoints_json: *const c_char,
+    samples_per_segment: i32,
+    max_velocity: f64,
+    max_angular_velocity: f64,
+    linear_accel: f64,
+    linear_decel: f64,
+) -> *mut c_char {
+    if waypoints_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(waypoints_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let coords: Vec<[f64; 2]> = serde_json::from_str(raw).unwrap_or_default();
+    let pts: Vec<maelstrom_core::costmap::Vec2D> = coords
+        .into_iter()
+        .map(|[x, y]| maelstrom_core::costmap::Vec2D::new(x, y))
+        .collect();
+    let limits = maelstrom_core::costmap_kinematics::KinematicLimits::new(
+        max_velocity,
+        max_angular_velocity,
+        linear_accel,
+        linear_decel,
+    );
+    let n_samples = samples_per_segment.clamp(1, 64) as usize;
+    let json = match maelstrom_core::spline_path::plan_speed_profile(&pts, n_samples, &limits) {
+        Ok(profile) => serde_json::to_string(&profile).unwrap_or_else(|_| "[]".to_string()),
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// Runs Rust `MovementProfileRegistry::qualify_ab` over saved baseline vs candidate JSON
+/// `EpisodeRecord` arrays (enforcing receipts, goal non-regression, and safety floors).
+///
+/// # Safety
+/// `handle`, `baseline_episodes_json`, and `candidate_episodes_json` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_qualify_episodes_ab(
+    handle: *mut MaelstromHandle,
+    baseline_version: u32,
+    candidate_version: u32,
+    candidate_profile_json: *const c_char,
+    baseline_episodes_json: *const c_char,
+    candidate_episodes_json: *const c_char,
+) -> *mut c_char {
+    if handle.is_null() || baseline_episodes_json.is_null() || candidate_episodes_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let h = &mut *handle;
+    if !candidate_profile_json.is_null() {
+        if let Ok(raw_prof) = CStr::from_ptr(candidate_profile_json).to_str() {
+            if !raw_prof.trim().is_empty() {
+                match serde_json::from_str::<MovementProfile>(raw_prof) {
+                    Ok(prof) => h.runner.profile_registry_mut().register_candidate(prof),
+                    Err(err) => {
+                        let msg = format!(r#"{{"error":"Invalid candidate profile JSON: {}"}}"#, err);
+                        return CString::new(msg).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut());
+                    }
+                }
+            }
+        }
+    }
+
+    let Ok(base_raw) = CStr::from_ptr(baseline_episodes_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let Ok(cand_raw) = CStr::from_ptr(candidate_episodes_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+
+    let baseline_eps: Vec<EpisodeRecord> = match serde_json::from_str(base_raw) {
+        Ok(v) => v,
+        Err(err) => {
+            let msg = format!(r#"{{"error":"Invalid baseline episodes JSON: {}"}}"#, err);
+            return CString::new(msg).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut());
+        }
+    };
+    let candidate_eps: Vec<EpisodeRecord> = match serde_json::from_str(cand_raw) {
+        Ok(v) => v,
+        Err(err) => {
+            let msg = format!(r#"{{"error":"Invalid candidate episodes JSON: {}"}}"#, err);
+            return CString::new(msg).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut());
+        }
+    };
+
+    let json = match h.runner.profile_registry().qualify_ab(
+        baseline_version,
+        candidate_version,
+        &baseline_eps,
+        &candidate_eps,
+    ) {
+        Ok(report) => serde_json::to_string(&report).unwrap_or_else(|_| "{}".to_string()),
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// Dumps the aircraft black-box `FlightRecorderBuffer` ring frames as JSON for deterministic replay.
+///
+/// # Safety
+/// `handle` must be a valid `MaelstromHandle` pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_dump_flight_recorder(
+    handle: *mut MaelstromHandle,
+    tag: *const c_char,
+) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let h = &*handle;
+    let tag_str = if tag.is_null() {
+        "ffi-dump"
+    } else {
+        CStr::from_ptr(tag).to_str().unwrap_or("ffi-dump")
+    };
+    let frames = h.runner.flight_recorder().dump_snapshot(tag_str);
+    let json = serde_json::to_string(&frames).unwrap_or_else(|_| "[]".to_string());
+    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// Aerospace dual-channel sensor voter comparing memory-hook state vs visual HUD state.
+///
+/// # Safety
+/// Both string pointers may be null (treated as `"Unknown"`) or valid UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_vote_sensor_channels(
+    memory_state: *const c_char,
+    visual_state: *const c_char,
+) -> *mut c_char {
+    let mem = if memory_state.is_null() {
+        "Unknown"
+    } else {
+        CStr::from_ptr(memory_state).to_str().unwrap_or("Unknown")
+    };
+    let vis = if visual_state.is_null() {
+        "Unknown"
+    } else {
+        CStr::from_ptr(visual_state).to_str().unwrap_or("Unknown")
+    };
+    let vote = DualChannelVoter::vote(mem, vis);
+    let json = serde_json::to_string(&vote).unwrap_or_else(|_| "{}".to_string());
+    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
 /// Executes a single CLI command line against the handle. Caller must free returned string with `maelstrom_free_string`.
 ///
 /// # Safety
@@ -103,6 +377,103 @@ pub unsafe extern "C" fn maelstrom_tick_and_is_clean(
     if rep.is_clean { 1 } else { 0 }
 }
 
+/// Validates client memory descriptors on a fresh run, detecting shifts and defragmenting
+/// memory availability. Returns a JSON `MemoryValidationReport` (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `handle` must be a valid `MaelstromHandle` pointer and `sample_json` a valid UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_validate_memory(
+    handle: *mut MaelstromHandle,
+    now_ms: f64,
+    sample_json: *const c_char,
+) -> *mut c_char {
+    if handle.is_null() || sample_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let h = &mut *handle;
+    let Ok(raw) = CStr::from_ptr(sample_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let sample = match serde_json::from_str::<maelstrom_core::maelstrom_vm::ClientMemorySample>(raw)
+    {
+        Ok(s) => s,
+        Err(_) => maelstrom_core::maelstrom_vm::ClientMemorySample {
+            process_id: 0,
+            image_hash: raw.trim().to_string(),
+            module_base: 0,
+            observed_blocks: Vec::new(),
+        },
+    };
+    let report = h.runner.validate_fresh_run_memory(now_ms, &sample);
+    let json = serde_json::to_string(&report).unwrap_or_else(|_| "{}".to_string());
+    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// Returns the latest Maelstrom `BroadcastSnapshot` JSON (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `handle` must be a valid `MaelstromHandle` pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_broadcast_snapshot(handle: *mut MaelstromHandle) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let h = &mut *handle;
+    let json = h.runner.data_server().latest_json();
+    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// Plans a "Google Maps" route from the runner's current zone (`Here`) to `destination_x`,
+/// returning JSON `RoutePlan` or `{"error":"..."}` (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `handle` and `destination_x` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_route_to(
+    handle: *mut MaelstromHandle,
+    destination_x: *const c_char,
+    now_ms: f64,
+) -> *mut c_char {
+    if handle.is_null() || destination_x.is_null() {
+        return std::ptr::null_mut();
+    }
+    let h = &mut *handle;
+    let Ok(dest) = CStr::from_ptr(destination_x).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match h.runner.route_to(dest, now_ms) {
+        Ok(plan) => serde_json::to_string(&plan).unwrap_or_else(|_| "{}".to_string()),
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// Triggers a non-idle safe stop cleanly through `RecoveryMonitor` (never panic-stops),
+/// returning recovery phase JSON (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `handle` must be a valid `MaelstromHandle` pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_safe_stop(
+    handle: *mut MaelstromHandle,
+    reason: *const c_char,
+    now_ms: f64,
+) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let h = &mut *handle;
+    let why = if reason.is_null() {
+        "ffi-safe-stop"
+    } else {
+        CStr::from_ptr(reason).to_str().unwrap_or("ffi-safe-stop")
+    };
+    let phase = h.runner.safe_stop(why, now_ms);
+    let json = format!(r#"{{"phase":"{:?}","clean":{}}}"#, phase, h.runner.actuator().is_clean());
+    CString::new(json).map(|c| c.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
 /// Frees a C string allocated by `maelstrom_execute_cli`.
 ///
 /// # Safety
@@ -142,6 +513,78 @@ mod tests {
             assert!(res_str.contains("Clean=true"));
 
             maelstrom_free_string(res_ptr);
+
+            let mem_sample = CString::new("build-12fe6958").unwrap();
+            let mem_ptr = maelstrom_validate_memory(h, 150.0, mem_sample.as_ptr());
+            assert!(!mem_ptr.is_null());
+            let mem_str = CStr::from_ptr(mem_ptr).to_str().unwrap();
+            assert!(mem_str.contains("\"fresh_run_id\":1"));
+            maelstrom_free_string(mem_ptr);
+
+            let dest = CString::new("bazaar").unwrap();
+            let route_ptr = maelstrom_route_to(h, dest.as_ptr(), 200.0);
+            assert!(!route_ptr.is_null());
+            let route_str = CStr::from_ptr(route_ptr).to_str().unwrap();
+            assert!(route_str.contains("OldeTown.Bazaar"));
+            maelstrom_free_string(route_ptr);
+
+            let bc_ptr = maelstrom_broadcast_snapshot(h);
+            assert!(!bc_ptr.is_null());
+            let bc_str = CStr::from_ptr(bc_ptr).to_str().unwrap();
+            assert!(bc_str.contains("build-12fe6958"));
+            maelstrom_free_string(bc_ptr);
+
+            let dir_ptr = maelstrom_resolve_direction(h, 0.0, std::ptr::null());
+            assert!(!dir_ptr.is_null());
+            let dir_str = CStr::from_ptr(dir_ptr).to_str().unwrap();
+            assert!(dir_str.contains("\"clamped\":false"));
+            maelstrom_free_string(dir_ptr);
+
+            let score_ptr = maelstrom_score_latest_episode(h);
+            assert!(!score_ptr.is_null());
+            maelstrom_free_string(score_ptr);
+
+            let prof_json = CString::new(serde_json::to_string(&MovementProfile {
+                version: 2,
+                name: "w101-ffi-v2".to_string(),
+                ..MovementProfile::default()
+            }).unwrap()).unwrap();
+            let base_eps = CString::new(r#"[{"episode_id":"b1","profile_version":1,"zone":"Commons","destination":"OldeTown","planned_distance":100.0,"traveled_distance":125.0,"started_ms":0.0,"ended_ms":100.0,"near_misses":0,"recovery_stops":1,"goal_completed":true,"cleanup_receipt_confirmed":true,"steps":[]}]"#).unwrap();
+            let cand_eps = CString::new(r#"[{"episode_id":"c1","profile_version":2,"zone":"Commons","destination":"OldeTown","planned_distance":100.0,"traveled_distance":102.0,"started_ms":0.0,"ended_ms":80.0,"near_misses":0,"recovery_stops":0,"goal_completed":true,"cleanup_receipt_confirmed":true,"steps":[]}]"#).unwrap();
+            let ab_ptr = maelstrom_qualify_episodes_ab(
+                h,
+                1,
+                2,
+                prof_json.as_ptr(),
+                base_eps.as_ptr(),
+                cand_eps.as_ptr(),
+            );
+            assert!(!ab_ptr.is_null());
+            let ab_str = CStr::from_ptr(ab_ptr).to_str().unwrap();
+            assert!(ab_str.contains("\"qualified\":true"));
+            maelstrom_free_string(ab_ptr);
+
+            assert_eq!(maelstrom_tick_and_is_clean(h, 220.0), 1);
+            let wal_ptr = maelstrom_dump_flight_recorder(h, std::ptr::null());
+            assert!(!wal_ptr.is_null());
+            let wal_str = CStr::from_ptr(wal_ptr).to_str().unwrap();
+            assert!(wal_str.contains("\"sequence\":1"));
+            maelstrom_free_string(wal_ptr);
+
+            let m_c = CString::new("Combat").unwrap();
+            let v_c = CString::new("Idle").unwrap();
+            let vote_ptr = maelstrom_vote_sensor_channels(m_c.as_ptr(), v_c.as_ptr());
+            assert!(!vote_ptr.is_null());
+            let vote_str = CStr::from_ptr(vote_ptr).to_str().unwrap();
+            assert!(vote_str.contains("\"agreed\":false"));
+            maelstrom_free_string(vote_ptr);
+
+            let stop_ptr = maelstrom_safe_stop(h, std::ptr::null(), 250.0);
+            assert!(!stop_ptr.is_null());
+            let stop_str = CStr::from_ptr(stop_ptr).to_str().unwrap();
+            assert!(stop_str.contains("\"clean\":true"));
+            maelstrom_free_string(stop_ptr);
+
             maelstrom_destroy(h);
         }
     }

@@ -9,9 +9,11 @@
 
 pub mod calibration;
 pub mod cli_dispatcher;
-pub mod combat_fusion;
 pub mod cli_session;
 pub mod client_preflight;
+pub mod client_probe;
+pub mod combat_fusion;
+pub mod data_server;
 pub mod deckbook_overlay;
 pub mod focus_supervisor;
 pub mod host_telemetry;

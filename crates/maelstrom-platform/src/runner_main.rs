@@ -46,6 +46,7 @@ OPTIONS:
     --title <TITLE>            Window title to track (default: WizardGraphicalClient).
     --mode <normal|safe>       Supervisory dispatch mode (default: normal).
     --ticks <COUNT>            Number of perception-decision cycles to run (default: 10 in dry-run).
+    --tick-ms <MS>             Target frame-lock interval in milliseconds (default: 50ms).
     --dry-run                  Run offline using mock window tracking and simulated frame capture.
     --repl                     Launch interactive CLI command/card REPL (supported offline and live).
     --combat-farm              Register and start the CombatFarmingLoop subsystem immediately.
@@ -162,6 +163,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut repl_mode = false;
     let mut combat_farm = false;
     let mut ticks: Option<usize> = None;
+    let mut tick_ms: u64 = 50;
     let mut focus_lock = true;
     let mut inverted_safety = true;
     let mut overlay_enabled = true;
@@ -192,6 +194,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     return Err("Missing argument for --ticks".into());
                 }
                 ticks = Some(args[i].parse()?);
+            }
+            "--tick-ms" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err("Missing argument for --tick-ms".into());
+                }
+                tick_ms = args[i].parse::<u64>()?.max(1);
             }
             "--dry-run" => {
                 dry_run = true;
@@ -297,7 +306,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if !repl_mode {
             runner.start(0.0);
         }
-        run_runner_session(&mut runner, repl_mode, combat_farm, max_ticks, true)?;
+        run_runner_session(&mut runner, repl_mode, combat_farm, max_ticks, tick_ms, true)?;
         println!(
             "[MaelstromRunner] Dry-run complete. Actuator clean: {}",
             actuator.is_clean()
@@ -359,7 +368,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        run_runner_session(&mut runner, repl_mode, combat_farm, max_ticks, false)?;
+        run_runner_session(&mut runner, repl_mode, combat_farm, max_ticks, tick_ms, false)?;
         println!("[MaelstromRunner] Execution finished.");
         Ok(())
     }
@@ -376,6 +385,7 @@ fn run_runner_session(
     repl_mode: bool,
     combat_farm: bool,
     max_ticks: usize,
+    tick_ms: u64,
     verbose_dry_run: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if combat_farm {
@@ -389,8 +399,16 @@ fn run_runner_session(
         return Ok(());
     }
 
+    let start_instant = std::time::Instant::now();
+    let frame_period = std::time::Duration::from_millis(tick_ms.max(1));
+
     for tick in 1..=max_ticks {
-        let now_ms = (tick as f64) * 50.0;
+        let now_ms = if verbose_dry_run {
+            (tick as f64) * (tick_ms.max(1) as f64)
+        } else {
+            start_instant.elapsed().as_secs_f64() * 1000.0
+        };
+        let frame_start = std::time::Instant::now();
         let report = runner.tick(now_ms, None, &[], None, None, None, None, false, true);
 
         let should_log = tick == 1
@@ -431,6 +449,13 @@ fn run_runner_session(
                     report.supervisor_state,
                     report.is_clean
                 );
+            }
+        }
+
+        if !verbose_dry_run && tick < max_ticks {
+            let elapsed = frame_start.elapsed();
+            if elapsed < frame_period {
+                std::thread::sleep(frame_period - elapsed);
             }
         }
     }
