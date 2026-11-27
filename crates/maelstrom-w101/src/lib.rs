@@ -22,6 +22,7 @@ pub mod combat_farming_loop;
 pub mod combat_geometry;
 pub mod combat_session_orchestrator;
 pub mod combat_turn_evaluator;
+pub mod encounter_reactions;
 #[cfg(feature = "deck_codec")]
 pub mod deck_encoder;
 pub mod deck_profile_manager;

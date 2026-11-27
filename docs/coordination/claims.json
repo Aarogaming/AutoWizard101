@@ -7255,6 +7255,18 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101WorldGateVisitTests.cs"
       ],
       "notes": "Recognize recorded Spiral Map title OCR variant."
+    },
+    {
+      "task_id": "COMBAT-PVE-GROUNDING-01",
+      "state": "active",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "crates/maelstrom-w101/src/encounter_reactions.rs",
+        "crates/maelstrom-w101/src/lib.rs",
+        "docs/coordination/results/COMBAT-PVE-GROUNDING-01.md"
+      ],
+      "notes": "Offline PvE research, sourced encounter challenges and pip audit. Existing root combat claims cover evaluator and tests."
     }
   ]
 }
