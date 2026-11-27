@@ -61,6 +61,22 @@ class _IdentityProfile(NamedTuple):
 
 
 _PROFILES = {
+    "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960": _IdentityProfile(
+        0x37BB000,
+        0x33C1FE0,
+        0x344BB18,
+        0x344BB28,
+        0x344BB40,
+        (
+            (0x17805F6, bytes.fromhex("48 8b 15 e3 19 c4 01")),
+            (0x1780605, bytes.fromhex("48 8b 92 a8 13 02 00 e8 4f 27 02 00")),
+            (0x2155E90, bytes.fromhex("48 8b 81 30 02 00 00 c3")),
+            (0x179FE8A, bytes.fromhex("4c 8d 86 c0 01 00 00")),
+            (0x17A2DB7, bytes.fromhex("48 23 0d 82 8d ca 01")),
+            (0x17A2DC1, bytes.fromhex("48 8b 05 60 8d ca 01")),
+            (0x17A2DCD, bytes.fromhex("4c 8b 05 44 8d ca 01")),
+        ),
+    ),
     IMAGE_SHA256: _IdentityProfile(
         IMAGE_SIZE, CLIENT_RVA, SENTINEL_RVA, BUCKETS_RVA, MASK_RVA, SIGNATURES
     ),

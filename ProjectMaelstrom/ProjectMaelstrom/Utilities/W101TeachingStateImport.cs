@@ -6,7 +6,10 @@ namespace ProjectMaelstrom.Utilities;
 /// timeline independent of W101. UTC alignment is explicitly distinct from QPC samples.</summary>
 internal static class W101TeachingStateImport
 {
-    public static string Import(string requestPath, string sessionPath, TeachingSession session)
+    public static string Import(string requestPath, string sessionPath, TeachingSession session) =>
+        TryImport(requestPath, sessionPath, session) ?? throw new InvalidDataException("No observer readings overlap this recording.");
+
+    internal static string? TryImport(string requestPath, string sessionPath, TeachingSession session)
     {
         if (session.UtcOriginTicks <= 0 || session.Target == null)
             throw new InvalidDataException("This recording has no UTC synchronization anchor or exact target. Do not guess an offset.");
@@ -21,13 +24,41 @@ internal static class W101TeachingStateImport
         var temporary = Path.Combine(Path.GetDirectoryName(sessionPath)!, "import-" + Guid.NewGuid().ToString("N") + ".jsonl");
         try
         {
-            var count = 0; var context = 0;
-            using (var writer = new StreamWriter(new FileStream(temporary, FileMode.CreateNew, FileAccess.Write)))
+            var samples = new List<TeachingStateSample>(); var context = 0; long sequence = 0;
+            string? wizard = null, zone = null; bool ended = false;
             foreach (var line in File.ReadLines(input))
             {
                 if (line.Length > 262144) throw new InvalidDataException("Observer row exceeds budget.");
                 using var doc = JsonDocument.Parse(line); var row = doc.RootElement;
                 var kind = row.GetProperty("kind").GetString();
+                if (kind is "moving-pose-invalidated" or "moving-pose-ended") { ended = true; continue; }
+                if (kind == "moving-pose-candidate")
+                {
+                    if (ended || request.PoseStreamId is null) continue;
+                    var key = row.GetProperty("wizardKey").GetString();
+                    var area = row.GetProperty("zone").GetString();
+                    if (key is not { Length: 64 } || !key.All(Uri.IsHexDigit) ||
+                        row.GetProperty("wizardOwnerChecked").ValueKind != JsonValueKind.True || string.IsNullOrWhiteSpace(area) ||
+                        (wizard != null && wizard != key) || (zone != null && zone != area))
+                    { ended = true; continue; }
+                    wizard = key; zone = area;
+                    var stamp = row.GetProperty("observedUtcTicks").GetInt64();
+                    // Replay in the session clock, using the recorded acquisition age.
+                    var emitted = (stamp - session.UtcOriginTicks) / (double)TimeSpan.TicksPerMillisecond;
+                    var pose = W101PathSession.DecodeBoundStreamCandidate(line, request.RunId, request.PoseStreamId,
+                        sequence++, request.Target, area, request.PoseStreamId, stamp, 10000, 250, 0);
+                    var acquisition = emitted - (10000 - pose.TimeMs);
+                    if (acquisition < 0 || acquisition > (session.Chunks.LastOrDefault()?.EndMs ?? 0)) continue;
+                    var fields = new Dictionary<string, JsonElement>();
+                    foreach (var (name, value) in new[] { ("x", pose.X), ("y", pose.Y), ("z", pose.Z), ("heading", pose.Heading) })
+                        fields["navigation." + name] = JsonSerializer.SerializeToElement(value);
+                    fields["navigation.zone"] = JsonSerializer.SerializeToElement(area);
+                    fields["navigation.subject"] = JsonSerializer.SerializeToElement(key);
+                    samples.Add(new(1, session.Id, session.Target, acquisition, "w101.pose.utc-aligned", "visit-" + context,
+                        "observed", null, fields));
+                    if (samples.Count > TeachingStateTrack.MaximumSamples) throw new InvalidDataException("Observer sample budget exceeded.");
+                    continue;
+                }
                 if (kind is not ("tree" or "loading" or "tree-unavailable")) continue;
                 // Not-loading is not a new UI snapshot. Preserve the tree's original age.
                 if (kind == "loading" && row.TryGetProperty("loading", out var probe) && probe.ValueKind == JsonValueKind.False) continue;
@@ -52,15 +83,16 @@ internal static class W101TeachingStateImport
                     foreach (var name in new[] { "questContext", "poseCandidate" })
                         if (row.TryGetProperty(name, out var contextValue)) AddScalars(facts, name, contextValue, 0);
                 }
-                else { context++; if (kind == "loading" && row.TryGetProperty("loading", out var loading) && loading.ValueKind == JsonValueKind.True) status = "loading"; }
+                else { ended = true; context++; if (kind == "loading" && row.TryGetProperty("loading", out var loading) && loading.ValueKind == JsonValueKind.True) status = "loading"; }
                 JsonElement? tree = row.TryGetProperty("nodes", out var nodes) ? nodes.Clone() : null;
                 var sample = new TeachingStateSample(1, session.Id, session.Target, time,
                     "w101.ui-tree.utc-aligned", "visit-" + context, status, scene, facts, tree);
                 TeachingStateTrack.Validate(sample, session);
-                writer.WriteLine(JsonSerializer.Serialize(sample));
-                if (++count > TeachingStateTrack.MaximumSamples) throw new InvalidDataException("Observer sample budget exceeded.");
+                samples.Add(sample);
+                if (samples.Count > TeachingStateTrack.MaximumSamples) throw new InvalidDataException("Observer sample budget exceeded.");
             }
-            if (count == 0) throw new InvalidDataException("No observer readings overlap this recording. No timing offset was invented.");
+            if (samples.Count == 0) return null;
+            File.WriteAllLines(temporary, samples.OrderBy(s => s.TimeMs).Select(s => JsonSerializer.Serialize(s)));
             return TeachingStateTrack.Attach(temporary, sessionPath, session);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }

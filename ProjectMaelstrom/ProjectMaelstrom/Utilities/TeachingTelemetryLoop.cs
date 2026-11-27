@@ -29,7 +29,7 @@ internal static class TeachingTelemetryLoop
         return await CollectAsync(async token =>
         {
             token.ThrowIfCancellationRequested();
-            var ticket = W101UiTreeOperation.Submit(scheduler, new(target, true), launch, true, 15, includeQuestContext: true);
+            var ticket = W101UiTreeOperation.Submit(scheduler, new(target, true), launch, true, 3, includeQuestContext: true, includePoseContext: true, movingPoseSeconds: 55);
             using var cancellation = token.Register(ticket.Cancel);
             var receipt = await ticket.Completion;
             // Cancellation is only accepted after the worker recorded successful cleanup.
@@ -54,7 +54,8 @@ internal static class TeachingTelemetryLoop
             using (var writer = new StreamWriter(new FileStream(output, FileMode.CreateNew, FileAccess.Write)))
                 for (var batch = 0; batch < requests.Length; batch++)
                 {
-                    var imported = W101TeachingStateImport.Import(requests[batch], sessionPath, session);
+                    var imported = W101TeachingStateImport.TryImport(requests[batch], sessionPath, session);
+                    if (imported is null) continue;
                     foreach (var sample in TeachingStateTrack.Read(imported, session))
                     {
                         if (sample.TimeMs < last) throw new InvalidDataException("Observer clock moved backwards; alignment requires review.");
@@ -67,7 +68,7 @@ internal static class TeachingTelemetryLoop
                         writer.WriteLine(line);
                     }
                 }
-            return TeachingStateTrack.Attach(output, sessionPath, session);
+            return count == 0 ? null : TeachingStateTrack.Attach(output, sessionPath, session);
         }
         finally { if (File.Exists(output)) File.Delete(output); }
     }

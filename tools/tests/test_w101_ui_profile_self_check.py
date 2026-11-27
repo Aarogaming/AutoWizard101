@@ -19,6 +19,12 @@ class UiProfileSelfCheckTests(unittest.TestCase):
         self.assertIn(ui_tree.REVIEWED_BUILD_20261118_SHA256.lower(), hashes)
         self.assertIn(ui_tree.OWNER_ACCEPTED_BUILD_20261124_SHA256.lower(), hashes)
 
+    def test_pose_owner_helper_loads_for_current_client(self):
+        reader = ui_tree.identity_reader_module()
+        self.assertTrue(
+            reader.supports_image(ui_tree.OWNER_ACCEPTED_BUILD_20261124_SHA256)
+        )
+
     def test_check_profiles_currently_passes(self):
         self.assertEqual(check.check_profiles(), [])
 

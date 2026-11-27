@@ -48,6 +48,12 @@ public sealed class TeachingTelemetryLoopTests
         var root = Path.GetTempPath();
         var request = new TeachingRecordingRequest(new(1, 2, 3, "other-game"), root, 1, Path.Combine(root, Guid.NewGuid().ToString("N")));
         TeachingRecordingCli.Validate(request);
+        var wizard = request with { Target = new(1, 2, 3, "WizardGraphicalClient"), Workspace = root };
+        var defaults = TeachingRecordingCli.WithDefaults(wizard);
+        Assert.True(defaults.RecordInputs);
+        Assert.True(defaults.EnableW101Telemetry);
+        Assert.Equal("Wizard101Navigation", defaults.InputProfile);
+        Assert.False(TeachingRecordingCli.WithDefaults(wizard with { EnableW101Telemetry = false }).EnableW101Telemetry);
         Assert.Throws<InvalidDataException>(() => TeachingRecordingCli.Validate(request with { EnableW101Telemetry = true, Workspace = root }));
         Assert.Throws<ArgumentOutOfRangeException>(() => TeachingRecordingCli.Validate(request with { Minutes = 61 }));
     }

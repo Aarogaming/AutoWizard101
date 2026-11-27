@@ -7224,6 +7224,8 @@
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
+        "tools/w101_identity.py",
+        "tools/tests/test_w101_identity.py",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/TeachingTelemetryLoop.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101TeachingStateImport.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/TeachingTelemetryLoopTests.cs",

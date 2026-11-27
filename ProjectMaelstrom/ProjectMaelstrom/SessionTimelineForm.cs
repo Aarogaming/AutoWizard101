@@ -64,6 +64,12 @@ internal sealed class SessionTimelineForm : Form
     {
         _root = root; _target = target;
         _workspaceCapture = workspaceCapture;
+        if (target?.ProcessName == "WizardGraphicalClient")
+        {
+            _inputs.Checked = true;
+            _inputProfile = GameplayInputProfile.Wizard101Navigation;
+            _telemetryWorkspace = ToolIntegrationService.FindWorkspace(Environment.CurrentDirectory) ?? ToolIntegrationService.FindWorkspace(AppContext.BaseDirectory);
+        }
         Text = "Maelstrom · Session timeline and cards";
         Size = new Size(1050, 700); MinimumSize = new Size(900, 600);
         BackColor = Color.FromArgb(30, 32, 37); ForeColor = Color.WhiteSmoke;

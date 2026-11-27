@@ -81,7 +81,14 @@ class IdentityTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(wrong["characterKey"])
 
     async def test_818_uses_its_own_guards_and_matches_the_same_opaque_character(self):
-        image = identity.REVIEWED_818_IMAGE_SHA256
+        await self.check_reviewed_profile(identity.REVIEWED_818_IMAGE_SHA256)
+
+    async def test_patched_registry_rejects_changed_owner_or_guard(self):
+        await self.check_reviewed_profile(
+            "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960"
+        )
+
+    async def check_reviewed_profile(self, image):
         profile = identity._PROFILES[image]
         options = dict(image=image, image_size=profile.size, expected_owner=OWNER)
         match = await self.result(Memory(3, image=image), **options)
