@@ -1849,7 +1849,9 @@ version = "0.1.0"
 dependencies = [
  "maelstrom-core",
  "maelstrom-platform",
+ "maelstrom-reflex",
  "maelstrom-w101",
+ "serde_json",
 ]
 
 [[package]]
@@ -1878,6 +1880,8 @@ dependencies = [
  "maelstrom-fallback",
  "maelstrom-reflex",
  "maelstrom-w101",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "windows 0.59.0",
 ]

@@ -64,6 +64,15 @@ pub struct DecomposedIntentPlan {
 pub struct IntentDecomposer;
 
 impl IntentDecomposer {
+    /// Decomposes any `GoalIntent`. Only `CollectAmber` has a written, profile-gated decomposition;
+    /// every other intent returns no commands (fail closed) until one is written and reviewed.
+    pub fn decompose(intent: &GoalIntent, profile: &WizardProfile) -> Vec<PrimitiveCommand> {
+        match intent {
+            GoalIntent::CollectAmber => Self::decompose_amber(profile).commands,
+            GoalIntent::Custom(_) => Vec::new(),
+        }
+    }
+
     /// Decomposes `GoalIntent::CollectAmber` using `profile` qualifications.
     pub fn decompose_amber(profile: &WizardProfile) -> DecomposedIntentPlan {
         let mut commands = Vec::new();
@@ -111,12 +120,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn decompose_routes_amber_and_fails_closed_for_unwritten_intents() {
+        let profile = WizardProfile::default();
+        assert_eq!(
+            IntentDecomposer::decompose(&GoalIntent::CollectAmber, &profile),
+            IntentDecomposer::decompose_amber(&profile).commands
+        );
+        assert!(
+            IntentDecomposer::decompose(&GoalIntent::Custom("combat-farm".into()), &profile)
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn test_amber_intent_gates_by_wizard_profile() {
         // 1. Low-level Marleybone profile
         let mb_profile = WizardProfile::default();
         let p1 = IntentDecomposer::decompose_amber(&mb_profile);
         assert_eq!(p1.selected_tier, AmberFarmTier::MarleyboneReagentTransmute);
-        assert!(p1.commands.contains(&PrimitiveCommand::RunCard("transmute_amber".into())));
+        assert!(p1
+            .commands
+            .contains(&PrimitiveCommand::RunCard("transmute_amber".into())));
 
         // 2. Olympus unlocked (Lv 50)
         let oly_profile = WizardProfile {
@@ -137,6 +161,8 @@ mod tests {
         };
         let p3 = IntentDecomposer::decompose_amber(&tart_profile);
         assert_eq!(p3.selected_tier, AmberFarmTier::CronusTartarus);
-        assert!(p3.commands.contains(&PrimitiveCommand::RunCard("garden_king_parsley".into())));
+        assert!(p3
+            .commands
+            .contains(&PrimitiveCommand::RunCard("garden_king_parsley".into())));
     }
 }

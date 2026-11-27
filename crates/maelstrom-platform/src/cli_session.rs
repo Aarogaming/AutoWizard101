@@ -172,34 +172,22 @@ impl CliSessionExecutor {
                         should_exit: false,
                         cycle_report: None,
                     })
-                } else if goal.eq_ignore_ascii_case("spellements") {
-                    let profile = maelstrom_w101::intent_decomposer::WizardProfile::default();
-                    let (tier, cmds) =
-                        maelstrom_w101::intent_decomposer::IntentDecomposer::decompose_spellements(
-                            &profile,
-                        );
-                    let count = cmds.len();
-                    self.last_synthesized_cards = cmds;
+                } else if goal.eq_ignore_ascii_case("combat-farm") {
+                    // One card that starts the existing combat_farming_loop subsystem on replay.
+                    self.last_synthesized_cards =
+                        vec![PrimitiveCommand::RunCard("combat_farming_loop".into())];
                     Ok(CliExecutionReport {
-                        output_text: format!(
-                            "Intent 'spellements' decomposed to {:?} ({} step(s) queued; run 'replay' to start).",
-                            tier, count
-                        ),
+                        output_text: "Intent 'combat-farm' decomposed (1 step(s) queued; run 'replay' to start).".to_string(),
                         should_exit: false,
                         cycle_report: None,
                     })
-                } else if goal.eq_ignore_ascii_case("combat-farm") {
-                    let profile = maelstrom_w101::intent_decomposer::WizardProfile::default();
-                    let cmds = maelstrom_w101::intent_decomposer::IntentDecomposer::decompose(
-                        &maelstrom_w101::intent_decomposer::GoalIntent::CombatFarm,
-                        &profile,
-                    );
-                    let count = cmds.len();
-                    self.last_synthesized_cards = cmds;
+                } else if goal.eq_ignore_ascii_case("spellements") {
+                    // No decomposition has been written for this goal yet: queue nothing rather than guess.
+                    self.last_synthesized_cards = Vec::new();
                     Ok(CliExecutionReport {
                         output_text: format!(
-                            "Intent 'combat-farm' decomposed ({} step(s) queued; run 'replay' to start).",
-                            count
+                            "Intent '{}' has no qualified decomposition yet; nothing queued.",
+                            goal
                         ),
                         should_exit: false,
                         cycle_report: None,

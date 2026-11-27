@@ -11,6 +11,7 @@ use std::io::{self, Read, Write};
 const CATALOG: &str =
     include_str!("../../../../ProjectMaelstrom/ProjectMaelstrom/Resources/W101GoalCards.json");
 const MAX_REQUEST: u64 = 16_384;
+const NO_DECOMPOSITION: &str = "No qualified decomposition exists for this goal yet.";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,8 +54,12 @@ fn plan(request: PlanRequest) -> Result<Value, Box<dyn Error>> {
         }
         _ => return Err("The selected goal has a missing or invalid parameter.".into()),
     };
-    let intent: GoalIntent = serde_json::from_value(intent)?;
+    // Goals without a written decomposition are refused, never planned as an empty or guessed sequence.
+    let intent: GoalIntent = serde_json::from_value(intent).map_err(|_| NO_DECOMPOSITION)?;
     let commands = IntentDecomposer::decompose(&intent, &request.profile);
+    if commands.is_empty() {
+        return Err(NO_DECOMPOSITION.into());
+    }
     let references: Vec<&str> = commands
         .iter()
         .filter_map(|command| match command {
@@ -115,7 +120,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
-    fn all_contributor_goals_produce_plans_without_dispatch() {
+    fn written_goals_plan_without_dispatch_and_the_rest_are_refused() {
         let cards: Vec<GoalCard> = serde_json::from_str(CATALOG).unwrap();
         let expected: BTreeSet<_> = [
             "CollectAmber",
@@ -156,7 +161,10 @@ mod tests {
                 .len(),
             cards.len()
         );
+        // Only CollectAmber has a written decomposition; every other goal must be refused
+        // plainly rather than planned from a guess.
         for card in cards {
+            let amber = card.intent == "CollectAmber";
             let result = plan(PlanRequest {
                 goal_id: card.id.clone(),
                 parameter: card.parameter_label.map(|_| {
@@ -164,12 +172,21 @@ mod tests {
                         .map_or("Example".into(), |choices| choices[0].clone())
                 }),
                 profile: WizardProfile::default(),
-            })
-            .unwrap();
-            assert_eq!(result["goalId"], card.id);
-            assert_eq!(result["dispatches"], 0);
-            assert_eq!(result["liveQualified"], false);
-            assert!(!result["commands"].as_array().unwrap().is_empty());
+            });
+            if amber {
+                let result = result.unwrap();
+                assert_eq!(result["goalId"], card.id);
+                assert_eq!(result["dispatches"], 0);
+                assert_eq!(result["liveQualified"], false);
+                assert!(!result["commands"].as_array().unwrap().is_empty());
+            } else {
+                assert_eq!(
+                    result.unwrap_err().to_string(),
+                    NO_DECOMPOSITION,
+                    "{}",
+                    card.id
+                );
+            }
         }
     }
 
