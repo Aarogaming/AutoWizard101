@@ -6657,26 +6657,6 @@
       "state": "active",
       "owned_paths": [
         "MaelstromNavigation/README.md",
-        "MaelstromNavigation/python/__init__.py",
-        "MaelstromNavigation/python/contracts/__init__.py",
-        "MaelstromNavigation/python/contracts/waypoint_contract.py",
-        "MaelstromNavigation/python/neutral/__init__.py",
-        "MaelstromNavigation/python/neutral/navigation_plan.py",
-        "MaelstromNavigation/python/neutral/navigation_route_adapter.py",
-        "MaelstromNavigation/python/neutral/world_geocoder.py",
-        "MaelstromNavigation/python/neutral/arrival_prompt_registry.py",
-        "MaelstromNavigation/python/w101/__init__.py",
-        "MaelstromNavigation/python/w101/w101_nav_graph.py",
-        "MaelstromNavigation/python/w101/w101_zone_route.py",
-        "MaelstromNavigation/python/w101/w101_connector.py",
-        "MaelstromNavigation/python/w101/w101_shape_clearance.py",
-        "MaelstromNavigation/python/w101/world_registry_adapter.py",
-        "MaelstromNavigation/python/w101/automatus_topology.py",
-        "MaelstromNavigation/python/research/__init__.py",
-        "MaelstromNavigation/python/research/path_navigator.py",
-        "MaelstromNavigation/python/research/steered_walker.py",
-        "MaelstromNavigation/python/research/zone_routes.py",
-        "MaelstromNavigation/python/research/route_landmarks.py",
         "tools/waypoint_contract.py",
         "tools/navigation_plan.py",
         "tools/navigation_route_adapter.py",
@@ -6694,7 +6674,7 @@
         "tools/route_landmarks.py",
         "tools/tests/test_maelstrom_navigation_layout.py"
       ],
-      "notes": "Phase 1 of full navigation restructure in isolated worktree: move Python navigation modules into MaelstromNavigation/python with compatibility shims. No live, no build slot, no shared-checkout edits."
+      "notes": "Phase 1 of full navigation restructure in isolated worktree: move Python navigation modules into MaelstromNavigation/python with compatibility shims. No live, no build slot, no shared-checkout edits. Reconciled 20 moved paths during gate hygiene; canonical paths are owned by NAV-RUST-CORE-01."
     },
     {
       "task_id": "NAV-CONSOLIDATION-CS-01",
@@ -6777,23 +6757,13 @@
       "owner": "root",
       "state": "active",
       "owned_paths": [
-        "MaelstromNavigation/rust/maelstrom-core/src/behavior_tree.rs",
-        "MaelstromNavigation/rust/maelstrom-core/src/costmap.rs",
-        "MaelstromNavigation/rust/maelstrom-core/src/costmap_kinematics.rs",
-        "MaelstromNavigation/rust/maelstrom-core/src/spatial_index.rs",
-        "MaelstromNavigation/rust/maelstrom-core/src/spline_path.rs",
-        "MaelstromNavigation/rust/maelstrom-core/src/steering.rs",
-        "MaelstromNavigation/rust/maelstrom-core/src/waypoint_feedback.rs",
         "MaelstromNavigation/rust/tests/costmap_tests.rs",
         "MaelstromNavigation/rust/tests/steering_tests.rs",
         "MaelstromNavigation/rust/tests/waypoint_parity.rs",
-        "MaelstromNavigation/rust/maelstrom-w101/src/behavior_tree_w101.rs",
-        "MaelstromNavigation/rust/maelstrom-w101/src/navigation_session_orchestrator.rs",
-        "MaelstromNavigation/rust/maelstrom-w101/src/quest_route_synthesizer.rs",
         "MaelstromNavigation/rust/tests/behavior_tree_w101_tests.rs",
         "MaelstromNavigation/rust/tests/navigation_parity_tests.rs"
       ],
-      "notes": "Phase 3: Rust navigation modules and tests physically moved to MaelstromNavigation/rust with #[path] and [[test]] links; crate paths unchanged. maelstrom-core tests green; maelstrom-w101 17/17 green with current main checkout fixes overlaid temporarily (HEAD alone has unrelated pre-existing compile errors). Cargo.toml/lib.rs are coordinator-owned integration edits."
+      "notes": "Phase 3: Rust navigation modules and tests physically moved to MaelstromNavigation/rust with #[path] and [[test]] links; crate paths unchanged. maelstrom-core tests green; maelstrom-w101 17/17 green with current main checkout fixes overlaid temporarily (HEAD alone has unrelated pre-existing compile errors). Cargo.toml/lib.rs are coordinator-owned integration edits. Reconciled 10 moved paths during gate hygiene; canonical paths are owned by NAV-RUST-CORE-01."
     },
     {
       "task_id": "NAV-CONSOLIDATION-DOCS-01",
@@ -6883,7 +6853,7 @@
         "crates/maelstrom-w101/src/domain_subsystem.rs",
         "crates/maelstrom-w101/src/autonomous_game_engine.rs"
       ],
-      "notes": "Integration-only fix: add combat_* fields to PerceptionContext and populate with None; resolves pre-existing compile break in the merged branch. Full maelstrom-w101 suite green."
+      "notes": "Integration-only fix: add combat_* fields to PerceptionContext and populate with None; resolves pre-existing compile break in the merged branch. Full maelstrom-w101 suite green. Integration-only fix: add combat_* fields to PerceptionContext and populate with None; resolves pre-existing compile break in the merged branch. Full maelstrom-w101 suite green. Combat context facts are now forwarded by the DomainSubsystem adapter; engine ingest remains None until a qualified visual source exists."
     },
     {
       "task_id": "OFFLINE-GATES-01",
@@ -6949,7 +6919,7 @@
       "owned_paths": [
         "crates/maelstrom-w101/src/combat_farming_loop.rs"
       ],
-      "notes": "Separate observed duel exits from wins and keep the encounter budget bounded. Offline tests."
+      "notes": "Separate observed duel exits from wins and keep the encounter budget bounded. Offline tests. Separate observed duel exits from wins and keep the encounter budget bounded. Offline tests. Combat farming DomainSubsystem adapter now forwards qualified context facts."
     },
     {
       "task_id": "AMBER-STACK-OUTCOMES-01",
@@ -7322,6 +7292,76 @@
         "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Immolate.png"
       ],
       "notes": "Read-only artwork review and held-out fight. Existing root claim covers Program.cs."
+    },
+    {
+      "task_id": "CAPABILITY-GROUNDING-SAFETY-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Routing/MaelstromCapabilityRouter.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Data/MaelstromDataHub.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Vision/MaelstromVisionEngine.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromUnifiedHostTests.cs"
+      ],
+      "notes": "Offline safety fix: enforce expected transition epoch after borrow; do not ground on unknown/idle-world vision fallback. Tests added. No live work."
+    },
+    {
+      "task_id": "CORE-SEAM-PARITY-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "tools/fixtures/core_seam_parity_v1.json",
+        "crates/maelstrom-core/tests/core_seam_parity.rs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/CoreSeamParityTests.cs"
+      ],
+      "notes": "Read-only cross-language parity tests for data-hub epoch/staleness, IPC JSON-line framing and pack manifest shape. No production wiring or live work."
+    },
+    {
+      "task_id": "UI-DTO-GENERATOR-TESTS-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckHost.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101UiTreeSessionTests.cs",
+        "tools/sorcery_stones_special_model.py",
+        "tools/tests/test_sorcery_stones_special_model.py"
+      ],
+      "notes": "Offline tests for UI-tree session close contract, JSON capability DTOs, and Sorcery Stones generator parity. No live work."
+    },
+    {
+      "task_id": "REFLEX-PURE-SEAMS-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "crates/maelstrom-reflex/src/onnx_detector.rs",
+        "crates/maelstrom-reflex/src/audio_capture.rs"
+      ],
+      "notes": "Offline seam cleanup: honest docs and pure decoder/Goertzel tests; no audio-device probe, ONNX session, capture or live work."
+    },
+    {
+      "task_id": "GATES-CLAIMS-HYGIENE-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "tools/local_gate.py",
+        "tools/tests/test_local_gate.py"
+      ],
+      "notes": "Offline gate parity: local gate runs CI board/claim/response checks and builds the navigation bridge before Python tests; stale navigation claim paths reconciled. No live work. Claims board updated under coordinator ownership."
+    },
+    {
+      "task_id": "BUTTON-ROW-PARITY-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "crates/maelstrom-reflex/src/template_finder.rs"
+      ],
+      "notes": "Offline parity test for the previously uncalled button-row locator; predicate now receives B,G,R,A as documented. No capture or live input."
     }
   ]
 }
