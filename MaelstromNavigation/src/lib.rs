@@ -6,6 +6,7 @@
 pub mod arrival;
 pub mod geometry;
 pub mod influence;
+pub mod location;
 pub mod planner;
 pub mod qualification;
 pub mod steering;
@@ -19,6 +20,7 @@ pub use influence::{
     velocity_influences, DirectionField, DirectionFieldOptions, DirectionInfluence,
     DirectionResolution, VelocityObstacle,
 };
+pub use location::{join_location, CurrentLocation, ZoneFact};
 pub use planner::{choose_connector, route_legs, visited_zones, ConnectorCandidate, ZoneGraph};
 pub use qualification::{qualify, ConnectorEvidence, ConnectorQualification};
 pub use steering::{Pose2D, PurePursuit, SteeringCommand};
