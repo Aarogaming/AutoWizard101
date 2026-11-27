@@ -63,6 +63,8 @@ internal static class TemplateButtonFinder
             var clippedHint = Rectangle.Intersect(hint, new Rectangle(0, 0, frame.Width, frame.Height));
             if (clippedHint.Width >= 8 && clippedHint.Height >= 8)
             {
+                if (scales is null && TryNativeRustFind(frame, template, label, clippedHint, minConfidence, sw) is { } nativeLocal)
+                    return nativeLocal;
                 var local = SearchRegion(frame, template, tplSig, label, clippedHint, scaleList, minConfidence, sw);
                 if (local is not null)
                 {
@@ -73,9 +75,62 @@ internal static class TemplateButtonFinder
         }
 
         // Full-frame fallback when button moved or resolution/scale shifted outside hint.
-        var match = SearchRegion(frame, template, tplSig, label, new Rectangle(0, 0, frame.Width, frame.Height), scaleList, minConfidence, sw);
+        var fullRegion = new Rectangle(0, 0, frame.Width, frame.Height);
+        if (scales is null && TryNativeRustFind(frame, template, label, fullRegion, minConfidence, sw) is { } nativeFull)
+            return nativeFull;
+        var match = SearchRegion(frame, template, tplSig, label, fullRegion, scaleList, minConfidence, sw);
         if (match is not null) Volatile.Write(ref _lastMatchedScale, match.Scale);
         return match;
+    }
+
+    private static ButtonMatchResult? TryNativeRustFind(
+        Bitmap frame,
+        Bitmap template,
+        string label,
+        Rectangle region,
+        double minConfidence,
+        Stopwatch sw)
+    {
+        var frameBgra = ExtractBgra(frame, region);
+        var tplBgra = ExtractBgra(template, new Rectangle(0, 0, template.Width, template.Height));
+        if (!MaelstromRustBridge.TryFindTemplateBgra(
+            frameBgra, region.Width, region.Height,
+            tplBgra, template.Width, template.Height,
+            minConfidence, out var hit))
+            return null;
+
+        Volatile.Write(ref _lastMatchedScale, hit.Scale);
+        var bounds = new Rectangle(region.X + hit.X, region.Y + hit.Y, hit.Width, hit.Height);
+        var norm = new RectangleF(
+            bounds.X / (float)frame.Width,
+            bounds.Y / (float)frame.Height,
+            bounds.Width / (float)frame.Width,
+            bounds.Height / (float)frame.Height);
+        return new ButtonMatchResult(
+            Label: label,
+            PixelBounds: bounds,
+            NormalizedBounds: norm,
+            NormalizedCenter: new PointF(norm.X + norm.Width / 2f, norm.Y + norm.Height / 2f),
+            Scale: hit.Scale,
+            Confidence: Math.Round(hit.Confidence, 4),
+            SearchDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 3));
+    }
+
+    private static byte[] ExtractBgra(Bitmap bitmap, Rectangle region)
+    {
+        var data = bitmap.LockBits(region, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            int rowBytes = region.Width * 4;
+            var bgra = new byte[rowBytes * region.Height];
+            for (int y = 0; y < region.Height; y++)
+                Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), bgra, y * rowBytes, rowBytes);
+            return bgra;
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
     }
 
     private static double[] OrderScalesAroundLastMatched(double[] scales, double preferred) =>
