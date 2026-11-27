@@ -116,6 +116,23 @@ public static class W101TelemetryBridge
         return simulator.SelectBestAction(player, enemies, handCards);
     }
 
+    /// <summary>
+    /// Evaluates and ranks every legal combat turn option using the Rust <c>CombatTurnEvaluator</c> FFI,
+    /// returning a single-element fallback list from <see cref="PlanTurnFromState"/> when FFI is unavailable.
+    /// </summary>
+    public static IReadOnlyList<SimulationTurnResult> PlanTurnOptionsFromState(
+        CombatantState player,
+        IReadOnlyList<CombatantState> enemies,
+        IReadOnlyList<CombatCardState> handCards)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        ArgumentNullException.ThrowIfNull(enemies);
+        ArgumentNullException.ThrowIfNull(handCards);
+
+        var options = TryPlanOptionsViaRustFfi(player, enemies, handCards);
+        return options.Count > 0 ? options : [PlanTurnFromState(player, enemies, handCards)];
+    }
+
     private static bool TryPlanTurnViaRustFfi(
         CombatantState player,
         IReadOnlyList<CombatantState> enemies,
@@ -123,23 +140,91 @@ public static class W101TelemetryBridge
         out SimulationTurnResult? result)
     {
         result = null;
-        if (enemies.Count == 0 || handCards.Count == 0)
+        string? requestJson = BuildRustRequestJson(player, enemies, handCards, out var castableCards);
+        if (requestJson is null)
             return false;
+
+        string decisionJson = MaelstromRustBridge.EvaluateCombatTurnJson(requestJson);
+        if (string.IsNullOrWhiteSpace(decisionJson))
+            return false;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(decisionJson);
+            if (doc.RootElement.TryGetProperty("error", out _))
+                return false;
+
+            result = MapRustDecision(doc.RootElement, player, enemies, castableCards, scoreOverride: null, rationaleOverride: null);
+            return result is not null;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static List<SimulationTurnResult> TryPlanOptionsViaRustFfi(
+        CombatantState player,
+        IReadOnlyList<CombatantState> enemies,
+        IReadOnlyList<CombatCardState> handCards)
+    {
+        string? requestJson = BuildRustRequestJson(player, enemies, handCards, out var castableCards);
+        if (requestJson is null)
+            return [];
+
+        string optionsJson = MaelstromRustBridge.EvaluateCombatOptionsJson(requestJson);
+        if (string.IsNullOrWhiteSpace(optionsJson))
+            return [];
+
+        try
+        {
+            using var doc = JsonDocument.Parse(optionsJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                return [];
+
+            var results = new List<SimulationTurnResult>();
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                if (!item.TryGetProperty("decision", out var decisionEl))
+                    continue;
+                double? score = item.TryGetProperty("score", out var sEl) && sEl.TryGetDouble(out var sv) ? sv : null;
+                string? rationale = item.TryGetProperty("rationale", out var rEl) ? rEl.GetString() : null;
+                var mapped = MapRustDecision(decisionEl, player, enemies, castableCards, score, rationale);
+                if (mapped is not null)
+                    results.Add(mapped);
+            }
+            return results;
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static string? BuildRustRequestJson(
+        CombatantState player,
+        IReadOnlyList<CombatantState> enemies,
+        IReadOnlyList<CombatCardState> handCards,
+        out List<CombatCardState> castableCards)
+    {
+        castableCards = [];
+        if (enemies.Count == 0 || handCards.Count == 0)
+            return null;
 
         // Rust CombatTurnEvaluator currently models single-card actions; keep two-card enchant pairing on C# MCTS.
         if (handCards.Any(c => string.Equals(c.SpellType, "Enchant", StringComparison.OrdinalIgnoreCase) || c.IsDpp))
-            return false;
+            return null;
 
-        var castableCards = handCards.Where(c => c.IsCastable).ToList();
+        castableCards = handCards.Where(c => c.IsCastable).ToList();
         if (castableCards.Count == 0)
-            return false;
+            return null;
 
-        string playerSchool = NormalizeSchool(player.School);
+        double flatDamageBonus = Math.Max(0.0, player.FlatDamageBonus);
         var payload = new
         {
             evaluator = new
             {
-                player_school = playerSchool,
+                player_school = NormalizeSchool(player.School),
                 gear_damage_multiplier = Math.Max(0.0, player.GearDamageBonus),
                 critical_chance = player.CriticalRating > 0 ? Math.Min(0.95, player.CriticalRating / 1000.0) : 0.0,
                 critical_damage_bonus = 0.5,
@@ -152,111 +237,115 @@ public static class W101TelemetryBridge
                 school_pips = new byte[7],
                 shadow_gauge = (object?)null,
             },
-            hand = castableCards.Select(c => new
+            hand = castableCards.Select(c =>
             {
-                slot_index = c.HandIndex,
-                name = c.Name,
-                school = NormalizeSchool(c.School),
-                pip_cost = Math.Max(0, c.PipCost),
-                shadow_pip_cost = Math.Max(0, c.ShadowPipCost),
-                school_pip_cost = Math.Max(0, c.SchoolPipCost),
-                card_type = MapSpellCardType(c),
-                base_damage = c.DoTRounds > 0 && c.DoTDamage > 0 ? c.DoTDamage : Math.Max(0.0, c.BaseDamage),
-                buff_percentage = Math.Max(0.0, (c.BuffPercent > 0 ? c.BuffPercent : c.TrapPercent) / 100.0),
-                heal_amount = Math.Max(0.0, c.HealAmount),
-                is_pet_will_cast = false,
-                spellement_tier = (object?)null,
+                double baseDmg = c.DoTRounds > 0 && c.DoTDamage > 0 ? c.DoTDamage : Math.Max(0.0, c.BaseDamage);
+                if (baseDmg > 0 && c.SpellType == "Attack")
+                    baseDmg += flatDamageBonus;
+                return new
+                {
+                    slot_index = c.HandIndex,
+                    name = c.Name,
+                    school = NormalizeSchool(c.School),
+                    pip_cost = Math.Max(0, c.PipCost),
+                    shadow_pip_cost = Math.Max(0, c.ShadowPipCost),
+                    school_pip_cost = Math.Max(0, c.SchoolPipCost),
+                    card_type = MapSpellCardType(c),
+                    base_damage = baseDmg,
+                    buff_percentage = Math.Max(0.0, (c.BuffPercent > 0 ? c.BuffPercent : c.TrapPercent) / 100.0),
+                    heal_amount = Math.Max(0.0, c.HealAmount),
+                    is_pet_will_cast = false,
+                    spellement_tier = (object?)null,
+                };
             }).ToArray(),
             player = ToRustCombatant(player),
             enemies = enemies.Select(ToRustCombatant).ToArray(),
         };
 
-        string requestJson = JsonSerializer.Serialize(payload);
-        string decisionJson = MaelstromRustBridge.EvaluateCombatTurnJson(requestJson);
-        if (string.IsNullOrWhiteSpace(decisionJson))
-            return false;
-
-        try
-        {
-            using var doc = JsonDocument.Parse(decisionJson);
-            var root = doc.RootElement;
-            if (root.TryGetProperty("error", out _))
-                return false;
-
-            if (root.TryGetProperty("PlayCard", out var play))
-            {
-                int slotIndex = play.GetProperty("slot_index").GetInt32();
-                int targetIndex = play.GetProperty("target_index").GetInt32();
-                double estimatedDamage = play.GetProperty("estimated_damage").GetDouble();
-                bool isLethal = play.GetProperty("is_lethal").GetBoolean();
-
-                var chosen = castableCards.FirstOrDefault(c => c.HandIndex == slotIndex)
-                             ?? (slotIndex >= 0 && slotIndex < castableCards.Count ? castableCards[slotIndex] : null);
-                if (chosen is null)
-                    return false;
-
-                string actionType = chosen.SpellType switch
-                {
-                    "Heal" => "EmergencyHeal",
-                    "Blade" or "Trap" or "Shield" => "BuffSetup",
-                    _ => "LethalStrike",
-                };
-
-                int targetSlot = chosen.SpellType is "Heal" or "Blade" or "Shield"
-                    ? player.BattleSlot
-                    : (targetIndex >= 0 && targetIndex < enemies.Count ? enemies[targetIndex].BattleSlot : enemies[0].BattleSlot);
-
-                result = new SimulationTurnResult(
-                    ActionType: actionType,
-                    PrimaryCard: chosen,
-                    SecondaryEnchantCard: null,
-                    TargetSlot: targetSlot,
-                    ExpectedDamage: estimatedDamage,
-                    WinScore: isLethal ? 100.0 : 50.0,
-                    EstimatedTurnsToWin: isLethal ? 1 : 2,
-                    Reasoning: $"Rust CombatTurnEvaluator selected {chosen.Name} (est={estimatedDamage:F1}, lethal={isLethal}).");
-                return true;
-            }
-
-            if (root.TryGetProperty("Pass", out var pass))
-            {
-                string reason = pass.TryGetProperty("reason", out var r) ? (r.GetString() ?? "Pass") : "Pass";
-                result = new SimulationTurnResult(
-                    ActionType: "Pass",
-                    PrimaryCard: null,
-                    SecondaryEnchantCard: null,
-                    TargetSlot: player.BattleSlot,
-                    ExpectedDamage: 0.0,
-                    WinScore: 0.0,
-                    EstimatedTurnsToWin: 3,
-                    Reasoning: $"Rust CombatTurnEvaluator passed: {reason}");
-                return true;
-            }
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
-
-        return false;
+        return JsonSerializer.Serialize(payload);
     }
 
-    private static object ToRustCombatant(CombatantState state) => new
+    private static SimulationTurnResult? MapRustDecision(
+        JsonElement root,
+        CombatantState player,
+        IReadOnlyList<CombatantState> enemies,
+        IReadOnlyList<CombatCardState> castableCards,
+        double? scoreOverride,
+        string? rationaleOverride)
     {
-        pedestal_index = Math.Max(0, state.BattleSlot),
-        name = state.Name,
-        school = NormalizeSchool(state.School),
-        current_health = Math.Max(0.0, (double)state.CurrentHp),
-        max_health = Math.Max(1.0, (double)state.MaxHp),
-        is_alive = state.CurrentHp > 0,
-        blades = (state.ActiveBlades ?? []).Select(m => m.Percent / 100.0).ToArray(),
-        traps = (state.ActiveTraps ?? []).Select(m => m.Percent / 100.0).ToArray(),
-        wards = (state.ActiveShields ?? []).Select(m => m.Percent / 100.0).ToArray(),
-        school_resistance = Math.Max(0.0, state.ResistPercent),
-        critical_block_chance = state.BlockRating > 0 ? Math.Min(0.95, state.BlockRating / 1000.0) : 0.0,
-        cheats = Array.Empty<object>(),
-        shadow_transformation = (object?)null,
-    };
+        if (root.TryGetProperty("PlayCard", out var play))
+        {
+            int slotIndex = play.GetProperty("slot_index").GetInt32();
+            int targetIndex = play.GetProperty("target_index").GetInt32();
+            double estimatedDamage = play.GetProperty("estimated_damage").GetDouble();
+            bool isLethal = play.GetProperty("is_lethal").GetBoolean();
+
+            var chosen = castableCards.FirstOrDefault(c => c.HandIndex == slotIndex)
+                         ?? (slotIndex >= 0 && slotIndex < castableCards.Count ? castableCards[slotIndex] : null);
+            if (chosen is null)
+                return null;
+
+            string actionType = chosen.SpellType switch
+            {
+                "Heal" => "EmergencyHeal",
+                "Blade" or "Trap" or "Shield" => "BuffSetup",
+                _ => "LethalStrike",
+            };
+
+            int targetSlot = chosen.SpellType is "Heal" or "Blade" or "Shield"
+                ? player.BattleSlot
+                : (targetIndex >= 0 && targetIndex < enemies.Count ? enemies[targetIndex].BattleSlot : enemies[0].BattleSlot);
+
+            return new SimulationTurnResult(
+                ActionType: actionType,
+                PrimaryCard: chosen,
+                SecondaryEnchantCard: null,
+                TargetSlot: targetSlot,
+                ExpectedDamage: estimatedDamage,
+                WinScore: scoreOverride ?? (isLethal ? 100.0 : 50.0),
+                EstimatedTurnsToWin: isLethal ? 1 : 2,
+                Reasoning: rationaleOverride ?? $"Rust CombatTurnEvaluator selected {chosen.Name} (est={estimatedDamage:F1}, lethal={isLethal}).");
+        }
+
+        if (root.TryGetProperty("Pass", out var pass))
+        {
+            string reason = pass.TryGetProperty("reason", out var r) ? (r.GetString() ?? "Pass") : "Pass";
+            return new SimulationTurnResult(
+                ActionType: "Pass",
+                PrimaryCard: null,
+                SecondaryEnchantCard: null,
+                TargetSlot: player.BattleSlot,
+                ExpectedDamage: 0.0,
+                WinScore: scoreOverride ?? 0.0,
+                EstimatedTurnsToWin: 3,
+                Reasoning: rationaleOverride ?? $"Rust CombatTurnEvaluator passed: {reason}");
+        }
+
+        return null;
+    }
+
+    private static object ToRustCombatant(CombatantState state)
+    {
+        var charms = (state.ActiveBlades ?? []).Select(m => m.Percent / 100.0)
+            .Concat((state.ActiveWeaknesses ?? []).Select(m => -Math.Min(0.95, Math.Abs(m.Percent) / 100.0)))
+            .ToArray();
+        return new
+        {
+            pedestal_index = Math.Max(0, state.BattleSlot),
+            name = state.Name,
+            school = NormalizeSchool(state.School),
+            current_health = Math.Max(0.0, (double)state.CurrentHp),
+            max_health = Math.Max(1.0, (double)state.MaxHp),
+            is_alive = state.CurrentHp > 0,
+            blades = charms,
+            traps = (state.ActiveTraps ?? []).Select(m => m.Percent / 100.0).ToArray(),
+            wards = (state.ActiveShields ?? []).Select(m => m.Percent / 100.0).ToArray(),
+            school_resistance = Math.Max(0.0, state.ResistPercent),
+            critical_block_chance = state.BlockRating > 0 ? Math.Min(0.95, state.BlockRating / 1000.0) : 0.0,
+            cheats = Array.Empty<object>(),
+            shadow_transformation = (object?)null,
+        };
+    }
 
     private static string MapSpellCardType(CombatCardState card) => card.SpellType switch
     {
