@@ -7,19 +7,19 @@ using ProjectMaelstrom.Utilities;
 
 namespace ProjectMaelstrom.Onboarding;
 
-internal sealed record NativeRouteNode(
+internal sealed record RouteNode(
     string NodeId,
     string Zone,
     double X,
     double Y,
     double Z);
 
-internal sealed record ConvertedRouteBundle(
+internal sealed record RouteBundle(
     string Source,
-    IReadOnlyList<NativeRouteNode> Nodes,
+    IReadOnlyList<RouteNode> Nodes,
     IReadOnlyList<string> CandidateNodeNames);
 
-internal sealed record CustomCapabilityRegistration(
+internal sealed record CapabilityRegistration(
     string Name,
     string Group = "Custom",
     bool RequiresFreshBorrow = true,
@@ -28,23 +28,22 @@ internal sealed record CustomCapabilityRegistration(
     Func<CapabilityRequest, DataBorrow, CapabilityOutcome>? SyncHandler = null);
 
 /// <summary>
-/// Flexible custom onboarding registry for converting external or legacy routes,
-/// fixed-resolution coordinates, PNG template directories, and custom capabilities into
-/// <see cref="MaelstromDataHub"/>, <see cref="ContextAnchorRegistry"/>, and
-/// <see cref="MaelstromCapabilityRegistry"/>.
+/// Flexible onboarding registry for importing routes, anchors, template directories,
+/// and capabilities into <see cref="MaelstromDataHub"/>, <see cref="ContextAnchorRegistry"/>,
+/// and <see cref="MaelstromCapabilityRegistry"/>.
 /// </summary>
-internal sealed class CustomOnboardingRegistry
+internal sealed class OnboardingRegistry
 {
-    private readonly ConcurrentDictionary<string, Func<string, string, ConvertedRouteBundle>> _routeAdapters =
+    private readonly ConcurrentDictionary<string, Func<string, string, RouteBundle>> _routeAdapters =
         new(StringComparer.OrdinalIgnoreCase);
 
-    internal CustomOnboardingRegistry()
+    internal OnboardingRegistry()
     {
-        RegisterRouteAdapter("json", ParseFlexibleJsonWaypoints);
-        RegisterRouteAdapter("csv", ParseDelimitedWaypoints);
+        AddRouteAdapter("json", ParseJsonWaypoints);
+        AddRouteAdapter("csv", ParseDelimitedWaypoints);
     }
 
-    internal void RegisterRouteAdapter(string format, Func<string, string, ConvertedRouteBundle> adapter)
+    internal void AddRouteAdapter(string format, Func<string, string, RouteBundle> adapter)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(format);
         ArgumentNullException.ThrowIfNull(adapter);
@@ -52,10 +51,9 @@ internal sealed class CustomOnboardingRegistry
     }
 
     /// <summary>
-    /// Converts custom route input (JSON array with flexible field aliases, CSV/newline coordinates,
-    /// or any registered custom adapter format) into native <see cref="ConvertedRouteBundle"/>.
+    /// Imports a route from JSON, CSV/newline coordinates, or any registered adapter format.
     /// </summary>
-    internal ConvertedRouteBundle ImportCustomRoute(string input, string format = "auto", string defaultZone = "World")
+    internal RouteBundle ImportRoute(string input, string format = "auto", string defaultZone = "World")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(input);
         string resolved = format.Equals("auto", StringComparison.OrdinalIgnoreCase)
@@ -63,16 +61,16 @@ internal sealed class CustomOnboardingRegistry
             : format.Trim();
 
         if (!_routeAdapters.TryGetValue(resolved, out var adapter))
-            throw new ArgumentException($"No custom route adapter registered for format '{resolved}'.");
+            throw new ArgumentException($"No route adapter registered for format '{resolved}'.");
 
         return adapter(input, defaultZone);
     }
 
     /// <summary>
-    /// Registers a custom fixed-resolution coordinate as a normalized anchor and optionally
-    /// distills a scale-invariant Tier 2 template patch into <paramref name="registry"/>.
+    /// Normalizes a fixed-resolution coordinate and optionally distills a scale-invariant
+    /// Tier 2 template patch into <paramref name="registry"/>.
     /// </summary>
-    internal static PointF RegisterCustomAnchor(
+    internal static PointF AddAnchor(
         string context,
         string label,
         Size referenceResolution,
@@ -101,7 +99,7 @@ internal sealed class CustomOnboardingRegistry
     /// Scans PNG template assets in <paramref name="assetDirectory"/> and registers any
     /// matched controls in <paramref name="frame"/> into <paramref name="registry"/>.
     /// </summary>
-    internal static IReadOnlyList<ContextAnchor> RegisterCustomTemplatesFromDirectory(
+    internal static IReadOnlyList<ContextAnchor> AddTemplatesFromDirectory(
         string assetDirectory,
         string context,
         ContextAnchorRegistry registry,
@@ -128,12 +126,12 @@ internal sealed class CustomOnboardingRegistry
     }
 
     /// <summary>
-    /// Registers a custom sync or async capability into <paramref name="registry"/> with
+    /// Registers a sync or async capability into <paramref name="registry"/> with
     /// configurable <see cref="DataBorrow"/> freshness gating.
     /// </summary>
-    internal static void RegisterCustomCapability(
+    internal static void AddCapability(
         MaelstromCapabilityRegistry registry,
-        CustomCapabilityRegistration registration)
+        CapabilityRegistration registration)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(registration);
@@ -158,13 +156,13 @@ internal sealed class CustomOnboardingRegistry
             handler);
     }
 
-    private static ConvertedRouteBundle ParseFlexibleJsonWaypoints(string json, string defaultZone)
+    private static RouteBundle ParseJsonWaypoints(string json, string defaultZone)
     {
         using var doc = JsonDocument.Parse(json);
         if (doc.RootElement.ValueKind != JsonValueKind.Array)
-            throw new InvalidDataException("Custom route JSON must be an array.");
+            throw new InvalidDataException("Route JSON must be an array.");
 
-        var nodes = new List<NativeRouteNode>();
+        var nodes = new List<RouteNode>();
         int idx = 0;
         foreach (var item in doc.RootElement.EnumerateArray())
         {
@@ -173,7 +171,7 @@ internal sealed class CustomOnboardingRegistry
                 item[0].TryGetDouble(out double ax) && item[1].TryGetDouble(out double ay))
             {
                 double az = item.GetArrayLength() >= 3 && item[2].TryGetDouble(out double zv) ? zv : 0.0;
-                nodes.Add(new NativeRouteNode($"{defaultZone}/wp-{idx}", defaultZone, ax, ay, az));
+                nodes.Add(new RouteNode($"{defaultZone}/wp-{idx}", defaultZone, ax, ay, az));
                 continue;
             }
             if (item.ValueKind == JsonValueKind.Object)
@@ -183,15 +181,15 @@ internal sealed class CustomOnboardingRegistry
                 double z = ReadDoubleAlias(item, "z", "posZ", "pz") ?? 0.0;
                 string zone = ReadStringAlias(item, "zone", "area", "map") ?? defaultZone;
                 string label = ReadStringAlias(item, "label", "name", "id") ?? $"wp-{idx}";
-                nodes.Add(new NativeRouteNode($"{zone}/{label}", zone, x, y, z));
+                nodes.Add(new RouteNode($"{zone}/{label}", zone, x, y, z));
             }
         }
-        return new ConvertedRouteBundle("custom-json", nodes, nodes.Select(n => n.NodeId).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+        return new RouteBundle("json", nodes, nodes.Select(n => n.NodeId).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
     }
 
-    private static ConvertedRouteBundle ParseDelimitedWaypoints(string text, string defaultZone)
+    private static RouteBundle ParseDelimitedWaypoints(string text, string defaultZone)
     {
-        var nodes = new List<NativeRouteNode>();
+        var nodes = new List<RouteNode>();
         int idx = 0;
         foreach (var raw in text.Split('\n'))
         {
@@ -205,9 +203,9 @@ internal sealed class CustomOnboardingRegistry
             idx++;
             double z = parts.Length >= 3 && double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double zv) ? zv : 0.0;
             string label = parts.Length >= 4 && !string.IsNullOrWhiteSpace(parts[3]) ? parts[3] : $"wp-{idx}";
-            nodes.Add(new NativeRouteNode($"{defaultZone}/{label}", defaultZone, x, y, z));
+            nodes.Add(new RouteNode($"{defaultZone}/{label}", defaultZone, x, y, z));
         }
-        return new ConvertedRouteBundle("custom-csv", nodes, nodes.Select(n => n.NodeId).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+        return new RouteBundle("csv", nodes, nodes.Select(n => n.NodeId).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
     }
 
     private static double? ReadDoubleAlias(JsonElement obj, params string[] names)

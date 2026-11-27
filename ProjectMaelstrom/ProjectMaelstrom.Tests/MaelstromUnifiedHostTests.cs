@@ -943,23 +943,23 @@ public class MaelstromUnifiedHostTests
     }
 
     [Fact]
-    public async Task CustomOnboardingRegistry_NativizesFlexibleRoutesAnchorsAndCustomCapabilities()
+    public async Task OnboardingRegistry_ImportsFlexibleRoutesAnchorsAndCapabilities()
     {
-        var onboarding = new ProjectMaelstrom.Onboarding.CustomOnboardingRegistry();
+        var onboarding = new ProjectMaelstrom.Onboarding.OnboardingRegistry();
 
         // 1. Auto-detects JSON with flexible aliases and CSV/newline waypoint formats
-        var jsonBundle = onboarding.ImportCustomRoute(
+        var jsonBundle = onboarding.ImportRoute(
             "[{\"posX\":12.5,\"posY\":34.0,\"area\":\"Commons\",\"name\":\"Bartleby\"},[50,60]]",
             defaultZone: "WizardCity");
         Assert.Equal(2, jsonBundle.Nodes.Count);
         Assert.Equal("Commons/Bartleby", jsonBundle.CandidateNodeNames[0]);
         Assert.Equal("WizardCity/wp-2", jsonBundle.CandidateNodeNames[1]);
 
-        var csvBundle = onboarding.ImportCustomRoute("10.5, 20.5, 0, Fountain\n30, 40", defaultZone: "Town");
+        var csvBundle = onboarding.ImportRoute("10.5, 20.5, 0, Fountain\n30, 40", defaultZone: "Town");
         Assert.Equal(2, csvBundle.Nodes.Count);
         Assert.Equal("Town/Fountain", csvBundle.CandidateNodeNames[0]);
 
-        // 2. Register custom fixed-resolution anchor -> distilled Tier 2 patch
+        // 2. Register fixed-resolution anchor -> distilled Tier 2 patch
         using var registry = new ContextAnchorRegistry();
         using var refFrame = new System.Drawing.Bitmap(800, 600);
         using (var g = System.Drawing.Graphics.FromImage(refFrame))
@@ -968,22 +968,22 @@ public class MaelstromUnifiedHostTests
             g.FillRectangle(System.Drawing.Brushes.Gold, 380, 440, 40, 20);
             g.FillEllipse(System.Drawing.Brushes.Crimson, 392, 444, 16, 12);
         }
-        var norm = ProjectMaelstrom.Onboarding.CustomOnboardingRegistry.RegisterCustomAnchor(
+        var norm = ProjectMaelstrom.Onboarding.OnboardingRegistry.AddAnchor(
             "bazaar", "buy-button", new System.Drawing.Size(800, 600), new System.Drawing.Point(400, 450), registry, refFrame);
         Assert.Equal(0.5f, norm.X, 2);
         Assert.Equal(0.75f, norm.Y, 2);
         Assert.True(registry.TryGetDistilledTemplate("bazaar", "buy-button", out _));
 
-        // 3. Register a custom capability behind DataHub freshness gate
+        // 3. Register a capability behind DataHub freshness gate
         using var hub = new ProjectMaelstrom.Data.MaelstromDataHub(new ProjectMaelstrom.Vision.MaelstromVisionEngine(anchors: registry));
         var router = new ProjectMaelstrom.Routing.MaelstromCapabilityRouter(hub);
-        ProjectMaelstrom.Onboarding.CustomOnboardingRegistry.RegisterCustomCapability(
+        ProjectMaelstrom.Onboarding.OnboardingRegistry.AddCapability(
             router.Registry,
-            new ProjectMaelstrom.Onboarding.CustomCapabilityRegistration(
+            new ProjectMaelstrom.Onboarding.CapabilityRegistration(
                 Name: "custom.bazaar.buy",
                 Group: "Custom",
                 RequiresFreshBorrow: true,
-                Description: "Custom onboarded bazaar buy check.",
+                Description: "Onboarded bazaar buy check.",
                 SyncHandler: (req, borrow) => new ProjectMaelstrom.Routing.CapabilityOutcome(true, req.Capability, "bazaar-ready", borrow)));
 
         var blocked = await router.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest("custom.bazaar.buy"));
