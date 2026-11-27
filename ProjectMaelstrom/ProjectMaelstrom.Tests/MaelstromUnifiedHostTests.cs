@@ -343,4 +343,59 @@ public class MaelstromUnifiedHostTests
             if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
         }
     }
+
+    [Fact]
+    public async Task MultipleObservationSubscribers_TailSameStreamConcurrentlyIntoJobDeckHosts()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "maelstrom-multi-sub-" + Guid.NewGuid().ToString("N"));
+        var opDir = Path.Combine(tempRoot, "op-1");
+        Directory.CreateDirectory(opDir);
+        try
+        {
+            var obsPath = Path.Combine(opDir, "ui-observations.jsonl");
+            using var writer = new StreamWriter(new FileStream(obsPath, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+            {
+                AutoFlush = true
+            };
+
+            var ticks = DateTime.UtcNow.Ticks;
+            await writer.WriteLineAsync($"{{\"kind\":\"loading\",\"observedUtcTicks\":{ticks},\"loading\":false}}");
+            await writer.WriteLineAsync($"{{\"kind\":\"tree\",\"observedUtcTicks\":{ticks + 10},\"statesObservedUtcTicks\":{ticks + 5},\"states\":{{\"interactionPrompt\":true,\"dialogue\":false,\"menu\":false,\"nativeIdle\":true}},\"stableStates\":{{\"interactionPrompt\":true,\"dialogue\":false,\"menu\":false,\"nativeIdle\":true}},\"interactionTitle\":\"Wooden Chest\",\"stableInteractionTitle\":\"Wooden Chest\"}}");
+
+            await using var schedulerA = new OperationScheduler(Path.Combine(tempRoot, "a"), Path.Combine(tempRoot, "locks-a"));
+            await using var schedulerB = new OperationScheduler(Path.Combine(tempRoot, "b"), Path.Combine(tempRoot, "locks-b"));
+            await using var hostA = new JobDeckHost(Path.Combine(tempRoot, "a"), schedulerA);
+            await using var hostB = new JobDeckHost(Path.Combine(tempRoot, "b"), schedulerB);
+
+            var subA = new W101ObservationSubscriber(opDir);
+            var subB = new W101ObservationSubscriber(opDir);
+            var subC = new W101ObservationSubscriber(opDir);
+
+            Assert.Equal(1, subA.PollInto(hostA));
+            Assert.Equal(1, subB.PollInto(hostB));
+            var observedByC = new List<W101UiTreeResult>();
+            Assert.Equal(1, subC.PollOnce(observedByC.Add));
+            Assert.Single(observedByC);
+            Assert.Equal("Wooden Chest", observedByC[0].StableInteractionTitle);
+            Assert.False(subC.LatestLoading);
+
+            // Second poll with no new lines emits 0 without duplicating
+            Assert.Equal(0, subA.PollInto(hostA));
+            Assert.Equal(0, subB.PollInto(hostB));
+
+            // Writer appends another tree sample while all 3 subscribers are attached
+            await writer.WriteLineAsync($"{{\"kind\":\"tree\",\"observedUtcTicks\":{ticks + 20},\"statesObservedUtcTicks\":{ticks + 15},\"states\":{{\"interactionPrompt\":true,\"dialogue\":false,\"menu\":false,\"nativeIdle\":true}},\"stableStates\":{{\"interactionPrompt\":true,\"dialogue\":false,\"menu\":false,\"nativeIdle\":true}},\"interactionTitle\":\"Silver Chest\",\"stableInteractionTitle\":\"Silver Chest\"}}");
+
+            Assert.Equal(1, subA.PollInto(hostA));
+            Assert.Equal(1, subB.PollInto(hostB));
+            Assert.Equal(1, subC.PollOnce(observedByC.Add));
+            Assert.Equal(2, observedByC.Count);
+            Assert.Equal("Silver Chest", observedByC[1].StableInteractionTitle);
+            Assert.Contains(opDir, W101ObservationSubscriber.DiscoverActiveStreams(tempRoot));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
+    }
 }
