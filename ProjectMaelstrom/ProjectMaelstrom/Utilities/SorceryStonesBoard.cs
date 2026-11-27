@@ -7,12 +7,20 @@ internal readonly record struct SorceryStone(SorceryStoneState State, int Color 
     internal bool IsColored => State == SorceryStoneState.Ordinary && Color > 0;
 }
 
-internal sealed record SorceryStoneSwap(int Row, int LeftColumn, (int Row, int Column)[] Matches, int HighestStackRelief);
+/// <summary>A planned swap. Matches is the first wave; PredictedWaves/ChainValue come from the full cascade
+/// and FollowUpValue from the best clearing reply on the board it leaves (SorceryStonesChains).</summary>
+internal sealed record SorceryStoneSwap(int Row, int LeftColumn, (int Row, int Column)[] Matches, int HighestStackRelief,
+    int PredictedWaves = 1, int ChainValue = 0, int FollowUpValue = 0, int Score = 0);
 
-/// <summary>Ranks horizontal swaps of ordinary adjacent stones in a settled, rising grid.</summary>
+/// <summary>Ranks horizontal swaps of ordinary adjacent stones in a settled, rising grid. Survival first when
+/// the highest stack is in the top third of the board (relieve it, then the best chain); otherwise the
+/// predicted chain value now plus the best follow-up chain, then relief, then stones in the first wave.</summary>
 internal static class SorceryStonesBoard
 {
     private const int MaximumAxis = 16;
+
+    /// <summary>Rows from the ceiling at which the highest stack counts as dangerous (at least one).</summary>
+    internal static int DangerRows(int height) => Math.Max(1, height / 3);
 
     internal static SorceryStoneSwap? Plan(SorceryStone[][] rows, bool settled)
     {
@@ -42,6 +50,9 @@ internal static class SorceryStonesBoard
             contiguousEnd[column] = end;
         }
         var highest = top.Min();
+        var danger = highest < DangerRows(height);
+        var cells = SorceryStonesChains.Encode(board);
+        var predictGravity = !board.Any(row => row.Any(stone => stone.State == SorceryStoneState.Blocked));
         SorceryStoneSwap? best = null;
         for (int row = 0; row < height; row++)
             for (int column = 0; column < width - 1; column++)
@@ -58,12 +69,18 @@ internal static class SorceryStonesBoard
                 board[row][column + 1] = right;
                 if (matched.Count == 0) continue;
                 int relief = matched.Count(cell => top[cell.Column] == highest && cell.Row < contiguousEnd[cell.Column]);
-                if (best is null || relief > best.HighestStackRelief ||
-                    relief == best.HighestStackRelief && matched.Count > best.Matches.Length)
-                    best = new(row, column, matched.OrderBy(cell => cell.Row).ThenBy(cell => cell.Column).ToArray(), relief);
+                var (now, followUp, score) = SorceryStonesChains.Evaluate(cells, width, row, column, predictGravity);
+                var candidate = new SorceryStoneSwap(row, column, matched.OrderBy(cell => cell.Row).ThenBy(cell => cell.Column).ToArray(),
+                    relief, now.Waves, now.Value, followUp, score);
+                if (best is null || Better(candidate, best, danger)) best = candidate;
             }
         return best;
     }
+
+    // Strictly better only, so the first swap in scan order wins ties and re-planning is deterministic.
+    private static bool Better(SorceryStoneSwap a, SorceryStoneSwap b, bool danger) => danger
+        ? (a.HighestStackRelief, a.Score, a.Matches.Length).CompareTo((b.HighestStackRelief, b.Score, b.Matches.Length)) > 0
+        : (a.Score, a.HighestStackRelief, a.Matches.Length).CompareTo((b.Score, b.HighestStackRelief, b.Matches.Length)) > 0;
 
     // Replay an already planned ordinary-only swap with no incoming rows.
     internal static (SorceryStone[][] Board, int ClearWaves) ResolveOrdinarySwap(SorceryStone[][] rows, SorceryStoneSwap move)
