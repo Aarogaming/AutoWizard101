@@ -6983,7 +6983,8 @@
         "tools/tests/test_w101_ui_tree.py",
         "tools/w101_ui_profile_self_check.py",
         "tools/w101_ui_tree.py",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs"
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs",
+        "MaelstromNavigation/bridge/csharp/W101PoseStreamObservation.cs"
       ],
       "notes": "Relayed current UI worker-pin fixes from the shared checkout into this isolated integration branch; Python suite green. Shared checkout files were not modified."
     }
