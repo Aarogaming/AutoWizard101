@@ -620,6 +620,36 @@ pub struct ScoredCombatOption {
     pub enchant_name: Option<String>,
 }
 
+/// Remaining-deck entry used to compute next-turn hypergeometric draw probabilities.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeckRemainingEntry {
+    pub card_type: SpellCardType,
+    pub copies: u32,
+    #[serde(default)]
+    pub base_damage: f64,
+    #[serde(default)]
+    pub pip_cost: u32,
+}
+
+/// Probability of drawing at least 1 copy of a target group (`target_copies` out of `deck_total`)
+/// when drawing `draws` cards without replacement: `1 - C(N - M, k) / C(N, k)`.
+pub fn hypergeometric_draw_prob(deck_total: u32, target_copies: u32, draws: u32) -> f64 {
+    if deck_total == 0 || target_copies == 0 || draws == 0 {
+        return 0.0;
+    }
+    let n = deck_total;
+    let m = target_copies.min(n);
+    let k = draws.min(n);
+    if n - m < k {
+        return 1.0;
+    }
+    let mut miss_prob = 1.0;
+    for i in 0..k {
+        miss_prob *= f64::from(n - m - i) / f64::from(n - i);
+    }
+    (1.0 - miss_prob).clamp(0.0, 1.0)
+}
+
 /// Concrete Turn-by-Turn Combat Evaluator.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CombatTurnEvaluator {
@@ -629,6 +659,8 @@ pub struct CombatTurnEvaluator {
     pub critical_damage_bonus: f64,
     #[serde(default)]
     pub pierce: f64,
+    #[serde(default)]
+    pub remaining_deck: Vec<DeckRemainingEntry>,
 }
 
 /// Piecewise StatRebalance resistance curve extracted from `CombatResolver::ProcessEquipmentEffectWards` (`0x1420efb20`).
@@ -681,7 +713,15 @@ impl CombatTurnEvaluator {
             critical_chance: 0.0,
             critical_damage_bonus: 0.0,
             pierce: 0.0,
+            remaining_deck: Vec::new(),
         }
+    }
+
+    /// Supplies the remaining draw pile so `evaluate_all_options` can weight setup plays
+    /// (blades/traps) by the hypergeometric probability of drawing follow-up hits.
+    pub fn with_remaining_deck(mut self, remaining_deck: Vec<DeckRemainingEntry>) -> Self {
+        self.remaining_deck = remaining_deck;
+        self
     }
 
     /// Gear-derived armor/shield pierce fraction (`0.0..=1.0`).
@@ -980,13 +1020,43 @@ impl CombatTurnEvaluator {
                     if forbid_blades {
                         continue;
                     }
-                    let score = if player.blades.len() < 2 {
+                    let has_hand_attack = hand.iter().any(|c| {
+                        matches!(
+                            c.card_type,
+                            SpellCardType::DamageSingle
+                                | SpellCardType::DamageAoE
+                                | SpellCardType::DamageOverTime
+                        )
+                    });
+                    let follow_up_factor = if has_hand_attack || self.remaining_deck.is_empty() {
+                        1.0
+                    } else {
+                        let total_rem: u32 = self.remaining_deck.iter().map(|e| e.copies).sum();
+                        let attack_rem: u32 = self
+                            .remaining_deck
+                            .iter()
+                            .filter(|e| {
+                                matches!(
+                                    e.card_type,
+                                    SpellCardType::DamageSingle
+                                        | SpellCardType::DamageAoE
+                                        | SpellCardType::DamageOverTime
+                                )
+                            })
+                            .map(|e| e.copies)
+                            .sum();
+                        let draws =
+                            (7usize.saturating_sub(total_cards.saturating_sub(1))).max(1) as u32;
+                        0.5 + 0.5 * hypergeometric_draw_prob(total_rem, attack_rem, draws)
+                    };
+                    let raw_score = if player.blades.len() < 2 {
                         1_500.0 + card.buff_percentage * 1_000.0 - (card.pip_cost as f64) * 10.0
                     } else if player.blades.len() == 2 {
                         350.0 + card.buff_percentage * 500.0
                     } else {
                         50.0 + card.buff_percentage * 100.0
                     };
+                    let score = raw_score * follow_up_factor;
                     options.push(ScoredCombatOption {
                         decision: CombatDecision::PlayCard {
                             slot_index: card.slot_index,
@@ -998,7 +1068,7 @@ impl CombatTurnEvaluator {
                         },
                         score,
                         rationale: format!(
-                            "BladeSelf: existing_blades={}, buff={:.0}%",
+                            "BladeSelf: existing_blades={}, buff={:.0}%, follow_up={follow_up_factor:.2}",
                             player.blades.len(),
                             card.buff_percentage * 100.0
                         ),

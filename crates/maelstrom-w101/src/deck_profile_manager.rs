@@ -16,7 +16,7 @@ use maelstrom_core::goap::DeckProfileTag;
 use maelstrom_core::InputEvent;
 
 use crate::combat_turn_evaluator::{
-    CombatCardCandidate, MagicSchool, SpellCardType,
+    CombatCardCandidate, DeckRemainingEntry, MagicSchool, SpellCardType,
 };
 use crate::quest_interpreter::W101QuestFact;
 
@@ -150,6 +150,35 @@ impl DeckProfile {
 
         candidates
     }
+
+    /// Computes remaining draw-pile entries after subtracting cards currently in `hand` and `spent_names`.
+    pub fn remaining_after(
+        &self,
+        hand: &[CombatCardCandidate],
+        spent_names: &[&str],
+    ) -> Vec<DeckRemainingEntry> {
+        let mut remaining = Vec::new();
+        for entry in &self.main_deck {
+            let in_hand = hand
+                .iter()
+                .filter(|c| c.name.eq_ignore_ascii_case(&entry.name))
+                .count() as u32;
+            let spent = spent_names
+                .iter()
+                .filter(|n| n.eq_ignore_ascii_case(&entry.name))
+                .count() as u32;
+            let left = entry.copies.saturating_sub(in_hand + spent);
+            if left > 0 {
+                remaining.push(DeckRemainingEntry {
+                    card_type: entry.card_type,
+                    copies: left,
+                    base_damage: entry.base_damage,
+                    pip_cost: entry.pip_cost,
+                });
+            }
+        }
+        remaining
+    }
 }
 
 /// Creates a canonical starter Mob AoE deck profile.
@@ -181,8 +210,7 @@ pub fn starter_boss_feint_profile(school: MagicSchool) -> DeckProfile {
                 .with_buff(0.35),
         )
         .with_card(
-            DeckCardEntry::new("Fire Trap", school, SpellCardType::TrapEnemy, 2, 0)
-                .with_buff(0.30),
+            DeckCardEntry::new("Fire Trap", school, SpellCardType::TrapEnemy, 2, 0).with_buff(0.30),
         )
         .with_card(
             DeckCardEntry::new("Pixie", MagicSchool::Life, SpellCardType::HealSelf, 2, 2)
@@ -194,8 +222,7 @@ pub fn starter_boss_feint_profile(school: MagicSchool) -> DeckProfile {
 pub fn starter_school_prism_profile(school: MagicSchool) -> DeckProfile {
     DeckProfile::new(DeckProfileTag::SchoolPrism, "Starter School Prism", school)
         .with_card(
-            DeckCardEntry::new("Fire Prism", school, SpellCardType::TrapEnemy, 2, 0)
-                .with_buff(0.0),
+            DeckCardEntry::new("Fire Prism", school, SpellCardType::TrapEnemy, 2, 0).with_buff(0.0),
         )
         .with_card(
             DeckCardEntry::new("Fire Blade", school, SpellCardType::BladeSelf, 2, 0)
@@ -338,7 +365,11 @@ impl DeckProfileManager {
     }
 
     /// Evaluates quest fact to recommend the optimal deck profile.
-    pub fn recommend_for_quest(&self, fact: &W101QuestFact, player_school: MagicSchool) -> DeckProfileTag {
+    pub fn recommend_for_quest(
+        &self,
+        fact: &W101QuestFact,
+        player_school: MagicSchool,
+    ) -> DeckProfileTag {
         let target = &fact.target_entity_or_landmark;
         let is_boss = is_known_boss(target);
         self.recommend_profile_for_target(target, is_boss, player_school, None)
@@ -446,7 +477,12 @@ mod tests {
 
         // Same-school Fire enemy against Fire player -> SchoolPrism
         assert_eq!(
-            mgr.recommend_profile_for_target("Fire Elf", false, MagicSchool::Fire, Some(MagicSchool::Fire)),
+            mgr.recommend_profile_for_target(
+                "Fire Elf",
+                false,
+                MagicSchool::Fire,
+                Some(MagicSchool::Fire)
+            ),
             DeckProfileTag::SchoolPrism
         );
     }

@@ -1650,3 +1650,47 @@ fn test_higher_accuracy_lethal_beats_lower_accuracy_lethal_at_same_cost() {
         other => panic!("expected higher-accuracy lethal Sun Serpent TC, got {other:?}"),
     }
 }
+
+#[test]
+fn test_hypergeometric_draw_prob_and_remaining_deck_context() {
+    // 2 AoEs left in an 8-card draw pile, drawing 2 cards: 1 - (6/8)*(5/7) = 1 - 30/56 = 26/56
+    let p = hypergeometric_draw_prob(8, 2, 2);
+    assert!((p - (26.0 / 56.0)).abs() < 1e-6);
+    assert_eq!(hypergeometric_draw_prob(5, 0, 2), 0.0);
+    assert_eq!(hypergeometric_draw_prob(4, 3, 2), 1.0);
+
+    // When remaining deck has high attack draw odds, BladeSelf scores higher than when deck has 0 attacks left.
+    let pips = CombatPips::new(2, 0, 0);
+    let player = CombatantState::new(4, "Pyromancer", MagicSchool::Fire, 1000.0);
+    let enemy = CombatantState::new(0, "Boss", MagicSchool::Ice, 1200.0);
+    let hand = vec![CombatCardCandidate::new(
+        0,
+        "Fire Blade",
+        MagicSchool::Fire,
+        0,
+        SpellCardType::BladeSelf,
+    )
+    .with_buff(0.35)];
+
+    let with_hits = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0).with_remaining_deck(vec![
+        DeckRemainingEntry {
+            card_type: SpellCardType::DamageAoE,
+            copies: 3,
+            base_damage: 320.0,
+            pip_cost: 4,
+        },
+    ]);
+    let without_hits = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0).with_remaining_deck(vec![
+        DeckRemainingEntry {
+            card_type: SpellCardType::HealSelf,
+            copies: 3,
+            base_damage: 0.0,
+            pip_cost: 2,
+        },
+    ]);
+
+    let score_with =
+        with_hits.evaluate_all_options(&pips, &hand, &player, &[enemy.clone()])[0].score;
+    let score_without = without_hits.evaluate_all_options(&pips, &hand, &player, &[enemy])[0].score;
+    assert!(score_with > score_without);
+}

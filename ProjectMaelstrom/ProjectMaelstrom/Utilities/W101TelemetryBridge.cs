@@ -101,13 +101,14 @@ public static class W101TelemetryBridge
     public static SimulationTurnResult PlanTurnFromState(
         CombatantState player,
         IReadOnlyList<CombatantState> enemies,
-        IReadOnlyList<CombatCardState> handCards)
+        IReadOnlyList<CombatCardState> handCards,
+        IReadOnlyList<CombatCardState>? remainingDeck = null)
     {
         ArgumentNullException.ThrowIfNull(player);
         ArgumentNullException.ThrowIfNull(enemies);
         ArgumentNullException.ThrowIfNull(handCards);
 
-        if (TryPlanTurnViaRustFfi(player, enemies, handCards, out var rustResult) && rustResult is not null)
+        if (TryPlanTurnViaRustFfi(player, enemies, handCards, remainingDeck, out var rustResult) && rustResult is not null)
         {
             return rustResult;
         }
@@ -123,24 +124,26 @@ public static class W101TelemetryBridge
     public static IReadOnlyList<SimulationTurnResult> PlanTurnOptionsFromState(
         CombatantState player,
         IReadOnlyList<CombatantState> enemies,
-        IReadOnlyList<CombatCardState> handCards)
+        IReadOnlyList<CombatCardState> handCards,
+        IReadOnlyList<CombatCardState>? remainingDeck = null)
     {
         ArgumentNullException.ThrowIfNull(player);
         ArgumentNullException.ThrowIfNull(enemies);
         ArgumentNullException.ThrowIfNull(handCards);
 
-        var options = TryPlanOptionsViaRustFfi(player, enemies, handCards);
-        return options.Count > 0 ? options : [PlanTurnFromState(player, enemies, handCards)];
+        var options = TryPlanOptionsViaRustFfi(player, enemies, handCards, remainingDeck);
+        return options.Count > 0 ? options : [PlanTurnFromState(player, enemies, handCards, remainingDeck)];
     }
 
     private static bool TryPlanTurnViaRustFfi(
         CombatantState player,
         IReadOnlyList<CombatantState> enemies,
         IReadOnlyList<CombatCardState> handCards,
+        IReadOnlyList<CombatCardState>? remainingDeck,
         out SimulationTurnResult? result)
     {
         result = null;
-        var options = TryPlanOptionsViaRustFfi(player, enemies, handCards);
+        var options = TryPlanOptionsViaRustFfi(player, enemies, handCards, remainingDeck);
         if (options.Count > 0)
         {
             result = options[0];
@@ -152,9 +155,10 @@ public static class W101TelemetryBridge
     private static List<SimulationTurnResult> TryPlanOptionsViaRustFfi(
         CombatantState player,
         IReadOnlyList<CombatantState> enemies,
-        IReadOnlyList<CombatCardState> handCards)
+        IReadOnlyList<CombatCardState> handCards,
+        IReadOnlyList<CombatCardState>? remainingDeck)
     {
-        string? requestJson = BuildRustRequestJson(player, enemies, handCards, out var castableCards);
+        string? requestJson = BuildRustRequestJson(player, enemies, handCards, remainingDeck, out var castableCards);
         if (requestJson is null)
             return [];
 
@@ -194,6 +198,7 @@ public static class W101TelemetryBridge
         CombatantState player,
         IReadOnlyList<CombatantState> enemies,
         IReadOnlyList<CombatCardState> handCards,
+        IReadOnlyList<CombatCardState>? remainingDeck,
         out List<CombatCardState> castableCards)
     {
         castableCards = [];
@@ -214,6 +219,17 @@ public static class W101TelemetryBridge
         if (schoolPipIdx >= 0 && player.SchoolPips > 0)
             schoolPips[schoolPipIdx] = Math.Min(255, player.SchoolPips);
 
+        var remainingEntries = (remainingDeck ?? [])
+            .GroupBy(c => (c.SpellType, c.IsAoe, c.DoTRounds > 0 && c.DoTDamage > 0, c.BaseDamage, c.PipCost))
+            .Select(g => new
+            {
+                card_type = MapSpellCardType(g.First()),
+                copies = g.Count(),
+                base_damage = Math.Max(0.0, g.Key.BaseDamage),
+                pip_cost = Math.Max(0, g.Key.PipCost),
+            })
+            .ToArray();
+
         var payload = new
         {
             evaluator = new
@@ -223,6 +239,7 @@ public static class W101TelemetryBridge
                 critical_chance = player.CriticalRating > 0 ? Math.Min(0.95, player.CriticalRating / 1000.0) : 0.0,
                 critical_damage_bonus = 0.5,
                 pierce = Math.Clamp(player.PiercePercent / 100.0, 0.0, 1.0),
+                remaining_deck = remainingEntries,
             },
             pips = new
             {
