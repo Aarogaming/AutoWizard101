@@ -117,7 +117,7 @@ approach/arrival + evidence SHA-256, and routes with zoneSequence. All entries a
 fields never invent a route. 3/3 tests; real smoke on `master-zone-map-121.json` +
 `commons-pavilion-route-122.json` produced 8 qualified world entries.
 
-Still open before live motion: arrival-prompt vocabulary and owner-scoped walk.
+Still open before live motion: owner-scoped walk.
 
 ## Geocoding status — DONE (2026-11-26)
 
@@ -135,3 +135,11 @@ evidence digests, host-supplied evidence grade and destination anchor) through t
 settled pose, verified connectors, qualified corridor evidence and reviewed geometry; failures
 carry the atlas's own rejection reason. 3/3 tests; 229 connector/navigation/atlas/location tests
 green. No client, capture, lease or input.
+
+## Arrival prompt vocabulary — DONE (2026-11-26)
+
+`tools/arrival_prompt_registry.py` supplies versioned, build-gated prompt definitions with the
+native `W101NavigationPrompt.Matches` discipline: trimmed, case-insensitive **exact** match only.
+Wrong build, unknown text or ambiguity fail closed; no fuzzy matching. `world.prompt.*` backend
+entries carry `RequiredPrompt` candidates for `NavigationDestination` population. 5/5 tests;
+real smoke ingested the W101 "Dance Game" prompt for build `12fe…` into `.local/live/world-registry.json`.
