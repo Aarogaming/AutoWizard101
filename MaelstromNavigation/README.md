@@ -1,37 +1,37 @@
 # MaelstromNavigation
 
-Single home for Maelstrom navigation code. This is a **physical** restructure: implementation
-files live here, not in `tools/`. The old `tools/<module>.py` paths remain as thin compatibility
-shims so existing CLIs, docs and tests keep working without a flag day.
+One Rust core for navigation, with thin language bridges. The Rust crate is canonical; C# and
+Python files under `bridge/` exist only so established callers keep working. No live input,
+client access or qualification happens here.
 
-## Layout
+## Flat layout
 
-- `python/contracts/` — cross-language route/waypoint interchange.
-- `python/neutral/` — game-neutral registry adapters, planner and address resolution.
-- `python/w101/` — W101 graph decoders, zone routing, connector/clearance geometry and research ingestion.
-- `python/research/` — explicitly quarantined research steering/landmark tools, kept non-authoritative.
+- `Cargo.toml`, `src/lib.rs` — `maelstrom-navigation` crate, a workspace member.
+- `src/geometry.rs` — one `Waypoint`/`Route`/evidence-grade contract (replaces C#, Rust and three
+  Python point/route shapes).
+- `src/influence.rs` — one `DirectionField` and moving-hazard influence source (replaces the
+  C#/Rust direction-field twins).
+- `src/steering.rs` — one bounded pure-pursuit step with a single corridor speed clamp.
+- `src/arrival.rs` — one typed, two-observation arrival gate.
+- `src/planner.rs` — zone BFS, route legs and connector choice with evidence grading.
+- `tests/unified.rs` — 6 contract tests over the new core.
+- `rust/core_*.rs`, `rust/w101_*.rs`, `rust/tests/` — legacy Rust modules retained for their
+  existing crates via `#[path]` links; now flat, no per-crate subdirectories.
+- `bridge/python/` — flattened Python implementations; `tools/*.py` are importlib shims.
+- `bridge/csharp/` — flattened C# sources; `bridge/csharp/tests/` are the dedicated tests. Both
+  `.csproj` files link these paths; namespaces and callers are unchanged.
+- `docs/` — canonical navigation documents; old `docs/` paths are one-line redirects.
 
-## Status / boundaries
+## Boundaries
 
-- Phase 1: Python modules moved; all navigation tests pass except three pre-existing W101 UI
-  worker-pin failures present at the worktree's HEAD (unrelated to navigation).
-- Phase 2: 33 C# navigation sources (plus `NavigationKnowledge`) and 32 dedicated test files
-  moved to `csharp/`. Both `.csproj` files link the new paths; namespaces and callers are
-  unchanged. Strict build clean; 4354/4354 committed tests passed once the native FFI DLL was
-  placed in the isolated build output.
-- Phase 3: 10 Rust navigation modules and 5 test files moved to `rust/`; `#[path]` and `[[test]]`
-  links keep crate paths unchanged. `maelstrom-core` tests green; `maelstrom-w101` 17/17 green
-  when current main-checkout fixes are temporarily overlaid (HEAD alone has unrelated compile
-  errors in combat files, verified pre-existing). VM `DirectionField` stays in `maelstrom_vm.rs`
-  because it is inside a larger file; splitting it is a separate bounded task.
-- Phase 4: canonical navigation docs moved to `docs/` with one-line redirects at the old paths;
-  `docs/INDEX.md` here is the entry point. Historical `docs/coordination/results/` stay in place.
-- Nothing here grants movement authority. Candidate routes are offline evidence; the native
-  challenger/host and the single input owner remain the admission authority.
-- Compatibility shims load the implementation with `importlib` under a distinct module name and
-  alias `sys.modules`, so module-level constants remain mutable by their existing tests.
+All inputs are candidate evidence supplied by the caller. This crate sends no input, opens no
+client handle and never claims a live outcome. Live qualification remains with the owner-scoped
+handoff; packaging and shared-checkout integration remain with the coordinator.
 
-## Follow-up
+## Verification recorded in the branch
 
-Run `python -m unittest discover -s tools/tests -p "test_*.py"` from the repository root. When
-phases 2–4 land, remove the shims and update docs/CLI references in one coordinated commit.
+- `cargo test -p maelstrom-navigation --offline`: 6/6.
+- `cargo test -p maelstrom-core --offline`: all test groups green after the flatten.
+- C# `-warnaserror` build: 0 warnings/0 errors; 4354/4354 tests green.
+- Python navigation/layout tests green; three pre-existing W101 UI worker-pin failures remain at
+  the base commit and are unrelated to this work.

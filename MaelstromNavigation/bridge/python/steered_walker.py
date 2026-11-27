@@ -16,10 +16,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 for _p in (
     ROOT / "tools",
-    ROOT / "MaelstromNavigation" / "python" / "contracts",
-    ROOT / "MaelstromNavigation" / "python" / "neutral",
-    ROOT / "MaelstromNavigation" / "python" / "w101",
-    ROOT / "MaelstromNavigation" / "python" / "research",
+    ROOT / "MaelstromNavigation" / "bridge" / "python",
+    ROOT / "MaelstromNavigation" / "bridge" / "python",
+    ROOT / "MaelstromNavigation" / "bridge" / "python",
+    ROOT / "MaelstromNavigation" / "bridge" / "python",
 ):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))

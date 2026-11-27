@@ -1,10 +1,10 @@
-"""Compatibility shim: implementation moved to MaelstromNavigation/python/neutral/world_geocoder.py."""
+"""Compatibility shim: implementation moved to MaelstromNavigation/bridge/python/world_geocoder.py."""
 import importlib.util
 import sys
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
-_TARGET = _ROOT / "MaelstromNavigation" / "python" / "neutral" / "world_geocoder.py"
+_TARGET = _ROOT / "MaelstromNavigation" / "bridge" / "python" / "world_geocoder.py"
 _SPEC = importlib.util.spec_from_file_location("_maelstromnav_world_geocoder", _TARGET)
 _MODULE = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = _MODULE

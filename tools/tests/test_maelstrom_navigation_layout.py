@@ -32,7 +32,7 @@ class MaelstromNavigationLayoutTests(unittest.TestCase):
         for group, names in MODULES.items():
             for name in names:
                 implementation = (
-                    ROOT / "MaelstromNavigation" / "python" / group / f"{name}.py"
+                    ROOT / "MaelstromNavigation" / "bridge" / "python" / f"{name}.py"
                 )
                 self.assertTrue(implementation.is_file(), str(implementation))
 
@@ -41,7 +41,7 @@ class MaelstromNavigationLayoutTests(unittest.TestCase):
             for name in names:
                 shim = ROOT / "tools" / f"{name}.py"
                 text = shim.read_text(encoding="utf-8")
-                self.assertIn("MaelstromNavigation/python", text)
+                self.assertIn("MaelstromNavigation/bridge/python", text)
                 self.assertLess(len(text.splitlines()), 30, name)
 
 

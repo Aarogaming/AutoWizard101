@@ -1,11 +1,10 @@
-"""Compatibility shim: implementation moved to MaelstromNavigation/python/w101/w101_nav_graph.py."""
-
+"""Compatibility shim: implementation moved to MaelstromNavigation/bridge/python/w101_nav_graph.py."""
 import importlib.util
 import sys
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
-_TARGET = _ROOT / "MaelstromNavigation" / "python" / "w101" / "w101_nav_graph.py"
+_TARGET = _ROOT / "MaelstromNavigation" / "bridge" / "python" / "w101_nav_graph.py"
 _SPEC = importlib.util.spec_from_file_location("_maelstromnav_w101_nav_graph", _TARGET)
 _MODULE = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = _MODULE

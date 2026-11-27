@@ -291,6 +291,6 @@
   </ItemGroup>
   <!-- MaelstromNavigation: physically relocated navigation sources; namespaces unchanged. -->
   <ItemGroup>
-    <Compile Include="..\..\MaelstromNavigation\csharp\*.cs" Link="Navigation\%(Filename)%(Extension)" />
+    <Compile Include="..\..\MaelstromNavigation\bridge\csharp\*.cs" Link="Navigation\%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

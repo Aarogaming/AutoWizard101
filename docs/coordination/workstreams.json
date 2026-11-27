@@ -2378,7 +2378,7 @@
         },
         {
           "kind": "code",
-          "path": "MaelstromNavigation/csharp/AutomatusWaypointMapImporter.cs",
+          "path": "MaelstromNavigation/bridge/csharp/AutomatusWaypointMapImporter.cs",
           "scope": "Bounded Automatus v2 waypoint-file import to candidate-only data; legacy markers remain opaque and no controller is imported.",
           "path_status": "existing"
         },
@@ -2390,7 +2390,7 @@
         },
         {
           "kind": "test_source",
-          "path": "MaelstromNavigation/csharp/tests/AutomatusWaypointMapImporterTests.cs",
+          "path": "MaelstromNavigation/bridge/csharp/tests/AutomatusWaypointMapImporterTests.cs",
           "scope": "Conformance cases authored; filtered runner compiled assemblies but stalled after test discovery, so no case result is available.",
           "path_status": "existing"
         }

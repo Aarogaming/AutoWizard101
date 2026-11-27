@@ -1,10 +1,10 @@
-"""Compatibility shim: implementation moved to MaelstromNavigation/python/research/steered_walker.py."""
+"""Compatibility shim: implementation moved to MaelstromNavigation/bridge/python/steered_walker.py."""
 import importlib.util
 import sys
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
-_TARGET = _ROOT / "MaelstromNavigation" / "python" / "research" / "steered_walker.py"
+_TARGET = _ROOT / "MaelstromNavigation" / "bridge" / "python" / "steered_walker.py"
 _SPEC = importlib.util.spec_from_file_location("_maelstromnav_steered_walker", _TARGET)
 _MODULE = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = _MODULE

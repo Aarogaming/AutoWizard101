@@ -624,13 +624,13 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "MaelstromNavigation/csharp/WaypointFeedback.cs",
+        "MaelstromNavigation/bridge/csharp/WaypointFeedback.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FeedbackVisit.cs",
-        "MaelstromNavigation/csharp/tests/RustWaypointParityTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/RustWaypointParityTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/RustParity/waypoint-observations-v1.tsv",
         "crates/maelstrom-core/src/lib.rs",
-        "MaelstromNavigation/rust/maelstrom-core/src/waypoint_feedback.rs",
-        "MaelstromNavigation/rust/maelstrom-core/tests/waypoint_parity.rs",
+        "MaelstromNavigation/rust/core_waypoint_feedback.rs",
+        "MaelstromNavigation/rust/tests/waypoint_parity.rs",
         "docs/coordination/results/W101-RUST-WAYPOINT-RESUME-01.md"
       ],
       "notes": "Expose the pure Rust waypoint kernel; keep chronological freshness and attempt limits across interruptions. Replay identical inputs in both languages. Measure existing observation/planner durations in navigation receipts without additional reads.",
@@ -706,9 +706,9 @@
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101PlayerEmulationFocus.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FeedbackVisit.cs",
-        "MaelstromNavigation/csharp/WaypointFeedback.cs",
-        "MaelstromNavigation/csharp/W101HeadingVisit.cs",
-        "MaelstromNavigation/csharp/W101NavigationVisit.cs",
+        "MaelstromNavigation/bridge/csharp/WaypointFeedback.cs",
+        "MaelstromNavigation/bridge/csharp/W101HeadingVisit.cs",
+        "MaelstromNavigation/bridge/csharp/W101NavigationVisit.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101PlayerEmulationTests.cs",
         "docs/coordination/results/W101-PLAYER-EMULATION-01.md",
         "docs/coordination/results/MAELSTROM-UNFINISHED-DECISIONS-01.md"
@@ -975,11 +975,11 @@
       "owner": "coordinator",
       "notes": "Implementation of opportunistic detour budget filter in costmap.rs (delta C equation, dual-corridor mob-aggro safety check) and Behavior Tree OpportunisticDetour leaf in behavior_tree.rs.",
       "owned_paths": [
-        "MaelstromNavigation/rust/maelstrom-core/src/costmap.rs",
-        "MaelstromNavigation/rust/maelstrom-core/src/behavior_tree.rs",
+        "MaelstromNavigation/rust/core_costmap.rs",
+        "MaelstromNavigation/rust/core_behavior_tree.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "MaelstromNavigation/rust/maelstrom-core/tests/costmap_tests.rs",
-        "MaelstromNavigation/rust/maelstrom-w101/tests/behavior_tree_w101_tests.rs",
+        "MaelstromNavigation/rust/tests/costmap_tests.rs",
+        "MaelstromNavigation/rust/tests/behavior_tree_w101_tests.rs",
         "docs/coordination/results/W101-DETOUR-FILTER-CORE-02.md"
       ],
       "workstream_id": "CORE-TRANSITIONS",
@@ -1005,10 +1005,10 @@
       "owner": "coordinator",
       "notes": "Implementation of dynamic 3D spatial indexing (AABB3D, SpatialEntity3D, SpatialTree3D) in spatial_index.rs, O(log n) range and nearest neighbor queries, corridor clearance checking, and integration into Nav2Costmap in costmap.rs.",
       "owned_paths": [
-        "MaelstromNavigation/rust/maelstrom-core/src/spatial_index.rs",
-        "MaelstromNavigation/rust/maelstrom-core/src/costmap.rs",
+        "MaelstromNavigation/rust/core_spatial_index.rs",
+        "MaelstromNavigation/rust/core_costmap.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "MaelstromNavigation/rust/maelstrom-core/tests/costmap_tests.rs",
+        "MaelstromNavigation/rust/tests/costmap_tests.rs",
         "docs/coordination/results/W101-SPATIAL-INDEX-CORE-02.md"
       ],
       "workstream_id": "CORE-TRANSITIONS",
@@ -2810,8 +2810,8 @@
       "owner": "route_review",
       "state": "released",
       "owned_paths": [
-        "MaelstromNavigation/csharp/W101NavigationInput.cs",
-        "MaelstromNavigation/csharp/tests/W101NavigationInputTests.cs"
+        "MaelstromNavigation/bridge/csharp/W101NavigationInput.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101NavigationInputTests.cs"
       ],
       "notes": "Bounded W/A/D transport for navigation, shared control owner, offline tests; root owns build/live. Integrated source checkpoint:2302native/59focusedPython tests, scoped checks. Automatic Idle/wake/ensureIdle observed; no movement/route qualification or installation. See W101-CYCLE-INTEGRATION-06. Reclaim before edits.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 2 of 2 owned repo files are committed; latest commit touching them 2026-11-13. Contents not re-verified."
@@ -2822,8 +2822,8 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "MaelstromNavigation/csharp/W101NavigationProbe.cs",
-        "MaelstromNavigation/csharp/tests/W101NavigationProbeTests.cs"
+        "MaelstromNavigation/bridge/csharp/W101NavigationProbe.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101NavigationProbeTests.cs"
       ],
       "notes": "One explicit short movement for route teaching under shared owner with before/after evidence; not arrival qualification. Offline implementation, root live/build. Integrated source checkpoint:2302native/59focusedPython tests, scoped checks. Automatic Idle/wake/ensureIdle observed; no movement/route qualification or installation. See W101-CYCLE-INTEGRATION-06. Reclaim before edits.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 2 of 2 owned repo files are committed; latest commit touching them 2026-11-15. Contents not re-verified."
@@ -2859,9 +2859,9 @@
       "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101IdleCycleOperation.cs",
-        "MaelstromNavigation/csharp/W101NavigationProbe.cs",
-        "MaelstromNavigation/csharp/W101NavigationVisit.cs",
-        "MaelstromNavigation/csharp/tests/W101NavigationVisitTests.cs"
+        "MaelstromNavigation/bridge/csharp/W101NavigationProbe.cs",
+        "MaelstromNavigation/bridge/csharp/W101NavigationVisit.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101NavigationVisitTests.cs"
       ],
       "notes": "Agent implementation frozen; coordinator owns integration fixes, scoped formatting and tests. Integrated:2315native tests; scoped format/analyzers pass; two CLI motion/Idle visits independently confirmed by user. No installation or route-arrival claim.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 4 of 4 owned repo files are committed; latest commit touching them 2026-11-15. Contents not re-verified."
@@ -2906,11 +2906,11 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "MaelstromNavigation/csharp/W101NavigationVisit.cs",
+        "MaelstromNavigation/bridge/csharp/W101NavigationVisit.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ControlScope.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101VisitPolicy.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromCli.cs",
-        "MaelstromNavigation/csharp/tests/W101NavigationVisitTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101NavigationVisitTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101VisitPolicyTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromCliTests.cs",
         "docs/HEADLESS_CLI.md",
@@ -3021,8 +3021,8 @@
         "docs/coordination/claims.json",
         "docs/coordination/workstreams.json",
         "tools/fixtures/w101_ui_tree_review.json",
-        "MaelstromNavigation/csharp/W101NavigationVisit.cs",
-        "MaelstromNavigation/csharp/tests/W101NavigationVisitTests.cs"
+        "MaelstromNavigation/bridge/csharp/W101NavigationVisit.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101NavigationVisitTests.cs"
       ],
       "notes": "Optional serialized player-pose observation through existing CLI owner, offline first, notified live checks only; no automatic coordinate movement until qualified. Source integrated and2378native/62Python tests pass; live pose and deflected forward movement observed. Dorm waypoint trial blocked before input by foreground. No input active; no arrival qualification.",
       "release_note": "Release note backfilled 2026-11-19 (original release recorded none). 15 of 15 owned repo files are committed; latest commit touching them 2026-11-19. Result doc present; its test and result claims have not been independently re-verified."
@@ -3035,7 +3035,7 @@
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ControlScope.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101VisitPolicy.cs",
-        "MaelstromNavigation/csharp/W101NavigationVisit.cs",
+        "MaelstromNavigation/bridge/csharp/W101NavigationVisit.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromCli.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ForegroundAdmissionTests.cs",
         "docs/HEADLESS_CLI.md",
@@ -3179,11 +3179,11 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "MaelstromNavigation/csharp/WaypointFeedback.cs",
+        "MaelstromNavigation/bridge/csharp/WaypointFeedback.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FeedbackVisit.cs",
-        "MaelstromNavigation/csharp/W101NavigationVisit.cs",
+        "MaelstromNavigation/bridge/csharp/W101NavigationVisit.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromCli.cs",
-        "MaelstromNavigation/csharp/tests/WaypointFeedbackTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/WaypointFeedbackTests.cs",
         "docs/HEADLESS_CLI.md",
         "docs/coordination/results/W101-FEEDBACK-24.md",
         "docs/coordination/claims.json",
@@ -3335,9 +3335,9 @@
       "owner": "root/rust_audit",
       "state": "released",
       "owned_paths": [
-        "MaelstromNavigation/rust/maelstrom-core/src/waypoint_feedback.rs",
-        "MaelstromNavigation/rust/maelstrom-core/tests/waypoint_parity.rs",
-        "MaelstromNavigation/csharp/tests/RustWaypointParityTests.cs",
+        "MaelstromNavigation/rust/core_waypoint_feedback.rs",
+        "MaelstromNavigation/rust/tests/waypoint_parity.rs",
+        "MaelstromNavigation/bridge/csharp/tests/RustWaypointParityTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/RustParity/waypoint-observations-v1.tsv",
         "docs/coordination/results/RUST-WAYPOINT-CONFORMANCE-34.md"
       ],
@@ -3364,8 +3364,8 @@
       "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FeedbackVisit.cs",
-        "MaelstromNavigation/csharp/W101NavigationVisit.cs",
-        "MaelstromNavigation/csharp/tests/W101NavigationVisitTests.cs",
+        "MaelstromNavigation/bridge/csharp/W101NavigationVisit.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101NavigationVisitTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101FocusResumeTests.cs",
         "docs/coordination/results/W101-FOCUS-34.md"
       ],
@@ -4194,8 +4194,8 @@
       "owner": "bridge_repair",
       "state": "released",
       "owned_paths": [
-        "MaelstromNavigation/csharp/HeadingFeedback.cs",
-        "MaelstromNavigation/csharp/tests/HeadingFeedbackTests.cs"
+        "MaelstromNavigation/bridge/csharp/HeadingFeedback.cs",
+        "MaelstromNavigation/bridge/csharp/tests/HeadingFeedbackTests.cs"
       ],
       "notes": "Bounded heading feedback reuse owner/probe/pose, no builds or live. Owner-directed checkpoint commits (2e6c2e1) included this claim's files on 2026-11-15; claim remains active for its owner's review/release.",
       "release_note": "Reconciled 2026-11-17: HeadingFeedback.cs + tests committed in 2e6c2e1; full native suite green."
@@ -4247,7 +4247,7 @@
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/ActionStartNotice.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ControlScope.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/OperationScheduler.cs",
-        "MaelstromNavigation/csharp/W101HeadingVisit.cs",
+        "MaelstromNavigation/bridge/csharp/W101HeadingVisit.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FeedbackVisit.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101IdleFailsafe.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101IdleCycleOperation.cs",
@@ -4392,8 +4392,8 @@
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CharacterOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ModuleInput.cs",
-        "MaelstromNavigation/csharp/W101NavigationProbe.cs",
-        "MaelstromNavigation/csharp/W101NavigationVisit.cs",
+        "MaelstromNavigation/bridge/csharp/W101NavigationProbe.cs",
+        "MaelstromNavigation/bridge/csharp/W101NavigationVisit.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromCli.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromCliTests.cs"
       ],
@@ -4440,8 +4440,8 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "MaelstromNavigation/csharp/NavigationMap.cs",
-        "MaelstromNavigation/csharp/tests/NavigationMapTests.cs"
+        "MaelstromNavigation/bridge/csharp/NavigationMap.cs",
+        "MaelstromNavigation/bridge/csharp/tests/NavigationMapTests.cs"
       ],
       "notes": "Pure bounded zone.nav parser and graph planner; no builds/live.",
       "release_note": "Bounded task complete with recorded evidence (result doc / CODEX_WORK checkpoint log); source protected in owner-directed commits 7754dd3..2993d94 (2026-11-15). Live-qualification gates and workstream status unchanged; release records task completion, not gameplay readiness."
@@ -4464,12 +4464,12 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "MaelstromNavigation/csharp/PathFollower.cs",
-        "MaelstromNavigation/csharp/tests/PathFollowerTests.cs",
-        "MaelstromNavigation/csharp/NavigationAtlas.cs",
-        "MaelstromNavigation/csharp/tests/NavigationAtlasTests.cs",
-        "MaelstromNavigation/csharp/W101NavigationArchive.cs",
-        "MaelstromNavigation/csharp/tests/W101NavigationArchiveTests.cs",
+        "MaelstromNavigation/bridge/csharp/PathFollower.cs",
+        "MaelstromNavigation/bridge/csharp/tests/PathFollowerTests.cs",
+        "MaelstromNavigation/bridge/csharp/NavigationAtlas.cs",
+        "MaelstromNavigation/bridge/csharp/tests/NavigationAtlasTests.cs",
+        "MaelstromNavigation/bridge/csharp/W101NavigationArchive.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101NavigationArchiveTests.cs",
         "docs/DESTINATION_NAVIGATION.md"
       ],
       "notes": "Internal agent handbacks integrated; root owns all listed files again. Offline parser/atlas/follower checks passed; live qualification remains pending.",
@@ -4492,8 +4492,8 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "MaelstromNavigation/csharp/W101PathSession.cs",
-        "MaelstromNavigation/csharp/tests/W101PathSessionTests.cs"
+        "MaelstromNavigation/bridge/csharp/W101PathSession.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101PathSessionTests.cs"
       ],
       "notes": "Root integration of existing owned UI observer with optional pose qualification window; preserve all earlier edits and source pins.",
       "release_note": "Bounded task complete with recorded evidence (result doc / CODEX_WORK checkpoint log); source protected in owner-directed commits 7754dd3..2993d94 (2026-11-15). Live-qualification gates and workstream status unchanged; release records task completion, not gameplay readiness."
@@ -4516,8 +4516,8 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "MaelstromNavigation/csharp/W101MovingProbe.cs",
-        "MaelstromNavigation/csharp/tests/W101MovingProbeTests.cs"
+        "MaelstromNavigation/bridge/csharp/W101MovingProbe.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101MovingProbeTests.cs"
       ],
       "notes": "Bounded same-owner observation-ready handshake and existing motion dispatch. Root build/live only.",
       "release_note": "Bounded task complete with recorded evidence (result doc / CODEX_WORK checkpoint log); source protected in owner-directed commits 7754dd3..2993d94 (2026-11-15). Live-qualification gates and workstream status unchanged; release records task completion, not gameplay readiness."
@@ -4528,8 +4528,8 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "MaelstromNavigation/csharp/NavigationArrival.cs",
-        "MaelstromNavigation/csharp/tests/NavigationArrivalTests.cs"
+        "MaelstromNavigation/bridge/csharp/NavigationArrival.cs",
+        "MaelstromNavigation/bridge/csharp/tests/NavigationArrivalTests.cs"
       ],
       "notes": "Pure typed post-release arrival verifier; no build/live. Root integrates session.",
       "release_note": "Bounded task complete with recorded evidence (result doc / CODEX_WORK checkpoint log); source protected in owner-directed commits 7754dd3..2993d94 (2026-11-15). Live-qualification gates and workstream status unchanged; release records task completion, not gameplay readiness."
@@ -4552,7 +4552,7 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "MaelstromNavigation/csharp/tests/W101PathArrivalIntegrationTests.cs"
+        "MaelstromNavigation/bridge/csharp/tests/W101PathArrivalIntegrationTests.cs"
       ],
       "notes": "Offline regressions for typed session handoff and cancelled cleanup. Root owns builds.",
       "release_note": "Bounded task complete with recorded evidence (result doc / CODEX_WORK checkpoint log); source protected in owner-directed commits 7754dd3..2993d94 (2026-11-15). Live-qualification gates and workstream status unchanged; release records task completion, not gameplay readiness."
@@ -4609,8 +4609,8 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
-        "MaelstromNavigation/csharp/W101PathInput.cs",
-        "MaelstromNavigation/csharp/tests/W101PathInputTests.cs"
+        "MaelstromNavigation/bridge/csharp/W101PathInput.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101PathInputTests.cs"
       ],
       "notes": "Existing-owner path intent to existing navigation dispatch adapter. Offlineimplementation; rootbuild/live.",
       "release_note": "Bounded task complete with recorded evidence (result doc / CODEX_WORK checkpoint log); source protected in owner-directed commits 7754dd3..2993d94 (2026-11-15). Live-qualification gates and workstream status unchanged; release records task completion, not gameplay readiness."
@@ -4670,8 +4670,8 @@
       "owner": "root",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "MaelstromNavigation/csharp/NavigationConnectorGeometry.cs",
-        "MaelstromNavigation/csharp/tests/NavigationConnectorGeometryTests.cs"
+        "MaelstromNavigation/bridge/csharp/NavigationConnectorGeometry.cs",
+        "MaelstromNavigation/bridge/csharp/tests/NavigationConnectorGeometryTests.cs"
       ],
       "notes": "Offline conservative box/floor geometry and native atlas selector; existing Atlas root ownership retained.",
       "release_note": "Bounded task complete with recorded evidence (result doc / CODEX_WORK checkpoint log); source protected in owner-directed commits 7754dd3..2993d94 (2026-11-15). Live-qualification gates and workstream status unchanged; release records task completion, not gameplay readiness."
@@ -4693,8 +4693,8 @@
       "owner": "root",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "MaelstromNavigation/csharp/NavigationSettledPose.cs",
-        "MaelstromNavigation/csharp/tests/NavigationSettledPoseTests.cs",
+        "MaelstromNavigation/bridge/csharp/NavigationSettledPose.cs",
+        "MaelstromNavigation/bridge/csharp/tests/NavigationSettledPoseTests.cs",
         ".local/introspection/bcd-evidence-126.json"
       ],
       "notes": "Offline settled-position fence and world triangle export; no live control.",
@@ -4732,8 +4732,8 @@
       "owner": "root",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "MaelstromNavigation/csharp/NavigationFloorSheet.cs",
-        "MaelstromNavigation/csharp/tests/NavigationFloorSheetTests.cs",
+        "MaelstromNavigation/bridge/csharp/NavigationFloorSheet.cs",
+        "MaelstromNavigation/bridge/csharp/tests/NavigationFloorSheetTests.cs",
         "docs/coordination/results/W101-FLOOR-SHEET-129.md"
       ],
       "notes": "Offline connected manifold floor trace; root-owned geometry/atlas tests reused; no live.",
@@ -4768,8 +4768,8 @@
       "owner": "root",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "MaelstromNavigation/csharp/W101PoseStreamConsumer.cs",
-        "MaelstromNavigation/csharp/tests/W101PoseStreamConsumerTests.cs",
+        "MaelstromNavigation/bridge/csharp/W101PoseStreamConsumer.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101PoseStreamConsumerTests.cs",
         "docs/coordination/results/W101-STREAM-CONSUMER-132.md"
       ],
       "notes": "Pure native bound stream state and lifecycle invalidation; offline first.",
@@ -4794,8 +4794,8 @@
       "owner": "root",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "MaelstromNavigation/csharp/W101PoseStreamObservation.cs",
-        "MaelstromNavigation/csharp/tests/W101PoseStreamObservationTests.cs",
+        "MaelstromNavigation/bridge/csharp/W101PoseStreamObservation.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101PoseStreamObservationTests.cs",
         "docs/coordination/results/W101-STREAM-INTEGRATION-134.md"
       ],
       "notes": "Production observation-only stream attachment, host-pinned stream identity, offline faults then bounded live observation; existing root reader/worker paths reused.",
@@ -5069,7 +5069,7 @@
       "owner": "root",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "MaelstromNavigation/csharp/AutomatusWaypointMapImporter.cs",
+        "MaelstromNavigation/bridge/csharp/AutomatusWaypointMapImporter.cs",
         "docs/AUTOMATUS_ROUTE_IMPORT.md",
         "docs/INDEX.md",
         "docs/coordination/results/LEGACY-AUTOMATUS-WAYPOINT-01.md",
@@ -5086,7 +5086,7 @@
       "owner": "root",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "MaelstromNavigation/csharp/tests/AutomatusWaypointMapImporterTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/AutomatusWaypointMapImporterTests.cs",
         "docs/coordination/results/LEGACY-AUTOMATUS-WAYPOINT-01.md",
         "docs/coordination/claims.json",
         "docs/coordination/workstreams.json",
@@ -5791,9 +5791,9 @@
       "owner": "coordinator",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "MaelstromNavigation/rust/maelstrom-core/src/costmap.rs",
+        "MaelstromNavigation/rust/core_costmap.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "MaelstromNavigation/rust/maelstrom-core/tests/costmap_tests.rs",
+        "MaelstromNavigation/rust/tests/costmap_tests.rs",
         "docs/coordination/results/W101-COSTMAP-01.md"
       ],
       "notes": "Owner-directed 2026-11-18: implement pure Rust Nav2-style 3-layer costmap in crates/maelstrom-core/src/costmap.rs (Static Mesh Layer, Inscribed/Inflation Clearance Layer, Time-Projected Dynamic Mob Potential Field Layer). Evaluates predicted enemy positions at player arrival time t + delta_t to prevent pathing into incoming patrols. Pure mathematical implementation, zero stubs, full test coverage. AUTHORITY: source edits on owned paths plus offline build/test in serialized slot. NOT AUTHORIZED: live hooks, input dispatch, installed file writes, network, new dependencies, touching other claims.",
@@ -5820,8 +5820,8 @@
       "owner": "coordinator",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "MaelstromNavigation/rust/maelstrom-core/src/costmap.rs",
-        "MaelstromNavigation/rust/maelstrom-core/tests/costmap_tests.rs",
+        "MaelstromNavigation/rust/core_costmap.rs",
+        "MaelstromNavigation/rust/tests/costmap_tests.rs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FactsMapper.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FactsCycle.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101FactsMapperTests.cs",
@@ -5836,8 +5836,8 @@
       "owner": "coordinator",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "MaelstromNavigation/rust/maelstrom-core/src/costmap.rs",
-        "MaelstromNavigation/rust/maelstrom-core/tests/costmap_tests.rs",
+        "MaelstromNavigation/rust/core_costmap.rs",
+        "MaelstromNavigation/rust/tests/costmap_tests.rs",
         "docs/coordination/results/W101-ZONE-COSTMAP-02.md"
       ],
       "notes": "Owner-directed 2026-11-18: implement Phase 2 Zone Asset Ingestion Bridge in crates/maelstrom-core/src/costmap.rs. Implements ZoneNavMesh parser for binary zone.nav wire format (header preservation, coordinate decoding, vertex gap handling, edge extraction), integrates costmap evaluation into graph edge weights (dynamic mob threat avoidance on nav paths), and verifies with unit/integration tests and adversarial self-audit. AUTHORITY: source edits on the 3 owned paths plus build/test in serialized slot. NOT AUTHORIZED: live hooks, input dispatch, touching other agents' claims.",
@@ -5864,9 +5864,9 @@
       "owner": "coordinator",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "MaelstromNavigation/rust/maelstrom-core/src/behavior_tree.rs",
+        "MaelstromNavigation/rust/core_behavior_tree.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "MaelstromNavigation/rust/maelstrom-w101/tests/behavior_tree_w101_tests.rs",
+        "MaelstromNavigation/rust/tests/behavior_tree_w101_tests.rs",
         "docs/coordination/results/W101-BEHAVIOR-TREE-02.md"
       ],
       "notes": "Owner-directed 2026-11-18: implement Option 2 - Native Behavior Tree Engine in crates/maelstrom-core/src/behavior_tree.rs. Implements BtStatus (Success, Failure, Running), BtNode trait (tick, reset), Composites (Selector, Sequence, Parallel), Decorators (Inverter, Retry, ForceSuccess, ForceFailure), Leaves (ConditionNode, ActionNode), and typed Blackboard for W101 state facts. Implements priority preemption (Combat > Vital Recovery > Stuck Recovery > Quest Navigation > Idle), unit tests, and integration tests with Red Team/Blue Team adversarial verification. AUTHORITY: source edits on the 4 owned paths plus build/test in serialized slot. NOT AUTHORIZED: live hooks, input dispatch, touching other agents' claims.",
@@ -5878,9 +5878,9 @@
       "owner": "coordinator",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "MaelstromNavigation/rust/maelstrom-core/src/steering.rs",
+        "MaelstromNavigation/rust/core_steering.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "MaelstromNavigation/rust/maelstrom-core/tests/steering_tests.rs",
+        "MaelstromNavigation/rust/tests/steering_tests.rs",
         "docs/coordination/results/W101-STEERING-01.md"
       ],
       "notes": "Owner-directed 2026-11-18: implement Option 1 - Local Steering Controller & Odometry Watchdog in crates/maelstrom-core/src/steering.rs. Implements Pure Pursuit lookahead path tracking, curvature-bounded steering pulse calculations (W, A, D duration in ms), humanized continuous curved trajectories, and odometry stall detector (delta pos < epsilon over >1.5s) triggering multi-stage unstuck maneuver (reverse, lateral turn, replan). AUTHORITY: source edits on the 4 owned paths plus build/test in serialized slot. NOT AUTHORIZED: live hooks, input dispatch, touching other agents' claims.",
@@ -6877,6 +6877,119 @@
         "MaelstromNavigation/docs/INDEX.md"
       ],
       "notes": "Phase 4: canonical navigation docs moved under MaelstromNavigation/docs; old paths retained as redirects. Historical result docs unchanged."
+    },
+    {
+      "task_id": "NAV-RUST-CORE-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "MaelstromNavigation/Cargo.toml",
+        "MaelstromNavigation/bridge/csharp/AutomatusWaypointMapImporter.cs",
+        "MaelstromNavigation/bridge/csharp/ConnectorQualificationService.cs",
+        "MaelstromNavigation/bridge/csharp/CurrentLocationService.cs",
+        "MaelstromNavigation/bridge/csharp/DirectionFieldService.cs",
+        "MaelstromNavigation/bridge/csharp/GameGeometryService.cs",
+        "MaelstromNavigation/bridge/csharp/HeadingFeedback.cs",
+        "MaelstromNavigation/bridge/csharp/MotionSuggestions.cs",
+        "MaelstromNavigation/bridge/csharp/NavigationArrival.cs",
+        "MaelstromNavigation/bridge/csharp/NavigationAtlas.cs",
+        "MaelstromNavigation/bridge/csharp/NavigationConnectorGeometry.cs",
+        "MaelstromNavigation/bridge/csharp/NavigationFloorSheet.cs",
+        "MaelstromNavigation/bridge/csharp/NavigationKnowledge.cs",
+        "MaelstromNavigation/bridge/csharp/NavigationMap.cs",
+        "MaelstromNavigation/bridge/csharp/NavigationReplayService.cs",
+        "MaelstromNavigation/bridge/csharp/NavigationSettledPose.cs",
+        "MaelstromNavigation/bridge/csharp/PathFollower.cs",
+        "MaelstromNavigation/bridge/csharp/VelocityObstacleService.cs",
+        "MaelstromNavigation/bridge/csharp/W101GroundingSubscriber.cs",
+        "MaelstromNavigation/bridge/csharp/W101HeadingVisit.cs",
+        "MaelstromNavigation/bridge/csharp/W101MovingProbe.cs",
+        "MaelstromNavigation/bridge/csharp/W101NavigationArchive.cs",
+        "MaelstromNavigation/bridge/csharp/W101NavigationInput.cs",
+        "MaelstromNavigation/bridge/csharp/W101NavigationProbe.cs",
+        "MaelstromNavigation/bridge/csharp/W101NavigationPrompt.cs",
+        "MaelstromNavigation/bridge/csharp/W101NavigationTransition.cs",
+        "MaelstromNavigation/bridge/csharp/W101NavigationVisit.cs",
+        "MaelstromNavigation/bridge/csharp/W101PathInput.cs",
+        "MaelstromNavigation/bridge/csharp/W101PathSession.cs",
+        "MaelstromNavigation/bridge/csharp/W101PoseStreamConsumer.cs",
+        "MaelstromNavigation/bridge/csharp/W101PoseStreamObservation.cs",
+        "MaelstromNavigation/bridge/csharp/WaypointFeedback.cs",
+        "MaelstromNavigation/bridge/csharp/WorldInfluenceService.cs",
+        "MaelstromNavigation/bridge/csharp/WorldRegistryReader.cs",
+        "MaelstromNavigation/bridge/csharp/ZoneTopologyService.cs",
+        "MaelstromNavigation/bridge/csharp/tests/AutomatusWaypointMapImporterTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/ConnectorQualificationServiceTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/CurrentLocationServiceTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/DirectionFieldServiceTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/GameGeometryServiceTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/HeadingFeedbackTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/MotionSuggestionsTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/NavigationArrivalTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/NavigationAtlasTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/NavigationConnectorGeometryTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/NavigationFloorSheetTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/NavigationMapTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/NavigationReplayServiceTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/NavigationSettledPoseTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/PathFollowerTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/RustWaypointParityTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/VelocityObstacleServiceTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101MovingProbeTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101NavigationArchiveTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101NavigationInputTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101NavigationProbeTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101NavigationPromptTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101NavigationTransitionTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101NavigationVisitTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101PathArrivalIntegrationTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101PathInputTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101PathSessionTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101PoseStreamConsumerTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/W101PoseStreamObservationTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/WaypointFeedbackTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/WorldInfluenceServiceTests.cs",
+        "MaelstromNavigation/bridge/csharp/tests/WorldRegistryReaderTests.cs",
+        "MaelstromNavigation/bridge/python/arrival_prompt_registry.py",
+        "MaelstromNavigation/bridge/python/automatus_topology.py",
+        "MaelstromNavigation/bridge/python/navigation_plan.py",
+        "MaelstromNavigation/bridge/python/navigation_route_adapter.py",
+        "MaelstromNavigation/bridge/python/path_navigator.py",
+        "MaelstromNavigation/bridge/python/route_landmarks.py",
+        "MaelstromNavigation/bridge/python/steered_walker.py",
+        "MaelstromNavigation/bridge/python/w101_connector.py",
+        "MaelstromNavigation/bridge/python/w101_nav_graph.py",
+        "MaelstromNavigation/bridge/python/w101_shape_clearance.py",
+        "MaelstromNavigation/bridge/python/w101_zone_route.py",
+        "MaelstromNavigation/bridge/python/waypoint_contract.py",
+        "MaelstromNavigation/bridge/python/world_geocoder.py",
+        "MaelstromNavigation/bridge/python/world_registry_adapter.py",
+        "MaelstromNavigation/bridge/python/zone_routes.py",
+        "MaelstromNavigation/rust/core_behavior_tree.rs",
+        "MaelstromNavigation/rust/core_costmap.rs",
+        "MaelstromNavigation/rust/core_costmap_kinematics.rs",
+        "MaelstromNavigation/rust/core_spatial_index.rs",
+        "MaelstromNavigation/rust/core_spline_path.rs",
+        "MaelstromNavigation/rust/core_steering.rs",
+        "MaelstromNavigation/rust/core_waypoint_feedback.rs",
+        "MaelstromNavigation/rust/tests/behavior_tree_w101_tests.rs",
+        "MaelstromNavigation/rust/tests/costmap_tests.rs",
+        "MaelstromNavigation/rust/tests/navigation_parity_tests.rs",
+        "MaelstromNavigation/rust/tests/steering_tests.rs",
+        "MaelstromNavigation/rust/tests/waypoint_parity.rs",
+        "MaelstromNavigation/rust/w101_behavior_tree_w101.rs",
+        "MaelstromNavigation/rust/w101_navigation_session_orchestrator.rs",
+        "MaelstromNavigation/rust/w101_quest_route_synthesizer.rs",
+        "MaelstromNavigation/src/arrival.rs",
+        "MaelstromNavigation/src/geometry.rs",
+        "MaelstromNavigation/src/influence.rs",
+        "MaelstromNavigation/src/lib.rs",
+        "MaelstromNavigation/src/planner.rs",
+        "MaelstromNavigation/src/steering.rs",
+        "MaelstromNavigation/tests/unified.rs"
+      ],
+      "notes": "Nav-only Rust core: flatten MaelstromNavigation into one Rust crate with unified contracts, demote C#/Python to thin bridges. Exact path list updated after moves. Offline only."
     }
   ]
 }

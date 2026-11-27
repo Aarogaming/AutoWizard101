@@ -40,6 +40,6 @@
 
   <!-- MaelstromNavigation: physically relocated navigation tests; namespaces unchanged. -->
   <ItemGroup>
-    <Compile Include="..\..\MaelstromNavigation\csharp\tests\*.cs" Link="Navigation\%(Filename)%(Extension)" />
+    <Compile Include="..\..\MaelstromNavigation\bridge\csharp\tests\*.cs" Link="Navigation\%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
