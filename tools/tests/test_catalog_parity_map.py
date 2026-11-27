@@ -15,7 +15,8 @@ class CatalogParityMapTests(unittest.TestCase):
     def test_native_facts_match_parity_tool_ids(self):
         facts = native_facts()
         self.assertEqual(sorted(f["id"] for f in facts), native_ids())
-        self.assertEqual(len(facts), 29)
+        # The catalog grows over time; assert consistency, never a frozen count.
+        self.assertGreaterEqual(len(facts), 29)
 
     def test_aliases_resolve_to_canonical_ids(self):
         mapping = build_map()
