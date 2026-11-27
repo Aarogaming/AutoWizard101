@@ -34,7 +34,8 @@ internal static class DetectionQualificationService
             var label = item.TryGetProperty("label", out var l) ? l.GetString() : null;
             var frame = item.TryGetProperty("frameId", out var f) ? f.GetString() : null;
             var source = item.TryGetProperty("source", out var s) ? s.GetString() : null;
-            var build = item.TryGetProperty("buildSha256", out var b) ? b.GetString() : expectedBuild;
+            var build = item.TryGetProperty("buildSha256", out var b)
+                ? b.GetString() ?? expectedBuild : expectedBuild;
             var confidence = item.TryGetProperty("confidence", out var c) && c.ValueKind == JsonValueKind.Number
                 ? c.GetDouble() : 0.0;
             var at = item.TryGetProperty("observedAtMs", out var t) && t.ValueKind == JsonValueKind.Number
