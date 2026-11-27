@@ -119,3 +119,11 @@ fields never invent a route. 3/3 tests; real smoke on `master-zone-map-121.json`
 
 Still open before live motion: prompt vocabulary (arrival prompts) and `quest.area` → canonical
 zone geocoding, native connector verification via `NavigationAtlas`, and owner-scoped walk.
+
+## Geocoding status — DONE (2026-11-26)
+
+`tools/world_geocoder.py` resolves quest/destination text against the `world.zone.*` and
+`world.alias.*` entries: canonical zone 1.0, registry alias 1.0, zone leaf 0.9, unique substring
+0.6; unknown/ambiguous text stays unresolved with a reason. No coordinates or routes are invented.
+4/4 tests; real smoke on `.local/live/world-registry.json` resolved Commons/Pet Dance/WC_Hub and
+rejected "Nowhere". Claude's live handoff now points at this registry + geocoder as reference input.
