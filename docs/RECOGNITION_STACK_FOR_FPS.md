@@ -69,3 +69,12 @@ homography in the existing dance env (cv2, no new deps). Exemplar SHA-256 hashes
 before matching; outputs are `candidate` detections with box/score/confidence/source/frame/build,
 score clamped to [0,1]. 4/4 tests (rotated+scaled match, blank frame, hash tamper, registry
 roundtrip); CLI smoke recognized the synthetic target. No live vision or input.
+
+## Phase 2 status — DONE (2026-11-26)
+
+`tools/temporal_tracker.py` associates candidate detections into stable tracks: constant-velocity
+prediction, greedy cost (distance + IoU), same-label gating, alpha-beta smoothing, `lost`
+counting, removal after `maximum_lost`, and `Detection.from_record()` to consume ORB/SIFT
+candidates directly. Tracks remain candidates; no input or gameplay identity is inferred.
+6/6 tests (stable ID across motion, lost/reappeared same ID, removal, label gating, invalid
+inputs, ORB record bridge). No live vision.
