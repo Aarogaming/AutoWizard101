@@ -588,6 +588,14 @@ pub enum CombatDecision {
     },
 }
 
+/// A single legal combat option scored by `CombatTurnEvaluator` using full turn context.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScoredCombatOption {
+    pub decision: CombatDecision,
+    pub score: f64,
+    pub rationale: String,
+}
+
 /// Concrete Turn-by-Turn Combat Evaluator.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CombatTurnEvaluator {
@@ -738,11 +746,30 @@ impl CombatTurnEvaluator {
         }
     }
 
-    /// Evaluates the turn with a fixed priority list and returns its first applicable decision (not a proven
-    /// optimum). Among equally eligible cards, the required-DoT, blade, trap and standard-damage steps pick the
-    /// highest magnitude (`base_damage` or `buff_percentage`); the low-health heal, multi-enemy AoE and lethal-check
-    /// steps take the first match in hand order. `is_lethal` for a `DamageOverTime` card compares the whole DoT
-    /// damage with current health, although DoT damage lands over later rounds.
+    /// Evaluates every legal `(card, target)` option and `Pass`, returning them ranked highest-score first.
+    pub fn evaluate_all_options(
+        &self,
+        pips: &CombatPips,
+        hand: &[CombatCardCandidate],
+        player: &CombatantState,
+        enemies: &[CombatantState],
+    ) -> Vec<ScoredCombatOption> {
+        self.evaluate_all_options_with_eligibility(hand, player, enemies, |card| {
+            pips.can_afford(card, self.player_school)
+        })
+    }
+
+    /// Evaluates every legal option for an already filtered castable hand, ranked highest-score first.
+    pub fn evaluate_observed_options(
+        &self,
+        hand: &[CombatCardCandidate],
+        player: &CombatantState,
+        enemies: &[CombatantState],
+    ) -> Vec<ScoredCombatOption> {
+        self.evaluate_all_options_with_eligibility(hand, player, enemies, |_| true)
+    }
+
+    /// Evaluates every legal option in the turn using full combat context and returns the top-ranked decision.
     pub fn evaluate_turn(
         &self,
         pips: &CombatPips,
@@ -773,11 +800,31 @@ impl CombatTurnEvaluator {
         enemies: &[CombatantState],
         is_eligible: impl Fn(&CombatCardCandidate) -> bool,
     ) -> CombatDecision {
+        self.evaluate_all_options_with_eligibility(hand, player, enemies, is_eligible)
+            .into_iter()
+            .next()
+            .map(|opt| opt.decision)
+            .unwrap_or_else(|| CombatDecision::Pass {
+                reason: String::from("No legal options available"),
+            })
+    }
+
+    fn evaluate_all_options_with_eligibility(
+        &self,
+        hand: &[CombatCardCandidate],
+        player: &CombatantState,
+        enemies: &[CombatantState],
+        is_eligible: impl Fn(&CombatCardCandidate) -> bool,
+    ) -> Vec<ScoredCombatOption> {
         let total_cards = hand.len();
         if total_cards == 0 {
-            return CombatDecision::Pass {
-                reason: String::from("Hand is empty"),
-            };
+            return vec![ScoredCombatOption {
+                decision: CombatDecision::Pass {
+                    reason: String::from("Hand is empty"),
+                },
+                score: 1.0,
+                rationale: String::from("Hand is empty"),
+            }];
         }
 
         let alive_enemies: Vec<&CombatantState> = enemies
@@ -786,12 +833,15 @@ impl CombatTurnEvaluator {
             .collect();
 
         if alive_enemies.is_empty() {
-            return CombatDecision::Pass {
-                reason: String::from("No living enemies remaining"),
-            };
+            return vec![ScoredCombatOption {
+                decision: CombatDecision::Pass {
+                    reason: String::from("No living enemies remaining"),
+                },
+                score: 1.0,
+                rationale: String::from("No living enemies remaining"),
+            }];
         }
 
-        // Aggregate active counter-constraints from living enemies
         let mut forbid_traps = false;
         let mut forbid_blades = false;
         let mut forbid_healing = false;
@@ -809,238 +859,263 @@ impl CombatTurnEvaluator {
             }
         }
 
-        // 1. Filter affordable cards
         let affordable: Vec<&CombatCardCandidate> =
-            hand.iter().filter(|card| is_eligible(card)).collect();
-
+            hand.iter().filter(|c| is_eligible(c)).collect();
         if affordable.is_empty() {
-            return CombatDecision::Pass {
-                reason: String::from("No affordable cards for available pips"),
-            };
+            return vec![ScoredCombatOption {
+                decision: CombatDecision::Pass {
+                    reason: String::from("No affordable cards for available pips"),
+                },
+                score: 1.0,
+                rationale: String::from("No affordable cards for available pips"),
+            }];
         }
 
-        // 2. Health check: if critically low health (< 30%), prioritize HealSelf (unless forbidden)
-        if player.health_ratio() < 0.30 && !forbid_healing {
-            if let Some(heal) = affordable
-                .iter()
-                .find(|c| c.card_type == SpellCardType::HealSelf)
-            {
-                return CombatDecision::PlayCard {
-                    slot_index: heal.slot_index,
-                    total_cards,
-                    target_index: player.pedestal_index, // Self (pedestal 4)
-                    spell_name: heal.name.clone(),
-                    estimated_damage: 0.0,
-                    is_lethal: false,
-                };
-            }
-        }
+        let mut options: Vec<ScoredCombatOption> = Vec::new();
+        let health_ratio = player.health_ratio();
+        let missing_hp = (player.max_health - player.current_health).max(0.0);
 
-        // 3. DoT Requirement Priority: if boss requires DoT, prioritize affordable DamageOverTime spells
-        if require_dot {
-            let mut dot_spells: Vec<&CombatCardCandidate> = affordable
-                .iter()
-                .filter(|c| c.card_type == SpellCardType::DamageOverTime)
-                .copied()
-                .collect();
-            if !dot_spells.is_empty() {
-                dot_spells.sort_by(|a, b| {
-                    b.base_damage
-                        .partial_cmp(&a.base_damage)
-                        .unwrap_or(core::cmp::Ordering::Equal)
-                });
-                let dot_card = dot_spells[0];
-                let mut sorted_enemies = alive_enemies.clone();
-                sorted_enemies.sort_by(|a, b| {
-                    a.current_health
-                        .partial_cmp(&b.current_health)
-                        .unwrap_or(core::cmp::Ordering::Equal)
-                });
-                let target_enemy = sorted_enemies[0];
-                let damage = self.damage_estimate(dot_card, &player.blades, target_enemy);
-                return CombatDecision::PlayCard {
-                    slot_index: dot_card.slot_index,
-                    total_cards,
-                    target_index: target_enemy.pedestal_index,
-                    spell_name: dot_card.name.clone(),
-                    estimated_damage: damage.expected,
-                    is_lethal: damage.can_finish(target_enemy),
-                };
-            }
-        }
-
-        // 4. Multi-enemy AoE priority: in multi-enemy encounters (2+ alive), prioritize AoE damage spells
-        // unless every enemy has a heavy ward (>= 50%) and the AoE is non-lethal (setup/ward-break first).
-        if alive_enemies.len() >= 2 && !require_dot {
-            if let Some(aoe) = affordable
-                .iter()
-                .find(|c| c.card_type == SpellCardType::DamageAoE)
-            {
-                let any_kill = alive_enemies
-                    .iter()
-                    .any(|e| self.damage_estimate(aoe, &player.blades, e).can_finish(e));
-                let all_heavily_warded = alive_enemies
-                    .iter()
-                    .all(|e| e.wards.iter().any(|&w| w >= 0.50));
-                if any_kill || !all_heavily_warded {
-                    let first_est = self.estimate_damage(aoe, &player.blades, alive_enemies[0]);
-                    return CombatDecision::PlayCard {
-                        slot_index: aoe.slot_index,
-                        total_cards,
-                        target_index: 0, // AoE always targets pedestal 0
-                        spell_name: aoe.name.clone(),
-                        estimated_damage: first_est,
-                        is_lethal: any_kill,
-                    };
-                }
-            }
-        }
-
-        // 5. Finisher priority: does any affordable attack have enough non-critical damage?
         for card in &affordable {
-            if card.card_type == SpellCardType::DamageSingle
-                || card.card_type == SpellCardType::DamageOverTime
-            {
-                if require_dot && card.card_type != SpellCardType::DamageOverTime {
-                    continue;
-                }
-                for enemy in &alive_enemies {
-                    let damage = self.damage_estimate(card, &player.blades, enemy);
-                    if damage.can_finish(enemy) {
-                        return CombatDecision::PlayCard {
+            match card.card_type {
+                SpellCardType::HealSelf => {
+                    if forbid_healing {
+                        continue;
+                    }
+                    let effective_heal = card.heal_amount.min(missing_hp);
+                    let score = if health_ratio < 0.30 {
+                        50_000.0 + effective_heal
+                    } else if health_ratio < 0.65 {
+                        effective_heal * (1.0 - health_ratio) * 1.5
+                    } else {
+                        effective_heal * 0.1
+                    };
+                    options.push(ScoredCombatOption {
+                        decision: CombatDecision::PlayCard {
                             slot_index: card.slot_index,
                             total_cards,
-                            target_index: enemy.pedestal_index,
+                            target_index: player.pedestal_index,
                             spell_name: card.name.clone(),
-                            estimated_damage: damage.expected,
-                            is_lethal: true,
+                            estimated_damage: 0.0,
+                            is_lethal: false,
+                        },
+                        score,
+                        rationale: format!(
+                            "HealSelf: hp_ratio={health_ratio:.2}, effective_heal={effective_heal:.0}"
+                        ),
+                    });
+                }
+                SpellCardType::ShieldSelf => {
+                    if health_ratio >= 0.85 {
+                        continue;
+                    }
+                    let threat = (alive_enemies.len() as f64).min(4.0) * (1.0 - health_ratio);
+                    let score = 220.0 * card.buff_percentage.max(0.25) * threat;
+                    options.push(ScoredCombatOption {
+                        decision: CombatDecision::PlayCard {
+                            slot_index: card.slot_index,
+                            total_cards,
+                            target_index: player.pedestal_index,
+                            spell_name: card.name.clone(),
+                            estimated_damage: 0.0,
+                            is_lethal: false,
+                        },
+                        score,
+                        rationale: format!(
+                            "ShieldSelf: hp_ratio={health_ratio:.2}, enemies={}",
+                            alive_enemies.len()
+                        ),
+                    });
+                }
+                SpellCardType::BladeSelf => {
+                    if forbid_blades {
+                        continue;
+                    }
+                    let score = if player.blades.len() < 2 {
+                        1_500.0 + card.buff_percentage * 1_000.0 - (card.pip_cost as f64) * 10.0
+                    } else if player.blades.len() == 2 {
+                        350.0 + card.buff_percentage * 500.0
+                    } else {
+                        50.0 + card.buff_percentage * 100.0
+                    };
+                    options.push(ScoredCombatOption {
+                        decision: CombatDecision::PlayCard {
+                            slot_index: card.slot_index,
+                            total_cards,
+                            target_index: player.pedestal_index,
+                            spell_name: card.name.clone(),
+                            estimated_damage: 0.0,
+                            is_lethal: false,
+                        },
+                        score,
+                        rationale: format!(
+                            "BladeSelf: existing_blades={}, buff={:.0}%",
+                            player.blades.len(),
+                            card.buff_percentage * 100.0
+                        ),
+                    });
+                }
+                SpellCardType::TrapEnemy => {
+                    if forbid_traps {
+                        continue;
+                    }
+                    for enemy in &alive_enemies {
+                        let base = if enemy.traps.is_empty() {
+                            900.0 + card.buff_percentage * 800.0 + enemy.current_health * 0.05
+                                - (card.pip_cost as f64) * 10.0
+                        } else {
+                            200.0 + card.buff_percentage * 300.0
                         };
+                        options.push(ScoredCombatOption {
+                            decision: CombatDecision::PlayCard {
+                                slot_index: card.slot_index,
+                                total_cards,
+                                target_index: enemy.pedestal_index,
+                                spell_name: card.name.clone(),
+                                estimated_damage: 0.0,
+                                is_lethal: false,
+                            },
+                            score: base,
+                            rationale: format!(
+                                "TrapEnemy on {}: existing_traps={}, buff={:.0}%",
+                                enemy.name,
+                                enemy.traps.len(),
+                                card.buff_percentage * 100.0
+                            ),
+                        });
                     }
                 }
-            } else if card.card_type == SpellCardType::DamageAoE && !require_dot {
-                // When 1 enemy alive, check if AoE kills it
-                let enemy = alive_enemies[0];
-                let damage = self.damage_estimate(card, &player.blades, enemy);
-                if damage.can_finish(enemy) {
-                    return CombatDecision::PlayCard {
-                        slot_index: card.slot_index,
-                        total_cards,
-                        target_index: 0, // AoE always targets pedestal 0
-                        spell_name: card.name.clone(),
-                        estimated_damage: damage.expected,
-                        is_lethal: true,
+                SpellCardType::DamageAoE => {
+                    if require_dot {
+                        continue;
+                    }
+                    let mut total_clamped = 0.0;
+                    let mut kills = 0usize;
+                    for enemy in &alive_enemies {
+                        let est = self.damage_estimate(card, &player.blades, enemy);
+                        total_clamped += est.expected.min(enemy.current_health);
+                        if est.can_finish(enemy) {
+                            kills += 1;
+                        }
+                    }
+                    let any_kill = kills > 0;
+                    let all_heavily_warded = alive_enemies
+                        .iter()
+                        .all(|e| e.wards.iter().any(|&w| w >= 0.50));
+                    let first_est = self.estimate_damage(card, &player.blades, alive_enemies[0]);
+                    let score = if kills == alive_enemies.len() {
+                        25_000.0 + total_clamped - (card.pip_cost as f64) * 5.0
+                    } else if any_kill {
+                        11_000.0 + (kills as f64) * 2_000.0 + total_clamped
+                    } else if alive_enemies.len() >= 2 && !all_heavily_warded {
+                        4_000.0 + total_clamped
+                    } else if all_heavily_warded {
+                        total_clamped * 0.25
+                    } else {
+                        total_clamped
                     };
+                    options.push(ScoredCombatOption {
+                        decision: CombatDecision::PlayCard {
+                            slot_index: card.slot_index,
+                            total_cards,
+                            target_index: 0,
+                            spell_name: card.name.clone(),
+                            estimated_damage: first_est,
+                            is_lethal: any_kill,
+                        },
+                        score,
+                        rationale: format!(
+                            "DamageAoE: enemies={}, kills={kills}, total_est={total_clamped:.0}, all_warded={all_heavily_warded}",
+                            alive_enemies.len()
+                        ),
+                    });
                 }
+                SpellCardType::DamageSingle | SpellCardType::DamageOverTime => {
+                    if require_dot && card.card_type != SpellCardType::DamageOverTime {
+                        continue;
+                    }
+                    for enemy in &alive_enemies {
+                        let est = self.damage_estimate(card, &player.blades, enemy);
+                        let clamped = est.expected.min(enemy.current_health);
+                        let is_lethal = est.can_finish(enemy);
+                        let has_heavy_ward = enemy.wards.iter().any(|&w| w >= 0.50);
+                        let enemy_low_hp_bonus =
+                            (1.0 - (enemy.current_health / enemy.max_health.max(1.0))) * 10.0;
+                        let score = if is_lethal {
+                            10_000.0 - (card.pip_cost as f64) * 5.0 + clamped * 0.001
+                        } else if require_dot && card.card_type == SpellCardType::DamageOverTime {
+                            8_000.0 + card.base_damage + enemy_low_hp_bonus
+                        } else {
+                            let ward_factor = if has_heavy_ward && card.pip_cost >= 3 {
+                                0.15
+                            } else {
+                                1.0
+                            };
+                            let ward_pop_bonus = if has_heavy_ward && card.pip_cost == 0 {
+                                150.0
+                            } else {
+                                0.0
+                            };
+                            clamped * ward_factor
+                                + ward_pop_bonus
+                                + enemy_low_hp_bonus
+                                + 0.01 * card.base_damage
+                        };
+                        options.push(ScoredCombatOption {
+                            decision: CombatDecision::PlayCard {
+                                slot_index: card.slot_index,
+                                total_cards,
+                                target_index: enemy.pedestal_index,
+                                spell_name: card.name.clone(),
+                                estimated_damage: est.expected,
+                                is_lethal,
+                            },
+                            score,
+                            rationale: format!(
+                                "Attack {} on {}: est={:.0}, lethal={is_lethal}, heavy_ward={has_heavy_ward}",
+                                card.name, enemy.name, est.expected
+                            ),
+                        });
+                    }
+                }
+                SpellCardType::EnchantDamage => {}
             }
         }
 
-        // 6. Buff stacking: if no lethal hit, but a Blade card is affordable and player has < 2 blades active
-        if !forbid_blades && player.blades.len() < 2 {
-            let mut blade_cards: Vec<&CombatCardCandidate> = affordable
-                .iter()
-                .filter(|c| c.card_type == SpellCardType::BladeSelf)
-                .copied()
-                .collect();
-            if !blade_cards.is_empty() {
-                blade_cards.sort_by(|a, b| {
-                    b.buff_percentage
-                        .partial_cmp(&a.buff_percentage)
-                        .unwrap_or(core::cmp::Ordering::Equal)
-                });
-                let best_blade = blade_cards[0];
-                return CombatDecision::PlayCard {
-                    slot_index: best_blade.slot_index,
-                    total_cards,
-                    target_index: player.pedestal_index, // Self (pedestal 4)
-                    spell_name: best_blade.name.clone(),
-                    estimated_damage: 0.0,
-                    is_lethal: false,
-                };
-            }
-        }
+        options.push(ScoredCombatOption {
+            decision: CombatDecision::Pass {
+                reason: String::from("Passing to accumulate pips for high-value spell next round"),
+            },
+            score: 1.0,
+            rationale: String::from("Pass baseline"),
+        });
 
-        // 7. Trap stacking: if trap is affordable and target has no traps
-        if !forbid_traps {
-            let mut trap_cards: Vec<&CombatCardCandidate> = affordable
-                .iter()
-                .filter(|c| c.card_type == SpellCardType::TrapEnemy)
-                .copied()
-                .collect();
-            if !trap_cards.is_empty() {
-                trap_cards.sort_by(|a, b| {
-                    b.buff_percentage
-                        .partial_cmp(&a.buff_percentage)
-                        .unwrap_or(core::cmp::Ordering::Equal)
-                });
-                let best_trap = trap_cards[0];
-                if let Some(untrapped_enemy) = alive_enemies.iter().find(|e| e.traps.is_empty()) {
-                    return CombatDecision::PlayCard {
-                        slot_index: best_trap.slot_index,
-                        total_cards,
-                        target_index: untrapped_enemy.pedestal_index,
-                        spell_name: best_trap.name.clone(),
-                        estimated_damage: 0.0,
-                        is_lethal: false,
-                    };
-                }
-            }
-        }
+        options.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(core::cmp::Ordering::Equal)
+                .then_with(|| match (&a.decision, &b.decision) {
+                    (
+                        CombatDecision::PlayCard {
+                            slot_index: sa,
+                            target_index: ta,
+                            ..
+                        },
+                        CombatDecision::PlayCard {
+                            slot_index: sb,
+                            target_index: tb,
+                            ..
+                        },
+                    ) => sa.cmp(sb).then_with(|| ta.cmp(tb)),
+                    (CombatDecision::PlayCard { .. }, CombatDecision::Pass { .. }) => {
+                        core::cmp::Ordering::Less
+                    }
+                    (CombatDecision::Pass { .. }, CombatDecision::PlayCard { .. }) => {
+                        core::cmp::Ordering::Greater
+                    }
+                    _ => core::cmp::Ordering::Equal,
+                })
+        });
 
-        // 8. Standard damage fallback: pick the highest damage card on the lowest-health enemy
-        let mut damage_spells: Vec<&CombatCardCandidate> = affordable
-            .iter()
-            .filter(|c| {
-                if require_dot {
-                    c.card_type == SpellCardType::DamageOverTime
-                } else {
-                    c.card_type == SpellCardType::DamageSingle
-                        || c.card_type == SpellCardType::DamageOverTime
-                }
-            })
-            .copied()
-            .collect();
-
-        if !damage_spells.is_empty() {
-            damage_spells.sort_by(|a, b| {
-                b.base_damage
-                    .partial_cmp(&a.base_damage)
-                    .unwrap_or(core::cmp::Ordering::Equal)
-            });
-            let best_card = damage_spells[0];
-
-            // Target lowest-health enemy
-            let mut sorted_enemies = alive_enemies.clone();
-            sorted_enemies.sort_by(|a, b| {
-                a.current_health
-                    .partial_cmp(&b.current_health)
-                    .unwrap_or(core::cmp::Ordering::Equal)
-            });
-            let target_enemy = sorted_enemies[0];
-            let has_heavy_ward = target_enemy.wards.iter().any(|&w| w >= 0.50);
-            let chosen_card = if has_heavy_ward && best_card.pip_cost >= 3 {
-                damage_spells
-                    .iter()
-                    .copied()
-                    .find(|c| c.pip_cost == 0 && c.card_type == SpellCardType::DamageSingle)
-                    .unwrap_or(best_card)
-            } else {
-                best_card
-            };
-            let damage = self.damage_estimate(chosen_card, &player.blades, target_enemy);
-
-            return CombatDecision::PlayCard {
-                slot_index: chosen_card.slot_index,
-                total_cards,
-                target_index: target_enemy.pedestal_index,
-                spell_name: chosen_card.name.clone(),
-                estimated_damage: damage.expected,
-                is_lethal: damage.can_finish(target_enemy),
-            };
-        }
-
-        // 9. If nothing productive can be done, pass to bank pips
-        CombatDecision::Pass {
-            reason: String::from("Passing to accumulate pips for high-value spell next round"),
-        }
+        options
     }
 }

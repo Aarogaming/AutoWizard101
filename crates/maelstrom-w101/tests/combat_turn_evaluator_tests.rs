@@ -1502,3 +1502,49 @@ fn test_zero_pip_wand_hit_breaks_heavy_ward_instead_of_wasting_expensive_hit() {
         other => panic!("expected 0-pip wand hit to pop heavy ward, got {other:?}"),
     }
 }
+
+#[test]
+fn test_evaluate_all_options_ranks_every_legal_card_target_and_pass() {
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let pips = CombatPips::new(4, 0, 0);
+    let mut player = CombatantState::new(4, "Pyromancer", MagicSchool::Fire, 500.0);
+    player.max_health = 1000.0;
+    let e1 = CombatantState::new(0, "Mob A", MagicSchool::Ice, 120.0);
+    let e2 = CombatantState::new(1, "Mob B", MagicSchool::Ice, 600.0);
+    let hand = vec![
+        CombatCardCandidate::new(
+            0,
+            "Firecat",
+            MagicSchool::Fire,
+            1,
+            SpellCardType::DamageSingle,
+        )
+        .with_damage(150.0),
+        CombatCardCandidate::new(
+            1,
+            "Tower Shield",
+            MagicSchool::Ice,
+            0,
+            SpellCardType::ShieldSelf,
+        )
+        .with_buff(0.50),
+    ];
+
+    let options = evaluator.evaluate_all_options(&pips, &hand, &player, &[e1, e2]);
+    // Firecat vs e1, Firecat vs e2, Tower Shield on self, Pass = 4 explorable options
+    assert_eq!(options.len(), 4);
+    assert!(options[0].score > options[1].score);
+    match &options[0].decision {
+        CombatDecision::PlayCard {
+            spell_name,
+            target_index,
+            is_lethal,
+            ..
+        } => {
+            assert_eq!(spell_name, "Firecat");
+            assert_eq!(*target_index, 0);
+            assert!(*is_lethal);
+        }
+        other => panic!("expected lethal Firecat on Mob A first, got {other:?}"),
+    }
+}
