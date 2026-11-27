@@ -61,3 +61,11 @@ targets (enemy/button/item/block/landmark/state) with SHA-256 exemplars, descrip
 threshold, scale/rotation bounds, aliases and qualification. Duplicates, foreign games and
 invalid definitions fail closed; exports contain hashes/parameters only. 4/4 tests, stdlib only.
 No images, OpenCV or live client involved.
+
+## Phase 1 status — DONE (2026-11-26)
+
+`tools/feature_match_orb.py` matches registry exemplars with ORB + Lowe ratio test + RANSAC
+homography in the existing dance env (cv2, no new deps). Exemplar SHA-256 hashes are verified
+before matching; outputs are `candidate` detections with box/score/confidence/source/frame/build,
+score clamped to [0,1]. 4/4 tests (rotated+scaled match, blank frame, hash tamper, registry
+roundtrip); CLI smoke recognized the synthetic target. No live vision or input.
