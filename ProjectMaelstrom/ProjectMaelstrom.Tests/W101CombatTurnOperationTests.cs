@@ -613,5 +613,30 @@ public sealed class W101CombatTurnOperationTests : IDisposable
         Assert.Empty(_read); Assert.Empty(_sent);
     }
 
+    [Fact]
+    public async Task DiscardCardVerifiesHandRemovalWithoutRequiringEnabled()
+    {
+        var runtime = Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning, W101CombatPhase.Planning],
+            alter: (read, index) =>
+            {
+                if (index < 2)
+                {
+                    read.Controls[0] = read.Controls[0] with { Enabled = false };
+                    return read;
+                }
+                return read with { Controls = read.Controls.Where(c => c.SubjectId != "spell-instance-1").ToArray() };
+            },
+            plan: read => new(read.Id, W101CombatPlanKind.Discard, "spell-instance-1"),
+            observeActions: false);
+
+        var receipt = await Run(runtime);
+
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.Single(_sent);
+        Assert.Equal(W101CombatTurnOperation.DiscardCard, _sent[0].ActionId);
+        Assert.True(Report(receipt).GetProperty("turnVerified").GetBoolean());
+        Assert.Equal("card-discarded-observed", Report(receipt).GetProperty("reason").GetString());
+    }
+
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 }

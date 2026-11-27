@@ -5,8 +5,8 @@ namespace ProjectMaelstrom.Utilities;
 
 internal enum W101CombatPhase { Unknown, Loading, Planning, Targeting, Resolving, Victory, Defeat, Submitted }
 internal enum W101CombatControlRole { Card, Enemy, Self, Pass, Flee }
-internal enum W101CombatPlanKind { Card, Pass }
-internal enum W101CombatActionOutcome { SpellCast, SpellFizzled, PassConfirmed }
+internal enum W101CombatPlanKind { Card, Pass, Discard }
+internal enum W101CombatActionOutcome { SpellCast, SpellFizzled, PassConfirmed, CardDiscarded }
 
 /// <summary>Action-level evidence from the encounter, with its original observation time.
 /// Observers preserve that time when carrying a previously observed event forward.</summary>
@@ -203,7 +203,7 @@ internal static class W101CombatTurnOperation
                     GameExperiments.WriteAtomic(Path.Combine(context.Directory, "combat-plan.json"), plan!);
                     GameExperiments.WriteAtomic(Path.Combine(context.Directory, "combat-routine.json"), graph);
                     runner = new(graph, new(W101QuestStep.TargetBinding(target), opening.GeometryId,
-                        opening.EncounterId + ".round." + opening.Round), new HashSet<string> { SelectCard, SelectTarget, Pass }, context.Request.Id);
+                        opening.EncounterId + ".round." + opening.Round), new HashSet<string> { SelectCard, SelectTarget, DiscardCard, Pass }, context.Request.Id);
                 }
                 var observedTime = runtime.Clock() - TimeSpan.FromTicks(runtime.UtcTicks() - read.ObservedUtcTicks).TotalMilliseconds;
                 bool newRound = read.Phase == W101CombatPhase.Planning && read.Round == opening.Round + 1;
@@ -229,7 +229,11 @@ internal static class W101CombatTurnOperation
                         throw new InvalidDataException("combat-action-observation-conflict");
                     }
                 }
-                bool verified = sentFinal && verifiedAction is not null && (newRound || victory);
+                bool cardRemovedFromHand = plan!.Kind == W101CombatPlanKind.Discard && sentFinal &&
+                    read.Phase == W101CombatPhase.Planning &&
+                    !read.Controls.Any(c => c.SubjectId == plan.ControlSubjectId);
+                bool verified = sentFinal && (cardRemovedFromHand || (verifiedAction is not null &&
+                    (newRound || victory || (plan.Kind == W101CombatPlanKind.Discard && verifiedAction.Outcome == W101CombatActionOutcome.CardDiscarded))));
                 if (continueOnNextRound && sentFinal && newRound && verifiedAction is null &&
                     read.PlayerSubjectId == opening.PlayerSubjectId && read.Controls.Any(control =>
                         control.SubjectId == read.PlayerSubjectId && control.Role == W101CombatControlRole.Self && control.Alive == true))
@@ -250,7 +254,11 @@ internal static class W101CombatTurnOperation
                 events.Add(new { kind = "decision", decision });
                 if (decision.Completed)
                 {
-                    complete = true; reason = victory ? "battle-victory-observed-after-turn" : "next-round-observed"; break;
+                    complete = true;
+                    reason = victory ? "battle-victory-observed-after-turn"
+                        : plan!.Kind == W101CombatPlanKind.Discard ? "card-discarded-observed"
+                        : "next-round-observed";
+                    break;
                 }
                 if (decision.Stopped) { reason = decision.Reason; break; }
                 if (!decision.IsProposal)
@@ -292,7 +300,7 @@ internal static class W101CombatTurnOperation
                 var control = UniqueControl(fresh, subject);
                 var expectedRole = selectingTarget ? control.Role == UniqueControl(opening, plan!.TargetSubjectId!).Role :
                     control.Role == (plan.Kind == W101CombatPlanKind.Pass ? W101CombatControlRole.Pass : W101CombatControlRole.Card);
-                if (!expectedRole || !control.Enabled) throw new InvalidDataException("combat-control-role-or-availability-changed");
+                if (!expectedRole || (plan.Kind != W101CombatPlanKind.Discard && !control.Enabled)) throw new InvalidDataException("combat-control-role-or-availability-changed");
                 if (selectingTarget && control.Alive != true) throw new InvalidDataException("combat-target-not-confirmed-alive");
                 if (dispatches >= 2) throw new InvalidOperationException("combat-dispatch-budget-exceeded");
                 bool Gate() => Ready() && runtime.UtcTicks() >= fresh.ObservedUtcTicks &&
@@ -370,16 +378,19 @@ internal static class W101CombatTurnOperation
             (!Enum.IsDefined(action.Outcome) || action.Round is < 1 or > 10000 ||
              !Text(action.ActorSubjectId) || !Text(action.ControlSubjectId) ||
              (action.TargetSubjectId is not null && !Text(action.TargetSubjectId)) ||
-             (action.Outcome == W101CombatActionOutcome.PassConfirmed && action.TargetSubjectId is not null) ||
+             ((action.Outcome is W101CombatActionOutcome.PassConfirmed or W101CombatActionOutcome.CardDiscarded) && action.TargetSubjectId is not null) ||
              action.ObservedUtcTicks <= 0 || action.ObservedUtcTicks > read.ObservedUtcTicks))
             throw new InvalidDataException("combat-action-observation-invalid");
     }
     private static bool MatchesAction(W101CombatActionObservation action, W101CombatSnapshot opening, W101CombatTurnPlan plan) =>
         action.Round == opening.Round && action.ActorSubjectId == opening.PlayerSubjectId && action.ControlSubjectId == plan.ControlSubjectId &&
         action.TargetSubjectId == plan.TargetSubjectId &&
-        (plan.Kind == W101CombatPlanKind.Pass
-            ? action.Outcome == W101CombatActionOutcome.PassConfirmed
-            : action.Outcome is W101CombatActionOutcome.SpellCast or W101CombatActionOutcome.SpellFizzled);
+        (plan.Kind switch
+        {
+            W101CombatPlanKind.Pass => action.Outcome == W101CombatActionOutcome.PassConfirmed,
+            W101CombatPlanKind.Discard => action.Outcome == W101CombatActionOutcome.CardDiscarded,
+            _ => action.Outcome is W101CombatActionOutcome.SpellCast or W101CombatActionOutcome.SpellFizzled,
+        });
     private static bool ValidBounds(RectangleF r) => float.IsFinite(r.X) && float.IsFinite(r.Y) &&
         float.IsFinite(r.Width) && float.IsFinite(r.Height) && r.X >= 0 && r.Y >= 0 && r.Width > 0 && r.Height > 0 &&
         r.Right <= 1 && r.Bottom <= 1;
@@ -390,7 +401,8 @@ internal static class W101CombatTurnOperation
         if (plan is null || !Enum.IsDefined(plan.Kind) || plan.SnapshotId != snapshot.Id)
             throw new InvalidDataException("combat-plan-missing-or-wrong-snapshot");
         var control = UniqueControl(snapshot, plan.ControlSubjectId);
-        if (!control.Enabled || control.Role != (plan.Kind == W101CombatPlanKind.Pass ? W101CombatControlRole.Pass : W101CombatControlRole.Card))
+        if (control.Role != (plan.Kind == W101CombatPlanKind.Pass ? W101CombatControlRole.Pass : W101CombatControlRole.Card) ||
+            (plan.Kind != W101CombatPlanKind.Discard && !control.Enabled))
             throw new InvalidDataException("combat-plan-control-unavailable");
         if (plan.TargetSubjectId is not null)
         {
@@ -405,7 +417,8 @@ internal static class W101CombatTurnOperation
     {
         double timeout = limits.TimeoutSeconds * 1000;
         var target = plan.TargetSubjectId is not null;
-        var first = new RoutineNode("choose", [new("choose", "Ready", plan.Kind == W101CombatPlanKind.Pass ? Pass : SelectCard,
+        var firstAction = plan.Kind == W101CombatPlanKind.Pass ? Pass : plan.Kind == W101CombatPlanKind.Discard ? DiscardCard : SelectCard;
+        var first = new RoutineNode("choose", [new("choose", "Ready", firstAction,
             [target ? "CardSelected" : "TurnVerified"], target ? "target" : "done", timeout, true, true)]);
         var done = new RoutineNode("done", [], "TurnVerified");
         RoutineNode[] nodes = target ? [first, new("target", [new("target", "CardSelected", SelectTarget,
