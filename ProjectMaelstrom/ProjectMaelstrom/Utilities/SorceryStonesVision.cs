@@ -58,7 +58,9 @@ internal sealed class SorceryStonesVision
         _specials = specials ?? [];
     }
 
-    /// <summary>Special stones this reader can recognise (empty until <see cref="WithSpecialStones"/>).</summary>
+    private const int ObstacleColor = -1;
+
+    /// <summary>Special stones and obstacles this reader can recognise (none until <see cref="WithSpecialStones"/>).</summary>
     internal int SpecialReferenceCount => _specials.Length;
 
     /// <summary>Adds special-stone references from installed art. Each art plain stone is matched to this reader's
@@ -79,8 +81,10 @@ internal sealed class SorceryStonesVision
         }
         var claimed = mapping.GroupBy(item => item.Value).Where(group => group.Count() > 1).SelectMany(group => group.Select(item => item.Key)).ToHashSet();
         foreach (var name in claimed) mapping.Remove(name);
+        // Obstacles are carried as Plain with colour -1 and read back as Blocked.
         var specials = art.Frames.Where(frame => frame.Kind is SorceryStoneKind.Pinwheel or SorceryStoneKind.Jewel)
             .Select(frame => (frame.Kind, 0, frame.Samples))
+            .Concat(art.Obstacles.Select(frame => (SorceryStoneKind.Plain, ObstacleColor, frame.Samples)))
             .Concat(art.Frames.Where(frame => frame.Kind == SorceryStoneKind.Bomb && mapping.ContainsKey(frame.ColorName!))
                 .Select(frame => (frame.Kind, mapping[frame.ColorName!], frame.Samples)))
             .ToArray();
@@ -656,7 +660,8 @@ internal sealed class SorceryStonesVision
             if (specialBest < ordinaryBest)
                 return specialBest <= MaxMeanChannelError * channels &&
                     Math.Min(ordinaryBest, otherSpecial) - specialBest >= MinimumSeparation * channels
-                    ? new(SorceryStoneState.Ordinary, special.Color, special.Kind) : new(SorceryStoneState.Unknown);
+                    ? special.Color == ObstacleColor ? new(SorceryStoneState.Blocked) : new(SorceryStoneState.Ordinary, special.Color, special.Kind)
+                    : new(SorceryStoneState.Unknown);
             next = Math.Min(next, specialBest);
         }
         return best > 0 && scores[best] <= MaxMeanChannelError * channels &&

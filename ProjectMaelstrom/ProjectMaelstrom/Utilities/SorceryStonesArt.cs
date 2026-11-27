@@ -1,7 +1,9 @@
 namespace ProjectMaelstrom.Utilities;
 
-/// <summary>One reference frame of stone art, sampled at the reader's 25 cell points.</summary>
-internal sealed record SorceryStonesArtFrame(string Member, SorceryStoneKind Kind, string? ColorName, Color[] Samples);
+/// <summary>One reference frame of stone art, sampled at the reader's 25 cell points. Obstacle frames are whole
+/// blocking tiles (Rock, Stone, IceCube) that the reader reports as Blocked.</summary>
+internal sealed record SorceryStonesArtFrame(string Member, SorceryStoneKind Kind, string? ColorName, Color[] Samples,
+    bool Obstacle = false);
 
 /// <summary>Stone reference art from the installed game, read-only: ThePhantomZoneWorld-WorldData.wad holds
 /// GUI/Soblocks/ with the ten plain stones (32×32), Pinwheel (32×32), jewel (16 colour-cycling 32×32 frames) and
@@ -14,6 +16,10 @@ internal sealed class SorceryStonesArt
 {
     internal const string ArchiveName = "ThePhantomZoneWorld-WorldData.wad";
     internal static readonly string[] ColorNames = ["Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Pink", "Brown", "White", "Black"];
+    /// <summary>Whole obstacle tiles. Left out on purpose: Reinforced and Frozen are overlays drawn over a stone
+    /// (what lies beneath is unknown), Clock has no documented meaning, Spark and Remove are clearing effects;
+    /// cells showing them stay Unknown so the planner holds.</summary>
+    internal static readonly string[] ObstacleNames = ["Rock", "Stone", "IceCube"];
     private const int BombFrames = 10, JewelFrames = 16;
 
     private static readonly Lazy<SorceryStonesArt?> InstalledArt = new(() => Load());
@@ -25,13 +31,15 @@ internal sealed class SorceryStonesArt
 
     private SorceryStonesArt(IReadOnlyList<SorceryStonesArtFrame> frames) => Frames = frames;
 
-    internal IEnumerable<SorceryStonesArtFrame> Plain => Frames.Where(frame => frame.Kind == SorceryStoneKind.Plain);
+    internal IEnumerable<SorceryStonesArtFrame> Plain => Frames.Where(frame => frame.Kind == SorceryStoneKind.Plain && !frame.Obstacle);
+    internal IEnumerable<SorceryStonesArtFrame> Obstacles => Frames.Where(frame => frame.Obstacle);
 
     /// <summary>Member names this needs, relative to the archive.</summary>
     internal static IEnumerable<string> Members() =>
         ColorNames.Select(name => $"GUI/Soblocks/{name}.dds")
             .Concat(ColorNames.Select(name => $"GUI/Soblocks/Bomb_{name}.dds"))
-            .Append("GUI/Soblocks/Pinwheel.dds").Append("GUI/Soblocks/jewel.dds");
+            .Append("GUI/Soblocks/Pinwheel.dds").Append("GUI/Soblocks/jewel.dds")
+            .Concat(ObstacleNames.Select(name => $"GUI/Soblocks/{name}.dds"));
 
     /// <summary>Loads from the default install (or <paramref name="gameData"/>); null when unavailable.</summary>
     internal static SorceryStonesArt? Load(string? gameData = null)
@@ -76,6 +84,9 @@ internal sealed class SorceryStonesArt
         frames.Add(new("Pinwheel.dds", SorceryStoneKind.Pinwheel, null, SampleFrame(pinwheel, new(0, 0, 32, 32))));
         for (int i = 0; i < JewelFrames; i++)
             frames.Add(new($"jewel.dds#{i}", SorceryStoneKind.Jewel, null, SampleFrame(jewel, new(i * 32, 0, 32, 32))));
+        foreach (var name in ObstacleNames)
+            if (images.TryGetValue($"GUI/Soblocks/{name}.dds", out var obstacle) && obstacle.Width == 32 && obstacle.Height == 32)
+                frames.Add(new($"{name}.dds", SorceryStoneKind.Plain, null, SampleFrame(obstacle, new(0, 0, 32, 32)), Obstacle: true));
         foreach (var name in ColorNames)
         {
             if (!images.TryGetValue($"GUI/Soblocks/Bomb_{name}.dds", out var bomb) || bomb.Height != 32 || bomb.Width < BombFrames) continue;
