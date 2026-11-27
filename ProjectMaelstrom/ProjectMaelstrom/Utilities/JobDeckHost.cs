@@ -563,8 +563,103 @@ internal sealed class JobDeckHost : IAsyncDisposable
         W101WizardSubject? subject = W101WizardFacts.AddObserved(facts, reading, DateTime.UtcNow.Ticks);
         if (reading.WizardReference is { } reference && W101WizardFacts.Add(facts, reading, reading.WizardSubject, reference, DateTime.UtcNow.Ticks))
             subject = reading.WizardSubject;
-          var result = new JobFacts("wizard101", W101QuestStep.TargetBinding(_session.Target), new DateTime(reading.StatesObservedUtcTicks, DateTimeKind.Utc), facts, "reviewed-w101-ui-tree", subject);
-        Volatile.Write(ref _questReading, reading); Volatile.Write(ref _facts, result); return result;
+        StreamUiTreeToDataService(reading, facts, intent);
+        var result = new JobFacts("wizard101", W101QuestStep.TargetBinding(_session.Target), new DateTime(reading.StatesObservedUtcTicks, DateTimeKind.Utc), facts, "reviewed-w101-ui-tree", subject);
+        Volatile.Write(ref _questReading, reading); Volatile.Write(ref _facts, result);
+        if (_session != null) Deck.RefreshEligibility();
+        return result;
+    }
+
+    internal JobFacts? IngestUiTreeObservation(W101UiTreeResult reading, string targetId = "w101-test-target")
+    {
+        ArgumentNullException.ThrowIfNull(reading);
+        var facts = new Dictionary<string, JsonElement>();
+        foreach (var (name, value) in reading.StableStates)
+            if (value.HasValue && reading.States.GetValueOrDefault(name) == value) facts[name] = JsonSerializer.SerializeToElement(value.Value);
+        if (reading.StableQuestContext?.ObjectiveText is { } objective) facts["quest.objective"] = JsonSerializer.SerializeToElement(objective);
+        var intent = W101QuestIntent.Parse(reading.StableQuestContext?.ObjectiveText);
+        if (intent.IsRecognized)
+        {
+            facts["quest.action"] = JsonSerializer.SerializeToElement(intent.Action.ToString());
+            facts["quest.area"] = JsonSerializer.SerializeToElement(intent.Area);
+            facts["quest.target"] = JsonSerializer.SerializeToElement(intent.Target);
+        }
+        W101ResourceFacts.Add(facts, reading.Resources, reading.StatesObservedUtcTicks);
+        StreamUiTreeToDataService(reading, facts, intent);
+        var result = new JobFacts("wizard101", targetId, new DateTime(reading.StatesObservedUtcTicks, DateTimeKind.Utc), facts, "reviewed-w101-ui-tree");
+        Volatile.Write(ref _questReading, reading);
+        Volatile.Write(ref _facts, result);
+        return result;
+    }
+
+    private void StreamUiTreeToDataService(W101UiTreeResult reading, Dictionary<string, JsonElement> facts, W101QuestIntent intent)
+    {
+        if (_dataServiceBridge is not { IsCreated: true }) return;
+        double nowMs = reading.StatesObservedUtcTicks / (double)TimeSpan.TicksPerMillisecond;
+        string prompt = reading.StableInteractionTitle ?? reading.InteractionTitle ?? string.Empty;
+        bool woodenChest = prompt.Contains("Wooden Chest", StringComparison.OrdinalIgnoreCase);
+        bool reagent = reading.ResourceCandidate is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined } ||
+                       prompt.Contains("Reagent", StringComparison.OrdinalIgnoreCase);
+        bool turnIn = (reading.StableQuestContext?.ObjectiveText ?? string.Empty).Contains("Talk to", StringComparison.OrdinalIgnoreCase);
+        bool newQuest = !turnIn && reading.StableStates.GetValueOrDefault("dialogue") == false &&
+                        prompt.Contains("Talk", StringComparison.OrdinalIgnoreCase);
+        bool nativeIdle = reading.StableStates.GetValueOrDefault("nativeIdle") == true;
+        bool inDialogue = reading.StableStates.GetValueOrDefault("dialogue") == true;
+        bool inMenu = reading.StableStates.GetValueOrDefault("menu") == true;
+        bool inCombat = reading.CombatContext?.DuelContinuityCandidate is not null;
+
+        string snapJson = JsonSerializer.Serialize(new
+        {
+            timestamp_ms = nowMs,
+            zone = intent.IsRecognized ? intent.Area : string.Empty,
+            scene = inCombat ? "Combat" : nativeIdle ? "NativeIdle" : "UiTree",
+            interaction_title = string.IsNullOrWhiteSpace(prompt) ? null : prompt,
+            is_loading = reading.Loading == true,
+            in_dialogue = inDialogue,
+            in_menu = inMenu,
+            in_combat = inCombat,
+            native_idle = nativeIdle,
+            visible_controls = Array.Empty<string>(),
+            passive_hook_kv = new Dictionary<string, string>(),
+            reagent_observed = reagent,
+            wooden_chest_observed = woodenChest,
+            new_quest_available = newQuest,
+            turn_in_quest_ready = turnIn
+        });
+        _dataServiceBridge.IngestUiTree(snapJson);
+
+        if (facts.TryGetValue("energy", out var eCurEl) && eCurEl.TryGetDouble(out var eCur))
+        {
+            double eMax = facts.TryGetValue("energy.max", out var eMaxEl) && eMaxEl.TryGetDouble(out var parsedMax) && parsedMax > 0 ? parsedMax : 100.0;
+            _dataServiceBridge.NotifyW101TimerEvent(nowMs, "energy", eCur, eMax);
+        }
+
+        string triggersJson = _dataServiceBridge.PollTriggeredOutputs(drain: true);
+        if (!string.IsNullOrWhiteSpace(triggersJson))
+        {
+            if (triggersJson.Contains("ReagentObserved", StringComparison.Ordinal))
+                facts["world.reagent_observed"] = JsonSerializer.SerializeToElement(true);
+            if (triggersJson.Contains("WoodenChestObserved", StringComparison.Ordinal))
+                facts["world.wooden_chest_observed"] = JsonSerializer.SerializeToElement(true);
+            if (triggersJson.Contains("NewQuestAvailable", StringComparison.Ordinal))
+                facts["quest.new_available"] = JsonSerializer.SerializeToElement(true);
+            if (triggersJson.Contains("TurnInQuestReady", StringComparison.Ordinal))
+                facts["quest.turn_in_ready"] = JsonSerializer.SerializeToElement(true);
+            if (triggersJson.Contains("QuestGuideArrowUpdated", StringComparison.Ordinal))
+                facts["quest.guide_arrow_active"] = JsonSerializer.SerializeToElement(true);
+        }
+
+        if (_dataServiceBridge.ReadHotTelemetry(out var hot))
+        {
+            facts["energy.regen_per_min"] = JsonSerializer.SerializeToElement(hot.EnergyRegenPerMin);
+            facts["energy.eta_full_sec"] = JsonSerializer.SerializeToElement(hot.EnergyEtaFullSec);
+            facts["teleport.home_ready"] = JsonSerializer.SerializeToElement(hot.HomeTeleportReady);
+            facts["teleport.home_cooldown_sec"] = JsonSerializer.SerializeToElement(hot.HomeCooldownSec);
+            facts["teleport.commons_ready"] = JsonSerializer.SerializeToElement(hot.CommonsTeleportReady);
+            facts["teleport.commons_cooldown_sec"] = JsonSerializer.SerializeToElement(hot.CommonsCooldownSec);
+            facts["sigil.remaining_sec"] = JsonSerializer.SerializeToElement(hot.SigilRemainingSec);
+        }
+        _dataSubscriber?.PollAndNotify();
     }
     /// <summary>Observation validity is independent of quest-action readiness.
     /// Idle/menu readings are useful telemetry, never permission to advance dialogue.</summary>

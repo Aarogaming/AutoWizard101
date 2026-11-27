@@ -299,4 +299,48 @@ public class MaelstromUnifiedHostTests
         Assert.False(MaelstromUnifiedHost.AuthorizeInteraction(
             MaelstromUnifiedHost.InteractionChannel.BackendHook, w101, buildHashMatched: false).Allowed);
     }
+
+    [Fact]
+    public async Task UiTreeObservation_StreamsIntoDataServiceTriggersAndTimerFacts()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "maelstrom-uitree-ds-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            await using var scheduler = new OperationScheduler(tempRoot, Path.Combine(tempRoot, "locks"));
+            await using var host = new JobDeckHost(tempRoot, scheduler);
+            var ticks = DateTime.UtcNow.Ticks;
+            var reading = new W101UiTreeResult(
+                SchemaVersion: 1,
+                RunId: "run-1",
+                Operation: W101UiTreeOperation.Version,
+                SourceSha256: WizwalkerOperation.SourceSha256,
+                Target: new WizwalkerTarget(58724, 1, ticks, "Wizard101", "WizardGraphicalClient.exe", "12fe6958"),
+                Status: "observed",
+                Code: "ok",
+                Loading: false,
+                States: new() { ["interactionPrompt"] = true, ["dialogue"] = false, ["menu"] = false, ["nativeIdle"] = true },
+                ObservedUtcTicks: ticks,
+                StatesObservedUtcTicks: ticks,
+                DurationMs: 25,
+                CleanupConfirmed: true,
+                HookRestored: true,
+                LoadingSamples: 1,
+                TreeSamples: 3,
+                TreeFailures: 0,
+                StableStates: new() { ["interactionPrompt"] = true, ["dialogue"] = false, ["menu"] = false, ["nativeIdle"] = true },
+                InteractionTitle: "Wooden Chest",
+                StableInteractionTitle: "Wooden Chest");
+
+            var facts = host.IngestUiTreeObservation(reading);
+            Assert.NotNull(facts);
+            Assert.True(facts!.Values.TryGetValue("world.wooden_chest_observed", out var chest) && chest.GetBoolean());
+            Assert.True(facts.Values.ContainsKey("energy.regen_per_min"));
+            Assert.True(facts.Values.ContainsKey("teleport.home_ready"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
+    }
 }
