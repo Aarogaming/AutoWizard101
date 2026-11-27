@@ -1030,6 +1030,10 @@ impl AutonomousGameEngine {
                 health_ratio: visual.health_ratio,
                 mana_ratio: visual.mana_ratio,
                 current_energy: self.cantrip_energy().0,
+                combat_pips: None,
+                combat_hand: None,
+                combat_player: None,
+                combat_enemies: None,
                 verified,
             };
             self.subsystem_registry.step_highest_priority(

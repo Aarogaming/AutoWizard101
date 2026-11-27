@@ -20,7 +20,7 @@ authority of the idle state is inferred from the "idle heartbeat" wording, not c
 
 Decompiled artifact: `qualified-Wizard101.exe.c` (313 lines), `PatchClientLauncher`
 (3 methods) + `std::_Xfsopen/_Fiopen` + `type_info`. Covered in
-`docs/W101_CLIENT_DECOMPILATION_PHASE2_20261121.md` §1. It is the **32-bit patch/launch
+`docs/W101_CLIENT_DECOMPILATION_20261121.md` §1. It is the **32-bit patch/launch
 stub**, not the gameplay client. The constructor reads `AppStart.dat`, opens
 `HKEY_CURRENT_USER\Software\KingsIsle\PatchClientLauncher` (`0x80000001`), initializes three
 SSO strings, then patches/launches `WizardGraphicalClient.exe`.

@@ -10,7 +10,7 @@ Exact owned paths:
 
 - `ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/RustParity/component-parity-v1.tsv`
 - `ProjectMaelstrom/ProjectMaelstrom.Tests/RustComponentParityTests.cs`
-- `crates/maelstrom-core/tests/native_parity.rs`
+- `crates/maelstrom-w101/tests/native_parity.rs`
 - This report.
 
 The existing native TestData copy glob includes the corpus without a project-file change. Rust embeds the same repository file via include_str!, so no copied duplicate fixture or parser dependency is introduced. Both consumers reject unknown operations, duplicate IDs and wrong column counts and require exactly 56 cases.
@@ -63,7 +63,7 @@ Commands executed:
 ```powershell
 cargo test --offline --locked -j 1 -p maelstrom-core --test native_parity
 cargo clippy --offline --locked -j 1 -p maelstrom-core --test native_parity
-rustfmt --edition 2021 --check crates/maelstrom-core/tests/native_parity.rs
+rustfmt --edition 2021 --check crates/maelstrom-w101/tests/native_parity.rs
 $env:DOTNET_PROCESSOR_COUNT='2'
 dotnet test ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj -c Release --no-restore -m:1 -p:UseSharedCompilation=false -warnaserror --filter FullyQualifiedName~RustComponentParityTests
 dotnet format whitespace ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj --no-restore --include ProjectMaelstrom/ProjectMaelstrom.Tests/RustComponentParityTests.cs

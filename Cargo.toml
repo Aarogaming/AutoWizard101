@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "MaelstromNavigation",
     "crates/maelstrom-core",
     "crates/maelstrom-w101",
     "crates/maelstrom-platform",

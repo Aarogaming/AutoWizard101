@@ -6,7 +6,7 @@ Task: RUST-PARITY-31. Workstream: CORE-DELIVERY. Owner: root/rust_audit. Status:
 
 Owned implementation paths:
 
-- `crates/maelstrom-core/src/deck_encoder.rs`
+- `crates/maelstrom-w101/src/deck_encoder.rs`
 - `crates/maelstrom-fallback/src/pet_dance.rs`
 - This report.
 
@@ -36,8 +36,8 @@ The coordinator granted an exclusive bounded offline Rust build slot after imple
 
 | Command | Result |
 | --- | --- |
-| `rustfmt --edition 2021 crates/maelstrom-core/src/deck_encoder.rs crates/maelstrom-fallback/src/pet_dance.rs` | Passed; only owned Rust files formatted. |
-| `rustfmt --edition 2021 --check crates/maelstrom-core/src/deck_encoder.rs crates/maelstrom-fallback/src/pet_dance.rs` | Passed. |
+| `rustfmt --edition 2021 crates/maelstrom-w101/src/deck_encoder.rs crates/maelstrom-fallback/src/pet_dance.rs` | Passed; only owned Rust files formatted. |
+| `rustfmt --edition 2021 --check crates/maelstrom-w101/src/deck_encoder.rs crates/maelstrom-fallback/src/pet_dance.rs` | Passed. |
 | `cargo test --offline -j 1 -p maelstrom-core` | 11 passed, 0 failed; 0 doctests. |
 | `cargo test --offline -j 1 -p maelstrom-fallback pet_dance::tests` | 8 passed, 0 failed, 2 unrelated tests filtered out. |
 | `cargo clippy --offline -j 1 -p maelstrom-core -p maelstrom-fallback --lib --tests` | Exit 0; existing/concurrent unowned warnings remain. No warnings reported in owned files. |
@@ -64,7 +64,7 @@ Review and accept these two pure component changes before extending the port. Fo
 cargo test --offline --locked -j 1 -p maelstrom-core
 cargo test --offline --locked -j 1 -p maelstrom-fallback pet_dance::tests
 cargo clippy --offline --locked -j 1 -p maelstrom-core -p maelstrom-fallback --lib --tests
-rustfmt --edition 2021 --check crates/maelstrom-core/src/deck_encoder.rs crates/maelstrom-fallback/src/pet_dance.rs
+rustfmt --edition 2021 --check crates/maelstrom-w101/src/deck_encoder.rs crates/maelstrom-fallback/src/pet_dance.rs
 ```
 
 A later bounded task should introduce native/Rust shared fixture exchange and decide Unicode/culture and malformed-token compatibility explicitly, before wiring a versioned optional pure adapter through the current host. Keep the existing C# Dance teacher active until actual replacement acceptance is met.

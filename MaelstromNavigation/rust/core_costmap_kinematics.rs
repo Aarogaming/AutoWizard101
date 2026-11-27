@@ -9,7 +9,9 @@ use alloc::vec::Vec;
 use core::f64::consts::PI;
 use serde::{Deserialize, Serialize};
 
-use crate::costmap::{COST_FREE, COST_INSCRIBED_INFLATED, COST_LETHAL_OBSTACLE, Nav2Costmap, Vec2D};
+use crate::costmap::{
+    Nav2Costmap, Vec2D, COST_FREE, COST_INSCRIBED_INFLATED, COST_LETHAL_OBSTACLE,
+};
 use crate::steering::{Pose2D, SteeringCommand};
 
 /// Physical and kinematic limits for character movement.
@@ -81,8 +83,10 @@ impl KinematicLimits {
         let v_min = (cur_v - self.linear_deceleration * dt).clamp(0.0, max_v);
         let v_max = (cur_v + self.linear_acceleration * dt).clamp(0.0, max_v);
 
-        let w_min = (cur_w - self.angular_acceleration * dt).clamp(-self.max_angular_velocity, self.max_angular_velocity);
-        let w_max = (cur_w + self.angular_acceleration * dt).clamp(-self.max_angular_velocity, self.max_angular_velocity);
+        let w_min = (cur_w - self.angular_acceleration * dt)
+            .clamp(-self.max_angular_velocity, self.max_angular_velocity);
+        let w_max = (cur_w + self.angular_acceleration * dt)
+            .clamp(-self.max_angular_velocity, self.max_angular_velocity);
 
         (v_min, v_max, w_min, w_max)
     }
@@ -299,7 +303,8 @@ impl CostmapKinematicPlanner {
                     end_pose.x + stop_dist * end_pose.yaw_rad.cos(),
                     end_pose.y + stop_dist * end_pose.yaw_rad.sin(),
                 );
-                let terminal_cost = costmap.evaluate_cost(forward_check, trajectory.total_duration_s);
+                let terminal_cost =
+                    costmap.evaluate_cost(forward_check, trajectory.total_duration_s);
                 if terminal_cost >= COST_INSCRIBED_INFLATED {
                     is_lethal = true;
                 }
@@ -361,7 +366,9 @@ impl CostmapKinematicPlanner {
         }
 
         let control_window = (self.config.sim_dt_s * 5.0).max(0.5);
-        let (v_min, v_max, w_min, w_max) = self.limits.dynamic_window(current_v, current_w, control_window);
+        let (v_min, v_max, w_min, w_max) =
+            self.limits
+                .dynamic_window(current_v, current_w, control_window);
 
         let v_samples = self.config.v_samples.max(2);
         let w_samples = self.config.w_samples.max(3);
@@ -413,7 +420,8 @@ impl CostmapKinematicPlanner {
             self.evaluate_trajectory(fallback_traj, costmap, goal)
         });
 
-        let steering = self.trajectory_to_steering_command(&selected_eval.trajectory, current_pose, goal);
+        let steering =
+            self.trajectory_to_steering_command(&selected_eval.trajectory, current_pose, goal);
         (selected_eval, steering)
     }
 
@@ -489,7 +497,9 @@ pub fn normalize_angle(mut angle: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::costmap::{CostmapComposition, DynamicMobActor, FootprintInflation, ObstacleSegment};
+    use crate::costmap::{
+        CostmapComposition, DynamicMobActor, FootprintInflation, ObstacleSegment,
+    };
 
     #[test]
     fn test_kinematic_limits_and_stopping_distance() {
@@ -598,7 +608,10 @@ mod tests {
         let mut costmap = Nav2Costmap::new(footprint, CostmapComposition::Max);
 
         // Wall blocking x = 20 from y = -20 to y = 20
-        costmap.add_obstacle(ObstacleSegment::new(Vec2D::new(20.0, -20.0), Vec2D::new(20.0, 20.0)));
+        costmap.add_obstacle(ObstacleSegment::new(
+            Vec2D::new(20.0, -20.0),
+            Vec2D::new(20.0, 20.0),
+        ));
 
         let start = Pose2D::new(0.0, 0.0, 0.0);
         let goal = Vec2D::new(50.0, 0.0);

@@ -148,14 +148,16 @@ pub fn plan_speed_profile(
     }
     for i in 1..n {
         let ds = (arc[i] - arc[i - 1]).max(0.0);
-        let v_reach = (velocities[i - 1] * velocities[i - 1] + 2.0 * limits.linear_acceleration * ds).sqrt();
+        let v_reach =
+            (velocities[i - 1] * velocities[i - 1] + 2.0 * limits.linear_acceleration * ds).sqrt();
         velocities[i] = velocities[i].min(v_reach);
     }
 
     // Backward braking deceleration pass to stop cleanly on corners and final endpoint
     for i in (0..n.saturating_sub(1)).rev() {
         let ds = (arc[i + 1] - arc[i]).max(0.0);
-        let v_brake = (velocities[i + 1] * velocities[i + 1] + 2.0 * limits.linear_deceleration * ds).sqrt();
+        let v_brake =
+            (velocities[i + 1] * velocities[i + 1] + 2.0 * limits.linear_deceleration * ds).sqrt();
         velocities[i] = velocities[i].min(v_brake);
     }
 
@@ -164,7 +166,11 @@ pub fn plan_speed_profile(
         let u = (velocities[i] / max_v).clamp(0.0, 1.0);
         let s_curve_u = u * u * (3.0 - 2.0 * u);
         let shaped_v = s_curve_u * max_v;
-        let speed_scale = if i + 1 == n { 0.0 } else { s_curve_u.clamp(0.15, 1.0) };
+        let speed_scale = if i + 1 == n {
+            0.0
+        } else {
+            s_curve_u.clamp(0.15, 1.0)
+        };
         let lookahead = 12.0 + 0.8 * shaped_v;
         out.push(SpeedProfileSample {
             point: smoothed[i],
@@ -202,7 +208,9 @@ pub fn plan_corridor_speed_profile(
             || !wp.clearance.is_finite()
             || wp.clearance <= 0.0
         {
-            return Err("Corridor waypoints require finite coordinates and positive clearance".to_string());
+            return Err(
+                "Corridor waypoints require finite coordinates and positive clearance".to_string(),
+            );
         }
     }
 
@@ -265,7 +273,11 @@ pub fn plan_corridor_speed_profile(
     let mut curv = alloc::vec![0.0_f64; n];
     let mut vel = alloc::vec![max_v; n];
     for i in 1..n.saturating_sub(1) {
-        let k = curvature(barrier_points[i - 1], barrier_points[i], barrier_points[i + 1]);
+        let k = curvature(
+            barrier_points[i - 1],
+            barrier_points[i],
+            barrier_points[i + 1],
+        );
         curv[i] = k;
         if k > 1e-6 {
             vel[i] = vel[i].min(limits.max_angular_velocity / k);
@@ -277,11 +289,13 @@ pub fn plan_corridor_speed_profile(
     }
     for i in 1..n {
         let ds = (arc[i] - arc[i - 1]).max(0.0);
-        vel[i] = vel[i].min((vel[i - 1] * vel[i - 1] + 2.0 * limits.linear_acceleration * ds).sqrt());
+        vel[i] =
+            vel[i].min((vel[i - 1] * vel[i - 1] + 2.0 * limits.linear_acceleration * ds).sqrt());
     }
     for i in (0..n.saturating_sub(1)).rev() {
         let ds = (arc[i + 1] - arc[i]).max(0.0);
-        vel[i] = vel[i].min((vel[i + 1] * vel[i + 1] + 2.0 * limits.linear_deceleration * ds).sqrt());
+        vel[i] =
+            vel[i].min((vel[i + 1] * vel[i + 1] + 2.0 * limits.linear_deceleration * ds).sqrt());
     }
     for i in 0..n {
         let u = (vel[i] / max_v).clamp(0.0, 1.0);

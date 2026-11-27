@@ -86,7 +86,8 @@ impl QuestRouteSynthesizer {
             // Intra-zone: Direct path to target anchor
             waypoints.push(Vec2D::new(anchor.x, anchor.y));
             if let Some(pose) = current_pose {
-                total_cost = ((anchor.x - pose.x).powi(2) + (anchor.y - pose.y).powi(2)).sqrt() * 0.05;
+                total_cost =
+                    ((anchor.x - pose.x).powi(2) + (anchor.y - pose.y).powi(2)).sqrt() * 0.05;
             } else {
                 total_cost = 5.0;
             }

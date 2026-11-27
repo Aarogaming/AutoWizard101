@@ -12,6 +12,7 @@ extern crate alloc;
 pub mod audio_cue;
 pub mod autonomous_game_engine;
 pub mod bazaar_and_crafting_orchestrator;
+#[path = "../../../MaelstromNavigation/rust/w101_behavior_tree_w101.rs"]
 pub mod behavior_tree_w101;
 pub mod castle_housing_and_plot_engine;
 pub mod castle_magic_and_estate_orchestrator;
@@ -31,6 +32,7 @@ pub mod gardening_session_orchestrator;
 pub mod intent_decomposer;
 pub mod ladder_interlock_engine;
 pub mod minigame_domain;
+#[path = "../../../MaelstromNavigation/rust/w101_navigation_session_orchestrator.rs"]
 pub mod navigation_session_orchestrator;
 pub mod normalized_combat_layout;
 pub mod pet_and_cantrip_arbiter;
@@ -39,6 +41,7 @@ pub mod player_mimicry_card_synthesizer;
 pub mod quest_domain;
 pub mod quest_interpreter;
 pub mod quest_objective_executor;
+#[path = "../../../MaelstromNavigation/rust/w101_quest_route_synthesizer.rs"]
 pub mod quest_route_synthesizer;
 pub mod reagent_and_loot_collector;
 pub mod silver_chest_orchestrator;

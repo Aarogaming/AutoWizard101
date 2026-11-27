@@ -99,6 +99,16 @@ still governs every live run. Details and evidence: `docs/FULL_PROJECT_AUDIT_202
 - `python tools/check_desktop_package.py` is a read-only report on the missing backend tools in
   `scripts/build_desktop.ps1`. The packaging owner (not root) edits that script.
 
+## MaelstromNavigation Rust core (2026-11-27, integration branch)
+
+`maelstrom/nav-integration-check` holds a flat `MaelstromNavigation` Rust crate. It is the canonical
+home for waypoint/route geometry, direction influences, world candidates, pure pursuit, arrival,
+zone/connector planning, qualification, location join and exact arrival prompts. C# and Python
+navigation sources live under `MaelstromNavigation/bridge/` as compatibility callers; a C ABI
+(`mn_route_validate`, `mn_direction_heading`) lets both bridges prefer Rust when the DLL is
+available and fall back safely otherwise. All candidate facts remain caller-supplied; no live
+input or qualification is granted by this code.
+
 ## Evidence per run (relay rule 7)
 Command, exit code, log/report path, SHA-256 of artifacts. Receipt words that matter:
 `Completed`, `cleanupConfirmed: true`, `HookRestored: true`, `inputCount: 0` for look/watch,
