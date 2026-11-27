@@ -629,8 +629,8 @@
         "MaelstromNavigation/csharp/tests/RustWaypointParityTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/RustParity/waypoint-observations-v1.tsv",
         "crates/maelstrom-core/src/lib.rs",
-        "crates/maelstrom-core/src/waypoint_feedback.rs",
-        "crates/maelstrom-core/tests/waypoint_parity.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/waypoint_feedback.rs",
+        "MaelstromNavigation/rust/maelstrom-core/tests/waypoint_parity.rs",
         "docs/coordination/results/W101-RUST-WAYPOINT-RESUME-01.md"
       ],
       "notes": "Expose the pure Rust waypoint kernel; keep chronological freshness and attempt limits across interruptions. Replay identical inputs in both languages. Measure existing observation/planner durations in navigation receipts without additional reads.",
@@ -975,11 +975,11 @@
       "owner": "coordinator",
       "notes": "Implementation of opportunistic detour budget filter in costmap.rs (delta C equation, dual-corridor mob-aggro safety check) and Behavior Tree OpportunisticDetour leaf in behavior_tree.rs.",
       "owned_paths": [
-        "crates/maelstrom-core/src/costmap.rs",
-        "crates/maelstrom-core/src/behavior_tree.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/costmap.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/behavior_tree.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "crates/maelstrom-core/tests/costmap_tests.rs",
-        "crates/maelstrom-w101/tests/behavior_tree_w101_tests.rs",
+        "MaelstromNavigation/rust/maelstrom-core/tests/costmap_tests.rs",
+        "MaelstromNavigation/rust/maelstrom-w101/tests/behavior_tree_w101_tests.rs",
         "docs/coordination/results/W101-DETOUR-FILTER-CORE-02.md"
       ],
       "workstream_id": "CORE-TRANSITIONS",
@@ -1005,10 +1005,10 @@
       "owner": "coordinator",
       "notes": "Implementation of dynamic 3D spatial indexing (AABB3D, SpatialEntity3D, SpatialTree3D) in spatial_index.rs, O(log n) range and nearest neighbor queries, corridor clearance checking, and integration into Nav2Costmap in costmap.rs.",
       "owned_paths": [
-        "crates/maelstrom-core/src/spatial_index.rs",
-        "crates/maelstrom-core/src/costmap.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/spatial_index.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/costmap.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "crates/maelstrom-core/tests/costmap_tests.rs",
+        "MaelstromNavigation/rust/maelstrom-core/tests/costmap_tests.rs",
         "docs/coordination/results/W101-SPATIAL-INDEX-CORE-02.md"
       ],
       "workstream_id": "CORE-TRANSITIONS",
@@ -3335,8 +3335,8 @@
       "owner": "root/rust_audit",
       "state": "released",
       "owned_paths": [
-        "crates/maelstrom-core/src/waypoint_feedback.rs",
-        "crates/maelstrom-core/tests/waypoint_parity.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/waypoint_feedback.rs",
+        "MaelstromNavigation/rust/maelstrom-core/tests/waypoint_parity.rs",
         "MaelstromNavigation/csharp/tests/RustWaypointParityTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/RustParity/waypoint-observations-v1.tsv",
         "docs/coordination/results/RUST-WAYPOINT-CONFORMANCE-34.md"
@@ -5791,9 +5791,9 @@
       "owner": "coordinator",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "crates/maelstrom-core/src/costmap.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/costmap.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "crates/maelstrom-core/tests/costmap_tests.rs",
+        "MaelstromNavigation/rust/maelstrom-core/tests/costmap_tests.rs",
         "docs/coordination/results/W101-COSTMAP-01.md"
       ],
       "notes": "Owner-directed 2026-11-18: implement pure Rust Nav2-style 3-layer costmap in crates/maelstrom-core/src/costmap.rs (Static Mesh Layer, Inscribed/Inflation Clearance Layer, Time-Projected Dynamic Mob Potential Field Layer). Evaluates predicted enemy positions at player arrival time t + delta_t to prevent pathing into incoming patrols. Pure mathematical implementation, zero stubs, full test coverage. AUTHORITY: source edits on owned paths plus offline build/test in serialized slot. NOT AUTHORIZED: live hooks, input dispatch, installed file writes, network, new dependencies, touching other claims.",
@@ -5820,8 +5820,8 @@
       "owner": "coordinator",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "crates/maelstrom-core/src/costmap.rs",
-        "crates/maelstrom-core/tests/costmap_tests.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/costmap.rs",
+        "MaelstromNavigation/rust/maelstrom-core/tests/costmap_tests.rs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FactsMapper.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FactsCycle.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101FactsMapperTests.cs",
@@ -5836,8 +5836,8 @@
       "owner": "coordinator",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "crates/maelstrom-core/src/costmap.rs",
-        "crates/maelstrom-core/tests/costmap_tests.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/costmap.rs",
+        "MaelstromNavigation/rust/maelstrom-core/tests/costmap_tests.rs",
         "docs/coordination/results/W101-ZONE-COSTMAP-02.md"
       ],
       "notes": "Owner-directed 2026-11-18: implement Phase 2 Zone Asset Ingestion Bridge in crates/maelstrom-core/src/costmap.rs. Implements ZoneNavMesh parser for binary zone.nav wire format (header preservation, coordinate decoding, vertex gap handling, edge extraction), integrates costmap evaluation into graph edge weights (dynamic mob threat avoidance on nav paths), and verifies with unit/integration tests and adversarial self-audit. AUTHORITY: source edits on the 3 owned paths plus build/test in serialized slot. NOT AUTHORIZED: live hooks, input dispatch, touching other agents' claims.",
@@ -5864,9 +5864,9 @@
       "owner": "coordinator",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "crates/maelstrom-core/src/behavior_tree.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/behavior_tree.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "crates/maelstrom-w101/tests/behavior_tree_w101_tests.rs",
+        "MaelstromNavigation/rust/maelstrom-w101/tests/behavior_tree_w101_tests.rs",
         "docs/coordination/results/W101-BEHAVIOR-TREE-02.md"
       ],
       "notes": "Owner-directed 2026-11-18: implement Option 2 - Native Behavior Tree Engine in crates/maelstrom-core/src/behavior_tree.rs. Implements BtStatus (Success, Failure, Running), BtNode trait (tick, reset), Composites (Selector, Sequence, Parallel), Decorators (Inverter, Retry, ForceSuccess, ForceFailure), Leaves (ConditionNode, ActionNode), and typed Blackboard for W101 state facts. Implements priority preemption (Combat > Vital Recovery > Stuck Recovery > Quest Navigation > Idle), unit tests, and integration tests with Red Team/Blue Team adversarial verification. AUTHORITY: source edits on the 4 owned paths plus build/test in serialized slot. NOT AUTHORIZED: live hooks, input dispatch, touching other agents' claims.",
@@ -5878,9 +5878,9 @@
       "owner": "coordinator",
       "workstream_id": "W101-NAVIGATION",
       "owned_paths": [
-        "crates/maelstrom-core/src/steering.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/steering.rs",
         "crates/maelstrom-core/src/lib.rs",
-        "crates/maelstrom-core/tests/steering_tests.rs",
+        "MaelstromNavigation/rust/maelstrom-core/tests/steering_tests.rs",
         "docs/coordination/results/W101-STEERING-01.md"
       ],
       "notes": "Owner-directed 2026-11-18: implement Option 1 - Local Steering Controller & Odometry Watchdog in crates/maelstrom-core/src/steering.rs. Implements Pure Pursuit lookahead path tracking, curvature-bounded steering pulse calculations (W, A, D duration in ms), humanized continuous curved trajectories, and odometry stall detector (delta pos < epsilon over >1.5s) triggering multi-stage unstuck maneuver (reverse, lateral turn, replan). AUTHORITY: source edits on the 4 owned paths plus build/test in serialized slot. NOT AUTHORIZED: live hooks, input dispatch, touching other agents' claims.",
@@ -6624,9 +6624,9 @@
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
-        "crates/maelstrom-w101/tests/navigation_parity_tests.rs"
+        "docs/coordination/results/RUST-CONFORMANCE-32.md"
       ],
-      "notes": "2026-11-25: phase 5 Rust orchestrator parity replay (arrival, combat preemption, mob hazard); 3/3 tests, workspace check clean. AUTHORITY: offline parity evidence. NOT AUTHORIZED: live movement."
+      "notes": "2026-11-25: phase 5 Rust orchestrator parity replay (arrival, combat preemption, mob hazard); 3/3 tests, workspace check clean. AUTHORITY: offline parity evidence. NOT AUTHORIZED: live movement. Rust implementation/test paths transferred to NAV-CONSOLIDATION-RS-01."
     },
     {
       "task_id": "MAELSTROM-DOCTRINE-01",
@@ -6660,10 +6660,9 @@
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
-        "docs/ROBOTICS_PATH_SMOOTHING.md",
-        "crates/maelstrom-core/src/spline_path.rs"
+        "docs/ROBOTICS_PATH_SMOOTHING.md"
       ],
-      "notes": "2026-11-26: Catmull-Rom waypoint sampler + curvature guard; 3/3 tests, workspace check clean. AUTHORITY: candidate geometry. NOT AUTHORIZED: clearance claims, live movement."
+      "notes": "2026-11-26: Catmull-Rom waypoint sampler + curvature guard; 3/3 tests, workspace check clean. AUTHORITY: candidate geometry. NOT AUTHORIZED: clearance claims, live movement. Rust implementation/test paths transferred to NAV-CONSOLIDATION-RS-01."
     },
     {
       "task_id": "MODERN-ENGINEERING-INVARIANTS-01",
@@ -6833,6 +6832,30 @@
         "MaelstromNavigation/csharp/tests/WorldRegistryReaderTests.cs"
       ],
       "notes": "Phase 2: C# navigation sources and tests physically moved to MaelstromNavigation/csharp with linked compile items; namespaces and callers unchanged. Build -warnaserror clean; 4354 tests passed with native FFI DLL present. Project files are coordinator-owned integration edits and are not claimed here."
+    },
+    {
+      "task_id": "NAV-CONSOLIDATION-RS-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "active",
+      "owned_paths": [
+        "MaelstromNavigation/rust/maelstrom-core/src/behavior_tree.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/costmap.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/costmap_kinematics.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/spatial_index.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/spline_path.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/steering.rs",
+        "MaelstromNavigation/rust/maelstrom-core/src/waypoint_feedback.rs",
+        "MaelstromNavigation/rust/maelstrom-core/tests/costmap_tests.rs",
+        "MaelstromNavigation/rust/maelstrom-core/tests/steering_tests.rs",
+        "MaelstromNavigation/rust/maelstrom-core/tests/waypoint_parity.rs",
+        "MaelstromNavigation/rust/maelstrom-w101/src/behavior_tree_w101.rs",
+        "MaelstromNavigation/rust/maelstrom-w101/src/navigation_session_orchestrator.rs",
+        "MaelstromNavigation/rust/maelstrom-w101/src/quest_route_synthesizer.rs",
+        "MaelstromNavigation/rust/maelstrom-w101/tests/behavior_tree_w101_tests.rs",
+        "MaelstromNavigation/rust/maelstrom-w101/tests/navigation_parity_tests.rs"
+      ],
+      "notes": "Phase 3: Rust navigation modules and tests physically moved to MaelstromNavigation/rust with #[path] and [[test]] links; crate paths unchanged. maelstrom-core tests green; maelstrom-w101 17/17 green with current main checkout fixes overlaid temporarily (HEAD alone has unrelated pre-existing compile errors). Cargo.toml/lib.rs are coordinator-owned integration edits."
     }
   ]
 }

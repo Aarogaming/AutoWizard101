@@ -2,7 +2,7 @@
 use maelstrom_core::waypoint_feedback::{WaypointFeedback, WaypointPose};
 use std::collections::HashSet;
 
-const CORPUS: &str = include_str!("../../../ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/RustParity/waypoint-observations-v1.tsv");
+const CORPUS: &str = include_str!("../../../../ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/RustParity/waypoint-observations-v1.tsv");
 
 fn number(value: &str) -> f64 {
     value.parse().expect("fixture number")

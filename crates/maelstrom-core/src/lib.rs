@@ -12,10 +12,13 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 pub use uuid::Uuid;
 
+#[path = "../../../MaelstromNavigation/rust/maelstrom-core/src/behavior_tree.rs"]
 pub mod behavior_tree;
 pub mod capability_token;
 pub mod combat_round;
+#[path = "../../../MaelstromNavigation/rust/maelstrom-core/src/costmap.rs"]
 pub mod costmap;
+#[path = "../../../MaelstromNavigation/rust/maelstrom-core/src/costmap_kinematics.rs"]
 pub mod costmap_kinematics;
 pub mod dispatch_supervisor;
 pub mod goap;
@@ -30,12 +33,16 @@ pub mod predictive_rollout;
 pub mod primitives;
 pub mod routine_graph;
 pub mod safety_veto;
+#[path = "../../../MaelstromNavigation/rust/maelstrom-core/src/spatial_index.rs"]
 pub mod spatial_index;
+#[path = "../../../MaelstromNavigation/rust/maelstrom-core/src/spline_path.rs"]
 pub mod spline_path;
+#[path = "../../../MaelstromNavigation/rust/maelstrom-core/src/steering.rs"]
 pub mod steering;
 pub mod trace_context;
 pub mod trajectory_streamer;
 pub mod viewport_grid;
+#[path = "../../../MaelstromNavigation/rust/maelstrom-core/src/waypoint_feedback.rs"]
 pub mod waypoint_feedback;
 
 pub use costmap_kinematics::{

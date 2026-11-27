@@ -19,8 +19,12 @@ shims so existing CLIs, docs and tests keep working without a flag day.
   moved to `csharp/`. Both `.csproj` files link the new paths; namespaces and callers are
   unchanged. Strict build clean; 4354/4354 committed tests passed once the native FFI DLL was
   placed in the isolated build output.
-- Phases 3–4 (Rust, docs) remain. Rust implementations stay in their crates until their own
-  claimed phase.
+- Phase 3: 10 Rust navigation modules and 5 test files moved to `rust/`; `#[path]` and `[[test]]`
+  links keep crate paths unchanged. `maelstrom-core` tests green; `maelstrom-w101` 17/17 green
+  when current main-checkout fixes are temporarily overlaid (HEAD alone has unrelated compile
+  errors in combat files, verified pre-existing). VM `DirectionField` stays in `maelstrom_vm.rs`
+  because it is inside a larger file; splitting it is a separate bounded task.
+- Phase 4 (docs) remains.
 - Nothing here grants movement authority. Candidate routes are offline evidence; the native
   challenger/host and the single input owner remain the admission authority.
 - Compatibility shims load the implementation with `importlib` under a distinct module name and

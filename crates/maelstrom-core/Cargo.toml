@@ -14,3 +14,15 @@ std = ["serde/std", "uuid/std"]
 
 [dev-dependencies]
 serde_json = { version = "1.0", features = ["alloc"] }
+
+[[test]]
+name = "steering_tests"
+path = "../../MaelstromNavigation/rust/maelstrom-core/tests/steering_tests.rs"
+
+[[test]]
+name = "waypoint_parity"
+path = "../../MaelstromNavigation/rust/maelstrom-core/tests/waypoint_parity.rs"
+
+[[test]]
+name = "costmap_tests"
+path = "../../MaelstromNavigation/rust/maelstrom-core/tests/costmap_tests.rs"

@@ -108,11 +108,8 @@ pub struct NavigationSessionOrchestrator {
 impl NavigationSessionOrchestrator {
     /// Creates a new `NavigationSessionOrchestrator`.
     pub fn new(config: NavigationOrchestratorConfig) -> Self {
-        let controller = PurePursuitController::new(
-            config.lookahead_distance,
-            3.0,
-            config.waypoint_tolerance,
-        );
+        let controller =
+            PurePursuitController::new(config.lookahead_distance, 3.0, config.waypoint_tolerance);
         let streamer = LocomotionStreamer::new();
 
         Self {
@@ -396,7 +393,8 @@ mod tests {
 
     #[test]
     fn test_navigation_initialization_and_idle() {
-        let orchestrator = NavigationSessionOrchestrator::new(NavigationOrchestratorConfig::default());
+        let orchestrator =
+            NavigationSessionOrchestrator::new(NavigationOrchestratorConfig::default());
         assert_eq!(orchestrator.phase(), NavigationPhase::Idle);
         assert_eq!(orchestrator.current_waypoint_index(), 0);
         assert!(!orchestrator.is_arrived());
@@ -405,7 +403,8 @@ mod tests {
     #[test]
     fn test_set_path_and_waypoint_advancement() {
         let supervisor = setup_test_supervisor();
-        let mut orchestrator = NavigationSessionOrchestrator::new(NavigationOrchestratorConfig::default());
+        let mut orchestrator =
+            NavigationSessionOrchestrator::new(NavigationOrchestratorConfig::default());
 
         let path = vec![
             Vec2D::new(0.0, 50.0),
@@ -443,7 +442,8 @@ mod tests {
     #[test]
     fn test_combat_interruption_releases_all_keys() {
         let supervisor = setup_test_supervisor();
-        let mut orchestrator = NavigationSessionOrchestrator::new(NavigationOrchestratorConfig::default());
+        let mut orchestrator =
+            NavigationSessionOrchestrator::new(NavigationOrchestratorConfig::default());
 
         let path = vec![Vec2D::new(100.0, 100.0)];
         orchestrator.set_path(path, 0.0);
@@ -457,13 +457,17 @@ mod tests {
         assert_eq!(step_combat.phase, NavigationPhase::InterruptedByCombat);
         // Emergency key releases must be emitted
         assert!(!step_combat.events.is_empty());
-        assert!(step_combat.events.iter().any(|e| matches!(e, InputEvent::KeyUp { .. })));
+        assert!(step_combat
+            .events
+            .iter()
+            .any(|e| matches!(e, InputEvent::KeyUp { .. })));
     }
 
     #[test]
     fn test_odometry_watchdog_unstuck_trigger() {
         let supervisor = setup_test_supervisor();
-        let mut orchestrator = NavigationSessionOrchestrator::new(NavigationOrchestratorConfig::default());
+        let mut orchestrator =
+            NavigationSessionOrchestrator::new(NavigationOrchestratorConfig::default());
 
         let path = vec![Vec2D::new(0.0, 100.0)];
         orchestrator.set_path(path, 0.0);
@@ -477,13 +481,17 @@ mod tests {
         assert_eq!(step_stalled.phase, NavigationPhase::RecoveringStall);
 
         // Recovery maneuver should pulse Reverse ('S': 0x53) and TurnRight ('D': 0x44)
-        assert!(step_stalled.events.iter().any(|e| matches!(e, InputEvent::KeyDown { key_code: 0x53 })));
+        assert!(step_stalled
+            .events
+            .iter()
+            .any(|e| matches!(e, InputEvent::KeyDown { key_code: 0x53 })));
     }
 
     #[test]
     fn test_dynamic_hazard_deflection() {
         let supervisor = setup_test_supervisor();
-        let mut orchestrator = NavigationSessionOrchestrator::new(NavigationOrchestratorConfig::default());
+        let mut orchestrator =
+            NavigationSessionOrchestrator::new(NavigationOrchestratorConfig::default());
 
         let path = vec![Vec2D::new(0.0, 100.0)];
         orchestrator.set_path(path, 0.0);
