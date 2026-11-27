@@ -1036,7 +1036,7 @@ public class MaelstromUnifiedHostTests
     }
 
     [Fact]
-    public void OnboardingRegistry_SaveAndLoadPack_PersistsAnchorsTemplatesAndRoutes()
+    public async Task OnboardingRegistry_SaveAndLoadPack_PersistsAnchorsTemplatesAndRoutes()
     {
         var packDir = Path.Combine(Path.GetTempPath(), "maelstrom-pack-" + Guid.NewGuid().ToString("N"));
         try
@@ -1072,6 +1072,20 @@ public class MaelstromUnifiedHostTests
             Assert.NotNull(loaded);
             Assert.True(restoredAnchors.TryGet("generic-rpg", "attack", out _));
             Assert.True(restoredAnchors.TryGetDistilledTemplate("generic-rpg", "attack", out _));
+
+            // Also verify onboard.save-pack / onboard.load-pack via MaelstromCapabilityRouter
+            using var hub = new ProjectMaelstrom.Data.MaelstromDataHub(new ProjectMaelstrom.Vision.MaelstromVisionEngine(anchors: anchors));
+            var router = new ProjectMaelstrom.Routing.MaelstromCapabilityRouter(hub);
+            var saveCap = await router.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest(
+                "onboard.save-pack", Context: "generic-rpg", AssetDirectory: packDir));
+            Assert.True(saveCap.Executed);
+
+            using var hub2 = new ProjectMaelstrom.Data.MaelstromDataHub();
+            var router2 = new ProjectMaelstrom.Routing.MaelstromCapabilityRouter(hub2);
+            var loadCap = await router2.DispatchAsync(new ProjectMaelstrom.Routing.CapabilityRequest(
+                "onboard.load-pack", Context: "generic-rpg", AssetDirectory: packDir));
+            Assert.True(loadCap.Executed);
+            Assert.True(hub2.Vision.Anchors.TryGet("generic-rpg", "attack", out _));
         }
         finally
         {

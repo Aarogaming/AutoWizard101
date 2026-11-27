@@ -139,6 +139,14 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("onboard.anchor", "Onboarding", false, "Normalize a fixed-resolution pixel coordinate and optionally distill a Tier 2 patch."),
             (req, borrow, _, _) => Task.FromResult(RouteOnboardAnchor(req, borrow)));
+
+        Registry.Register(
+            new("onboard.save-pack", "Onboarding", false, "Persist onboarded routes, anchors, templates, and capability names to a pack directory."),
+            (req, borrow, _, _) => Task.FromResult(RouteSavePack(req, borrow)));
+
+        Registry.Register(
+            new("onboard.load-pack", "Onboarding", false, "Load a saved game pack manifest and templates into ContextAnchorRegistry."),
+            (req, borrow, _, _) => Task.FromResult(RouteLoadPack(req, borrow)));
     }
 
     internal async Task<CapabilityOutcome> DispatchAsync(CapabilityRequest request, CancellationToken token = default)
@@ -239,6 +247,24 @@ internal sealed class MaelstromCapabilityRouter
         var norm = OnboardingRegistry.AddAnchor(
             req.Context, req.Label, res, pt, _hub.Vision.Anchors, req.Frame, borrow.TransitionEpoch);
         return new(true, req.Capability, "onboarded-anchor", _hub.Borrow(), norm);
+    }
+
+    private CapabilityOutcome RouteSavePack(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.AssetDirectory))
+            return new(false, req.Capability, "missing-pack-directory", borrow);
+        var manifest = OnboardingRegistry.SavePack(req.AssetDirectory, req.Context, _hub.Vision.Anchors, Registry);
+        return new(true, req.Capability, $"saved-pack:{manifest.Anchors.Count}-anchors", _hub.Borrow(), manifest);
+    }
+
+    private CapabilityOutcome RouteLoadPack(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.AssetDirectory))
+            return new(false, req.Capability, "missing-pack-directory", borrow);
+        var manifest = OnboardingRegistry.LoadPack(req.AssetDirectory, _hub.Vision.Anchors);
+        return manifest is null
+            ? new(false, req.Capability, "pack-not-found", borrow)
+            : new(true, req.Capability, $"loaded-pack:{manifest.Anchors.Count}-anchors", _hub.Borrow(), manifest);
     }
 
     private CapabilityOutcome RouteLearnDistill(CapabilityRequest req, DataBorrow borrow)
