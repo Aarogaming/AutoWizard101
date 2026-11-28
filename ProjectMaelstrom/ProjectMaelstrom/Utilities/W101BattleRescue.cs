@@ -5,6 +5,8 @@ namespace ProjectMaelstrom.Utilities;
 /// <summary>Opt-in Battle card for handing an encounter already in progress to the existing turn runner.</summary>
 internal static class W101BattleRescue
 {
+    internal const string Id = "w101.battle-rescue";
+
     internal sealed record Encounter(string Duel, string Wizard)
     {
         internal bool Contains(W101CombatSnapshot read) =>
@@ -62,19 +64,26 @@ internal static class W101BattleRescue
             fields.Cards.Any(card => card.CheckedCandidate == true) ? W101CombatPhase.Targeting : null;
     }
 
+    internal static OperationRequest PrepareRequest(WizwalkerSession session, WizwalkerLaunch launch, int seconds,
+        string? reviewer, W101UiTreeRuntime? validation = null)
+    {
+        if (seconds is < 1 or > 600) throw new InvalidDataException("Battle rescue requires a 1–600 second budget.");
+        var admission = W101UiTreeOperation.PrepareObservation(session, launch, true, 3, validation, includeCombatContext: true);
+        var pins = new Dictionary<string, string>(admission.Pins, StringComparer.OrdinalIgnoreCase);
+        if (reviewer is not null) pins[reviewer] = GameExperiments.Digest(reviewer);
+        return OperationRequestSnapshot.Freeze(admission with { Operation = Id, Version = "1",
+            Target = ModuleOwnedInput.TargetId(session.Target.Window), TimeoutSeconds = seconds + 10,
+            WritesGame = true, PersistentFocusWait = true, Pins = pins });
+    }
+
     internal static PreparedDeckJob Prepare(JobCardSpec card, WizwalkerSession session, WizwalkerLaunch launch,
         Encounter encounter, Func<string?> readKnowledge)
     {
-        // Use the observer's own dependency pins and the same scheduler lease throughout the handoff.
-        var admission = W101UiTreeOperation.PrepareObservation(session, launch, true, 3, includeCombatContext: true);
-        var pins = new Dictionary<string, string>(admission.Pins, StringComparer.OrdinalIgnoreCase);
-        var reviewer = File.Exists(W101CombatLogReplay.LocalReviewer) ? W101CombatLogReplay.LocalReviewer : null;
-        if (reviewer is not null) pins[reviewer] = GameExperiments.Digest(reviewer);
         var settings = card.Settings ?? throw new InvalidDataException("Rescue card settings are missing.");
         var turns = int.Parse(settings.GetValueOrDefault("maxTurns", "6"), System.Globalization.CultureInfo.InvariantCulture);
         var seconds = int.Parse(settings.GetValueOrDefault("timeoutSeconds", "180"), System.Globalization.CultureInfo.InvariantCulture);
-        var request = OperationRequestSnapshot.Freeze(admission with { Operation = "w101.battle-rescue", Version = "1",
-            TimeoutSeconds = seconds + 10, WritesGame = true, PersistentFocusWait = true, Pins = pins });
+        var reviewer = File.Exists(W101CombatLogReplay.LocalReviewer) ? W101CombatLogReplay.LocalReviewer : null;
+        var request = PrepareRequest(session, launch, seconds, reviewer);
         return new(request, async (owner, token) =>
         {
             var target = session.Target;
@@ -89,7 +98,7 @@ internal static class W101BattleRescue
                 Path.Combine(owner.Directory, $"battle-resume-{++resumes:D2}"), token), allowEncounterRecovery: false);
             var battle = W101CombatBattleOperation.Prepare(target, true, runtime,
                 new(MaximumTurns: turns, TimeoutSeconds: seconds, TurnLimits: new(TimeoutSeconds: Math.Min(90, seconds),
-                    MaximumAgeMilliseconds: 2000)), pins, encounter.Contains);
+                    MaximumAgeMilliseconds: 2000)), request.Pins, encounter.Contains);
             GameExperiments.WriteAtomic(Path.Combine(owner.Directory, "rescue-binding.json"),
                 new { encounter.Duel, encounter.Wizard, initialRoundRequired = false });
             return await battle.Execute(owner, token).ConfigureAwait(false);

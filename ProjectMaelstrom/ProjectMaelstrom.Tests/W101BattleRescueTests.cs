@@ -68,6 +68,51 @@ public sealed class W101BattleRescueTests
         Assert.True(routine.WritesGame(card));
     }
 
+    [Fact]
+    public void RescueAndVisitPrepareTheControlScopeTargetWhileRescueKeepsObserverPins()
+    {
+        var directory = Directory.CreateTempSubdirectory("battle-rescue-admission-");
+        try
+        {
+            string Fixture(string name)
+            {
+                var path = Path.Combine(directory.FullName, name);
+                File.WriteAllText(path, "inert fixture");
+                return path;
+            }
+            var image = Fixture("WizardGraphicalClient.exe");
+            var target = new WizwalkerTarget(123, 42, 100, "WizardGraphicalClient", image, GameExperiments.Digest(image));
+            var session = new WizwalkerSession(target, true);
+            var launch = new WizwalkerLaunch(Fixture("python.exe"), Fixture("w101_ui_tree.py"), directory.FullName);
+            Fixture(W101UiTreeOperation.CommonHelperFileName);
+            Fixture("wizwalker_adapter.py");
+            Fixture("w101_combat_reader.py");
+            Fixture("w101_duel_reader.py");
+            var validation = new W101UiTreeRuntime(_ => true, (_, _, _, _) => throw new InvalidOperationException("Observation not requested."));
+            var observation = W101UiTreeOperation.PrepareObservation(session, launch, true, 3, validation, includeCombatContext: true);
+            var rescue = W101BattleRescue.PrepareRequest(session, launch, 45, null, validation);
+            var approach = W101NavigationProbe.Prepare(session, launch, true, "W", 100,
+                validation: new WizwalkerRuntime(_ => true, (_, _, _, _) => throw new InvalidOperationException("Movement not requested.")));
+            var visit = approach.Request with { Operation = W101LiveBattleVisit.Id };
+
+            Assert.Equal(W101BattleRescue.Id, rescue.Operation);
+            Assert.Equal(55, rescue.TimeoutSeconds);
+            Assert.True(rescue.WritesGame);
+            Assert.True(rescue.PersistentFocusWait);
+            Assert.Equal(observation.Pins.Count, rescue.Pins.Count);
+            Assert.All(observation.Pins, pin => Assert.Equal(pin.Value, rescue.Pins[pin.Key]));
+            foreach (var request in new[] { rescue, visit })
+            {
+                Assert.Equal(ModuleOwnedInput.TargetId(target.Window), request.Target);
+                Assert.True(W101CombatInput.MatchesOwnerTarget(request, target));
+                Assert.False(W101CombatInput.MatchesOwnerTarget(request with { Target = observation.Target }, target));
+                Assert.False(W101CombatInput.MatchesOwnerTarget(request with { Operation = "test.other" }, target));
+                Assert.False(W101CombatInput.MatchesOwnerTarget(request, target with { StartedUtcTicks = 101 }));
+            }
+        }
+        finally { directory.Delete(true); }
+    }
+
     [Theory]
     [InlineData(0, false)]
     [InlineData(150, true)]

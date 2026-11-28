@@ -64,14 +64,18 @@ internal sealed class W101CombatInput
         Func<bool> ready, CancellationToken token)
     {
         var discard = proposal.ActionId == W101CombatTurnOperation.DiscardCard;
+        var rescue = context.Request.Operation == W101BattleRescue.Id;
         bool Owned() => !token.IsCancellationRequested && context.Request.WritesGame && !context.Request.DelegatedInput &&
-            MatchesOwnerTarget(context.Request, _target) && context.Input is { CanDispatch: true } &&
-            ReferenceEquals(context.Input, GameInputLease.Current);
+            MatchesOwnerTarget(context.Request, _target) && context.Input is { CanDispatch: true } lease &&
+            ReferenceEquals(lease, GameInputLease.Current) && (_foreground is null ||
+                lease.Owner == context.Request.Operation && AllowsForegroundClick(lease.Owner, discard));
         bool Ready() => Owned() && ready() && _runtime.IsCurrent(_target) &&
             _runtime.ClientSize(_target) == _clientSize && double.IsFinite(_runtime.Clock());
 
         // Keep malformed/replayed proposals from reaching even the transport seam.
         if (!ValidProposal(proposal) || !TryMapCenter(proposal.Control.Bounds, _clientSize, out var point) ||
+            rescue && (_foreground is null || proposal.ActionId is not (W101CombatTurnOperation.SelectCard or
+                W101CombatTurnOperation.SelectTarget or W101CombatTurnOperation.Pass)) ||
             proposal.ActionId == W101CombatTurnOperation.Flee && context.Request.Operation != W101LiveBattleVisit.Id ||
             discard && (_foreground is null || context.Request.Operation != W101LiveBattleVisit.Id ||
                 context.Input?.Owner != W101LiveBattleVisit.Id || context.Request.Target != ModuleOwnedInput.TargetId(_target.Window)) ||
@@ -92,7 +96,7 @@ internal sealed class W101CombatInput
                 released = result.InputReleased;
                 if (!released && context.Input?.RecoveryRequired != true) RequireRecovery(context);
                 GameExperiments.WriteAtomic(Path.Combine(context.Directory, $"combat-foreground-{_used.Count:D2}.json"), result);
-                if (discard || result.InputAttempted || !released || !Ready())
+                if (rescue || discard || result.InputAttempted || !released || !Ready())
                     return Receipt(proposal, result.Accepted && released, released);
                 // The foreground path verified that it never sent a mouse down.
                 // The same fresh proposal may use the addressed path once.
@@ -136,9 +140,13 @@ internal sealed class W101CombatInput
             _ => false
         });
 
+    internal static bool AllowsForegroundClick(string owner, bool discard) =>
+        owner == W101LiveBattleVisit.Id || owner == W101BattleRescue.Id && !discard;
+
     internal static bool MatchesOwnerTarget(OperationRequest request, WizwalkerTarget target) =>
-        request.Target == W101QuestStep.TargetBinding(target) ||
-        request.Operation == W101LiveBattleVisit.Id && request.Target == ModuleOwnedInput.TargetId(target.Window);
+        request.Operation is W101LiveBattleVisit.Id or W101BattleRescue.Id
+            ? request.Target == ModuleOwnedInput.TargetId(target.Window)
+            : request.Target == W101QuestStep.TargetBinding(target);
 
     /// <summary>Map the control center into the exact client raster. Client pixels
     /// are [0,width) × [0,height); normalized 1 is the outer edge, never width itself.

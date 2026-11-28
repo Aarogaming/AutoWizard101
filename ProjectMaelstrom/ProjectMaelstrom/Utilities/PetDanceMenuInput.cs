@@ -103,7 +103,7 @@ internal sealed class PetDanceMenuInput(nuint tag)
         bool discard, Func<bool> ready, CancellationToken token)
     {
         var owner = GameInputLease.Current;
-        if (owner is not { CanDispatch: true, Owner: W101LiveBattleVisit.Id } ||
+        if (owner is not { CanDispatch: true } || !W101CombatInput.AllowsForegroundClick(owner.Owner, discard) ||
             !TryGetBounds(target, out _, out var client) || client.Size != geometry ||
             !new Rectangle(Point.Empty, geometry).Contains(point) ||
             MoveTo(new Point(client.Left + point.X, client.Top + point.Y)) is not { } move ||

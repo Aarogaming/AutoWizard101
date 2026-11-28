@@ -24,6 +24,99 @@ public sealed class W101CombatInputTests : IDisposable
             }
         };
     }
+
+    [Theory]
+    [InlineData(W101LiveBattleVisit.Id, W101CombatTurnOperation.SelectCard)]
+    [InlineData(W101BattleRescue.Id, W101CombatTurnOperation.SelectCard)]
+    [InlineData(W101BattleRescue.Id, W101CombatTurnOperation.SelectTarget)]
+    [InlineData(W101BattleRescue.Id, W101CombatTurnOperation.Pass)]
+    public async Task ForegroundBattleActionUsesMatchingOperationAndCurrentLease(string operation, string action)
+    {
+        using var lease = GameInputLease.Acquire(operation, _root);
+        using var scope = GameInputLease.EnterScope(lease);
+        var visit = VisitContext(lease);
+        var owner = visit with { Request = visit.Request with { Operation = operation } };
+        var proposal = Proposal();
+        var role = action switch
+        {
+            W101CombatTurnOperation.SelectTarget => W101CombatControlRole.Enemy,
+            W101CombatTurnOperation.Pass => W101CombatControlRole.Pass,
+            _ => W101CombatControlRole.Card
+        };
+        proposal = proposal with { ActionId = action, Control = proposal.Control with { Role = role, Alive = true } };
+        var foregroundClicks = 0;
+        var input = Input((_, _, _) => throw new InvalidOperationException("Unexpected addressed click."),
+            foreground: (_, discard, ready, _) =>
+            {
+                foregroundClicks++;
+                Assert.False(discard);
+                Assert.True(ready());
+                return Task.FromResult(new PetDanceMenuReceipt(true, true, "accepted", true));
+            });
+
+        var receipt = await input.DispatchAsync(proposal, owner, () => true, default);
+
+        Assert.True(receipt.Accepted && receipt.InputReleased);
+        Assert.Equal(1, foregroundClicks);
+        Assert.False((await input.DispatchAsync(proposal, owner, () => true, default)).Accepted);
+        Assert.Equal(1, foregroundClicks);
+    }
+
+    [Theory]
+    [InlineData(W101BattleRescue.Id, W101LiveBattleVisit.Id)]
+    [InlineData(W101LiveBattleVisit.Id, W101BattleRescue.Id)]
+    [InlineData(W101BattleRescue.Id, "arbitrary-owner")]
+    [InlineData("arbitrary-owner", "arbitrary-owner")]
+    public async Task AnotherOwnerCannotBorrowAForegroundBattleClick(string operation, string leaseOwner)
+    {
+        using var lease = GameInputLease.Acquire(leaseOwner, _root);
+        using var scope = GameInputLease.EnterScope(lease);
+        var visit = VisitContext(lease);
+        var owner = visit with { Request = visit.Request with { Operation = operation } };
+        int calls = 0;
+        var input = Input((_, _, _) => { calls++; return true; }, foreground: (_, _, _, _) =>
+        {
+            calls++;
+            return Task.FromResult(new PetDanceMenuReceipt(true, true, "accepted", true));
+        });
+
+        var receipt = await input.DispatchAsync(Proposal(), owner, () => true, default);
+
+        Assert.False(receipt.Accepted);
+        Assert.True(receipt.InputReleased);
+        Assert.Equal(0, calls);
+    }
+
+    [Theory]
+    [InlineData(W101CombatTurnOperation.DiscardCard, true, 0)]
+    [InlineData(W101CombatTurnOperation.Flee, true, 0)]
+    [InlineData(W101CombatTurnOperation.EnchantCard, true, 0)]
+    [InlineData(W101CombatTurnOperation.ApplyEnchant, true, 0)]
+    [InlineData(W101CombatTurnOperation.SelectCard, false, 0)]
+    [InlineData(W101CombatTurnOperation.SelectCard, true, 1)]
+    public async Task RescueSendsOnlyAdmittedForegroundActionsAndNeverFallsBack(string action, bool hasForeground, int expectedAttempts)
+    {
+        using var lease = GameInputLease.Acquire(W101BattleRescue.Id, _root);
+        using var scope = GameInputLease.EnterScope(lease);
+        var visit = VisitContext(lease);
+        var owner = visit with { Request = visit.Request with { Operation = W101BattleRescue.Id } };
+        var proposal = Proposal() with { ActionId = action };
+        if (action == W101CombatTurnOperation.Flee) proposal = proposal with { Control = proposal.Control with { Role = W101CombatControlRole.Flee } };
+        int attempts = 0, addressed = 0;
+        var input = Input((_, _, _) => { addressed++; return true; }, foreground: hasForeground ? (_, _, _, _) =>
+        {
+            attempts++;
+            return Task.FromResult(new PetDanceMenuReceipt(false, true, "no-press", false));
+        } : null);
+
+        var receipt = await input.DispatchAsync(proposal, owner, () => true, default);
+
+        Assert.False(receipt.Accepted);
+        Assert.True(receipt.InputReleased);
+        Assert.Equal(expectedAttempts, attempts);
+        Assert.Equal(0, addressed);
+    }
+
     private W101CombatInput Input(Func<WizwalkerTarget, Point, bool, bool> send,
         Func<WizwalkerTarget, bool>? current = null, Func<WizwalkerTarget, Size>? geometry = null,
         Func<int, CancellationToken, Task>? delay = null, W101CombatForegroundClick? foreground = null) => new(_target, "geometry1", Geometry,
