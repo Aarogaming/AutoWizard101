@@ -77,7 +77,8 @@ internal sealed record W101ProgressionRuntime(
     Func<OperationContext, W101ProgressionDecisionView, W101ProgressionSessionState, CancellationToken, Task<OperationOutcome>> ExecuteStep,
     Func<double> Clock,
     Func<int, CancellationToken, Task> Delay,
-    MaelstromCapabilityRouter? Router = null);
+    MaelstromCapabilityRouter? Router = null,
+    MaelstromDataHub? Hub = null);
 
 /// <summary>
 /// Session supervisory mode per <c>AGENTS.md</c>:
@@ -164,33 +165,48 @@ internal static partial class W101ProgressionConductorOperation
     /// </summary>
     internal static string BuildProgressionRequestFromBorrow(DataBorrow borrow, W101ProgressionSessionState? session = null)
     {
-        session ??= new W101ProgressionSessionState();
+        session ??= HydrateSessionFromBorrow(borrow);
         var facts = borrow.LatestFacts?.Values;
 
-        int level = Math.Max(1, ReadIntFact(facts, "wizard.level") ?? 1);
-        int currentGold = Math.Max(0, ReadIntFact(facts, "gold.current") ?? 0);
+        int level = Math.Max(1, ReadIntFact(facts, "wizard.level") ?? borrow.ResourcesDomain?.WizardLevel ?? 1);
+        int currentGold = Math.Max(0, ReadIntFact(facts, "gold.current") ?? borrow.ResourcesDomain?.GoldCurrent ?? 0);
         int maxGold = Math.Max(50_000, session.MaxGold);
 
-        double healthRatio = ResolveRatio(facts, "health", "health.max", "health.percent", defaultRatio: 1.0);
-        double manaRatio = ResolveRatio(facts, "mana", "mana.max", "mana.percent", defaultRatio: 1.0);
-        int potions = Math.Max(0, (int)Math.Floor(ReadDoubleFact(facts, "potions") ?? 0.0));
+        double healthRatio = ResolveRatio(
+            facts,
+            "health",
+            "health.max",
+            "health.percent",
+            defaultRatio: borrow.ResourcesDomain?.HealthRatio ?? 1.0);
+        double manaRatio = ResolveRatio(
+            facts,
+            "mana",
+            "mana.max",
+            "mana.percent",
+            defaultRatio: borrow.ResourcesDomain?.ManaRatio ?? 1.0);
+        int potions = Math.Max(0, (int)Math.Floor(ReadDoubleFact(facts, "potions") ?? borrow.ResourcesDomain?.Potions ?? 0.0));
 
-        int backpackMax = Math.Max(1, ReadIntFact(facts, "inventory.capacity") ?? 80);
+        int backpackMax = Math.Max(1, ReadIntFact(facts, "inventory.capacity") ?? borrow.ResourcesDomain?.BackpackMax ?? 80);
         bool backpackFull = ReadBoolFact(facts, "inventory.full") ?? false;
         int backpackUsed = ReadIntFact(facts, "inventory")
-            ?? (backpackFull ? backpackMax : 0);
+            ?? (backpackFull ? backpackMax : (facts is null ? (borrow.ResourcesDomain?.BackpackUsed ?? 0) : 0));
 
-        bool dialogueOpen = ReadBoolFact(facts, "dialogue") ?? false;
+        bool dialogueOpen = ReadBoolFact(facts, "dialogue") ?? borrow.ContextDomain?.DialogueOpen ?? false;
         bool nativeIdle = ReadBoolFact(facts, "nativeIdle") ?? false;
-        bool inCombat = borrow.MetaTags.Any(t => t.Equals("combat", StringComparison.OrdinalIgnoreCase) ||
+        bool inCombat = borrow.ContextDomain?.InCombat == true ||
+                        borrow.MetaTags.Any(t => t.Equals("combat", StringComparison.OrdinalIgnoreCase) ||
                                                  t.Equals("in_combat", StringComparison.OrdinalIgnoreCase));
-        bool inDungeon = borrow.MetaTags.Any(t => t.Equals("dungeon", StringComparison.OrdinalIgnoreCase) ||
+        bool inDungeon = borrow.ContextDomain?.InDungeonInstance == true ||
+                         borrow.MetaTags.Any(t => t.Equals("dungeon", StringComparison.OrdinalIgnoreCase) ||
                                                   t.Equals("instance", StringComparison.OrdinalIgnoreCase));
-        string? tutorialPrompt = borrow.MetaTags
+        string? tagTutorialPrompt = borrow.MetaTags
             .FirstOrDefault(t => t.StartsWith("tutorial:", StringComparison.OrdinalIgnoreCase))
             ?.Substring("tutorial:".Length);
-        bool tutorialActive = !string.IsNullOrWhiteSpace(tutorialPrompt) ||
-                              borrow.MetaTags.Any(t => t.Equals("tutorial", StringComparison.OrdinalIgnoreCase));
+        bool tutorialActive = !string.IsNullOrWhiteSpace(tagTutorialPrompt) ||
+                              borrow.MetaTags.Any(t => t.Equals("tutorial", StringComparison.OrdinalIgnoreCase)) ||
+                              borrow.ContextDomain?.TutorialActive == true;
+        string? tutorialPrompt = tagTutorialPrompt
+            ?? (tutorialActive ? borrow.ContextDomain?.TutorialPromptId : null);
 
         bool isSafeZone = nativeIdle ||
                           (borrow.Location is { } loc &&
@@ -199,7 +215,9 @@ internal static partial class W101ProgressionConductorOperation
                             loc.Contains("Bazaar", StringComparison.OrdinalIgnoreCase) ||
                             loc.Contains("Home", StringComparison.OrdinalIgnoreCase)));
 
-        object? activeQuest = BuildQuestFactFromFacts(facts, borrow.Location);
+        object? activeQuest = facts is not null
+            ? BuildQuestFactFromFacts(facts, borrow.Location)
+            : BuildQuestFactFromIntent(borrow.IntentDomain, borrow.Location);
 
         var contextObj = new
         {
@@ -268,7 +286,10 @@ internal static partial class W101ProgressionConductorOperation
     private sealed record SupervisorStepView(
         JsonElement SupervisorState,
         string State,
+        string Trigger,
         bool MayDispatch,
+        bool ExplicitLatch,
+        double QuietElapsedMs,
         double CountdownRemainingMs,
         string Reason);
 
@@ -320,10 +341,21 @@ internal static partial class W101ProgressionConductorOperation
             }
 
             string stateStr = snapEl.TryGetProperty("state", out var stEl) ? (stEl.GetString() ?? "Unknown") : "Unknown";
+            string triggerStr = snapEl.TryGetProperty("trigger", out var trEl) ? (trEl.GetString() ?? "None") : "None";
             bool mayDispatch = snapEl.TryGetProperty("may_dispatch", out var mdEl) && mdEl.ValueKind == JsonValueKind.True;
+            bool explicitLatch = snapEl.TryGetProperty("explicit_latch", out var elEl) && elEl.ValueKind == JsonValueKind.True;
+            double quietElapsedMs = snapEl.TryGetProperty("quiet_elapsed_ms", out var qeEl) && qeEl.TryGetDouble(out double qe) ? qe : 0.0;
             double countdownMs = snapEl.TryGetProperty("countdown_remaining_ms", out var cdEl) && cdEl.TryGetDouble(out double cd) ? cd : 0.0;
             string reasonStr = snapEl.TryGetProperty("reason", out var rsEl) ? (rsEl.GetString() ?? string.Empty) : string.Empty;
-            return new SupervisorStepView(supEl.Clone(), stateStr, mayDispatch, countdownMs, reasonStr);
+            return new SupervisorStepView(
+                supEl.Clone(),
+                stateStr,
+                triggerStr,
+                mayDispatch,
+                explicitLatch,
+                quietElapsedMs,
+                countdownMs,
+                reasonStr);
         }
         catch (JsonException)
         {
@@ -344,12 +376,139 @@ internal static partial class W101ProgressionConductorOperation
         var token = bounded.Token;
 
         var supervisory = limits.Supervisory ?? new W101SupervisoryOptions();
+        MaelstromDataHub? hub = runtime.Hub ?? runtime.Router?.Hub;
         double started = runtime.Clock();
         uint baseline = runtime.Activity();
         string reportPath = Path.Combine(context.Directory, "progression-conductor.json");
         var cycleRecords = new List<object>();
         var state = OperationState.Completed;
         string reason = "progression-cycle-budget-completed";
+        SupervisorStepView? lastSupervisorStep = null;
+
+        void SyncGovernance(SupervisorStepView? step, bool recoveryRequired)
+        {
+            hub?.PublishGovernance(g => g with
+            {
+                OperatingMode = supervisory.Mode == W101OperatingMode.Safe ? "Safe" : "Normal",
+                DispatchState = step?.State ?? g.DispatchState,
+                PauseTrigger = step?.Trigger ?? g.PauseTrigger,
+                MayDispatch = step?.MayDispatch ?? g.MayDispatch,
+                ExplicitLatch = step?.ExplicitLatch ?? g.ExplicitLatch,
+                QuietElapsedMs = step?.QuietElapsedMs ?? 0.0,
+                CountdownRemainingMs = step?.CountdownRemainingMs ?? 0.0,
+                RecoveryRequired = recoveryRequired,
+                RecoveryPhase = recoveryRequired ? "RecoveryRequired" : "IdleVerified",
+            });
+        }
+
+        void SyncInitialResourcesAndIntent()
+        {
+            if (hub is null)
+                return;
+
+            hub.PublishResources(r => r with
+            {
+                WizardSchool = NormalizeSchool(session.WizardSchool),
+                ActiveDeckTag = NormalizeDeckTag(session.ActiveDeckTag),
+                ActiveDeckCardCount = session.ActiveDeckCards.Count,
+                GearDamageBonus = Math.Max(0.0, session.GearDamageBonus),
+                ResistPercent = Math.Max(0.0, session.ResistPercent),
+                PiercePercent = Math.Max(0.0, session.PiercePercent),
+                CriticalRating = Math.Max(0.0, session.CriticalRating),
+                HasFeintTrained = session.HasFeintTrained || session.CompletedMilestones.Contains("TrainFeintLv26"),
+                HasSkyIronHasta = session.HasSkyIronHasta || session.CompletedMilestones.Contains("FarmSkyIronHastaLv30"),
+                HighestSunEnchantBonus = Math.Max(0, session.HighestSunEnchantBonus),
+                GoldMax = Math.Max(50_000, session.MaxGold),
+                CompletedMilestones = session.CompletedMilestones.OrderBy(m => m, StringComparer.Ordinal).ToArray(),
+            });
+
+            hub.PublishIntent(i => i with
+            {
+                TargetDeckTag = NormalizeDeckTag(session.ActiveDeckTag),
+                TargetEnemySchool = string.IsNullOrWhiteSpace(session.TargetEnemySchool)
+                    ? i.TargetEnemySchool
+                    : NormalizeSchool(session.TargetEnemySchool),
+                InMaintenanceDetour = session.InMaintenanceDetour,
+                DetourOriginZone = session.ActiveDetourBookmark?.OriginZone,
+                DetourOriginXyz = session.ActiveDetourBookmark is { } bm ? [bm.OriginX, bm.OriginY, bm.OriginZ] : null,
+                DetourMarkPlaced = session.ActiveDetourBookmark?.MarkPlaced == true,
+                DetourReason = session.ActiveDetourBookmark?.Reason,
+                ActiveDungeonName = session.ActiveDungeonName,
+                CurrentDungeonFloor = session.CurrentDungeonFloor,
+                TotalDungeonFloors = Math.Max(1, session.TotalDungeonFloors),
+                CurrentDungeonFloorCleared = session.CurrentDungeonFloorCleared,
+                BlockedNavigationEdges = session.BlockedNavigationEdges.Select(e => new[] { e.From, e.To }).ToArray(),
+                ConsecutiveNavStalls = Math.Max(0, session.ConsecutiveNavStalls),
+            });
+        }
+
+        void SyncDecisionIntent(W101ProgressionDecisionView dec, DataBorrow borrow)
+        {
+            if (hub is null)
+                return;
+
+            var facts = borrow.LatestFacts?.Values;
+            var p = dec.ActionPayload;
+
+            string? questObjective = ReadStringFact(facts, "quest.objective");
+            string? questZone = ReadStringFact(facts, "quest.area");
+            string? questTarget = ReadStringFact(facts, "quest.target");
+            string? questAction = ReadStringFact(facts, "quest.action");
+
+            if (p.ValueKind == JsonValueKind.Object)
+            {
+                if (string.IsNullOrWhiteSpace(questZone) && p.TryGetProperty("zone", out var zEl) && zEl.ValueKind == JsonValueKind.String)
+                    questZone = zEl.GetString();
+                if (string.IsNullOrWhiteSpace(questZone) && p.TryGetProperty("target_zone", out var tzEl) && tzEl.ValueKind == JsonValueKind.String)
+                    questZone = tzEl.GetString();
+                if (string.IsNullOrWhiteSpace(questTarget) && p.TryGetProperty("target", out var tEl) && tEl.ValueKind == JsonValueKind.String)
+                    questTarget = tEl.GetString();
+                if (string.IsNullOrWhiteSpace(questTarget) && p.TryGetProperty("target_mob", out var tmEl) && tmEl.ValueKind == JsonValueKind.String)
+                    questTarget = tmEl.GetString();
+            }
+
+            if (string.IsNullOrWhiteSpace(questAction))
+                questAction = dec.ActionKind;
+
+            string? activeMilestone = dec.ActionKind == "TakeMilestoneDetour" &&
+                                      p.ValueKind == JsonValueKind.Object &&
+                                      p.TryGetProperty("milestone", out var msEl) &&
+                                      msEl.ValueKind == JsonValueKind.String
+                ? msEl.GetString()
+                : null;
+
+            string targetDeckTag = dec.ActionKind == "SwapDeckProfile" &&
+                                   p.ValueKind == JsonValueKind.Object &&
+                                   p.TryGetProperty("to", out var toEl) &&
+                                   toEl.ValueKind == JsonValueKind.String
+                ? NormalizeDeckTag(toEl.GetString())
+                : NormalizeDeckTag(session.ActiveDeckTag);
+
+            hub.PublishIntent(i => i with
+            {
+                ProgressionStage = dec.Stage,
+                ActiveQuestObjective = questObjective,
+                ActiveQuestZone = questZone,
+                ActiveQuestTarget = questTarget,
+                ActiveQuestAction = questAction,
+                ActiveMilestone = activeMilestone,
+                TargetDeckTag = targetDeckTag,
+                TargetEnemySchool = string.IsNullOrWhiteSpace(session.TargetEnemySchool)
+                    ? i.TargetEnemySchool
+                    : NormalizeSchool(session.TargetEnemySchool),
+                InMaintenanceDetour = session.InMaintenanceDetour,
+                DetourOriginZone = session.ActiveDetourBookmark?.OriginZone,
+                DetourOriginXyz = session.ActiveDetourBookmark is { } bm ? [bm.OriginX, bm.OriginY, bm.OriginZ] : null,
+                DetourMarkPlaced = session.ActiveDetourBookmark?.MarkPlaced == true,
+                DetourReason = session.ActiveDetourBookmark?.Reason,
+                ActiveDungeonName = session.ActiveDungeonName,
+                CurrentDungeonFloor = session.CurrentDungeonFloor,
+                TotalDungeonFloors = Math.Max(1, session.TotalDungeonFloors),
+                CurrentDungeonFloorCleared = session.CurrentDungeonFloorCleared,
+                BlockedNavigationEdges = session.BlockedNavigationEdges.Select(e => new[] { e.From, e.To }).ToArray(),
+                ConsecutiveNavStalls = Math.Max(0, session.ConsecutiveNavStalls),
+            });
+        }
 
         bool LeaseAndTargetValid() =>
             !token.IsCancellationRequested &&
@@ -374,7 +533,10 @@ internal static partial class W101ProgressionConductorOperation
                 isVerified: true,
                 recoveryRequired: context.Input?.RecoveryRequired == true,
                 token).ConfigureAwait(false);
+            lastSupervisorStep = supStep;
             JsonElement? supervisorState = supStep?.SupervisorState;
+            SyncGovernance(supStep, context.Input?.RecoveryRequired == true);
+            SyncInitialResourcesAndIntent();
 
             for (int cycle = 1; cycle <= limits.MaximumCycles; cycle++)
             {
@@ -382,8 +544,10 @@ internal static partial class W101ProgressionConductorOperation
 
                 if (supervisory.IsHardStopped?.Invoke() == true)
                 {
-                    await StepSupervisorAsync(
+                    supStep = await StepSupervisorAsync(
                         runtime, supervisory.Mode, supervisorState, "stop", runtime.Clock(), false, true, token).ConfigureAwait(false);
+                    lastSupervisorStep = supStep ?? lastSupervisorStep;
+                    SyncGovernance(lastSupervisorStep, recoveryRequired: true);
                     state = OperationState.Cancelled;
                     reason = "progression-hard-stop-latched";
                     break;
@@ -391,8 +555,10 @@ internal static partial class W101ProgressionConductorOperation
 
                 if (supervisory.IsExplicitlyPaused?.Invoke() == true)
                 {
-                    await StepSupervisorAsync(
-                        runtime, supervisory.Mode, supervisorState, "explicit_pause", runtime.Clock(), false, false, token).ConfigureAwait(false);
+                    supStep = await StepSupervisorAsync(
+                        runtime, supervisory.Mode, supervisorState, "explicit_pause", runtime.Clock(), false, context.Input?.RecoveryRequired == true, token).ConfigureAwait(false);
+                    lastSupervisorStep = supStep ?? lastSupervisorStep;
+                    SyncGovernance(lastSupervisorStep, context.Input?.RecoveryRequired == true);
                     state = OperationState.Cancelled;
                     reason = "progression-explicit-pause-latched";
                     break;
@@ -407,6 +573,7 @@ internal static partial class W101ProgressionConductorOperation
 
                 if (context.Input?.RecoveryRequired == true)
                 {
+                    SyncGovernance(lastSupervisorStep, recoveryRequired: true);
                     state = OperationState.CleanupFailed;
                     reason = "progression-input-recovery-required";
                     break;
@@ -437,7 +604,9 @@ internal static partial class W101ProgressionConductorOperation
                         isVerified: false,
                         recoveryRequired: context.Input?.RecoveryRequired == true,
                         token).ConfigureAwait(false);
+                    lastSupervisorStep = supStep ?? lastSupervisorStep;
                     supervisorState = supStep?.SupervisorState ?? supervisorState;
+                    SyncGovernance(lastSupervisorStep, context.Input?.RecoveryRequired == true);
 
                     if (supervisory.Mode == W101OperatingMode.Safe)
                     {
@@ -471,8 +640,10 @@ internal static partial class W101ProgressionConductorOperation
 
                         if (supervisory.IsHardStopped?.Invoke() == true)
                         {
-                            await StepSupervisorAsync(
+                            supStep = await StepSupervisorAsync(
                                 runtime, supervisory.Mode, supervisorState, "stop", runtime.Clock(), false, true, token).ConfigureAwait(false);
+                            lastSupervisorStep = supStep ?? lastSupervisorStep;
+                            SyncGovernance(lastSupervisorStep, recoveryRequired: true);
                             state = OperationState.Cancelled;
                             reason = "progression-hard-stop-latched";
                             break;
@@ -480,8 +651,10 @@ internal static partial class W101ProgressionConductorOperation
 
                         if (supervisory.IsExplicitlyPaused?.Invoke() == true)
                         {
-                            await StepSupervisorAsync(
-                                runtime, supervisory.Mode, supervisorState, "explicit_pause", runtime.Clock(), false, false, token).ConfigureAwait(false);
+                            supStep = await StepSupervisorAsync(
+                                runtime, supervisory.Mode, supervisorState, "explicit_pause", runtime.Clock(), false, context.Input?.RecoveryRequired == true, token).ConfigureAwait(false);
+                            lastSupervisorStep = supStep ?? lastSupervisorStep;
+                            SyncGovernance(lastSupervisorStep, context.Input?.RecoveryRequired == true);
                             state = OperationState.Cancelled;
                             reason = "progression-explicit-pause-latched";
                             break;
@@ -496,6 +669,7 @@ internal static partial class W101ProgressionConductorOperation
 
                         if (context.Input?.RecoveryRequired == true)
                         {
+                            SyncGovernance(lastSupervisorStep, recoveryRequired: true);
                             state = OperationState.CleanupFailed;
                             reason = "progression-input-recovery-required";
                             break;
@@ -510,19 +684,25 @@ internal static partial class W101ProgressionConductorOperation
                             quietBaseline = polledAct;
                             supStep = await StepSupervisorAsync(
                                 runtime, supervisory.Mode, supervisorState, "mouse_activity", runtime.Clock(), false, false, token).ConfigureAwait(false);
+                            lastSupervisorStep = supStep ?? lastSupervisorStep;
                             supervisorState = supStep?.SupervisorState ?? supervisorState;
+                            SyncGovernance(lastSupervisorStep, context.Input?.RecoveryRequired == true);
                         }
                         else if (polledBorrow.Loading)
                         {
                             supStep = await StepSupervisorAsync(
                                 runtime, supervisory.Mode, supervisorState, "loading", runtime.Clock(), false, false, token).ConfigureAwait(false);
+                            lastSupervisorStep = supStep ?? lastSupervisorStep;
                             supervisorState = supStep?.SupervisorState ?? supervisorState;
+                            SyncGovernance(lastSupervisorStep, context.Input?.RecoveryRequired == true);
                         }
                         else if (!polledFocused)
                         {
                             supStep = await StepSupervisorAsync(
                                 runtime, supervisory.Mode, supervisorState, "focus_lost", runtime.Clock(), false, false, token).ConfigureAwait(false);
+                            lastSupervisorStep = supStep ?? lastSupervisorStep;
                             supervisorState = supStep?.SupervisorState ?? supervisorState;
+                            SyncGovernance(lastSupervisorStep, context.Input?.RecoveryRequired == true);
                         }
                         else
                         {
@@ -536,6 +716,7 @@ internal static partial class W101ProgressionConductorOperation
                                 isVerified: verifiedNow,
                                 recoveryRequired: context.Input?.RecoveryRequired == true,
                                 token).ConfigureAwait(false);
+                            lastSupervisorStep = supStep ?? lastSupervisorStep;
                             supervisorState = supStep?.SupervisorState ?? supervisorState;
 
                             if (supStep is null)
@@ -544,6 +725,8 @@ internal static partial class W101ProgressionConductorOperation
                                 reason = "progression-supervisor-unavailable";
                                 break;
                             }
+
+                            SyncGovernance(supStep, context.Input?.RecoveryRequired == true);
 
                             if (supStep.State == "ResumePending")
                             {
@@ -594,6 +777,8 @@ internal static partial class W101ProgressionConductorOperation
                     break;
                 }
 
+                SyncDecisionIntent(decision, borrow);
+
                 if (decision.ActionKind == "IdleAwaitQuest")
                 {
                     cycleRecords.Add(new
@@ -613,12 +798,63 @@ internal static partial class W101ProgressionConductorOperation
                 Directory.CreateDirectory(stepFolder);
                 var childContext = context with { Directory = stepFolder };
 
+                hub?.PublishActions(a => a with
+                {
+                    ActiveOperationId = context.Request.Id,
+                    ActiveActionKind = decision.ActionKind,
+                    ActiveTargetId = target.ProcessId.ToString(CultureInfo.InvariantCulture),
+                    InputLeaseHeld = true,
+                    LatchesClean = context.Input?.RecoveryRequired != true,
+                });
+
                 var stepOutcome = await runtime.ExecuteStep(childContext, decision, session, token).ConfigureAwait(false);
                 bool cleanupOk = context.Input?.RecoveryRequired != true;
 
                 if (stepOutcome.State == OperationState.Completed && cleanupOk)
                 {
                     ApplyPostStepContinuity(decision, session, stepOutcome.Message);
+                }
+
+                hub?.PublishResources(r => r with
+                {
+                    ActiveDeckTag = NormalizeDeckTag(session.ActiveDeckTag),
+                    ActiveDeckCardCount = session.ActiveDeckCards.Count,
+                    GearDamageBonus = Math.Max(0.0, session.GearDamageBonus),
+                    HasFeintTrained = session.HasFeintTrained || session.CompletedMilestones.Contains("TrainFeintLv26"),
+                    HasSkyIronHasta = session.HasSkyIronHasta || session.CompletedMilestones.Contains("FarmSkyIronHastaLv30"),
+                    HighestSunEnchantBonus = Math.Max(0, session.HighestSunEnchantBonus),
+                    CompletedMilestones = session.CompletedMilestones.OrderBy(m => m, StringComparer.Ordinal).ToArray(),
+                });
+
+                if (session.DistilledAnchors.Count > 0 || session.DistilledCombatEncounters.Count > 0)
+                {
+                    hub?.PublishKnowledge(k => k with
+                    {
+                        DistilledAnchors = session.DistilledAnchors.Count > 0
+                            ? session.DistilledAnchors.ToArray()
+                            : k.DistilledAnchors,
+                        DistilledEncounters = session.DistilledCombatEncounters.Count > 0
+                            ? session.DistilledCombatEncounters.ToArray()
+                            : k.DistilledEncounters,
+                    });
+                }
+
+                hub?.PublishActions(a => a with
+                {
+                    ActiveOperationId = null,
+                    ActiveActionKind = null,
+                    InputLeaseHeld = false,
+                    LatchesClean = cleanupOk,
+                    LastReceiptId = context.Request.Id,
+                    LastReceiptAction = decision.ActionKind,
+                    LastReceiptAccepted = stepOutcome.State == OperationState.Completed,
+                    LastReceiptReleased = cleanupOk,
+                    LastReceiptSummary = stepOutcome.Message,
+                });
+
+                if (!cleanupOk)
+                {
+                    SyncGovernance(lastSupervisorStep, recoveryRequired: true);
                 }
 
                 cycleRecords.Add(new
@@ -659,6 +895,7 @@ internal static partial class W101ProgressionConductorOperation
 
         if (context.Input?.RecoveryRequired == true)
         {
+            SyncGovernance(lastSupervisorStep, recoveryRequired: true);
             state = OperationState.CleanupFailed;
             reason = "progression-input-recovery-required";
         }
@@ -695,7 +932,7 @@ internal static partial class W101ProgressionConductorOperation
         W101ProgressionSessionState? session = null,
         W101NavigationPose? poseOverride = null)
     {
-        session ??= new W101ProgressionSessionState();
+        session ??= HydrateSessionFromBorrow(borrow);
         var facts = borrow.LatestFacts?.Values;
 
         var (goalZone, goalTarget, isMaintenanceDetour, seekCombatMobs) = ResolveGoalFromDecision(decision);
@@ -910,6 +1147,74 @@ internal static partial class W101ProgressionConductorOperation
         }
     }
 
+    private static W101ProgressionSessionState HydrateSessionFromBorrow(DataBorrow borrow)
+    {
+        var resources = borrow.ResourcesDomain;
+        var intent = borrow.IntentDomain;
+        var hydrated = new W101ProgressionSessionState
+        {
+            WizardSchool = resources?.WizardSchool ?? "Fire",
+            ActiveDeckTag = resources?.ActiveDeckTag ?? intent?.TargetDeckTag ?? "MobAoE",
+            GearDamageBonus = resources?.GearDamageBonus ?? 0.0,
+            ResistPercent = resources?.ResistPercent ?? 0.0,
+            PiercePercent = resources?.PiercePercent ?? 0.0,
+            CriticalRating = resources?.CriticalRating ?? 0.0,
+            HasFeintTrained = resources?.HasFeintTrained == true ||
+                              (resources?.CompletedMilestones?.Contains("TrainFeintLv26", StringComparer.OrdinalIgnoreCase) == true),
+            HasSkyIronHasta = resources?.HasSkyIronHasta == true ||
+                              (resources?.CompletedMilestones?.Contains("FarmSkyIronHastaLv30", StringComparer.OrdinalIgnoreCase) == true),
+            HighestSunEnchantBonus = resources?.HighestSunEnchantBonus ?? 0,
+            MaxGold = Math.Max(50_000, resources?.GoldMax ?? 50_000),
+            TargetEnemySchool = intent?.TargetEnemySchool,
+            InMaintenanceDetour = intent?.InMaintenanceDetour ?? false,
+            ConsecutiveNavStalls = Math.Max(0, intent?.ConsecutiveNavStalls ?? 0),
+            InDungeonInstance = borrow.ContextDomain?.InDungeonInstance ?? false,
+            ActiveDungeonName = intent?.ActiveDungeonName,
+            CurrentDungeonFloor = intent?.CurrentDungeonFloor ?? 0,
+            TotalDungeonFloors = Math.Max(1, intent?.TotalDungeonFloors ?? 1),
+            CurrentDungeonFloorCleared = intent?.CurrentDungeonFloorCleared ?? false,
+        };
+
+        if (resources?.CompletedMilestones is { Count: > 0 } milestones)
+        {
+            foreach (string ms in milestones)
+            {
+                if (!string.IsNullOrWhiteSpace(ms))
+                    hydrated.CompletedMilestones.Add(ms);
+            }
+        }
+
+        if (intent is { DetourMarkPlaced: true, DetourOriginZone: { Length: > 0 } oz })
+        {
+            var xyz = intent.DetourOriginXyz;
+            double ox = xyz is { Length: >= 1 } ? xyz[0] : 0.0;
+            double oy = xyz is { Length: >= 2 } ? xyz[1] : 0.0;
+            double ozCoord = xyz is { Length: >= 3 } ? xyz[2] : 0.0;
+            hydrated.ActiveDetourBookmark = new W101DetourBookmarkState(
+                oz,
+                ox,
+                oy,
+                ozCoord,
+                true,
+                intent.DetourReason ?? "detour");
+        }
+
+        if (intent?.BlockedNavigationEdges is { Count: > 0 } edges)
+        {
+            foreach (var edge in edges)
+            {
+                if (edge is { Length: >= 2 } &&
+                    !string.IsNullOrWhiteSpace(edge[0]) &&
+                    !string.IsNullOrWhiteSpace(edge[1]))
+                {
+                    hydrated.BlockedNavigationEdges.Add((edge[0], edge[1]));
+                }
+            }
+        }
+
+        return hydrated;
+    }
+
     private static object? BuildQuestFactFromFacts(IReadOnlyDictionary<string, JsonElement>? facts, string? fallbackZone)
     {
         string? rawObjective = ReadStringFact(facts, "quest.objective");
@@ -924,6 +1229,32 @@ internal static partial class W101ProgressionConductorOperation
         string zone = !string.IsNullOrWhiteSpace(rawArea) ? rawArea : (fallbackZone ?? "WizardCity");
         string target = !string.IsNullOrWhiteSpace(rawTarget) ? rawTarget : objectiveText;
 
+        return BuildQuestFactObject(objectiveText, rawAction, zone, target);
+    }
+
+    private static object? BuildQuestFactFromIntent(DataIntentSnapshot? intent, string? fallbackZone)
+    {
+        if (intent is null)
+            return null;
+        if (string.IsNullOrWhiteSpace(intent.ActiveQuestObjective) &&
+            string.IsNullOrWhiteSpace(intent.ActiveQuestAction))
+            return null;
+
+        string objectiveText = !string.IsNullOrWhiteSpace(intent.ActiveQuestObjective)
+            ? intent.ActiveQuestObjective
+            : $"{intent.ActiveQuestAction} {intent.ActiveQuestTarget} in {intent.ActiveQuestZone}".Trim();
+        string zone = !string.IsNullOrWhiteSpace(intent.ActiveQuestZone)
+            ? intent.ActiveQuestZone
+            : (fallbackZone ?? "WizardCity");
+        string target = !string.IsNullOrWhiteSpace(intent.ActiveQuestTarget)
+            ? intent.ActiveQuestTarget
+            : objectiveText;
+
+        return BuildQuestFactObject(objectiveText, intent.ActiveQuestAction, zone, target);
+    }
+
+    private static object BuildQuestFactObject(string objectiveText, string? rawAction, string zone, string target)
+    {
         int currentCount = 0;
         int requiredCount = 1;
         if (ProgressCounterRegex().Match(objectiveText) is { Success: true } m &&

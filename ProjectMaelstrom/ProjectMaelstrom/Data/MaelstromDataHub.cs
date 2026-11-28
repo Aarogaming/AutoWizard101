@@ -249,10 +249,8 @@ internal sealed class MaelstromDataHub : IDisposable
                 _observedUtcTicks,
                 grounding.SourceObservedUtcTicks > 0 ? grounding.SourceObservedUtcTicks : DateTime.UtcNow.Ticks);
 
-            string? tutorialPrompt = ReadTagSuffix(metaTags, "tutorial:") ?? _contextDomain.TutorialPromptId;
-            bool tutorialActive = HasTag(metaTags, "tutorial") ||
-                                  !string.IsNullOrWhiteSpace(tutorialPrompt) && _contextDomain.TutorialActive ||
-                                  HasTagPrefix(metaTags, "tutorial:");
+            string? tutorialPrompt = ReadTagSuffix(metaTags, "tutorial:");
+            bool tutorialActive = HasTag(metaTags, "tutorial") || !string.IsNullOrWhiteSpace(tutorialPrompt);
 
             _contextDomain = _contextDomain with
             {
@@ -263,7 +261,7 @@ internal sealed class MaelstromDataHub : IDisposable
                 Grounded = _grounded,
                 Zone = !string.IsNullOrWhiteSpace(grounding.Location) ? grounding.Location! : _contextDomain.Zone,
                 InCombat = HasTag(metaTags, "combat", "in_combat"),
-                InDungeonInstance = HasTag(metaTags, "dungeon", "instance") || _contextDomain.InDungeonInstance,
+                InDungeonInstance = HasTag(metaTags, "dungeon", "instance"),
                 TutorialActive = tutorialActive,
                 TutorialPromptId = tutorialPrompt,
                 MetaTags = metaTags,
@@ -302,7 +300,6 @@ internal sealed class MaelstromDataHub : IDisposable
                 Revision = _knowledgeDomain.Revision + 1,
                 CombatKnowledgeJson = _combatKnowledgePackJson,
             };
-            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
             _sequence++;
             _lastChangedTopics = DataTopic.Knowledge;
             knowledgeSnapshot = _knowledgeDomain;
@@ -332,7 +329,6 @@ internal sealed class MaelstromDataHub : IDisposable
                 WorldTopologyJson = _worldTopologyPackJson,
                 AnchorCount = anchorCount,
             };
-            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
             _sequence++;
             _lastChangedTopics = DataTopic.Knowledge;
             knowledgeSnapshot = _knowledgeDomain;
@@ -360,7 +356,6 @@ internal sealed class MaelstromDataHub : IDisposable
                 Revision = _knowledgeDomain.Revision + 1,
                 SynthesizedCardsJson = _synthesizedCardsJson,
             };
-            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
             _sequence++;
             _lastChangedTopics = DataTopic.Knowledge;
             knowledgeSnapshot = _knowledgeDomain;
@@ -402,7 +397,10 @@ internal sealed class MaelstromDataHub : IDisposable
                 _metaTags = tags;
             }
 
-            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
+            if (next.ObservedMs > 0)
+            {
+                _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
+            }
             _sequence++;
             _lastChangedTopics = DataTopic.Context;
             snapshot = next;
@@ -455,7 +453,6 @@ internal sealed class MaelstromDataHub : IDisposable
             _combatKnowledgePackJson = combat;
             _synthesizedCardsJson = cards;
 
-            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
             _sequence++;
             _lastChangedTopics = DataTopic.Knowledge;
             snapshot = next;
@@ -485,7 +482,6 @@ internal sealed class MaelstromDataHub : IDisposable
             }
 
             _intentDomain = next;
-            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
             _sequence++;
             _lastChangedTopics = DataTopic.Intent;
             snapshot = next;
@@ -515,7 +511,6 @@ internal sealed class MaelstromDataHub : IDisposable
             }
 
             _resourcesDomain = next;
-            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
             _sequence++;
             _lastChangedTopics = DataTopic.Resources;
             snapshot = next;
@@ -545,7 +540,6 @@ internal sealed class MaelstromDataHub : IDisposable
             }
 
             _actionsDomain = next;
-            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
             _sequence++;
             _lastChangedTopics = DataTopic.Actions;
             snapshot = next;
@@ -575,7 +569,6 @@ internal sealed class MaelstromDataHub : IDisposable
             }
 
             _governanceDomain = next;
-            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
             _sequence++;
             _lastChangedTopics = DataTopic.Governance;
             snapshot = next;
@@ -698,7 +691,10 @@ internal sealed class MaelstromDataHub : IDisposable
                 return BuildBorrowLocked();
             }
 
-            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
+            if (pulledContext is not null && pulledContext.ObservedMs > 0)
+            {
+                _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
+            }
             _sequence++;
             _lastChangedTopics = changed;
             borrow = BuildBorrowLocked();
@@ -733,6 +729,9 @@ internal sealed class MaelstromDataHub : IDisposable
             _metaTags = metaTags;
             _observedUtcTicks = Math.Max(_observedUtcTicks, ev.ObservedUtcTicks);
 
+            string? tutorialPrompt = ReadTagSuffix(metaTags, "tutorial:");
+            bool tutorialActive = HasTag(metaTags, "tutorial") || !string.IsNullOrWhiteSpace(tutorialPrompt);
+
             _contextDomain = _contextDomain with
             {
                 Revision = _contextDomain.Revision + 1,
@@ -741,8 +740,10 @@ internal sealed class MaelstromDataHub : IDisposable
                 Loading = _loading,
                 Grounded = _grounded,
                 Zone = !string.IsNullOrWhiteSpace(_location) ? _location! : _contextDomain.Zone,
-                InCombat = HasTag(metaTags, "combat", "in_combat") || _contextDomain.InCombat,
-                InDungeonInstance = HasTag(metaTags, "dungeon", "instance") || _contextDomain.InDungeonInstance,
+                InCombat = HasTag(metaTags, "combat", "in_combat"),
+                InDungeonInstance = HasTag(metaTags, "dungeon", "instance"),
+                TutorialActive = tutorialActive,
+                TutorialPromptId = tutorialPrompt,
                 ActiveUiPrompt = !string.IsNullOrWhiteSpace(ev.OcrText) ? ev.OcrText : _contextDomain.ActiveUiPrompt,
                 MetaTags = metaTags,
             };

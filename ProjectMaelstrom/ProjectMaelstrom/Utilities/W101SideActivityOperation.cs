@@ -183,6 +183,21 @@ internal static class W101SideActivityOperation
             double.IsFinite(runtime.Clock()) &&
             runtime.Clock() - started < options.TimeoutSeconds * 1000.0;
 
+        if (runtime.Router?.Hub is { } startHub)
+        {
+            startHub.PublishGovernance(g => g with
+            {
+                SnackFeedingAuthorized = options.AuthorizeLiveSnackFeeding,
+            });
+            startHub.PublishActions(a => a with
+            {
+                ActiveOperationId = context.Request.Id,
+                ActiveActionKind = Id,
+                InputLeaseHeld = true,
+                LatchesClean = true,
+            });
+        }
+
         try
         {
             if (!Ready())
@@ -432,6 +447,28 @@ internal static class W101SideActivityOperation
         {
             state = OperationState.CleanupFailed;
             reason = "side-activity-input-recovery-required";
+        }
+
+        if (runtime.Router?.Hub is { } endHub)
+        {
+            endHub.PublishGovernance(g => g with
+            {
+                CrownPromptsBlocked = g.CrownPromptsBlocked + (crownPromptBlocked ? 1 : 0),
+                SnackFeedingAuthorized = options.AuthorizeLiveSnackFeeding,
+                RecoveryRequired = context.Input?.RecoveryRequired == true,
+            });
+            endHub.PublishActions(a => a with
+            {
+                ActiveOperationId = null,
+                ActiveActionKind = null,
+                InputLeaseHeld = false,
+                LatchesClean = context.Input?.RecoveryRequired != true,
+                LastReceiptId = context.Request.Id,
+                LastReceiptAction = Id,
+                LastReceiptAccepted = state == OperationState.Completed,
+                LastReceiptReleased = context.Input?.RecoveryRequired != true,
+                LastReceiptSummary = reason,
+            });
         }
 
         GameExperiments.WriteAtomic(reportPath, new

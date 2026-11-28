@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using ProjectMaelstrom.Data;
 using ProjectMaelstrom.Onboarding;
@@ -95,6 +96,7 @@ internal sealed class MaelstromCapabilityRegistry
 internal sealed class MaelstromCapabilityRouter
 {
     private readonly MaelstromDataHub _hub;
+    internal MaelstromDataHub Hub => _hub;
     internal MaelstromCapabilityRegistry Registry { get; } = new();
     internal OnboardingRegistry Onboarding { get; } = new();
 
@@ -109,6 +111,18 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("data.borrow", "Data", false, "Borrow an immutable, epoch-stamped truth snapshot from MaelstromDataHub."),
             (_, borrow, _, _) => Task.FromResult(new CapabilityOutcome(true, "data.borrow", "borrowed", borrow, borrow)));
+
+        Registry.Register(
+            new("data.domains", "Data", false, "Borrow a topic-filtered projection of the 6 categorized Maelstrom Data Service domains (Context, Knowledge, Intent, Resources, Actions, Governance)."),
+            (req, borrow, _, _) => Task.FromResult(RouteDataDomains(req, borrow)));
+
+        Registry.Register(
+            new("data.publish-intent", "Data", false, "Publish or update DataTopic.Intent directly in MaelstromDataHub."),
+            (req, borrow, _, _) => Task.FromResult(RouteDataPublishIntent(req, borrow)));
+
+        Registry.Register(
+            new("data.publish-governance", "Data", false, "Publish or update DataTopic.Governance policy or safety flags in MaelstromDataHub."),
+            (req, borrow, _, _) => Task.FromResult(RouteDataPublishGovernance(req, borrow)));
 
         Registry.Register(
             new("vision.resolve", "Vision", false, "Resolve control via Tier 1 UIA -> Tier 2a Anchor -> Tier 2b OCR -> optional Tier 3 VLM."),
@@ -237,6 +251,11 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("learn.record-walkthrough", "Learning", false, "Record bounded passive/active walkthrough samples from DataBorrow and flush directly into learn.distill-demonstration."),
             (req, borrow, _, ct) => RouteRecordWalkthroughAsync(req, borrow, ct));
+
+        _hub.PublishActions(a => a with
+        {
+            RegisteredCapabilities = Registry.List().Select(d => d.Name).ToArray(),
+        });
     }
 
     internal W101WalkthroughRecorder WalkthroughRecorder { get; } = new();
@@ -425,7 +444,8 @@ internal sealed class MaelstromCapabilityRouter
             _hub.Vision.Anchors,
             Registry,
             combatKnowledgeJson: knowledgeToPersist,
-            worldTopologyJson: topologyToPersist);
+            worldTopologyJson: topologyToPersist,
+            synthesizedCardsJson: borrow.SynthesizedCardsJson);
         if (!string.IsNullOrWhiteSpace(req.CombatKnowledgeJson))
             _hub.PublishCombatKnowledgePack(req.CombatKnowledgeJson);
         if (!string.IsNullOrWhiteSpace(req.WorldTopologyJson))
@@ -468,6 +488,14 @@ internal sealed class MaelstromCapabilityRouter
         if (ok)
         {
             _hub.PublishWorldTopologyPack(updatedTopologyJson);
+            string? anchorName = ExtractDistilledAnchorName(rawReq);
+            if (!string.IsNullOrWhiteSpace(anchorName))
+            {
+                _hub.PublishKnowledge(k => k with
+                {
+                    DistilledAnchors = AppendDistinct(k.DistilledAnchors, anchorName),
+                });
+            }
             if (!string.IsNullOrWhiteSpace(req.AssetDirectory))
             {
                 string fullDir = Path.GetFullPath(req.AssetDirectory);
@@ -522,6 +550,14 @@ internal sealed class MaelstromCapabilityRouter
         if (ok)
         {
             _hub.PublishCombatKnowledgePack(updatedKnowledgeJson);
+            string? bossName = ExtractDistilledBossName(req.CombatTurnRequestJson);
+            if (!string.IsNullOrWhiteSpace(bossName))
+            {
+                _hub.PublishKnowledge(k => k with
+                {
+                    DistilledEncounters = AppendDistinct(k.DistilledEncounters, bossName),
+                });
+            }
             if (!string.IsNullOrWhiteSpace(req.AssetDirectory))
             {
                 string fullDir = Path.GetFullPath(req.AssetDirectory);
@@ -606,7 +642,7 @@ internal sealed class MaelstromCapabilityRouter
         {
             try
             {
-                using var doc = System.Text.Json.JsonDocument.Parse(outJson);
+                using var doc = JsonDocument.Parse(outJson);
                 if (doc.RootElement.TryGetProperty("updated_topology_pack", out var packEl))
                 {
                     string topologyJson = packEl.GetRawText();
@@ -616,10 +652,32 @@ internal sealed class MaelstromCapabilityRouter
                         string fullDir = Path.GetFullPath(req.AssetDirectory);
                         Directory.CreateDirectory(fullDir);
                         File.WriteAllText(Path.Combine(fullDir, "world_topology.json"), topologyJson);
-                        if (doc.RootElement.TryGetProperty("synthesized_cards", out var cardsEl))
+                    }
+                }
+
+                if (doc.RootElement.TryGetProperty("synthesized_cards", out var cardsEl))
+                {
+                    string cardsJson = cardsEl.GetRawText();
+                    _hub.PublishSynthesizedCards(cardsJson);
+                    if (!string.IsNullOrWhiteSpace(req.AssetDirectory))
+                    {
+                        string fullDir = Path.GetFullPath(req.AssetDirectory);
+                        Directory.CreateDirectory(fullDir);
+                        File.WriteAllText(Path.Combine(fullDir, "synthesized_cards.json"), cardsJson);
+                    }
+                }
+
+                if (doc.RootElement.TryGetProperty("anchors_distilled", out var anchorsEl) &&
+                    anchorsEl.TryGetInt32(out int anchorsDistilled) &&
+                    anchorsDistilled > 0)
+                {
+                    string? sessionName = ExtractDemonstrationSessionName(rawReq, req.Label);
+                    if (!string.IsNullOrWhiteSpace(sessionName))
+                    {
+                        _hub.PublishKnowledge(k => k with
                         {
-                            File.WriteAllText(Path.Combine(fullDir, "synthesized_cards.json"), cardsEl.GetRawText());
-                        }
+                            DistilledAnchors = AppendDistinct(k.DistilledAnchors, sessionName),
+                        });
                     }
                 }
             }
@@ -803,5 +861,439 @@ internal sealed class MaelstromCapabilityRouter
         return anchor is null
             ? new(false, req.Capability, "distill-patch-too-small", borrow)
             : new(true, req.Capability, "distilled-tier2-anchor", _hub.Borrow(), anchor);
+    }
+
+    private static CapabilityOutcome RouteDataDomains(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (!TryParseTopicMask(req.Label, req.CombatTurnRequestJson, out var mask, out var errorReason))
+        {
+            return new(false, req.Capability, errorReason!, borrow);
+        }
+
+        var projection = new Dictionary<string, object?>
+        {
+            ["sequence"] = borrow.Sequence,
+            ["topic_mask"] = (uint)mask,
+        };
+
+        if ((mask & DataTopic.Context) != 0)
+            projection["context"] = borrow.ContextDomain;
+        if ((mask & DataTopic.Knowledge) != 0)
+            projection["knowledge"] = borrow.KnowledgeDomain;
+        if ((mask & DataTopic.Intent) != 0)
+            projection["intent"] = borrow.IntentDomain;
+        if ((mask & DataTopic.Resources) != 0)
+            projection["resources"] = borrow.ResourcesDomain;
+        if ((mask & DataTopic.Actions) != 0)
+            projection["actions"] = borrow.ActionsDomain;
+        if ((mask & DataTopic.Governance) != 0)
+            projection["governance"] = borrow.GovernanceDomain;
+
+        string json = JsonSerializer.Serialize(projection, MaelstromDataHub.DataDomainJsonOptions);
+        return new(true, req.Capability, "borrowed-data-domains", borrow, json);
+    }
+
+    private CapabilityOutcome RouteDataPublishIntent(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-intent-update-json", borrow);
+
+        try
+        {
+            using var doc = JsonDocument.Parse(req.CombatTurnRequestJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return new(false, req.Capability, "malformed-intent-update-json", borrow);
+
+            var root = doc.RootElement;
+            double[]? detourXyz = TryReadDoubleArray(root, "detour_origin_xyz", "DetourOriginXyz", out bool hasDetourXyz);
+            IReadOnlyList<string[]>? blockedEdges = TryReadEdgeList(root, "blocked_navigation_edges", "BlockedNavigationEdges", out bool hasBlockedEdges);
+
+            var updatedBorrow = _hub.PublishIntent(cur => MergeIntentSnapshot(
+                cur,
+                root,
+                hasDetourXyz,
+                detourXyz,
+                hasBlockedEdges,
+                blockedEdges));
+            string json = JsonSerializer.Serialize(updatedBorrow.IntentDomain, MaelstromDataHub.DataDomainJsonOptions);
+            return new(true, req.Capability, "published-intent", updatedBorrow, json);
+        }
+        catch (JsonException)
+        {
+            return new(false, req.Capability, "malformed-intent-update-json", borrow);
+        }
+    }
+
+    private CapabilityOutcome RouteDataPublishGovernance(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-governance-update-json", borrow);
+
+        try
+        {
+            using var doc = JsonDocument.Parse(req.CombatTurnRequestJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return new(false, req.Capability, "malformed-governance-update-json", borrow);
+
+            var root = doc.RootElement;
+            var updatedBorrow = _hub.PublishGovernance(cur => MergeGovernanceSnapshot(cur, root));
+            string json = JsonSerializer.Serialize(updatedBorrow.GovernanceDomain, MaelstromDataHub.DataDomainJsonOptions);
+            return new(true, req.Capability, "published-governance", updatedBorrow, json);
+        }
+        catch (JsonException)
+        {
+            return new(false, req.Capability, "malformed-governance-update-json", borrow);
+        }
+    }
+
+    private static bool TryParseTopicMask(
+        string? label,
+        string? requestJson,
+        out DataTopic mask,
+        out string? errorReason)
+    {
+        mask = DataTopic.None;
+        errorReason = null;
+        bool hasAnyFilter = false;
+
+        if (!string.IsNullOrWhiteSpace(requestJson))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(requestJson);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    errorReason = "malformed-data-domains-request-json";
+                    return false;
+                }
+
+                if (doc.RootElement.TryGetProperty("topics", out var topicsEl))
+                {
+                    if (topicsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var item in topicsEl.EnumerateArray())
+                        {
+                            if (item.ValueKind != JsonValueKind.String || item.GetString() is not { } token)
+                            {
+                                errorReason = "malformed-data-domains-topics";
+                                return false;
+                            }
+                            if (!TryParseDataTopicToken(token, out var parsed))
+                            {
+                                errorReason = $"unknown-data-topic:{token}";
+                                return false;
+                            }
+                            mask |= parsed;
+                            hasAnyFilter = true;
+                        }
+                    }
+                    else if (topicsEl.ValueKind == JsonValueKind.String)
+                    {
+                        if (!TryAccumulateTopicCsv(topicsEl.GetString(), ref mask, ref hasAnyFilter, out errorReason))
+                            return false;
+                    }
+                    else if (topicsEl.ValueKind != JsonValueKind.Null)
+                    {
+                        errorReason = "malformed-data-domains-topics";
+                        return false;
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                errorReason = "malformed-data-domains-request-json";
+                return false;
+            }
+        }
+
+        if (!hasAnyFilter && !string.IsNullOrWhiteSpace(label))
+        {
+            if (!TryAccumulateTopicCsv(label, ref mask, ref hasAnyFilter, out errorReason))
+                return false;
+        }
+
+        if (!hasAnyFilter)
+            mask = DataTopic.All;
+
+        return true;
+    }
+
+    private static bool TryAccumulateTopicCsv(
+        string? csv,
+        ref DataTopic mask,
+        ref bool hasAnyFilter,
+        out string? errorReason)
+    {
+        errorReason = null;
+        if (string.IsNullOrWhiteSpace(csv))
+            return true;
+
+        foreach (string token in csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!TryParseDataTopicToken(token, out var parsed))
+            {
+                errorReason = $"unknown-data-topic:{token}";
+                return false;
+            }
+            mask |= parsed;
+            hasAnyFilter = true;
+        }
+        return true;
+    }
+
+    private static bool TryParseDataTopicToken(string token, out DataTopic topic)
+    {
+        switch (token.Trim().ToLowerInvariant())
+        {
+            case "context":
+                topic = DataTopic.Context;
+                return true;
+            case "knowledge":
+                topic = DataTopic.Knowledge;
+                return true;
+            case "intent":
+                topic = DataTopic.Intent;
+                return true;
+            case "resources":
+                topic = DataTopic.Resources;
+                return true;
+            case "actions":
+                topic = DataTopic.Actions;
+                return true;
+            case "governance":
+                topic = DataTopic.Governance;
+                return true;
+            case "all":
+                topic = DataTopic.All;
+                return true;
+            case "none":
+                topic = DataTopic.None;
+                return true;
+            default:
+                topic = DataTopic.None;
+                return false;
+        }
+    }
+
+    private static DataIntentSnapshot MergeIntentSnapshot(
+        DataIntentSnapshot cur,
+        JsonElement root,
+        bool hasDetourXyz,
+        double[]? detourXyz,
+        bool hasBlockedEdges,
+        IReadOnlyList<string[]>? blockedEdges) =>
+        cur with
+        {
+            Revision = ReadLongOrKeep(root, "revision", "Revision", cur.Revision),
+            ProgressionStage = ReadStringOrKeep(root, "progression_stage", "ProgressionStage", cur.ProgressionStage),
+            ActiveQuestObjective = ReadNullableStringOrKeep(root, "active_quest_objective", "ActiveQuestObjective", cur.ActiveQuestObjective),
+            ActiveQuestZone = ReadNullableStringOrKeep(root, "active_quest_zone", "ActiveQuestZone", cur.ActiveQuestZone),
+            ActiveQuestTarget = ReadNullableStringOrKeep(root, "active_quest_target", "ActiveQuestTarget", cur.ActiveQuestTarget),
+            ActiveQuestAction = ReadNullableStringOrKeep(root, "active_quest_action", "ActiveQuestAction", cur.ActiveQuestAction),
+            ActiveMilestone = ReadNullableStringOrKeep(root, "active_milestone", "ActiveMilestone", cur.ActiveMilestone),
+            TargetDeckTag = ReadStringOrKeep(root, "target_deck_tag", "TargetDeckTag", cur.TargetDeckTag),
+            TargetEnemySchool = ReadNullableStringOrKeep(root, "target_enemy_school", "TargetEnemySchool", cur.TargetEnemySchool),
+            InMaintenanceDetour = ReadBoolOrKeep(root, "in_maintenance_detour", "InMaintenanceDetour", cur.InMaintenanceDetour),
+            DetourOriginZone = ReadNullableStringOrKeep(root, "detour_origin_zone", "DetourOriginZone", cur.DetourOriginZone),
+            DetourOriginXyz = hasDetourXyz ? detourXyz : cur.DetourOriginXyz,
+            DetourMarkPlaced = ReadBoolOrKeep(root, "detour_mark_placed", "DetourMarkPlaced", cur.DetourMarkPlaced),
+            DetourReason = ReadNullableStringOrKeep(root, "detour_reason", "DetourReason", cur.DetourReason),
+            ActiveDungeonName = ReadNullableStringOrKeep(root, "active_dungeon_name", "ActiveDungeonName", cur.ActiveDungeonName),
+            CurrentDungeonFloor = ReadIntOrKeep(root, "current_dungeon_floor", "CurrentDungeonFloor", cur.CurrentDungeonFloor),
+            TotalDungeonFloors = ReadIntOrKeep(root, "total_dungeon_floors", "TotalDungeonFloors", cur.TotalDungeonFloors),
+            CurrentDungeonFloorCleared = ReadBoolOrKeep(root, "current_dungeon_floor_cleared", "CurrentDungeonFloorCleared", cur.CurrentDungeonFloorCleared),
+            BlockedNavigationEdges = hasBlockedEdges ? blockedEdges : cur.BlockedNavigationEdges,
+            ConsecutiveNavStalls = ReadIntOrKeep(root, "consecutive_nav_stalls", "ConsecutiveNavStalls", cur.ConsecutiveNavStalls),
+        };
+
+    private static DataGovernanceSnapshot MergeGovernanceSnapshot(DataGovernanceSnapshot cur, JsonElement root) =>
+        cur with
+        {
+            Revision = ReadLongOrKeep(root, "revision", "Revision", cur.Revision),
+            OperatingMode = ReadStringOrKeep(root, "operating_mode", "OperatingMode", cur.OperatingMode),
+            DispatchState = ReadStringOrKeep(root, "dispatch_state", "DispatchState", cur.DispatchState),
+            PauseTrigger = ReadStringOrKeep(root, "pause_trigger", "PauseTrigger", cur.PauseTrigger),
+            MayDispatch = ReadBoolOrKeep(root, "may_dispatch", "MayDispatch", cur.MayDispatch),
+            ExplicitLatch = ReadBoolOrKeep(root, "explicit_latch", "ExplicitLatch", cur.ExplicitLatch),
+            QuietElapsedMs = ReadDoubleOrKeep(root, "quiet_elapsed_ms", "QuietElapsedMs", cur.QuietElapsedMs),
+            CountdownRemainingMs = ReadDoubleOrKeep(root, "countdown_remaining_ms", "CountdownRemainingMs", cur.CountdownRemainingMs),
+            RecoveryRequired = ReadBoolOrKeep(root, "recovery_required", "RecoveryRequired", cur.RecoveryRequired),
+            RecoveryPhase = ReadStringOrKeep(root, "recovery_phase", "RecoveryPhase", cur.RecoveryPhase),
+            CrownPromptsBlocked = ReadIntOrKeep(root, "crown_prompts_blocked", "CrownPromptsBlocked", cur.CrownPromptsBlocked),
+            SnackFeedingAuthorized = ReadBoolOrKeep(root, "snack_feeding_authorized", "SnackFeedingAuthorized", cur.SnackFeedingAuthorized),
+            AllowBackendMemoryReads = ReadBoolOrKeep(root, "allow_backend_memory_reads", "AllowBackendMemoryReads", cur.AllowBackendMemoryReads),
+            AllowBackendHooks = ReadBoolOrKeep(root, "allow_backend_hooks", "AllowBackendHooks", cur.AllowBackendHooks),
+        };
+
+    private static bool TryGetJsonProperty(JsonElement obj, string snakeName, string pascalName, out JsonElement value)
+    {
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (prop.Name.Equals(snakeName, StringComparison.OrdinalIgnoreCase) ||
+                prop.Name.Equals(pascalName, StringComparison.OrdinalIgnoreCase))
+            {
+                value = prop.Value;
+                return true;
+            }
+        }
+        value = default;
+        return false;
+    }
+
+    private static string ReadStringOrKeep(JsonElement obj, string snakeName, string pascalName, string fallback) =>
+        TryGetJsonProperty(obj, snakeName, pascalName, out var el) &&
+        el.ValueKind == JsonValueKind.String &&
+        el.GetString() is { } s
+            ? s
+            : fallback;
+
+    private static string? ReadNullableStringOrKeep(JsonElement obj, string snakeName, string pascalName, string? fallback) =>
+        TryGetJsonProperty(obj, snakeName, pascalName, out var el) &&
+        el.ValueKind == JsonValueKind.String
+            ? el.GetString()
+            : fallback;
+
+    private static bool ReadBoolOrKeep(JsonElement obj, string snakeName, string pascalName, bool fallback) =>
+        TryGetJsonProperty(obj, snakeName, pascalName, out var el)
+            ? el.ValueKind switch
+            {
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                _ => fallback,
+            }
+            : fallback;
+
+    private static int ReadIntOrKeep(JsonElement obj, string snakeName, string pascalName, int fallback) =>
+        TryGetJsonProperty(obj, snakeName, pascalName, out var el) &&
+        el.ValueKind == JsonValueKind.Number &&
+        el.TryGetInt32(out int val)
+            ? val
+            : fallback;
+
+    private static long ReadLongOrKeep(JsonElement obj, string snakeName, string pascalName, long fallback) =>
+        TryGetJsonProperty(obj, snakeName, pascalName, out var el) &&
+        el.ValueKind == JsonValueKind.Number &&
+        el.TryGetInt64(out long val)
+            ? val
+            : fallback;
+
+    private static double ReadDoubleOrKeep(JsonElement obj, string snakeName, string pascalName, double fallback) =>
+        TryGetJsonProperty(obj, snakeName, pascalName, out var el) &&
+        el.ValueKind == JsonValueKind.Number &&
+        el.TryGetDouble(out double val) &&
+        double.IsFinite(val)
+            ? val
+            : fallback;
+
+    private static double[]? TryReadDoubleArray(JsonElement obj, string snakeName, string pascalName, out bool hasNonNullArray)
+    {
+        hasNonNullArray = false;
+        if (!TryGetJsonProperty(obj, snakeName, pascalName, out var el) || el.ValueKind != JsonValueKind.Array)
+            return null;
+        var parsed = JsonSerializer.Deserialize<double[]>(el.GetRawText(), MaelstromDataHub.DataDomainJsonOptions);
+        if (parsed is not null)
+            hasNonNullArray = true;
+        return parsed;
+    }
+
+    private static IReadOnlyList<string[]>? TryReadEdgeList(JsonElement obj, string snakeName, string pascalName, out bool hasNonNullArray)
+    {
+        hasNonNullArray = false;
+        if (!TryGetJsonProperty(obj, snakeName, pascalName, out var el) || el.ValueKind != JsonValueKind.Array)
+            return null;
+        var parsed = JsonSerializer.Deserialize<List<string[]>>(el.GetRawText(), MaelstromDataHub.DataDomainJsonOptions);
+        if (parsed is not null)
+            hasNonNullArray = true;
+        return parsed;
+    }
+
+    private static IReadOnlyList<string> AppendDistinct(IReadOnlyList<string>? existing, string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return existing ?? Array.Empty<string>();
+        var list = existing is null ? new List<string>() : new List<string>(existing);
+        if (!list.Any(item => string.Equals(item, value, StringComparison.OrdinalIgnoreCase)))
+            list.Add(value);
+        return list;
+    }
+
+    private static string? ExtractDistilledAnchorName(string rawReq)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(rawReq);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return null;
+            if (doc.RootElement.TryGetProperty("target_name", out var tEl) && tEl.ValueKind == JsonValueKind.String)
+            {
+                string? targetName = tEl.GetString();
+                if (!string.IsNullOrWhiteSpace(targetName))
+                    return targetName;
+            }
+            if (doc.RootElement.TryGetProperty("zone", out var zEl) && zEl.ValueKind == JsonValueKind.String)
+            {
+                string? zone = zEl.GetString();
+                if (!string.IsNullOrWhiteSpace(zone))
+                    return zone;
+            }
+        }
+        catch (JsonException)
+        {
+        }
+        return null;
+    }
+
+    private static string? ExtractDistilledBossName(string? rawReq)
+    {
+        if (string.IsNullOrWhiteSpace(rawReq))
+            return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(rawReq);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("observation", out var obsEl) &&
+                obsEl.ValueKind == JsonValueKind.Object &&
+                obsEl.TryGetProperty("boss_name", out var bossEl) &&
+                bossEl.ValueKind == JsonValueKind.String)
+            {
+                string? bossName = bossEl.GetString();
+                if (!string.IsNullOrWhiteSpace(bossName))
+                    return bossName;
+            }
+        }
+        catch (JsonException)
+        {
+        }
+        return null;
+    }
+
+    private static string? ExtractDemonstrationSessionName(string rawReq, string? labelFallback)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(rawReq);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                if (doc.RootElement.TryGetProperty("demonstration", out var demoEl) &&
+                    demoEl.ValueKind == JsonValueKind.Object &&
+                    demoEl.TryGetProperty("session_name", out var dsEl) &&
+                    dsEl.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(dsEl.GetString()))
+                {
+                    return dsEl.GetString();
+                }
+
+                if (doc.RootElement.TryGetProperty("session_name", out var sEl) &&
+                    sEl.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(sEl.GetString()))
+                {
+                    return sEl.GetString();
+                }
+            }
+        }
+        catch (JsonException)
+        {
+        }
+        return string.IsNullOrWhiteSpace(labelFallback) ? null : labelFallback;
     }
 }

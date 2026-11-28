@@ -123,6 +123,17 @@ internal static class W101FishingOperation
             double.IsFinite(runtime.Clock()) &&
             runtime.Clock() - started < options.TimeoutSeconds * 1000.0;
 
+        if (runtime.Router?.Hub is { } startHub)
+        {
+            startHub.PublishActions(a => a with
+            {
+                ActiveOperationId = context.Request.Id,
+                ActiveActionKind = Id,
+                InputLeaseHeld = true,
+                LatchesClean = true,
+            });
+        }
+
         try
         {
             for (int stepIdx = 1; stepIdx <= options.MaxSteps; stepIdx++)
@@ -324,6 +335,31 @@ internal static class W101FishingOperation
         {
             state = OperationState.CleanupFailed;
             reason = "fishing-input-recovery-required";
+        }
+
+        if (runtime.Router?.Hub is { } endHub)
+        {
+            if (crownPromptBlocked || context.Input?.RecoveryRequired == true)
+            {
+                endHub.PublishGovernance(g => g with
+                {
+                    CrownPromptsBlocked = g.CrownPromptsBlocked + (crownPromptBlocked ? 1 : 0),
+                    RecoveryRequired = g.RecoveryRequired || context.Input?.RecoveryRequired == true,
+                });
+            }
+
+            endHub.PublishActions(a => a with
+            {
+                ActiveOperationId = null,
+                ActiveActionKind = null,
+                InputLeaseHeld = false,
+                LatchesClean = context.Input?.RecoveryRequired != true,
+                LastReceiptId = context.Request.Id,
+                LastReceiptAction = Id,
+                LastReceiptAccepted = state == OperationState.Completed,
+                LastReceiptReleased = context.Input?.RecoveryRequired != true,
+                LastReceiptSummary = reason,
+            });
         }
 
         GameExperiments.WriteAtomic(reportPath, new
