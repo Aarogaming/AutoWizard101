@@ -195,6 +195,14 @@ impl Evidence {
 
         let health = self.local_health(frame)?;
         let roster = &fields.participants;
+        // The shared reader stores duel membership as a set, which collapses repeated IDs.
+        let member_count = input
+            .pointer("/CombatContext/DuelCandidates/ParticipantOwnerIds")
+            .and_then(Value::as_array)
+            .map(Vec::len);
+        if member_count != Some(read.duel().participant_owner_ids.len()) {
+            return Err("Duel member owner IDs must be unique".into());
+        }
         let mut matches = roster
             .iter()
             .enumerate()
@@ -319,6 +327,25 @@ mod tests {
                 .unwrap()
                 .rotate_left(1);
         }
+    }
+
+    #[test]
+    fn repeated_duel_member_withholds_party_advice() {
+        let (mut raw, binding, globe) = fixture();
+        let evidence = Evidence {
+            binding: serde_json::from_value(binding).unwrap(),
+            globe: serde_json::from_value(globe).unwrap(),
+        };
+        assert_eq!(report(&raw, &evidence)["support"], "party-replay-advisory");
+        raw["CombatContext"]["DuelCandidates"]["ParticipantOwnerIds"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("ally"));
+        let result = report(&raw, &evidence);
+        assert_eq!(result["support"], "waiting");
+        assert_eq!(result["reason"], "Duel member owner IDs must be unique");
+        assert!(result["proposal"].is_null());
+        assert_eq!(result["dispatchAuthorized"], false);
     }
 
     #[test]
