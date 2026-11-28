@@ -79,8 +79,83 @@ pub struct SpellementUpgradeTarget {
     pub priority_rank: u8,
     pub amber_craftable: bool,
     pub amber_cost: u32,
+    /// Sources of the spell's own spellements. Sources of recipe ingredients belong to the Amber plan.
     pub drop_sources: Vec<String>,
     pub rationale: String,
+}
+
+/// Published Gold Key loot for the requested schools. Party eligibility and yields are measured separately.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoreKeySource {
+    pub boss: String,
+    pub location: String,
+    pub fire_spell: Option<String>,
+    pub life_spell: Option<String>,
+    pub yuletide_only: bool,
+}
+
+impl LoreKeySource {
+    fn for_schools(fire: bool, life: bool) -> Vec<Self> {
+        [
+            (
+                "High Loremagus",
+                "Dragonspyre",
+                Some("Brimstone Revenant"),
+                Some("Luminous Weaver"),
+                false,
+            ),
+            (
+                "Takanobu the Masterless",
+                "MooShu",
+                Some("A-Baahh-Calypse"),
+                Some("Goat Monk"),
+                false,
+            ),
+            (
+                "Lambent Fire",
+                "Avalon",
+                Some("Burning Rampage"),
+                Some("Sacred Charge"),
+                false,
+            ),
+            (
+                "General Lightbane",
+                "Khrysalis",
+                Some("Whitehart Fire"),
+                Some("Burrowing Bane"),
+                false,
+            ),
+            ("Baron von Bracken", "Wysteria", None, Some("Pigsie"), false),
+            (
+                "King Borr",
+                "Grizzleheim",
+                None,
+                Some("Ratatoskr's Spin"),
+                false,
+            ),
+            ("Lady Stonegaze", "Aquila", Some("Hephaestus"), None, false),
+            (
+                "Krampus",
+                "Yuletide Feasting Hall",
+                Some("Krampus"),
+                None,
+                true,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(boss, location, fire_spell, life_spell, yuletide_only)| {
+            let fire_spell = fire_spell.filter(|_| fire).map(String::from);
+            let life_spell = life_spell.filter(|_| life).map(String::from);
+            (fire_spell.is_some() || life_spell.is_some()).then(|| Self {
+                boss: boss.into(),
+                location: location.into(),
+                fire_spell,
+                life_spell,
+                yuletide_only,
+            })
+        })
+        .collect()
+    }
 }
 
 /// Combined Amber gathering, crafting targets, and Fire/Life spellement upgrade priorities.
@@ -90,6 +165,9 @@ pub struct AmberSpellementPlan {
     pub amber_routes_and_cards: Vec<String>,
     pub fire_life_dual_synergy: Vec<String>,
     pub prioritized_spellements: Vec<SpellementUpgradeTarget>,
+    /// Candidate encounters. Listing one never consumes a key or queues a battle.
+    #[serde(default)]
+    pub lore_key_sources: Vec<LoreKeySource>,
     pub recommended_deck_tag: DeckProfileTag,
 }
 
@@ -156,10 +234,18 @@ impl IntentDecomposer {
     ) -> AmberSpellementPlan {
         let amber_farm_plan = Self::decompose_amber(profile);
         let mut targets = Vec::new();
-        let include_fire = dual_fire_life
-            || profile.school == MagicSchool::Fire
-            || profile.school != MagicSchool::Life;
+        let include_fire = dual_fire_life || profile.school == MagicSchool::Fire;
         let include_life = dual_fire_life || profile.school == MagicSchool::Life;
+        let lore_key_sources = LoreKeySource::for_schools(include_fire, include_life);
+        let boss_drops = |spell: &str| {
+            lore_key_sources
+                .iter()
+                .filter(|s| {
+                    s.fire_spell.as_deref() == Some(spell) || s.life_spell.as_deref() == Some(spell)
+                })
+                .map(|s| s.boss.clone())
+                .collect()
+        };
 
         if include_life {
             targets.push(SpellementUpgradeTarget {
@@ -170,12 +256,7 @@ impl IntentDecomposer {
                 priority_rank: 1,
                 amber_craftable: true,
                 amber_cost: 25,
-                drop_sources: alloc::vec![
-                    "Cronus (Tartarus)".into(),
-                    "Gladiator Dimachaerus (Aquila)".into(),
-                    "King Parsley Garden Harvest".into(),
-                    "Grizzleheim Lore Spellements".into(),
-                ],
+                drop_sources: boss_drops("Ratatoskr's Spin"),
                 rationale: "PathA 4-pip Life AoE enabling Turn 1-2 quest and farming sweeps".into(),
             });
             targets.push(SpellementUpgradeTarget {
@@ -190,11 +271,7 @@ impl IntentDecomposer {
                 },
                 amber_craftable: true,
                 amber_cost: 25,
-                drop_sources: alloc::vec![
-                    "Cronus (Tartarus)".into(),
-                    "Gladiator Dimachaerus (Aquila)".into(),
-                    "Wysteria Lore Spellements".into(),
-                ],
+                drop_sources: boss_drops("Pigsie"),
                 rationale:
                     "PathA 4-pip AoE group heal sustaining Fire+Life boss and cheating encounters"
                         .into(),
@@ -212,8 +289,8 @@ impl IntentDecomposer {
                 amber_craftable: false,
                 amber_cost: 0,
                 drop_sources: alloc::vec![
-                    "Arc 2 Celestia-Khrysalis Bosses".into(),
-                    "Ravenwood Rank 7 Spellements".into(),
+                    "Celestia Cantrip Ritual Chests".into(),
+                    "Trial of the Spheres (check Scales of Knowledge eligibility)".into(),
                 ],
                 rationale: "PathA prioritizes upfront PvE AoE damage over PathB utility".into(),
             });
@@ -225,7 +302,10 @@ impl IntentDecomposer {
                 priority_rank: 5,
                 amber_craftable: false,
                 amber_cost: 0,
-                drop_sources: alloc::vec!["Wizard City / Krokotopia Spellement Chests".into()],
+                drop_sources: alloc::vec![
+                    "Lord Nightshade Rematch".into(),
+                    "Spiritual Retriever".into()
+                ],
                 rationale: "PathA single-target efficiency for cleanups or trap-forbidding bosses"
                     .into(),
             });
@@ -245,8 +325,8 @@ impl IntentDecomposer {
                 amber_craftable: false,
                 amber_cost: 0,
                 drop_sources: alloc::vec![
-                    "Wizard City / Marleybone Rank 4 Spellements".into(),
-                    "Krokotopia Boss Rematches".into(),
+                    "Beastmoon events".into(),
+                    "Fire Beastmoon Blossoms".into(),
                 ],
                 rationale: "PathA 4-pip AoE maximizes Turn 1-2 Cronus, Gladiator, and mob-farming throughput".into(),
             });
@@ -263,8 +343,8 @@ impl IntentDecomposer {
                 amber_craftable: false,
                 amber_cost: 0,
                 drop_sources: alloc::vec![
-                    "Dragonspyre / Celestia Rank 7 Spellements".into(),
-                    "Arc 2 Gold Key / Portal Chests".into(),
+                    "Celestia Cantrip Ritual Chests".into(),
+                    "Trial of the Spheres (check Scales of Knowledge eligibility)".into(),
                 ],
                 rationale:
                     "PathA maximizes upfront+DoT PvE AoE kill reliability in Polaris+ questing"
@@ -277,12 +357,8 @@ impl IntentDecomposer {
                 mode,
                 priority_rank: 3,
                 amber_craftable: true,
-                amber_cost: 25,
-                drop_sources: alloc::vec![
-                    "Cronus (Tartarus)".into(),
-                    "Gladiator Dimachaerus (Aquila)".into(),
-                    "King Parsley Garden Harvest".into(),
-                ],
+                amber_cost: 18,
+                drop_sources: boss_drops("Hephaestus"),
                 rationale: "PathA Amber-crafted 4-pip Fire hit preserving high single-target tempo"
                     .into(),
             });
@@ -293,12 +369,9 @@ impl IntentDecomposer {
                 mode,
                 priority_rank: 4,
                 amber_craftable: true,
-                amber_cost: 25,
-                drop_sources: alloc::vec![
-                    "Cronus (Tartarus)".into(),
-                    "Lore / Wysteria Craft Card Station".into(),
-                ],
-                rationale: "PathA 4-pip trap-follow-up Fire hit; reserve PathB only for PvP gambits".into(),
+                amber_cost: 12,
+                drop_sources: boss_drops("Brimstone Revenant"),
+                rationale: "Fire hit that sets a trap. Check the variant against the encounter's spell restrictions.".into(),
             });
         }
 
@@ -315,7 +388,7 @@ impl IntentDecomposer {
                     .into(),
             );
             fire_life_dual_synergy.push(
-                "Amber Priority: Spend first 25 Amber on Life's Ratatoskr's Spin before Pigsie/Hephaestus; pair King Parsley plot ticks with Cronus/Gladiator one-round repeats."
+                "Compare the remaining spell-specific pieces, available Gold Keys and crafting ingredients before spending Amber on a base unlock."
                     .into(),
             );
         } else {
@@ -344,6 +417,7 @@ impl IntentDecomposer {
             amber_routes_and_cards,
             fire_life_dual_synergy,
             prioritized_spellements: targets,
+            lore_key_sources,
             recommended_deck_tag,
         }
     }
@@ -352,6 +426,80 @@ impl IntentDecomposer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lore_sources_keep_schools_season_and_recipe_costs_separate() {
+        let profile = WizardProfile {
+            level: 108,
+            ..WizardProfile::default()
+        };
+        let plan = IntentDecomposer::plan_fire_life_amber_and_spellements(
+            &profile,
+            SpellActivityMode::Farming,
+            true,
+        );
+        let paired: Vec<_> = plan
+            .lore_key_sources
+            .iter()
+            .filter_map(|s| {
+                Some((
+                    s.boss.as_str(),
+                    s.fire_spell.as_deref()?,
+                    s.life_spell.as_deref()?,
+                ))
+            })
+            .collect();
+        assert_eq!(
+            paired,
+            [
+                ("High Loremagus", "Brimstone Revenant", "Luminous Weaver"),
+                ("Takanobu the Masterless", "A-Baahh-Calypse", "Goat Monk"),
+                ("Lambent Fire", "Burning Rampage", "Sacred Charge"),
+                ("General Lightbane", "Whitehart Fire", "Burrowing Bane"),
+            ]
+        );
+        for (spell, cost, boss) in [
+            ("Brimstone Revenant", 12, "High Loremagus"),
+            ("Hephaestus", 18, "Lady Stonegaze"),
+            ("Pigsie", 25, "Baron von Bracken"),
+            ("Ratatoskr's Spin", 25, "King Borr"),
+        ] {
+            let target = plan
+                .prioritized_spellements
+                .iter()
+                .find(|t| t.spell_name == spell)
+                .unwrap();
+            assert_eq!(target.amber_cost, cost);
+            assert_eq!(target.drop_sources, [boss]);
+        }
+        assert!(plan
+            .lore_key_sources
+            .iter()
+            .any(|s| s.boss == "Krampus" && s.yuletide_only));
+        for school in [MagicSchool::Life, MagicSchool::Fire, MagicSchool::Storm] {
+            let single = IntentDecomposer::plan_fire_life_amber_and_spellements(
+                &WizardProfile {
+                    school,
+                    ..profile.clone()
+                },
+                SpellActivityMode::Questing,
+                false,
+            );
+            assert_eq!(
+                single.lore_key_sources.is_empty(),
+                school == MagicSchool::Storm
+            );
+            assert!(single
+                .prioritized_spellements
+                .iter()
+                .all(|s| s.school == school));
+            assert!(single
+                .lore_key_sources
+                .iter()
+                .all(|s| s.fire_spell.is_some() == (school == MagicSchool::Fire)
+                    && s.life_spell.is_some() == (school == MagicSchool::Life)));
+        }
+    }
 
     #[test]
     fn decompose_routes_amber_and_fails_closed_for_unwritten_intents() {
