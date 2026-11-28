@@ -19,7 +19,12 @@ internal sealed class CardFactRefresh(MaelstromDataHub hub,
             .Concat((card.Filters ?? []).Select(f => f.Fact)).Concat(card.DataRequests ?? [])
             .Select(id => JobFactCatalog.Find(id, definitions) ?? throw new InvalidDataException($"Unknown fact {id}."))
             .DistinctBy(d => d.Id).ToArray();
+        var bindings = dependencies.Select(d => d.Producer).Distinct().ToDictionary(
+            name => name, name => providers.GetValueOrDefault((game, name)));
+        bool BindingsCurrent() => bindings.All(pair =>
+            ReferenceEquals(pair.Value, providers.GetValueOrDefault((game, pair.Key))));
         bool Current(DataBorrow view, JobFactDefinition d) =>
+            view.FactsBindingCurrent?.Invoke() != false &&
             !view.Loading && view.TransitionEpoch == original.TransitionEpoch &&
             view.LatestFactsEpoch == original.TransitionEpoch && view.LatestFacts is { } facts &&
             facts.GameId == game && facts.TargetId == targetId && facts.ObservedUtc <= now() &&
@@ -28,7 +33,7 @@ internal sealed class CardFactRefresh(MaelstromDataHub hub,
         bool AllCurrent()
         {
             var view = hub.Borrow();
-            return dependencies.All(d => Current(view, d));
+            return BindingsCurrent() && dependencies.All(d => Current(view, d));
         }
         var groups = dependencies.Where(d => !Current(original, d)).GroupBy(d => d.Producer).ToArray();
         async Task<bool> ReadAsync(CancellationToken token)
@@ -38,8 +43,12 @@ internal sealed class CardFactRefresh(MaelstromDataHub hub,
                 token.ThrowIfCancellationRequested();
                 var view = hub.Borrow();
                 if (view.Loading || view.TransitionEpoch != original.TransitionEpoch ||
-                    !providers.TryGetValue((game, group.Key), out var refresh)) return false;
-                await refresh(targetId, group.Select(d => d.Id).ToArray(), token).WaitAsync(token).ConfigureAwait(false);
+                    !BindingsCurrent() || bindings[group.Key] is not { } refresh) return false;
+                var previous = hub.PublishingBinding.Value;
+                var producer = group.Key;
+                hub.PublishingBinding.Value = () => ReferenceEquals(refresh, providers.GetValueOrDefault((game, producer)));
+                try { await refresh(targetId, group.Select(d => d.Id).ToArray(), token).WaitAsync(token).ConfigureAwait(false); }
+                finally { hub.PublishingBinding.Value = previous; }
             }
             token.ThrowIfCancellationRequested();
             return AllCurrent();

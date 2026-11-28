@@ -45,6 +45,7 @@ internal sealed record DataBorrow(
     MissingWizardVitals? MissingOwnerVitals = null,
     long? CombatObservedUtcTicks = null)
 {
+    internal Func<bool>? FactsBindingCurrent { get; init; }
     internal bool InCombat => ContextDomain?.InCombat == true ||
         (CombatObservedUtcTicks is null && MetaTags.Any(MaelstromDataHub.IsCombatTag));
     internal bool IsStale(long nowUtcTicks) =>
@@ -113,6 +114,8 @@ internal sealed class MaelstromDataHub : IDisposable
     private IReadOnlyList<string> _metaTags = Array.Empty<string>();
     private VisionObservationEvent? _latestVision;
     private JobFacts? _latestFacts;
+    private Func<bool>? _factsBindingCurrent;
+    internal readonly AsyncLocal<Func<bool>?> PublishingBinding = new();
     private long? _latestFactsEpoch;
     private W101WizardSubject? _factWizard;
     private MissingWizardVitals? _missingOwnerVitals;
@@ -859,6 +862,7 @@ internal sealed class MaelstromDataHub : IDisposable
             _observedUtcTicks = Math.Max(_observedUtcTicks, facts.ObservedUtc.Ticks);
             changed = ProjectFactsLocked(facts, identityChanged, acceptVitals, out updatedContext, out updatedResources);
             _latestFacts = facts;
+            _factsBindingCurrent = PublishingBinding.Value;
             _latestFactsEpoch = _transitionEpoch;
 
             _sequence++;
@@ -1349,7 +1353,7 @@ internal sealed class MaelstromDataHub : IDisposable
             GovernanceDomain: _governanceDomain,
             LastChangedTopics: _lastChangedTopics,
             MissingOwnerVitals: _missingOwnerVitals,
-            CombatObservedUtcTicks: _combatObservation?.Ticks);
+            CombatObservedUtcTicks: _combatObservation?.Ticks) { FactsBindingCurrent = _factsBindingCurrent };
 
     private Action<DataServiceEvent>[] SnapshotTopicListenersLocked(DataTopic changedTopics)
     {

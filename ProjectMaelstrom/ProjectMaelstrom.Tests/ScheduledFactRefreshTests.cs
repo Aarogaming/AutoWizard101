@@ -10,6 +10,8 @@ public sealed class ScheduledFactRefreshTests
     [InlineData("desktop", "document.changes", "document-reader", "Save", "finish")]
     [InlineData("audio-editor", "clip.samples", "waveform-reader", "Export", "finish")]
     [InlineData("desktop", "document.changes", "document-reader", "Save", "pause")]
+    [InlineData("desktop", "document.changes", "document-reader", "Save", "replace")]
+    [InlineData("desktop", "document.changes", "document-reader", "Save", "rebind")]
     [InlineData("audio-editor", "clip.samples", "waveform-reader", "Export", "stop")]
     public async Task OrdinaryStartWaitsForItsAdapter(string game, string fact, string producer, string intent, string control)
     {
@@ -60,16 +62,36 @@ public sealed class ScheduledFactRefreshTests
             await using var deck = new JobDeckService(root, scheduler, [routine], new("Tools", game, [alternative, card]), () => hub.Borrow().LatestFacts, () => now, new(hub, providers, () => now));
             Assert.False(deck.Preview().Single(e => e.CardId == card.Id).Ready);
             Assert.Equal(0, calls);
-            deck.Start(Guid.NewGuid().ToString("N"), continuous: control != "finish");
+            deck.Start(Guid.NewGuid().ToString("N"), continuous: control is "pause" or "stop" or "rebind");
             var token = await requested.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Empty(deck.State.Progress);
             if (control == "pause") deck.Pause();
             if (control == "stop") deck.Stop();
-            Assert.Equal(control != "finish", token.IsCancellationRequested);
+            if (control == "replace")
+                providers[(game, producer)] = (_, _, _) => throw new InvalidOperationException("Old request reached the replacement.");
+            Assert.Equal(control is "pause" or "stop", token.IsCancellationRequested);
+            var replacement = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (control == "rebind") providers[(game, producer)] = async (_, _, _) =>
+            {
+                Interlocked.Increment(ref calls);
+                await replacement.Task;
+                Observe(now);
+            };
             reply.SetResult();
             await published.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            deck.RefreshEligibility();
+            if (control != "rebind") deck.RefreshEligibility();
             await deck.DrainAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            if (control == "rebind")
+            {
+                Assert.False(File.Exists(artifact));
+                deck.RefreshEligibility();
+                Assert.Empty(deck.State.Progress);
+                replacement.SetResult();
+                await deck.DrainAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal(2, calls);
+                Assert.Equal("Edited document", File.ReadAllText(artifact));
+                return;
+            }
             Assert.Equal(1, calls);
             if (control == "finish")
             {
@@ -81,7 +103,7 @@ public sealed class ScheduledFactRefreshTests
             {
                 Assert.False(File.Exists(artifact));
                 Assert.Empty(deck.State.Progress);
-                Assert.Equal("Paused", deck.State.Status);
+                Assert.Equal(control == "replace" ? "Deferred" : "Paused", deck.State.Status);
             }
         }
         finally { Directory.Delete(root, true); }
