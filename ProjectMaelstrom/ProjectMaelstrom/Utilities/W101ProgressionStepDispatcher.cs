@@ -43,8 +43,9 @@ internal sealed record W101ProgressionStepBindings(
     RectangleF? TutorialConfirmBounds = null,
     RectangleF? TrainerLearnBounds = null,
     int MaxDialoguePulses = 16,
-    int SigilEntryPolls = 45,
-    int PollMilliseconds = 150);
+    int SigilEntryPolls = 200, // 30 seconds by default, including countdown and loading.
+    int PollMilliseconds = 150,
+    Func<string, string, (string ExteriorZone, string Prompt, string InteriorZone)?>? ResolveSigilEntry = null);
 
 /// <summary>
 /// Canonical step dispatcher connecting <see cref="W101ProgressionConductorOperation"/>
@@ -106,6 +107,10 @@ internal static class W101ProgressionStepDispatcher
                          borrow.MetaTags.Any(t => t.Equals("dungeon", StringComparison.OrdinalIgnoreCase) ||
                                                   t.Equals("instance", StringComparison.OrdinalIgnoreCase));
         session.InDungeonInstance = inDungeon;
+
+        // These legs can commit the wizard to a fight before another scheduler decision.
+        if (!inDungeon && bindings.CombatRuntime is null && decision.ActionKind is "EnterSigilInstance" or "EngageQuestMobs")
+            return new OperationOutcome(OperationState.Failed, "combat-runtime-not-configured", []);
 
         switch (decision.ActionKind)
         {
@@ -426,36 +431,70 @@ internal static class W101ProgressionStepDispatcher
         Func<bool> ready,
         CancellationToken token)
     {
-        string targetZone = ReadString(decision.ActionPayload, "zone") ?? "COMMONS";
-        string sigilName = ReadString(decision.ActionPayload, "target") ?? "Dungeon";
+        string? targetZone = ReadString(decision.ActionPayload, "zone");
+        string? sigilName = ReadString(decision.ActionPayload, "target");
+        if (string.IsNullOrWhiteSpace(targetZone) || string.IsNullOrWhiteSpace(sigilName) ||
+            bindings.ResolveSigilEntry?.Invoke(targetZone, sigilName) is not { } entry ||
+            string.IsNullOrWhiteSpace(entry.ExteriorZone) || string.IsNullOrWhiteSpace(entry.Prompt) ||
+            string.IsNullOrWhiteSpace(entry.InteriorZone) || SameZone(entry.ExteriorZone, entry.InteriorZone))
+            return new OperationOutcome(OperationState.Failed, $"sigil-entry-binding-unavailable:{sigilName}", []);
+
+        static bool SameZone(string? first, string second) => string.Equals(first, second, StringComparison.OrdinalIgnoreCase);
+        bool FreshPose(W101NavigationPose pose, DataBorrow observation, long now) =>
+            !pose.Loading && observation.Grounded && observation.ObservedUtcTicks <= now &&
+            observation.CanAct(now, pose.TransitionEpoch) && SameZone(observation.Location, pose.Zone);
 
         var startPose = bindings.ReadPose();
-        if (!ZonesRoughlyEqual(startPose.Zone, targetZone))
+        if (!FreshPose(startPose, bindings.BorrowTruth(), DateTime.UtcNow.Ticks))
+            return new OperationOutcome(OperationState.Failed, "sigil-approach-location-unverified", []);
+        if (!SameZone(startPose.Zone, entry.ExteriorZone))
         {
             return await RunNavigationLegChildAsync(context, decision, session, bindings, token).ConfigureAwait(false);
         }
 
-        long preSigilEpoch = startPose.TransitionEpoch;
-        var navOutcome = await RunNavigationLegChildAsync(context, decision, session, bindings, token).ConfigureAwait(false);
-        if (navOutcome.State != OperationState.Completed)
+        long? interactionUtcTicks = null;
+        async Task<RoutineReceipt> SendAtEntrance(OperationContext owner, string key, Func<bool> gate, CancellationToken ct)
+        {
+            if (key != "X")
+                return await bindings.SendKeyPulse(owner, key, gate, ct).ConfigureAwait(false);
+            var pose = bindings.ReadPose();
+            var observed = bindings.BorrowTruth();
+            long now = DateTime.UtcNow.Ticks;
+            if (!gate() || !FreshPose(pose, observed, now) || pose.TransitionEpoch != startPose.TransitionEpoch ||
+                !SameZone(pose.Zone, entry.ExteriorZone) || !string.Equals(pose.ActivePrompt, entry.Prompt, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("sigil-entrance-prompt-unverified");
+            var receipt = await bindings.SendKeyPulse(owner, key, gate, ct).ConfigureAwait(false);
+            if (receipt.InputReleased && !receipt.Accepted)
+                throw new InvalidOperationException("sigil-entrance-interaction-rejected");
+            if (receipt.Accepted && receipt.InputReleased) interactionUtcTicks = now;
+            return receipt;
+        }
+
+        var navOutcome = await RunNavigationLegChildAsync(context, decision, session,
+            bindings with { SendKeyPulse = SendAtEntrance }, token).ConfigureAwait(false);
+        if (navOutcome.State != OperationState.Completed || interactionUtcTicks is not long enteredAfter)
             return navOutcome;
 
-        // Await the 10-second sigil countdown -> loading screen -> interior TransitionEpoch increment
         for (int poll = 0; poll < bindings.SigilEntryPolls; poll++)
         {
+            token.ThrowIfCancellationRequested();
             var pose = bindings.ReadPose();
-            if (!pose.Loading && pose.TransitionEpoch > preSigilEpoch)
+            var observed = bindings.BorrowTruth();
+            if (ready() && pose.TransitionEpoch > startPose.TransitionEpoch && observed.ObservedUtcTicks >= enteredAfter &&
+                FreshPose(pose, observed, DateTime.UtcNow.Ticks))
             {
+                if (!SameZone(pose.Zone, entry.InteriorZone))
+                    return new OperationOutcome(OperationState.Failed, $"sigil-unexpected-landing:{pose.Zone}", navOutcome.Artifacts);
                 session.InDungeonInstance = true;
                 session.ActiveDungeonName = sigilName;
                 session.CurrentDungeonFloor = 0;
                 session.CurrentDungeonFloorCleared = false;
-                return OperationOutcome.Completed($"entered-sigil-instance:{sigilName}");
+                return OperationOutcome.Completed($"entered-sigil-instance:{sigilName}", navOutcome.Artifacts);
             }
             await bindings.Delay(bindings.PollMilliseconds, token).ConfigureAwait(false);
         }
 
-        return new OperationOutcome(OperationState.Failed, $"sigil-instance-entry-timeout:{sigilName}", []);
+        return new OperationOutcome(OperationState.Failed, $"sigil-instance-entry-timeout:{sigilName}", navOutcome.Artifacts);
     }
 
     private static async Task<OperationOutcome> ExecuteDungeonInteriorStepAsync(

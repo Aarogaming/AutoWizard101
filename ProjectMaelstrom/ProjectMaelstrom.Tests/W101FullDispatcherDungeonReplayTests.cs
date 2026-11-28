@@ -323,6 +323,7 @@ public sealed class W101FullDispatcherDungeonReplayTests : IDisposable
                 moveModes.Add(mode);
                 clock += 30;
                 pose = pose with { X = wp.X, Y = wp.Y, Z = wp.Z };
+                if (pose.Zone == "AQUILA") pose = pose with { ActivePrompt = "Mount Olympus" };
                 if (pose.Zone is "COMMONS" or "NIGHTSIDE" && !session.HasFeintTrained)
                 {
                     // Walk each real topology hop (COMMONS -> NIGHTSIDE -> SCHOOL_OF_DEATH)
@@ -389,7 +390,9 @@ public sealed class W101FullDispatcherDungeonReplayTests : IDisposable
             Router: router,
             PackAssetDirectory: packDir,
             TutorialConfirmBounds: tutorialBtn,
-            TrainerLearnBounds: trainerBtn);
+            TrainerLearnBounds: trainerBtn,
+            ResolveSigilEntry: (zone, name) => (zone, name) == ("AQUILA", "Mount Olympus")
+                ? ("AQUILA", "Mount Olympus", "AQUILA_INTERIOR") : null);
 
         var progRuntime = W101ProgressionStepDispatcher.CreateRuntime(bindings);
         await using var scheduler = new OperationScheduler(_tempDir, Path.Combine(_tempDir, "locks-full"));

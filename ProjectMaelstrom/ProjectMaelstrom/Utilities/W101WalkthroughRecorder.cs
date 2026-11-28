@@ -112,19 +112,12 @@ internal sealed class W101WalkthroughRecorder
     /// </summary>
     internal bool ObserveBorrow(DataBorrow borrow, double timestampMs, W101NavigationPose? poseOverride = null)
     {
-        if (borrow.Loading || poseOverride?.Loading == true || !double.IsFinite(timestampMs))
+        if (!double.IsFinite(timestampMs) || ReadGroundedPose(borrow, poseOverride) is not { } pose)
             return false;
 
         var facts = borrow.LatestFacts?.Values;
-        string zone = poseOverride?.Zone
-            ?? borrow.Location
-            ?? ReadString(facts, "zone")
-            ?? "COMMONS";
-        double x = poseOverride?.X ?? ReadDouble(facts, "player.x") ?? ReadDouble(facts, "pos.x") ?? 0.0;
-        double y = poseOverride?.Y ?? ReadDouble(facts, "player.y") ?? ReadDouble(facts, "pos.y") ?? 0.0;
-        double z = poseOverride?.Z ?? ReadDouble(facts, "player.z") ?? ReadDouble(facts, "pos.z") ?? 0.0;
-        double yaw = poseOverride?.YawRad ?? ReadDouble(facts, "player.yaw") ?? 0.0;
-        long epoch = poseOverride?.TransitionEpoch ?? borrow.TransitionEpoch;
+        var (zone, x, y, z, yaw) = pose;
+        long epoch = borrow.TransitionEpoch;
 
         string? prompt = poseOverride?.ActivePrompt
             ?? ReadString(facts, "ui.prompt_text")
@@ -231,18 +224,11 @@ internal sealed class W101WalkthroughRecorder
         bool release,
         W101NavigationPose? poseOverride = null)
     {
-        if (borrow.Loading || poseOverride?.Loading == true || string.IsNullOrWhiteSpace(key) || !double.IsFinite(timestampMs))
+        if (string.IsNullOrWhiteSpace(key) || !double.IsFinite(timestampMs) || ReadGroundedPose(borrow, poseOverride) is not { } pose)
             return false;
 
         var facts = borrow.LatestFacts?.Values;
-        string zone = poseOverride?.Zone
-            ?? borrow.Location
-            ?? ReadString(facts, "zone")
-            ?? "COMMONS";
-        double x = poseOverride?.X ?? ReadDouble(facts, "player.x") ?? ReadDouble(facts, "pos.x") ?? 0.0;
-        double y = poseOverride?.Y ?? ReadDouble(facts, "player.y") ?? ReadDouble(facts, "pos.y") ?? 0.0;
-        double z = poseOverride?.Z ?? ReadDouble(facts, "player.z") ?? ReadDouble(facts, "pos.z") ?? 0.0;
-        double yaw = poseOverride?.YawRad ?? ReadDouble(facts, "player.yaw") ?? 0.0;
+        var (zone, x, y, z, yaw) = pose;
         string? prompt = poseOverride?.ActivePrompt
             ?? ReadString(facts, "ui.prompt_text")
             ?? ReadString(facts, "quest.prompt_text")
@@ -386,6 +372,56 @@ internal sealed class W101WalkthroughRecorder
         double dx = b.X - a.X;
         double dy = b.Y - a.Y;
         return Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    // The archived UI projection can publish candidate XYZ and zone under ordinary fact names.
+    // A qualified projection can explicitly attest each with player.poseQualified and zone.qualified.
+    private static (string Zone, double X, double Y, double Z, double Yaw)? ReadGroundedPose(DataBorrow borrow, W101NavigationPose? poseOverride)
+    {
+        long now = DateTime.UtcNow.Ticks;
+        if (borrow.Loading || !borrow.Grounded || borrow.IsStale(now))
+            return null;
+
+        var latest = borrow.LatestFacts;
+        var facts = latest?.Values;
+        bool uiProjection = latest?.Source == W101FactsMapper.UiProducer;
+        bool candidateZone = uiProjection || facts?.ContainsKey(W101FactsMapper.ZoneFact) == true;
+        bool Allows(string qualifier, bool requiresAttestation) => facts is not null && facts.TryGetValue(qualifier, out var value)
+            ? value.ValueKind == JsonValueKind.True
+            : !requiresAttestation;
+        if (!Allows("player.poseQualified", uiProjection) || !Allows("zone.qualified", candidateZone))
+            return null;
+
+        string? currentZone = borrow.Location?.Trim();
+        string? sampleZone = (poseOverride?.Zone ?? ReadString(facts, "zone"))?.Trim();
+        string? zone = sampleZone ?? currentZone;
+        if (string.IsNullOrWhiteSpace(zone) || zone.Equals("unknown", StringComparison.OrdinalIgnoreCase) ||
+            zone.Equals("idle-world", StringComparison.OrdinalIgnoreCase) ||
+            (currentZone is not null && !string.Equals(zone, currentZone, StringComparison.OrdinalIgnoreCase)))
+            return null;
+
+        if (poseOverride is { } supplied)
+        {
+            if (supplied.Loading || supplied.TransitionEpoch != borrow.TransitionEpoch ||
+                !double.IsFinite(supplied.X) || !double.IsFinite(supplied.Y) || !double.IsFinite(supplied.Z) || !double.IsFinite(supplied.YawRad))
+                return null;
+            return (zone, supplied.X, supplied.Y, supplied.Z, supplied.YawRad);
+        }
+
+        if (latest is null || latest.ObservedUtc.Ticks > now ||
+            now - latest.ObservedUtc.Ticks > TimeSpan.FromMilliseconds(borrow.MaxStalenessMs).Ticks ||
+            (sampleZone is null && latest.ObservedUtc.Ticks != borrow.ObservedUtcTicks))
+            return null;
+        foreach (string prefix in new[] { "player.", "pos." })
+        {
+            if (ReadDouble(facts, prefix + "x") is double x && ReadDouble(facts, prefix + "y") is double y &&
+                ReadDouble(facts, prefix + "z") is double z && double.IsFinite(x) && double.IsFinite(y) && double.IsFinite(z))
+            {
+                double yaw = ReadDouble(facts, "player.yaw") ?? 0.0;
+                return double.IsFinite(yaw) ? (zone, x, y, z, yaw) : null;
+            }
+        }
+        return null;
     }
 
     private static double? ReadDouble(IReadOnlyDictionary<string, JsonElement>? facts, string key) =>
