@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ProjectMaelstrom.Data;
 
 namespace ProjectMaelstrom.Utilities;
 
@@ -63,7 +64,8 @@ internal sealed record W101InventoryCleanupRuntime(
     Func<OperationContext, string, Func<bool>, CancellationToken, Task<RoutineReceipt>> SendKeyPulse,
     Func<OperationContext, RectangleF, Func<bool>, CancellationToken, Task<RoutineReceipt>> ClickControl,
     Func<double> Clock,
-    Func<int, CancellationToken, Task> Delay);
+    Func<int, CancellationToken, Task> Delay,
+    MaelstromDataHub? Hub = null);
 
 /// <summary>
 /// Bounded Inventory, Item-Lock Whitelist, and Gold-Cap Executor (<c>w101.inventory-cleanup</c>).
@@ -320,6 +322,20 @@ internal static class W101InventoryCleanupOperation
         try
         {
             var ui = await ReadVerifiedAsync().ConfigureAwait(false);
+            runtime.Hub?.PublishResources(r => r with
+            {
+                GoldCurrent = Math.Max(0, ui.CurrentGold),
+                GoldMax = Math.Max(50_000, ui.MaxGold),
+                BackpackUsed = Math.Max(0, ui.Items.Count),
+                BackpackMax = Math.Max(1, ui.BackpackCapacity),
+            });
+            runtime.Hub?.PublishActions(a => a with
+            {
+                ActiveOperationId = context.Request.Id,
+                ActiveActionKind = Id,
+                ActiveTargetId = $"gold:{ui.CurrentGold}/bag:{ui.Items.Count}",
+            });
+
             if (!ui.BackpackOpen)
             {
                 var open = await runtime.SendKeyPulse(context, "B", Ready, token).ConfigureAwait(false);
@@ -443,6 +459,29 @@ internal static class W101InventoryCleanupOperation
                             sessionToUpdate.HasSkyIronHasta = true;
                     }
                 }
+
+                runtime.Hub?.PublishResources(r =>
+                {
+                    var next = r with
+                    {
+                        GoldCurrent = Math.Max(0, ui.CurrentGold),
+                        GoldMax = Math.Max(50_000, ui.MaxGold),
+                        BackpackUsed = Math.Max(0, ui.Items.Count),
+                        BackpackMax = Math.Max(1, ui.BackpackCapacity),
+                    };
+                    if (sessionToUpdate is not null)
+                    {
+                        next = next with
+                        {
+                            GearDamageBonus = sessionToUpdate.GearDamageBonus,
+                            ResistPercent = sessionToUpdate.ResistPercent,
+                            PiercePercent = sessionToUpdate.PiercePercent,
+                            CriticalRating = sessionToUpdate.CriticalRating,
+                            HasSkyIronHasta = sessionToUpdate.HasSkyIronHasta,
+                        };
+                    }
+                    return next;
+                });
             }
 
             if (ui.BackpackOpen && Ready() && context.Input?.RecoveryRequired != true)
@@ -479,6 +518,19 @@ internal static class W101InventoryCleanupOperation
             reason = "inventory-cleanup-recovery-required";
         }
 
+        bool cleanupConfirmed = context.Input?.RecoveryRequired != true;
+        runtime.Hub?.PublishActions(a => a with
+        {
+            ActiveOperationId = null,
+            ActiveActionKind = null,
+            ActiveTargetId = null,
+            LastReceiptId = context.Request.Id,
+            LastReceiptAction = Id,
+            LastReceiptAccepted = state == OperationState.Completed,
+            LastReceiptReleased = cleanupConfirmed,
+            LastReceiptSummary = reason,
+        });
+
         GameExperiments.WriteAtomic(reportPath, new
         {
             schemaVersion = 1,
@@ -486,7 +538,7 @@ internal static class W101InventoryCleanupOperation
             state,
             reason,
             executedSteps,
-            cleanupConfirmed = context.Input?.RecoveryRequired != true,
+            cleanupConfirmed,
             elapsedMs = runtime.Clock() - started,
         });
 

@@ -52,7 +52,8 @@ internal sealed record W101NavigationLegRuntime(
     Func<int, CancellationToken, Task> Delay,
     Func<OperationContext, string, int, string, int, Func<bool>, CancellationToken, Task<bool>>? ExecuteReverseTurn = null,
     MaelstromCapabilityRouter? Router = null,
-    string? PackAssetDirectory = null);
+    string? PackAssetDirectory = null,
+    MaelstromDataHub? Hub = null);
 
 internal sealed record W101NavigationLegLimits(
     int TimeoutSeconds = 60,
@@ -162,6 +163,10 @@ internal static class W101NavigationLegOperation
         var receipts = new List<object>();
         var state = OperationState.Completed;
         string reason = "navigation-leg-completed";
+        var hub = runtime.Hub ?? runtime.Router?.Hub;
+        (string? Zone, string? Target) activeGoal = (
+            ReadString(goalDecision.ActionPayload, "zone") ?? ReadString(goalDecision.ActionPayload, "target_zone"),
+            ReadString(goalDecision.ActionPayload, "target") ?? ReadString(goalDecision.ActionPayload, "target_mob") ?? ReadString(goalDecision.ActionPayload, "milestone"));
 
         bool Ready() =>
             !token.IsCancellationRequested &&
@@ -203,6 +208,16 @@ internal static class W101NavigationLegOperation
                     }
                     else
                     {
+                        activeGoal = (
+                            activeGoal.Zone ?? ReadString(leg.Payload, "expected_destination_zone") ?? ReadString(leg.Payload, "next_zone"),
+                            activeGoal.Target ?? ReadString(leg.Payload, "target_name") ?? ReadString(leg.Payload, "target_mob") ?? ReadString(leg.Payload, "label"));
+                        SyncNavigationIntentToHub(hub, activeGoal.Zone, activeGoal.Target, session);
+                        hub?.PublishActions(a => a with
+                        {
+                            ActiveOperationId = context.Request.Id,
+                            ActiveActionKind = $"nav.leg:{leg.LegKind}",
+                            ActiveTargetId = activeGoal.Target ?? activeGoal.Zone ?? leg.LegKind,
+                        });
                         (state, reason) = await ExecutePlannedLegWithStallLadderAsync(
                             context,
                             leg,
@@ -236,6 +251,20 @@ internal static class W101NavigationLegOperation
             reason = "navigation-input-recovery-required";
         }
 
+        bool cleanupConfirmed = context.Input?.RecoveryRequired != true;
+        SyncNavigationIntentToHub(hub, activeGoal.Zone, activeGoal.Target, session);
+        hub?.PublishActions(a => a with
+        {
+            ActiveOperationId = null,
+            ActiveActionKind = null,
+            ActiveTargetId = null,
+            LastReceiptId = context.Request.Id,
+            LastReceiptAction = Id,
+            LastReceiptAccepted = state == OperationState.Completed,
+            LastReceiptReleased = cleanupConfirmed,
+            LastReceiptSummary = reason,
+        });
+
         GameExperiments.WriteAtomic(reportPath, new
         {
             schemaVersion = 1,
@@ -248,7 +277,7 @@ internal static class W101NavigationLegOperation
             distilledAnchors = session.DistilledAnchors.ToArray(),
             consecutiveStalls = session.ConsecutiveNavStalls,
             receipts,
-            cleanupConfirmed = context.Input?.RecoveryRequired != true,
+            cleanupConfirmed,
             elapsedMs = runtime.Clock() - started,
         });
 
@@ -370,6 +399,14 @@ internal static class W101NavigationLegOperation
             session.ActiveDetourBookmark = null;
             session.InMaintenanceDetour = false;
         }
+
+        (runtime.Hub ?? runtime.Router?.Hub)?.PublishContext(c => c with
+        {
+            TransitionEpoch = Math.Max(c.TransitionEpoch, settledPose.TransitionEpoch),
+            Zone = !string.IsNullOrWhiteSpace(settledPose.Zone) ? settledPose.Zone : c.Zone,
+            Loading = settledPose.Loading,
+            Grounded = !settledPose.Loading,
+        });
 
         receipts.Add(new
         {
@@ -498,6 +535,14 @@ internal static class W101NavigationLegOperation
             var settledPose = await AwaitEpochTransitionAsync(startEpoch, nextZone, runtime, limits, token).ConfigureAwait(false);
             if (settledPose is null)
                 return (OperationState.Failed, $"portal-epoch-transition-unverified:{nextZone}");
+
+            (runtime.Hub ?? runtime.Router?.Hub)?.PublishContext(c => c with
+            {
+                TransitionEpoch = Math.Max(c.TransitionEpoch, settledPose.TransitionEpoch),
+                Zone = !string.IsNullOrWhiteSpace(settledPose.Zone) ? settledPose.Zone : c.Zone,
+                Loading = settledPose.Loading,
+                Grounded = !settledPose.Loading,
+            });
 
             receipts.Add(new
             {
@@ -759,11 +804,15 @@ internal static class W101NavigationLegOperation
         {
             string updatedJson = MaelstromRustBridge.DistillTopologyAnchorJson(distillReq);
             persisted = !string.IsNullOrWhiteSpace(updatedJson) && !updatedJson.Contains("\"error\"", StringComparison.Ordinal);
-            if (persisted && !string.IsNullOrWhiteSpace(runtime.PackAssetDirectory))
+            if (persisted)
             {
-                string fullDir = Path.GetFullPath(runtime.PackAssetDirectory);
-                Directory.CreateDirectory(fullDir);
-                File.WriteAllText(Path.Combine(fullDir, "world_topology.json"), updatedJson);
+                runtime.Hub?.PublishWorldTopologyPack(updatedJson);
+                if (!string.IsNullOrWhiteSpace(runtime.PackAssetDirectory))
+                {
+                    string fullDir = Path.GetFullPath(runtime.PackAssetDirectory);
+                    Directory.CreateDirectory(fullDir);
+                    File.WriteAllText(Path.Combine(fullDir, "world_topology.json"), updatedJson);
+                }
             }
         }
 
@@ -772,6 +821,14 @@ internal static class W101NavigationLegOperation
             string key = $"{arrivedPose.Zone}/{targetName}";
             if (!session.DistilledAnchors.Contains(key, StringComparer.OrdinalIgnoreCase))
                 session.DistilledAnchors.Add(key);
+
+            (runtime.Hub ?? runtime.Router?.Hub)?.PublishKnowledge(k =>
+            {
+                var existing = k.DistilledAnchors?.ToList() ?? [];
+                if (!existing.Contains(key, StringComparer.OrdinalIgnoreCase))
+                    existing.Add(key);
+                return k with { DistilledAnchors = existing };
+            });
         }
 
         receipts.Add(new
@@ -863,4 +920,27 @@ internal static class W101NavigationLegOperation
         v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out double d) && double.IsFinite(d)
             ? d
             : null;
+
+    private static void SyncNavigationIntentToHub(
+        MaelstromDataHub? hub,
+        string? targetZone,
+        string? targetName,
+        W101ProgressionSessionState session)
+    {
+        if (hub is null)
+            return;
+
+        hub.PublishIntent(cur => cur with
+        {
+            ActiveQuestTarget = !string.IsNullOrWhiteSpace(targetName) ? targetName : cur.ActiveQuestTarget,
+            ActiveQuestZone = !string.IsNullOrWhiteSpace(targetZone) ? targetZone : cur.ActiveQuestZone,
+            InMaintenanceDetour = session.InMaintenanceDetour,
+            DetourMarkPlaced = session.ActiveDetourBookmark?.MarkPlaced ?? false,
+            DetourOriginZone = session.ActiveDetourBookmark?.OriginZone,
+            DetourOriginXyz = session.ActiveDetourBookmark is { } bm ? new[] { bm.OriginX, bm.OriginY, bm.OriginZ } : null,
+            DetourReason = session.ActiveDetourBookmark?.Reason,
+            BlockedNavigationEdges = session.BlockedNavigationEdges.Select(e => new[] { e.From, e.To }).ToArray(),
+            ConsecutiveNavStalls = Math.Max(0, session.ConsecutiveNavStalls),
+        });
+    }
 }

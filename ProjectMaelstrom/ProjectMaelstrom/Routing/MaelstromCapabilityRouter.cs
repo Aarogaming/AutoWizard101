@@ -97,12 +97,14 @@ internal sealed class MaelstromCapabilityRouter
 {
     private readonly MaelstromDataHub _hub;
     internal MaelstromDataHub Hub => _hub;
+    internal MaelstromDataHubInspector Inspector { get; }
     internal MaelstromCapabilityRegistry Registry { get; } = new();
     internal OnboardingRegistry Onboarding { get; } = new();
 
     internal MaelstromCapabilityRouter(MaelstromDataHub hub)
     {
         _hub = hub ?? throw new ArgumentNullException(nameof(hub));
+        Inspector = new MaelstromDataHubInspector(hub);
         RegisterBuiltins();
     }
 
@@ -115,6 +117,10 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("data.domains", "Data", false, "Borrow a topic-filtered projection of the 6 categorized Maelstrom Data Service domains (Context, Knowledge, Intent, Resources, Actions, Governance)."),
             (req, borrow, _, _) => Task.FromResult(RouteDataDomains(req, borrow)));
+
+        Registry.Register(
+            new("data.inspect", "Data", false, "Inspect live MaelstromDataHub 6-domain state, event counters, and recent DataTopic.All transitions."),
+            (req, borrow, _, _) => Task.FromResult(RouteDataInspect(req, borrow)));
 
         Registry.Register(
             new("data.publish-intent", "Data", false, "Publish or update DataTopic.Intent directly in MaelstromDataHub."),
@@ -891,6 +897,43 @@ internal sealed class MaelstromCapabilityRouter
 
         string json = JsonSerializer.Serialize(projection, MaelstromDataHub.DataDomainJsonOptions);
         return new(true, req.Capability, "borrowed-data-domains", borrow, json);
+    }
+
+    private CapabilityOutcome RouteDataInspect(CapabilityRequest req, DataBorrow borrow)
+    {
+        int maxEvents = 16;
+        bool textFormat = string.Equals(req.RouteFormat, "text", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(req.Label, "text", StringComparison.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(req.CombatTurnRequestJson);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                    return new(false, req.Capability, "malformed-data-inspect-request-json", borrow);
+
+                if (doc.RootElement.TryGetProperty("max_events", out var maxEl) && maxEl.TryGetInt32(out int parsedMax))
+                {
+                    maxEvents = parsedMax;
+                }
+                if (doc.RootElement.TryGetProperty("format", out var fmtEl) &&
+                    fmtEl.ValueKind == JsonValueKind.String &&
+                    string.Equals(fmtEl.GetString(), "text", StringComparison.OrdinalIgnoreCase))
+                {
+                    textFormat = true;
+                }
+            }
+            catch (JsonException)
+            {
+                return new(false, req.Capability, "malformed-data-inspect-request-json", borrow);
+            }
+        }
+
+        string payload = textFormat
+            ? Inspector.BuildSummaryText(borrow)
+            : Inspector.BuildReportJson(borrow, maxEvents);
+        return new(true, req.Capability, "inspected-data-hub", borrow, payload);
     }
 
     private CapabilityOutcome RouteDataPublishIntent(CapabilityRequest req, DataBorrow borrow)

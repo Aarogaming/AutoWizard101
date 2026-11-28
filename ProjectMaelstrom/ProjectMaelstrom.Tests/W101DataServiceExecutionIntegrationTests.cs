@@ -381,6 +381,164 @@ public sealed class W101DataServiceExecutionIntegrationTests : IDisposable
         Assert.True(actions.LatchesClean);
     }
 
+    [Fact]
+    public async Task InventoryCleanupAndNavigationLegPublishResourcesIntentContextAndActionsToInspectorAndHud()
+    {
+        using var hub = new MaelstromDataHub();
+        var router = new MaelstromCapabilityRouter(hub);
+        using var hud = new OverlayHudForm();
+        hud.BindToDataHub(hub);
+
+        await using var scheduler = new OperationScheduler(_tempDir, Path.Combine(_tempDir, "locks-ops"));
+
+        // 1. Seed initial grounding & execute bounded Inventory Cleanup with Hub attached
+        hub.PublishGrounding(MakeGrounding("BAZAAR", epoch: 5));
+
+        double invClock = 1000.0;
+        bool bagOpen = true;
+        var items = new List<W101InventoryUiItem>
+        {
+            new(
+                "item-hat-starter",
+                "Starter Straw Hat",
+                "Hat",
+                LevelRequirement: 1,
+                IsEquipped: true,
+                IsLocked: true,
+                SlotBounds: new RectangleF(0.10f, 0.20f, 0.08f, 0.08f)),
+            new(
+                "item-trash-boot",
+                "Worn Sandals",
+                "Trash",
+                LevelRequirement: 1,
+                IsEquipped: false,
+                IsLocked: false,
+                IsCrownOrRaidGear: false,
+                IsAuctionable: false,
+                QuickSellGoldValue: 35,
+                SlotBounds: new RectangleF(0.22f, 0.20f, 0.08f, 0.08f)),
+        };
+        int gold = 12_400;
+
+        var invRuntime = new W101InventoryCleanupRuntime(
+            _ => true,
+            () => 1u,
+            (_, _) => true,
+            (_, _) => Task.FromResult(new W101InventoryUiSnapshot(
+                "inv-1",
+                DateTime.UtcNow.Ticks,
+                CleanupConfirmed: true,
+                BackpackOpen: bagOpen,
+                CurrentGold: gold,
+                MaxGold: 50_000,
+                BackpackCapacity: 80,
+                BazaarAccessible: false,
+                Items: items.ToArray(),
+                QuickSellButtonBounds: new RectangleF(0.60f, 0.70f, 0.12f, 0.06f))),
+            (_, key, ready, _) =>
+            {
+                Assert.True(ready());
+                if (key == "B") bagOpen = !bagOpen;
+                invClock += 10.0;
+                return Task.FromResult(new RoutineReceipt("invk-" + key, key, invClock, Accepted: true, InputReleased: true));
+            },
+            (_, rect, ready, _) =>
+            {
+                Assert.True(ready());
+                if (Math.Abs(rect.X - 0.60f) < 0.02f && items.Count > 1)
+                {
+                    items.RemoveAt(1);
+                    gold += 35;
+                }
+                invClock += 12.0;
+                return Task.FromResult(new RoutineReceipt("invc", "inv.click", invClock, Accepted: true, InputReleased: true));
+            },
+            () => invClock,
+            (_, _) => { invClock += 5.0; return Task.CompletedTask; },
+            Hub: hub);
+
+        var sessionState = new W101ProgressionSessionState { WizardSchool = "Fire" };
+        var invJob = W101InventoryCleanupOperation.Prepare(_target, enableActions: true, invRuntime, "Fire", 5, sessionState);
+        var invOutcome = await scheduler.Submit(invJob.Request, invJob.Execute).Completion;
+        Assert.Equal(OperationState.Completed, invOutcome.State);
+
+        var afterInv = hub.Borrow();
+        Assert.Equal(12_435, afterInv.ResourcesDomain?.GoldCurrent);
+        Assert.Equal(1, afterInv.ResourcesDomain?.BackpackUsed);
+        Assert.Equal(80, afterInv.ResourcesDomain?.BackpackMax);
+        Assert.Equal(W101InventoryCleanupOperation.Id, afterInv.ActionsDomain?.LastReceiptAction);
+        Assert.True(afterInv.ActionsDomain?.LastReceiptAccepted);
+
+        // 2. Execute bounded Navigation Leg across zones via Router + Hub (COMMONS -> UNICORN_WAY portal)
+        var pose = new W101NavigationPose("COMMONS", 0.0, 0.0, 0.0, 0.0, 12L, false);
+        hub.PublishGrounding(MakeGrounding("COMMONS", epoch: 12));
+
+        double navClock = 2000.0;
+        bool movedToPortal = false;
+        using var navDecisionDoc = JsonDocument.Parse("""{"zone":"UNICORN_WAY","target":"Lady Oriel","archetype":"TalkToNpc"}""");
+        var navDecision = new W101ProgressionDecisionView(
+            "Arc1WizardCityToDragonspyre",
+            "NavigateAndInteract",
+            navDecisionDoc.RootElement.Clone(),
+            "Travel from Commons to Unicorn Way");
+
+        var navRuntime = new W101NavigationLegRuntime(
+            _ => true,
+            () => 1u,
+            (_, _) => true,
+            () => hub.Borrow(),
+            () =>
+            {
+                if (movedToPortal && pose.TransitionEpoch == 12L)
+                    pose = new W101NavigationPose("UNICORN_WAY", 10.0, 10.0, 0.0, 0.0, 13L, false);
+                return pose;
+            },
+            (_, key, ready, _) =>
+            {
+                Assert.True(ready());
+                navClock += 15.0;
+                pose = new W101NavigationPose("UNICORN_WAY", 10.0, 10.0, 0.0, 0.0, 13L, false);
+                return Task.FromResult(new RoutineReceipt("nk-" + key, key, navClock, Accepted: true, InputReleased: true));
+            },
+            (_, wp, _, ready, _) =>
+            {
+                Assert.True(ready());
+                navClock += 20.0;
+                movedToPortal = true;
+                pose = pose with { X = wp.X, Y = wp.Y, Z = wp.Z };
+                return Task.FromResult(new W101WaypointStepResult(Reached: true, Stalled: false, InterruptedByCombat: false, ReleasedAllKeys: true, EndPose: pose));
+            },
+            () => navClock,
+            (_, _) => { navClock += 10.0; return Task.CompletedTask; },
+            Router: router,
+            Hub: hub);
+
+        var navJob = W101NavigationLegOperation.Prepare(_target, enableActions: true, navDecision, navRuntime, sessionState);
+        var navOutcome = await scheduler.Submit(navJob.Request, navJob.Execute).Completion;
+        Assert.Equal(OperationState.Completed, navOutcome.State);
+        Assert.Equal("UNICORN_WAY", hub.Borrow().ContextDomain?.Zone);
+        Assert.Equal(13L, hub.Borrow().TransitionEpoch);
+
+        // 3. Verify data.inspect capability + DataHubInspector counters + Summary text + OverlayHudForm binding
+        var inspectJsonOut = await router.DispatchAsync(new CapabilityRequest("data.inspect", CombatTurnRequestJson: """{"max_events":12}"""));
+        Assert.True(inspectJsonOut.Executed);
+        string inspectJson = Assert.IsType<string>(inspectJsonOut.Payload);
+        using (var doc = JsonDocument.Parse(inspectJson))
+        {
+            Assert.True(doc.RootElement.GetProperty("counters").GetProperty("resources_events").GetInt64() >= 2);
+            Assert.True(doc.RootElement.GetProperty("counters").GetProperty("intent_events").GetInt64() >= 2);
+            Assert.True(doc.RootElement.GetProperty("counters").GetProperty("actions_events").GetInt64() >= 4);
+            Assert.Equal("Lady Oriel", doc.RootElement.GetProperty("intent").GetProperty("active_quest_target").GetString());
+        }
+
+        var inspectTextOut = await router.DispatchAsync(new CapabilityRequest("data.inspect", RouteFormat: "text"));
+        Assert.True(inspectTextOut.Executed);
+        string summaryText = Assert.IsType<string>(inspectTextOut.Payload);
+        Assert.Contains("DataHub seq=", summaryText);
+        Assert.Contains("Events total=", summaryText);
+        Assert.Contains("gold=12435/50000", summaryText);
+    }
+
     public void Dispose()
     {
         try
