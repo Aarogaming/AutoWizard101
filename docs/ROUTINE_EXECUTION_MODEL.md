@@ -96,6 +96,18 @@ value of the wrong kind is `Unmet` where the host says `Unknown`; both block. **
 conductor yet. It has no pipe client, no way to start a card, no goal planner (the GOAP planner and quest repertoire
 still have no caller) and no qualified `navigation.arrived` producer. Everything is simulated; nothing is live.
 
+## Stacking cards and calling a deck
+
+Design decision, 2026-11-28. A saved deck can itself be exposed as one playable Routine Card. A call references a version of the deck. Collapsing the deck in the editor preserves its children, their order, conditions, variables and individual histories. A child remains playable on its own and several parents can call the same child. The catalog has no design limit on the total number of cards. A running session only resolves the definitions and subscribes to the facts needed for its active work.
+
+Intent describes the scope of a card. A low-level card such as **Face target** performs one operation. A mid-level card such as **Approach target** can call **Face target**, **Move forward** and **Verify arrival**. A high-level card such as **Deliver item** can call **Approach target**, **Interact** and **Verify transfer**. Each layer exposes the same contract. The game adapter supplies the bindings and observations that give those calls meaning in its environment.
+
+Each invocation has its own arguments, local variables, result, and parent call ID. The scheduler resolves the graph by reference and preserves its call stack across waits. A child publishes a verified result for that invocation. A parent can use that result to select a branch, open another loop or close the current one. For example, reaching the recipient completes **Approach target**. **Deliver item** still needs evidence of the transfer. Repeated notifications for an already consumed result must not repeat the transfer. A catalog may contain many siblings while cycles and progress are checked on the active call path. Intentional loops declare their exit condition and share the session's execution budget.
+
+A recurring sequence becomes a candidate for wrapping when it has a nameable outcome, reusable inputs and a way to verify success. A simple card can already be mature. Qualify a proposed wrapper by replaying the original sequence and the wrapped card against the same observations, including a wait, retry or interrupted child. Compare the outcome and the ordered leaf actions. Keep the definition revisions and the parent/child trace so the planner can attribute duration, retries and resource use to the decision that incurred them. Count each leaf cost once when rolling it up to the parent.
+
+The Rust [card payload](../crates/maelstrom-core/src/lib.rs) already represents `SubDeck { deck_id }`. In the [fallback deck runner](../crates/maelstrom-fallback/src/lib.rs), this arm currently logs the ID and returns success. Its depth check counts subdeck entries in one deck. A shared child called twice, many sibling calls, and a cycle along the active path are distinct cases for the actual resolver. Verified nested execution and wrap/expand equivalence remain implementation and replay targets.
+
 ## A common card contract
 
 Every card exposes the same user-facing information:

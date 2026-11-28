@@ -7875,6 +7875,15 @@
         "docs/coordination/results/W101-NAMED-DUNGEON-ENTRY-01.md"
       ],
       "notes": "Root uses its existing Battle visit claim for the host entry point. Bind the named sigil, landing and duel to the existing Battle operation. Offline replay only."
+    },
+    {
+      "task_id": "CORE-CARD-COMPOSITION-MODEL-01",
+      "workstream_id": "CORE-TRANSITIONS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Design recorded in docs/ROUTINE_EXECUTION_MODEL.md. `python tools/check_project_board.py --allow-missing-local --strict-claims` returned exit code 0. Both source links resolved. No runtime changes.",
+      "owned_paths": ["docs/ROUTINE_EXECUTION_MODEL.md"],
+      "notes": "Record the owner's reusable card and deck composition contract. Review the Rust SubDeck payload and its fallback runner. Check claims, document links and formatting. Design only."
     }
   ]
 }
