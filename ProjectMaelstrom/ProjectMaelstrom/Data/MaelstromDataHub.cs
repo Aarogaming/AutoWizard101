@@ -771,11 +771,10 @@ internal sealed class MaelstromDataHub : IDisposable
 
         lock (_ownerGate)
         {
+            _observedUtcTicks = Math.Max(_observedUtcTicks, facts.ObservedUtc.Ticks);
+            changed = ProjectFactsLocked(facts, out updatedContext, out updatedResources);
             _latestFacts = facts;
             _latestFactsEpoch = _transitionEpoch;
-            _observedUtcTicks = Math.Max(_observedUtcTicks, facts.ObservedUtc.Ticks);
-
-            changed = ProjectFactsLocked(facts, out updatedContext, out updatedResources);
 
             _sequence++;
             if (changed != DataTopic.None)
@@ -809,7 +808,7 @@ internal sealed class MaelstromDataHub : IDisposable
         DataTopic changed = DataTopic.None;
         var values = facts.Values;
 
-        if (TryProjectContextFromFactsLocked(values, out var nextContext))
+        if (TryProjectContextFromFactsLocked(facts, out var nextContext))
         {
             _contextDomain = nextContext;
             updatedContext = nextContext;
@@ -827,11 +826,12 @@ internal sealed class MaelstromDataHub : IDisposable
     }
 
     private bool TryProjectContextFromFactsLocked(
-        IReadOnlyDictionary<string, JsonElement>? values,
+        JobFacts facts,
         out DataContextSnapshot nextContext)
     {
         nextContext = _contextDomain;
-        if (values is null || values.Count == 0)
+        var values = facts.Values;
+        if (values is null)
         {
             return false;
         }
@@ -889,6 +889,11 @@ internal sealed class MaelstromDataHub : IDisposable
         }
 
         bool inCombat = _contextDomain.InCombat;
+        if (inCombat && facts.GameId == "wizard101" && _latestFacts is { } previous && CombatTargetChanged(previous, facts))
+        {
+            inCombat = false;
+            touched = true;
+        }
         bool? handVisible = ReadBoolFact(values, "combat.hand_visible");
         bool? planningVisible = ReadBoolFact(values, "combat.planning_visible");
         bool? explicitCombat = ReadBoolFact(values, "in_combat") ?? ReadBoolFact(values, "combat.in_combat");
@@ -897,9 +902,15 @@ internal sealed class MaelstromDataHub : IDisposable
             inCombat = explicitCombat.Value;
             touched = true;
         }
-        else if (handVisible.HasValue || planningVisible.HasValue)
+        else if (handVisible == true || planningVisible == true)
         {
-            inCombat = handVisible == true || planningVisible == true;
+            inCombat = true;
+            touched = true;
+        }
+        // W101 hides both panels during spell animations. A verified exit or a new target clears combat.
+        else if ((handVisible.HasValue || planningVisible.HasValue) && facts.GameId != "wizard101")
+        {
+            inCombat = false;
             touched = true;
         }
 
@@ -998,6 +1009,14 @@ internal sealed class MaelstromDataHub : IDisposable
             SensorVoteState = sensorVoteState,
         };
         return true;
+    }
+
+    private static bool CombatTargetChanged(JobFacts previous, JobFacts current)
+    {
+        if (previous.GameId != current.GameId || previous.TargetId != current.TargetId) return true;
+        if (previous.WizardSubject is not { } earlier || current.WizardSubject is not { } later) return false;
+        return earlier.ProfileId != later.ProfileId || earlier.Generation != later.Generation ||
+            earlier.VerifiedCharacterId is { } oldId && later.VerifiedCharacterId is { } newId && oldId != newId;
     }
 
     private static bool TryProjectResourcesFromFacts(

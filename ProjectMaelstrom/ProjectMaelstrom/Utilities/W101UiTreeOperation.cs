@@ -21,10 +21,13 @@ internal sealed record W101PoseCandidate(string LayoutId, string Status, bool Li
 // Raw layout rectangles have no qualified conversion to client pixels yet.
 internal sealed record W101CombatUiControl(int Index, int? Parent, string Name, string Kind,
     int[]? RawRectangle, bool? Visible, bool? Enabled, int? CombatantIndex = null, string? DisplayedHealth = null);
+internal record W101CombatPanels(int SchemaVersion, string Qualification, string GeometrySpace,
+    bool? MetadataQualified, bool? CastabilityKnown, bool? PlanningVisible, bool? HandVisible, W101CombatUiControl[] Controls);
 internal sealed record W101CombatUiContext(int SchemaVersion, string Qualification, string GeometrySpace,
     bool? MetadataQualified, bool? CastabilityKnown, bool? PlanningVisible, bool? HandVisible, W101CombatUiControl[] Controls,
     W101CombatFieldCandidates? FieldCandidates = null, W101CombatDuelCandidates? DuelCandidates = null,
     W101CombatDuelContinuityCandidate? DuelContinuityCandidate = null)
+    : W101CombatPanels(SchemaVersion, Qualification, GeometrySpace, MetadataQualified, CastabilityKnown, PlanningVisible, HandVisible, Controls)
 {
     // Set exclusively by the paired screen reader. Tree deserialization cannot supply this fact.
     internal W101CombatSelectionPrompt? ScreenPrompt { get; init; }
@@ -377,12 +380,18 @@ internal static class W101UiTreeOperation
     {
         var combat = result.CombatContext;
         if (combat is null) return true;
-        if (!included || combat.SchemaVersion != 1 || combat.Qualification != "structural-unqualified" ||
+        return included && result.Loading == false &&
+            ValidCombatPanels(combat, result.StatesObservedUtcTicks, result.ObservedUtcTicks, now) &&
+            W101CombatRuntime.ValidCandidates(combat) && W101CombatRuntime.ValidDuelContinuity(combat, result.StatesObservedUtcTicks);
+    }
+
+    internal static bool ValidCombatPanels(W101CombatPanels combat, long acquired, long emitted, long now)
+    {
+        if (combat.SchemaVersion != 1 || combat.Qualification != "structural-unqualified" ||
             combat.GeometrySpace != "raw-layout-unqualified" || combat.MetadataQualified != false || combat.CastabilityKnown != false ||
             combat.PlanningVisible is null || combat.HandVisible is null || combat.HandVisible == true && combat.PlanningVisible != true ||
-            combat.Controls is null || combat.Controls.Length > 64 || result.Loading != false ||
-            result.StatesObservedUtcTicks <= 0 || result.StatesObservedUtcTicks > now ||
-            result.StatesObservedUtcTicks > result.ObservedUtcTicks || now - result.StatesObservedUtcTicks > TimeSpan.FromSeconds(5).Ticks)
+            combat.Controls is null || combat.Controls.Length > 64 || acquired <= 0 || acquired > now ||
+            acquired > emitted || now - acquired > TimeSpan.FromSeconds(5).Ticks)
             return false;
         var ids = new HashSet<int>();
         foreach (var control in combat.Controls)
@@ -402,9 +411,7 @@ internal static class W101UiTreeOperation
                 !Regex.IsMatch(health, @"\A(?:[0-9]{1,8}|[0-9]{1,3}(?:,[0-9]{3}){1,2})(?: */ *(?:[0-9]{1,8}|[0-9]{1,3}(?:,[0-9]{3}){1,2}))?\z")))
                 return false;
         }
-        return W101CombatRuntime.ValidCandidates(combat) &&
-            W101CombatRuntime.ValidDuelContinuity(combat, result.StatesObservedUtcTicks) &&
-            combat.Controls.Count(c => c.Kind == "planning-container") == (combat.PlanningVisible == true ? 1 : 0) &&
+        return combat.Controls.Count(c => c.Kind == "planning-container") == (combat.PlanningVisible == true ? 1 : 0) &&
             combat.Controls.Count(c => c.Kind == "hand-container") == (combat.HandVisible == true ? 1 : 0);
     }
 }
