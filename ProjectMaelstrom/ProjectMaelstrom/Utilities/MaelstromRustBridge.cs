@@ -254,6 +254,17 @@ namespace ProjectMaelstrom.Utilities
             [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern long maelstrom_data_publish_domain_json(
+            IntPtr handle,
+            uint topicBit,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string domainJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr maelstrom_data_snapshot_domains_json(
+            IntPtr handle,
+            uint topicMask);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern void maelstrom_free_string(IntPtr ptr);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
@@ -268,6 +279,8 @@ namespace ProjectMaelstrom.Utilities
         {
             _handle = handle;
         }
+
+        public static MaelstromRustBridge CreateOffline() => new();
 
         public static MaelstromRustBridge CreateLive(string targetTitle = "WizardGraphicalClient", bool safeMode = false) =>
             new(maelstrom_create_live(targetTitle, safeMode ? 1 : 0));
@@ -795,6 +808,40 @@ namespace ProjectMaelstrom.Utilities
             try
             {
                 return ReadAndFreeUtf8(maelstrom_distill_demonstration_json(requestJson));
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return string.Empty;
+            }
+        }
+
+        public long PublishDataDomainJson(uint topicBit, string domainJson)
+        {
+            if (_handle == IntPtr.Zero || string.IsNullOrWhiteSpace(domainJson))
+            {
+                return -1;
+            }
+
+            try
+            {
+                return maelstrom_data_publish_domain_json(_handle, topicBit, domainJson);
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return -1;
+            }
+        }
+
+        public string SnapshotDataDomainsJson(uint topicMask = 0x3Fu)
+        {
+            if (_handle == IntPtr.Zero)
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                return ReadAndFreeUtf8(maelstrom_data_snapshot_domains_json(_handle, topicMask));
             }
             catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
             {

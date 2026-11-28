@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ProjectMaelstrom.Utilities;
 using ProjectMaelstrom.Vision;
 
@@ -20,7 +21,16 @@ internal sealed record DataBorrow(
     VisionObservationEvent? LatestVision,
     JobFacts? LatestFacts,
     string? CombatKnowledgePackJson = null,
-    string? WorldTopologyPackJson = null)
+    string? WorldTopologyPackJson = null,
+    long? LatestFactsEpoch = null,
+    string? SynthesizedCardsJson = null,
+    DataContextSnapshot? ContextDomain = null,
+    DataKnowledgeSnapshot? KnowledgeDomain = null,
+    DataIntentSnapshot? IntentDomain = null,
+    DataResourcesSnapshot? ResourcesDomain = null,
+    DataActionsSnapshot? ActionsDomain = null,
+    DataGovernanceSnapshot? GovernanceDomain = null,
+    DataTopic LastChangedTopics = DataTopic.None)
 {
     internal bool IsStale(long nowUtcTicks) =>
         ObservedUtcTicks <= 0 ||
@@ -37,10 +47,48 @@ internal sealed record DataBorrow(
 /// </summary>
 internal sealed class MaelstromDataHub : IDisposable
 {
+    internal static readonly JsonSerializerOptions DataDomainJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private static readonly Lazy<string?> DefaultCombatKnowledgeLazy = new(() =>
+    {
+        string json = MaelstromRustBridge.DefaultCombatKnowledgePackJson();
+        return string.IsNullOrWhiteSpace(json) ? null : json;
+    });
+
+    private static readonly Lazy<string?> DefaultWorldTopologyLazy = new(() =>
+    {
+        string json = MaelstromRustBridge.DefaultWorldTopologyPackJson();
+        return string.IsNullOrWhiteSpace(json) ? null : json;
+    });
+
+    private static readonly Lazy<int> DefaultWorldTopologyAnchorCountLazy =
+        new(() => CountTopologyAnchors(DefaultWorldTopologyLazy.Value));
+
+    private sealed record TopicSubscription(long Id, DataTopic Topics, Action<DataServiceEvent> Listener);
+
+    private sealed class SubscriptionToken(MaelstromDataHub owner, long id) : IDisposable
+    {
+        private long _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                owner.UnsubscribeTopic(id);
+            }
+        }
+    }
+
     private readonly object _ownerGate = new();
     private readonly List<Action<DataBorrow>> _borrowers = [];
+    private readonly List<TopicSubscription> _topicSubscribers = [];
     private readonly int _maxStalenessMs;
 
+    private long _nextSubscriptionId;
     private long _sequence;
     private long _transitionEpoch = 1;
     private long _observedUtcTicks;
@@ -50,8 +98,18 @@ internal sealed class MaelstromDataHub : IDisposable
     private IReadOnlyList<string> _metaTags = Array.Empty<string>();
     private VisionObservationEvent? _latestVision;
     private JobFacts? _latestFacts;
+    private long? _latestFactsEpoch;
     private string? _combatKnowledgePackJson;
     private string? _worldTopologyPackJson;
+    private string? _synthesizedCardsJson;
+
+    private DataContextSnapshot _contextDomain = new();
+    private DataKnowledgeSnapshot _knowledgeDomain = new();
+    private DataIntentSnapshot _intentDomain = new();
+    private DataResourcesSnapshot _resourcesDomain = new();
+    private DataActionsSnapshot _actionsDomain = new();
+    private DataGovernanceSnapshot _governanceDomain = new();
+    private DataTopic _lastChangedTopics = DataTopic.None;
 
     internal MaelstromVisionEngine Vision { get; }
     internal MaelstromRustBridge? Bridge { get; }
@@ -61,12 +119,33 @@ internal sealed class MaelstromDataHub : IDisposable
         MaelstromVisionEngine? vision = null,
         MaelstromRustBridge? bridge = null,
         MaelstromUnifiedHost.MaelstromDataSubscriber? subscriber = null,
-        int maxStalenessMs = 5000)
+        int maxStalenessMs = 5000,
+        bool seedDefaultW101Packs = true)
     {
         _maxStalenessMs = Math.Max(50, maxStalenessMs);
         Bridge = bridge;
         Subscriber = subscriber;
         Vision = vision ?? new MaelstromVisionEngine(dataService: bridge, dataSubscriber: subscriber);
+
+        if (seedDefaultW101Packs)
+        {
+            _combatKnowledgePackJson = DefaultCombatKnowledgeLazy.Value;
+            _worldTopologyPackJson = DefaultWorldTopologyLazy.Value;
+            _knowledgeDomain = new DataKnowledgeSnapshot(
+                Revision: 1,
+                GameId: "wizard101",
+                PackVersion: 1,
+                WorldTopologyJson: _worldTopologyPackJson,
+                CombatKnowledgeJson: _combatKnowledgePackJson,
+                AnchorCount: DefaultWorldTopologyAnchorCountLazy.Value);
+
+            if (Bridge is { IsCreated: true })
+            {
+                SyncDomainToBridge(Bridge, DataTopic.Knowledge, _knowledgeDomain);
+                SyncDomainToBridge(Bridge, DataTopic.Governance, _governanceDomain);
+            }
+        }
+
         Vision.Subscribe(OnVisionEvent);
         Subscriber?.Subscribe(OnDataServiceFacts);
     }
@@ -78,6 +157,33 @@ internal sealed class MaelstromDataHub : IDisposable
     {
         ArgumentNullException.ThrowIfNull(borrower);
         lock (_ownerGate) _borrowers.Add(borrower);
+    }
+
+    /// <summary>
+    /// Subscribes to categorized domain updates matching <paramref name="topics"/>.
+    /// </summary>
+    internal IDisposable SubscribeTopics(
+        DataTopic topics,
+        Action<DataServiceEvent> listener,
+        bool replayCurrent = false)
+    {
+        ArgumentNullException.ThrowIfNull(listener);
+
+        long id;
+        DataBorrow currentBorrow;
+        lock (_ownerGate)
+        {
+            id = ++_nextSubscriptionId;
+            _topicSubscribers.Add(new TopicSubscription(id, topics, listener));
+            currentBorrow = BuildBorrowLocked();
+        }
+
+        if (replayCurrent)
+        {
+            listener(new DataServiceEvent(currentBorrow.Sequence, topics, currentBorrow));
+        }
+
+        return new SubscriptionToken(this, id);
     }
 
     /// <summary>
@@ -93,6 +199,8 @@ internal sealed class MaelstromDataHub : IDisposable
     {
         DataBorrow borrow;
         Action<DataBorrow>[] listeners;
+        Action<DataServiceEvent>[] topicListeners;
+        DataContextSnapshot contextSnapshot;
         lock (_ownerGate)
         {
             if (loading != _loading)
@@ -102,11 +210,24 @@ internal sealed class MaelstromDataHub : IDisposable
             }
             _loading = loading;
             _observedUtcTicks = Math.Max(_observedUtcTicks, observedUtcTicks);
+            _contextDomain = _contextDomain with
+            {
+                Revision = _contextDomain.Revision + 1,
+                TransitionEpoch = _transitionEpoch,
+                ObservedMs = TicksToMs(_observedUtcTicks),
+                Loading = _loading,
+                Grounded = _grounded,
+            };
             _sequence++;
+            _lastChangedTopics = DataTopic.Context;
+            contextSnapshot = _contextDomain;
             borrow = BuildBorrowLocked();
             listeners = _borrowers.ToArray();
+            topicListeners = SnapshotTopicListenersLocked(DataTopic.Context);
         }
-        NotifyBorrowers(borrow, listeners);
+
+        SyncDomainToBridge(Bridge, DataTopic.Context, contextSnapshot);
+        NotifyAll(borrow, DataTopic.Context, topicListeners, listeners);
         return borrow;
     }
 
@@ -115,18 +236,48 @@ internal sealed class MaelstromDataHub : IDisposable
         ArgumentNullException.ThrowIfNull(grounding);
         DataBorrow borrow;
         Action<DataBorrow>[] listeners;
+        Action<DataServiceEvent>[] topicListeners;
+        DataContextSnapshot contextSnapshot;
         lock (_ownerGate)
         {
+            var metaTags = grounding.MetaTags ?? Array.Empty<string>();
             _transitionEpoch = Math.Max(_transitionEpoch, grounding.TransitionEpoch);
             _grounded = grounding.Grounded;
             _location = grounding.Location;
-            _metaTags = grounding.MetaTags;
-            _observedUtcTicks = Math.Max(_observedUtcTicks, grounding.SourceObservedUtcTicks > 0 ? grounding.SourceObservedUtcTicks : DateTime.UtcNow.Ticks);
+            _metaTags = metaTags;
+            _observedUtcTicks = Math.Max(
+                _observedUtcTicks,
+                grounding.SourceObservedUtcTicks > 0 ? grounding.SourceObservedUtcTicks : DateTime.UtcNow.Ticks);
+
+            string? tutorialPrompt = ReadTagSuffix(metaTags, "tutorial:") ?? _contextDomain.TutorialPromptId;
+            bool tutorialActive = HasTag(metaTags, "tutorial") ||
+                                  !string.IsNullOrWhiteSpace(tutorialPrompt) && _contextDomain.TutorialActive ||
+                                  HasTagPrefix(metaTags, "tutorial:");
+
+            _contextDomain = _contextDomain with
+            {
+                Revision = _contextDomain.Revision + 1,
+                TransitionEpoch = _transitionEpoch,
+                ObservedMs = TicksToMs(_observedUtcTicks),
+                Loading = _loading,
+                Grounded = _grounded,
+                Zone = !string.IsNullOrWhiteSpace(grounding.Location) ? grounding.Location! : _contextDomain.Zone,
+                InCombat = HasTag(metaTags, "combat", "in_combat"),
+                InDungeonInstance = HasTag(metaTags, "dungeon", "instance") || _contextDomain.InDungeonInstance,
+                TutorialActive = tutorialActive,
+                TutorialPromptId = tutorialPrompt,
+                MetaTags = metaTags,
+            };
             _sequence++;
+            _lastChangedTopics = DataTopic.Context;
+            contextSnapshot = _contextDomain;
             borrow = BuildBorrowLocked();
             listeners = _borrowers.ToArray();
+            topicListeners = SnapshotTopicListenersLocked(DataTopic.Context);
         }
-        NotifyBorrowers(borrow, listeners);
+
+        SyncDomainToBridge(Bridge, DataTopic.Context, contextSnapshot);
+        NotifyAll(borrow, DataTopic.Context, topicListeners, listeners);
         return borrow;
     }
 
@@ -141,15 +292,27 @@ internal sealed class MaelstromDataHub : IDisposable
     {
         DataBorrow borrow;
         Action<DataBorrow>[] listeners;
+        Action<DataServiceEvent>[] topicListeners;
+        DataKnowledgeSnapshot knowledgeSnapshot;
         lock (_ownerGate)
         {
             _combatKnowledgePackJson = string.IsNullOrWhiteSpace(combatKnowledgeJson) ? null : combatKnowledgeJson;
+            _knowledgeDomain = _knowledgeDomain with
+            {
+                Revision = _knowledgeDomain.Revision + 1,
+                CombatKnowledgeJson = _combatKnowledgePackJson,
+            };
             _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
             _sequence++;
+            _lastChangedTopics = DataTopic.Knowledge;
+            knowledgeSnapshot = _knowledgeDomain;
             borrow = BuildBorrowLocked();
             listeners = _borrowers.ToArray();
+            topicListeners = SnapshotTopicListenersLocked(DataTopic.Knowledge);
         }
-        NotifyBorrowers(borrow, listeners);
+
+        SyncDomainToBridge(Bridge, DataTopic.Knowledge, knowledgeSnapshot);
+        NotifyAll(borrow, DataTopic.Knowledge, topicListeners, listeners);
         return borrow;
     }
 
@@ -157,15 +320,394 @@ internal sealed class MaelstromDataHub : IDisposable
     {
         DataBorrow borrow;
         Action<DataBorrow>[] listeners;
+        Action<DataServiceEvent>[] topicListeners;
+        DataKnowledgeSnapshot knowledgeSnapshot;
+        int anchorCount = string.IsNullOrWhiteSpace(worldTopologyJson) ? 0 : CountTopologyAnchors(worldTopologyJson);
         lock (_ownerGate)
         {
             _worldTopologyPackJson = string.IsNullOrWhiteSpace(worldTopologyJson) ? null : worldTopologyJson;
+            _knowledgeDomain = _knowledgeDomain with
+            {
+                Revision = _knowledgeDomain.Revision + 1,
+                WorldTopologyJson = _worldTopologyPackJson,
+                AnchorCount = anchorCount,
+            };
             _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
             _sequence++;
+            _lastChangedTopics = DataTopic.Knowledge;
+            knowledgeSnapshot = _knowledgeDomain;
             borrow = BuildBorrowLocked();
             listeners = _borrowers.ToArray();
+            topicListeners = SnapshotTopicListenersLocked(DataTopic.Knowledge);
         }
-        NotifyBorrowers(borrow, listeners);
+
+        SyncDomainToBridge(Bridge, DataTopic.Knowledge, knowledgeSnapshot);
+        NotifyAll(borrow, DataTopic.Knowledge, topicListeners, listeners);
+        return borrow;
+    }
+
+    internal DataBorrow PublishSynthesizedCards(string? synthesizedCardsJson)
+    {
+        DataBorrow borrow;
+        Action<DataBorrow>[] listeners;
+        Action<DataServiceEvent>[] topicListeners;
+        DataKnowledgeSnapshot knowledgeSnapshot;
+        lock (_ownerGate)
+        {
+            _synthesizedCardsJson = string.IsNullOrWhiteSpace(synthesizedCardsJson) ? null : synthesizedCardsJson;
+            _knowledgeDomain = _knowledgeDomain with
+            {
+                Revision = _knowledgeDomain.Revision + 1,
+                SynthesizedCardsJson = _synthesizedCardsJson,
+            };
+            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
+            _sequence++;
+            _lastChangedTopics = DataTopic.Knowledge;
+            knowledgeSnapshot = _knowledgeDomain;
+            borrow = BuildBorrowLocked();
+            listeners = _borrowers.ToArray();
+            topicListeners = SnapshotTopicListenersLocked(DataTopic.Knowledge);
+        }
+
+        SyncDomainToBridge(Bridge, DataTopic.Knowledge, knowledgeSnapshot);
+        NotifyAll(borrow, DataTopic.Knowledge, topicListeners, listeners);
+        return borrow;
+    }
+
+    internal DataBorrow PublishContext(Func<DataContextSnapshot, DataContextSnapshot> update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        DataBorrow borrow;
+        Action<DataBorrow>[] listeners;
+        Action<DataServiceEvent>[] topicListeners;
+        DataContextSnapshot snapshot;
+        lock (_ownerGate)
+        {
+            var next = update(_contextDomain);
+            if (next.Revision <= _contextDomain.Revision)
+            {
+                next = next with { Revision = _contextDomain.Revision + 1 };
+            }
+
+            _contextDomain = next;
+            _loading = next.Loading;
+            _grounded = next.Grounded;
+            _transitionEpoch = Math.Max(_transitionEpoch, next.TransitionEpoch);
+            if (!string.IsNullOrWhiteSpace(next.Zone) && !next.Zone.Equals("Unknown", StringComparison.OrdinalIgnoreCase))
+            {
+                _location = next.Zone;
+            }
+            if (next.MetaTags is { } tags)
+            {
+                _metaTags = tags;
+            }
+
+            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
+            _sequence++;
+            _lastChangedTopics = DataTopic.Context;
+            snapshot = next;
+            borrow = BuildBorrowLocked();
+            listeners = _borrowers.ToArray();
+            topicListeners = SnapshotTopicListenersLocked(DataTopic.Context);
+        }
+
+        SyncDomainToBridge(Bridge, DataTopic.Context, snapshot);
+        NotifyAll(borrow, DataTopic.Context, topicListeners, listeners);
+        return borrow;
+    }
+
+    internal DataBorrow PublishKnowledge(Func<DataKnowledgeSnapshot, DataKnowledgeSnapshot> update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        DataBorrow borrow;
+        Action<DataBorrow>[] listeners;
+        Action<DataServiceEvent>[] topicListeners;
+        DataKnowledgeSnapshot snapshot;
+        lock (_ownerGate)
+        {
+            var prev = _knowledgeDomain;
+            var next = update(prev);
+            if (next.Revision <= prev.Revision)
+            {
+                next = next with { Revision = prev.Revision + 1 };
+            }
+
+            string? topology = string.IsNullOrWhiteSpace(next.WorldTopologyJson) ? null : next.WorldTopologyJson;
+            string? combat = string.IsNullOrWhiteSpace(next.CombatKnowledgeJson) ? null : next.CombatKnowledgeJson;
+            string? cards = string.IsNullOrWhiteSpace(next.SynthesizedCardsJson) ? null : next.SynthesizedCardsJson;
+
+            int anchorCount = next.AnchorCount;
+            if (!string.Equals(topology, prev.WorldTopologyJson, StringComparison.Ordinal) && anchorCount == prev.AnchorCount)
+            {
+                anchorCount = topology is null ? 0 : CountTopologyAnchors(topology);
+            }
+
+            next = next with
+            {
+                WorldTopologyJson = topology,
+                CombatKnowledgeJson = combat,
+                SynthesizedCardsJson = cards,
+                AnchorCount = anchorCount,
+            };
+
+            _knowledgeDomain = next;
+            _worldTopologyPackJson = topology;
+            _combatKnowledgePackJson = combat;
+            _synthesizedCardsJson = cards;
+
+            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
+            _sequence++;
+            _lastChangedTopics = DataTopic.Knowledge;
+            snapshot = next;
+            borrow = BuildBorrowLocked();
+            listeners = _borrowers.ToArray();
+            topicListeners = SnapshotTopicListenersLocked(DataTopic.Knowledge);
+        }
+
+        SyncDomainToBridge(Bridge, DataTopic.Knowledge, snapshot);
+        NotifyAll(borrow, DataTopic.Knowledge, topicListeners, listeners);
+        return borrow;
+    }
+
+    internal DataBorrow PublishIntent(Func<DataIntentSnapshot, DataIntentSnapshot> update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        DataBorrow borrow;
+        Action<DataBorrow>[] listeners;
+        Action<DataServiceEvent>[] topicListeners;
+        DataIntentSnapshot snapshot;
+        lock (_ownerGate)
+        {
+            var next = update(_intentDomain);
+            if (next.Revision <= _intentDomain.Revision)
+            {
+                next = next with { Revision = _intentDomain.Revision + 1 };
+            }
+
+            _intentDomain = next;
+            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
+            _sequence++;
+            _lastChangedTopics = DataTopic.Intent;
+            snapshot = next;
+            borrow = BuildBorrowLocked();
+            listeners = _borrowers.ToArray();
+            topicListeners = SnapshotTopicListenersLocked(DataTopic.Intent);
+        }
+
+        SyncDomainToBridge(Bridge, DataTopic.Intent, snapshot);
+        NotifyAll(borrow, DataTopic.Intent, topicListeners, listeners);
+        return borrow;
+    }
+
+    internal DataBorrow PublishResources(Func<DataResourcesSnapshot, DataResourcesSnapshot> update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        DataBorrow borrow;
+        Action<DataBorrow>[] listeners;
+        Action<DataServiceEvent>[] topicListeners;
+        DataResourcesSnapshot snapshot;
+        lock (_ownerGate)
+        {
+            var next = update(_resourcesDomain);
+            if (next.Revision <= _resourcesDomain.Revision)
+            {
+                next = next with { Revision = _resourcesDomain.Revision + 1 };
+            }
+
+            _resourcesDomain = next;
+            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
+            _sequence++;
+            _lastChangedTopics = DataTopic.Resources;
+            snapshot = next;
+            borrow = BuildBorrowLocked();
+            listeners = _borrowers.ToArray();
+            topicListeners = SnapshotTopicListenersLocked(DataTopic.Resources);
+        }
+
+        SyncDomainToBridge(Bridge, DataTopic.Resources, snapshot);
+        NotifyAll(borrow, DataTopic.Resources, topicListeners, listeners);
+        return borrow;
+    }
+
+    internal DataBorrow PublishActions(Func<DataActionsSnapshot, DataActionsSnapshot> update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        DataBorrow borrow;
+        Action<DataBorrow>[] listeners;
+        Action<DataServiceEvent>[] topicListeners;
+        DataActionsSnapshot snapshot;
+        lock (_ownerGate)
+        {
+            var next = update(_actionsDomain);
+            if (next.Revision <= _actionsDomain.Revision)
+            {
+                next = next with { Revision = _actionsDomain.Revision + 1 };
+            }
+
+            _actionsDomain = next;
+            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
+            _sequence++;
+            _lastChangedTopics = DataTopic.Actions;
+            snapshot = next;
+            borrow = BuildBorrowLocked();
+            listeners = _borrowers.ToArray();
+            topicListeners = SnapshotTopicListenersLocked(DataTopic.Actions);
+        }
+
+        SyncDomainToBridge(Bridge, DataTopic.Actions, snapshot);
+        NotifyAll(borrow, DataTopic.Actions, topicListeners, listeners);
+        return borrow;
+    }
+
+    internal DataBorrow PublishGovernance(Func<DataGovernanceSnapshot, DataGovernanceSnapshot> update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        DataBorrow borrow;
+        Action<DataBorrow>[] listeners;
+        Action<DataServiceEvent>[] topicListeners;
+        DataGovernanceSnapshot snapshot;
+        lock (_ownerGate)
+        {
+            var next = update(_governanceDomain);
+            if (next.Revision <= _governanceDomain.Revision)
+            {
+                next = next with { Revision = _governanceDomain.Revision + 1 };
+            }
+
+            _governanceDomain = next;
+            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
+            _sequence++;
+            _lastChangedTopics = DataTopic.Governance;
+            snapshot = next;
+            borrow = BuildBorrowLocked();
+            listeners = _borrowers.ToArray();
+            topicListeners = SnapshotTopicListenersLocked(DataTopic.Governance);
+        }
+
+        SyncDomainToBridge(Bridge, DataTopic.Governance, snapshot);
+        NotifyAll(borrow, DataTopic.Governance, topicListeners, listeners);
+        return borrow;
+    }
+
+    internal DataBorrow PullFromRustDataServer()
+    {
+        if (Bridge is not { IsCreated: true })
+        {
+            return Borrow();
+        }
+
+        string snapshotJson = Bridge.SnapshotDataDomainsJson((uint)DataTopic.All);
+        if (string.IsNullOrWhiteSpace(snapshotJson))
+        {
+            return Borrow();
+        }
+
+        DataContextSnapshot? pulledContext;
+        DataKnowledgeSnapshot? pulledKnowledge;
+        DataIntentSnapshot? pulledIntent;
+        DataResourcesSnapshot? pulledResources;
+        DataActionsSnapshot? pulledActions;
+        DataGovernanceSnapshot? pulledGovernance;
+        try
+        {
+            using var doc = JsonDocument.Parse(snapshotJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return Borrow();
+            }
+
+            var root = doc.RootElement;
+            pulledContext = TryDeserializeDomain<DataContextSnapshot>(root, "context");
+            pulledKnowledge = TryDeserializeDomain<DataKnowledgeSnapshot>(root, "knowledge");
+            pulledIntent = TryDeserializeDomain<DataIntentSnapshot>(root, "intent");
+            pulledResources = TryDeserializeDomain<DataResourcesSnapshot>(root, "resources");
+            pulledActions = TryDeserializeDomain<DataActionsSnapshot>(root, "actions");
+            pulledGovernance = TryDeserializeDomain<DataGovernanceSnapshot>(root, "governance");
+        }
+        catch (JsonException)
+        {
+            return Borrow();
+        }
+
+        DataTopic changed = DataTopic.None;
+        DataBorrow borrow;
+        Action<DataBorrow>[] listeners;
+        Action<DataServiceEvent>[] topicListeners;
+
+        lock (_ownerGate)
+        {
+            if (pulledContext is not null && pulledContext.Revision > _contextDomain.Revision)
+            {
+                _contextDomain = pulledContext;
+                _loading = pulledContext.Loading;
+                _grounded = pulledContext.Grounded;
+                _transitionEpoch = Math.Max(_transitionEpoch, pulledContext.TransitionEpoch);
+                if (!string.IsNullOrWhiteSpace(pulledContext.Zone) &&
+                    !pulledContext.Zone.Equals("Unknown", StringComparison.OrdinalIgnoreCase))
+                {
+                    _location = pulledContext.Zone;
+                }
+                if (pulledContext.MetaTags is { } tags)
+                {
+                    _metaTags = tags;
+                }
+                changed |= DataTopic.Context;
+            }
+
+            if (pulledKnowledge is not null && pulledKnowledge.Revision > _knowledgeDomain.Revision)
+            {
+                _knowledgeDomain = pulledKnowledge;
+                _worldTopologyPackJson = string.IsNullOrWhiteSpace(pulledKnowledge.WorldTopologyJson)
+                    ? null
+                    : pulledKnowledge.WorldTopologyJson;
+                _combatKnowledgePackJson = string.IsNullOrWhiteSpace(pulledKnowledge.CombatKnowledgeJson)
+                    ? null
+                    : pulledKnowledge.CombatKnowledgeJson;
+                _synthesizedCardsJson = string.IsNullOrWhiteSpace(pulledKnowledge.SynthesizedCardsJson)
+                    ? null
+                    : pulledKnowledge.SynthesizedCardsJson;
+                changed |= DataTopic.Knowledge;
+            }
+
+            if (pulledIntent is not null && pulledIntent.Revision > _intentDomain.Revision)
+            {
+                _intentDomain = pulledIntent;
+                changed |= DataTopic.Intent;
+            }
+
+            if (pulledResources is not null && pulledResources.Revision > _resourcesDomain.Revision)
+            {
+                _resourcesDomain = pulledResources;
+                changed |= DataTopic.Resources;
+            }
+
+            if (pulledActions is not null && pulledActions.Revision > _actionsDomain.Revision)
+            {
+                _actionsDomain = pulledActions;
+                changed |= DataTopic.Actions;
+            }
+
+            if (pulledGovernance is not null && pulledGovernance.Revision > _governanceDomain.Revision)
+            {
+                _governanceDomain = pulledGovernance;
+                changed |= DataTopic.Governance;
+            }
+
+            if (changed == DataTopic.None)
+            {
+                return BuildBorrowLocked();
+            }
+
+            _observedUtcTicks = Math.Max(_observedUtcTicks, DateTime.UtcNow.Ticks);
+            _sequence++;
+            _lastChangedTopics = changed;
+            borrow = BuildBorrowLocked();
+            listeners = _borrowers.ToArray();
+            topicListeners = SnapshotTopicListenersLocked(changed);
+        }
+
+        // Do not loop pulled revisions back into Bridge.
+        NotifyAll(borrow, changed, topicListeners, listeners);
         return borrow;
     }
 
@@ -173,6 +715,8 @@ internal sealed class MaelstromDataHub : IDisposable
     {
         DataBorrow borrow;
         Action<DataBorrow>[] listeners;
+        Action<DataServiceEvent>[] topicListeners;
+        DataContextSnapshot contextSnapshot;
         lock (_ownerGate)
         {
             _latestVision = ev;
@@ -185,28 +729,439 @@ internal sealed class MaelstromDataHub : IDisposable
                 _location = location;
                 _grounded = true;
             }
-            _metaTags = ev.MetaTags;
+            var metaTags = ev.MetaTags ?? Array.Empty<string>();
+            _metaTags = metaTags;
             _observedUtcTicks = Math.Max(_observedUtcTicks, ev.ObservedUtcTicks);
+
+            _contextDomain = _contextDomain with
+            {
+                Revision = _contextDomain.Revision + 1,
+                TransitionEpoch = _transitionEpoch,
+                ObservedMs = TicksToMs(_observedUtcTicks),
+                Loading = _loading,
+                Grounded = _grounded,
+                Zone = !string.IsNullOrWhiteSpace(_location) ? _location! : _contextDomain.Zone,
+                InCombat = HasTag(metaTags, "combat", "in_combat") || _contextDomain.InCombat,
+                InDungeonInstance = HasTag(metaTags, "dungeon", "instance") || _contextDomain.InDungeonInstance,
+                ActiveUiPrompt = !string.IsNullOrWhiteSpace(ev.OcrText) ? ev.OcrText : _contextDomain.ActiveUiPrompt,
+                MetaTags = metaTags,
+            };
+
             _sequence++;
+            _lastChangedTopics = DataTopic.Context;
+            contextSnapshot = _contextDomain;
             borrow = BuildBorrowLocked();
             listeners = _borrowers.ToArray();
+            topicListeners = SnapshotTopicListenersLocked(DataTopic.Context);
         }
-        NotifyBorrowers(borrow, listeners);
+
+        SyncDomainToBridge(Bridge, DataTopic.Context, contextSnapshot);
+        NotifyAll(borrow, DataTopic.Context, topicListeners, listeners);
     }
 
     private void OnDataServiceFacts(JobFacts facts)
     {
         DataBorrow borrow;
         Action<DataBorrow>[] listeners;
+        Action<DataServiceEvent>[] topicListeners;
+        DataContextSnapshot? updatedContext = null;
+        DataResourcesSnapshot? updatedResources = null;
+        DataTopic changed = DataTopic.None;
+
         lock (_ownerGate)
         {
             _latestFacts = facts;
+            _latestFactsEpoch = _transitionEpoch;
             _observedUtcTicks = Math.Max(_observedUtcTicks, facts.ObservedUtc.Ticks);
+
+            changed = ProjectFactsLocked(facts, out updatedContext, out updatedResources);
+
             _sequence++;
+            if (changed != DataTopic.None)
+            {
+                _lastChangedTopics = changed;
+            }
             borrow = BuildBorrowLocked();
             listeners = _borrowers.ToArray();
+            topicListeners = changed != DataTopic.None ? SnapshotTopicListenersLocked(changed) : [];
         }
-        NotifyBorrowers(borrow, listeners);
+
+        if (updatedContext is not null)
+        {
+            SyncDomainToBridge(Bridge, DataTopic.Context, updatedContext);
+        }
+        if (updatedResources is not null)
+        {
+            SyncDomainToBridge(Bridge, DataTopic.Resources, updatedResources);
+        }
+
+        NotifyAll(borrow, changed, topicListeners, listeners);
+    }
+
+    private DataTopic ProjectFactsLocked(
+        JobFacts facts,
+        out DataContextSnapshot? updatedContext,
+        out DataResourcesSnapshot? updatedResources)
+    {
+        updatedContext = null;
+        updatedResources = null;
+        DataTopic changed = DataTopic.None;
+        var values = facts.Values;
+
+        if (TryProjectContextFromFactsLocked(values, out var nextContext))
+        {
+            _contextDomain = nextContext;
+            updatedContext = nextContext;
+            changed |= DataTopic.Context;
+        }
+
+        if (TryProjectResourcesFromFacts(values, facts.WizardSubject, _resourcesDomain, out var nextResources))
+        {
+            _resourcesDomain = nextResources;
+            updatedResources = nextResources;
+            changed |= DataTopic.Resources;
+        }
+
+        return changed;
+    }
+
+    private bool TryProjectContextFromFactsLocked(
+        IReadOnlyDictionary<string, JsonElement>? values,
+        out DataContextSnapshot nextContext)
+    {
+        nextContext = _contextDomain;
+        if (values is null || values.Count == 0)
+        {
+            return false;
+        }
+
+        bool touched = false;
+        bool loading = _contextDomain.Loading;
+        if (ReadBoolFact(values, "loading") is { } loadingVal)
+        {
+            loading = loadingVal;
+            touched = true;
+        }
+
+        bool grounded = _contextDomain.Grounded;
+        if (ReadBoolFact(values, "grounded") is { } groundedVal)
+        {
+            grounded = groundedVal;
+            touched = true;
+        }
+
+        string zone = _contextDomain.Zone;
+        if ((ReadStringFact(values, "zone") ?? ReadStringFact(values, "area") ?? ReadStringFact(values, "zone.candidate")) is { } zoneFact)
+        {
+            zone = zoneFact;
+            touched = true;
+        }
+
+        double[]? position = _contextDomain.Position;
+        if (ReadDoubleArrayFact(values, "position") is { Length: >= 2 } posArray)
+        {
+            position = posArray.Length >= 3 ? [posArray[0], posArray[1], posArray[2]] : [posArray[0], posArray[1], 0.0];
+            touched = true;
+        }
+        else
+        {
+            double? px = ReadDoubleFact(values, "player.x");
+            double? py = ReadDoubleFact(values, "player.y");
+            double? pz = ReadDoubleFact(values, "player.z");
+            if (px.HasValue || py.HasValue || pz.HasValue)
+            {
+                position =
+                [
+                    px ?? (position is { Length: >= 1 } ? position[0] : 0.0),
+                    py ?? (position is { Length: >= 2 } ? position[1] : 0.0),
+                    pz ?? (position is { Length: >= 3 } ? position[2] : 0.0),
+                ];
+                touched = true;
+            }
+        }
+
+        double yawRad = _contextDomain.YawRad;
+        if ((ReadDoubleFact(values, "player.yaw") ?? ReadDoubleFact(values, "yaw_rad")) is { } yawVal && double.IsFinite(yawVal))
+        {
+            yawRad = yawVal;
+            touched = true;
+        }
+
+        bool inCombat = _contextDomain.InCombat;
+        bool? handVisible = ReadBoolFact(values, "combat.hand_visible");
+        bool? planningVisible = ReadBoolFact(values, "combat.planning_visible");
+        bool? explicitCombat = ReadBoolFact(values, "in_combat") ?? ReadBoolFact(values, "combat.in_combat");
+        if (explicitCombat.HasValue)
+        {
+            inCombat = explicitCombat.Value;
+            touched = true;
+        }
+        else if (handVisible.HasValue || planningVisible.HasValue)
+        {
+            inCombat = handVisible == true || planningVisible == true;
+            touched = true;
+        }
+
+        bool inDungeon = _contextDomain.InDungeonInstance;
+        if ((ReadBoolFact(values, "in_dungeon_instance") ?? ReadBoolFact(values, "dungeon.in_instance") ?? ReadBoolFact(values, "dungeon.active")) is { } dungeonVal)
+        {
+            inDungeon = dungeonVal;
+            touched = true;
+        }
+
+        bool dialogueOpen = _contextDomain.DialogueOpen;
+        if ((ReadBoolFact(values, "dialogue") ?? ReadBoolFact(values, "dialogue_open")) is { } dialogueVal)
+        {
+            dialogueOpen = dialogueVal;
+            touched = true;
+        }
+
+        string? tutorialPrompt = _contextDomain.TutorialPromptId;
+        if ((ReadStringFact(values, "tutorial_prompt_id") ?? ReadStringFact(values, "tutorial.prompt_id")) is { } tutPromptVal)
+        {
+            tutorialPrompt = tutPromptVal;
+            touched = true;
+        }
+
+        bool tutorialActive = _contextDomain.TutorialActive;
+        if ((ReadBoolFact(values, "tutorial") ?? ReadBoolFact(values, "tutorial_active")) is { } tutActiveVal)
+        {
+            tutorialActive = tutActiveVal;
+            touched = true;
+        }
+        else if (!string.IsNullOrWhiteSpace(tutorialPrompt) && touched)
+        {
+            tutorialActive = true;
+        }
+
+        string? activeUiPrompt = _contextDomain.ActiveUiPrompt;
+        if ((ReadStringFact(values, "ui.interactionTitle") ??
+             ReadStringFact(values, "ui.prompt_text") ??
+             ReadStringFact(values, "interactionTitle") ??
+             ReadStringFact(values, "active_ui_prompt")) is { } promptVal)
+        {
+            activeUiPrompt = promptVal;
+            touched = true;
+        }
+        else if (ReadBoolFact(values, "interactionPrompt") == false)
+        {
+            activeUiPrompt = null;
+            touched = true;
+        }
+
+        bool silverChestOpen = _contextDomain.SilverChestOpen;
+        if ((ReadBoolFact(values, "silver_chest_open") ?? ReadBoolFact(values, "silver_chest.open") ?? ReadBoolFact(values, "minigame.silver_chest")) is { } chestVal)
+        {
+            silverChestOpen = chestVal;
+            touched = true;
+        }
+
+        bool fishingPondActive = _contextDomain.FishingPondActive;
+        if ((ReadBoolFact(values, "fishing_pond_active") ?? ReadBoolFact(values, "fishing.pond_active") ?? ReadBoolFact(values, "fishing.active")) is { } fishingVal)
+        {
+            fishingPondActive = fishingVal;
+            touched = true;
+        }
+
+        string? sensorVoteState = _contextDomain.SensorVoteState;
+        if ((ReadStringFact(values, "sensor_vote_state") ?? ReadStringFact(values, "sensor.vote_state")) is { } voteVal)
+        {
+            sensorVoteState = voteVal;
+            touched = true;
+        }
+
+        if (!touched)
+        {
+            return false;
+        }
+
+        nextContext = _contextDomain with
+        {
+            Revision = _contextDomain.Revision + 1,
+            TransitionEpoch = _transitionEpoch,
+            ObservedMs = TicksToMs(_observedUtcTicks),
+            Loading = loading,
+            Grounded = grounded,
+            Zone = zone,
+            Position = position,
+            YawRad = yawRad,
+            InCombat = inCombat,
+            InDungeonInstance = inDungeon,
+            DialogueOpen = dialogueOpen,
+            TutorialActive = tutorialActive,
+            TutorialPromptId = tutorialPrompt,
+            ActiveUiPrompt = activeUiPrompt,
+            SilverChestOpen = silverChestOpen,
+            FishingPondActive = fishingPondActive,
+            MetaTags = _metaTags,
+            SensorVoteState = sensorVoteState,
+        };
+        return true;
+    }
+
+    private static bool TryProjectResourcesFromFacts(
+        IReadOnlyDictionary<string, JsonElement>? values,
+        W101WizardSubject? wizardSubject,
+        DataResourcesSnapshot current,
+        out DataResourcesSnapshot nextResources)
+    {
+        nextResources = current;
+        bool hasSubjectSchool = !string.IsNullOrWhiteSpace(wizardSubject?.School);
+        if ((values is null || values.Count == 0) && !hasSubjectSchool)
+        {
+            return false;
+        }
+
+        bool touched = false;
+
+        string school = current.WizardSchool;
+        if (values is not null && (ReadStringFact(values, "wizard.school") ?? ReadStringFact(values, "school")) is { } schoolFact)
+        {
+            school = schoolFact;
+            touched = true;
+        }
+        else if (hasSubjectSchool && !string.Equals(school, wizardSubject!.School, StringComparison.Ordinal))
+        {
+            school = wizardSubject.School;
+            touched = true;
+        }
+
+        int level = current.WizardLevel;
+        if (values is not null && ReadIntFact(values, "wizard.level") is { } levelVal)
+        {
+            level = Math.Max(1, levelVal);
+            touched = true;
+        }
+
+        double healthRatio = current.HealthRatio;
+        if (values is not null && TryResolveRatio(values, "health", "health.max", "health.percent", "health_ratio", out double hpRatio))
+        {
+            healthRatio = hpRatio;
+            touched = true;
+        }
+
+        double manaRatio = current.ManaRatio;
+        if (values is not null && TryResolveRatio(values, "mana", "mana.max", "mana.percent", "mana_ratio", out double mpRatio))
+        {
+            manaRatio = mpRatio;
+            touched = true;
+        }
+
+        int energyCurrent = current.EnergyCurrent;
+        if (values is not null && (ReadIntFact(values, "energy") ?? ReadIntFact(values, "energy_current")) is { } energyCurVal)
+        {
+            energyCurrent = Math.Max(0, energyCurVal);
+            touched = true;
+        }
+
+        int energyMax = current.EnergyMax;
+        if (values is not null && (ReadIntFact(values, "energy.max") ?? ReadIntFact(values, "energy_max")) is { } energyMaxVal)
+        {
+            energyMax = Math.Max(1, energyMaxVal);
+            touched = true;
+        }
+
+        int potions = current.Potions;
+        if (values is not null && ReadIntFact(values, "potions") is { } potionsVal)
+        {
+            potions = Math.Max(0, potionsVal);
+            touched = true;
+        }
+
+        int goldCurrent = current.GoldCurrent;
+        if (values is not null && (ReadIntFact(values, "gold.current") ?? ReadIntFact(values, "gold_current") ?? ReadIntFact(values, "gold")) is { } goldVal)
+        {
+            goldCurrent = Math.Max(0, goldVal);
+            touched = true;
+        }
+
+        int goldMax = current.GoldMax;
+        if (values is not null && (ReadIntFact(values, "gold.max") ?? ReadIntFact(values, "gold_max")) is { } goldMaxVal)
+        {
+            goldMax = Math.Max(1, goldMaxVal);
+            touched = true;
+        }
+
+        int backpackMax = current.BackpackMax;
+        if (values is not null && (ReadIntFact(values, "inventory.capacity") ?? ReadIntFact(values, "backpack_max")) is { } bpMaxVal)
+        {
+            backpackMax = Math.Max(1, bpMaxVal);
+            touched = true;
+        }
+
+        int backpackUsed = current.BackpackUsed;
+        if (values is not null && (ReadIntFact(values, "inventory") ?? ReadIntFact(values, "backpack_used")) is { } bpUsedVal)
+        {
+            backpackUsed = Math.Max(0, bpUsedVal);
+            touched = true;
+        }
+        else if (values is not null && ReadBoolFact(values, "inventory.full") is { } bpFull)
+        {
+            backpackUsed = bpFull ? backpackMax : current.BackpackUsed;
+            touched = true;
+        }
+
+        bool homeTpReady = current.HomeTeleportReady;
+        if (values is not null && (ReadBoolFact(values, "home_teleport_ready") ?? ReadBoolFact(values, "teleport.home_ready")) is { } homeReadyVal)
+        {
+            homeTpReady = homeReadyVal;
+            touched = true;
+        }
+
+        bool commonsTpReady = current.CommonsTeleportReady;
+        if (values is not null && (ReadBoolFact(values, "commons_teleport_ready") ?? ReadBoolFact(values, "teleport.commons_ready")) is { } commonsReadyVal)
+        {
+            commonsTpReady = commonsReadyVal;
+            touched = true;
+        }
+
+        double sigilSec = current.SigilRemainingSec;
+        if (values is not null && (ReadDoubleFact(values, "sigil_remaining_sec") ?? ReadDoubleFact(values, "sigil.remaining_sec")) is { } sigilVal && double.IsFinite(sigilVal))
+        {
+            sigilSec = Math.Max(0.0, sigilVal);
+            touched = true;
+        }
+
+        string activeDeckTag = current.ActiveDeckTag;
+        if (values is not null && (ReadStringFact(values, "active_deck_tag") ?? ReadStringFact(values, "deck.active_tag")) is { } deckTagVal)
+        {
+            activeDeckTag = deckTagVal;
+            touched = true;
+        }
+
+        int activeDeckCardCount = current.ActiveDeckCardCount;
+        if (values is not null && (ReadIntFact(values, "active_deck_card_count") ?? ReadIntFact(values, "deck.card_count")) is { } deckCountVal)
+        {
+            activeDeckCardCount = Math.Max(0, deckCountVal);
+            touched = true;
+        }
+
+        if (!touched)
+        {
+            return false;
+        }
+
+        nextResources = current with
+        {
+            Revision = current.Revision + 1,
+            WizardSchool = school,
+            WizardLevel = level,
+            HealthRatio = healthRatio,
+            ManaRatio = manaRatio,
+            EnergyCurrent = energyCurrent,
+            EnergyMax = energyMax,
+            Potions = potions,
+            GoldCurrent = goldCurrent,
+            GoldMax = goldMax,
+            BackpackUsed = backpackUsed,
+            BackpackMax = backpackMax,
+            HomeTeleportReady = homeTpReady,
+            CommonsTeleportReady = commonsTpReady,
+            SigilRemainingSec = sigilSec,
+            ActiveDeckTag = activeDeckTag,
+            ActiveDeckCardCount = activeDeckCardCount,
+        };
+        return true;
     }
 
     private DataBorrow BuildBorrowLocked() =>
@@ -222,15 +1177,226 @@ internal sealed class MaelstromDataHub : IDisposable
             LatestVision: _latestVision,
             LatestFacts: _latestFacts,
             CombatKnowledgePackJson: _combatKnowledgePackJson,
-            WorldTopologyPackJson: _worldTopologyPackJson);
+            WorldTopologyPackJson: _worldTopologyPackJson,
+            LatestFactsEpoch: _latestFactsEpoch,
+            SynthesizedCardsJson: _synthesizedCardsJson,
+            ContextDomain: _contextDomain,
+            KnowledgeDomain: _knowledgeDomain,
+            IntentDomain: _intentDomain,
+            ResourcesDomain: _resourcesDomain,
+            ActionsDomain: _actionsDomain,
+            GovernanceDomain: _governanceDomain,
+            LastChangedTopics: _lastChangedTopics);
 
-    private static void NotifyBorrowers(DataBorrow borrow, Action<DataBorrow>[] listeners)
+    private Action<DataServiceEvent>[] SnapshotTopicListenersLocked(DataTopic changedTopics)
     {
-        foreach (var listener in listeners) listener(borrow);
+        if (changedTopics == DataTopic.None || _topicSubscribers.Count == 0)
+        {
+            return [];
+        }
+
+        return _topicSubscribers
+            .Where(s => (s.Topics & changedTopics) != DataTopic.None)
+            .Select(s => s.Listener)
+            .ToArray();
+    }
+
+    private void UnsubscribeTopic(long id)
+    {
+        lock (_ownerGate)
+        {
+            _topicSubscribers.RemoveAll(s => s.Id == id);
+        }
+    }
+
+    private static void SyncDomainToBridge<T>(MaelstromRustBridge? bridge, DataTopic topic, T snapshot)
+    {
+        if (bridge is not { IsCreated: true })
+        {
+            return;
+        }
+
+        string json = JsonSerializer.Serialize(snapshot, DataDomainJsonOptions);
+        bridge.PublishDataDomainJson((uint)topic, json);
+    }
+
+    private static void NotifyAll(
+        DataBorrow borrow,
+        DataTopic changedTopics,
+        Action<DataServiceEvent>[] topicListeners,
+        Action<DataBorrow>[] legacyListeners)
+    {
+        if (changedTopics != DataTopic.None && topicListeners.Length > 0)
+        {
+            var ev = new DataServiceEvent(borrow.Sequence, changedTopics, borrow);
+            foreach (var listener in topicListeners)
+            {
+                listener(ev);
+            }
+        }
+
+        foreach (var listener in legacyListeners)
+        {
+            listener(borrow);
+        }
+    }
+
+    private static int CountTopologyAnchors(string? topologyJson)
+    {
+        if (string.IsNullOrWhiteSpace(topologyJson))
+        {
+            return 0;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(topologyJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("anchors", out var anchorsEl) &&
+                anchorsEl.ValueKind == JsonValueKind.Array)
+            {
+                return anchorsEl.GetArrayLength();
+            }
+        }
+        catch (JsonException)
+        {
+        }
+
+        return 0;
+    }
+
+    private static T? TryDeserializeDomain<T>(JsonElement root, string propertyName) where T : class
+    {
+        if (!root.TryGetProperty(propertyName, out var el) || el.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        return el.Deserialize<T>(DataDomainJsonOptions);
+    }
+
+    private static double TicksToMs(long utcTicks) =>
+        utcTicks > 0 ? utcTicks / (double)TimeSpan.TicksPerMillisecond : 0.0;
+
+    private static bool HasTag(IReadOnlyList<string> tags, params string[] candidates)
+    {
+        for (int i = 0; i < tags.Count; i++)
+        {
+            string tag = tags[i];
+            for (int j = 0; j < candidates.Length; j++)
+            {
+                if (tag.Equals(candidates[j], StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static bool HasTagPrefix(IReadOnlyList<string> tags, string prefix)
+    {
+        for (int i = 0; i < tags.Count; i++)
+        {
+            if (tags[i].StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static string? ReadTagSuffix(IReadOnlyList<string> tags, string prefix)
+    {
+        for (int i = 0; i < tags.Count; i++)
+        {
+            if (tags[i].StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                string suffix = tags[i].Substring(prefix.Length);
+                if (!string.IsNullOrWhiteSpace(suffix))
+                {
+                    return suffix;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static string? ReadStringFact(IReadOnlyDictionary<string, JsonElement> values, string key) =>
+        values.TryGetValue(key, out var el) && el.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(el.GetString())
+            ? el.GetString()
+            : null;
+
+    private static bool? ReadBoolFact(IReadOnlyDictionary<string, JsonElement> values, string key) =>
+        values.TryGetValue(key, out var el)
+            ? el.ValueKind switch
+            {
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                _ => null,
+            }
+            : null;
+
+    private static double? ReadDoubleFact(IReadOnlyDictionary<string, JsonElement> values, string key) =>
+        values.TryGetValue(key, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out double d) && double.IsFinite(d)
+            ? d
+            : null;
+
+    private static int? ReadIntFact(IReadOnlyDictionary<string, JsonElement> values, string key) =>
+        ReadDoubleFact(values, key) is { } d ? (int)Math.Round(d) : null;
+
+    private static double[]? ReadDoubleArrayFact(IReadOnlyDictionary<string, JsonElement> values, string key)
+    {
+        if (!values.TryGetValue(key, out var el) || el.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var list = new List<double>();
+        foreach (var item in el.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Number || !item.TryGetDouble(out double d) || !double.IsFinite(d))
+            {
+                return null;
+            }
+            list.Add(d);
+        }
+        return list.ToArray();
+    }
+
+    private static bool TryResolveRatio(
+        IReadOnlyDictionary<string, JsonElement> values,
+        string curKey,
+        string maxKey,
+        string pctKey,
+        string ratioKey,
+        out double ratio)
+    {
+        if (ReadDoubleFact(values, curKey) is { } cur && ReadDoubleFact(values, maxKey) is > 0.0 and var max)
+        {
+            ratio = Math.Clamp(cur / max, 0.0, 1.0);
+            return true;
+        }
+        if (ReadDoubleFact(values, ratioKey) is { } directRatio)
+        {
+            ratio = Math.Clamp(directRatio, 0.0, 1.0);
+            return true;
+        }
+        if (ReadDoubleFact(values, pctKey) is { } pct)
+        {
+            ratio = Math.Clamp(pct / 100.0, 0.0, 1.0);
+            return true;
+        }
+        ratio = 0.0;
+        return false;
     }
 
     public void Dispose()
     {
-        lock (_ownerGate) _borrowers.Clear();
+        lock (_ownerGate)
+        {
+            _borrowers.Clear();
+            _topicSubscribers.Clear();
+        }
     }
 }

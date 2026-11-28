@@ -35,7 +35,8 @@ internal sealed record OnboardedPackManifest(
     IReadOnlyList<ContextAnchor> Anchors,
     IReadOnlyList<string> CapabilityNames,
     string? CombatKnowledgeFile = null,
-    string? WorldTopologyFile = null);
+    string? WorldTopologyFile = null,
+    string? SynthesizedCardsFile = null);
 
 /// <summary>
 /// Flexible onboarding registry for importing routes, anchors, template directories,
@@ -178,7 +179,8 @@ internal sealed class OnboardingRegistry
         MaelstromCapabilityRegistry? capabilities = null,
         IReadOnlyList<RouteBundle>? routes = null,
         string? combatKnowledgeJson = null,
-        string? worldTopologyJson = null)
+        string? worldTopologyJson = null,
+        string? synthesizedCardsJson = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(packDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(gameId);
@@ -212,6 +214,13 @@ internal sealed class OnboardingRegistry
         }
         string? topologyFile = File.Exists(worldTopologyPath) ? "world_topology.json" : null;
 
+        string synthesizedCardsPath = Path.Combine(dir, "synthesized_cards.json");
+        if (!string.IsNullOrWhiteSpace(synthesizedCardsJson))
+        {
+            File.WriteAllText(synthesizedCardsPath, synthesizedCardsJson);
+        }
+        string? synthesizedCardsFile = File.Exists(synthesizedCardsPath) ? "synthesized_cards.json" : null;
+
         var manifest = new OnboardedPackManifest(
             SchemaVersion: 1,
             GameId: gameId,
@@ -220,7 +229,8 @@ internal sealed class OnboardingRegistry
             Anchors: anchorList,
             CapabilityNames: capabilities?.List().Select(c => c.Name).ToList() ?? [],
             CombatKnowledgeFile: knowledgeFile,
-            WorldTopologyFile: topologyFile);
+            WorldTopologyFile: topologyFile,
+            SynthesizedCardsFile: synthesizedCardsFile);
 
         File.WriteAllText(
             Path.Combine(dir, "pack.json"),
@@ -249,8 +259,19 @@ internal sealed class OnboardingRegistry
     }
 
     /// <summary>
+    /// Reads optional distilled <c>synthesized_cards.json</c> from a saved pack directory.
+    /// </summary>
+    internal static string? LoadSynthesizedCardsJson(string packDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(packDirectory);
+        string cardsPath = Path.Combine(Path.GetFullPath(packDirectory), "synthesized_cards.json");
+        return File.Exists(cardsPath) ? File.ReadAllText(cardsPath) : null;
+    }
+
+    /// <summary>
     /// Restores a saved pack manifest, persisted template PNGs into <paramref name="anchors"/>,
-    /// and any softcoded <c>combat_knowledge.json</c> / <c>world_topology.json</c> into <paramref name="hub"/>.
+    /// and any softcoded <c>combat_knowledge.json</c> / <c>world_topology.json</c> / <c>synthesized_cards.json</c>
+    /// into <paramref name="hub"/>.
     /// </summary>
     internal static OnboardedPackManifest? LoadPack(
         string packDirectory,
@@ -285,6 +306,10 @@ internal sealed class OnboardingRegistry
             string? topologyJson = LoadWorldTopologyJson(fullDir);
             if (!string.IsNullOrWhiteSpace(topologyJson))
                 hub.PublishWorldTopologyPack(topologyJson);
+
+            string? cardsJson = LoadSynthesizedCardsJson(fullDir);
+            if (!string.IsNullOrWhiteSpace(cardsJson))
+                hub.PublishSynthesizedCards(cardsJson);
         }
         return manifest;
     }

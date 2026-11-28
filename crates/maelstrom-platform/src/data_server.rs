@@ -12,11 +12,18 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use maelstrom_core::data_service::{
+    ActionsDomainState, CategorizedDataSnapshot, CategorizedDataStore, ContextDomainState,
+    DataTopic, DataTopicMask, GovernanceDomainState, IntentDomainState, KnowledgeDomainState,
+    ResourcesDomainState,
+};
 use maelstrom_core::maelstrom_vm::{
-    AvailableDataManifest, ClientMemorySample, MapRouter, MemoryBlockDescriptor,
-    MemoryMapRegistry, MemoryValidationReport, RecoveryMonitor, RecoveryPhase, WrapperCyclePhase,
+    AvailableDataManifest, ClientMemorySample, MapRouter, MemoryBlockDescriptor, MemoryMapRegistry,
+    MemoryValidationReport, RecoveryMonitor, RecoveryPhase, WrapperCyclePhase,
 };
 use maelstrom_reflex::CaptureServiceStats;
+use maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack;
+use maelstrom_w101::world_topology_pack::WorldTopologyPack;
 use serde::{Deserialize, Serialize};
 
 /// Live world & automation payload broadcast by Maelstrom's central data server.
@@ -77,8 +84,10 @@ impl BroadcastSnapshot {
 pub struct MaelstromDataServer {
     pub memory_registry: MemoryMapRegistry,
     pub router: MapRouter,
+    pub categorized: CategorizedDataStore,
     latest: BroadcastSnapshot,
     subscribers: Vec<Sender<BroadcastSnapshot>>,
+    topic_subscribers: Vec<(DataTopicMask, Sender<CategorizedDataSnapshot>)>,
     sequence: u64,
 }
 
@@ -95,8 +104,10 @@ impl MaelstromDataServer {
         Self {
             memory_registry: registry,
             router: MapRouter::new(),
+            categorized: CategorizedDataStore::new(),
             latest: BroadcastSnapshot::empty(0, manifest),
             subscribers: Vec::new(),
+            topic_subscribers: Vec::new(),
             sequence: 0,
         }
     }
@@ -130,6 +141,24 @@ impl MaelstromDataServer {
             });
         }
         srv.latest.available_data = srv.memory_registry.manifest();
+
+        let topo = WorldTopologyPack::w101_default();
+        let combat = CombatKnowledgePack::w101_default();
+        let _ = srv.categorized.publish_knowledge(KnowledgeDomainState {
+            game_id: "wizard101".to_string(),
+            pack_version: 1,
+            world_topology_json: serde_json::to_string(&topo).ok(),
+            combat_knowledge_json: serde_json::to_string(&combat).ok(),
+            anchor_count: topo.anchors.len() as u32,
+            ..Default::default()
+        });
+        let _ = srv.categorized.publish_governance(GovernanceDomainState {
+            allow_backend_memory_reads: true,
+            allow_backend_hooks: true,
+            snack_feeding_authorized: false,
+            ..Default::default()
+        });
+
         srv
     }
 
@@ -163,6 +192,60 @@ impl MaelstromDataServer {
         let _ = tx.send(self.latest.clone());
         self.subscribers.push(tx);
         rx
+    }
+
+    pub fn subscribe_topics(&mut self, mask: DataTopicMask) -> Receiver<CategorizedDataSnapshot> {
+        let clamped = DataTopicMask::from_u32(mask.0);
+        let (tx, rx) = mpsc::channel();
+        let _ = tx.send(self.categorized.snapshot_filtered(clamped));
+        self.topic_subscribers.push((clamped, tx));
+        rx
+    }
+
+    pub fn publish_domain_json(&mut self, topic_bit: u32, json: &str) -> Result<u64, String> {
+        let rev = match topic_bit {
+            bit if bit == DataTopic::Context as u32 => {
+                let next: ContextDomainState =
+                    serde_json::from_str(json).map_err(|e| e.to_string())?;
+                self.categorized.publish_context(next)
+            }
+            bit if bit == DataTopic::Knowledge as u32 => {
+                let next: KnowledgeDomainState =
+                    serde_json::from_str(json).map_err(|e| e.to_string())?;
+                self.categorized.publish_knowledge(next)
+            }
+            bit if bit == DataTopic::Intent as u32 => {
+                let next: IntentDomainState =
+                    serde_json::from_str(json).map_err(|e| e.to_string())?;
+                self.categorized.publish_intent(next)
+            }
+            bit if bit == DataTopic::Resources as u32 => {
+                let next: ResourcesDomainState =
+                    serde_json::from_str(json).map_err(|e| e.to_string())?;
+                self.categorized.publish_resources(next)
+            }
+            bit if bit == DataTopic::Actions as u32 => {
+                let next: ActionsDomainState =
+                    serde_json::from_str(json).map_err(|e| e.to_string())?;
+                self.categorized.publish_actions(next)
+            }
+            bit if bit == DataTopic::Governance as u32 => {
+                let next: GovernanceDomainState =
+                    serde_json::from_str(json).map_err(|e| e.to_string())?;
+                self.categorized.publish_governance(next)
+            }
+            _ => return Err(format!("invalid DataTopic bit: {}", topic_bit)),
+        };
+
+        self.notify_topic_subscribers(DataTopicMask::from_u32(topic_bit));
+        Ok(rev)
+    }
+
+    pub fn snapshot_domains_json(&self, topic_mask: u32) -> String {
+        let snap = self
+            .categorized
+            .snapshot_filtered(DataTopicMask::from_u32(topic_mask));
+        serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string())
     }
 
     pub fn subscriber_count(&self) -> usize {
@@ -209,6 +292,75 @@ impl MaelstromDataServer {
         self.latest.capture_grid_panes_delivered = capture_stats.grid_panes_delivered;
         self.latest.available_data = self.memory_registry.manifest();
         self.latest.derived_facts = extra_facts;
+
+        let mut ctx = self.categorized.context().clone();
+        ctx.observed_ms = now_ms;
+        ctx.zone = self.latest.zone.clone();
+        ctx.position = position;
+        ctx.in_combat = in_combat;
+        if let Some(loading) = self
+            .latest
+            .derived_facts
+            .get("is_loading")
+            .and_then(|s| s.parse::<bool>().ok())
+        {
+            ctx.loading = loading;
+        }
+        if let Some(prompt) = self.latest.derived_facts.get("ui_tree_prompt") {
+            ctx.active_ui_prompt = Some(prompt.clone());
+        }
+        let _ = self.categorized.publish_context(ctx);
+
+        let mut res = self.categorized.resources().clone();
+        if let Some(hr) = health_ratio {
+            res.health_ratio = hr;
+        }
+        if let Some(mr) = mana_ratio {
+            res.mana_ratio = mr;
+        }
+        res.potions = potions;
+        if let Some(home_ready) = self
+            .latest
+            .derived_facts
+            .get("timers.home_teleport_ready")
+            .and_then(|s| s.parse::<bool>().ok())
+        {
+            res.home_teleport_ready = home_ready;
+        }
+        if let Some(commons_ready) = self
+            .latest
+            .derived_facts
+            .get("timers.commons_teleport_ready")
+            .and_then(|s| s.parse::<bool>().ok())
+        {
+            res.commons_teleport_ready = commons_ready;
+        }
+        if let Some(sigil_sec) = self
+            .latest
+            .derived_facts
+            .get("timers.sigil_remaining_sec")
+            .and_then(|s| s.parse::<f64>().ok())
+        {
+            res.sigil_remaining_sec = sigil_sec;
+        }
+        let _ = self.categorized.publish_resources(res);
+
+        let mut act = self.categorized.actions().clone();
+        act.active_action_kind = self.latest.active_activity.clone();
+        act.active_target_id = self.latest.active_destination.clone();
+        let _ = self.categorized.publish_actions(act);
+
+        let mut gov = self.categorized.governance().clone();
+        gov.recovery_required = recovery.is_active();
+        gov.recovery_phase = format!("{:?}", recovery.phase);
+        let _ = self.categorized.publish_governance(gov);
+
+        let tick_mask = DataTopicMask::from_topic(DataTopic::Context)
+            .union(DataTopicMask::from_topic(DataTopic::Resources))
+            .union(DataTopicMask::from_topic(DataTopic::Actions))
+            .union(DataTopicMask::from_topic(DataTopic::Governance));
+        self.notify_topic_subscribers(tick_mask);
+
         self.broadcast_current(now_ms);
         &self.latest
     }
@@ -223,6 +375,17 @@ impl MaelstromDataServer {
         self.latest.timestamp_ms = now_ms;
         self.subscribers
             .retain(|tx| tx.send(self.latest.clone()).is_ok());
+    }
+
+    fn notify_topic_subscribers(&mut self, changed_mask: DataTopicMask) {
+        let store = &self.categorized;
+        self.topic_subscribers.retain(|(sub_mask, tx)| {
+            if sub_mask.intersects(changed_mask) {
+                tx.send(store.snapshot_filtered(*sub_mask)).is_ok()
+            } else {
+                true
+            }
+        });
     }
 }
 
@@ -255,10 +418,21 @@ impl LoopbackBroadcastServer {
                         let mut reader = BufReader::new(cloned);
                         let mut line = String::new();
                         let _ = reader.read_line(&mut line);
+                        let cmd = line.trim();
                         let reply = if let Ok(guard) = shared_server.lock() {
-                            if line.trim().eq_ignore_ascii_case("manifest") {
+                            if cmd.eq_ignore_ascii_case("manifest") {
                                 serde_json::to_string(&guard.latest_snapshot().available_data)
                                     .unwrap_or_else(|_| "{}".to_string())
+                            } else if cmd.eq_ignore_ascii_case("domains") {
+                                guard.snapshot_domains_json(DataTopicMask::ALL.0)
+                            } else if let Some((prefix, rest)) = cmd.split_once(':') {
+                                if prefix.eq_ignore_ascii_case("domains") {
+                                    let mask =
+                                        rest.trim().parse::<u32>().unwrap_or(DataTopicMask::ALL.0);
+                                    guard.snapshot_domains_json(mask)
+                                } else {
+                                    guard.latest_json()
+                                }
                             } else {
                                 guard.latest_json()
                             }

@@ -1913,6 +1913,55 @@ pub unsafe extern "C" fn maelstrom_safe_stop(
         .unwrap_or(std::ptr::null_mut())
 }
 
+/// Publishes a typed domain JSON update onto `MaelstromDataServer::categorized` for `topic_bit`
+/// (`1=Context`, `2=Knowledge`, `4=Intent`, `8=Resources`, `16=Actions`, `32=Governance`).
+/// Returns the new monotonic domain revision (`>= 1`), or `-1` on invalid pointer, topic, or JSON.
+///
+/// # Safety
+/// `handle` must be a valid `MaelstromHandle` pointer and `domain_json` a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_data_publish_domain_json(
+    handle: *mut MaelstromHandle,
+    topic_bit: u32,
+    domain_json: *const c_char,
+) -> i64 {
+    if handle.is_null() || domain_json.is_null() {
+        return -1;
+    }
+    let h = &mut *handle;
+    let Ok(raw) = CStr::from_ptr(domain_json).to_str() else {
+        return -1;
+    };
+    match h
+        .runner
+        .data_server_mut()
+        .publish_domain_json(topic_bit, raw)
+    {
+        Ok(rev) => rev as i64,
+        Err(_) => -1,
+    }
+}
+
+/// Returns a topic-filtered `CategorizedDataSnapshot` JSON string from `MaelstromDataServer`
+/// (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `handle` must be a valid `MaelstromHandle` pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_data_snapshot_domains_json(
+    handle: *mut MaelstromHandle,
+    topic_mask: u32,
+) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let h = &*handle;
+    let json = h.runner.data_server().snapshot_domains_json(topic_mask);
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// Frees a C string allocated by `maelstrom_execute_cli`.
 ///
 /// # Safety
@@ -2373,6 +2422,32 @@ mod tests {
             assert!(
                 crown_out.contains("AbortCrownPrompt") && crown_out.contains("ESCAPE"),
                 "expected immediate Crown prompt hard block: {crown_out}"
+            );
+
+            // Phase 1A: 6-Domain Categorized Data Service FFI exports
+            let knowledge_ptr = maelstrom_data_snapshot_domains_json(h, 2);
+            assert!(!knowledge_ptr.is_null());
+            let knowledge_out = CStr::from_ptr(knowledge_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(knowledge_ptr);
+            assert!(
+                knowledge_out.contains("WALLARU_HOPE_SPRINGS"),
+                "expected pre-seeded WALLARU_HOPE_SPRINGS in knowledge snapshot: {knowledge_out}"
+            );
+
+            let intent_update = CString::new(
+                r#"{"active_quest_objective":"Defeat Rattlebones","active_quest_zone":"UNICORN_WAY"}"#,
+            )
+            .unwrap();
+            let intent_rev = maelstrom_data_publish_domain_json(h, 4, intent_update.as_ptr());
+            assert!(intent_rev >= 1, "expected positive revision: {intent_rev}");
+
+            let intent_ptr = maelstrom_data_snapshot_domains_json(h, 4);
+            assert!(!intent_ptr.is_null());
+            let intent_out = CStr::from_ptr(intent_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(intent_ptr);
+            assert!(
+                intent_out.contains("Defeat Rattlebones") && intent_out.contains("UNICORN_WAY"),
+                "expected updated intent domain snapshot: {intent_out}"
             );
 
             maelstrom_destroy(h);

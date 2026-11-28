@@ -21,6 +21,7 @@ pub mod costmap;
 #[path = "../../../MaelstromNavigation/rust/core_costmap_kinematics.rs"]
 pub mod costmap_kinematics;
 pub mod data_hub;
+pub mod data_service;
 pub mod dispatch_supervisor;
 pub mod goap;
 #[cfg(feature = "std")]
