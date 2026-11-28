@@ -64,12 +64,13 @@ internal static class W101BattleCardReplay
                             ctx.GetProperty("planningVisible").ValueKind != JsonValueKind.True) continue;
                         hands++;
                         if (!restored || r.GetProperty("complete").ValueKind != JsonValueKind.True) { missingCleanup++; continue; }
-                        if (!ctx.TryGetProperty("duelCandidates", out var duel) || duel.ValueKind != JsonValueKind.Object ||
-                            !duel.TryGetProperty("round", out var round) || round.ValueKind != JsonValueKind.Number || !round.TryGetInt32(out var number) || number < 1)
-                        { missingRound++; continue; }
                         var ticks = r.GetProperty("observedUtcTicks").GetInt64();
+                        ctx.TryGetProperty("duelCandidates", out var duel);
+                        bool validRound = TryReadRound(duel, out var number);
+                        if (!number.HasValue) missingRound++;
                         var (wizard, bindingIssue) = ReadSoloOwner(ctx);
-                        string? encounter = duel.TryGetProperty("duelId", out var id) && id.ValueKind == JsonValueKind.String
+                        string? encounter = duel.ValueKind == JsonValueKind.Object &&
+                            duel.TryGetProperty("duelId", out var id) && id.ValueKind == JsonValueKind.String
                             ? id.GetString() : null;
                         if (wizard is null || string.IsNullOrWhiteSpace(encounter))
                         {
@@ -77,14 +78,19 @@ internal static class W101BattleCardReplay
                                 status = "player-or-encounter-unbound", reason = bindingIssue ?? "duel-id-missing", proposal = (object?)null });
                             continue;
                         }
+                        if (!validRound)
+                        {
+                            decisions.Add(new { window = Path.GetFileName(window), lineNumber, ticks, round = number,
+                                status = "invalid-observed-round", proposal = (object?)null });
+                            continue;
+                        }
                         GameExperiments.WriteAtomic(input, new { Target = receipt.GetProperty("Target"), ObservedUtcTicks = ticks,
                             CleanupConfirmed = restored, CombatContext = NativeKeys(ctx) });
                         var forecast = await W101BattlePrediction.ReadAsync(reviewer, input, token).ConfigureAwait(false);
-                        var expected = new W101CoachContext($"{encounter}-{ticks}", wizard, encounter, number, ticks / TimeSpan.TicksPerMillisecond);
-                        var advice = forecast is { } prediction ? W101CombatPrediction.Decode(prediction, expected, ticks) : null;
+                        string? advisory = forecast is { } prediction ? BindSavedForecast(prediction, ctx, wizard, encounter, number, ticks) : null;
                         decisions.Add(new { window = Path.GetFileName(window), lineNumber, ticks, round = number,
-                            status = advice?.Suggestion is null ? "no-bound-forecast" : "base-model-advisory",
-                            proposal = advice?.Suggestion is null ? null : forecast?.GetProperty("proposal"), basis = forecast?.GetProperty("basis") });
+                            status = advisory ?? "no-bound-forecast",
+                            proposal = advisory is null ? null : forecast?.GetProperty("proposal"), basis = forecast?.GetProperty("basis") });
                     }
                 }
                 var path = Path.Combine(owner.Directory, "battle-coach-replay.json");
@@ -92,6 +98,57 @@ internal static class W101BattleCardReplay
                     dispatches = 0, liveQualified = false, battleOutcome = (string?)null });
                 return OperationOutcome.Completed("Finished reviewing saved Battle observations.", path);
             });
+    }
+
+    internal static bool TryReadRound(JsonElement duel, out int? number)
+    {
+        number = null;
+        if (duel.ValueKind != JsonValueKind.Object) return false;
+        if (!duel.TryGetProperty("round", out var round) || round.ValueKind == JsonValueKind.Null) return true;
+        if (round.ValueKind != JsonValueKind.Number || !round.TryGetInt32(out var observed) || observed < 1) return false;
+        number = observed;
+        return true;
+    }
+
+    internal static string? BindSavedForecast(JsonElement prediction, JsonElement source, string wizard, string encounter,
+        int? round, long ticks)
+    {
+        var play = W101CombatPrediction.DecodeObservedPlay(prediction, wizard, encounter, round, ticks);
+        if (play is not { } bound) return null;
+        if (round.HasValue) return "base-model-advisory";
+
+        // Check the proposed instance and destination in this very tree. No turn, geometry or dispatch
+        // identity is constructed from a replay that lacks a round number.
+        W101CombatUiContext? hand;
+        try { hand = source.Deserialize<W101CombatUiContext>(WizwalkerOperation.Json); }
+        catch (JsonException) { return null; }
+        if (hand is not { PlanningVisible: true, HandVisible: true, Controls.Length: > 0 and <= 64,
+                DuelCandidates: { Status: "matched", Phase: "planning", Round: null } duel,
+                FieldCandidates: { Cards.Length: > 0 and <= 16, Rejected.Length: 0, Participants.Length: >= 2 and <= 8 } fields } ||
+            duel.DuelId != encounter || ReadSoloOwner(source).Owner != wizard ||
+            fields.Cards.Any(card => card is null || card.CheckedCandidate != false) ||
+            fields.Cards.Where(card => card.SpellId == bound.Instance).ToArray() is not [{ CastableCandidate: true, GrayedCandidate: false } selected] ||
+            fields.Cards.Count(card => card.ControlIndex == selected.ControlIndex) != 1 ||
+            hand.Controls.Where(c => c?.Index == selected.ControlIndex).ToArray() is not [{ Kind: "hand-descendant", Visible: true, Enabled: true }])
+            return null;
+        var roster = fields.Participants;
+        if (roster.Any(p => p is null || string.IsNullOrWhiteSpace(p.OwnerId)) ||
+            duel.ParticipantOwnerIds?.Length != roster.Length ||
+            roster.Select(p => p.OwnerId).Distinct(StringComparer.Ordinal).Count() != roster.Length ||
+            !roster.Select(p => p.OwnerId).ToHashSet(StringComparer.Ordinal).SetEquals(duel.ParticipantOwnerIds) ||
+            roster.Where(p => p.IsPlayer).ToArray() is not [{ HealthHidden: false, Health: > 0 } self])
+            return null;
+        var enemies = roster.Where(p => p.TeamId != self.TeamId && !p.HealthHidden && p.Health > 0)
+            .Select(p => p.OwnerId).ToHashSet(StringComparer.Ordinal);
+        bool targetObserved = bound.Target.Kind switch
+        {
+            "caster" => bound.Target.SubjectId == self.OwnerId,
+            "enemy" => bound.Target.SubjectId is { } target && enemies.Contains(target),
+            "all_enemies" => enemies.SetEquals(prediction.GetProperty("proposal").GetProperty("target")
+                .GetProperty("subjects").EnumerateArray().Select(id => id.GetString()!)),
+            _ => false
+        };
+        return targetObserved ? "unnumbered-hand-advisory" : null;
     }
 
     // A single observed player can bind a solo hand only if every roster entry has a known player flag.

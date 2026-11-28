@@ -8,7 +8,7 @@ namespace ProjectMaelstrom.Utilities;
 /// then the worker must restore the client before any snapshot can be acted on.</summary>
 internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLaunch launch,
     string wizard, string geometryId, Size clientSize, Func<bool> ready, string? reviewer = null,
-    W101LiveCombatOptions? combatOptions = null)
+    W101LiveCombatOptions? combatOptions = null, W101BattleRescue.Encounter? rescue = null)
 {
     private const long PairAgeTicks = TimeSpan.TicksPerMillisecond * 150;
     private const long SnapshotAgeTicks = TimeSpan.TicksPerSecond * 2;
@@ -25,6 +25,7 @@ internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLau
     private (string Encounter, int Round)? _discarded;
     private (string Encounter, int Round)? _discardAttempted;
     private bool _observedEncounter;
+    private bool _dispatchedInEncounter;
 
     internal (string? Encounter, int? Round) CurrentDuel => (_anchor?.EncounterId, _anchor?.Round);
     internal bool WorldGateAfterDuel { get; private set; }
@@ -63,7 +64,8 @@ internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLau
                     {
                         lastTime = stamp;
                         candidate = await PairAsync(sample, directory, token).ConfigureAwait(false);
-                        if (candidate is { Reading.Phase: W101CombatPhase.Planning or W101CombatPhase.Targeting or W101CombatPhase.Victory }) break;
+                        if (candidate is { Reading.Phase: W101CombatPhase.Planning or W101CombatPhase.Targeting or W101CombatPhase.Victory } ||
+                            rescue is not null && candidate is { Reading.Phase: W101CombatPhase.Resolving }) break;
                     }
                 }
                 await Task.Delay(35, token).ConfigureAwait(false);
@@ -188,6 +190,7 @@ internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLau
     internal void RecordDispatch(W101CombatDispatch action, RoutineReceipt receipt)
     {
         if (!receipt.Accepted || !receipt.InputReleased || receipt.ProposalId != action.ProposalId || receipt.ActionId != action.ActionId) return;
+        _dispatchedInEncounter = true;
         if (_planningDirectory is { } directory && _anchor is { } before && _plan is { } choice &&
             choice.SnapshotId == action.SnapshotId && before.Id == action.SnapshotId && choice.ControlSubjectId == action.Control.SubjectId)
         {
@@ -303,6 +306,13 @@ internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLau
 
         if ((_serial == 1 || _serial % 5 == 0) && !File.Exists(Path.Combine(directory, "paired.png")))
             image.Save(Path.Combine(directory, "paired.png"), ImageFormat.Png);
+
+        if (rescue is not null && context?.DuelCandidates?.Phase == "planning" &&
+            !W101BattleRescue.OwnsSoloHand(context, rescue.Wizard)) return null;
+        if (!_dispatchedInEncounter && _targeting is null && rescue is not null && context is not null &&
+            W101BattleRescue.PendingPhase(context, rescue, stamp) is { } pending)
+            return (new(Guid.NewGuid().ToString("N"), target, rescue.Duel, duel?.Round is > 0 ? duel.Round : null,
+                geometryId, stamp, pending, [], PlayerSubjectId: rescue.Wizard), null);
 
         if (context is { HandVisible: true, DuelCandidates.Phase: "planning" })
         {

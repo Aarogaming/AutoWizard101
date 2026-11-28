@@ -169,14 +169,182 @@ public sealed class W101CombatTurnOperationTests : IDisposable
     }
 
     [Fact]
-    public async Task AnAbstainedRoundCannotSilentlyBecomeANewTurn()
+    public async Task AnAbstainedRoundCanYieldToAFreshRoundBeforeAnyInput()
     {
-        var runtime = Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning],
-            plan: _ => null);
+        var runtime = Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning, W101CombatPhase.Planning, W101CombatPhase.Victory],
+            alter: (read, index) => read with
+            {
+                Round = index == 0 ? 7 : 8,
+                ActionObserved = index == 3 ? new(8, "wizard-1", W101CombatActionOutcome.PassConfirmed, "pass", null, read.ObservedUtcTicks) : null
+            }, plan: read => read.Round == 7 ? null : new(read.Id, W101CombatPlanKind.Pass, "pass"));
         var receipt = await Run(runtime);
-        Assert.Equal(OperationState.Failed, receipt.State);
-        Assert.Equal("combat-round-changed-before-planning", receipt.Message);
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.Equal("snapshot-2", Assert.Single(_sent).SnapshotId);
+    }
+
+    [Theory]
+    [InlineData("Targeting")]
+    [InlineData("Submitted")]
+    [InlineData("Resolving")]
+    [InlineData("Planning")]
+    public async Task RespectsThePlayersExistingPlayUntilAFreshNumberedHand(string initial)
+    {
+        var planned = new List<int?>();
+        var runtime = Runtime([Enum.Parse<W101CombatPhase>(initial), W101CombatPhase.Planning,
+            W101CombatPhase.Planning, W101CombatPhase.Planning, W101CombatPhase.Victory],
+            alter: (read, index) => read with
+            {
+                Round = index < 2 ? 17 : 18,
+                SelectedCardSubjectId = index == 0 && initial == "Planning" ? "player-choice" : read.SelectedCardSubjectId,
+                ActionObserved = index == 4 ? new(18, "wizard-1", W101CombatActionOutcome.PassConfirmed, "pass", null, read.ObservedUtcTicks) : null
+            }, plan: read => { planned.Add(read.Round); return new(read.Id, W101CombatPlanKind.Pass, "pass"); });
+
+        var receipt = await Run(runtime);
+
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.Equal(new int?[] { 18, 18 }, planned);
+        Assert.Equal("snapshot-3", Assert.Single(_sent).SnapshotId);
+    }
+
+    [Fact]
+    public async Task WaitsThroughMissingRoundsAndUsesTheFirstConfirmedNumberedHand()
+    {
+        var runtime = Runtime([W101CombatPhase.Planning, W101CombatPhase.Submitted, W101CombatPhase.Resolving,
+            W101CombatPhase.Planning, W101CombatPhase.Planning, W101CombatPhase.Victory], pass: true,
+            alter: (read, index) => read with
+            {
+                Round = index switch { 0 or 2 => null, 1 => 0, _ => 9 },
+                ActionObserved = index == 5 ? new(9, "wizard-1", W101CombatActionOutcome.PassConfirmed, "pass", null, read.ObservedUtcTicks) : null
+            });
+
+        var receipt = await Run(runtime);
+
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.Equal(2, Report(receipt).GetProperty("planningCalls").GetInt32());
+        Assert.Equal("snapshot-4", Assert.Single(_sent).SnapshotId);
+    }
+
+    [Fact]
+    public async Task ASelectedUnnumberedHandCannotBePlayedAgainWhenItsNumberReturns()
+    {
+        var runtime = Runtime([W101CombatPhase.Submitted, W101CombatPhase.Planning, W101CombatPhase.Planning,
+            W101CombatPhase.Planning, W101CombatPhase.Planning, W101CombatPhase.Victory], pass: true,
+            alter: (read, index) => read with
+            {
+                Round = index switch { 0 => null, 1 or 2 => 17, _ => 18 },
+                ActionObserved = index == 5 ? new(18, "wizard-1", W101CombatActionOutcome.PassConfirmed, "pass", null, read.ObservedUtcTicks) : null
+            });
+        var receipt = await Run(runtime);
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.Equal("snapshot-4", Assert.Single(_sent).SnapshotId);
+    }
+
+    [Fact]
+    public async Task RoundlessHandCanExhaustItsObservationBudgetWithoutInput()
+    {
+        var runtime = Runtime([W101CombatPhase.Planning], alter: (read, _) => read with { Round = null });
+        var receipt = await Run(runtime, reads: 4);
+
+        Assert.Equal(4, _read.Count);
+        Assert.Equal(0, Report(receipt).GetProperty("planningCalls").GetInt32());
         Assert.Empty(_sent);
+        Assert.False(Report(receipt).GetProperty("actionVerified").GetBoolean());
+    }
+
+    [Fact]
+    public async Task LosingTheNumberedRoundAfterCardSelectionCannotAuthorizeATarget()
+    {
+        var runtime = Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning, W101CombatPhase.Targeting],
+            alter: (read, index) => index >= 2 ? read with { Round = null } : read);
+        var receipt = await Run(runtime);
+
+        Assert.Equal(OperationState.Unknown, receipt.State);
+        Assert.Equal("combat-encounter-or-round-unknown", receipt.Message);
+        Assert.Equal(W101CombatTurnOperation.SelectCard, Assert.Single(_sent).ActionId);
+        Assert.False(Report(receipt).GetProperty("actionVerified").GetBoolean());
+    }
+
+    [Fact]
+    public async Task HumanSelectionBetweenProposalAndDispatchRetiresTheProposal()
+    {
+        var runtime = Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning, W101CombatPhase.Submitted,
+            W101CombatPhase.Planning, W101CombatPhase.Resolving, W101CombatPhase.Planning, W101CombatPhase.Planning,
+            W101CombatPhase.Victory], pass: true, alter: (read, index) => read with
+            {
+                Round = index < 5 ? 21 : 22,
+                SelectedCardSubjectId = index == 1 ? "player-choice" : null,
+                ActionObserved = index == 7 ? new(22, "wizard-1", W101CombatActionOutcome.PassConfirmed, "pass", null, read.ObservedUtcTicks) : null
+            });
+
+        var receipt = await Run(runtime);
+
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.Equal("snapshot-6", Assert.Single(_sent).SnapshotId);
+        Assert.Equal("snapshot-5", Report(receipt).GetProperty("openingSnapshotId").GetString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HealthLossBeforeFirstInputReplacesAttackWithFreshlyConfirmedHeal(bool healNewlyDrawn)
+    {
+        var runtime = Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning, W101CombatPhase.Planning,
+            W101CombatPhase.Targeting, W101CombatPhase.Targeting, W101CombatPhase.Submitted, W101CombatPhase.Victory],
+            alter: (read, index) => read with
+            {
+                PlannerInput = JsonSerializer.SerializeToElement(new { hp = index == 0 ? 100 : 15 }),
+                Controls = healNewlyDrawn && index == 0 ? read.Controls :
+                    [.. read.Controls, new("heal-" + index, "heal-instance", W101CombatControlRole.Card, new(.32f, .7f, .1f, .2f), true)],
+                SelectedCardSubjectId = read.Phase == W101CombatPhase.Targeting ? "heal-instance" : null,
+                ActionObserved = index == 6 ? new(1, "wizard-1", W101CombatActionOutcome.SpellCast, "heal-instance", "wizard-1", read.ObservedUtcTicks) : null
+            }, plan: read => read.PlannerInput.GetProperty("hp").GetInt32() < 20
+                ? new(read.Id, W101CombatPlanKind.Card, "heal-instance", "wizard-1")
+                : new(read.Id, W101CombatPlanKind.Card, "spell-instance-1", "combatant-1"), observeActions: false);
+
+        var receipt = await Run(runtime);
+
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.Equal(new[] { "heal-instance", "wizard-1" }, _sent.Select(action => action.Control.SubjectId));
+        Assert.Equal("snapshot-2", _sent[0].SnapshotId);
+        Assert.Equal(3, Report(receipt).GetProperty("planningCalls").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("encounter", "combat-encounter-changed")]
+    [InlineData("wizard", "combat-wizard-changed")]
+    [InlineData("geometry", "combat-geometry-changed")]
+    [InlineData("replayed", "combat-observation-replayed")]
+    [InlineData("timestamp", "combat-observation-not-newer")]
+    public async Task AcquisitionPreservesDuelWizardGeometryAndObservationHistory(string fault, string reason)
+    {
+        var runtime = Runtime([W101CombatPhase.Submitted, W101CombatPhase.Planning], pass: true, alter: (read, index) =>
+            index == 0 ? read with { Round = null } : fault switch
+            {
+                "encounter" => read with { EncounterId = "other-duel" },
+                "wizard" => read with { PlayerSubjectId = "other-wizard" },
+                "geometry" => read with { GeometryId = "different-geometry" },
+                "replayed" => read with { Id = _read[0].Id },
+                _ => read with { ObservedUtcTicks = _read[0].ObservedUtcTicks }
+            });
+
+        var receipt = await Run(runtime);
+
+        Assert.Equal(reason, receipt.Message);
+        Assert.Empty(_sent);
+    }
+
+    [Fact]
+    public async Task RepeatedSubmittedAndSameRoundPlanningCannotResendAnAcceptedPass()
+    {
+        var runtime = Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning,
+            W101CombatPhase.Submitted, W101CombatPhase.Submitted, W101CombatPhase.Planning], pass: true,
+            alter: (read, _) => read with { Round = 11 }, observeActions: false);
+
+        var receipt = await Run(runtime, reads: 8);
+
+        Assert.Equal(OperationState.Unknown, receipt.State);
+        Assert.Equal(W101CombatTurnOperation.Pass, Assert.Single(_sent).ActionId);
+        Assert.False(Report(receipt).GetProperty("actionVerified").GetBoolean());
     }
 
     [Fact]
@@ -271,7 +439,7 @@ public sealed class W101CombatTurnOperationTests : IDisposable
             "stale" or "future" => "observation-invalid-or-stale",
             "target" => "target-changed",
             "geometry" => "geometry-changed",
-            "round" => "context-is-not-newer-and-matching",
+            "round" => "round-regressed-before-input",
             "missing-card" => "selected-control-unavailable",
             _ => "control-ambiguous-or-invalid"
         }, receipt.Message);
@@ -496,7 +664,9 @@ public sealed class W101CombatTurnOperationTests : IDisposable
         Assert.Equal(OperationState.Failed, receipt.State);
         Assert.Equal(2, calls);
         Assert.Empty(_sent);
-        Assert.Contains(reject ? "current-pips-unavailable" : "plan-changed-before-input", receipt.Message);
+        if (reject) Assert.Equal("current-pips-unavailable", receipt.Message);
+        else Assert.Contains(Report(receipt).GetProperty("events").EnumerateArray(), entry =>
+            entry.GetProperty("kind").GetString() == "reacquire-before-input" && entry.GetProperty("reason").GetString() == "plan-changed");
     }
 
     [Theory]

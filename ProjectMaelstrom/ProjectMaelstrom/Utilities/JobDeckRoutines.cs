@@ -253,15 +253,15 @@ internal static class JobDeckRoutines
             var mode = card.Settings?.GetValueOrDefault("planMode", "mcts") ?? "mcts";
             if (mode == "rust-replay" && string.IsNullOrWhiteSpace(card.Settings?.GetValueOrDefault("recording")))
                 throw new InvalidDataException("Choose a saved encounter or observer folder.");
-            if (mode is not ("mcts" or "pass" or "rust-replay"))
-                throw new InvalidDataException("Choose mcts, pass, or rust-replay for planner mode.");
+            if (mode is not ("mcts" or "pass" or "rust-replay" or "rescue"))
+                throw new InvalidDataException("Choose mcts, pass, rust-replay, or rescue for planner mode.");
         }
         routines.Add(new(new("w101.battle", "Battle", "Combat", "sword", "wizard101",
             battle is null ? "Preparation only · live combat runtime not connected" : "Verified combat specialist · admitted turns and receipts required",
             battle is not null, true, [
                 new("maxTurns", "Maximum turns (1–12)", "text", false, "6"),
                 new("timeoutSeconds", "Battle timeout (seconds)", "text", false, "180"),
-                new("planMode", "Planner mode", "choice:mcts,pass,rust-replay", false, "mcts"),
+                new("planMode", "Planner mode", "choice:mcts,pass,rust-replay,rescue", false, "mcts"),
                 new("recording", "Saved encounter or observer folder", "text")
             ],
             "Participate in a verified combat battle under the single scheduler/input owner. Evaluates turns and verifies battle outcome and cleanup."),

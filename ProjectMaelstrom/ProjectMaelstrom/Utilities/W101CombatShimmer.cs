@@ -20,12 +20,27 @@ internal static class W101CombatPrediction
 {
     internal static W101CoachResult? Decode(JsonElement forecast, W101CoachContext expected, long sourceUtcTicks)
     {
+        if (expected.Round < 1 || string.IsNullOrWhiteSpace(expected.SnapshotId) ||
+            expected.ObservedMs != sourceUtcTicks / TimeSpan.TicksPerMillisecond)
+            return null;
+        var play = DecodeObservedPlay(forecast, expected.WizardId, expected.EncounterId, expected.Round, sourceUtcTicks);
+        return play is { } bound
+            ? new(1, new(expected, expected.WizardId, FormattableString.Invariant($"spell:{bound.Instance}"), bound.Target))
+            : null;
+    }
+
+    // An unnumbered saved hand can bind a proposal without producing a numbered turn or coach frame.
+    internal static (uint Instance, W101CoachTarget Target)? DecodeObservedPlay(JsonElement forecast,
+        string wizard, string encounter, int? round, long sourceUtcTicks)
+    {
         static JsonElement Field(JsonElement value, string name) =>
             value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var field) ? field : default;
         static string? Text(JsonElement value, string name) =>
             Field(value, name) is { ValueKind: JsonValueKind.String } field ? field.GetString() : null;
         static long Number(JsonElement value, string name) =>
             Field(value, name) is { ValueKind: JsonValueKind.Number } field && field.TryGetInt64(out var number) ? number : -1;
+        bool MatchesRound(JsonElement source) => round.HasValue
+            ? Number(source, "round") == round.Value : Field(source, "round").ValueKind == JsonValueKind.Null;
 
         var basis = Field(forecast, "basis");
         var coach = Field(forecast, "coach");
@@ -33,30 +48,28 @@ internal static class W101CombatPrediction
         var proposal = Field(forecast, "proposal");
         var target = Field(proposal, "target");
         var instance = Number(proposal, "instanceId");
-        if (Text(forecast, "support") != "base-model-advisory" || sourceUtcTicks <= 0 || expected.Round < 1 ||
-            string.IsNullOrWhiteSpace(expected.WizardId) || string.IsNullOrWhiteSpace(expected.EncounterId) ||
-            string.IsNullOrWhiteSpace(expected.SnapshotId) || sourceUtcTicks / TimeSpan.TicksPerMillisecond != expected.ObservedMs ||
+        if (Text(forecast, "support") != "base-model-advisory" || sourceUtcTicks <= 0 || round is <= 0 ||
+            string.IsNullOrWhiteSpace(wizard) || string.IsNullOrWhiteSpace(encounter) ||
             Text(basis, "observedUtcTicks") != sourceUtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
-            Text(basis, "duelId") != expected.EncounterId || Text(basis, "wizard") != expected.WizardId ||
-            Number(basis, "round") != expected.Round ||
-            Text(context, "snapshot_id") != FormattableString.Invariant($"{expected.EncounterId}-{sourceUtcTicks}") ||
-            Text(context, "encounter_id") != expected.EncounterId || Text(context, "wizard_id") != expected.WizardId ||
-            Number(context, "observed_ms") != expected.ObservedMs || Number(context, "round") != expected.Round ||
-            Text(coach, "actorSubjectId") != expected.WizardId || instance is <= 0 or > uint.MaxValue ||
+            Text(basis, "duelId") != encounter || Text(basis, "wizard") != wizard || !MatchesRound(basis) ||
+            Text(context, "snapshot_id") != FormattableString.Invariant($"{encounter}-{sourceUtcTicks}") ||
+            Text(context, "encounter_id") != encounter || Text(context, "wizard_id") != wizard ||
+            Number(context, "observed_ms") != sourceUtcTicks / TimeSpan.TicksPerMillisecond || !MatchesRound(context) ||
+            Text(coach, "actorSubjectId") != wizard || instance is <= 0 or > uint.MaxValue ||
             Text(coach, "cardSubjectId") != FormattableString.Invariant($"spell:{instance}"))
             return null;
         var subject = Text(target, "subject");
         W101CoachTarget? destination = Text(target, "kind") switch
         {
-            "self" when subject == expected.WizardId => new("caster", subject),
-            "enemy" when !string.IsNullOrWhiteSpace(subject) && subject != expected.WizardId => new("enemy", subject),
+            "self" when subject == wizard => new("caster", subject),
+            "enemy" when !string.IsNullOrWhiteSpace(subject) && subject != wizard => new("enemy", subject),
             "all-enemies" when subject == null && Field(target, "subjects") is { ValueKind: JsonValueKind.Array } enemies &&
                 enemies.GetArrayLength() is > 0 and <= 4 && enemies.EnumerateArray().All(e =>
-                    e.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(e.GetString()) && e.GetString() != expected.WizardId)
+                    e.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(e.GetString()) && e.GetString() != wizard)
                 && enemies.EnumerateArray().Select(e => e.GetString()).Distinct().Count() == enemies.GetArrayLength() => new("all_enemies"),
             _ => null
         };
-        return destination == null ? null : new(1, new(expected, expected.WizardId, Text(coach, "cardSubjectId")!, destination));
+        return destination == null ? null : ((uint)instance, destination);
     }
 }
 

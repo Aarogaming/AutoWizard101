@@ -867,19 +867,28 @@ internal sealed class JobDeckHost : IAsyncDisposable
             ? reading : null, DateTime.UtcNow.Ticks);
     }
 
-    private string BattleBlock(JobCardSpec card, JobFacts? facts)
+    private string? BattleBlock(JobCardSpec card, JobFacts? facts)
     {
         if (_session is null || _launch is null || !_combatEnabled)
             return "Connect Wizard101 and explicitly enable Combat actions.";
         if (facts?.TargetId != W101QuestStep.TargetBinding(_session.Target))
             return "Combat requires a fresh observation of the connected window.";
+        if (W101BattleRescue.Selected(card))
+            return !_resourcesEnabled ? "Enable resource observation to identify the wizard for rescue." :
+                W101BattleRescue.Bind(_session.Target, Volatile.Read(ref _questReading), DateTime.UtcNow.Ticks) is null
+                    ? "Rescue is waiting for the active duel and a matching local wizard." : null;
         var readiness = CombatReadiness();
         return readiness.Ready ? "Combat dispatch needs a qualified live turn adapter." :
             "Combat is waiting for verified evidence: " + string.Join(", ", readiness.Missing) + ".";
     }
 
-    private PreparedDeckJob PrepareBattle(JobCardSpec card, JobFacts? facts) =>
-        throw new InvalidOperationException(BattleBlock(card, facts));
+    private PreparedDeckJob PrepareBattle(JobCardSpec card, JobFacts? facts)
+    {
+        if (BattleBlock(card, facts) is { } blocked) throw new InvalidOperationException(blocked);
+        var encounter = W101BattleRescue.Bind(_session!.Target, Volatile.Read(ref _questReading), DateTime.UtcNow.Ticks)
+            ?? throw new InvalidOperationException("Refresh the current duel and wizard before rescue.");
+        return W101BattleRescue.Prepare(card, _session, _launch!, encounter, () => _dataHub.Borrow().CombatKnowledgePackJson);
+    }
 
     private string? FairgroundsBlock(JobCardSpec card, JobFacts? facts)
     {

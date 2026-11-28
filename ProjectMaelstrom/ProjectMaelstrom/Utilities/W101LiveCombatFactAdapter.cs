@@ -52,13 +52,12 @@ internal static class W101LiveCombatFactAdapter
     private const int EffectDrain = 2;
     private const int EffectHeal = 3;
     private const int EffectCharm = 28;
-    private const int EffectWard = 29;
+    private const int EffectModifyIncomingDamage = 23;
     private const int EffectTrap = 30;
     private const int EffectPrism = 31;
     private const int EffectDamageEnchant = 53;
     private const int EffectBuffEnchant = 60;
     private const int EffectDamageOverTime = 76;
-    private const int EffectHealOverTime = 77;
 
     // SpellEffect Target constants
     private const int TargetEnchantCard = 1;
@@ -286,18 +285,14 @@ internal static class W101LiveCombatFactAdapter
                     dotDamage += Math.Max(0, eff.Parameter);
                     dotRounds = Math.Max(dotRounds, eff.Rounds > 0 ? eff.Rounds : 3);
                     break;
-                case EffectHeal or EffectHealOverTime:
+                // HealAmount is usable this turn. Later ticks have separate timing in the round resolver.
+                case EffectHeal when eff is { Target: TargetSelf or TargetSelectFriendly, Rounds: 0,
+                        ParameterPerRound: 0, Cloaked: false }:
                     healAmount += Math.Max(0, eff.Parameter);
                     break;
                 case EffectCharm:
                     if (eff.Parameter > 0)
                         buffPercent = Math.Max(buffPercent, eff.Parameter);
-                    break;
-                case EffectWard:
-                    if (eff.Target is TargetSelectFriendly or TargetSelf)
-                        buffPercent = Math.Max(buffPercent, Math.Abs(eff.Parameter));
-                    else
-                        trapPercent = Math.Max(trapPercent, Math.Abs(eff.Parameter));
                     break;
                 case EffectTrap:
                     trapPercent = Math.Max(trapPercent, Math.Abs(eff.Parameter));
@@ -339,17 +334,21 @@ internal static class W101LiveCombatFactAdapter
             if (directDamage <= 0 && dotDamage <= 0)
                 directDamage = 65; // Conservative fallback for unrecognized effect encodings
         }
-        else if (healAmount > 0 || string.Equals(cand.SpellType, "Heal", StringComparison.OrdinalIgnoreCase))
+        else if (healAmount > 0)
         {
             spellType = "Heal";
             targetRole = W101CombatControlRole.Self;
-            if (healAmount <= 0) healAmount = 250;
         }
         else if (string.Equals(cand.SpellType, "Ward", StringComparison.OrdinalIgnoreCase) && targetsSelf && !targetsEnemy)
         {
+            // The planner has a single, school-independent shield value. Only a universal
+            // reduction can populate it without knowing which school will attack next.
+            if (cand.Effects is not [{ EffectType: EffectModifyIncomingDamage, SchoolId: UniversalSchool,
+                Target: TargetSelectFriendly or TargetSelf, Parameter: >= -100 and < 0,
+                Rounds: 0, ParameterPerRound: 0, Cloaked: false } ward]) return null;
             spellType = "Shield";
             targetRole = W101CombatControlRole.Self;
-            if (buffPercent <= 0) buffPercent = 50;
+            buffPercent = -ward.Parameter;
         }
         else if (trapPercent > 0 || (targetsEnemy && cand.SpellType is "Ward" or "Trap" or "Jinx"))
         {

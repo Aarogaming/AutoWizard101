@@ -77,15 +77,7 @@ internal static class W101LiveBattleVisit
             int focusResumes = 0;
             async Task<bool> Resume(CancellationToken ct) => scope.Ready() ||
                 await scope.ResumeWithCountdownAsync(Path.Combine(owner.Directory, $"battle-resume-{++focusResumes:D2}"), ct).ConfigureAwait(false);
-            async Task<RoutineReceipt> DispatchAsync(W101CombatDispatch action, OperationContext context, Func<bool> ready, CancellationToken ct)
-            {
-                var receipt = await input.DispatchAsync(action, context, ready, ct).ConfigureAwait(false);
-                reader.RecordDispatch(action, receipt);
-                return receipt;
-            }
-            var turn = new W101CombatTurnRuntime(candidate => candidate.IsCurrent(), () => 0, (_, _) => scope.Ready(),
-                reader.ReadAsync, reader.PlanAsync, DispatchAsync, FrameTimeline.TimestampMs, () => DateTime.UtcNow.Ticks, Task.Delay,
-                Resume, read => reader.NeedsFlee(read) || reader.DiscardCandidate(read) is not null);
+            var turn = W101BattleRescue.CreateRuntime(reader, input, scope, Resume, allowEncounterRecovery: true);
             var battle = W101CombatBattleOperation.Prepare(target, true, turn,
                 new(MaximumTurns: 12, TimeoutSeconds: 540, MaximumReads: 256,
                     TurnLimits: new(TimeoutSeconds: 80, MaximumReads: 40, MaximumAgeMilliseconds: 2000)), pins,

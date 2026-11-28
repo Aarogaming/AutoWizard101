@@ -258,6 +258,18 @@ public sealed class W101CombatBattleOperationTests : IDisposable
     }
 
     [Fact]
+    public async Task BattleJoinsDuringAPlayersSubmissionAndConfirmsOnlyItsOwnTurn()
+    {
+        var runtime = Runtime([(W101CombatPhase.Targeting, 17), (W101CombatPhase.Submitted, 17),
+            (W101CombatPhase.Resolving, 17), (W101CombatPhase.Planning, 18),
+            (W101CombatPhase.Planning, 18), (W101CombatPhase.Victory, 18)]);
+        var receipt = await Run(runtime);
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.Equal(new[] { 18, 18 }, _plannedRounds);
+        Assert.Equal("snapshot-4", Assert.Single(_sent).SnapshotId);
+    }
+
+    [Fact]
     public async Task TwoFreshTurnsUseOneLeaseDistinctEvidenceAndAnExplicitVictory()
     {
         var receipt = await Run(Runtime(TwoTurns));

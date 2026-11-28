@@ -111,7 +111,8 @@ internal static class W101CombatBattleOperation
                         hasContext && encounter is not null && snapshot.EncounterId != encounter ? "combat-battle-encounter-changed" :
                         hasContext && snapshot.PlayerSubjectId is not null && player is not null && snapshot.PlayerSubjectId != player
                             ? "combat-battle-wizard-changed" : null;
-                    if (failure is null && snapshot.Phase == W101CombatPhase.Planning && firstPlanning &&
+                    bool actionablePlanning = snapshot is { Phase: W101CombatPhase.Planning, Round: > 0, SelectedCardSubjectId: null };
+                    if (failure is null && actionablePlanning && firstPlanning &&
                         expectedRound is not null && snapshot.Round != expectedRound)
                         failure = "combat-battle-next-round-changed";
                     if (failure is null && hasContext && !(scope?.Invoke(snapshot) ?? true)) failure = "combat-battle-card-scope-changed";
@@ -119,7 +120,7 @@ internal static class W101CombatBattleOperation
                     lastObservedTicks = snapshot.ObservedUtcTicks;
                     geometry ??= snapshot.GeometryId;
                     if (hasContext) encounter ??= snapshot.EncounterId;
-                    if (snapshot.Phase == W101CombatPhase.Planning)
+                    if (actionablePlanning)
                     {
                         firstPlanning = false;
                         player ??= snapshot.PlayerSubjectId;

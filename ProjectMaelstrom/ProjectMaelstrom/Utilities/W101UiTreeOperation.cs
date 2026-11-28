@@ -109,6 +109,15 @@ internal static class W101UiTreeOperation
         bool uiTreeEnabled, int durationSeconds = 15, W101UiTreeRuntime? runtime = null, bool includeQuestContext = false,
         bool includeCombatContext = false, bool includePoseContext = false, bool includeResourceContext = false, bool includeDanceEntryContext = false, int movingPoseSeconds = 0)
     {
+        var request = PrepareObservation(session, launch, uiTreeEnabled, durationSeconds, runtime, includeQuestContext,
+            includeCombatContext, includePoseContext, movingPoseSeconds);
+        return scheduler.Submit(request, (context, token) => RunAsync(context, session.Target, launch, durationSeconds, includeQuestContext, runtime ?? Runtime, token, includeCombatContext, includePoseContext: includePoseContext, includeResourceContext: includeResourceContext, includeDanceEntryContext: includeDanceEntryContext, movingPoseSeconds: movingPoseSeconds));
+    }
+
+    internal static OperationRequest PrepareObservation(WizwalkerSession session, WizwalkerLaunch launch, bool uiTreeEnabled,
+        int durationSeconds, W101UiTreeRuntime? runtime = null, bool includeQuestContext = false,
+        bool includeCombatContext = false, bool includePoseContext = false, int movingPoseSeconds = 0)
+    {
         if ((movingPoseSeconds is < 0 or > 3 && !(movingPoseSeconds == 55 && durationSeconds == 3 && includeQuestContext)) || movingPoseSeconds > 0 && !includePoseContext) throw new ArgumentOutOfRangeException(nameof(movingPoseSeconds));
         if (!uiTreeEnabled) throw new InvalidOperationException("Enable the optional UI-tree reader for this check first.");
         if (durationSeconds is < 1 or > 60) throw new ArgumentOutOfRangeException(nameof(durationSeconds));
@@ -145,7 +154,7 @@ internal static class W101UiTreeOperation
         // The operation deadline must exceed the worker budget plus its forced-stop
         // grace so the scheduler does not cancel before cleanup can be verified.
         request = request with { TimeoutSeconds = durationSeconds + TimeoutAllowanceSeconds + movingPoseSeconds, Pins = pins };
-        return scheduler.Submit(request, (context, token) => RunAsync(context, session.Target, launch, durationSeconds, includeQuestContext, runtime ?? Runtime, token, includeCombatContext, includePoseContext: includePoseContext, includeResourceContext: includeResourceContext, includeDanceEntryContext: includeDanceEntryContext, movingPoseSeconds: movingPoseSeconds));
+        return request;
     }
 
     internal static async Task<OperationOutcome> RunAsync(OperationContext context, WizwalkerTarget target, WizwalkerLaunch launch,
