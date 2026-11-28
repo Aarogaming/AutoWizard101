@@ -1044,6 +1044,134 @@ public sealed class W101DataServiceExecutionIntegrationTests : IDisposable
 
         using var home = new MaelstromHomeForm();
         Assert.Same(home.ObservationPump, home.CapabilityRouter.ObservationPump);
+        Assert.False(home.IsHudAutoPolling);
+        Assert.True(home.ToggleDataHubHud(showForm: false));
+        Assert.True(home.IsHudAutoPolling);
+        Assert.False(home.ToggleDataHubHud(showForm: false));
+        Assert.False(home.IsHudAutoPolling);
+
+        // Verify C# -> Rust FFI DataHub pre-seeded packs carry expanded Polaris topology & ForbidAuras boss rules.
+        hub.PublishGrounding(MakeGrounding("ARCANUM", 4));
+        var polarisLeg1 = await router.DispatchAsync(new CapabilityRequest(
+            "nav.plan-leg",
+            CombatTurnRequestJson: JsonSerializer.Serialize(new
+            {
+                current_zone = "ARCANUM",
+                current_x = 0.0,
+                current_y = 0.0,
+                current_z = 0.0,
+                goal_zone = "POLARIS_FORLORN_TAYG",
+                goal_target = "Baba Yaga",
+                mana_ratio = 1.0,
+                commons_teleport_ready = true,
+            })));
+        Assert.True(polarisLeg1.Executed);
+        string polarisLeg1Json = Assert.IsType<string>(polarisLeg1.Payload);
+        Assert.Contains("POLARIS_WALRUSKBERG", polarisLeg1Json);
+
+        hub.PublishGrounding(MakeGrounding("POLARIS_RIVER_OF_FROZEN_TEARS", 5));
+        var polarisLeg2 = await router.DispatchAsync(new CapabilityRequest(
+            "nav.plan-leg",
+            CombatTurnRequestJson: JsonSerializer.Serialize(new
+            {
+                current_zone = "POLARIS_RIVER_OF_FROZEN_TEARS",
+                current_x = 0.0,
+                current_y = 0.0,
+                current_z = 0.0,
+                goal_zone = "POLARIS_FORLORN_TAYG",
+                goal_target = "Baba Yaga",
+                mana_ratio = 1.0,
+                commons_teleport_ready = true,
+            })));
+        Assert.True(polarisLeg2.Executed);
+        string polarisLeg2Json = Assert.IsType<string>(polarisLeg2.Payload);
+        Assert.Contains("POLARIS_FORLORN_TAYG", polarisLeg2Json);
+
+        string porfiryReq = """
+        {
+          "use_default_w101_pack": true,
+          "evaluator": {
+            "player_school": "Fire",
+            "gear_damage_multiplier": 0.40,
+            "critical_chance": 0.20,
+            "critical_damage_bonus": 0.50
+          },
+          "pips": {
+            "regular_pips": 4,
+            "power_pips": 3,
+            "shadow_pips": 0,
+            "school_pips": [0, 0, 0, 0, 0, 0, 0],
+            "shadow_gauge": null
+          },
+          "hand": [
+            {
+              "slot_index": 0,
+              "name": "Frenzy",
+              "school": "Star",
+              "pip_cost": 0,
+              "shadow_pip_cost": 0,
+              "school_pip_cost": 0,
+              "card_type": "BladeSelf",
+              "base_damage": 0.0,
+              "buff_percentage": 0.40,
+              "heal_amount": 0.0,
+              "is_pet_will_cast": false,
+              "spellement_tier": null
+            },
+            {
+              "slot_index": 1,
+              "name": "Fire Dragon",
+              "school": "Fire",
+              "pip_cost": 7,
+              "shadow_pip_cost": 0,
+              "school_pip_cost": 0,
+              "card_type": "DamageAoE",
+              "base_damage": 785.0,
+              "buff_percentage": 0.0,
+              "heal_amount": 0.0,
+              "is_pet_will_cast": false,
+              "spellement_tier": null
+            }
+          ],
+          "player": {
+            "pedestal_index": 4,
+            "name": "Pyro",
+            "school": "Fire",
+            "current_health": 5500.0,
+            "max_health": 6000.0,
+            "is_alive": true,
+            "blades": [],
+            "traps": [],
+            "wards": [],
+            "school_resistance": 0.0,
+            "critical_block_chance": 0.0,
+            "cheats": [],
+            "shadow_transformation": null
+          },
+          "enemies": [
+            {
+              "pedestal_index": 0,
+              "name": "Assistant Warden Porfiry",
+              "school": "Balance",
+              "current_health": 12400.0,
+              "max_health": 12400.0,
+              "is_alive": true,
+              "blades": [],
+              "traps": [],
+              "wards": [],
+              "school_resistance": 0.0,
+              "critical_block_chance": 0.0,
+              "cheats": [],
+              "shadow_transformation": null
+            }
+          ]
+        }
+        """;
+        var porfiryTurn = await router.DispatchAsync(new CapabilityRequest("combat.evaluate-turn", CombatTurnRequestJson: porfiryReq));
+        Assert.True(porfiryTurn.Executed);
+        string porfiryTurnJson = Assert.IsType<string>(porfiryTurn.Payload);
+        Assert.Contains("Fire Dragon", porfiryTurnJson);
+        Assert.DoesNotContain("Frenzy", porfiryTurnJson);
     }
 
     public void Dispose()

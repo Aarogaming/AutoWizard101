@@ -306,4 +306,44 @@ fn polaris_topology_and_boss_cheat_pack_covers_key_zones_and_boss_constraints() 
             && !debug_chief.contains("Satyr"),
         "expected Numbskull Chieftain constraints to forbid blades/traps/heals: {debug_chief}"
     );
+
+    // Assistant Warden Porfiry forbids personal auras (Supernova) -> skips Frenzy in favor of Fire Dragon!
+    let mut eval_porfiry = CombatTurnEvaluator::new(MagicSchool::Fire, 0.40);
+    let mut player_porfiry =
+        CombatantState::new(4, "Pyro", MagicSchool::Fire, 5500.0).with_max_health(6000.0);
+    let mut enemies_porfiry = vec![CombatantState::new(
+        0,
+        "Assistant Warden Porfiry",
+        MagicSchool::Balance,
+        12400.0,
+    )];
+    let mut hand_porfiry = vec![
+        CombatCardCandidate::new(0, "Frenzy", MagicSchool::Star, 0, SpellCardType::BladeSelf)
+            .with_buff(0.40),
+        CombatCardCandidate::new(
+            1,
+            "Fire Dragon",
+            MagicSchool::Fire,
+            7,
+            SpellCardType::DamageAoE,
+        )
+        .with_damage(785.0),
+    ];
+    pack.enrich_turn(
+        &mut eval_porfiry,
+        &mut player_porfiry,
+        &mut enemies_porfiry,
+        &mut hand_porfiry,
+    );
+    let dec_porfiry = eval_porfiry.evaluate_turn(
+        &CombatPips::new(4, 3, 0),
+        &hand_porfiry,
+        &player_porfiry,
+        &enemies_porfiry,
+    );
+    let debug_porfiry = format!("{dec_porfiry:?}");
+    assert!(
+        debug_porfiry.contains("Fire Dragon") && !debug_porfiry.contains("Frenzy"),
+        "expected Assistant Warden Porfiry ForbidAuras to skip Frenzy: {debug_porfiry}"
+    );
 }

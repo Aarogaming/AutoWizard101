@@ -582,7 +582,19 @@ impl CombatKnowledgePack {
             },
             BossCombatProfile {
                 boss_name: "Assistant Warden Porfiry".to_string(),
-                cheats: Vec::new(),
+                cheats: vec![BossCheatRule::new(
+                    "Basstille Anti-Aura Supernova",
+                    CheatTriggerCondition::RoundNumber {
+                        modulo: 1,
+                        offset: 0,
+                    },
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::CastSpell {
+                        spell_name: "Supernova".to_string(),
+                        target_pedestal: 4,
+                    },
+                )
+                .with_counter_constraint(CounterConstraint::ForbidAuras)],
                 custom_affinities: vec![(MagicSchool::Balance, 0.70)],
             },
             BossCombatProfile {
@@ -670,7 +682,27 @@ impl CombatKnowledgePack {
             },
             BossCombatProfile {
                 boss_name: "Detolli the Destroyer".to_string(),
-                cheats: Vec::new(),
+                cheats: vec![
+                    BossCheatRule::new(
+                        "Sunken Tower Anti-Blade Trigger",
+                        CheatTriggerCondition::SpellCastType(SpellCardType::BladeSelf),
+                        CheatInterruptPhase::ImmediateReaction,
+                        CheatEffect::RemoveCharms,
+                    )
+                    .with_counter_constraint(CounterConstraint::ForbidBlades),
+                    BossCheatRule::new(
+                        "Sunken Tower Anti-Aura Trigger",
+                        CheatTriggerCondition::RoundNumber {
+                            modulo: 1,
+                            offset: 0,
+                        },
+                        CheatInterruptPhase::ImmediateReaction,
+                        CheatEffect::ApplyAura {
+                            aura_name: "DetolliSurge".to_string(),
+                        },
+                    )
+                    .with_counter_constraint(CounterConstraint::ForbidAuras),
+                ],
                 custom_affinities: vec![(MagicSchool::Fire, 0.80)],
             },
             BossCombatProfile {

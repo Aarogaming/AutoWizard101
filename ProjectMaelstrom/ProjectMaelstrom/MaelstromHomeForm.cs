@@ -19,6 +19,7 @@ internal sealed class MaelstromHomeForm : Form
     private readonly MaelstromDataHub _dataHub = new();
     private readonly MaelstromCapabilityRouter _capabilityRouter;
     private readonly MaelstromDataHubObservationPump _observationPump;
+    private readonly System.Windows.Forms.Timer _hudPollTimer = new() { Interval = 500 };
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(680, 0) };
     private readonly Button _open = new() { Text = "Open Game Pack Workshop", AutoSize = true, Padding = new Padding(16, 10, 16, 10) };
     private readonly Button _hudToggle = new() { Text = "Show live DataHub HUD", AutoSize = true, Padding = new Padding(8) };
@@ -141,6 +142,8 @@ internal sealed class MaelstromHomeForm : Form
         };
         FormClosed += (_, _) =>
         {
+            _hudPollTimer.Stop();
+            _hudPollTimer.Dispose();
             if (_dataHubHud is { IsDisposed: false })
             {
                 _dataHubHud.Close();
@@ -152,17 +155,30 @@ internal sealed class MaelstromHomeForm : Form
             _job?.Dispose();
             _workshop?.Dispose();
         };
+        _hudPollTimer.Tick += (_, _) => PollTelemetryForHud();
     }
 
     internal MaelstromDataHub DataHub => _dataHub;
     internal MaelstromCapabilityRouter CapabilityRouter => _capabilityRouter;
     internal MaelstromDataHubObservationPump ObservationPump => _observationPump;
     internal bool IsDataHubHudVisible => _dataHubHud is { IsDisposed: false, Visible: true };
+    internal bool IsHudAutoPolling => _hudPollTimer.Enabled;
+
+    internal bool PollTelemetryForHud()
+    {
+        if (IsDisposed || _dataHubHud is not { IsDisposed: false })
+        {
+            return false;
+        }
+
+        return _observationPump.PollW101TelemetryService("wizard101");
+    }
 
     internal bool ToggleDataHubHud(bool showForm = true)
     {
         if (_dataHubHud is { IsDisposed: false })
         {
+            _hudPollTimer.Stop();
             _dataHubHud.Close();
             _dataHubHud.Dispose();
             _dataHubHud = null;
@@ -175,6 +191,7 @@ internal sealed class MaelstromHomeForm : Form
         _dataHubHud.BindToDataHub(_dataHub);
         _dataHubHud.FormClosed += (_, _) =>
         {
+            _hudPollTimer.Stop();
             _dataHubHud = null;
             if (!IsDisposed)
             {
@@ -185,6 +202,7 @@ internal sealed class MaelstromHomeForm : Form
         {
             _dataHubHud.Show(this);
         }
+        _hudPollTimer.Start();
         _hudToggle.Text = "Hide live DataHub HUD";
         _status.Text = "Live DataHub HUD active.";
         return true;

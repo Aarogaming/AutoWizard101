@@ -117,6 +117,7 @@ pub enum CheatEffect {
 pub enum CounterConstraint {
     ForbidTraps,
     ForbidBlades,
+    ForbidAuras,
     RequireDamageOverTime,
     CapDamagePerHit(f64),
     ForbidHealing,
@@ -195,6 +196,23 @@ fn default_accuracy() -> f64 {
     1.0
 }
 
+/// Base budget across all scheduled ticks; independent from immediate impact.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PeriodicEffect {
+    pub total: u32,
+    pub rounds: u32,
+}
+
+impl PeriodicEffect {
+    fn average_tick(&self) -> f64 {
+        if self.rounds == 0 {
+            0.0
+        } else {
+            f64::from(self.total) / f64::from(self.rounds)
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CombatCardCandidate {
     pub slot_index: usize,
@@ -207,6 +225,10 @@ pub struct CombatCardCandidate {
     pub base_damage: f64,
     pub buff_percentage: f64,
     pub heal_amount: f64,
+    #[serde(default)]
+    pub periodic_damage: Option<PeriodicEffect>,
+    #[serde(default)]
+    pub periodic_self_heal: Option<PeriodicEffect>,
     pub is_pet_will_cast: bool,
     pub spellement_tier: Option<SpellementTier>,
     #[serde(default)]
@@ -234,6 +256,36 @@ pub struct CombatCardCandidate {
 }
 
 impl CombatCardCandidate {
+    /// Project a flat Sun damage enchant across immediate and scheduled damage.
+    /// The recorded Colossal Fire Dragon truncates each half of an odd bonus.
+    pub fn with_flat_damage_enchant(&self, bonus: u32) -> Option<Self> {
+        if bonus == 0
+            || !matches!(
+                self.card_type,
+                SpellCardType::DamageSingle
+                    | SpellCardType::DamageAoE
+                    | SpellCardType::DamageOverTime
+            )
+        {
+            return None;
+        }
+        let mut projected = self.clone();
+        if let Some(dot) = projected.periodic_damage.as_mut() {
+            let share = if self.base_damage > 0.0 {
+                bonus / 2
+            } else {
+                bonus
+            };
+            dot.total = dot.total.checked_add(share)?;
+            if self.base_damage > 0.0 {
+                projected.base_damage += f64::from(share);
+            }
+        } else {
+            projected.base_damage += f64::from(bonus);
+        }
+        Some(projected)
+    }
+
     pub fn new(
         slot_index: usize,
         name: impl Into<String>,
@@ -252,6 +304,8 @@ impl CombatCardCandidate {
             base_damage: 0.0,
             buff_percentage: 0.0,
             heal_amount: 0.0,
+            periodic_damage: None,
+            periodic_self_heal: None,
             is_pet_will_cast: false,
             spellement_tier: None,
             pierce: 0.0,
@@ -1277,6 +1331,7 @@ impl CombatTurnEvaluator {
 
         let mut forbid_traps = false;
         let mut forbid_blades = false;
+        let mut forbid_auras = false;
         let mut forbid_healing = false;
         let mut require_dot = false;
 
@@ -1288,6 +1343,7 @@ impl CombatTurnEvaluator {
                 match cheat.counter_constraint {
                     Some(CounterConstraint::ForbidTraps) => forbid_traps = true,
                     Some(CounterConstraint::ForbidBlades) => forbid_blades = true,
+                    Some(CounterConstraint::ForbidAuras) => forbid_auras = true,
                     Some(CounterConstraint::ForbidHealing) => forbid_healing = true,
                     Some(CounterConstraint::RequireDamageOverTime) => require_dot = true,
                     _ => {}
@@ -1295,8 +1351,13 @@ impl CombatTurnEvaluator {
             }
         }
 
-        let affordable: Vec<&CombatCardCandidate> =
-            hand.iter().filter(|c| is_eligible(c)).collect();
+        let affordable: Vec<&CombatCardCandidate> = hand
+            .iter()
+            .filter(|c| {
+                is_eligible(c)
+                    && !(forbid_healing && (c.heal_amount > 0.0 || c.periodic_self_heal.is_some()))
+            })
+            .collect();
         if affordable.is_empty() {
             return vec![ScoredCombatOption {
                 decision: CombatDecision::Pass {
@@ -1359,13 +1420,18 @@ impl CombatTurnEvaluator {
                     if forbid_healing {
                         continue;
                     }
-                    let effective_heal = card.heal_amount.min(missing_hp);
+                    let effective_heal = (card.heal_amount
+                        + card
+                            .periodic_self_heal
+                            .as_ref()
+                            .map_or(0.0, PeriodicEffect::average_tick))
+                    .min(missing_hp);
                     let urgent_threshold = if incoming_threat_pressure >= 6.0 {
                         0.45
                     } else {
                         0.30
                     };
-                    let score = if health_ratio < urgent_threshold {
+                    let score = if health_ratio < urgent_threshold && card.heal_amount > 0.0 {
                         50_000.0 + effective_heal
                     } else if health_ratio < 0.65 {
                         effective_heal * (1.0 - health_ratio) * 1.5
@@ -1457,7 +1523,9 @@ impl CombatTurnEvaluator {
                     });
                 }
                 SpellCardType::BladeSelf => {
-                    if forbid_blades && !card.is_aura && !card.is_global {
+                    if (forbid_auras && card.is_aura)
+                        || (forbid_blades && !card.is_aura && !card.is_global)
+                    {
                         continue;
                     }
                     let card_key = card.effective_source_key();
@@ -1664,7 +1732,7 @@ impl CombatTurnEvaluator {
                     }
                 }
                 SpellCardType::DamageAoE => {
-                    if require_dot {
+                    if require_dot && card.periodic_damage.is_none() {
                         continue;
                     }
                     let mut total_clamped = 0.0;
@@ -1935,11 +2003,16 @@ impl CombatTurnEvaluator {
                     ) {
                         continue;
                     }
-                    if require_dot && base_card.card_type != SpellCardType::DamageOverTime {
+                    if require_dot
+                        && base_card.card_type != SpellCardType::DamageOverTime
+                        && base_card.periodic_damage.is_none()
+                    {
                         continue;
                     }
-                    let mut enchanted = (*base_card).clone();
-                    enchanted.base_damage += enchant_bonus;
+                    let Some(enchanted) = base_card.with_flat_damage_enchant(enchant_bonus as u32)
+                    else {
+                        continue;
+                    };
 
                     if enchanted.card_type == SpellCardType::DamageAoE {
                         let mut total_clamped = 0.0;
@@ -2072,6 +2145,68 @@ impl CombatTurnEvaluator {
             }
         }
 
+        // Credit one prospective tick for planning, never as an immediate kill or heal.
+        for option in &mut options {
+            let CombatDecision::PlayCard {
+                slot_index,
+                target_index,
+                ..
+            } = option.decision
+            else {
+                continue;
+            };
+            let Some(card) = affordable.iter().find(|c| c.slot_index == slot_index) else {
+                continue;
+            };
+            if !matches!(
+                card.card_type,
+                SpellCardType::DamageSingle
+                    | SpellCardType::DamageOverTime
+                    | SpellCardType::DamageAoE
+            ) {
+                continue;
+            }
+            let tick = card
+                .periodic_damage
+                .as_ref()
+                .map_or(0.0, PeriodicEffect::average_tick);
+            let damage_credit: f64 = alive_enemies
+                .iter()
+                .filter(|e| {
+                    card.card_type == SpellCardType::DamageAoE || e.pedestal_index == target_index
+                })
+                .map(|e| {
+                    tick.min(
+                        (e.current_health - self.damage_estimate(card, &player.blades, e).expected)
+                            .max(0.0),
+                    )
+                })
+                .sum();
+            let healing = (card.heal_amount
+                + card
+                    .periodic_self_heal
+                    .as_ref()
+                    .map_or(0.0, PeriodicEffect::average_tick))
+            .min(missing_hp);
+            if damage_credit > 0.0 || healing > 0.0 {
+                let urgent = health_ratio
+                    < if incoming_threat_pressure >= 6.0 {
+                        0.45
+                    } else {
+                        0.30
+                    };
+                // A small heal should not outrank an immediate finishing hit just
+                // because the card also has a caster-healing component.
+                let rescue = if urgent && card.heal_amount > 0.0 {
+                    (20.0 * healing).min(4_000.0)
+                } else {
+                    0.0
+                };
+                option.score +=
+                    card.accuracy * (damage_credit + healing * (1.0 - health_ratio) + rescue);
+                option.rationale.push_str(&format!("; prospective damage tick={damage_credit:.1}, usable self-heal through one tick={healing:.1}"));
+            }
+        }
         options.push(ScoredCombatOption {
             decision: CombatDecision::Pass {
                 reason: String::from("Passing to accumulate pips for high-value spell next round"),
