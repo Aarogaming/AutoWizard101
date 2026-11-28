@@ -320,17 +320,17 @@ internal sealed class JobDeckService : IAsyncDisposable
             return State;
         }
     }
-    internal JobDeckState CompleteReservedStart(string requestId, long revision, bool continuous)
+    internal JobDeckState CompleteReservedStart(string requestId, long revision, bool continuous, string? cardId = null, string? targetId = null)
     {
         lock (_gate)
         {
             if (_state.PendingRunRequest != requestId.ToLowerInvariant() || _state.Revision != revision || _storageFailed || _closed)
                 throw new InvalidOperationException("This start request was cancelled or its deck changed.");
             Save(_state with { Status = "Running", PendingRunRequest = null }); _continuous = continuous;
-            Advance(); return State;
+            Advance(cardId, targetId); return State;
         }
     }
-    private void Advance()
+    private void Advance(string? cardId = null, string? targetId = null)
     {
         if (_active != null || _storageFailed || _closed) return;
         var deadline = _state.DeadlineUtc;
@@ -338,7 +338,8 @@ internal sealed class JobDeckService : IAsyncDisposable
             (_state.Deck.AttemptLimit > 0 && _state.Progress.Values.Sum(p => p.Attempts) >= _state.Deck.AttemptLimit))
         { _continuous = false; Save(_state with { Status = "BudgetReached" }); return; }
         var facts = _observe();
-        var next = Evaluate(facts).FirstOrDefault(e => e.Ready);
+        var next = Evaluate(facts).FirstOrDefault(e => e.Ready && (cardId == null || e.CardId == cardId) &&
+            (targetId == null || facts?.TargetId == targetId));
         if (next is null)
         {
             var remaining = _state.Deck.Cards.Where(c => c.InDeck).Any(c =>
@@ -385,7 +386,7 @@ internal sealed class JobDeckService : IAsyncDisposable
                 var latest = AdmissionFacts(routine, card, _observe());
                 var blocked = JobDeckRules.FactBlock(card, _state.Deck.GameId, latest, _now(), routine.WritesGame(card), routine.Facts,
                     writeFloor) ?? routine.Eligibility?.Invoke(card, latest);
-                if (blocked != null || routine.WritesGame(card) && (latest?.TargetId != facts?.TargetId ||
+                if (blocked != null || targetId != null && latest?.TargetId != targetId || routine.WritesGame(card) && (latest?.TargetId != facts?.TargetId ||
                     (latest?.WizardSubject is not null || facts?.WizardSubject is not null) &&
                     !W101WizardFacts.SameSubject(latest?.WizardSubject, facts?.WizardSubject)))
                     return new(OperationState.Failed, blocked ?? "Selected target changed while queued.", [admission]);
@@ -444,6 +445,13 @@ internal sealed class JobDeckService : IAsyncDisposable
             catch (UnauthorizedAccessException) { }
         }
     }
+    internal void ReleaseObservationRequest(string requestId)
+    {
+        lock (_gate)
+            if (_state.PendingRunRequest == requestId)
+                Save(_state with { Status = "Deferred", PendingRunRequest = null });
+    }
+
     internal JobDeckState Pause()
     {
         lock (_gate)

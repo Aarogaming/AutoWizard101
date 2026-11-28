@@ -5,6 +5,7 @@
   "maintained_by": "coordinator",
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
+    {"task_id":"CORE-DESKTOP-REFRESH-01","workstream_id":"CORE-TRANSITIONS","owner":"root","state":"released","release_note":"dotnet test exit code 0: 41 desktop Save refresh and job-deck tests; .local/desktop-decision-replay/refresh.trx.","owned_paths":["ProjectMaelstrom/ProjectMaelstrom/Data/CardFactRefresh.cs","ProjectMaelstrom/ProjectMaelstrom.Tests/DesktopSaveRefreshTests.cs"],"notes":"Reuse root JobDeck.cs ownership for pinned selection. Offline provider refresh and Save replay."},
     {
       "task_id": "MAELSTROM-DECISION-PERFORMANCE-01",
       "workstream_id": "CORE-DELIVERY",
