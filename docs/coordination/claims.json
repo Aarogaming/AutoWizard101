@@ -6,6 +6,15 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-QUEST-VITAL-UNITS-01",
+      "workstream_id": "W101-QUESTS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 224 archived and staged offline comparisons and 48 focused native tests, including the scheduled handoff from an active duel to recovery. See docs/coordination/results/W101-QUEST-VITAL-UNITS-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionConductorOperation.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ProgressionVitalsTests.cs", "docs/coordination/results/W101-QUEST-VITAL-UNITS-01.md"],
+      "notes": "Use root's CAPABILITY-GROUNDING-SAFETY-01 claim for the data hub. Test how per-cent and ratio inputs and partial bottle charge reach the Rust quest planner, navigation and party handoff in offline rehearsal."
+    },
+    {
       "task_id": "W101-PARTY-ART-SLOT-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",

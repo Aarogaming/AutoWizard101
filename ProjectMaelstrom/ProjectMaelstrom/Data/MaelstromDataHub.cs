@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using ProjectMaelstrom.Utilities;
 using ProjectMaelstrom.Vision;
@@ -1054,14 +1055,14 @@ internal sealed class MaelstromDataHub : IDisposable
         }
 
         double healthRatio = current.HealthRatio;
-        if (values is not null && TryResolveRatio(values, "health", "health.max", "health.percent", "health_ratio", out double hpRatio))
+        if (ReadVitalRatio(values, "health") is { } hpRatio)
         {
             healthRatio = hpRatio;
             touched = true;
         }
 
         double manaRatio = current.ManaRatio;
-        if (values is not null && TryResolveRatio(values, "mana", "mana.max", "mana.percent", "mana_ratio", out double mpRatio))
+        if (ReadVitalRatio(values, "mana") is { } mpRatio)
         {
             manaRatio = mpRatio;
             touched = true;
@@ -1082,9 +1083,9 @@ internal sealed class MaelstromDataHub : IDisposable
         }
 
         int potions = current.Potions;
-        if (values is not null && ReadIntFact(values, "potions") is { } potionsVal)
+        if (ReadUsablePotions(values) is { } potionsVal)
         {
-            potions = Math.Max(0, potionsVal);
+            potions = potionsVal;
             touched = true;
         }
 
@@ -1357,10 +1358,17 @@ internal sealed class MaelstromDataHub : IDisposable
             }
             : null;
 
-    private static double? ReadDoubleFact(IReadOnlyDictionary<string, JsonElement> values, string key) =>
-        values.TryGetValue(key, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out double d) && double.IsFinite(d)
-            ? d
-            : null;
+    internal static double? ReadDoubleFact(IReadOnlyDictionary<string, JsonElement>? values, string key, bool allowNumericText = false)
+    {
+        if (values is null || !values.TryGetValue(key, out var el))
+            return null;
+        if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out double number) && double.IsFinite(number))
+            return number;
+        if (allowNumericText && el.ValueKind == JsonValueKind.String &&
+            double.TryParse(el.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out number) && double.IsFinite(number))
+            return number;
+        return null;
+    }
 
     private static int? ReadIntFact(IReadOnlyDictionary<string, JsonElement> values, string key) =>
         ReadDoubleFact(values, key) is { } d ? (int)Math.Round(d) : null;
@@ -1384,32 +1392,22 @@ internal sealed class MaelstromDataHub : IDisposable
         return list.ToArray();
     }
 
-    private static bool TryResolveRatio(
-        IReadOnlyDictionary<string, JsonElement> values,
-        string curKey,
-        string maxKey,
-        string pctKey,
-        string ratioKey,
-        out double ratio)
+    /// <summary>Prefer a current/maximum pair, then an explicit fraction, then percentage points.</summary>
+    internal static double? ReadVitalRatio(IReadOnlyDictionary<string, JsonElement>? values, string resource)
     {
-        if (ReadDoubleFact(values, curKey) is { } cur && ReadDoubleFact(values, maxKey) is > 0.0 and var max)
-        {
-            ratio = Math.Clamp(cur / max, 0.0, 1.0);
-            return true;
-        }
-        if (ReadDoubleFact(values, ratioKey) is { } directRatio)
-        {
-            ratio = Math.Clamp(directRatio, 0.0, 1.0);
-            return true;
-        }
-        if (ReadDoubleFact(values, pctKey) is { } pct)
-        {
-            ratio = Math.Clamp(pct / 100.0, 0.0, 1.0);
-            return true;
-        }
-        ratio = 0.0;
-        return false;
+        if (values is null)
+            return null;
+        if (ReadDoubleFact(values, resource, true) is { } current &&
+            ReadDoubleFact(values, resource + ".max", true) is > 0.0 and var maximum)
+            return Math.Clamp(current / maximum, 0.0, 1.0);
+        if (ReadDoubleFact(values, resource + "_ratio", true) is { } fraction)
+            return Math.Clamp(fraction, 0.0, 1.0);
+        return ReadDoubleFact(values, resource + ".percent", true) is { } percent ? Math.Clamp(percent / 100.0, 0.0, 1.0) : null;
     }
+
+    /// <summary>Only whole bottles of observed potion charge are available to the planner.</summary>
+    internal static int? ReadUsablePotions(IReadOnlyDictionary<string, JsonElement>? values) =>
+        ReadDoubleFact(values, "potions", true) is { } charge ? (int)Math.Floor(Math.Clamp(charge, 0.0, int.MaxValue)) : null;
 
     public void Dispose()
     {

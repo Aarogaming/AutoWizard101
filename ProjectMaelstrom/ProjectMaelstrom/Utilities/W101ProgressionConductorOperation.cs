@@ -278,19 +278,9 @@ internal static partial class W101ProgressionConductorOperation
         int currentGold = Math.Max(0, ReadIntFact(facts, "gold.current") ?? borrow.ResourcesDomain?.GoldCurrent ?? 0);
         int maxGold = Math.Max(50_000, session.MaxGold);
 
-        double healthRatio = ResolveRatio(
-            facts,
-            "health",
-            "health.max",
-            "health.percent",
-            defaultRatio: borrow.ResourcesDomain?.HealthRatio ?? 1.0);
-        double manaRatio = ResolveRatio(
-            facts,
-            "mana",
-            "mana.max",
-            "mana.percent",
-            defaultRatio: borrow.ResourcesDomain?.ManaRatio ?? 1.0);
-        int potions = Math.Max(0, (int)Math.Floor(ReadDoubleFact(facts, "potions") ?? borrow.ResourcesDomain?.Potions ?? 0.0));
+        double healthRatio = MaelstromDataHub.ReadVitalRatio(facts, "health") ?? borrow.ResourcesDomain?.HealthRatio ?? 1.0;
+        double manaRatio = MaelstromDataHub.ReadVitalRatio(facts, "mana") ?? borrow.ResourcesDomain?.ManaRatio ?? 1.0;
+        int potions = Math.Max(0, MaelstromDataHub.ReadUsablePotions(facts) ?? borrow.ResourcesDomain?.Potions ?? 0);
 
         int backpackMax = Math.Max(1, ReadIntFact(facts, "inventory.capacity") ?? borrow.ResourcesDomain?.BackpackMax ?? 80);
         bool backpackFull = ReadBoolFact(facts, "inventory.full") ?? false;
@@ -1095,8 +1085,8 @@ internal static partial class W101ProgressionConductorOperation
         double currentYaw = poseOverride?.YawRad ?? ReadDoubleFact(facts, "player.yaw") ?? 0.0;
         ulong epoch = (ulong)Math.Max(1L, poseOverride?.TransitionEpoch ?? borrow.TransitionEpoch);
 
-        double healthRatio = ResolveRatio(facts, "health", "health.max", "health.percent", defaultRatio: 1.0);
-        double manaRatio = ResolveRatio(facts, "mana", "mana.max", "mana.percent", defaultRatio: 1.0);
+        double healthRatio = MaelstromDataHub.ReadVitalRatio(facts, "health") ?? 1.0;
+        double manaRatio = MaelstromDataHub.ReadVitalRatio(facts, "mana") ?? 1.0;
         bool vitalsSafe = healthRatio >= 0.35 && manaRatio >= 0.15;
 
         bool commonsReady = ReadBoolFact(facts, "teleport.commons_ready") ?? true;
@@ -1468,35 +1458,11 @@ internal static partial class W101ProgressionConductorOperation
         };
     }
 
-    private static double ResolveRatio(
-        IReadOnlyDictionary<string, JsonElement>? facts,
-        string currentKey,
-        string maxKey,
-        string pctKey,
-        double defaultRatio)
-    {
-        if (ReadDoubleFact(facts, currentKey) is { } cur && ReadDoubleFact(facts, maxKey) is > 0 and var max)
-            return Math.Clamp(cur / max, 0.0, 1.0);
-        if (ReadDoubleFact(facts, pctKey) is { } pct)
-            return pct > 1.0 ? Math.Clamp(pct / 100.0, 0.0, 1.0) : Math.Clamp(pct, 0.0, 1.0);
-        return defaultRatio;
-    }
-
     private static int? ReadIntFact(IReadOnlyDictionary<string, JsonElement>? facts, string key) =>
         ReadDoubleFact(facts, key) is { } v ? (int)Math.Round(v) : null;
 
-    private static double? ReadDoubleFact(IReadOnlyDictionary<string, JsonElement>? facts, string key)
-    {
-        if (facts is null || !facts.TryGetValue(key, out var el))
-            return null;
-        if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out double d) && double.IsFinite(d))
-            return d;
-        if (el.ValueKind == JsonValueKind.String &&
-            double.TryParse(el.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double sd) &&
-            double.IsFinite(sd))
-            return sd;
-        return null;
-    }
+    private static double? ReadDoubleFact(IReadOnlyDictionary<string, JsonElement>? facts, string key) =>
+        MaelstromDataHub.ReadDoubleFact(facts, key, allowNumericText: true);
 
     private static bool? ReadBoolFact(IReadOnlyDictionary<string, JsonElement>? facts, string key)
     {
