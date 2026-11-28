@@ -17,17 +17,36 @@ internal sealed class W101CombatRecordingCues : IDisposable
     internal async Task<W101RecordingScene> ReadAsync(Bitmap image, CancellationToken token)
     {
         if (image.Width < 900 || image.Height < 500) return W101RecordingScene.Unknown;
-        if (HasExperienceFrame(image) && HasSpellbook(image)) return W101RecordingScene.Overworld;
+        bool hasRails = HasExperienceFrame(image);
+        if (hasRails && HasSpellbook(image)) return W101RecordingScene.Overworld;
+        if (await HasPlanningControlsAsync(image, token).ConfigureAwait(false)) return W101RecordingScene.Planning;
 
+        // Quest dialogue can cover the progress bar at victory. The returning spellbook and
+        // centered battle-result text are independent cues. This only closes a recording.
+        if (!hasRails && HasSpellbook(image))
+        {
+            var region = Region(image.Size, .425, .108, .575, .19);
+            var words = await MaelstromVision.ReadTextRegionAsync(image, region, 2, token, whitePadding: 8).ConfigureAwait(false);
+            if (HasVictoryBanner(words, image.Size)) return W101RecordingScene.Overworld;
+        }
+        return W101RecordingScene.Unknown;
+    }
+
+    private static async Task<bool> HasPlanningControlsAsync(Bitmap image, CancellationToken token)
+    {
         var pass = SavedFrameSearch.ProjectRegion(new NormalizedRect(.365, .561, .078, .076), image.Size);
         var flee = SavedFrameSearch.ProjectRegion(new NormalizedRect(.558, .561, .078, .076), image.Size);
         if (!HasWord(await MaelstromVision.ReadTextRegionAsync(image, pass, 2, token, pixels => PetDanceMenuOcrContrast.Apply(pixels, PetDanceTextContrast.YellowText), 8).ConfigureAwait(false), "PASS") &&
             !HasWord(await MaelstromVision.ReadTextRegionAsync(image, pass, 2, token, whitePadding: 8).ConfigureAwait(false), "PASS"))
-            return W101RecordingScene.Unknown;
+            return false;
         return HasWord(await MaelstromVision.ReadTextRegionAsync(image, flee, 2, token, whitePadding: 8).ConfigureAwait(false), "FLEE") ||
-            HasWord(await MaelstromVision.ReadTextRegionAsync(image, flee, 2, token, pixels => PetDanceMenuOcrContrast.Apply(pixels, PetDanceTextContrast.YellowText), 8).ConfigureAwait(false), "FLEE")
-            ? W101RecordingScene.Planning : W101RecordingScene.Unknown;
+            HasWord(await MaelstromVision.ReadTextRegionAsync(image, flee, 2, token, pixels => PetDanceMenuOcrContrast.Apply(pixels, PetDanceTextContrast.YellowText), 8).ConfigureAwait(false), "FLEE");
     }
+
+    internal static bool HasVictoryBanner(IReadOnlyList<PetDanceMenuWord> words, Size size) =>
+        words.Count == 1 && words[0].Text.Trim().TrimEnd('!').Equals("Victory", StringComparison.OrdinalIgnoreCase) &&
+        words[0].Bounds.Height >= size.Height * .016 && words[0].Bounds.Height <= size.Height * .055 &&
+        Math.Abs(words[0].Bounds.Left + words[0].Bounds.Width / 2 - size.Width / 2d) <= size.Width * .025;
 
     private bool HasSpellbook(Bitmap image)
     {
