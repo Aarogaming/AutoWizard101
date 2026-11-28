@@ -32,7 +32,8 @@ internal sealed record W101FishingRuntime(
     Func<OperationContext, RectangleF, Func<bool>, CancellationToken, Task<RoutineReceipt>> ClickWater,
     Func<double> Clock,
     Func<int, CancellationToken, Task> Delay,
-    MaelstromCapabilityRouter? Router = null);
+    MaelstromCapabilityRouter? Router = null,
+    W101AcousticSplashListener? AcousticListener = null);
 
 internal sealed record W101FishingOptions(
     int MaxFishToCatch = 4,
@@ -134,6 +135,13 @@ internal static class W101FishingOperation
             });
         }
 
+        bool startedAcousticHere = false;
+        if (runtime.AcousticListener is { IsRunning: false } acousticListener)
+        {
+            acousticListener.Start();
+            startedAcousticHere = acousticListener.IsRunning;
+        }
+
         try
         {
             for (int stepIdx = 1; stepIdx <= options.MaxSteps; stepIdx++)
@@ -175,6 +183,13 @@ internal static class W101FishingOperation
                         reason = $"fishing-crown-prompt-blocked:{snap.ActivePromptText}";
                     }
                     break;
+                }
+
+                if (snap.WaitingForBite &&
+                    !snap.SplashCueTimestampMs.HasValue &&
+                    runtime.AcousticListener?.ConsumeSplashIfRecent(runtime.Clock(), maxAgeMs: 400.0) is { } liveSplashMs)
+                {
+                    snap = snap with { SplashCueTimestampMs = liveSplashMs };
                 }
 
                 string reqJson = BuildFishingRequestJson(snap, runtime.Clock(), options);
@@ -329,6 +344,13 @@ internal static class W101FishingOperation
         {
             state = steps.Count > 0 ? OperationState.Unknown : OperationState.Failed;
             reason = ex.Message.Length <= 300 ? ex.Message : ex.Message[..300];
+        }
+        finally
+        {
+            if (startedAcousticHere)
+            {
+                runtime.AcousticListener?.Stop();
+            }
         }
 
         if (context.Input?.RecoveryRequired == true)

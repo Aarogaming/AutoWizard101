@@ -266,6 +266,19 @@ namespace ProjectMaelstrom.Utilities
             [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr maelstrom_detect_fishing_splash_json(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int maelstrom_detect_fishing_splash_pcm_f32(
+            float[] samples,
+            nuint sampleCount,
+            double sampleRateHz,
+            double nowMs,
+            out double outConfidence,
+            out double outSnrRatio);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr maelstrom_distill_demonstration_json(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson);
 
@@ -879,6 +892,53 @@ namespace ProjectMaelstrom.Utilities
             catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
             {
                 return string.Empty;
+            }
+        }
+
+        public static string DetectFishingSplashJson(string requestJson)
+        {
+            if (string.IsNullOrWhiteSpace(requestJson))
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                return ReadAndFreeUtf8(maelstrom_detect_fishing_splash_json(requestJson));
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return string.Empty;
+            }
+        }
+
+        public static bool TryDetectFishingSplashPcm32(
+            float[] samples,
+            double sampleRateHz,
+            double nowMs,
+            out double confidence,
+            out double snrRatio)
+        {
+            confidence = 0.0;
+            snrRatio = 0.0;
+            if (samples is null || samples.Length < 64 || sampleRateHz <= 0.0)
+            {
+                return false;
+            }
+
+            try
+            {
+                return maelstrom_detect_fishing_splash_pcm_f32(
+                    samples,
+                    (nuint)samples.Length,
+                    sampleRateHz,
+                    nowMs,
+                    out confidence,
+                    out snrRatio) == 1;
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return false;
             }
         }
 

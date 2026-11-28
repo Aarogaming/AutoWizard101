@@ -277,6 +277,10 @@ internal sealed class MaelstromCapabilityRouter
             (req, borrow, _, _) => Task.FromResult(RoutePlanGardenCircle(req, borrow)));
 
         Registry.Register(
+            new("fishing.detect-splash", "Minigame", false, "Run Goertzel spectral + RMS fishing bobber splash detection over PCM float32 audio samples via Rust FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteDetectFishingSplash(req, borrow)));
+
+        Registry.Register(
             new("learn.distill-demonstration", "Learning", false, "Distill a recorded human walkthrough demonstration into Repeatable Tier-1 world_topology.json corridors/anchors and SpellbookCards."),
             (req, borrow, _, _) => Task.FromResult(RouteDistillDemonstration(req, borrow)));
 
@@ -741,6 +745,26 @@ internal sealed class MaelstromCapabilityRouter
             });
         }
         return new(ok, req.Capability, ok ? "planned-garden-circle" : "garden-circle-plan-failed", _hub.Borrow(), planJson);
+    }
+
+    private CapabilityOutcome RouteDetectFishingSplash(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-splash-detect-request-json", borrow);
+
+        string decJson = MaelstromRustBridge.DetectFishingSplashJson(req.CombatTurnRequestJson);
+        bool ok = !string.IsNullOrWhiteSpace(decJson) && !decJson.Contains("\"error\"", StringComparison.Ordinal);
+        if (ok)
+        {
+            _hub.PublishActions(a => a with
+            {
+                LastReceiptAction = req.Capability,
+                LastReceiptAccepted = true,
+                LastReceiptReleased = true,
+                LastReceiptSummary = "evaluated-fishing-splash",
+            });
+        }
+        return new(ok, req.Capability, ok ? "evaluated-fishing-splash" : "splash-detect-failed", _hub.Borrow(), decJson);
     }
 
     private static string? TryGetJsonVariantKind(string json)

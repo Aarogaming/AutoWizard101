@@ -1589,6 +1589,83 @@ pub unsafe extern "C" fn maelstrom_plan_garden_circle_json(
         .unwrap_or(std::ptr::null_mut())
 }
 
+fn detect_fishing_splash_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::minigame_and_fishing_bridge::{
+        detect_fishing_splash, FishingSplashDetectRequest,
+    };
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let req: FishingSplashDetectRequest = if let Some(inner) = val.get("request") {
+        serde_json::from_value(inner.clone()).map_err(|e| e.to_string())?
+    } else {
+        serde_json::from_value(val).map_err(|e| e.to_string())?
+    };
+    let dec = detect_fishing_splash(&req);
+    serde_json::to_string(&dec).map_err(|e| e.to_string())
+}
+
+/// Runs the Goertzel + RMS bobber splash detector on PCM float32 audio samples over JSON
+/// (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_detect_fishing_splash_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match detect_fishing_splash_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// Low-overhead raw PCM float32 bobber splash detection entry point for live WASAPI audio buffers.
+/// Returns `1` when a bobber splash cue is detected, `0` when no splash is detected, and `-1` on invalid pointers.
+///
+/// # Safety
+/// `samples_ptr` must be valid for `sample_count` readable `f32` elements; `out_confidence` and
+/// `out_snr_ratio` may be null or must point to writable `f64` slots.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_detect_fishing_splash_pcm_f32(
+    samples_ptr: *const f32,
+    sample_count: usize,
+    sample_rate_hz: f64,
+    now_ms: f64,
+    out_confidence: *mut f64,
+    out_snr_ratio: *mut f64,
+) -> i32 {
+    use maelstrom_w101::minigame_and_fishing_bridge::{
+        detect_fishing_splash, FishingSplashDetectRequest,
+    };
+
+    if samples_ptr.is_null() || sample_count == 0 {
+        return -1;
+    }
+    let samples = std::slice::from_raw_parts(samples_ptr, sample_count).to_vec();
+    let dec = detect_fishing_splash(&FishingSplashDetectRequest {
+        sample_rate_hz,
+        now_ms,
+        samples,
+        ..Default::default()
+    });
+    if !out_confidence.is_null() {
+        *out_confidence = dec.confidence;
+    }
+    if !out_snr_ratio.is_null() {
+        *out_snr_ratio = dec.snr_ratio;
+    }
+    i32::from(dec.splash_detected)
+}
+
 fn distill_demonstration_from_json(raw: &str) -> Result<String, String> {
     use maelstrom_w101::demonstration_pack_distiller::{
         distill_demonstration, DemonstrationDistillRequest,
