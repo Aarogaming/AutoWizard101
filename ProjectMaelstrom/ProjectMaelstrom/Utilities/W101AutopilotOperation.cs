@@ -27,7 +27,10 @@ internal sealed record W101AutopilotRuntime(
     Func<OperationContext, string, Func<bool>, CancellationToken, Task<OperationOutcome>>? ExecuteInventoryCleanup = null,
     Func<OperationContext, string, Func<bool>, CancellationToken, Task<OperationOutcome>>? ExecuteMilestoneDetour = null,
     Func<int, string?>? ObserveCombatAnomalyJson = null,
-    Func<int, string, string?>? BuildArrivedAnchorJson = null);
+    Func<int, string, string?>? BuildArrivedAnchorJson = null,
+    Func<OperationContext, Func<bool>, CancellationToken, Task<OperationOutcome>>? ExecuteSilverChest = null,
+    Func<OperationContext, Func<bool>, CancellationToken, Task<OperationOutcome>>? ExecuteFishingSession = null,
+    Func<OperationContext, string, Func<bool>, CancellationToken, Task<OperationOutcome>>? ExecuteFairgroundsMiniGame = null);
 
 internal sealed record W101AutopilotOptions(
     int TimeoutSeconds = 180,
@@ -128,6 +131,9 @@ internal static class W101AutopilotOperation
                 quest_tracker_line = intent?.ActiveQuestObjective ?? ReadString(facts, "quest.objective"),
                 active_boss_name = ReadString(facts, "combat.boss_name"),
                 interact_prompt_text = ReadString(facts, "interaction.title"),
+                silver_chest_active = ctx?.SilverChestOpen ?? (ReadBool(facts, "silver_chest.active") ?? false),
+                fishing_pond_active = ctx?.FishingPondActive ?? (ReadBool(facts, "fishing.pond_active") ?? false),
+                fairgrounds_game_active = ReadString(facts, "fairgrounds.active_game"),
                 dungeon_name = intent?.ActiveDungeonName,
                 current_dungeon_floor = (uint)Math.Max(1, intent?.CurrentDungeonFloor ?? 1),
                 total_dungeon_floors = (uint)Math.Max(1, intent?.TotalDungeonFloors ?? 1),
@@ -360,6 +366,88 @@ internal static class W101AutopilotOperation
                                 context.Input!.RequireRecovery("Autopilot Commons recall release unconfirmed.");
                                 state = OperationState.CleanupFailed;
                                 reason = "autopilot-commons-recall-unconfirmed";
+                            }
+                            break;
+                        }
+
+                    case "SolveSilverChestPuzzle":
+                        {
+                            if (runtime.ExecuteSilverChest is not null)
+                            {
+                                var chestDir = Path.Combine(context.Directory, $"chest-tick-{tick}");
+                                Directory.CreateDirectory(chestDir);
+                                var chestOut = await runtime.ExecuteSilverChest(
+                                    context with { Directory = chestDir },
+                                    Ready,
+                                    token).ConfigureAwait(false);
+                                receipts.Add(new { tick, actionKind, chestOut.State, chestOut.Message });
+                                if (chestOut.State != OperationState.Completed)
+                                {
+                                    state = chestOut.State;
+                                    reason = $"autopilot-chest-stopped:{chestOut.Message}";
+                                }
+                            }
+                            else
+                            {
+                                receipts.Add(new { tick, actionKind, deferred = "no-silver-chest-runner" });
+                                reason = "autopilot-chest-callback-unconfigured";
+                                goto Done;
+                            }
+                            break;
+                        }
+
+                    case "RunFishingSession":
+                        {
+                            if (runtime.ExecuteFishingSession is not null)
+                            {
+                                var fishDir = Path.Combine(context.Directory, $"fishing-tick-{tick}");
+                                Directory.CreateDirectory(fishDir);
+                                var fishOut = await runtime.ExecuteFishingSession(
+                                    context with { Directory = fishDir },
+                                    Ready,
+                                    token).ConfigureAwait(false);
+                                receipts.Add(new { tick, actionKind, fishOut.State, fishOut.Message });
+                                if (fishOut.State != OperationState.Completed)
+                                {
+                                    state = fishOut.State;
+                                    reason = $"autopilot-fishing-stopped:{fishOut.Message}";
+                                }
+                            }
+                            else
+                            {
+                                receipts.Add(new { tick, actionKind, deferred = "no-fishing-runner" });
+                                reason = "autopilot-fishing-callback-unconfigured";
+                                goto Done;
+                            }
+                            break;
+                        }
+
+                    case "PlayFairgroundsMiniGame":
+                        {
+                            string gameId = actionBody.TryGetProperty("game_id", out var gEl)
+                                ? (gEl.GetString() ?? "PotionMotion")
+                                : "PotionMotion";
+                            if (runtime.ExecuteFairgroundsMiniGame is not null)
+                            {
+                                var fgDir = Path.Combine(context.Directory, $"fairgrounds-tick-{tick}");
+                                Directory.CreateDirectory(fgDir);
+                                var fgOut = await runtime.ExecuteFairgroundsMiniGame(
+                                    context with { Directory = fgDir },
+                                    gameId,
+                                    Ready,
+                                    token).ConfigureAwait(false);
+                                receipts.Add(new { tick, actionKind, gameId, fgOut.State, fgOut.Message });
+                                if (fgOut.State != OperationState.Completed)
+                                {
+                                    state = fgOut.State;
+                                    reason = $"autopilot-fairgrounds-stopped:{fgOut.Message}";
+                                }
+                            }
+                            else
+                            {
+                                receipts.Add(new { tick, actionKind, gameId, deferred = "no-fairgrounds-runner" });
+                                reason = "autopilot-fairgrounds-callback-unconfigured";
+                                goto Done;
                             }
                             break;
                         }

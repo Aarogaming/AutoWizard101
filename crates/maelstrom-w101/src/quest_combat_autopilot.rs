@@ -167,6 +167,9 @@ pub struct AutopilotStateSnapshot {
     pub puzzle_prompt_visible: bool,
 
     // World opportunities & combat aux hints
+    pub silver_chest_active: bool,
+    pub fishing_pond_active: bool,
+    pub fairgrounds_game_active: Option<String>,
     pub nearby_collectible: Option<NearbyWorldCollectible>,
     pub nearby_cantrip_chest: Option<NearbyCantripChest>,
     pub pet_will_cast_ready: bool,
@@ -218,6 +221,9 @@ impl Default for AutopilotStateSnapshot {
             current_dungeon_floor_cleared: false,
             wisp_visible: false,
             puzzle_prompt_visible: false,
+            silver_chest_active: false,
+            fishing_pond_active: false,
+            fairgrounds_game_active: None,
             nearby_collectible: None,
             nearby_cantrip_chest: None,
             pet_will_cast_ready: false,
@@ -284,6 +290,13 @@ pub enum AutopilotTickAction {
         chest_type: CantripChestType,
         energy_cost: u32,
         key: String,
+    },
+    SolveSilverChestPuzzle,
+    RunFishingSession {
+        current_energy: u32,
+    },
+    PlayFairgroundsMiniGame {
+        game_id: String,
     },
     EnterDungeonSigil {
         target_name: String,
@@ -540,7 +553,47 @@ impl AutopilotOrchestrator {
             }
         }
 
-        // 6. Out-of-combat Vitals Recovery check (Potions -> Commons Refill)
+        // 6. Active Silver Chest / Fairgrounds / Fishing sessions (explicitly opened or safe hub ponds)
+        if s.silver_chest_active {
+            return AutopilotDecision {
+                crown_blocked: false,
+                resolved_quest,
+                action: AutopilotTickAction::SolveSilverChestPuzzle,
+                rationale: "Active Silver Chest puzzle open; solve via SilverChestOrchestrator."
+                    .to_string(),
+            };
+        }
+
+        if let Some(fg_game) = s
+            .fairgrounds_game_active
+            .as_deref()
+            .map(str::trim)
+            .filter(|g| !g.is_empty())
+        {
+            return AutopilotDecision {
+                crown_blocked: false,
+                resolved_quest,
+                action: AutopilotTickAction::PlayFairgroundsMiniGame {
+                    game_id: fg_game.to_string(),
+                },
+                rationale: format!(
+                    "Fairgrounds mini-game '{fg_game}' open; solve via minigame.evaluate."
+                ),
+            };
+        }
+
+        if s.fishing_pond_active && s.is_safe_from_mobs && s.current_energy >= 3 {
+            return AutopilotDecision {
+                crown_blocked: false,
+                resolved_quest,
+                action: AutopilotTickAction::RunFishingSession {
+                    current_energy: s.current_energy,
+                },
+                rationale: "Safe fishing pond active with energy >= 3; run acoustic/kinematic fishing session.".to_string(),
+            };
+        }
+
+        // 7. Out-of-combat Vitals Recovery check (Potions -> Commons Refill)
         if s.health_ratio < p.low_health_ratio || s.mana_ratio < p.low_mana_ratio {
             if s.potions_available > 0 {
                 return AutopilotDecision {
