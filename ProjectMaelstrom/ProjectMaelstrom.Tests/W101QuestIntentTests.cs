@@ -6,6 +6,7 @@ namespace ProjectMaelstrom.Tests;
 public sealed class W101QuestIntentTests
 {
     [Theory]
+    [InlineData("Assault the Imperial Palace in Walruskberg", "Assault", "the Imperial Palace", "Walruskberg", "dungeon", false)]
     [InlineData("Go To Fireglobe Theatre in Firecat Alley", "Destination", "Fireglobe Theatre", "Firecat Alley", "navigate", true)]
     [InlineData("Go To The Grand Arena in Krokosphinx", "Destination", "The Grand Arena", "Krokosphinx", "navigate", true)]
     [InlineData("Explore Dark Cave in Wizard City", "Explore", "Dark Cave", "Wizard City", "navigate", false)]

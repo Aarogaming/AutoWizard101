@@ -3,7 +3,7 @@ using System.Globalization;
 namespace ProjectMaelstrom.Utilities;
 
 [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<W101QuestIntentAction>))]
-internal enum W101QuestIntentAction { Unknown, Destination, Explore, Talk, Defeat, Collect, DefeatAndCollect, Find }
+internal enum W101QuestIntentAction { Unknown, Destination, Explore, Talk, Defeat, Collect, DefeatAndCollect, Find, Assault }
 
 /// <summary>Data-only interpretation of one tracked objective. A recognized verb
 /// identifies an execution need, never a qualified routine, game entity, quest ID
@@ -41,6 +41,7 @@ internal sealed record W101QuestIntent
         W101QuestIntentAction.Defeat => "combat",
         W101QuestIntentAction.Collect => "collect",
         W101QuestIntentAction.DefeatAndCollect => "combat-collect",
+        W101QuestIntentAction.Assault => "dungeon",
         _ => null
     };
 
@@ -54,6 +55,7 @@ internal sealed record W101QuestIntent
         W101QuestIntentAction.Collect => ["navigate", "collect"],
         W101QuestIntentAction.DefeatAndCollect => ["navigate", "combat", "collect"],
         W101QuestIntentAction.Find => ["find-pointer"],
+        W101QuestIntentAction.Assault => ["navigate", "interact", "combat"],
         _ => []
     };
 
@@ -98,6 +100,7 @@ internal sealed record W101QuestIntent
         [
             ("Go To ", W101QuestIntentAction.Destination),
             ("Explore ", W101QuestIntentAction.Explore),
+            ("Assault ", W101QuestIntentAction.Assault),
             ("Talk To ", W101QuestIntentAction.Talk),
             ("Defeat ", W101QuestIntentAction.Defeat),
             ("Collect ", W101QuestIntentAction.Collect),

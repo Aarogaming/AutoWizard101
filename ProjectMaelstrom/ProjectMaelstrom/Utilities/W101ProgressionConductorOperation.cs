@@ -952,6 +952,9 @@ internal static partial class W101ProgressionConductorOperation
     private static string ClassifyArchetype(string? action, string objectiveText)
     {
         string probe = $"{action} {objectiveText}";
+        if (action == nameof(W101QuestIntentAction.Assault) ||
+            W101QuestIntent.Parse(objectiveText).Action == W101QuestIntentAction.Assault)
+            return "BossSigilInstance";
         if (probe.Contains("Talk", StringComparison.OrdinalIgnoreCase) ||
             probe.Contains("Speak", StringComparison.OrdinalIgnoreCase))
             return "TalkToNpc";

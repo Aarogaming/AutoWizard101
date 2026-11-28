@@ -5,6 +5,16 @@ namespace ProjectMaelstrom.Tests;
 
 public sealed class W101CombatRuntimeTests
 {
+    [Fact]
+    public void EmptyDraftOutsideBattlePreservesQuestObservationOnly()
+    {
+        var sample = Context() with { PlanningVisible = false, HandVisible = false, Controls = [], DuelCandidates = null };
+        var empty = sample.FieldCandidates! with { LayoutId = "deimos-12fe6958-draft", Cards = [], Participants = [],
+            Rejected = [], BytesRead = 0, ReadCalls = 0, ParticipantIdentities = null };
+        Assert.True(W101CombatRuntime.ValidCandidates(sample with { FieldCandidates = empty }));
+        Assert.False(W101CombatRuntime.ValidCandidates(sample with { FieldCandidates = empty with { ReadCalls = 1 } }));
+        Assert.False(W101CombatRuntime.ValidCandidates(sample with { PlanningVisible = true, FieldCandidates = empty }));
+    }
     private static W101CombatUiContext Context() => new(1, "structural-unqualified", "raw-layout-unqualified", false, false, true, true,
         [new(0, null, "PlanningPhase", "planning-container", null, true, true),
          new(1, 0, "Hand", "hand-container", null, true, true),

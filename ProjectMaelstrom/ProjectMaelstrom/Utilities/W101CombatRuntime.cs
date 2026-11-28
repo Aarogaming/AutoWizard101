@@ -39,6 +39,12 @@ internal static class W101CombatRuntime
     {
         var fields = context.FieldCandidates;
         if (fields is null) return context.DuelCandidates is null;
+        // The draft reader emits an empty envelope outside combat. This qualifies absence only.
+        if (fields.LayoutId == "deimos-12fe6958-draft" && context is
+            { PlanningVisible: false, HandVisible: false, Controls.Length: 0, DuelCandidates: null, DuelContinuityCandidate: null })
+            return fields is { SchemaVersion: 1, Qualification: "source-layout-only", MetadataQualified: false,
+                Phase: null, Round: null, SelectedCard: null, BytesRead: 0, ReadCalls: 0,
+                Cards.Length: 0, Participants.Length: 0, Rejected.Length: 0, ParticipantIdentities: null or { Length: 0 } };
         if (fields.SchemaVersion != 1 || fields.LayoutId != "deimos-development-df2283f" ||
             fields.Qualification != "source-layout-only" || fields.MetadataQualified != false || fields.Phase != null ||
             fields.Round != null || fields.SelectedCard != null || fields.BytesRead is < 0 or > 65536 ||
