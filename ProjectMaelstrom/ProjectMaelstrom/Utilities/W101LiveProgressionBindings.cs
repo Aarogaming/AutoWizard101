@@ -95,6 +95,16 @@ internal static class W101LiveProgressionBindings
 
         var facts = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
         W101ResourceFacts.Add(facts, reading.Resources, nowTicks);
+        var subject = W101WizardFacts.AddObserved(facts, reading, nowTicks);
+        if (subject is null && reading.WizardReference is { } reference &&
+            W101WizardFacts.Add(facts, reading, reading.WizardSubject, reference, nowTicks))
+            subject = reading.WizardSubject;
+        if (subject is not null && reading.WizardSubject is { } reported && !W101WizardFacts.SameSubject(subject, reported))
+        {
+            subject = null;
+            facts.Remove("gold.current");
+            facts.Remove("wizard.level");
+        }
 
         foreach (var (name, key) in new[]
                  {
@@ -131,7 +141,7 @@ internal static class W101LiveProgressionBindings
             W101QuestStep.TargetBinding(reading.Target),
             new DateTime(nowTicks, DateTimeKind.Utc),
             facts,
-            W101FactsMapper.UiProducer));
+            W101FactsMapper.UiProducer, subject));
 
         return ProjectNavigationPose(reading, updatedBorrow);
     }

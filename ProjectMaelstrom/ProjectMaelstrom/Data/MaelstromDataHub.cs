@@ -5,6 +5,16 @@ using ProjectMaelstrom.Vision;
 
 namespace ProjectMaelstrom.Data;
 
+[Flags]
+internal enum MissingWizardVitals
+{
+    None = 0,
+    Health = 1,
+    Mana = 2,
+    Potions = 4,
+    All = Health | Mana | Potions
+}
+
 /// <summary>
 /// Read-only borrowed view of the current truth owned by <see cref="MaelstromDataHub"/>.
 /// Output modules (Navigation, Actions, Learning) borrow truth via this snapshot and
@@ -31,7 +41,8 @@ internal sealed record DataBorrow(
     DataResourcesSnapshot? ResourcesDomain = null,
     DataActionsSnapshot? ActionsDomain = null,
     DataGovernanceSnapshot? GovernanceDomain = null,
-    DataTopic LastChangedTopics = DataTopic.None)
+    DataTopic LastChangedTopics = DataTopic.None,
+    MissingWizardVitals? MissingOwnerVitals = null)
 {
     internal bool IsStale(long nowUtcTicks) =>
         ObservedUtcTicks <= 0 ||
@@ -100,6 +111,9 @@ internal sealed class MaelstromDataHub : IDisposable
     private VisionObservationEvent? _latestVision;
     private JobFacts? _latestFacts;
     private long? _latestFactsEpoch;
+    private W101WizardSubject? _factWizard;
+    private MissingWizardVitals? _missingOwnerVitals;
+    private long _ownerBoundaryUtcTicks;
     private string? _combatKnowledgePackJson;
     private string? _worldTopologyPackJson;
     private string? _synthesizedCardsJson;
@@ -241,6 +255,8 @@ internal sealed class MaelstromDataHub : IDisposable
         DataContextSnapshot contextSnapshot;
         lock (_ownerGate)
         {
+            if (_ownerBoundaryUtcTicks > 0 && grounding.SourceObservedUtcTicks < _ownerBoundaryUtcTicks)
+                return BuildBorrowLocked();
             var metaTags = grounding.MetaTags ?? Array.Empty<string>();
             _transitionEpoch = Math.Max(_transitionEpoch, grounding.TransitionEpoch);
             _grounded = grounding.Grounded;
@@ -505,7 +521,7 @@ internal sealed class MaelstromDataHub : IDisposable
         DataResourcesSnapshot snapshot;
         lock (_ownerGate)
         {
-            var next = update(_resourcesDomain);
+            var next = PreserveOwnerVitals(update(_resourcesDomain));
             if (next.Revision <= _resourcesDomain.Revision)
             {
                 next = next with { Revision = _resourcesDomain.Revision + 1 };
@@ -671,7 +687,7 @@ internal sealed class MaelstromDataHub : IDisposable
 
             if (pulledResources is not null && pulledResources.Revision > _resourcesDomain.Revision)
             {
-                _resourcesDomain = pulledResources;
+                _resourcesDomain = PreserveOwnerVitals(pulledResources);
                 changed |= DataTopic.Resources;
             }
 
@@ -716,6 +732,8 @@ internal sealed class MaelstromDataHub : IDisposable
         DataContextSnapshot contextSnapshot;
         lock (_ownerGate)
         {
+            if (ev.ObservedUtcTicks < _ownerBoundaryUtcTicks)
+                return;
             _latestVision = ev;
             // Unknown/idle-world are vision fallbacks, not grounded location facts.
             var location = ev.Location;
@@ -772,8 +790,45 @@ internal sealed class MaelstromDataHub : IDisposable
 
         lock (_ownerGate)
         {
+            var wizard = W101WizardFacts.ValidSubject(facts.WizardSubject) ? facts.WizardSubject : null;
+            bool targetChanged = _latestFacts is { } prior &&
+                (prior.GameId != facts.GameId || prior.TargetId != facts.TargetId);
+            // Keep the last identified wizard across sparse HUD or journal frames on this client.
+            bool identityChanged = facts.GameId == "wizard101" && (targetChanged ||
+                (_factWizard is not null && wizard is not null && WizardChanged(_factWizard, wizard)) ||
+                (_latestFacts is not null && _factWizard is null && wizard is not null && _resourcesDomain.Revision > 0));
+            if (facts.ObservedUtc.Ticks < _ownerBoundaryUtcTicks ||
+                (identityChanged && _latestFacts is { } latest && facts.ObservedUtc <= latest.ObservedUtc))
+                return;
+            if (targetChanged || identityChanged)
+                _factWizard = null;
+            if (wizard is not null && (_factWizard?.VerifiedCharacterId is null || wizard.VerifiedCharacterId is not null))
+                _factWizard = wizard;
+            if (identityChanged)
+            {
+                _ownerBoundaryUtcTicks = facts.ObservedUtc.Ticks;
+                _missingOwnerVitals = MissingWizardVitals.All;
+                _resourcesDomain = _resourcesDomain with
+                {
+                    Revision = _resourcesDomain.Revision + 1,
+                    HealthRatio = 1.0,
+                    ManaRatio = 1.0,
+                    Potions = 0
+                };
+                if (_latestVision?.ObservedUtcTicks < _ownerBoundaryUtcTicks)
+                    _latestVision = null;
+                _metaTags = _metaTags.Where(t => !t.Equals("combat", StringComparison.OrdinalIgnoreCase) &&
+                    !t.Equals("in_combat", StringComparison.OrdinalIgnoreCase)).ToArray();
+            }
+            else if (targetChanged)
+            {
+                _missingOwnerVitals = null;
+                _ownerBoundaryUtcTicks = facts.ObservedUtc.Ticks;
+            }
+            bool acceptVitals = _missingOwnerVitals is null || _factWizard is null ||
+                (wizard is not null && _factWizard.VerifiedCharacterId == wizard.VerifiedCharacterId);
             _observedUtcTicks = Math.Max(_observedUtcTicks, facts.ObservedUtc.Ticks);
-            changed = ProjectFactsLocked(facts, out updatedContext, out updatedResources);
+            changed = ProjectFactsLocked(facts, identityChanged, acceptVitals, out updatedContext, out updatedResources);
             _latestFacts = facts;
             _latestFactsEpoch = _transitionEpoch;
 
@@ -801,6 +856,8 @@ internal sealed class MaelstromDataHub : IDisposable
 
     private DataTopic ProjectFactsLocked(
         JobFacts facts,
+        bool identityChanged,
+        bool acceptVitals,
         out DataContextSnapshot? updatedContext,
         out DataResourcesSnapshot? updatedResources)
     {
@@ -809,14 +866,14 @@ internal sealed class MaelstromDataHub : IDisposable
         DataTopic changed = DataTopic.None;
         var values = facts.Values;
 
-        if (TryProjectContextFromFactsLocked(facts, out var nextContext))
+        if (TryProjectContextFromFactsLocked(facts, identityChanged, out var nextContext))
         {
             _contextDomain = nextContext;
             updatedContext = nextContext;
             changed |= DataTopic.Context;
         }
 
-        if (TryProjectResourcesFromFacts(values, facts.WizardSubject, _resourcesDomain, out var nextResources))
+        if (TryProjectResourcesFromFacts(values, facts.WizardSubject, _resourcesDomain, acceptVitals, out var nextResources) || identityChanged)
         {
             _resourcesDomain = nextResources;
             updatedResources = nextResources;
@@ -828,6 +885,7 @@ internal sealed class MaelstromDataHub : IDisposable
 
     private bool TryProjectContextFromFactsLocked(
         JobFacts facts,
+        bool identityChanged,
         out DataContextSnapshot nextContext)
     {
         nextContext = _contextDomain;
@@ -890,7 +948,8 @@ internal sealed class MaelstromDataHub : IDisposable
         }
 
         bool inCombat = _contextDomain.InCombat;
-        if (inCombat && facts.GameId == "wizard101" && _latestFacts is { } previous && CombatTargetChanged(previous, facts))
+        if (inCombat && facts.GameId == "wizard101" && (identityChanged ||
+            (_latestFacts is { } previous && CombatTargetChanged(previous, facts))))
         {
             inCombat = false;
             touched = true;
@@ -1016,14 +1075,24 @@ internal sealed class MaelstromDataHub : IDisposable
     {
         if (previous.GameId != current.GameId || previous.TargetId != current.TargetId) return true;
         if (previous.WizardSubject is not { } earlier || current.WizardSubject is not { } later) return false;
-        return earlier.ProfileId != later.ProfileId || earlier.Generation != later.Generation ||
-            earlier.VerifiedCharacterId is { } oldId && later.VerifiedCharacterId is { } newId && oldId != newId;
+        return WizardChanged(earlier, later);
     }
 
-    private static bool TryProjectResourcesFromFacts(
+    private static bool WizardChanged(W101WizardSubject earlier, W101WizardSubject later) =>
+        earlier.ProfileId != later.ProfileId || earlier.Generation != later.Generation ||
+        (earlier.VerifiedCharacterId is { } oldId && later.VerifiedCharacterId is { } newId && oldId != newId);
+
+    // A generic domain revision carries no character identity. Fresh JobFacts own these fields after a switch.
+    private DataResourcesSnapshot PreserveOwnerVitals(DataResourcesSnapshot next) =>
+        _missingOwnerVitals.HasValue
+            ? next with { HealthRatio = _resourcesDomain.HealthRatio, ManaRatio = _resourcesDomain.ManaRatio, Potions = _resourcesDomain.Potions }
+            : next;
+
+    private bool TryProjectResourcesFromFacts(
         IReadOnlyDictionary<string, JsonElement>? values,
         W101WizardSubject? wizardSubject,
         DataResourcesSnapshot current,
+        bool acceptVitals,
         out DataResourcesSnapshot nextResources)
     {
         nextResources = current;
@@ -1055,16 +1124,18 @@ internal sealed class MaelstromDataHub : IDisposable
         }
 
         double healthRatio = current.HealthRatio;
-        if (ReadVitalRatio(values, "health") is { } hpRatio)
+        if (acceptVitals && ReadVitalRatio(values, "health") is { } hpRatio)
         {
             healthRatio = hpRatio;
+            _missingOwnerVitals &= ~MissingWizardVitals.Health;
             touched = true;
         }
 
         double manaRatio = current.ManaRatio;
-        if (ReadVitalRatio(values, "mana") is { } mpRatio)
+        if (acceptVitals && ReadVitalRatio(values, "mana") is { } mpRatio)
         {
             manaRatio = mpRatio;
+            _missingOwnerVitals &= ~MissingWizardVitals.Mana;
             touched = true;
         }
 
@@ -1083,9 +1154,10 @@ internal sealed class MaelstromDataHub : IDisposable
         }
 
         int potions = current.Potions;
-        if (ReadUsablePotions(values) is { } potionsVal)
+        if (acceptVitals && ReadUsablePotions(values) is { } potionsVal)
         {
             potions = potionsVal;
+            _missingOwnerVitals &= ~MissingWizardVitals.Potions;
             touched = true;
         }
 
@@ -1207,7 +1279,8 @@ internal sealed class MaelstromDataHub : IDisposable
             ResourcesDomain: _resourcesDomain,
             ActionsDomain: _actionsDomain,
             GovernanceDomain: _governanceDomain,
-            LastChangedTopics: _lastChangedTopics);
+            LastChangedTopics: _lastChangedTopics,
+            MissingOwnerVitals: _missingOwnerVitals);
 
     private Action<DataServiceEvent>[] SnapshotTopicListenersLocked(DataTopic changedTopics)
     {

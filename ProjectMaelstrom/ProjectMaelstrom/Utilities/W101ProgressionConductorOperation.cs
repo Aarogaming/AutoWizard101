@@ -278,9 +278,12 @@ internal static partial class W101ProgressionConductorOperation
         int currentGold = Math.Max(0, ReadIntFact(facts, "gold.current") ?? borrow.ResourcesDomain?.GoldCurrent ?? 0);
         int maxGold = Math.Max(50_000, session.MaxGold);
 
-        double healthRatio = MaelstromDataHub.ReadVitalRatio(facts, "health") ?? borrow.ResourcesDomain?.HealthRatio ?? 1.0;
-        double manaRatio = MaelstromDataHub.ReadVitalRatio(facts, "mana") ?? borrow.ResourcesDomain?.ManaRatio ?? 1.0;
-        int potions = Math.Max(0, MaelstromDataHub.ReadUsablePotions(facts) ?? borrow.ResourcesDomain?.Potions ?? 0);
+        // After an owner change only the hub's owner-bound projection can supply vitals.
+        var vitalFacts = borrow.MissingOwnerVitals.HasValue ? null : facts;
+        var missing = borrow.MissingOwnerVitals.GetValueOrDefault();
+        double healthRatio = MaelstromDataHub.ReadVitalRatio(vitalFacts, "health") ?? borrow.ResourcesDomain?.HealthRatio ?? 1.0;
+        double manaRatio = MaelstromDataHub.ReadVitalRatio(vitalFacts, "mana") ?? borrow.ResourcesDomain?.ManaRatio ?? 1.0;
+        int potions = Math.Max(0, MaelstromDataHub.ReadUsablePotions(vitalFacts) ?? borrow.ResourcesDomain?.Potions ?? 0);
 
         int backpackMax = Math.Max(1, ReadIntFact(facts, "inventory.capacity") ?? borrow.ResourcesDomain?.BackpackMax ?? 80);
         bool backpackFull = ReadBoolFact(facts, "inventory.full") ?? false;
@@ -326,6 +329,8 @@ internal static partial class W101ProgressionConductorOperation
             health_ratio = Math.Clamp(healthRatio, 0.0, 1.0),
             mana_ratio = Math.Clamp(manaRatio, 0.0, 1.0),
             potions_available = potions,
+            awaiting_owner_vitals = (missing & (MissingWizardVitals.Health | MissingWizardVitals.Mana)) != 0,
+            awaiting_owner_potions = (missing & MissingWizardVitals.Potions) != 0,
             backpack_used = Math.Max(0, backpackUsed),
             backpack_max = backpackMax,
             current_gold = currentGold,
@@ -874,7 +879,7 @@ internal static partial class W101ProgressionConductorOperation
 
                 string targetId = W101QuestStep.TargetBinding(target);
                 long nowTicks = DateTime.UtcNow.Ticks;
-                string? waitingFor = null;
+                string? waitingFor = decision.ActionKind == "AwaitResourceEvidence" ? "awaiting-wizard-resource-evidence" : null;
                 if (decision.ActionKind == "AwaitQuestEvidence")
                 {
                     unresolvedQuestTicks ??= 0;
@@ -1085,9 +1090,11 @@ internal static partial class W101ProgressionConductorOperation
         double currentYaw = poseOverride?.YawRad ?? ReadDoubleFact(facts, "player.yaw") ?? 0.0;
         ulong epoch = (ulong)Math.Max(1L, poseOverride?.TransitionEpoch ?? borrow.TransitionEpoch);
 
-        double healthRatio = MaelstromDataHub.ReadVitalRatio(facts, "health") ?? 1.0;
-        double manaRatio = MaelstromDataHub.ReadVitalRatio(facts, "mana") ?? 1.0;
-        bool vitalsSafe = healthRatio >= 0.35 && manaRatio >= 0.15;
+        bool scoped = borrow.MissingOwnerVitals.HasValue;
+        double healthRatio = (scoped ? borrow.ResourcesDomain?.HealthRatio : MaelstromDataHub.ReadVitalRatio(facts, "health")) ?? 1.0;
+        double manaRatio = (scoped ? borrow.ResourcesDomain?.ManaRatio : MaelstromDataHub.ReadVitalRatio(facts, "mana")) ?? 1.0;
+        bool vitalsKnown = (borrow.MissingOwnerVitals.GetValueOrDefault() & (MissingWizardVitals.Health | MissingWizardVitals.Mana)) == 0;
+        bool vitalsSafe = vitalsKnown && healthRatio >= 0.35 && manaRatio >= 0.15;
 
         bool commonsReady = ReadBoolFact(facts, "teleport.commons_ready") ?? true;
         bool homeReady = ReadBoolFact(facts, "teleport.home_ready") ?? true;

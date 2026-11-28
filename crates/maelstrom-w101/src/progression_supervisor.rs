@@ -52,6 +52,10 @@ pub struct ProgressionContext {
     pub health_ratio: f64,
     pub mana_ratio: f64,
     pub potions_available: u32,
+    /// A character switch invalidated cached health or mana. Wait for this wizard's readings.
+    pub awaiting_owner_vitals: bool,
+    /// Recovery needs the new wizard's usable bottle count only when a vital is low.
+    pub awaiting_owner_potions: bool,
     pub backpack_used: u32,
     pub backpack_max: u32,
     pub current_gold: u32,
@@ -79,6 +83,8 @@ impl Default for ProgressionContext {
             health_ratio: 1.0,
             mana_ratio: 1.0,
             potions_available: 2,
+            awaiting_owner_vitals: false,
+            awaiting_owner_potions: false,
             backpack_used: 10,
             backpack_max: 80,
             current_gold: 1_000,
@@ -145,6 +151,8 @@ pub enum ProgressionAction {
     IdleAwaitQuest,
     /// Reobserve a tracked objective without dispatching an interaction.
     AwaitQuestEvidence,
+    /// Reobserve the active wizard's resources before choosing recovery or resuming travel.
+    AwaitResourceEvidence,
 }
 
 /// Threshold configuration for `ProgressionSupervisor`.
@@ -290,9 +298,18 @@ impl ProgressionSupervisor {
         }
 
         // 3. Out-of-combat vitals check (potions first, Commons refill fallback).
-        if ctx.health_ratio < self.config.min_safe_health_ratio
-            || ctx.mana_ratio < self.config.min_safe_mana_ratio
-        {
+        let vitals_low = ctx.health_ratio < self.config.min_safe_health_ratio
+            || ctx.mana_ratio < self.config.min_safe_mana_ratio;
+        if ctx.awaiting_owner_vitals || (vitals_low && ctx.awaiting_owner_potions) {
+            return ProgressionDecision {
+                stage,
+                action: ProgressionAction::AwaitResourceEvidence,
+                rationale: String::from(
+                    "Waiting for this wizard's recovery readings after an owner change",
+                ),
+            };
+        }
+        if vitals_low {
             if ctx.potions_available > 0 {
                 return ProgressionDecision {
                     stage,
@@ -471,6 +488,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_owner_resources_gate_recovery_and_leave_active_duels_with_battle() {
+        let supervisor = ProgressionSupervisor::default();
+        let mut ctx = ProgressionContext {
+            awaiting_owner_vitals: true,
+            awaiting_owner_potions: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::AwaitResourceEvidence
+        );
+        ctx.in_combat = true;
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::ExecuteCombatTurn
+        );
+        ctx.in_combat = false;
+        ctx.awaiting_owner_vitals = false;
+        let ordinary = ProgressionContext::default();
+        assert_eq!(supervisor.evaluate(&ctx), supervisor.evaluate(&ordinary));
+        ctx.health_ratio = 0.01;
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::AwaitResourceEvidence
+        );
+        ctx.awaiting_owner_potions = false;
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::ConsumePotion
+        );
+    }
+
+    #[test]
     fn rescue_observation_waits_for_interaction_evidence_and_yields_to_active_combat() {
         let line = "Rescue Firebrand Orb in Dragonsage Hall";
         let fact = W101QuestFact::parse_tracker_line(line, line, true, None).unwrap();
@@ -594,7 +644,10 @@ mod tests {
     #[test]
     fn counted_battles_request_only_the_displayed_remaining_credit() {
         let supervisor = ProgressionSupervisor::default();
-        for archetype in [QuestArchetype::DefeatCount, QuestArchetype::DefeatAndCollect] {
+        for archetype in [
+            QuestArchetype::DefeatCount,
+            QuestArchetype::DefeatAndCollect,
+        ] {
             let mut ctx = ProgressionContext {
                 is_safe_from_mobs: false,
                 active_quest: Some(W101QuestFact {
@@ -614,7 +667,10 @@ mod tests {
                 ProgressionAction::EngageQuestMobs { remaining: 2, .. }
             ));
             ctx.active_quest.as_mut().unwrap().current_count = 3;
-            assert_eq!(supervisor.evaluate(&ctx).action, ProgressionAction::IdleAwaitQuest);
+            assert_eq!(
+                supervisor.evaluate(&ctx).action,
+                ProgressionAction::IdleAwaitQuest
+            );
         }
     }
 
