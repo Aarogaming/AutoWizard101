@@ -148,7 +148,8 @@ internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLau
         if (_planningId != snapshot.Id || _planningDirectory is null || _planning is null ||
             snapshot.EncounterId is null || snapshot.Round is not int round) return _plan;
         var input = Path.Combine(_planningDirectory, "planning-input.json");
-        GameExperiments.WriteAtomic(input, new { snapshot.Target, snapshot.ObservedUtcTicks, snapshot.CleanupConfirmed, CombatContext = _planning });
+        GameExperiments.WriteAtomic(input, new { snapshot.Target, snapshot.ObservedUtcTicks, snapshot.CleanupConfirmed,
+            CombatContext = _planning, SelectionPrompt = _planning.ScreenPrompt });
         var forecast = reviewer is null ? null : await W101BattlePrediction.ReadAsync(reviewer, input, token).ConfigureAwait(false);
         var context = new W101CoachContext(snapshot.Id, wizard, snapshot.EncounterId, round, snapshot.ObservedUtcTicks / TimeSpan.TicksPerMillisecond);
         var advice = forecast is { } value ? W101CombatPrediction.Decode(value, context, snapshot.ObservedUtcTicks)?.Suggestion : null;
@@ -323,7 +324,13 @@ internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLau
                     image.Save(Path.Combine(directory, "targeting.png"), ImageFormat.Png);
                 return targeted is null ? null : (targeted, null);
             }
-            var planning = BindPlanning(target, geometryId, wizard, context, W101CombatHandPlacement.Read(image), image.Size,
+            var hand = W101CombatHandPlacement.Read(image, readPrompt: true);
+            var prompt = W101CombatSelectionPrompt.Pair(hand.SelectionMode, context, wizard, stamp, frameTicks);
+            if (prompt is { Mode: W101CombatSelectionPrompt.Enchant or W101CombatSelectionPrompt.Target })
+                return (new(Guid.NewGuid().ToString("N"), target, prompt.Duel, prompt.Round, geometryId, stamp,
+                    W101CombatPhase.Targeting, [], PlayerSubjectId: wizard), null);
+            context = context with { ScreenPrompt = prompt };
+            var planning = BindPlanning(target, geometryId, wizard, context, hand, image.Size,
                 relativeClient, stamp, frameTicks);
             return planning is null ? null : (planning, context);
         }

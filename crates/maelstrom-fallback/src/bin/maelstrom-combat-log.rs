@@ -26,6 +26,18 @@ struct Read {
     observed_utc_ticks: u64,
     cleanup_confirmed: bool,
     combat_context: Context,
+    selection_prompt: Option<SelectionPrompt>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct SelectionPrompt {
+    mode: String,
+    duel: String,
+    round: u32,
+    wizard: String,
+    tree_utc_ticks: u64,
+    frame_utc_ticks: u64,
 }
 
 #[derive(Deserialize)]
@@ -36,6 +48,8 @@ struct Context {
     duel_candidates: Duel,
     field_candidates: Fields,
     controls: Vec<Control>,
+    #[serde(skip)]
+    screen_allows_choice: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +66,7 @@ struct Duel {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Fields {
+    selected_card: Option<Value>,
     cards: Vec<Card>,
     participants: Vec<Participant>,
 }
@@ -104,7 +119,7 @@ struct Participant {
 }
 
 fn parse(value: &Value) -> Result<Read> {
-    let read: Read = serde_json::from_value(value.clone())?;
+    let mut read: Read = serde_json::from_value(value.clone())?;
     let ctx = &read.combat_context;
     let owners: BTreeSet<_> = ctx
         .field_candidates
@@ -141,6 +156,17 @@ fn parse(value: &Value) -> Result<Read> {
     {
         return Err("Recorded planning context is incomplete or ambiguous".into());
     }
+    if let Some(prompt) = &read.selection_prompt {
+        read.combat_context.screen_allows_choice = Some(
+            prompt.mode == "select-discard"
+                && prompt.duel == read.duel().id
+                && prompt.round == read.duel().round
+                && prompt.wizard == read.player().owner_id
+                && prompt.tree_utc_ticks == read.observed_utc_ticks
+                && prompt.frame_utc_ticks > 0
+                && prompt.tree_utc_ticks.abs_diff(prompt.frame_utc_ticks) <= 1_500_000,
+        );
+    }
     Ok(read)
 }
 
@@ -175,6 +201,19 @@ impl Read {
             "encounterCheats": null,
         })
     }
+}
+
+impl Context {
+    fn hand_unselected(&self) -> bool {
+        self.field_candidates.selected_card.is_none()
+            && !self.field_candidates.cards.is_empty()
+            && self.screen_allows_choice != Some(false)
+            && self.field_candidates.cards.iter().all(|card| {
+                card.checked_candidate == Some(false)
+                    || (card.checked_candidate.is_none() && self.screen_allows_choice == Some(true))
+            })
+    }
+
 }
 
 fn school(id: u32) -> Option<MagicSchool> {
@@ -349,7 +388,7 @@ fn observed_control(ctx: &Context, card: &Card) -> bool {
             .count()
             == 1
         && card.spell_id != 0
-        && card.checked_candidate == Some(false)
+        && ctx.hand_unselected()
         && card.castable_candidate == Some(true)
         && card.grayed_candidate == Some(false)
 }
@@ -870,6 +909,28 @@ mod tests {
                 "Controls": [{"Index": 1, "Visible": true, "Enabled": true}]
             }
         })
+    }
+
+    #[test]
+    fn paired_prompt_resolves_missing_selection_for_only_its_own_hand() {
+        let mut raw = planning_read(json!(true));
+        raw["CombatContext"]["FieldCandidates"]["Cards"][0]["CheckedCandidate"] = Value::Null;
+        raw["SelectionPrompt"] = json!({
+            "Mode":"select-discard", "Duel":"duel", "Round":1, "Wizard":"wizard",
+            "TreeUtcTicks":1, "FrameUtcTicks":1
+        });
+        assert!(forecast(&parse(&raw).unwrap())["proposal"].is_object());
+        for (field, value) in [
+            ("Mode", json!("enchant-target")), ("Mode", json!("combatant-target")),
+            ("Mode", json!("hover")), ("TreeUtcTicks", json!(2)), ("FrameUtcTicks", json!(1_500_002)),
+            ("Round", json!(2)), ("Duel", json!("other")), ("Wizard", json!("enemy")),
+        ] {
+            let mut other = raw.clone();
+            other["SelectionPrompt"][field] = value;
+            assert!(forecast(&parse(&other).unwrap())["proposal"].is_null(), "{field}");
+        }
+        raw["CombatContext"]["FieldCandidates"]["Cards"][0]["CheckedCandidate"] = json!(true);
+        assert!(forecast(&parse(&raw).unwrap())["proposal"].is_null());
     }
 
     #[test]

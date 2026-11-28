@@ -138,7 +138,7 @@ internal static class W101LiveCombatFactAdapter
             } ||
             snapshot.EncounterId != duelId ||
             snapshot.Round != duel.Round ||
-            !W101CombatRuntime.ValidCandidates(context) ||
+            !W101CombatRuntime.ValidCandidates(context) || !W101CombatSelectionPrompt.CanChoose(context) ||
             fields.Rejected.Length > 0)
         {
             return false;

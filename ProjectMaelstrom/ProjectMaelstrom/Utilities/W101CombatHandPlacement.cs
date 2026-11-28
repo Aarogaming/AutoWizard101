@@ -2,13 +2,13 @@ namespace ProjectMaelstrom.Utilities;
 
 internal sealed record W101VisibleHandCard(int SlotFromRight, Rectangle Bounds);
 internal sealed record W101VisibleHand(string State, int ExpectedCards, W101VisibleHandCard[] Cards, Rectangle? Pass = null,
-    Rectangle? Flee = null, Rectangle? HoverPreview = null, int? HoverSlotFromRight = null);
+    Rectangle? Flee = null, Rectangle? HoverPreview = null, int? HoverSlotFromRight = null, string? SelectionMode = null);
 
 /// <summary>Visual calibration for the unselected hand. Observed card edges
 /// stay in the source image's coordinate space and carry no action authority.</summary>
 internal static class W101CombatHandPlacement
 {
-    internal static W101VisibleHand Read(Bitmap image, bool advisory = false, int? observedCount = null)
+    internal static W101VisibleHand Read(Bitmap image, bool advisory = false, int? observedCount = null, bool readPrompt = false)
     {
         var width = W101CombatHandAnchors.ReferenceWidth;
         var height = (int)Math.Round((double)image.Height * width / image.Width);
@@ -25,6 +25,7 @@ internal static class W101CombatHandPlacement
             Scale(bounds.Right, image.Width, width), Scale(bounds.Bottom, image.Height, height));
         return hand with
         {
+            SelectionMode = readPrompt ? W101CombatHandAnchors.ReadSelectionPrompt(scaled) : null,
             Cards = hand.Cards.Select(card => card with { Bounds = ToSource(card.Bounds) }).ToArray(),
             Pass = hand.Pass is { } pass ? ToSource(pass) : null,
             Flee = hand.Flee is { } flee ? ToSource(flee) : null,

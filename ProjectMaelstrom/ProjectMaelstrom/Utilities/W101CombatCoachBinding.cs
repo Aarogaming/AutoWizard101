@@ -7,7 +7,7 @@ internal sealed record W101CoachBoundCard(string SubjectId, int SlotFromRight, s
 internal sealed record W101CoachHandInstance(string SubjectId, bool Enabled);
 internal sealed record W101CoachHandObservation(W101CoachContext Context, W101CoachHandInstance[] Instances);
 internal sealed record W101CoachBindingReview(string State, W101CoachFrame? Frame, W101CoachBoundCard[] Cards,
-    W101CoachHandObservation? Hand = null);
+    W101CoachHandObservation? Hand = null, W101CombatSelectionPrompt? SelectionPrompt = null);
 
 /// <summary>Pairs one visual hand with one combat observation for advisory rendering.
 /// The game can use the same template in several slots, so the bind uses its observed spell instance.</summary>
@@ -25,7 +25,7 @@ internal static class W101CombatCoachBinding
 
     internal static W101CoachBindingReview Bind(W101CombatUiContext? context, W101VisibleHand imageHand,
         Size imageSize, string wizardOwner, string snapshot, string imageHash, long observationMs, long imageMs,
-        bool allowPartial = false, bool allowHover = false)
+        bool allowPartial = false, bool allowHover = false, bool recordedReview = false)
     {
         static W101CoachBindingReview Withhold(string state) => new(state, null, []);
         if (observationMs < 0 || imageMs < 0 || Math.Abs(imageMs - observationMs) > MaximumPairSkewMs)
@@ -33,7 +33,7 @@ internal static class W101CombatCoachBinding
         if (context is not { PlanningVisible: true, HandVisible: true, Controls.Length: > 0 and <= 64,
                 DuelCandidates: { Status: "matched", Phase: "planning", Round: > 0, DuelId: { } duelId } duel,
                 FieldCandidates: { } fields } || context.Controls.Any(control => control is null) ||
-            !W101CombatRuntime.ValidCandidates(context))
+            !(recordedReview ? W101CombatRuntime.ValidReviewCandidates(context) : W101CombatRuntime.ValidCandidates(context)))
             return Withhold("planning-duel-unconfirmed");
         if (fields.Participants.Count(participant => participant.OwnerId == wizardOwner &&
                 participant is { IsPlayer: true, Health: > 0, HealthHidden: false }) != 1 ||
@@ -56,7 +56,7 @@ internal static class W101CombatCoachBinding
             row.Select(control => control.Name).Distinct().Count() != row.Length ||
             row.Any(control => !TryRectangle(control.RawRectangle, out _)))
             return Withhold("full-observed-hand-unconfirmed");
-        if (fields.Cards.Any(card => card.SpellId == 0 || card.CheckedCandidate != false) ||
+        if (!W101CombatSelectionPrompt.CanChoose(context) || fields.Cards.Any(card => card.SpellId == 0) ||
             fields.Cards.Select(card => card.SpellId).Distinct().Count() != decodedControls.Count)
             return Withhold("spell-instance-or-selection-unconfirmed");
 
@@ -123,11 +123,16 @@ internal static class W101CombatCoachBinding
             review = new("incomplete-recorded-tree", null, []);
         else
         {
-            review = Bind(tree.CombatContext, W101CombatHandPlacement.Read(image), image.Size, owner, snapshot,
+            var hand = W101CombatHandPlacement.Read(image, readPrompt: true);
+            var scene = tree.CombatContext;
+            if (scene is not null)
+                scene = scene with { ScreenPrompt = W101CombatSelectionPrompt.Pair(hand.SelectionMode, scene, owner,
+                    tree.StatesObservedUtcTicks, imageUtcTicks) };
+            review = Bind(scene, hand, image.Size, owner, snapshot,
                 Convert.ToHexString(imageDigest), tree.ObservedUtcTicks / TimeSpan.TicksPerMillisecond,
-                imageUtcTicks / TimeSpan.TicksPerMillisecond);
+                imageUtcTicks / TimeSpan.TicksPerMillisecond, recordedReview: true);
             if (review.State is "full-visual-hand-unconfirmed" or "full-observed-hand-unconfirmed" or "card-row-geometry-disagrees" &&
-                tree.CombatContext is { } context && ReadHandRow(context) is { Length: >= 3 and <= 12 } row)
+                scene is { } context && ReadHandRow(context) is { Length: >= 3 and <= 12 } row)
             {
                 var expansive = W101CombatHandPlacement.Read(image, advisory: true, observedCount: row.Length);
                 // Review can mark a visible subset when the complete backend row and its
@@ -135,15 +140,16 @@ internal static class W101CombatCoachBinding
                 if (expansive.State == "aligned")
                     review = Bind(context, expansive, image.Size, owner, snapshot, Convert.ToHexString(imageDigest),
                         tree.ObservedUtcTicks / TimeSpan.TicksPerMillisecond, imageUtcTicks / TimeSpan.TicksPerMillisecond,
-                        allowPartial: true, allowHover: true);
+                        allowPartial: true, allowHover: true, recordedReview: true);
             }
             if (review.Frame is { } frame)
                 review = review with { Frame = frame with { SourceUtcTicks = tree.ObservedUtcTicks } };
             if (review.State is "bound" or "full-visual-hand-unconfirmed" or "card-row-geometry-disagrees" or
-                "expanded-card-unconfirmed" && tree.CombatContext is { } planning)
+                "expanded-card-unconfirmed" && scene is { } planning)
                 review = review with { Hand = ReadInstances(planning, new(snapshot, owner,
                     planning.DuelCandidates!.DuelId!, planning.DuelCandidates.Round!.Value,
                     tree.ObservedUtcTicks / TimeSpan.TicksPerMillisecond)) };
+            review = review with { SelectionPrompt = scene?.ScreenPrompt };
         }
         using var report = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         JsonSerializer.Serialize(report, review, ReportJson);
@@ -163,7 +169,7 @@ internal static class W101CombatCoachBinding
     {
         if (ReadHandRow(context) is not { Length: >= 3 and <= 12 } row ||
             context.FieldCandidates is not { } fields || fields.Cards.Length != row.Length ||
-            fields.Cards.Any(card => card.SpellId == 0 || card.CheckedCandidate != false) ||
+            !W101CombatSelectionPrompt.CanChoose(context) || fields.Cards.Any(card => card.SpellId == 0) ||
             fields.Cards.Select(card => card.SpellId).Distinct().Count() != row.Length ||
             !fields.Cards.Select(card => card.ControlIndex).ToHashSet().SetEquals(row.Select(control => control.Index)))
             return null;

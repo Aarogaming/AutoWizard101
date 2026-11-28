@@ -35,7 +35,13 @@ internal static class W101CombatRuntime
     internal const string DuelReaderSha256 = "6d3122d2d01399e9c3515ce91fcaf6d3bdf9846b16d0927928e71218238971b9";
     private static readonly string[] PipNames = ["generic", "power", "balance", "death", "fire", "ice", "life", "myth", "storm", "shadow"];
 
-    internal static bool ValidCandidates(W101CombatUiContext context)
+    internal static bool ValidCandidates(W101CombatUiContext context) => ValidateFields(context, false);
+
+    // A recorded candidate can be compared to pixels without qualifying the layout for input.
+    internal static bool ValidReviewCandidates(W101CombatUiContext context) =>
+        ValidateFields(context, context.ScreenPrompt is { Mode: W101CombatSelectionPrompt.Choose });
+
+    private static bool ValidateFields(W101CombatUiContext context, bool reviewDraft)
     {
         var fields = context.FieldCandidates;
         if (fields is null) return context.DuelCandidates is null;
@@ -45,7 +51,9 @@ internal static class W101CombatRuntime
             return fields is { SchemaVersion: 1, Qualification: "source-layout-only", MetadataQualified: false,
                 Phase: null, Round: null, SelectedCard: null, BytesRead: 0, ReadCalls: 0,
                 Cards.Length: 0, Participants.Length: 0, Rejected.Length: 0, ParticipantIdentities: null or { Length: 0 } };
-        if (fields.SchemaVersion != 1 || fields.LayoutId != "deimos-development-df2283f" ||
+        var recognizedLayout = fields.LayoutId == "deimos-development-df2283f" ||
+            reviewDraft && fields.LayoutId == "deimos-12fe6958-draft";
+        if (fields.SchemaVersion != 1 || !recognizedLayout ||
             fields.Qualification != "source-layout-only" || fields.MetadataQualified != false || fields.Phase != null ||
             fields.Round != null || fields.SelectedCard != null || fields.BytesRead is < 0 or > 65536 ||
             fields.ReadCalls is < 0 or > 768 || fields.Cards is not { Length: <= 16 } ||

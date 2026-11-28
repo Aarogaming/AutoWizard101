@@ -24,7 +24,11 @@ internal sealed record W101CombatUiControl(int Index, int? Parent, string Name, 
 internal sealed record W101CombatUiContext(int SchemaVersion, string Qualification, string GeometrySpace,
     bool? MetadataQualified, bool? CastabilityKnown, bool? PlanningVisible, bool? HandVisible, W101CombatUiControl[] Controls,
     W101CombatFieldCandidates? FieldCandidates = null, W101CombatDuelCandidates? DuelCandidates = null,
-    W101CombatDuelContinuityCandidate? DuelContinuityCandidate = null);
+    W101CombatDuelContinuityCandidate? DuelContinuityCandidate = null)
+{
+    // Set exclusively by the paired screen reader. Tree deserialization cannot supply this fact.
+    internal W101CombatSelectionPrompt? ScreenPrompt { get; init; }
+}
 internal sealed record W101UiTreeResult(int SchemaVersion, string RunId, string Operation, string SourceSha256,
     WizwalkerTarget Target, string Status, string Code, bool? Loading, Dictionary<string, bool?> States,
     long ObservedUtcTicks, long StatesObservedUtcTicks, int DurationMs, bool CleanupConfirmed, bool HookRestored,

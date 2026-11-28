@@ -38,7 +38,7 @@ internal static class W101LiveBattlePlanning
 
         var livingEnemies = fields.Participants.Where(participant => participant.OwnerId != wizard && participant.Health > 0).ToArray();
         var enemies = livingEnemies.Select(participant => participant.Health!.Value).ToArray();
-        if (enemies.Length == 0 || fields.Cards.Any(card => card.SpellId == 0 || card.CheckedCandidate != false) ||
+        if (enemies.Length == 0 || !W101CombatSelectionPrompt.CanChoose(context) || fields.Cards.Any(card => card.SpellId == 0) ||
             fields.Cards.Select(card => card.SpellId).Distinct().Count() != fields.Cards.Length)
             return null;
 

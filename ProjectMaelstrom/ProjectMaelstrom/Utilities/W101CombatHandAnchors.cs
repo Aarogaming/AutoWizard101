@@ -18,6 +18,35 @@ internal static class W101CombatHandAnchors
     private static readonly Glyph CueLeft = Cue.Slice(0, 75);
     private static readonly Glyph CueRight = Cue.Slice(75, 76);
 
+    // The visible suffix survives a card covering the left side of the enchantment instruction.
+    private static readonly Glyph Enchant = new(109, 13, true, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAABAAQAAAAgAAAAEAAAIAAAAIAAAY8BvznHHCe8xj3/jjnASKJkAQB2xqWZImSZBlAIgiRIeBJQYgkSXIkAAgEIUIEjCnIkSRJggQA0WBpi4AtLVGTJEmWAABEGMIAwCACEAAgIQAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==");
+    private static readonly Glyph Target = new(192, 14, true, W101LiveBattleTargetVisuals.CueMask);
+    private static readonly Glyph SelectWord = new(49, 8, true, "AAAeMAMACAAGeAAgeAYE/Dj2YBbwpknCQCQAK9IEgEgAEiQEAJFgJ0mSBMKAhxPnBA==");
+    private static readonly Glyph DiscardWord = new(56, 8, true, "AAA/AQAAGAQAWwAAABweA7ExxigPjAahDWF5C0QEIQkhCUlEBCGhIAnJxIYxISEJmYTDHznnAc4=");
+    private static readonly Glyph SmallSelect = SmallWindowCue.Slice(22, 60);
+    private static readonly Glyph SmallDiscard = SmallWindowCue.Slice(116, 65);
+
+    internal static string? ReadSelectionPrompt(Bitmap image)
+    {
+        var y = (image.Height - 690) / 2;
+        // Both phrases must survive hover. Neither mouse icon is required.
+        bool choosing = Pair(SelectWord, DiscardWord, new(557, 281 + y, 53, 47), 82) ||
+            Pair(SmallSelect, SmallDiscard, new(557, 292 + y, 27, 26), 94);
+        bool enchanting = Find(image, Enchant, new(608, 277 + y, 59, 55), .53) is not null;
+        bool targeting = Find(image, Target, new(525, 277 + y, 53, 55), .54) is not null;
+        return (choosing, enchanting, targeting) switch
+        {
+            (true, false, false) => W101CombatSelectionPrompt.Choose,
+            (false, true, false) => W101CombatSelectionPrompt.Enchant,
+            (false, false, true) => W101CombatSelectionPrompt.Target,
+            _ => null
+        };
+
+        bool Pair(Glyph left, Glyph right, Rectangle search, int distance) =>
+            Find(image, left, search, .55) is { } first &&
+            Find(image, right, new(first.X + distance - 2, first.Y - 1, 5, 3), .55) is not null;
+    }
+
     internal static W101CombatHandAnchor[] Read(Bitmap image, bool advisory = false)
     {
         var y = (image.Height - 690) / 2;

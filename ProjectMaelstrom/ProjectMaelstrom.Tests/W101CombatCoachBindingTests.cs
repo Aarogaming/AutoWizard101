@@ -40,6 +40,36 @@ public sealed class W101CombatCoachBindingTests
         W101CombatCoachBinding.Bind(context, hand ?? ImageHand, new(1280, 720), owner, "snapshot", "image", 4000, photoTime);
 
     [Fact]
+    public void RecordedDraftRequiresAPairedChoosePromptAndTheUsualFieldChecks()
+    {
+        var context = Context(41, 42, 43);
+        var fields = context.FieldCandidates! with { LayoutId = "deimos-12fe6958-draft" };
+        context = context with { FieldCandidates = fields };
+        var prompt = W101CombatSelectionPrompt.Pair(W101CombatSelectionPrompt.Choose, context, "17", 100, 101);
+        Assert.NotNull(prompt);
+        Assert.False(W101CombatRuntime.ValidReviewCandidates(context));
+        context = context with { ScreenPrompt = prompt };
+        Assert.True(W101CombatRuntime.ValidReviewCandidates(context));
+        Assert.False(W101CombatRuntime.ValidCandidates(context));
+        Assert.Equal("planning-duel-unconfirmed", Bind(context).State);
+        Assert.False(W101CombatRuntime.ValidReviewCandidates(context with
+        {
+            FieldCandidates = fields with { LayoutId = "unreviewed" }
+        }));
+        Assert.False(W101CombatRuntime.ValidReviewCandidates(context with
+        {
+            FieldCandidates = fields with { Cards = [fields.Cards[0] with { Accuracy = 101 }, .. fields.Cards[1..]] }
+        }));
+        Assert.Null(W101CombatSelectionPrompt.Pair(W101CombatSelectionPrompt.Choose, context, "18", 100, 101));
+        Assert.Null(W101CombatSelectionPrompt.Pair(W101CombatSelectionPrompt.Choose, context, "17", 100, 1_500_101));
+        Assert.False(W101CombatSelectionPrompt.CanChoose(context with { ScreenPrompt = prompt! with { Round = 3 } }));
+        Assert.False(W101CombatSelectionPrompt.CanChoose(context with
+        {
+            FieldCandidates = fields with { Cards = [fields.Cards[0] with { CheckedCandidate = true }, .. fields.Cards[1..]] }
+        }));
+    }
+
+    [Fact]
     public void DistinguishesDuplicateTemplatesAndUsesTheCurrentPhysicalSlot()
     {
         var fields = Context(41, 42, 43);
