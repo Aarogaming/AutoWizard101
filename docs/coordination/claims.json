@@ -6,6 +6,79 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-PASSIVE-TEAM-WAIT-01",
+      "workstream_id": "W101-QUESTS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Commit 3d6c2aca passed its full native commit tests. The 47 focused checks and the existing native replay verified a two-hour synthetic wait, cancellation and a pending Harbor recording. No live party landing or input.",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/RoutineGraph.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/Routines/w101-wait-for-quest-party.json",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/PassiveRoutineWaitTests.cs",
+        "docs/ROUTINE_GRAPHS.md"
+      ],
+      "notes": "Add an explicit passive single-condition wait to the existing graph runner and exercise delayed party arrival offline. No input and no changes to existing active graph budgets."
+    },
+    {
+      "task_id": "W101-PARTY-QUEST-REPLAY-01",
+      "workstream_id": "W101-QUESTS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Commit fc455800 passed the native commit tests and offline project checks. The 25 visual cases, 49 Night Orb raw planning reads and 24 roster orders are documented in W101-PARTY-QUEST-REPLAY-01.md. Party casting is still unqualified.",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/TeamUp/queue-waiting.png",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101TeamUpWaitingReplayTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/TeamUp/before-queue.png",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/TeamUp/in-queue.png",
+        "docs/coordination/results/W101-PARTY-QUEST-REPLAY-01.md"
+      ],
+      "notes": "Extract a reusable waiting badge from the saved Harbor session and test it through the existing native frame search. Replay recorded Night Orb rosters with the Rust coach. Offline only."
+    },
+    {
+      "task_id": "W101-BATTLE-RESCUE-OWNER-02",
+      "workstream_id": "W101-COMBAT",
+      "owner": "rescue_conditions",
+      "state": "released",
+      "release_note": "Commit a4c51c45 passed its native and encoding gates. The input owner, canonical target and permitted actions were checked offline. No combat input was sent.",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101BattleRescue.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatInput.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDanceMenuInput.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101BattleRescueTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatInputTests.cs"
+      ],
+      "notes": "Verify exact rescue operation owner, canonical target and action scope through the existing turn input path. Preserve existing menu and visit callers; no unrelated working changes are included."
+    },
+    {
+      "task_id": "W101-QUEST-BATTLE-CREDIT-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Commit b43ea9f9 passed its Rust, native and encoding gates. The focused integration run passed 232 tests. Evidence in docs/coordination/results/W101-HAND-SELECTION-PROMPT-01.md and .local/quest-battle-prompt-repair/integration.trx.",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101FullDispatcherDungeonReplayTests.cs",
+        "crates/maelstrom-w101/src/progression_supervisor.rs"
+      ],
+      "notes": "Coordinator delegates these files and the dispatcher and conductor from QUEST-GUIDANCE-DATA-01 to rescue_packs for observed counted objective credit, with offline replays."
+    },
+    {
+      "task_id": "W101-HAND-SELECTION-PROMPT-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Commit 64e591f7 passed Rust, native, board and claim gates. Read-only replay produced 69 proposals in 13 recorded rounds and four proposals in the independent holdout. Geometry matched the recommended instance on one of four sampled full frames. See docs/coordination/results/W101-HAND-SELECTION-PROMPT-01.md. No live cast.",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatSelectionPrompt.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveBattleTargetVisuals.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveCombatFactAdapter.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatSelectionPromptTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/Combat/selection-instructions.png",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveBattlePlanning.cs",
+        "docs/coordination/results/W101-HAND-SELECTION-PROMPT-01.md"
+      ],
+      "notes": "Pair on-screen prompt with one observation. Existing root BATTLE-PREDICTION-01 and W101-COMBAT-HOVER-ADVISORY-01 cover the live reader, anchors, coach binding and forecast. Replay calibration, independent holdout and conflict cases. No live cast before owner notification."
+    },
+    {
       "task_id": "W101-SOLO-HAND-ART-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",

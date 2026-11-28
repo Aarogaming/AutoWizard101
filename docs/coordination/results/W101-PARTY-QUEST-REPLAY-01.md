@@ -22,6 +22,8 @@ To reproduce a single offline search, place the following request in the reposit
 
 Associate a visible badge with a particular quest only after the named confirmation has been observed for the same client and activity. While the badge persists, the quest can stay pending without sending another request. Losing sight of it calls for a new observation. A named dungeon landing and another living player on Luke's side are separate facts. An unrelated quest, a loading screen, or a missing badge cannot establish them.
 
+The same native frame search can cross-check the word using `"text": "WAITING"`, `"contrast": "yellow-text"` and `"panes": [3]`. OCR found it at 46 and 65 seconds and in the 75%-size copy. It returned missing before queueing and with the label digitally covered. The template matcher also returned missing when either the icon or the label was covered. Both methods still rely on the same screen.
+
 ## Offline results
 
 * The native saved-frame search found the badge in all 10 held-out Harbor waiting frames. It returned missing for all five Harbor frames before or during confirmation and all seven frames from the separate Night Orb and raid recordings. It located the badge after a simulated move and at 75% and 125% scale. The 25 input requests and native receipts are retained in `.local/offline-team-up-quest-review-20261128`. The calibration frame was excluded from these counts. The checked-in regression uses small HUD crops from 42 and 65 seconds and the same matcher.
@@ -31,3 +33,9 @@ Associate a visible badge with a particular quest only after the named confirmat
 The per-case results and recording hashes are in `.local/offline-team-up-quest-review-20261128/evidence.json`, and the 24 target permutations are in `roster-replay.json` in that directory. The focused native command used `--filter "FullyQualifiedName~W101TeamUpWaitingReplayTests|FullyQualifiedName~SavedFrameSearchTests"` and passed 13 tests. The shared test checkout needed its existing focused-build exclusion for the Diego and quest-travel test sources, both of which fail to compile against their current neighboring files.
 
 **What this evidence does not prove.** The Harbor clip ends in the queue. No recorded transition connects it to a matching party, a dungeon landing, or a completed fight. An independent positive queue recording at another native UI scale and an end-to-end group recording would extend coverage. This work ran offline.
+
+## Applying the findings to Detolli
+
+The Polaris pack in commit `f582c6f4` lists Sunken Tower under Forlorn Tayg and registers Detolli with an empty cheat list. Treat that list as missing encounter knowledge. A quest guide places a Scorcher fight before the boss, so the scheduler needs to check the journal after each battle before granting the charm objective. [Polaris quest sequence](https://wizard101folio.com/polaris-quest-tree/)
+
+A player guide and a recorded solo run both report that Detolli puts Fuel on a late entrant. The guide also reports a boss reaction to blades and periodic Scorcher summons. These are candidates for offline stress tests. Confirm the trigger, target and effect on a current-build recording before promoting any rule. The earlier Night Orb Wild Blade advice belongs to that hand and opponent. [Detolli encounter guide](https://walkthroughwizard.com/all-posts/mmorpgs/wizard101/wizard101-dungeons-and-cheating-boss-guides/wizard101-the-cheating-bosses-of-polaris/) · [Recorded Detolli run and player notes](https://www.youtube.com/watch?v=f0UTytTSVLY)
