@@ -285,6 +285,10 @@ internal sealed class MaelstromCapabilityRouter
             (req, borrow, _, _) => Task.FromResult(RouteEvaluateAutopilotTick(req, borrow)));
 
         Registry.Register(
+            new("estate.plan-tapestry", "Housing", false, "Plan housing Tapestry fast-travel and Castle Magic trigger dispatch via Rust CastleMagicAndEstateOrchestrator FFI."),
+            (req, borrow, _, _) => Task.FromResult(RoutePlanEstateTapestry(req, borrow)));
+
+        Registry.Register(
             new("fishing.detect-splash", "Minigame", false, "Run Goertzel spectral + RMS fishing bobber splash detection over PCM float32 audio samples via Rust FFI."),
             (req, borrow, _, _) => Task.FromResult(RouteDetectFishingSplash(req, borrow)));
 
@@ -794,6 +798,26 @@ internal sealed class MaelstromCapabilityRouter
             });
         }
         return new(ok, req.Capability, ok ? "evaluated-autopilot-tick" : "autopilot-tick-eval-failed", _hub.Borrow(), decJson);
+    }
+
+    private CapabilityOutcome RoutePlanEstateTapestry(CapabilityRequest req, DataBorrow borrow)
+    {
+        string rawReq = string.IsNullOrWhiteSpace(req.CombatTurnRequestJson)
+            ? "{}"
+            : req.CombatTurnRequestJson!;
+        string planJson = MaelstromRustBridge.PlanEstateTapestryJson(rawReq);
+        bool ok = !string.IsNullOrWhiteSpace(planJson) && !planJson.Contains("\"error\"", StringComparison.Ordinal);
+        if (ok)
+        {
+            _hub.PublishActions(a => a with
+            {
+                LastReceiptAction = req.Capability,
+                LastReceiptAccepted = true,
+                LastReceiptReleased = true,
+                LastReceiptSummary = "planned-estate-tapestry",
+            });
+        }
+        return new(ok, req.Capability, ok ? "planned-estate-tapestry" : "estate-tapestry-plan-failed", _hub.Borrow(), planJson);
     }
 
     private CapabilityOutcome RouteDetectFishingSplash(CapabilityRequest req, DataBorrow borrow)

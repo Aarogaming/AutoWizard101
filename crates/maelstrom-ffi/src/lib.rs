@@ -1689,6 +1689,157 @@ pub unsafe extern "C" fn maelstrom_evaluate_autopilot_tick_json(
         .unwrap_or(std::ptr::null_mut())
 }
 
+fn plan_estate_tapestry_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
+    use maelstrom_w101::castle_magic_and_estate_orchestrator::{
+        CastleMagicAndEstateOrchestrator, CastleMagicConfig, EstateZone, TapestryTeleport,
+    };
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "request must be a JSON object".to_string())?;
+
+    let goal_zone = obj
+        .get("goal_zone")
+        .and_then(|v| v.as_str())
+        .unwrap_or("BAZAAR");
+    let now_ms = obj.get("now_ms").and_then(|v| v.as_f64()).unwrap_or(1000.0);
+    let active_prompt = obj.get("active_ui_prompt_text").and_then(|v| v.as_str());
+
+    let mut orch = CastleMagicAndEstateOrchestrator::new(CastleMagicConfig::default());
+    orch.set_current_estate_zone(EstateZone::RedBarnFarmExterior);
+    orch.start();
+
+    let mut registered: Vec<TapestryTeleport> = Vec::new();
+    if let Some(arr) = obj.get("tapestries").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Ok(tp) = serde_json::from_value::<TapestryTeleport>(item.clone()) {
+                orch.add_tapestry(tp.clone());
+                registered.push(tp);
+            }
+        }
+    }
+    if registered.is_empty() {
+        for tp in [
+            TapestryTeleport::new(
+                1,
+                "Bazaar Tapestry",
+                "BAZAAR",
+                "WizardCity",
+                (4.0, 2.0, 0.0),
+            ),
+            TapestryTeleport::new(
+                2,
+                "Pet Pavilion Tapestry",
+                "PET_PAVILION",
+                "WizardCity",
+                (8.0, 2.0, 0.0),
+            ),
+            TapestryTeleport::new(
+                3,
+                "Celestia Tapestry",
+                "CELESTIA",
+                "Celestia",
+                (-4.0, 2.0, 0.0),
+            ),
+            TapestryTeleport::new(
+                4,
+                "Darkmoor Tapestry",
+                "DARKMOOR",
+                "Darkmoor",
+                (-8.0, 2.0, 0.0),
+            ),
+        ] {
+            orch.add_tapestry(tp.clone());
+            registered.push(tp);
+        }
+    }
+
+    let mut sup = DispatchSupervisor::new(OperatingMode::Normal);
+    sup.start(now_ms);
+
+    let matched = registered.iter().find(|tp| {
+        tp.destination_zone.eq_ignore_ascii_case(goal_zone)
+            || tp
+                .destination_zone
+                .to_ascii_lowercase()
+                .contains(&goal_zone.to_ascii_lowercase())
+    });
+
+    if let Some(tp) = matched {
+        let _ = orch.start_tapestry_teleport(tp.tapestry_id, now_ms);
+    }
+
+    let player_pos = obj.get("player_pos").and_then(|v| {
+        let arr = v.as_array()?;
+        if arr.len() >= 3 {
+            Some((arr[0].as_f64()?, arr[1].as_f64()?, arr[2].as_f64()?))
+        } else {
+            None
+        }
+    });
+    let receipt = orch.step(now_ms, player_pos, active_prompt, &sup, true);
+
+    if receipt.crown_blocked {
+        let out = serde_json::json!({
+            "action": "AbortCrownPrompt",
+            "key": "ESCAPE",
+            "crown_blocked": true,
+            "phase": format!("{:?}", receipt.phase),
+        });
+        return serde_json::to_string(&out).map_err(|e| e.to_string());
+    }
+
+    if let Some(tp) = matched {
+        let out = serde_json::json!({
+            "action": "UseTapestryTeleport",
+            "tapestry_id": tp.tapestry_id,
+            "tapestry_name": tp.name,
+            "destination_zone": tp.destination_zone,
+            "world": tp.world,
+            "position": tp.position,
+            "key": "X",
+            "crown_blocked": false,
+            "estate_zone": orch.current_estate_zone().as_str(),
+            "phase": format!("{:?}", receipt.phase),
+        });
+        return serde_json::to_string(&out).map_err(|e| e.to_string());
+    }
+
+    let out = serde_json::json!({
+        "action": "NoMatchingTapestry",
+        "goal_zone": goal_zone,
+        "crown_blocked": false,
+        "tapestry_count": orch.tapestry_count(),
+    });
+    serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
+/// Plans Castle Magic estate tapestry fast-travel (Red Barn Farm -> Bazaar/Pet Pavilion/Worlds)
+/// via `CastleMagicAndEstateOrchestrator` over JSON (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_plan_estate_tapestry_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match plan_estate_tapestry_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 fn detect_fishing_splash_from_json(raw: &str) -> Result<String, String> {
     use maelstrom_w101::minigame_and_fishing_bridge::{
         detect_fishing_splash, FishingSplashDetectRequest,
@@ -2852,6 +3003,18 @@ mod tests {
             assert!(
                 auto_out.contains("SwapDeckProfile") && auto_out.contains("BossFeint"),
                 "expected AutopilotOrchestrator BossFeint counter-deck swap: {auto_out}"
+            );
+
+            // Castle Magic / Housing Tapestry fast-travel FFI export
+            let tap_req = serde_json::json!({ "goal_zone": "BAZAAR" });
+            let tap_cstr = CString::new(tap_req.to_string()).unwrap();
+            let tap_ptr = maelstrom_plan_estate_tapestry_json(tap_cstr.as_ptr());
+            assert!(!tap_ptr.is_null());
+            let tap_out = CStr::from_ptr(tap_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(tap_ptr);
+            assert!(
+                tap_out.contains("UseTapestryTeleport") && tap_out.contains("Bazaar Tapestry"),
+                "expected Bazaar Tapestry teleport plan: {tap_out}"
             );
 
             maelstrom_destroy(h);

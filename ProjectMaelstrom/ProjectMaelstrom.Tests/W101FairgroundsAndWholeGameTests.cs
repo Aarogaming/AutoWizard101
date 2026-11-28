@@ -195,4 +195,111 @@ public sealed class W101FairgroundsAndWholeGameTests : IDisposable
         Assert.Equal(1, fairgroundsRuns);
         Assert.Equal(1, sideRuns);
     }
+
+    [Fact]
+    public async Task WholeGameConductorComposesTapestryDeckApplyChestFishingFairgroundsAndDailyCircuit()
+    {
+        using var hub = new MaelstromDataHub();
+        var router = new MaelstromCapabilityRouter(hub);
+        Assert.Contains("estate.plan-tapestry", router.Registry.List().Select(d => d.Name));
+
+        // 1. Estate Tapestry fast-travel planning + Crown Shop blocking
+        var bazaarTap = await W101WholeGameConductor.PlanEstateTapestryAsync(router, "BAZAAR");
+        Assert.True(bazaarTap.Executed);
+        string tapJson = Assert.IsType<string>(bazaarTap.Payload);
+        Assert.Contains("UseTapestryTeleport", tapJson);
+        Assert.Contains("Bazaar Tapestry", tapJson);
+
+        var crownTap = await W101WholeGameConductor.PlanEstateTapestryAsync(router, "BAZAAR", "Unlock Castle Magic slot for 250 Crowns?");
+        Assert.True(crownTap.Executed);
+        Assert.Contains("AbortCrownPrompt", Assert.IsType<string>(crownTap.Payload));
+
+        // 2. Compose real W101AutopilotOperation across BossFeint DeckSynthesis, SilverChest (ShockALock reward),
+        //    Fishing (reward), and Fairgrounds (SorceryStones reward) via W101WholeGameConductor!
+        double clock = 40_000;
+        long ticks = 500;
+        int chestObs = 0, fishObs = 0, fgObs = 0;
+
+        string BuildComposedTick(int tick) => tick switch
+        {
+            0 => JsonSerializer.Serialize(new { snapshot = new { wizard_level = 30, wizard_school = "Fire", active_boss_name = "Luska Charmbeak", active_deck_tag = "MobAoE", is_safe_from_mobs = true } }),
+            1 => JsonSerializer.Serialize(new { snapshot = new { silver_chest_active = true, current_zone = "UNICORN_WAY", is_safe_from_mobs = true } }),
+            2 => JsonSerializer.Serialize(new { snapshot = new { fishing_pond_active = true, current_energy = 50, max_energy = 100, current_zone = "COMMONS", is_safe_from_mobs = true } }),
+            3 => JsonSerializer.Serialize(new { snapshot = new { fairgrounds_game_active = "SorceryStones", current_zone = "PET_PAVILION", is_safe_from_mobs = true } }),
+            _ => JsonSerializer.Serialize(new { snapshot = new { wizard_level = 30, wizard_school = "Fire", gear_damage_bonus = 0.50, has_feint_trained = true, has_sky_iron_hasta = true, is_safe_from_mobs = true } }),
+        };
+
+        var bindings = new W101WholeGameBindings(
+            _target,
+            _ => true,
+            () => 1u,
+            (_, _) => true,
+            hub,
+            router,
+            (_, key, _, _) => Task.FromResult(new RoutineReceipt("k-" + key, key, clock += 10, true, true)),
+            (_, rect, _, _) => Task.FromResult(new RoutineReceipt("c", "click", clock += 10, true, true)),
+            (_, wp, _, _, _) => Task.FromResult(new W101WaypointStepResult(true, false, false, true, new("COMMONS", wp.X, wp.Y, wp.Z, 0, 1, false))),
+            () => clock,
+            () => DateTime.UtcNow.Ticks,
+            (_, _) => Task.CompletedTask,
+            ObserveSilverChestUi: (_, _) =>
+            {
+                chestObs++;
+                return Task.FromResult(new W101SilverChestSnapshot($"sc-{++ticks}", ticks, true, ChestUiOpen: false, RewardDialogOpen: chestObs == 1));
+            },
+            ObserveFishingPond: (_, _) =>
+            {
+                fishObs++;
+                return Task.FromResult(new W101FishingSnapshot(
+                    $"fs-{++ticks}",
+                    ticks,
+                    true,
+                    CurrentEnergy: fishObs == 1 ? 47 : 0,
+                    LureArmed: true,
+                    WaitingForBite: false,
+                    RewardDialogOpen: fishObs == 1));
+            },
+            ObserveFairgroundsGame: (_, _) =>
+            {
+                fgObs++;
+                return Task.FromResult(new W101FairgroundsMinigameSnapshot($"fg-{++ticks}", ticks, true, "SorceryStones", RewardDialogOpen: true));
+            },
+            OverrideTickRequestJson: BuildComposedTick);
+
+        await using var scheduler = new OperationScheduler(_tempDir, Path.Combine(_tempDir, "locks-conductor"));
+        var autoJob = W101WholeGameConductor.ComposeAutopilotJob(bindings, enableActions: true, new W101AutopilotOptions(MaxTicksPerRun: 8));
+        var autoOut = await scheduler.Submit(autoJob.Request, autoJob.Execute).Completion;
+
+        Assert.Equal(OperationState.Completed, autoOut.State);
+        Assert.Equal("autopilot-idle-ready", autoOut.Message);
+        Assert.Equal("BossFeint", hub.Borrow().IntentDomain?.TargetDeckTag);
+        Assert.Equal(2, chestObs);
+        Assert.Equal(2, fishObs);
+        Assert.Equal(1, fgObs);
+
+        // 3. Compose DailyCircuitJob through the exact same W101WholeGameBindings
+        string dailyReq = JsonSerializer.Serialize(new
+        {
+            wizards = new object[]
+            {
+                new
+                {
+                    slot_index = 0,
+                    wizard_name = "WholeGameWizard",
+                    is_active_slot = true,
+                    current_energy = 140,
+                    max_energy = 140,
+                    has_energy_gear_set = true,
+                    is_energy_gear_equipped = false,
+                    has_blacksmiths_fjord = true,
+                    forge_ready = true,
+                    current_amber = 12,
+                },
+            },
+        });
+        var dailyJob = W101WholeGameConductor.ComposeDailyCircuitJob(bindings, enableActions: true, dailyReq);
+        var dailyOut = await scheduler.Submit(dailyJob.Request, dailyJob.Execute).Completion;
+        Assert.Equal(OperationState.Completed, dailyOut.State);
+        Assert.Equal("daily-circuit-completed", dailyOut.Message);
+    }
 }
