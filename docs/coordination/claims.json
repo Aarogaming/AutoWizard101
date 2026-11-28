@@ -6,6 +6,15 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "MAELSTROM-DECISION-PERFORMANCE-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 3000 deck previews, 5000 native policy calls, and 390 timed combat replays. Timing and differing committed/research choices in docs/coordination/results/MAELSTROM-PROJECT-PERFORMANCE-20261128.md.",
+      "owned_paths": ["docs/coordination/results/MAELSTROM-PROJECT-PERFORMANCE-20261128.md"],
+      "notes": "Time native job-card eligibility, Rust priority arbitration and committed versus offline historical-loss combat reasoning; explain selection and recovery using actual callers. Offline report supplement."
+    },
+    {
       "task_id": "W101-AUTOPILOT-POTION-OUTCOME-01",
       "workstream_id": "W101-QUESTS",
       "owner": "root",
