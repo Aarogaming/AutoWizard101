@@ -8,6 +8,16 @@ namespace ProjectMaelstrom.Tests;
 public sealed class MaelstromCardArtTests
 {
     [Fact]
+    public void ThumbnailSearchIncludesInterveningWidthsAtTheSameAspectRatio()
+    {
+        var sizes = MaelstromVision.HandArtSearchSizes(new(44, 33), 1282).ToArray();
+        Assert.Contains(new Size(26, 20), sizes);
+        Assert.Equal(sizes.Distinct().Count(), sizes.Length);
+        Assert.Equal(Enumerable.Range(sizes[0].Width, 33 - sizes[0].Width),
+            sizes.Where(s => s.Width <= 32).Select(s => s.Width).Distinct());
+    }
+
+    [Fact]
     public void CatalogPreservesAmbiguousVariantsAndUnknownVisualNames()
     {
         var json = """
@@ -21,6 +31,25 @@ public sealed class MaelstromCardArtTests
             [pixie, pixie with { VisualName = "Unknown" }]), stream);
         Assert.Equal(2, report.Cards[0].Candidates.Count);
         Assert.Empty(report.Cards[1].Candidates);
+        Assert.Null(report.Cards[0].Observation.Playable);
+    }
+
+    [Fact]
+    public void UntranslatedSpellUsesItsExactInternalNameAsACatalogCandidate()
+    {
+        var json = """
+            {"journal_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","records":[
+              {"kind":"spell","display_name":null,"internal_name":"Colossal"},
+              {"kind":"spell","display_name":null,"internal_name":"Colossal - Amulet"},
+              {"kind":"spell","display_name":"Another Spell","internal_name":"Colossal"},
+              {"kind":"snack","display_name":null,"internal_name":"Colossal"}]}
+            """;
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json));
+        var card = new HandArtObservation("Colossal", Rectangle.Empty, "colored", "uncertain", .94);
+        var report = MaelstromVision.CompareSpellCatalog(new("original", new(1280, 720), 0, [card]), stream);
+        var match = Assert.Single(Assert.Single(report.Cards).Candidates);
+        Assert.Equal("Colossal", match.GetProperty("internal_name").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, match.GetProperty("display_name").ValueKind);
         Assert.Null(report.Cards[0].Observation.Playable);
     }
 

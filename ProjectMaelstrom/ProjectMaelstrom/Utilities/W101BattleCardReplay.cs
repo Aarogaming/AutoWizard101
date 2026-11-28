@@ -90,6 +90,7 @@ internal static class W101BattleCardReplay
                         string? advisory = forecast is { } prediction ? BindSavedForecast(prediction, ctx, wizard, encounter, number, ticks) : null;
                         decisions.Add(new { window = Path.GetFileName(window), lineNumber, ticks, round = number,
                             status = advisory ?? "no-bound-forecast",
+                            reason = WithheldReason(forecast, advisory),
                             proposal = advisory is null ? null : forecast?.GetProperty("proposal"), basis = forecast?.GetProperty("basis") });
                     }
                 }
@@ -98,6 +99,17 @@ internal static class W101BattleCardReplay
                     dispatches = 0, liveQualified = false, battleOutcome = (string?)null });
                 return OperationOutcome.Completed("Finished reviewing saved Battle observations.", path);
             });
+    }
+
+    internal static string? WithheldReason(JsonElement? forecast, string? advisory)
+    {
+        if (advisory is not null) return null;
+        if (forecast is not { ValueKind: JsonValueKind.Object } report) return "reviewer-unavailable";
+        if (report.TryGetProperty("support", out var support) && support.ValueKind == JsonValueKind.String &&
+            support.GetString() == "waiting" && report.TryGetProperty("reason", out var reason) &&
+            reason.ValueKind == JsonValueKind.String && reason.GetString() is { Length: > 0 } explanation)
+            return explanation;
+        return "forecast-binding-unconfirmed";
     }
 
     internal static bool TryReadRound(JsonElement duel, out int? number)

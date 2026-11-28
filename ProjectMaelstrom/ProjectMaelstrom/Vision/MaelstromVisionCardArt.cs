@@ -25,13 +25,10 @@ internal static partial class MaelstromVision
         {
             var name = Path.GetFileNameWithoutExtension(path).Split('-')[0].Replace('_', ' ');
             using var original = new Mat(path, ImreadModes.Grayscale);
-            for (int step = -11; step <= 13; step++)
+            foreach (var size in HandArtSearchSizes(original.Size, width))
             {
-                double factor = width / 1282.0 * Math.Pow(1.085, step);
-                var size = new Size((int)Math.Round(original.Width * factor), (int)Math.Round(original.Height * factor));
-                if (size.Width < 12 || size.Height < 10) continue;
                 using var scaled = new Mat();
-                CvInvoke.Resize(original, scaled, size, interpolation: factor < 1 ? Inter.Area : Inter.Cubic);
+                CvInvoke.Resize(original, scaled, size, interpolation: size.Width < original.Width ? Inter.Area : Inter.Cubic);
                 foreach (var candidate in TemplateMatcher.FindDistinctMatches(gray, scaled, search, .78))
                 {
                     var match = candidate.Score >= .82 ? candidate : RefineHandArt(gray, original, candidate, search);
@@ -71,6 +68,23 @@ internal static partial class MaelstromVision
                     results[i] = results[i] with { HoverAppearance = "enlarged" };
         }
         return results.OrderBy(r => r.Artwork.Left).ToArray();
+    }
+
+    internal static IEnumerable<Size> HandArtSearchSizes(Size reference, int frameWidth)
+    {
+        Size previous = Size.Empty;
+        for (int step = -11; step <= 13; step++)
+        {
+            double scale = frameWidth / 1282.0 * Math.Pow(1.085, step);
+            var size = new Size((int)Math.Round(reference.Width * scale), (int)Math.Round(reference.Height * scale));
+            if (size.Width < 12 || size.Height < 10 || size == previous) continue;
+            // At thumbnail size a one-pixel change can erase a match. Cover the widths between scale steps.
+            if (!previous.IsEmpty)
+                for (int w = previous.Width + 1; w < size.Width && w <= 32; w++)
+                    yield return new Size(w, (int)Math.Round((double)reference.Height * w / reference.Width));
+            yield return size;
+            previous = size;
+        }
     }
 
     private static TemplateMatchResult? RefineHandArt(Mat frame, Mat original, TemplateMatchResult candidate, Rectangle search)
@@ -120,10 +134,11 @@ internal static partial class MaelstromVision
             .ToDictionary(name => name, _ => new List<JsonElement>(), StringComparer.OrdinalIgnoreCase);
         foreach (var row in root.GetProperty("records").EnumerateArray())
         {
-            if (row.GetProperty("kind").GetString() is "spell" or "treasure" &&
-                row.TryGetProperty("display_name", out var label) && label.GetString() is string name &&
-                byName.TryGetValue(name, out var candidates))
-                candidates.Add(row.Clone());
+            if (row.GetProperty("kind").GetString() is not ("spell" or "treasure")) continue;
+            var name = row.TryGetProperty("display_name", out var label) ? label.GetString() : null;
+            if (string.IsNullOrWhiteSpace(name) && row.TryGetProperty("internal_name", out var internalName))
+                name = internalName.GetString();
+            if (name is not null && byName.TryGetValue(name, out var candidates)) candidates.Add(row.Clone());
         }
         return new(journal, hand.Source, hand.SourceSize,
             hand.Cards.Select(card => new CatalogHandCard(card, byName[card.VisualName])).ToArray());

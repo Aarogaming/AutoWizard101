@@ -6,6 +6,20 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-SOLO-HAND-ART-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "46 focused native tests passed with exit code 0. Evidence in .local/battle-rescue-checks-20261127/raw-pip-qualification/solo-art-replay/replay-tests.log. The matched round 3 frame yielded seven visual names, including three copies of Meteor Strike. Ten additional frames verified ten appearances for the three added spell names. See docs/coordination/results/W101-SOLO-HAND-ART-01.md. Replays issued zero inputs.",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Meteor_Strike-gray.png",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Colossal.png",
+        "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Fire_Dragon-gray.png",
+        "docs/coordination/results/W101-SOLO-HAND-ART-01.md"
+      ],
+      "notes": "Review the recorded solo hand in MaelstromVision, qualify illustrated identities against independently labeled saved hands and an animation control. Existing recorder retains control of live observation. No game input."
+    },
+    {
       "task_id": "W101-BATTLE-RESCUE-01",
       "state": "released",
       "release_note": "Commit ba2324a6 wired mid-battle acquisition. Commits c489a557, 249c1a50 and 32ca640f cover early health decisions, explanations and live-format enemy pips. Commit bb78a03a repairs observation refresh. Offline and read-only evidence in docs/coordination/results/W101-BATTLE-RESCUE-01.md. A solo live cast remains unqualified.",

@@ -7,6 +7,18 @@ namespace ProjectMaelstrom.Tests;
 public sealed class W101BattleCardReplayTests
 {
     [Theory]
+    [InlineData(null, null, "reviewer-unavailable")]
+    [InlineData("""{"support":"waiting","reason":"no-supported-observed-castable-play"}""", null, "no-supported-observed-castable-play")]
+    [InlineData("""{"support":"waiting","reason":null}""", null, "forecast-binding-unconfirmed")]
+    [InlineData("""{"support":"base-model-advisory"}""", null, "forecast-binding-unconfirmed")]
+    [InlineData("""{"support":"base-model-advisory"}""", "base-model-advisory", null)]
+    public void ReplayExplainsWhyItWithheldTheRecommendation(string? json, string? advisory, string? expected)
+    {
+        using var report = json is null ? null : JsonDocument.Parse(json);
+        Assert.Equal(expected, W101BattleCardReplay.WithheldReason(report?.RootElement, advisory));
+    }
+
+    [Theory]
     [InlineData("rust-replay", false)]
     [InlineData("mcts", true)]
     [InlineData("pass", true)]
