@@ -48,6 +48,7 @@ internal static class W101UiTreeOperation
         // Owner-accepted 2026-11-24, not reviewed (see W101BuildHashCheck.OwnerAcceptedBuilds).
         string.Equals(imageSha256, "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960", StringComparison.OrdinalIgnoreCase);
     internal const string Id = "w101.ui-tree-observe";
+    internal const string UnusableStateMessage = "UI state evidence is stale, inconsistent or unavailable; no action is authorized.";
     internal const string Version = "w101-ui-tree-v1";
     internal const int MaximumResultBytes = 262144;
     // Startup import/hook setup can consume the original 18s allowance before the
@@ -209,7 +210,7 @@ internal static class W101UiTreeOperation
             !ValidQuestContext(result, includeQuestContext, now) || !ValidCombatContext(result, includeCombatContext, now) ||
             !ValidInteractionTitle(result, now, 5000) || !ValidPose(result.PoseCandidate, includePoseContext, now) ||
             !ValidResources(result, includeResourceContext, now) || !W101DanceEntryContext.Valid(result.DanceEntryContext, includeDanceEntryContext, result, now))
-            return new(OperationState.Failed, "UI state evidence is stale, inconsistent or unavailable; no action is authorized.", artifacts);
+            return new(OperationState.Failed, UnusableStateMessage, artifacts);
         if (includeCombatContext)
         {
             var readiness = Path.Combine(context.Directory, "combat-readiness.json");

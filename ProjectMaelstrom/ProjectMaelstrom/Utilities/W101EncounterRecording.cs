@@ -46,6 +46,7 @@ internal static class W101EncounterRecording
         var firstFrame = new TaskCompletionSource<CaptureStart>(TaskCreationOptions.RunContinuationsAsynchronously);
         var lastFrame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var windows = new List<ObserverWindow>();
+        int observerRefreshes = 0;
         bool ready = false, stopRequested = false;
         string? videoError = null, observerError = null;
         var admittedUtc = DateTime.UtcNow;
@@ -82,6 +83,7 @@ internal static class W101EncounterRecording
             videoComplete = videoError is null,
             videoError,
             observerError,
+            observerRefreshes,
             observerWindows = windows,
             captureViews = framePublisher is null ? null : new { framePublisher.SessionId, framePublisher.Skipped, framePublisher.ReadbackError },
             ocr = ocr is null ? null : await ocr.ConfigureAwait(false),
@@ -164,7 +166,12 @@ internal static class W101EncounterRecording
                     var result = await ticket.Completion.ConfigureAwait(false);
                     windows.Add(new(started, result));
                     return result;
-                }, observerStop.Token).ConfigureAwait(false);
+                }, observerStop.Token, result =>
+                {
+                    if (mode != W101EncounterMode.Paired || !target.IsCurrent() || !RecoverableStaleWindow(result)) return false;
+                    observerRefreshes++;
+                    return true;
+                }).ConfigureAwait(false);
                 if (receipt is not null && receipt.State != OperationState.Completed &&
                     !(receipt.State == OperationState.Cancelled && observerStop.IsCancellationRequested && HasVerifiedCleanup(receipt, mode)))
                     observerError = receipt.Message;
@@ -182,16 +189,26 @@ internal static class W101EncounterRecording
     internal static bool SupportsDuration(int seconds) => seconds is >= 2 and <= MaximumEncounterSeconds;
 
     internal static async Task<OperationReceipt?> ObserveInSequenceAsync(
-        Func<CancellationToken, Task<OperationReceipt>> observe, CancellationToken stop)
+        Func<CancellationToken, Task<OperationReceipt>> observe, CancellationToken stop,
+        Func<OperationReceipt, bool>? refresh = null)
     {
         OperationReceipt? receipt = null;
         while (!stop.IsCancellationRequested)
         {
             receipt = await observe(stop).ConfigureAwait(false);
-            if (receipt.State != OperationState.Completed) break;
+            if (receipt.State != OperationState.Completed &&
+                (stop.IsCancellationRequested || refresh?.Invoke(receipt) != true)) break;
         }
         return receipt;
     }
+
+    // Refresh the observation only after the previous worker has released the client.
+    // The failed window remains in the manifest with its original receipt.
+    internal static bool RecoverableStaleWindow(OperationReceipt receipt) =>
+        receipt.State == OperationState.Failed && !receipt.Request.DelegatedInput &&
+        receipt.Request.Operation == W101UiTreeOperation.Id && receipt.Request.Version == W101UiTreeOperation.Version &&
+        receipt.Message == W101UiTreeOperation.UnusableStateMessage &&
+        HasVerifiedCleanup(receipt, W101EncounterMode.Paired);
 
     private static bool HasObserverSamples(string trace)
     {

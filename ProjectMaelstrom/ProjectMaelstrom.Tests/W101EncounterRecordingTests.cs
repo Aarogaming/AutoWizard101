@@ -103,6 +103,46 @@ public class W101EncounterRecordingTests
     }
 
     [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    public async Task StalePairedWindowIsReplacedOnlyAfterVerifiedRestoration(bool cleaned, bool restored, bool retries)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(directory.FullName, "ui-result.json");
+            GameExperiments.WriteNew(path, new { CleanupConfirmed = cleaned, HookRestored = restored });
+            var failed = Receipt(OperationState.Failed);
+            failed = failed with
+            {
+                Request = failed.Request with { Operation = W101UiTreeOperation.Id, Version = W101UiTreeOperation.Version, WritesGame = true },
+                Message = W101UiTreeOperation.UnusableStateMessage,
+                Artifacts = [path]
+            };
+            var cancelled = Receipt(OperationState.Cancelled);
+            int calls = 0;
+            var last = await W101EncounterRecording.ObserveInSequenceAsync(
+                _ => Task.FromResult(++calls == 1 ? failed : cancelled), CancellationToken.None,
+                W101EncounterRecording.RecoverableStaleWindow);
+            Assert.Equal(retries ? 2 : 1, calls);
+            Assert.Same(retries ? cancelled : failed, last);
+            Assert.False(W101EncounterRecording.RecoverableStaleWindow(failed with { State = OperationState.CleanupFailed }));
+            Assert.False(W101EncounterRecording.RecoverableStaleWindow(failed with { Message = "observer unavailable" }));
+            Assert.False(W101EncounterRecording.RecoverableStaleWindow(failed with { Request = failed.Request with { DelegatedInput = true } }));
+            Assert.False(W101EncounterRecording.RecoverableStaleWindow(failed with { Request = failed.Request with { Operation = "other" } }));
+            using var stop = new CancellationTokenSource();
+            var stopping = await W101EncounterRecording.ObserveInSequenceAsync(_ =>
+            {
+                stop.Cancel();
+                return Task.FromResult(failed);
+            }, stop.Token, _ => throw new InvalidOperationException("Refresh after cancellation."));
+            Assert.Same(failed, stopping);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Theory]
     [InlineData((int)OperationState.Completed, 0, true)]
     [InlineData((int)OperationState.Cancelled, 0, true)]
     [InlineData((int)OperationState.Failed, 0, false)]
