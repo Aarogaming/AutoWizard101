@@ -423,16 +423,17 @@ impl ProgressionSupervisor {
                     ),
                 },
                 QuestArchetype::DefeatCount | QuestArchetype::DefeatAndCollect => {
+                    let target = q.world_target();
                     ProgressionDecision {
                         stage,
                         action: ProgressionAction::EngageQuestMobs {
                             zone: q.target_zone.clone(),
-                            target_mob: q.target_entity_or_landmark.clone(),
+                            target_mob: String::from(target),
                             remaining,
                         },
                         rationale: format!(
                             "Engaging '{}' in '{}' ({remaining} remaining)",
-                            q.target_entity_or_landmark, q.target_zone
+                            target, q.target_zone
                         ),
                     }
                 }
@@ -461,6 +462,57 @@ impl ProgressionSupervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compound_quest_uses_the_opponent_for_engagement_across_saved_target_formats() {
+        use crate::quest_objective_executor::{MobEngagementPolicy, QuestObjectiveExecutor};
+
+        let line = "Defeat Detolli the Destroyer and Collect Scorched Earth Charm in Forlorn Tayg";
+        let mut fact =
+            W101QuestFact::parse_tracker_line("Tracked quest", line, true, None).unwrap();
+        assert_eq!(
+            W101QuestFact::parse_from_text("Tracked quest", line, true, None).as_ref(),
+            Some(&fact)
+        );
+        let enemy = "Detolli the Destroyer";
+        for display in [
+            "Detolli the Destroyer / Scorched Earth Charm",
+            "Detolli the Destroyer and Collect Scorched Earth Charm",
+            enemy,
+        ] {
+            fact.target_entity_or_landmark = String::from(display);
+            let ctx = ProgressionContext {
+                active_quest: Some(fact.clone()),
+                ..Default::default()
+            };
+            assert_eq!(
+                ProgressionSupervisor::default().evaluate(&ctx).action,
+                ProgressionAction::EngageQuestMobs {
+                    target_mob: String::from(enemy),
+                    zone: String::from("Forlorn Tayg"),
+                    remaining: 1,
+                }
+            );
+            let mut objective = QuestObjectiveExecutor::new(fact.clone());
+            assert_eq!(
+                objective.engagement_policy(true),
+                MobEngagementPolicy::EngageTargetMob {
+                    target_mob: String::from(enemy),
+                    engagement_radius: 60.0,
+                }
+            );
+            assert!(!objective.record_combat_victory(2));
+            assert_eq!(objective.current_count(), 0);
+        }
+        let complete = W101QuestFact::parse_tracker_line(
+            "Tracked quest",
+            &format!("{line} (1 of 1)"),
+            true,
+            None,
+        )
+        .unwrap();
+        assert!(QuestObjectiveExecutor::new(complete).is_satisfied());
+    }
 
     #[test]
     fn harbor_object_goes_to_navigation_until_its_count_is_met() {

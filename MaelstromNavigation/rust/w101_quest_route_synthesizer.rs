@@ -69,12 +69,9 @@ impl QuestRouteSynthesizer {
         current_zone: &str,
         current_pose: Option<&Pose2D>,
     ) -> Result<QuestRoute, String> {
-        let anchor = find_spatial_anchor(&fact.target_entity_or_landmark).ok_or_else(|| {
-            format!(
-                "Unknown quest target anchor '{}'",
-                fact.target_entity_or_landmark
-            )
-        })?;
+        let target = fact.world_target();
+        let anchor = find_spatial_anchor(target)
+            .ok_or_else(|| format!("Unknown quest target anchor '{target}'"))?;
 
         let start_zone = resolve_canonical_zone(current_zone);
         let dest_zone = anchor.zone;

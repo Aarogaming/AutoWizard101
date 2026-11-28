@@ -44,12 +44,27 @@ pub struct W101QuestFact {
 }
 
 impl W101QuestFact {
+    /// Entity to find in the world. Saved defeat-and-collect facts may show the
+    /// opponent and reward together; other archetypes keep the full name.
+    pub fn world_target(&self) -> &str {
+        let target = self.target_entity_or_landmark.as_str();
+        if self.archetype == QuestArchetype::DefeatAndCollect {
+            if let Some((mob, _)) = target.split_once(" / ") {
+                return mob.trim();
+            }
+            if let Some(pos) = find_ignore_case(target, " and collect ") {
+                return target[..pos].trim();
+            }
+        }
+        target
+    }
+
     /// Attempts to parse raw tracker HUD or journal text into a structured `W101QuestFact`.
     ///
     /// Matches only the case-sensitive English prefixes `Talk to`, `Explore`, `Go to`, `Defeat`, `Collect` and `Use`;
     /// any other wording returns `None`. The ` in <Zone>` suffix is split off for Talk, Explore/Go to and Defeat
-    /// lines only (not for "Defeat ... and collect ..." or Collect lines), a trailing progress fraction is not
-    /// recognised, and a `Defeat` line becomes `BossSigilInstance` when the quest title contains "tower" or the
+    /// lines. Compound defeat-and-collect lines use the tracker parser, including its progress fraction.
+    /// A simple `Defeat` line becomes `BossSigilInstance` when the quest title contains "tower" or the
     /// target contains "boss" or "kraken".
     pub fn parse_from_text(
         title: &str,
@@ -112,20 +127,8 @@ impl W101QuestFact {
 
         // Pattern 3: Defeat <Mob> and collect <N> <Item>
         if let Some(rest) = trimmed.strip_prefix("Defeat ") {
-            if let Some(collect_idx) = rest.find(" and collect ") {
-                let mob = rest[..collect_idx].trim();
-                let after_collect = rest[collect_idx + 13..].trim();
-                let (count, item) = parse_count_and_name(after_collect);
-                return Some(Self {
-                    quest_title: title.to_string(),
-                    is_mainline,
-                    archetype: QuestArchetype::DefeatAndCollect,
-                    target_entity_or_landmark: format!("{} / {}", mob, item),
-                    target_zone: String::new(),
-                    current_count: 0,
-                    required_count: count,
-                    fallback_bearing_deg: compass_deg,
-                });
+            if find_ignore_case(rest, " and collect ").is_some() {
+                return Self::parse_tracker_line(title, trimmed, is_mainline, compass_deg);
             }
 
             // Pattern 4: Defeat <N> <Mob> in <Zone> or Defeat <Mob>

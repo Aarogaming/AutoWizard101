@@ -174,6 +174,8 @@ internal static partial class W101ProgressionConductorOperation
             // An uncounted boss visit can end with an empty journal snapshot. Once a later
             // objective is tracked, a missing field cannot close that objective.
             bool laterObjective = previous is not null && !SameObjective(session.ObjectiveAtBattleEnd, previous);
+            if (!laterObjective && session.ObjectiveAtBattleEnd?.Action == W101QuestIntentAction.DefeatAndCollect)
+                return "awaiting-post-battle-journal";
             return action == "IdleAwaitQuest" && fresh && observed > session.LastTrackedObjectiveUtcTicks &&
                 string.IsNullOrWhiteSpace(text) && (text is not null || !laterObjective) &&
                 previous?.CurrentCount is null ? null : "awaiting-post-battle-journal";
@@ -540,7 +542,7 @@ internal static partial class W101ProgressionConductorOperation
                     questZone = tzEl.GetString();
                 if (string.IsNullOrWhiteSpace(questTarget) && p.TryGetProperty("target", out var tEl) && tEl.ValueKind == JsonValueKind.String)
                     questTarget = tEl.GetString();
-                if (string.IsNullOrWhiteSpace(questTarget) && p.TryGetProperty("target_mob", out var tmEl) && tmEl.ValueKind == JsonValueKind.String)
+                if (dec.ActionKind == "EngageQuestMobs" && p.TryGetProperty("target_mob", out var tmEl) && tmEl.ValueKind == JsonValueKind.String)
                     questTarget = tmEl.GetString();
             }
 
@@ -1362,10 +1364,12 @@ internal static partial class W101ProgressionConductorOperation
             target = tracked.Target!;
             if (!suppliedObjectArea) zone = tracked.Area!;
         }
-        else if (tracked.CurrentCount.HasValue && tracked.Action is W101QuestIntentAction.Defeat or W101QuestIntentAction.DefeatAndCollect)
+        else if (tracked.Action == W101QuestIntentAction.DefeatAndCollect ||
+            (tracked.Action == W101QuestIntentAction.Defeat && tracked.CurrentCount.HasValue))
         {
             archetype = tracked.Action == W101QuestIntentAction.Defeat ? "DefeatCount" : "DefeatAndCollect";
             target = tracked.Enemy!;
+            if (string.IsNullOrWhiteSpace(rawArea)) zone = tracked.Area!;
         }
         return new
         {
