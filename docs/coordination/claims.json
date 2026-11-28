@@ -6,6 +6,15 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-OBSERVED-HEAL-COST-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "62 focused Rust tests passed with exit code 0. The 48-case offline party rehearsal changed four near-full-health recommendations and retained all three recorded baselines. See docs/coordination/results/W101-OBSERVED-HEAL-COST-01.md.",
+      "owned_paths": ["docs/coordination/results/W101-OBSERVED-HEAL-COST-01.md"],
+      "notes": "Use root's existing evaluator, evaluator test and combat-log claims to distinguish unpriced observed spells from verified free spells. Offline party raid and Night Orb rehearsal, focused Rust tests and normal repository gates."
+    },
+    {
       "task_id": "W101-REFILL-LOCAL-TRAVEL-01",
       "workstream_id": "W101-NAVIGATION",
       "owner": "root",

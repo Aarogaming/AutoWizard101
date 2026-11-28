@@ -5,6 +5,42 @@
 use maelstrom_w101::combat_turn_evaluator::*;
 
 #[test]
+fn observed_heal_needs_a_verified_zero_cost_to_ignore_overheal() {
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let observed = CombatCardCandidate::from_unpriced_observation(
+        0,
+        "Heal",
+        MagicSchool::Life,
+        SpellCardType::HealSelf,
+    )
+    .with_heal(860.0);
+    let free = CombatCardCandidate::new(0, "Heal", MagicSchool::Life, 0, SpellCardType::HealSelf)
+        .with_heal(860.0);
+    let enemies = [CombatantState::new(0, "Enemy", MagicSchool::Ice, 3730.0)];
+    let decision = |card, health| {
+        let player =
+            CombatantState::new(4, "Wizard", MagicSchool::Fire, health).with_max_health(5034.0);
+        evaluator.evaluate_observed_castable_hand(core::slice::from_ref(card), &player, &enemies)
+    };
+    assert!(matches!(
+        decision(&observed, 5014.0),
+        CombatDecision::Pass { .. }
+    ));
+    assert!(matches!(
+        decision(&free, 5014.0),
+        CombatDecision::PlayCard { .. }
+    ));
+    assert!(matches!(
+        decision(&observed, 1006.0),
+        CombatDecision::PlayCard { .. }
+    ));
+
+    let pool = CombatPips::new(7, 0, 0);
+    assert!(!pool.can_afford(&observed, MagicSchool::Fire));
+    assert!(pool.can_afford(&free, MagicSchool::Fire));
+}
+
+#[test]
 fn test_power_pip_accounting_same_school_vs_off_school() {
     let pips = CombatPips::new(1, 2, 0); // 1 regular pip, 2 power pips
 

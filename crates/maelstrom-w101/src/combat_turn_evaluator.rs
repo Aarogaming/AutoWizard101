@@ -221,6 +221,9 @@ pub struct CombatCardCandidate {
     pub pip_cost: u32,
     pub shadow_pip_cost: u32,
     pub school_pip_cost: u32,
+    /// The client supplied castability without a price. The cost fields are placeholders.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub pip_cost_unknown: bool,
     pub card_type: SpellCardType,
     pub base_damage: f64,
     pub buff_percentage: f64,
@@ -300,6 +303,7 @@ impl CombatCardCandidate {
             pip_cost,
             shadow_pip_cost: 0,
             school_pip_cost: 0,
+            pip_cost_unknown: false,
             card_type,
             base_damage: 0.0,
             buff_percentage: 0.0,
@@ -317,6 +321,26 @@ impl CombatCardCandidate {
             is_global: false,
             source_key: None,
         }
+    }
+
+    /// Construct a candidate for a hand whose eligibility is independently observed.
+    pub fn from_unpriced_observation(
+        slot_index: usize,
+        name: impl Into<String>,
+        school: MagicSchool,
+        card_type: SpellCardType,
+    ) -> Self {
+        Self {
+            pip_cost_unknown: true,
+            ..Self::new(slot_index, name, school, 0, card_type)
+        }
+    }
+
+    fn is_pip_free(&self) -> bool {
+        !self.pip_cost_unknown
+            && self.pip_cost == 0
+            && self.shadow_pip_cost == 0
+            && self.school_pip_cost == 0
     }
 
     pub fn with_prism(mut self, converts_to: MagicSchool) -> Self {
@@ -521,7 +545,8 @@ impl CombatPips {
 
     /// Evaluates if a candidate card can be afforded this turn.
     pub fn can_afford(&self, card: &CombatCardCandidate, player_school: MagicSchool) -> bool {
-        if card.shadow_pip_cost > self.shadow_pips
+        if card.pip_cost_unknown
+            || card.shadow_pip_cost > self.shadow_pips
             || card.school_pip_cost > u32::from(self.get_school_pips(card.school))
         {
             return false;
@@ -1439,14 +1464,7 @@ impl CombatTurnEvaluator {
                     } else {
                         // Paying for mostly overheal can consume every new pip indefinitely.
                         let overheal = (card.heal_amount - effective_heal).max(0.0);
-                        let waste = if card.pip_cost > 0
-                            || card.shadow_pip_cost > 0
-                            || card.school_pip_cost > 0
-                        {
-                            overheal
-                        } else {
-                            0.0
-                        };
+                        let waste = if card.is_pip_free() { 0.0 } else { overheal };
                         (effective_heal - waste) * 0.1
                     };
                     options.push(ScoredCombatOption {
@@ -1836,7 +1854,7 @@ impl CombatTurnEvaluator {
                             } else {
                                 1.0
                             };
-                            let ward_pop_bonus = if has_heavy_ward && card.pip_cost == 0 {
+                            let ward_pop_bonus = if has_heavy_ward && card.is_pip_free() {
                                 150.0
                             } else {
                                 0.0

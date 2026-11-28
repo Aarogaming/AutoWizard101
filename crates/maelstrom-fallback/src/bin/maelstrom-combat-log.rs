@@ -301,9 +301,14 @@ impl Participant {
 impl Card {
     fn model(&self, slot: usize, player_school_id: u32) -> Option<CombatCardCandidate> {
         let spell_school = school(self.school_id)?;
-        // Costs are unused in evaluate_observed_castable_hand and remain unknown in the report.
+        // The control confirms current eligibility without measuring any of the pip costs.
         let model = |kind| {
-            CombatCardCandidate::new(slot, self.template_name.clone(), spell_school, 0, kind)
+            CombatCardCandidate::from_unpriced_observation(
+                slot,
+                self.template_name.clone(),
+                spell_school,
+                kind,
+            )
         };
         let effects = self.effects.as_slice();
         if let [effect] = effects {
@@ -973,6 +978,9 @@ mod tests {
         assert_eq!(proposal["coach"]["context"]["round"], 1);
         assert_eq!(proposal["coach"]["actorSubjectId"], "wizard");
         assert_eq!(proposal["coach"]["cardSubjectId"], "spell:42");
+        let card = &read.combat_context.field_candidates.cards[0];
+        let model = card.model(0, read.player().school_id).unwrap();
+        assert!(model.pip_cost_unknown);
         assert!(read.state()["hand"][0]["numericPipCost"].is_null());
         assert!(read.state()["participants"][0]["pips"].is_null());
     }
