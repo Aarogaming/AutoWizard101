@@ -169,15 +169,65 @@ public sealed class PotionMotionBoard
     {
         if (maxDisplacement < 0) throw new ArgumentOutOfRangeException(nameof(maxDisplacement));
         if (FindMatches().Count != 0) return null;
-        PotionMotionMove? bestMove = null;
+        return ScoringMoves(allowWrapping, maxDisplacement).Where(m => excluded?.Contains(m) != true).MaxBy(Priority);
+    }
 
-        // After score, matched cells, and travel, search order breaks ties:
-        // column, row, index, signed shift.
-        SearchAxis(column: true);
-        SearchAxis(column: false);
-        return bestMove;
+    /// <summary>For ongoing play, keep the immediate best swipe if it preserves a visible next match.
+    /// Otherwise prefer a scoring alternative with a continuation after gravity. New bottles are unknown.</summary>
+    internal PotionMotionMove? FindRefillMove(IReadOnlySet<PotionMotionMove>? excluded)
+    {
+        if (FindMatches().Count != 0) return null;
+        var ranked = ScoringMoves(true, null).Where(m => excluded?.Contains(m) != true)
+            .OrderByDescending(Priority);
+        PotionMotionMove? first = null, backup = null;
+        var tried = new HashSet<(string Axis, int Index, int Rotation)>();
+        foreach (var move in ranked)
+        {
+            if (backup is not null && (move.Score, move.MatchedCellCount) != (backup.Score, backup.MatchedCellCount)) break;
+            bool column = move.MoveType == "column";
+            int length = column ? Rows : Cols;
+            if (!tried.Add((move.MoveType, move.Index, (move.Displacement + length) % length))) continue;
+            first ??= move;
+            var remaining = ApplySlide(move.Index, move.Displacement, true, column).AfterVisibleClears();
+            // Different directions on the same line can represent the same rotation.
+            // Two independent lines provide a spare. No deeper search is needed.
+            int needed = move == first ? 1 : 2;
+            int lines = remaining.ScoringMoves(true, null).Select(m => (m.MoveType, m.Index)).Distinct().Take(needed).Count();
+            if (lines == 0) continue;
+            if (move == first || lines == 2) return move;
+            backup ??= move;
+        }
+        return backup ?? first;
+    }
 
-        void SearchAxis(bool column)
+    private PotionMotionBoard AfterVisibleClears()
+    {
+        var board = this;
+        var groups = board.FindMatches();
+        while (groups.Count > 0)
+        {
+            var cleared = groups.SelectMany(group => group).ToHashSet();
+            var grid = board._grid.Select(row => (string[])row.Clone()).ToArray();
+            for (int c = 0; c < Cols; c++)
+            {
+                int dest = Rows - 1;
+                for (int r = Rows - 1; r >= 0; r--)
+                    if (!cleared.Contains((r, c))) grid[dest--][c] = board._grid[r][c];
+                while (dest >= 0) grid[dest--][c] = "unknown";
+            }
+            board = new PotionMotionBoard(grid);
+            groups = board.FindMatches();
+        }
+        return board;
+    }
+
+    private static (int Score, int Cells, int Travel) Priority(PotionMotionMove move) =>
+        (move.Score, move.MatchedCellCount, -Math.Abs(move.Displacement));
+
+    private IEnumerable<PotionMotionMove> ScoringMoves(bool allowWrapping, int? maxDisplacement)
+    {
+        // Stable search order resolves equivalent ranks: column, row, index, signed shift.
+        foreach (bool column in new[] { true, false })
         {
             int axisCount = column ? Cols : Rows;
             int length = column ? Rows : Cols;
@@ -192,14 +242,7 @@ public sealed class PotionMotionBoard
                     if (matches.Count == 0) continue;
                     int totalCells = matches.Sum(group => group.Count);
                     int score = totalCells * 10 + (totalCells - 3 * matches.Count) * 5;
-                    if (bestMove is null || score > bestMove.Score ||
-                        score == bestMove.Score && (totalCells > bestMove.MatchedCellCount ||
-                            totalCells == bestMove.MatchedCellCount &&
-                            Math.Abs(displacement) < Math.Abs(bestMove.Displacement)))
-                    {
-                        var candidate = new PotionMotionMove(column ? "column" : "row", index, displacement, score, totalCells, allowWrapping);
-                        if (excluded?.Contains(candidate) != true) bestMove = candidate;
-                    }
+                    yield return new PotionMotionMove(column ? "column" : "row", index, displacement, score, totalCells, allowWrapping);
                 }
             }
         }

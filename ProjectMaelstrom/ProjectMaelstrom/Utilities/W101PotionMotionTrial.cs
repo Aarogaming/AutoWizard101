@@ -262,7 +262,8 @@ internal static class W101PotionMotionTrial
                     retryBoard = null;
                     unconfirmedOnBoard.Clear();
                 }
-                move = initial.FindBestMove(allowWrapping: true, maxDisplacement: null, excluded: unconfirmedOnBoard);
+                move = fullGame ? initial.FindRefillMove(unconfirmedOnBoard)
+                    : initial.FindBestMove(allowWrapping: true, maxDisplacement: null, excluded: unconfirmedOnBoard);
                 if (move is null || W101PotionMotionVision.MoveEndpoints(move, geometry) is not { } points)
                 {
                     reason = unconfirmedOnBoard.Count == 0 ? "no-supported-slide" : "no-untried-slide-on-unchanged-grid";

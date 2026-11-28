@@ -42,3 +42,30 @@ The unchanged-grid candidate passed all 4,877 native tests with the three
 saved-board replays enabled. Scoped whitespace, analyzer and project-board
 checks passed. The receipt is
 `.local/four-minigames-20261125-023524/potion-motion-board-progress/potion-motion-unchanged-recovery-full.trx`.
+
+## Refill swipe selection
+
+Full Potion Motion play first tries the usual highest-scoring swipe. It keeps
+that swipe if the surviving bottles offer a further scoring move after gravity
+and any visible cascades. New bottles enter the model as unknown. When the
+best swipe leaves no visible continuation, the planner considers other scoring
+swipes. Among equally valuable alternatives it prefers two different lines
+that can still score. If all choices depend on new bottles, it takes the
+immediate match. The one-drag diagnostic keeps its original scoring rule.
+
+The November 28 replay compared 16 boards from two recorded games, including
+13 grids read from saved images, two final pre-swipe grids and the settled
+level-13 end board. One decision changed. At 9,070 points the old planner
+shifted column two up one and the resulting 9,130-point board had no scoring
+move. The refill planner shifts row two right two. With replacement bottles
+unknown, that leaves seven possible scoring shifts across two rows before any
+refill-dependent cascades. The other game's 4,110-point baseline kept its
+original swipe. Its separate input-readiness failure remains open.
+
+Replaying the changed decision took a median of 7 ms over seven warmed calls
+on this machine. Timing covers the planner alone. The 104 focused native
+tests passed with the existing test-build exclusion for two unrelated Diego
+and quest-travel test files. Receipts are in
+`.local/potion-refill-continuation-20261128/saved-board-replay.json` and
+`refill-planner.trx` in the same directory. Refill speed and actual rewards
+under the new strategy still need a future live comparison.

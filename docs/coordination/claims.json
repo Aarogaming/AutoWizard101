@@ -186,6 +186,7 @@
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/PotionMotionBoard.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101PotionMotionTrial.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/PotionMotionBoardTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/PotionMotionRefillPlannerTests.cs",
         "docs/coordination/results/W101-POTION-MOTION-BOARD-PROGRESS-02.md"
       ],
       "notes": "Replay the last-drag captures from the four-bottle run. Keep full play moving on fresh settled grid evidence if score OCR fails. Verify the unchanged-grid recovery, using the existing planner with failed moves excluded. Keep the one-drag score contract. Offline qualification while the wizard is stocked."
