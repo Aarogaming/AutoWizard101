@@ -114,7 +114,7 @@ internal static class W101CombatTurnOperation
         var dispatches = 0;
         var planningCalls = 0;
         var complete = false;
-        var victoryObserved = false;
+        long? victoryObservedAt = null;
         var roundAdvanced = false;
         W101CombatActionObservation? verifiedAction = null;
         var reason = "combat-turn-budget-exceeded";
@@ -151,12 +151,12 @@ internal static class W101CombatTurnOperation
         async Task<W101CombatTurnPlan?> PlanAsync(W101CombatSnapshot read)
         {
             planningCalls++;
+            runtime.Hub?.PublishCombatObservation(target, read.ObservedUtcTicks, true);
             var proposal = await runtime.Plan(Freeze(read), token).ConfigureAwait(false);
             RequireReady();
             if (proposal is not null) ValidatePlan(proposal, read);
             if (proposal is not null)
             {
-                runtime.Hub?.PublishContext(c => c with { InCombat = true });
                 runtime.Hub?.PublishActions(a => a with
                 {
                     ActiveOperationId = context.Request.Id,
@@ -243,7 +243,7 @@ internal static class W101CombatTurnOperation
                 {
                     if (read.Phase == W101CombatPhase.Victory)
                     {
-                        victoryObserved = true;
+                        victoryObservedAt = read.ObservedUtcTicks;
                         reason = "combat-victory-before-turn";
                         break;
                     }
@@ -278,7 +278,7 @@ internal static class W101CombatTurnOperation
                 if (read.Round != opening.Round && !(sentFinal && (newRound || victory)))
                     throw new InvalidDataException("combat-round-changed-before-verification");
                 roundAdvanced |= sentFinal && newRound;
-                victoryObserved |= victory;
+                if (victory) victoryObservedAt = read.ObservedUtcTicks;
                 if (sentFinal && read.ActionObserved is { } observedAction &&
                     MatchesAction(observedAction, opening, plan!) &&
                     observedTime - TimeSpan.FromTicks(read.ObservedUtcTicks - observedAction.ObservedUtcTicks).TotalMilliseconds > lastReceipt!.TimeMs)
@@ -415,15 +415,14 @@ internal static class W101CombatTurnOperation
         }
         catch (OperationCanceledException) { reason = deadline.IsCancellationRequested ? "combat-turn-deadline-exceeded" : "combat-turn-cancelled"; }
         catch (Exception error) { reason = error.Message.Length <= 400 ? error.Message : error.Message[..400]; }
+        bool victoryObserved = victoryObservedAt.HasValue;
         if (!complete && finalActionDispatched && verifiedAction is null && (roundAdvanced || victoryObserved) &&
             reason == "combat-turn-budget-exceeded")
             reason = "combat-action-outcome-unverified";
         var cleanup = context.Input?.RecoveryRequired != true;
         var outcomeUnverified = dispatches > 0 && !complete;
-        runtime.Hub?.PublishContext(c => c with
-        {
-            InCombat = !victoryObserved && c.InCombat,
-        });
+        if (victoryObservedAt is long victoryTicks)
+            runtime.Hub?.PublishCombatObservation(target, victoryTicks, false);
         runtime.Hub?.PublishActions(a => a with
         {
             ActiveOperationId = null,

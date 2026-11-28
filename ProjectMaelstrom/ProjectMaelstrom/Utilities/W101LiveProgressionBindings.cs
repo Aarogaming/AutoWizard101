@@ -69,9 +69,11 @@ internal static class W101LiveProgressionBindings
         hub.PublishLoadingTransition(false, nowTicks);
 
         string? zoneName = ExtractZoneName(reading);
-        bool inCombat = reading.CombatContext?.PlanningVisible == true || reading.CombatContext?.HandVisible == true;
+        long acquiredTicks = reading.StatesObservedUtcTicks > 0 && reading.StatesObservedUtcTicks <= nowTicks ? reading.StatesObservedUtcTicks : nowTicks;
+        var panels = reading.CombatContext is { } observed && W101UiTreeOperation.ValidCombatPanels(observed, reading.StatesObservedUtcTicks, nowTicks, nowTicks)
+            ? observed : null;
         var tags = new List<string>();
-        if (inCombat) tags.Add("combat");
+        if (panels?.PlanningVisible == true || panels?.HandVisible == true) tags.Add("combat");
 
         if (!string.IsNullOrWhiteSpace(zoneName))
         {
@@ -83,7 +85,7 @@ internal static class W101LiveProgressionBindings
                 Location: zoneName,
                 Source: W101FactsMapper.UiProducer,
                 MetaTags: tags,
-                SourceObservedUtcTicks: nowTicks,
+                SourceObservedUtcTicks: acquiredTicks,
                 GroundedUtcTicks: nowTicks,
                 IsStale: false,
                 EnergyRegenMonitorActive: false,
@@ -94,6 +96,11 @@ internal static class W101LiveProgressionBindings
         }
 
         var facts = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        if (panels is not null)
+        {
+            facts["combat.hand_visible"] = JsonSerializer.SerializeToElement(panels.HandVisible);
+            facts["combat.planning_visible"] = JsonSerializer.SerializeToElement(panels.PlanningVisible);
+        }
         W101ResourceFacts.Add(facts, reading.Resources, nowTicks);
         var subject = W101WizardFacts.AddObserved(facts, reading, nowTicks);
         if (subject is null && reading.WizardReference is { } reference &&
@@ -139,7 +146,7 @@ internal static class W101LiveProgressionBindings
         var updatedBorrow = hub.PublishFacts(new JobFacts(
             "wizard101",
             W101QuestStep.TargetBinding(reading.Target),
-            new DateTime(nowTicks, DateTimeKind.Utc),
+            new DateTime(acquiredTicks, DateTimeKind.Utc),
             facts,
             W101FactsMapper.UiProducer, subject));
 
@@ -162,10 +169,7 @@ internal static class W101LiveProgressionBindings
         double z = reading?.PoseCandidate?.Position?.Z ?? ReadDouble(facts, "player.z") ?? 0.0;
         double yaw = reading?.PoseCandidate?.YawRadians ?? ReadDouble(facts, "player.yaw") ?? 0.0;
         bool loading = reading?.Loading == true || borrow.Loading;
-        bool inCombat = reading?.CombatContext?.PlanningVisible == true ||
-                        reading?.CombatContext?.HandVisible == true ||
-                        borrow.MetaTags.Any(t => t.Equals("combat", StringComparison.OrdinalIgnoreCase) ||
-                                                 t.Equals("in_combat", StringComparison.OrdinalIgnoreCase));
+        bool inCombat = borrow.InCombat;
         string? prompt = reading?.StableInteractionTitle ?? reading?.InteractionTitle;
 
         return new W101NavigationPose(

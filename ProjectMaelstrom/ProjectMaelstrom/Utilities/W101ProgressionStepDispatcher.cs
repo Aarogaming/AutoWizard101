@@ -250,7 +250,7 @@ internal static class W101ProgressionStepDispatcher
         var battleJob = W101CombatBattleOperation.Prepare(
             bindings.Target,
             enableCombatActions: true,
-            bindings.CombatRuntime);
+            bindings.CombatRuntime with { Hub = bindings.Router?.Hub ?? bindings.CombatRuntime.Hub });
         var battleOutcome = await battleJob.Execute(context, token).ConfigureAwait(false);
 
         if (battleOutcome.State == OperationState.Completed)
@@ -513,8 +513,7 @@ internal static class W101ProgressionStepDispatcher
         double hpRatio = ReadFactRatio(borrow, "health", "health.max", 1.0);
         double manaRatio = ReadFactRatio(borrow, "mana", "mana.max", 1.0);
         int potions = ReadFactInt(borrow, "potions") ?? 0;
-        bool inCombat = borrow.MetaTags.Any(t => t.Equals("combat", StringComparison.OrdinalIgnoreCase) ||
-                                                 t.Equals("in_combat", StringComparison.OrdinalIgnoreCase));
+        bool inCombat = borrow.InCombat;
         bool dialogue = ReadFactBool(borrow, "dialogue") ?? false;
         string? puzzlePrompt = ReadFactString(facts, "dungeon.puzzle_prompt");
         bool freshDungeonFacts = W101ProgressionConductorOperation.FreshTargetFacts(

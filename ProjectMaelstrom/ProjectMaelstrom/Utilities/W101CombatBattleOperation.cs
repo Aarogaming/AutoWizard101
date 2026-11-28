@@ -83,7 +83,6 @@ internal static class W101CombatBattleOperation
 
         try
         {
-            runtime.Hub?.PublishContext(c => c with { InCombat = true });
             runtime.Hub?.PublishActions(a => a with
             {
                 ActiveOperationId = context.Request.Id,
@@ -255,10 +254,8 @@ internal static class W101CombatBattleOperation
         }
         else if (recovery is not null && state == OperationState.Completed)
         { state = OperationState.Interrupted; reason = "combat-finalization-context-unverified"; }
-        runtime.Hub?.PublishContext(c => c with
-        {
-            InCombat = !victoryObserved && state != OperationState.Completed && c.InCombat,
-        });
+        if ((finalization?.Terminal ?? terminal) is { Phase: W101CombatPhase.Victory } victoryReading)
+            runtime.Hub?.PublishCombatObservation(target, victoryReading.ObservedUtcTicks, false);
         runtime.Hub?.PublishActions(a => a with
         {
             ActiveOperationId = null,

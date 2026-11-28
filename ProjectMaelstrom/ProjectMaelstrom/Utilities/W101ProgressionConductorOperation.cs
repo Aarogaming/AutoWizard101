@@ -144,16 +144,12 @@ internal static partial class W101ProgressionConductorOperation
         string.Equals(after.Target, before.Target, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(after.Area, before.Area, StringComparison.OrdinalIgnoreCase);
 
-    private static bool HasCombatContext(DataBorrow borrow) =>
-        borrow.ContextDomain?.InCombat == true || borrow.MetaTags.Any(t =>
-            t.Equals("combat", StringComparison.OrdinalIgnoreCase) || t.Equals("in_combat", StringComparison.OrdinalIgnoreCase));
-
     internal static bool CanAdvanceDialogue(W101ProgressionSessionState session, DataBorrow borrow,
         string targetId, long nowUtcTicks)
     {
         long after = Math.Max(session.BattleEndedUtcTicks, session.LastAdvancedDialogueObservationTicks);
         if (!FreshTargetFacts(borrow, targetId, after, nowUtcTicks) ||
-            borrow.LatestFacts!.ObservedUtc.Ticks < session.LastTrackedObjectiveUtcTicks || HasCombatContext(borrow))
+            borrow.LatestFacts!.ObservedUtc.Ticks < session.LastTrackedObjectiveUtcTicks || borrow.InCombat)
             return false;
         var values = borrow.LatestFacts.Values;
         return (ReadBoolFact(values, "dialogue") ?? ReadBoolFact(values, "dialogue_open")) == true &&
@@ -292,7 +288,7 @@ internal static partial class W101ProgressionConductorOperation
 
         bool dialogueOpen = ReadBoolFact(facts, "dialogue") ?? ReadBoolFact(facts, "dialogue_open") ?? borrow.ContextDomain?.DialogueOpen ?? false;
         bool nativeIdle = ReadBoolFact(facts, "nativeIdle") ?? false;
-        bool inCombat = HasCombatContext(borrow);
+        bool inCombat = borrow.InCombat;
         bool inDungeon = borrow.ContextDomain?.InDungeonInstance == true ||
                          borrow.MetaTags.Any(t => t.Equals("dungeon", StringComparison.OrdinalIgnoreCase) ||
                                                   t.Equals("instance", StringComparison.OrdinalIgnoreCase));
