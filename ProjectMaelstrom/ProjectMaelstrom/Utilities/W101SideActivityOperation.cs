@@ -110,6 +110,12 @@ internal static class W101SideActivityOperation
         JsonElement? gardenPlants = facts is not null && facts.TryGetValue("garden.plants", out var gp) ? gp : null;
         int emptyGardenPlots = Math.Max(0, (int)Math.Round(ReadDouble(facts, "garden.empty_plots") ?? 0.0));
         string? replantSeedName = ReadString(facts, "garden.replant_seed");
+        string? gardenStrategy = ReadString(facts, "garden.strategy");
+        double? canaryProgress = ReadDouble(facts, "garden.canary_progress");
+        double? canaryConfidence = ReadDouble(facts, "garden.canary_confidence");
+        int minFullGardenEnergy = Math.Max(0, (int)Math.Round(ReadDouble(facts, "garden.min_full_energy") ?? 0.0));
+        bool freezeDoubleGardening = ReadBool(facts, "garden.freeze_double_gardening") ?? false;
+        bool pauseVisitsLowEnergy = ReadBool(facts, "garden.pause_low_energy_visit") ?? false;
         JsonElement? availableSnacks = facts is not null && facts.TryGetValue("pet.snacks", out var ps) ? ps : null;
         string? preferredPetGame = ReadString(facts, "pet.preferred_game");
         JsonElement? targetRecipe = facts is not null && facts.TryGetValue("crafting.target_recipe", out var tr) ? tr : null;
@@ -133,6 +139,12 @@ internal static class W101SideActivityOperation
                 garden_plants = gardenPlants ?? JsonSerializer.SerializeToElement(Array.Empty<object>()),
                 empty_garden_plots = emptyGardenPlots,
                 replant_seed_name = replantSeedName,
+                harvest_strategy = gardenStrategy ?? "FullElderReSeed",
+                canary_progress_to_elder = canaryProgress,
+                canary_confidence = canaryConfidence,
+                min_full_garden_energy = minFullGardenEnergy,
+                freeze_for_double_gardening = freezeDoubleGardening,
+                pause_house_visits_when_low_energy = pauseVisitsLowEnergy,
                 crafting_slots_ready = ReadBool(facts, "crafting.slots_ready") ?? true,
                 target_recipe = targetRecipe,
                 known_transmutes = knownTransmutes ?? JsonSerializer.SerializeToElement(Array.Empty<object>()),
@@ -365,6 +377,20 @@ internal static class W101SideActivityOperation
                                 }
                                 break;
                             }
+
+                        case "DeferGardenVisit":
+                            reason = actionBody.TryGetProperty("reason", out var drEl)
+                                ? $"garden-visit-deferred:{drEl.GetString() ?? "policy"}"
+                                : "garden-visit-deferred";
+                            receipts.Add(new { actionKind, reason });
+                            break;
+
+                        case "AbortUnreliableGardenCanary":
+                            reason = actionBody.TryGetProperty("reason", out var crEl)
+                                ? $"garden-canary-aborted:{crEl.GetString() ?? "low-confidence"}"
+                                : "garden-canary-aborted";
+                            receipts.Add(new { actionKind, reason });
+                            break;
 
                         case "ExecuteCraftingSynthesis":
                         case "ExecuteCardStationTransmute":

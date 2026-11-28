@@ -1700,7 +1700,7 @@ public sealed class W101DataServiceExecutionIntegrationTests : IDisposable
             }
         }
 
-        // 2. Symmetric 66-plot Couch Potatoes margin setup + Crown prompt block
+        // 2. Symmetric 66-plot Couch Potatoes margin setup + 3-bed 414/450 outdoor triangle cap + teleporter pad
         var res66 = await router.DispatchAsync(
             new CapabilityRequest(
                 "housing.plan-garden-circle",
@@ -1709,6 +1709,8 @@ public sealed class W101DataServiceExecutionIntegrationTests : IDisposable
                     preset = "Symmetric66",
                     crop = "CouchPotatoes",
                     method = "SingleLayerAdvancedMovement",
+                    place_entry_teleporter = true,
+                    planned_circle_count = 3,
                 })));
         Assert.True(res66.Executed);
         string json66 = Assert.IsType<string>(res66.Payload);
@@ -1717,7 +1719,45 @@ public sealed class W101DataServiceExecutionIntegrationTests : IDisposable
             var root = doc66.RootElement;
             Assert.Equal(66, root.GetProperty("target_plot_count").GetInt32());
             Assert.True(root.GetProperty("effective_max_radius").GetDouble() <= 23.0);
+            Assert.Equal(132, root.GetProperty("replant_energy_tax").GetInt32());
+            Assert.Equal(396, root.GetProperty("total_housing_spaces_used").GetInt32());
+            Assert.True(root.GetProperty("fits_outdoor_item_cap").GetBoolean());
+            Assert.True(root.GetProperty("prefers_plant_all").GetBoolean());
+            Assert.True(root.GetProperty("prefers_48h_large_area_spells").GetBoolean());
+            Assert.Equal(JsonValueKind.Array, root.GetProperty("triangle_shared_likes_center").ValueKind);
         }
+
+        // 3. Verify Wilt-Revive fail-closed canary confidence (< 0.90) & >= 80% Elder cutoff over side.evaluate
+        var wiltCutRes = await router.DispatchAsync(
+            new CapabilityRequest(
+                "side.evaluate",
+                CombatTurnRequestJson: JsonSerializer.Serialize(new
+                {
+                    context = new
+                    {
+                        is_safe_from_mobs = true,
+                        current_energy = 90,
+                        max_energy = 100,
+                        harvest_strategy = "WiltReviveInfiniteMature",
+                        canary_progress_to_elder = 0.85,
+                        canary_confidence = 0.96,
+                        garden_plants = new[]
+                        {
+                            new
+                            {
+                                plant_id = 1,
+                                name = "Ultra King Parsley",
+                                stage = "Young",
+                                position = new[] { 4.0, 0.0, 0.0 },
+                                needs_bitmask = 1,
+                                pest_rank = "None",
+                                growth_progress = 0.85,
+                            },
+                        },
+                    },
+                })));
+        Assert.True(wiltCutRes.Executed);
+        Assert.Contains("DeferGardenVisit", Assert.IsType<string>(wiltCutRes.Payload));
     }
 
     public void Dispose()

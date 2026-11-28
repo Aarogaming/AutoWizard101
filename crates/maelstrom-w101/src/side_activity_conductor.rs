@@ -48,6 +48,23 @@ fn default_min_gold_reserve() -> u32 {
     5_000
 }
 
+/// Farming harvest lifecycle strategy for synced garden patches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GardenHarvestStrategy {
+    /// Grow crops to Elder, Harvest All, and re-seed (`Couch Potatoes`, `Evil Magma Peas`).
+    FullElderReSeed,
+    /// Infinite Mature loop: harvest Mature, intentionally withhold needs when
+    /// `canary_progress_to_elder >= 0.80` to trigger `Wilting`, then tend needs (never `Revive`)
+    /// to reset back to `Young` (`Ultra King Parsley`).
+    WiltReviveInfiniteMature,
+}
+
+impl Default for GardenHarvestStrategy {
+    fn default() -> Self {
+        Self::FullElderReSeed
+    }
+}
+
 /// Complete snapshot fed into `SideActivityConductor::evaluate`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -73,6 +90,17 @@ pub struct SideActivityContext {
     pub garden_plants: Vec<GardenPlant>,
     pub empty_garden_plots: u32,
     pub replant_seed_name: Option<String>,
+    pub harvest_strategy: GardenHarvestStrategy,
+    /// Pixel-fill / progress ratio to Elder (`0.0..=1.0`) from the designated synced canary plant.
+    pub canary_progress_to_elder: Option<f64>,
+    /// Confidence score (`0.0..=1.0`) for the canary reading; `< 0.90` in `WiltReviveInfiniteMature` aborts safely.
+    pub canary_confidence: Option<f64>,
+    /// Minimum energy required to tend the full garden atomically (prevents half-tended wilt desync).
+    pub min_full_garden_energy: u32,
+    /// When `true`, skip porting `HOME` completely so crops remain frozen (e.g. before Double Gardening).
+    pub freeze_for_double_gardening: bool,
+    /// When `true`, abort porting `HOME` when `current_energy < min_full_garden_energy` instead of wasting a load tick.
+    pub pause_house_visits_when_low_energy: bool,
 
     // Crafting & Bazaar inputs
     pub crafter_rank: CrafterRank,
@@ -114,6 +142,12 @@ impl Default for SideActivityContext {
             garden_plants: Vec::new(),
             empty_garden_plots: 0,
             replant_seed_name: None,
+            harvest_strategy: GardenHarvestStrategy::FullElderReSeed,
+            canary_progress_to_elder: None,
+            canary_confidence: None,
+            min_full_garden_energy: 0,
+            freeze_for_double_gardening: false,
+            pause_house_visits_when_low_energy: false,
             crafter_rank: CrafterRank::Novice,
             crafting_slots_ready: true,
             current_station: None,
@@ -154,6 +188,10 @@ pub enum SideActivityAction {
         seed_name: String,
         empty_plots: u32,
     },
+    /// Keep house unloaded on the visit-driven clock (Double Gardening freeze or insufficient full-care energy).
+    DeferGardenVisit { reason: String },
+    /// Abort garden tendency when canary bar confidence `< 0.90` on a Wilt-Revive farm.
+    AbortUnreliableGardenCanary { reason: String, confidence: f64 },
     /// Synthesize a ready crafting recipe at the matching crafting station.
     ExecuteCraftingSynthesis {
         station: CraftingStationKind,
@@ -232,14 +270,50 @@ impl SideActivityConductor {
         };
         let energy_near_cap = energy_ratio >= ctx.energy_cap_ratio_trigger;
 
-        // 3. Gardening Orchestrator: Zero-energy Mature/Elder harvests always qualify;
-        //    energy-spending pest/need/revive care triggers when energy >= cap trigger or urgent wilt/pests!
+        // 3. Visit-Driven Simulation Clock & Gardening Orchestrator:
+        //    - Freeze house visits when waiting on Double Gardening (`freeze_for_double_gardening`).
+        //    - In `WiltReviveInfiniteMature` (UKP 68-plot), fail-closed if canary confidence < 0.90,
+        //      harvest Mature, intentionally skip needs when progress_to_elder >= 0.80 so plots wilt,
+        //      and tend needs (NEVER Revive) once `Wilting` resets progress back to Young.
+        if ctx.freeze_for_double_gardening {
+            return SideActivityDecision {
+                action: SideActivityAction::DeferGardenVisit {
+                    reason: "Double Gardening freeze active: holding house visits to preserve progress".to_string(),
+                },
+                rationale: "Skipping HOME port so visit-driven clock keeps crops frozen for Double Gardening".to_string(),
+            };
+        }
+
+        if ctx.harvest_strategy == GardenHarvestStrategy::WiltReviveInfiniteMature {
+            if let Some(conf) = ctx.canary_confidence {
+                if conf < 0.90 {
+                    return SideActivityDecision {
+                        action: SideActivityAction::AbortUnreliableGardenCanary {
+                            reason: format!(
+                                "Canary tooltip confidence {:.2} < 0.90; aborting to avoid Elder push",
+                                conf
+                            ),
+                            confidence: conf,
+                        },
+                        rationale: "Wilt-Revive fail-closed safety: aborting garden tending on low canary confidence".to_string(),
+                    };
+                }
+            }
+        }
+
         if !ctx.garden_plants.is_empty() {
             let mut g_cfg = GardeningConfig::default();
             g_cfg.policy.min_energy_reserve = ctx.min_energy_reserve;
             let mut g_orch = GardeningSessionOrchestrator::new(g_cfg);
             let mut has_urgent_care = false;
+            let mut any_wilting = false;
             for p in &ctx.garden_plants {
+                if matches!(
+                    p.stage,
+                    crate::gardening_session_orchestrator::PlantGrowthStage::Wilting
+                ) {
+                    any_wilting = true;
+                }
                 if p.has_harmful_pest()
                     || matches!(
                         p.stage,
@@ -251,6 +325,13 @@ impl SideActivityConductor {
                 }
                 g_orch.upsert_plant(p.clone());
             }
+
+            let skip_needs_for_pre_elder_wilt = ctx.harvest_strategy
+                == GardenHarvestStrategy::WiltReviveInfiniteMature
+                && !any_wilting
+                && ctx
+                    .canary_progress_to_elder
+                    .map_or(false, |prog| prog >= 0.80);
 
             let proposal = g_orch.plan_next_action(ctx.current_energy);
             match proposal {
@@ -267,6 +348,39 @@ impl SideActivityConductor {
                     };
                 }
                 GardeningActionProposal::RevivePlant { .. }
+                    if ctx.harvest_strategy == GardenHarvestStrategy::WiltReviveInfiniteMature =>
+                {
+                    // On Wilt-Revive farms, never cast Revive spell; cast Large Area needs spells when Wilting!
+                }
+                GardeningActionProposal::RevivePlant { .. }
+                | GardeningActionProposal::CastPestSpell { .. }
+                | GardeningActionProposal::CastNeedSpell { .. }
+                    if skip_needs_for_pre_elder_wilt =>
+                {
+                    return SideActivityDecision {
+                        action: SideActivityAction::DeferGardenVisit {
+                            reason: "Wilt-Revive cutoff (>=80% to Elder): withholding needs spells so patch wilts cleanly".to_string(),
+                        },
+                        rationale: "Skipping needs spells above 80% Elder threshold to preserve infinite Mature UKP loop".to_string(),
+                    };
+                }
+                GardeningActionProposal::CastPestSpell { .. }
+                | GardeningActionProposal::CastNeedSpell { .. }
+                    if ctx.pause_house_visits_when_low_energy
+                        && ctx.min_full_garden_energy > 0
+                        && ctx.current_energy < ctx.min_full_garden_energy =>
+                {
+                    return SideActivityDecision {
+                        action: SideActivityAction::DeferGardenVisit {
+                            reason: format!(
+                                "All-or-nothing energy gate ({}/{}): deferring Home visit so patch does not desync",
+                                ctx.current_energy, ctx.min_full_garden_energy
+                            ),
+                        },
+                        rationale: "Preventing half-tended wilt desync by waiting for full care energy".to_string(),
+                    };
+                }
+                GardeningActionProposal::RevivePlant { .. }
                 | GardeningActionProposal::CastPestSpell { .. }
                 | GardeningActionProposal::CastNeedSpell { .. }
                     if energy_near_cap || has_urgent_care =>
@@ -277,8 +391,8 @@ impl SideActivityConductor {
                             proposal,
                         },
                         rationale: format!(
-                            "Gardening care triggered (energy={}/{}, urgent={})",
-                            ctx.current_energy, ctx.max_energy, has_urgent_care
+                            "Gardening care triggered (energy={}/{}, urgent={}, wilting={})",
+                            ctx.current_energy, ctx.max_energy, has_urgent_care, any_wilting
                         ),
                     };
                 }

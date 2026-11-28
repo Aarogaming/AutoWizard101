@@ -260,3 +260,67 @@ fn test_expanded_arc1_to_arc3_topology_and_combat_packs() {
     assert_eq!(hand[0].drain_ratio, 0.50);
     assert_eq!(hand[1].converts_to_school, Some(MagicSchool::Life));
 }
+
+#[test]
+fn test_ukp_wilt_revive_visit_clock_and_double_gardening_freeze_guards() {
+    use maelstrom_w101::gardening_session_orchestrator::{
+        GardenPlant, PlantGrowthStage, PlantNeed,
+    };
+    use maelstrom_w101::side_activity_conductor::GardenHarvestStrategy;
+
+    let mut ukp = GardenPlant::new(1, "Ultra King Parsley", (0.0, 0.0, 0.0));
+    ukp.stage = PlantGrowthStage::Mature;
+    ukp.needs_bitmask = PlantNeed::Water as u8 | PlantNeed::Music as u8;
+
+    // 1a. Mature UKP harvests first (0 energy), then when Young at >= 0.80 Elder skips needs spells.
+    let pre_elder_mature = SideActivityContext {
+        current_energy: 95,
+        max_energy: 100,
+        harvest_strategy: GardenHarvestStrategy::WiltReviveInfiniteMature,
+        canary_progress_to_elder: Some(0.84),
+        canary_confidence: Some(0.97),
+        garden_plants: vec![ukp.clone()],
+        ..Default::default()
+    };
+    assert!(matches!(
+        SideActivityConductor::evaluate(&pre_elder_mature).action,
+        SideActivityAction::ExecuteGardenCare {
+            proposal: GardeningActionProposal::HarvestPlant {
+                is_elder: false,
+                ..
+            },
+            ..
+        }
+    ));
+
+    let mut ukp_growing = ukp;
+    ukp_growing.stage = PlantGrowthStage::Young;
+    let pre_elder_ctx = SideActivityContext {
+        garden_plants: vec![ukp_growing],
+        ..pre_elder_mature
+    };
+    assert!(matches!(
+        SideActivityConductor::evaluate(&pre_elder_ctx).action,
+        SideActivityAction::DeferGardenVisit { .. }
+    ));
+
+    // 2. Confidence < 0.90 aborts fail-closed.
+    let low_conf_ctx = SideActivityContext {
+        canary_confidence: Some(0.75),
+        ..pre_elder_ctx.clone()
+    };
+    assert!(matches!(
+        SideActivityConductor::evaluate(&low_conf_ctx).action,
+        SideActivityAction::AbortUnreliableGardenCanary { .. }
+    ));
+
+    // 3. Double Gardening freeze stops Home port cleanly.
+    let freeze_ctx = SideActivityContext {
+        freeze_for_double_gardening: true,
+        ..pre_elder_ctx
+    };
+    assert!(matches!(
+        SideActivityConductor::evaluate(&freeze_ctx).action,
+        SideActivityAction::DeferGardenVisit { .. }
+    ));
+}

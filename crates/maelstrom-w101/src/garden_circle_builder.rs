@@ -50,6 +50,22 @@ fn default_true() -> bool {
     true
 }
 
+fn default_outdoor_item_cap() -> u32 {
+    450
+}
+
+fn default_circle_count() -> u8 {
+    1
+}
+
+fn default_adv_clicks() -> u8 {
+    4
+}
+
+fn default_gardening_rank() -> u8 {
+    15
+}
+
 /// Canonical Wizard101 Large Area circle layout preset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GardenCirclePreset {
@@ -190,9 +206,24 @@ pub struct GardenCirclePlanRequest {
     pub place_support_rug: bool,
     #[serde(default = "default_rug_name")]
     pub support_rug_name: String,
-    pub remove_support_rug_after_till: bool,
+    #[serde(default = "default_true")]
+    pub remove_support_rug_before_planting: bool,
+    #[serde(default = "default_adv_clicks")]
+    pub advanced_movement_clicks: u8,
+    pub float_king_parsley_rug_z_only: bool,
     #[serde(default = "default_center_target_item")]
     pub center_target_item: String,
+    pub place_entry_teleporter: bool,
+    #[serde(default = "default_center")]
+    pub teleporter_spawn_pos: (f64, f64, f64),
+    #[serde(default = "default_center")]
+    pub casting_tile_pos: (f64, f64, f64),
+    #[serde(default = "default_outdoor_item_cap")]
+    pub outdoor_item_cap: u32,
+    #[serde(default = "default_circle_count")]
+    pub planned_circle_count: u8,
+    #[serde(default = "default_gardening_rank")]
+    pub gardening_rank: u8,
     pub current_energy: u32,
     #[serde(default = "default_max_energy")]
     pub max_energy: u32,
@@ -210,9 +241,17 @@ impl Default for GardenCirclePlanRequest {
             center: (0.0, 0.0, 0.0),
             large_aoe_radius: 25.0,
             place_support_rug: true,
-            support_rug_name: default_rug_name(),
-            remove_support_rug_after_till: false,
+            support_rug_name: "Low Square Table".to_string(),
+            remove_support_rug_before_planting: true,
+            advanced_movement_clicks: 4,
+            float_king_parsley_rug_z_only: false,
             center_target_item: default_center_target_item(),
+            place_entry_teleporter: false,
+            teleporter_spawn_pos: (0.0, -32.0, 0.0),
+            casting_tile_pos: (0.0, -26.0, 0.0),
+            outdoor_item_cap: 450,
+            planned_circle_count: 1,
+            gardening_rank: 15,
             current_energy: 100,
             max_energy: 100,
             min_energy_reserve: 10,
@@ -231,6 +270,7 @@ pub struct GardenCirclePlotSlot {
     pub angle_deg: f64,
     pub plot_size: PlotSize,
     pub requires_enchanted: bool,
+    pub is_canary_plot: bool,
 }
 
 /// Ordered setup instruction emitted by `build_garden_circle_plan`.
@@ -242,10 +282,20 @@ pub enum GardenCircleSetupStep {
     },
     EnableAdvancedMovement {
         flat_layer_z: f64,
+        clicks_at_max_sensitivity: u8,
+    },
+    PlaceEntryTeleporterPad {
+        teleporter_name: String,
+        from_spawn: (f64, f64, f64),
+        to_casting_tile: (f64, f64, f64),
     },
     PlaceSupportRug {
         rug_name: String,
         position: (f64, f64, f64),
+    },
+    FloatLikeRugZAxisOnly {
+        rug_name: String,
+        z_delta: f64,
     },
     PlaceCenterTargetAnchor {
         item_name: String,
@@ -258,13 +308,18 @@ pub enum GardenCircleSetupStep {
         plot_size: PlotSize,
         requires_enchanted: bool,
     },
-    RemoveSupportRug {
+    RemoveSupportBeforePlanting {
         rug_name: String,
     },
     TuckLikeBooster {
         item_name: String,
         position: (f64, f64, f64),
         tucked_underneath: bool,
+    },
+    CastPlantAll {
+        seed_name: String,
+        plot_count: usize,
+        energy_cost: u32,
     },
 }
 
@@ -279,10 +334,18 @@ pub struct GardenCirclePlan {
     pub single_layer_flat_z: f64,
     pub leaves_center_target_open: bool,
     pub center_target_item: Option<String>,
+    pub canary_plot_position: Option<(f64, f64, f64)>,
     pub effective_max_radius: f64,
     pub spell_reach_radius: f64,
     pub total_till_energy: u32,
     pub total_plant_energy: u32,
+    pub replant_energy_tax: u32,
+    pub housing_spaces_per_circle: u32,
+    pub total_housing_spaces_used: u32,
+    pub fits_outdoor_item_cap: bool,
+    pub prefers_plant_all: bool,
+    pub prefers_48h_large_area_spells: bool,
+    pub triangle_shared_likes_center: Option<(f64, f64, f64)>,
     pub estimated_energy_cycles: u32,
     pub slots: Vec<GardenCirclePlotSlot>,
     pub steps: Vec<GardenCircleSetupStep>,
@@ -360,10 +423,18 @@ pub fn build_garden_circle_plan(req: &GardenCirclePlanRequest) -> GardenCirclePl
             single_layer_flat_z: req.center.2,
             leaves_center_target_open: req.preset.leaves_center_target_open(),
             center_target_item: None,
+            canary_plot_position: None,
             effective_max_radius: 0.0,
             spell_reach_radius: req.large_aoe_radius,
             total_till_energy: 0,
             total_plant_energy: 0,
+            replant_energy_tax: 0,
+            housing_spaces_per_circle: 0,
+            total_housing_spaces_used: 0,
+            fits_outdoor_item_cap: true,
+            prefers_plant_all: req.gardening_rank >= 15,
+            prefers_48h_large_area_spells: true,
+            triangle_shared_likes_center: None,
             estimated_energy_cycles: 0,
             slots: Vec::new(),
             steps: vec![GardenCircleSetupStep::AbortCrownPrompt {
@@ -390,6 +461,14 @@ pub fn build_garden_circle_plan(req: &GardenCirclePlanRequest) -> GardenCirclePl
     if req.method == GardenBuildMethod::SingleLayerAdvancedMovement {
         steps.push(GardenCircleSetupStep::EnableAdvancedMovement {
             flat_layer_z: req.center.2,
+            clicks_at_max_sensitivity: req.advanced_movement_clicks.max(4),
+        });
+    }
+    if req.place_entry_teleporter {
+        steps.push(GardenCircleSetupStep::PlaceEntryTeleporterPad {
+            teleporter_name: "House Teleporter".to_string(),
+            from_spawn: req.teleporter_spawn_pos,
+            to_casting_tile: req.casting_tile_pos,
         });
     }
     if req.place_support_rug {
@@ -397,6 +476,12 @@ pub fn build_garden_circle_plan(req: &GardenCirclePlanRequest) -> GardenCirclePl
             rug_name: req.support_rug_name.clone(),
             position: req.center,
         });
+        if req.float_king_parsley_rug_z_only {
+            steps.push(GardenCircleSetupStep::FloatLikeRugZAxisOnly {
+                rug_name: req.support_rug_name.clone(),
+                z_delta: 2.5,
+            });
+        }
     }
 
     let leaves_center = req.preset.leaves_center_target_open();
@@ -413,6 +498,7 @@ pub fn build_garden_circle_plan(req: &GardenCirclePlanRequest) -> GardenCirclePl
     let mut slots = Vec::with_capacity(req.preset.plot_count());
     let mut slot_index = 0usize;
     let mut observed_max_radius = 0.0f64;
+    let mut canary_pos: Option<(f64, f64, f64)> = None;
 
     for (ring_index, &count) in ring_counts.iter().enumerate() {
         if count == 0 {
@@ -446,6 +532,10 @@ pub fn build_garden_circle_plan(req: &GardenCirclePlanRequest) -> GardenCirclePl
             if dist > observed_max_radius {
                 observed_max_radius = dist;
             }
+            let is_canary = slot_index == 0;
+            if is_canary {
+                canary_pos = Some((px, py, pz));
+            }
             let angle_deg = (k as f64) * (360.0 / (count as f64));
             slots.push(GardenCirclePlotSlot {
                 slot_index,
@@ -455,6 +545,7 @@ pub fn build_garden_circle_plan(req: &GardenCirclePlanRequest) -> GardenCirclePl
                 angle_deg,
                 plot_size: spec.required_plot_size,
                 requires_enchanted: spec.requires_enchanted,
+                is_canary_plot: is_canary,
             });
             steps.push(GardenCircleSetupStep::TillOverlappedPlot {
                 slot_index,
@@ -467,8 +558,9 @@ pub fn build_garden_circle_plan(req: &GardenCirclePlanRequest) -> GardenCirclePl
         }
     }
 
-    if req.place_support_rug && req.remove_support_rug_after_till {
-        steps.push(GardenCircleSetupStep::RemoveSupportRug {
+    // Remove Low Square Table / temporary rug BEFORE planting seeds so it is never locked underneath!
+    if req.place_support_rug && req.remove_support_rug_before_planting {
+        steps.push(GardenCircleSetupStep::RemoveSupportBeforePlanting {
             rug_name: req.support_rug_name.clone(),
         });
     }
@@ -513,6 +605,23 @@ pub fn build_garden_circle_plan(req: &GardenCirclePlanRequest) -> GardenCirclePl
     let till_cost_per_plot = if spec.requires_enchanted { 3 } else { 1 };
     let total_till_energy = (slots.len() as u32).saturating_mul(till_cost_per_plot);
     let total_plant_energy = (slots.len() as u32).saturating_mul(spec.plant_energy_cost);
+    let replant_energy_tax = (slots.len() as u32).saturating_mul(2);
+    let prefers_plant_all = req.gardening_rank >= 15;
+    if prefers_plant_all {
+        steps.push(GardenCircleSetupStep::CastPlantAll {
+            seed_name: spec.seed_name.clone(),
+            plot_count: slots.len(),
+            energy_cost: total_plant_energy,
+        });
+    }
+
+    let circle_count = req.planned_circle_count.clamp(1, 3) as u32;
+    let housing_spaces_per_circle = (slots.len() as u32).saturating_mul(2);
+    let total_housing_spaces_used = housing_spaces_per_circle.saturating_mul(circle_count);
+    let fits_outdoor_item_cap = total_housing_spaces_used <= req.outdoor_item_cap;
+    let triangle_shared_likes_center =
+        (circle_count == 3).then_some((req.center.0 + 30.0, req.center.1, req.center.2 + 2.5));
+
     let usable_per_cycle = req
         .max_energy
         .saturating_sub(req.min_energy_reserve)
@@ -529,19 +638,30 @@ pub fn build_garden_circle_plan(req: &GardenCirclePlanRequest) -> GardenCirclePl
         single_layer_flat_z: req.center.2,
         leaves_center_target_open: leaves_center,
         center_target_item: center_item,
+        canary_plot_position: canary_pos,
         effective_max_radius: observed_max_radius,
         spell_reach_radius: req.large_aoe_radius,
         total_till_energy,
         total_plant_energy,
+        replant_energy_tax,
+        housing_spaces_per_circle,
+        total_housing_spaces_used,
+        fits_outdoor_item_cap,
+        prefers_plant_all,
+        prefers_48h_large_area_spells: true,
+        triangle_shared_likes_center,
         estimated_energy_cycles,
         slots,
         steps,
         rationale: format!(
-            "Built {:?} ({} plots of '{}' via {:?}) inside {:.1}u/{:.1}u Large Area radius",
+            "Built {:?} ({} plots of '{}' via {:?}, {} circle(s) = {}/{} outdoor spaces) inside {:.1}u/{:.1}u Large Area radius",
             req.preset,
             slot_index,
             spec.seed_name,
             req.method,
+            circle_count,
+            total_housing_spaces_used,
+            req.outdoor_item_cap,
             observed_max_radius,
             req.large_aoe_radius
         ),
