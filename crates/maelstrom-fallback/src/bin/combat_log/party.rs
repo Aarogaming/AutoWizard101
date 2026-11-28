@@ -343,7 +343,7 @@ fn report(input: &Value, evidence: &Evidence) -> Value {
         "frameSha256": evidence.globe.frame_sha256,
         "localHealth": read.player().visible_health(),
         "actorSubjectId": read.player().owner_id,
-        "unmodeled": ["ally actions", "ally healing versus a selected cast", "enemy next action"]
+        "unmodeled": ["ally actions", "ally healing versus an attack or defensive cast", "enemy next action"]
     });
     result
 }

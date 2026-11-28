@@ -282,7 +282,7 @@ fn suggest(
                 return None;
             }
             let models: Vec<_> = allies.iter().map(|ally| ally.model.clone()).collect();
-            evaluator.evaluate_party_pass_recovery(&hand, &player.model, &enemies, &models, slots)
+            evaluator.evaluate_party_recovery(&hand, &player.model, &enemies, &models, slots)
         }
         (None, Some(pips)) => evaluator.evaluate_all_options(pips, &hand, &player.model, &enemies),
         (None, None) => evaluator.evaluate_observed_options(&hand, &player.model, &enemies),

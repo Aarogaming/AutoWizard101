@@ -28,6 +28,12 @@ use alloc::vec::Vec;
 use alloc::{collections::BTreeMap, string::String};
 use serde::{Deserialize, Serialize};
 
+const EMERGENCY_HEALTH_RATIO: f64 = 0.20;
+
+fn pressured_health(ratio: f64, incoming_pressure: f64) -> bool {
+    ratio <= 0.40 && incoming_pressure >= 6.0
+}
+
 /// Magic schools in Wizard101.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum MagicSchool {
@@ -259,6 +265,21 @@ pub struct CombatCardCandidate {
 }
 
 impl CombatCardCandidate {
+    fn is_plain_offensive_setup(&self) -> bool {
+        matches!(
+            self.card_type,
+            SpellCardType::BladeSelf | SpellCardType::TrapEnemy
+        ) && self.buff_percentage > 0.0
+            && self.heal_amount == 0.0
+            && self.base_damage == 0.0
+            && self.periodic_damage.is_none()
+            && self.periodic_self_heal.is_none()
+            && self.converts_to_school.is_none()
+            && !self.is_aura
+            && !self.is_global
+            && !self.is_buff_enchant
+    }
+
     /// Project a flat Sun damage enchant across immediate and scheduled damage.
     /// The recorded Colossal Fire Dragon truncates each half of an odd bonus.
     pub fn with_flat_damage_enchant(&self, bonus: u32) -> Option<Self> {
@@ -1310,9 +1331,9 @@ impl CombatTurnEvaluator {
         self.evaluate_all_options_with_eligibility(hand, player, enemies, None, None)
     }
 
-    /// In an observed party hand an otherwise preferred pass can yield to a legal
-    /// single-friendly heal. A previously selected cast retains its priority.
-    pub(crate) fn evaluate_party_pass_recovery(
+    /// Rank a confirmed ally heal against passing, or against ordinary offensive
+    /// setup when the recipient is critically hurt or under high pip pressure.
+    pub(crate) fn evaluate_party_recovery(
         &self,
         hand: &[CombatCardCandidate],
         player: &CombatantState,
@@ -2284,7 +2305,7 @@ impl CombatTurnEvaluator {
                 .map(|card| card.heal_amount.min(missing_hp) as u32)
                 .max();
             heals.retain(|card| Some(card.heal_amount.min(missing_hp) as u32) == best_heal);
-            let pressured = health_ratio <= 0.40 && incoming_threat_pressure >= 6.0;
+            let pressured = pressured_health(health_ratio, incoming_threat_pressure);
             for option in &mut options {
                 let CombatDecision::PlayCard {
                     slot_index,
@@ -2331,7 +2352,10 @@ impl CombatTurnEvaluator {
                 {
                     option.survival_priority = SurvivalPriority::ImmediateVictory;
                     option.rationale.push_str("; immediate hit can finish every opponent within the verified pre-cast damage bound");
-                } else if health_ratio <= 0.20 && !forbid_healing && heal > 0 && card.accuracy > 0.0
+                } else if health_ratio <= EMERGENCY_HEALTH_RATIO
+                    && !forbid_healing
+                    && heal > 0
+                    && card.accuracy > 0.0
                 {
                     option.survival_priority = SurvivalPriority::ImmediateHeal(heal);
                     option.rationale.push_str(&format!(
@@ -2389,12 +2413,23 @@ impl CombatTurnEvaluator {
         let Some((allies, friendly_slots)) = party else {
             return options;
         };
-        let Some(pass) = options
-            .first()
-            .filter(|o| matches!(o.decision, CombatDecision::Pass { .. }))
-            .cloned()
-        else {
+        let Some(preferred) = options.first().cloned() else {
             return options;
+        };
+        let setup = match &preferred.decision {
+            CombatDecision::Pass { .. } => None,
+            CombatDecision::PlayCard {
+                slot_index,
+                spell_name,
+                ..
+            } if preferred.enchant_slot_index.is_none()
+                && affordable
+                    .iter()
+                    .any(|c| c.slot_index == *slot_index && c.is_plain_offensive_setup()) =>
+            {
+                Some(spell_name)
+            }
+            _ => return options,
         };
         for card in affordable {
             if card.card_type != SpellCardType::HealSelf
@@ -2409,14 +2444,39 @@ impl CombatTurnEvaluator {
                 .iter()
                 .filter(|a| a.is_alive && a.current_health > 0.0 && a.current_health < a.max_health)
             {
-                let option = Self::heal_option(
+                let ratio = ally.health_ratio();
+                let critical = ratio <= EMERGENCY_HEALTH_RATIO;
+                if setup.is_some()
+                    && !critical
+                    && !pressured_health(ratio, incoming_threat_pressure)
+                {
+                    continue;
+                }
+                let mut option = Self::heal_option(
                     card,
                     ally,
                     total_cards,
                     incoming_threat_pressure,
                     "HealAlly",
                 );
-                if option.compare_rank(&pass).is_gt() {
+                let gain = card.heal_amount.min(ally.max_health - ally.current_health) as u32;
+                if gain == 0 {
+                    continue;
+                }
+                if critical {
+                    option.survival_priority = SurvivalPriority::ImmediateHeal(gain);
+                }
+                if let Some(spell) = setup {
+                    let basis = if critical {
+                        "critical ally HP"
+                    } else {
+                        "low ally HP under enemy pip pressure"
+                    };
+                    option.rationale.push_str(&format!(
+                        "; defer {spell} for {gain} immediate HP on resolution ({basis})"
+                    ));
+                }
+                if option.compare_rank(&preferred).is_gt() {
                     options.push(option);
                 }
             }
