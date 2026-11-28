@@ -101,6 +101,8 @@ internal static class QuestExecutionEngine
 
         if (!intent.IsRecognized)
             return WithoutAction("A recognized quest objective is required before planning a route.");
+        if (intent.Action == W101QuestIntentAction.Rescue)
+            return WithoutAction($"Awaiting interaction evidence for '{intent.Target}' in '{intent.Area}'.", isInArea);
         if (intent.Action == W101QuestIntentAction.Find)
         {
             return WithoutAction(

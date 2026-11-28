@@ -460,6 +460,7 @@ internal static partial class W101ProgressionConductorOperation
         uint baseline = runtime.Activity();
         string reportPath = Path.Combine(context.Directory, "progression-conductor.json");
         var cycleRecords = new List<object>();
+        long? unresolvedQuestTicks = null;
         var state = OperationState.Completed;
         string reason = "progression-cycle-budget-completed";
         SupervisorStepView? lastSupervisorStep = null;
@@ -856,13 +857,37 @@ internal static partial class W101ProgressionConductorOperation
                     break;
                 }
 
-                if (CheckBattleCredit(session, borrow, W101QuestStep.TargetBinding(target), decision.ActionKind, DateTime.UtcNow.Ticks) is { } pendingCredit)
+                string targetId = W101QuestStep.TargetBinding(target);
+                long nowTicks = DateTime.UtcNow.Ticks;
+                string? waitingFor = null;
+                if (decision.ActionKind == "AwaitQuestEvidence")
                 {
-                    cycleRecords.Add(new { cycle, action = decision.ActionKind, outcome = pendingCredit });
+                    unresolvedQuestTicks ??= 0;
+                    if (FreshTargetFacts(borrow, targetId, unresolvedQuestTicks.Value, nowTicks))
+                    {
+                        unresolvedQuestTicks = borrow.LatestFacts!.ObservedUtc.Ticks;
+                        SyncDecisionIntent(decision, borrow);
+                    }
+                    waitingFor = "awaiting-quest-interaction-evidence";
+                }
+                else if (unresolvedQuestTicks.HasValue && decision.ActionKind is
+                    "IdleAwaitQuest" or "EngageQuestMobs" or "NavigateAndInteract" or "EnterSigilInstance")
+                {
+                    if (decision.ActionKind != "IdleAwaitQuest" &&
+                        FreshTargetFacts(borrow, targetId, unresolvedQuestTicks.Value, nowTicks) &&
+                        !string.IsNullOrWhiteSpace(ReadStringFact(borrow.LatestFacts!.Values, "quest.objective")))
+                        unresolvedQuestTicks = null;
+                    else
+                        waitingFor = "awaiting-quest-interaction-evidence";
+                }
+                waitingFor ??= CheckBattleCredit(session, borrow, targetId, decision.ActionKind, nowTicks);
+                if (waitingFor is not null)
+                {
+                    cycleRecords.Add(new { cycle, action = decision.ActionKind, outcome = waitingFor, rationale = decision.Rationale });
                     if (cycle == limits.MaximumCycles)
                     {
                         state = OperationState.Interrupted;
-                        reason = pendingCredit;
+                        reason = waitingFor;
                         break;
                     }
                     await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);
@@ -972,6 +997,11 @@ internal static partial class W101ProgressionConductorOperation
                     reason = $"progression-step-{decision.ActionKind}:{stepOutcome.Message}";
                     break;
                 }
+            }
+            if (unresolvedQuestTicks.HasValue && state == OperationState.Completed && reason == "progression-cycle-budget-completed")
+            {
+                state = OperationState.Interrupted;
+                reason = "awaiting-quest-interaction-evidence";
             }
         }
         catch (OperationCanceledException)
@@ -1328,7 +1358,8 @@ internal static partial class W101ProgressionConductorOperation
     private static object? BuildQuestFactObject(string? objective, string? rawAction,
         string? rawArea, string? rawTarget, string? fallbackZone)
     {
-        if (string.IsNullOrWhiteSpace(objective) && string.IsNullOrWhiteSpace(rawAction)) return null;
+        if (string.IsNullOrWhiteSpace(objective) &&
+            (string.IsNullOrWhiteSpace(rawAction) || string.IsNullOrWhiteSpace(rawTarget))) return null;
         string verb = rawAction == nameof(W101QuestIntentAction.UseObject) ? "Use" : rawAction ?? "";
         string objectiveText = !string.IsNullOrWhiteSpace(objective) ? objective : $"{verb} {rawTarget} in {rawArea}".Trim();
         string zone = !string.IsNullOrWhiteSpace(rawArea) ? rawArea : fallbackZone ?? "WizardCity";
@@ -1357,8 +1388,13 @@ internal static partial class W101ProgressionConductorOperation
             if (!tracked.IsRecognized) return null;
             suppliedObjectArea = true;
         }
-        string archetype = ClassifyArchetype(rawAction, objectiveText);
-        if (tracked.Action == W101QuestIntentAction.UseObject)
+        string archetype = ClassifyArchetype(rawAction, objectiveText, tracked.Action);
+        if (archetype == "UnresolvedInteraction")
+        {
+            target = tracked.Target ?? rawTarget ?? string.Empty;
+            zone = !string.IsNullOrWhiteSpace(rawArea) ? rawArea : tracked.Area ?? string.Empty;
+        }
+        else if (tracked.Action == W101QuestIntentAction.UseObject)
         {
             archetype = "InteractGather";
             target = tracked.Target!;
@@ -1384,37 +1420,27 @@ internal static partial class W101ProgressionConductorOperation
         };
     }
 
-    private static string ClassifyArchetype(string? action, string objectiveText)
+    private static string ClassifyArchetype(string? action, string objectiveText, W101QuestIntentAction trackedAction)
     {
-        string probe = $"{action} {objectiveText}";
-        if (action == nameof(W101QuestIntentAction.Assault) ||
-            W101QuestIntent.Parse(objectiveText).Action == W101QuestIntentAction.Assault)
-            return "BossSigilInstance";
-        if (probe.Contains("Talk", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Speak", StringComparison.OrdinalIgnoreCase))
-            return "TalkToNpc";
-        if (probe.Contains("Enter", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Sigil", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Dungeon", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Olympus", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Tower", StringComparison.OrdinalIgnoreCase))
-            return "BossSigilInstance";
-        if (probe.Contains("Defeat", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Battle", StringComparison.OrdinalIgnoreCase))
+        string? verb = trackedAction == W101QuestIntentAction.Unknown ? action : trackedAction.ToString();
+        if (string.IsNullOrWhiteSpace(verb))
+            verb = objectiveText.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+        bool instance = objectiveText.Contains("Sigil", StringComparison.OrdinalIgnoreCase) ||
+            objectiveText.Contains("Dungeon", StringComparison.OrdinalIgnoreCase) ||
+            objectiveText.Contains("Olympus", StringComparison.OrdinalIgnoreCase) ||
+            objectiveText.Contains("Tower", StringComparison.OrdinalIgnoreCase);
+        return verb.ToUpperInvariant() switch
         {
-            return probe.Contains("Collect", StringComparison.OrdinalIgnoreCase)
-                ? "DefeatAndCollect"
-                : "DefeatCount";
-        }
-        if (probe.Contains("Collect", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Find", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Use", StringComparison.OrdinalIgnoreCase))
-            return "InteractGather";
-        if (probe.Contains("Go to", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Explore", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Locate", StringComparison.OrdinalIgnoreCase))
-            return "ExploreLandmark";
-        return "TalkToNpc";
+            "TALK" or "SPEAK" or "TALKTONPC" => "TalkToNpc",
+            "ASSAULT" or "ENTER" or "BOSSSIGILINSTANCE" => "BossSigilInstance",
+            "DEFEATANDCOLLECT" => "DefeatAndCollect",
+            "DEFEAT" or "DEFEATCOUNT" or "BATTLE" when instance => "BossSigilInstance",
+            "DEFEAT" or "DEFEATCOUNT" or "BATTLE" => objectiveText.Contains(" and collect ", StringComparison.OrdinalIgnoreCase)
+                ? "DefeatAndCollect" : "DefeatCount",
+            "USEOBJECT" or "USE" or "DUMP" or "COLLECT" or "FIND" or "INTERACTGATHER" => "InteractGather",
+            "DESTINATION" or "GO" or "EXPLORE" or "LOCATE" or "EXPLORELANDMARK" => instance ? "BossSigilInstance" : "ExploreLandmark",
+            _ => "UnresolvedInteraction",
+        };
     }
 
     private static double ResolveRatio(

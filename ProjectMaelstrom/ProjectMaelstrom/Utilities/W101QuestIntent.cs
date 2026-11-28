@@ -3,7 +3,7 @@ using System.Globalization;
 namespace ProjectMaelstrom.Utilities;
 
 [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<W101QuestIntentAction>))]
-internal enum W101QuestIntentAction { Unknown, Destination, Explore, Talk, Defeat, Collect, DefeatAndCollect, Find, Assault, UseObject }
+internal enum W101QuestIntentAction { Unknown, Destination, Explore, Talk, Defeat, Collect, DefeatAndCollect, Find, Assault, UseObject, Rescue }
 
 /// <summary>Data-only interpretation of one tracked objective. A recognized verb
 /// identifies an execution need, never a qualified routine, game entity, quest ID
@@ -26,6 +26,7 @@ internal sealed record W101QuestIntent
         ("Explore ", W101QuestIntentAction.Explore),
         ("Assault ", W101QuestIntentAction.Assault),
         ("Talk To ", W101QuestIntentAction.Talk),
+        ("Rescue ", W101QuestIntentAction.Rescue),
         ("Dump ", W101QuestIntentAction.UseObject),
         ("Use ", W101QuestIntentAction.UseObject),
         ("Defeat ", W101QuestIntentAction.Defeat),
@@ -53,7 +54,7 @@ internal sealed record W101QuestIntent
     public int? RequiredCount { get; }
     public bool IsRecognized => Action != W101QuestIntentAction.Unknown;
 
-    /// <summary>Registry lookup hint only. Unknown and advisory Find text have no execution key.
+    /// <summary>Registry lookup hint only. Unknown and advisory Find and Rescue text have no execution key.
     /// Interaction/combat/collection may also require navigation; resolving those
     /// prerequisites and admitting a routine remain separate operations.</summary>
     public string? ExecutionKey => Action switch

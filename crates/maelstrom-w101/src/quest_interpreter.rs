@@ -1,16 +1,12 @@
-//! `quest_interpreter`: Quest objective text classifier and a dialogue state machine (draft; no caller outside tests).
-//!
-//! Classifies English tracker lines into 6 objective archetypes (`W101QuestFact`) by prefix matching, carries a
-//! caller-supplied compass bearing alongside a parsed fact, and models NPC dialogue/offer cycles as proposal strings.
-//! Nothing executes a quest from these facts and nothing consumes the proposal strings.
-//!
-//! Operates under `Facts ≠ Authority ≠ Actions` with no OS or UI calls (it allocates and currently builds only with std).
+//! Parses Wizard101 tracker text into quest facts for progression and routing.
+//! Facts can carry a caller-supplied compass bearing or an unresolved interaction.
+//! The dialogue state machine emits proposals. This module performs no game input.
 
 use alloc::format;
 use alloc::string::{String, ToString};
 use serde::{Deserialize, Serialize};
 
-/// The six canonical objective archetypes in Wizard101.
+/// Objective kinds used by progression, including observations with no bound interaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QuestArchetype {
     /// "Talk to <NPC> in <Zone>"
@@ -25,6 +21,8 @@ pub enum QuestArchetype {
     InteractGather,
     /// "Go to <Tower>" -> "Defeat <Boss>" (Sigil instance entry & combat)
     BossSigilInstance,
+    /// A tracked objective whose required interaction still needs evidence.
+    UnresolvedInteraction,
 }
 
 /// Structured quest fact parsed from live UI/HUD observations or quest tracker text.
@@ -61,9 +59,8 @@ impl W101QuestFact {
 
     /// Attempts to parse raw tracker HUD or journal text into a structured `W101QuestFact`.
     ///
-    /// Matches only the case-sensitive English prefixes `Talk to`, `Explore`, `Go to`, `Defeat`, `Collect` and `Use`;
-    /// any other wording returns `None`. The ` in <Zone>` suffix is split off for Talk, Explore/Go to and Defeat
-    /// lines. Compound defeat-and-collect lines use the tracker parser, including its progress fraction.
+    /// Supports English Talk to, Explore, Go to, Defeat, Collect, Use, Dump and Rescue objectives.
+    /// Rescue and compound defeat-and-collect lines use the case-insensitive tracker parser.
     /// A simple `Defeat` line becomes `BossSigilInstance` when the quest title contains "tower" or the
     /// target contains "boss" or "kraken".
     pub fn parse_from_text(
@@ -174,7 +171,10 @@ impl W101QuestFact {
                 fallback_bearing_deg: compass_deg,
             });
         }
-        if trimmed.starts_with("Dump ") || trimmed.starts_with("Use ") {
+        if trimmed.starts_with("Dump ")
+            || trimmed.starts_with("Use ")
+            || strip_prefix_ignore_case(trimmed, "Rescue ").is_some()
+        {
             return Self::parse_tracker_line(title, trimmed, is_mainline, compass_deg);
         }
 
@@ -212,6 +212,9 @@ impl W101QuestFact {
 
         if let Some(rest) = strip_any_prefix_ignore_case(body_no_zone, &["Talk to ", "Speak to "]) {
             return Some(build_fact(QuestArchetype::TalkToNpc, rest, 1));
+        }
+        if let Some(target) = strip_prefix_ignore_case(body_no_zone, "Rescue ") {
+            return Some(build_fact(QuestArchetype::UnresolvedInteraction, target, 1));
         }
 
         if let Some(rest) = strip_any_prefix_ignore_case(body_no_zone, &["Assault ", "Enter "]) {

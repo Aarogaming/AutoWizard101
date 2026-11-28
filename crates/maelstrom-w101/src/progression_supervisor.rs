@@ -143,6 +143,8 @@ pub enum ProgressionAction {
         target: String,
     },
     IdleAwaitQuest,
+    /// Reobserve a tracked objective without dispatching an interaction.
+    AwaitQuestEvidence,
 }
 
 /// Threshold configuration for `ProgressionSupervisor`.
@@ -399,6 +401,11 @@ impl ProgressionSupervisor {
         if let Some(q) = &ctx.active_quest {
             let remaining = q.required_count.saturating_sub(q.current_count);
             return match q.archetype {
+                QuestArchetype::UnresolvedInteraction => ProgressionDecision {
+                    stage,
+                    action: ProgressionAction::AwaitQuestEvidence,
+                    rationale: format!("Awaiting interaction evidence for '{}'", q.quest_title),
+                },
                 QuestArchetype::InteractGather | QuestArchetype::DefeatCount | QuestArchetype::DefeatAndCollect if remaining == 0 => {
                     ProgressionDecision {
                         stage,
@@ -462,6 +469,43 @@ impl ProgressionSupervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rescue_observation_waits_for_interaction_evidence_and_yields_to_active_combat() {
+        let line = "Rescue Firebrand Orb in Dragonsage Hall";
+        let fact = W101QuestFact::parse_tracker_line(line, line, true, None).unwrap();
+        assert_eq!(
+            Some(&fact),
+            W101QuestFact::parse_from_text(line, line, true, None).as_ref()
+        );
+        assert_eq!(fact.target_entity_or_landmark, "Firebrand Orb");
+        assert_eq!(fact.target_zone, "Dragonsage Hall");
+        let mut ctx = ProgressionContext {
+            active_quest: Some(fact),
+            ..Default::default()
+        };
+        let supervisor = ProgressionSupervisor::default();
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::AwaitQuestEvidence
+        );
+        ctx.in_combat = true;
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::ExecuteCombatTurn
+        );
+        let known_anchor = W101QuestFact::parse_tracker_line(
+            "Rescue",
+            "Rescue Merle Ambrose in The Commons",
+            true,
+            None,
+        )
+        .unwrap();
+        assert!(crate::quest_route_synthesizer::QuestRouteSynthesizer::new()
+            .plan_route(&known_anchor, "COMMONS", None)
+            .unwrap_err()
+            .contains("interaction evidence"));
+    }
 
     #[test]
     fn compound_quest_uses_the_opponent_for_engagement_across_saved_target_formats() {

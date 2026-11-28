@@ -18,7 +18,7 @@ use crate::quest_domain::{
     build_wizard_city_starter_repertoire, find_spatial_anchor, find_zone_portal_anchor,
     resolve_canonical_zone, KEY_ZONE,
 };
-use crate::quest_interpreter::W101QuestFact;
+use crate::quest_interpreter::{QuestArchetype, W101QuestFact};
 use crate::teleport_gatekeeper::{TeleportDecision, TeleportGatekeeper, TeleportType};
 
 /// Concrete physical navigation plan synthesized for an active quest objective.
@@ -69,6 +69,12 @@ impl QuestRouteSynthesizer {
         current_zone: &str,
         current_pose: Option<&Pose2D>,
     ) -> Result<QuestRoute, String> {
+        if fact.archetype == QuestArchetype::UnresolvedInteraction {
+            return Err(format!(
+                "Awaiting interaction evidence for '{}'",
+                fact.quest_title
+            ));
+        }
         let target = fact.world_target();
         let anchor = find_spatial_anchor(target)
             .ok_or_else(|| format!("Unknown quest target anchor '{target}'"))?;

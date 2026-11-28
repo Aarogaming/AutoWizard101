@@ -6,6 +6,15 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-UNRESOLVED-QUEST-01",
+      "workstream_id": "W101-QUESTS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 95 native and 195 Rust tests. The scheduler waited on all three Firebrand Orb observations among 44 saved rows; the inert run resumed on a fresh supported objective. See docs/coordination/results/W101-UNRESOLVED-QUEST-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101QuestIntent.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/QuestExecutionEngine.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionConductorOperation.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101RescueObjectiveTests.cs", "crates/maelstrom-w101/src/quest_interpreter.rs", "crates/maelstrom-w101/src/progression_supervisor.rs", "docs/coordination/results/W101-UNRESOLVED-QUEST-01.md"],
+      "notes": "Replay the Firebrand Orb tracker through the native adapter and Rust progression. Keep a named but unbound interaction pending while observing the journal, including the route lookup under root's existing NAV-RUST-CORE-01 claim. Exercise combat precedence and resume with an inert scheduler. Offline only."
+    },
+    {
       "task_id": "W101-QUEST-COMBAT-TARGET-01",
       "workstream_id": "W101-QUESTS",
       "owner": "root",
