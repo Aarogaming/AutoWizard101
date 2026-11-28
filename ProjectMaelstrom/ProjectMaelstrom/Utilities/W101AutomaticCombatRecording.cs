@@ -44,7 +44,8 @@ internal static class W101AutomaticCombatRecording
     private static readonly TimeSpan ClipLimit = TimeSpan.FromMinutes(30);
     private sealed record ReplayFrame(string File, double TimeMs, string Scene, string Decision);
 
-    internal static async Task<bool> RunAsync(GameWindow target, int watchSeconds, string output)
+    internal static async Task<bool> RunAsync(GameWindow target, int watchSeconds, string output, string? pairedWorkspace = null,
+        Func<string, string, Task<string>>? review = null)
     {
         if (watchSeconds is < 5 or > 3600 || target.ProcessName != "WizardGraphicalClient" || !GameWindows.IsCurrent(target))
             throw new ArgumentException("Select a current Wizard101 window and a watch duration of 5–3600 seconds.");
@@ -53,7 +54,7 @@ internal static class W101AutomaticCombatRecording
         if (!TryClaim(target, out var claim)) throw new InvalidOperationException("This Wizard101 session already has an automatic recorder.");
         using (claim)
         {
-            return await RunOwnedAsync(target, watchSeconds, output).ConfigureAwait(false);
+            return await RunOwnedAsync(target, watchSeconds, output, pairedWorkspace, review).ConfigureAwait(false);
         }
     }
 
@@ -65,7 +66,8 @@ internal static class W101AutomaticCombatRecording
         return created;
     }
 
-    private static async Task<bool> RunOwnedAsync(GameWindow target, int watchSeconds, string output)
+    private static async Task<bool> RunOwnedAsync(GameWindow target, int watchSeconds, string output, string? pairedWorkspace,
+        Func<string, string, Task<string>>? review)
     {
         Directory.CreateDirectory(output);
         var status = Path.Combine(output, "watch.json");
@@ -79,6 +81,8 @@ internal static class W101AutomaticCombatRecording
         var clips = 0;
         var finishedClips = 0;
         Task? recording = null;
+        Task<bool>? pairedRecording = null;
+        Task lastReview = Task.CompletedTask;
         CancellationTokenSource? clipStop = null;
         string? clipDirectory = null;
         CaptureFrameStamp? entry = null;
@@ -97,6 +101,7 @@ internal static class W101AutomaticCombatRecording
             updatedUtc = DateTime.UtcNow,
             target = GameWindows.Describe(target),
             captureSession = capture.Views.SessionId,
+            captureMode = pairedWorkspace is null ? "screen-only" : "paired",
             reviewed,
             clips,
             finishedClips,
@@ -112,11 +117,26 @@ internal static class W101AutomaticCombatRecording
             if (recording is null) return;
             clipStop!.Cancel();
             string? failure = null;
-            try { await recording.ConfigureAwait(false); }
+            bool? pairedReady = null;
+            bool videoVerified = false;
+            try
+            {
+                await recording.ConfigureAwait(false);
+                videoVerified = true;
+                if (pairedRecording is not null)
+                {
+                    pairedReady = await pairedRecording.ConfigureAwait(false);
+                    using var manifest = JsonDocument.Parse(GameExperiments.BoundedBytes(
+                        Path.Combine(clipDirectory!, "training", "encounter.json"), 4 * 1024 * 1024));
+                    videoVerified = manifest.RootElement.GetProperty("videoComplete").GetBoolean();
+                    if (!videoVerified) failure = "Paired encounter video did not complete.";
+                }
+            }
             catch (Exception fault) when (fault is not OutOfMemoryException) { failure = fault.Message; }
             finally
             {
                 recording = null;
+                pairedRecording = null;
                 clipStop.Dispose();
                 clipStop = null;
             }
@@ -128,10 +148,22 @@ internal static class W101AutomaticCombatRecording
                 exit,
                 reason = failure is null ? reason : "encoder-error",
                 exitVerified = exit is not null,
-                videoVerified = failure is null,
+                videoVerified = videoVerified && failure is null,
+                pairedReady,
+                encounterFolder = pairedReady.HasValue ? "training" : null,
                 error = failure,
                 inputsSent = 0
             });
+            if (failure is null && pairedReady == true && exit is not null && review is not null)
+            {
+                var folder = clipDirectory!;
+                var previous = lastReview;
+                lastReview = Task.Run(async () =>
+                {
+                    await previous.ConfigureAwait(false);
+                    await ReviewCompletedClipAsync(folder, review).ConfigureAwait(false);
+                });
+            }
             clipDirectory = null;
             if (failure is not null) throw new IOException(failure);
         }
@@ -180,8 +212,13 @@ internal static class W101AutomaticCombatRecording
                     Directory.CreateDirectory(clipDirectory);
                     image.Save(Path.Combine(clipDirectory, "entry.png"), ImageFormat.Png);
                     clipStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-                    recording = GpuVideoRecording.RunAsync(target, Path.Combine(clipDirectory, "video"), ClipLimit,
-                        clipStop.Token, () => { }, sharedCapture: capture);
+                    if (pairedWorkspace is null)
+                        recording = GpuVideoRecording.RunAsync(target, Path.Combine(clipDirectory, "video"), ClipLimit,
+                            clipStop.Token, () => { }, sharedCapture: capture);
+                    else
+                        recording = pairedRecording = W101EncounterRecording.RunAsync(pairedWorkspace, target,
+                            (int)ClipLimit.TotalSeconds, Path.Combine(clipDirectory, "training"),
+                            sharedCapture: capture, clipStop: clipStop.Token);
                 }
                 if (decision == W101RecordingDecision.VerifiedExit && recording is not null)
                 {
@@ -206,8 +243,39 @@ internal static class W101AutomaticCombatRecording
             try { await FinishClipAsync(stopReason).ConfigureAwait(false); }
             catch (Exception fault) when (fault is not OutOfMemoryException) { error ??= fault.Message; }
             Publish(error is null ? "stopped" : "failed");
+            await lastReview.ConfigureAwait(false);
         }
         return error is null;
+    }
+
+    internal static async Task ReviewCompletedClipAsync(string folder, Func<string, string, Task<string>> review)
+    {
+        string? report = null, error = null;
+        try
+        {
+            var training = Path.Combine(folder, "training");
+            var coach = Path.Combine(folder, "coach");
+            using var manifest = JsonDocument.Parse(GameExperiments.BoundedBytes(Path.Combine(training, "encounter.json"), 2_000_000));
+            var windows = manifest.RootElement.GetProperty("observerWindows");
+            if (windows.GetArrayLength() <= 15)
+                report = await review(training, coach).ConfigureAwait(false);
+            else
+            {
+                // The deck pins two files per window, plus its reviewer and manifest (32 pins per job).
+                var ids = windows.EnumerateArray().Select(w => w.GetProperty("Receipt").GetProperty("Request")
+                    .GetProperty("Id").GetString()).ToArray();
+                if (ids.Any(id => !Guid.TryParseExact(id, "N", out _)) || ids.Distinct(StringComparer.OrdinalIgnoreCase).Count() != ids.Length)
+                    throw new InvalidDataException("Invalid or repeated observer window in encounter.");
+                Directory.CreateDirectory(coach);
+                var reports = new List<string>();
+                foreach (var id in ids)
+                    reports.Add(await review(Path.Combine(training, "backend", "operations", id!), Path.Combine(coach, id!)).ConfigureAwait(false));
+                report = Path.Combine(coach, "window-reports.json");
+                GameExperiments.WriteAtomic(report, new { reports });
+            }
+        }
+        catch (Exception fault) when (fault is not OutOfMemoryException) { error = fault.Message; }
+        GameExperiments.WriteAtomic(Path.Combine(folder, "review.json"), new { report, error, inputsSent = 0 });
     }
 
     internal static async Task<bool> ReplayAsync(string manifestPath, string output)

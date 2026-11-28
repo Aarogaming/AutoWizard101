@@ -5,6 +5,52 @@ namespace ProjectMaelstrom.Tests;
 public class W101EncounterRecordingTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CompletedClipInvokesTheOfflineReviewAndRetainsItsOutcome(bool failure)
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var trainingFolder = folder.CreateSubdirectory("training");
+            File.WriteAllText(Path.Combine(trainingFolder.FullName, "encounter.json"), """{"observerWindows":[{}]}""");
+            string expectedReport = Path.Combine(folder.FullName, "coach", "battle-coach-replay.json");
+            await W101AutomaticCombatRecording.ReviewCompletedClipAsync(folder.FullName, (training, coach) =>
+            {
+                Assert.Equal(Path.Combine(folder.FullName, "training"), training);
+                Assert.Equal(Path.Combine(folder.FullName, "coach"), coach);
+                return failure ? Task.FromException<string>(new IOException("missing observer window")) : Task.FromResult(expectedReport);
+            });
+            using var receipt = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder.FullName, "review.json")));
+            Assert.Equal(failure ? null : expectedReport, receipt.RootElement.GetProperty("report").GetString());
+            Assert.Equal(failure ? "missing observer window" : null, receipt.RootElement.GetProperty("error").GetString());
+            Assert.Equal(0, receipt.RootElement.GetProperty("inputsSent").GetInt32());
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task LongEncounterReviewsEveryWindowInOrderUnderTheDeckPinBudget()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var training = folder.CreateSubdirectory("training");
+            var ids = Enumerable.Range(0, 16).Select(_ => Guid.NewGuid().ToString("N")).ToArray();
+            GameExperiments.WriteAtomic(Path.Combine(training.FullName, "encounter.json"),
+                new { observerWindows = ids.Select(id => new { Receipt = new { Request = new { Id = id } } }) });
+            var reviewed = new List<string>();
+            await W101AutomaticCombatRecording.ReviewCompletedClipAsync(folder.FullName, (window, destination) =>
+            {
+                reviewed.Add(Path.GetFileName(window));
+                return Task.FromResult(Path.Combine(destination, "battle-coach-replay.json"));
+            });
+            Assert.Equal(ids, reviewed);
+            Assert.True(File.Exists(Path.Combine(folder.FullName, "coach", "window-reports.json")));
+        }
+        finally { folder.Delete(true); }
+    }
+    [Theory]
     [InlineData(1, false)]
     [InlineData(600, true)]
     [InlineData(1200, true)]

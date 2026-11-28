@@ -14,7 +14,8 @@ internal static class W101EncounterRecording
     private sealed record ObserverWindow(DateTime StartedUtc, OperationReceipt Receipt);
 
     internal static async Task<bool> RunAsync(string workspace, GameWindow window, int maximumSeconds, string output,
-        CaptureOcrOptions? ocrOptions = null, W101EncounterMode mode = W101EncounterMode.Paired)
+        CaptureOcrOptions? ocrOptions = null, W101EncounterMode mode = W101EncounterMode.Paired,
+        WorkspaceCapture? sharedCapture = null, CancellationToken clipStop = default)
     {
         if (!SupportsDuration(maximumSeconds))
             throw new ArgumentOutOfRangeException(nameof(maximumSeconds));
@@ -39,7 +40,7 @@ internal static class W101EncounterRecording
         var stopFile = Path.Combine(output, "stop.request");
         var readyFile = Path.Combine(output, "recording-ready.json");
         await using var scheduler = mode == W101EncounterMode.ScreenOnly ? null : new OperationScheduler(backend);
-        using var videoStop = new CancellationTokenSource();
+        using var videoStop = CancellationTokenSource.CreateLinkedTokenSource(clipStop);
         using var observerStop = new CancellationTokenSource();
         await using var framePublisher = ocrOptions is null ? null : new CaptureFramePublisher(W101QuestStep.TargetBinding(target));
         var firstFrame = new TaskCompletionSource<CaptureStart>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -55,7 +56,7 @@ internal static class W101EncounterRecording
         var video = GpuVideoRecording.RunAsync(window, videoDirectory, TimeSpan.FromSeconds(maximumSeconds),
             videoStop.Token, () => { },
             (sourceTime, hostTime) => firstFrame.TrySetResult(new(sourceTime, hostTime, DateTime.UtcNow)),
-            _ => lastFrame.TrySetResult(), framePublisher: framePublisher);
+            _ => lastFrame.TrySetResult(), framePublisher: framePublisher, sharedCapture: sharedCapture);
         var monitor = MonitorStopAsync();
         var readiness = mode == W101EncounterMode.ScreenOnly ? RecordScreenReadyAsync() : RecordBackendAsync();
         try { await video.ConfigureAwait(false); }
@@ -76,7 +77,7 @@ internal static class W101EncounterRecording
             maximumSeconds,
             captureMode,
             ready,
-            stopReason = stopRequested ? "requested" : videoError is null ? "duration-cap" : "recording-failed",
+            stopReason = stopRequested || clipStop.IsCancellationRequested ? "requested" : videoError is null ? "duration-cap" : "recording-failed",
             videoPath = Path.Combine(videoDirectory, "capture.mp4"),
             videoComplete = videoError is null,
             videoError,
@@ -138,7 +139,7 @@ internal static class W101EncounterRecording
                         ? WizwalkerLoadingWatch.Submit(scheduler!, new(target, true), launch!,
                             durationSeconds: Math.Min(maximumSeconds + 2, WizwalkerLoadingWatch.MaximumWatchSeconds))
                         : W101UiTreeOperation.Submit(scheduler!, new(target, true), launch!,
-                            uiTreeEnabled: true, durationSeconds: 60, includeCombatContext: true);
+                            uiTreeEnabled: true, durationSeconds: 60, includeQuestContext: sharedCapture is not null, includeCombatContext: true);
                     using var cancellation = stop.Register(ticket.Cancel);
                     var trace = Path.Combine(backend, "operations", ticket.Request.Id,
                         loadingOnly ? WizwalkerLoadingWatch.ReadyName : "ui-observations.jsonl");
@@ -173,7 +174,7 @@ internal static class W101EncounterRecording
             {
                 // An active video remains useful if a later backend window fails.
                 // Before readiness there is no paired capture to begin playing into.
-                if (!ready && !video.IsCompleted) videoStop.Cancel();
+                if (!ready && sharedCapture is null && !video.IsCompleted) videoStop.Cancel();
             }
         }
     }

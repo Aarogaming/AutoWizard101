@@ -175,7 +175,7 @@ internal static class Program
             try
             {
                 if (args.Length != 3) throw new ArgumentException("Expected a saved encounter or observer folder and an output folder.");
-                RunBattleCardReplayAsync(args[1], args[2]).GetAwaiter().GetResult();
+                Console.WriteLine(RunBattleCardReplayAsync(args[1], args[2]).GetAwaiter().GetResult());
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
             return;
@@ -583,7 +583,7 @@ internal static class Program
             catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
             return;
         }
-        if (args.Length > 0 && args[0] is "--watch-w101-combat" or "--replay-w101-recording-trigger")
+        if (args.Length > 0 && args[0] is "--watch-w101-combat" or "--watch-w101-combat-paired" or "--replay-w101-recording-trigger")
         {
             try
             {
@@ -595,12 +595,14 @@ internal static class Program
                 }
                 else
                 {
-                    if (args.Length != 6) throw new ArgumentException("Expected a window handle, PID, process start ticks, watch seconds, and a new output directory.");
+                    bool paired = args[0] == "--watch-w101-combat-paired";
+                    if (args.Length != (paired ? 7 : 6)) throw new ArgumentException("Expected a window handle, PID, process start ticks, watch seconds, a new output directory, and a workspace for paired recording.");
                     var window = GameWindows.Read((nint)long.Parse(args[1]));
                     if (window is not { ProcessName: "WizardGraphicalClient" } ||
                         window.ProcessId != int.Parse(args[2]) || window.StartedUtcTicks != long.Parse(args[3]))
                         throw new InvalidOperationException("The selected Wizard101 window changed.");
-                    success = W101AutomaticCombatRecording.RunAsync(window, int.Parse(args[4]), Path.GetFullPath(args[5])).GetAwaiter().GetResult();
+                    success = W101AutomaticCombatRecording.RunAsync(window, int.Parse(args[4]), Path.GetFullPath(args[5]),
+                        paired ? Path.GetFullPath(args[6]) : null, paired ? RunBattleCardReplayAsync : null).GetAwaiter().GetResult();
                 }
                 Environment.ExitCode = success ? 0 : 2;
             }
@@ -1332,7 +1334,7 @@ internal static class Program
         Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(receipt, OperationModules.Json));
         if (receipt.State != OperationState.Completed) Environment.ExitCode = 2;
     }
-    private static async Task RunBattleCardReplayAsync(string recording, string output)
+    private static async Task<string> RunBattleCardReplayAsync(string recording, string output)
     {
         if (Directory.Exists(output) || File.Exists(output)) throw new IOException("Choose a new replay output folder.");
         var routine = JobDeckRoutines.Create(battle: (_, _) => throw new InvalidOperationException("Replay has no input adapter."))
@@ -1348,6 +1350,6 @@ internal static class Program
         await deck.DrainAsync();
         var progress = deck.State.Progress.GetValueOrDefault(card.Id);
         if (progress?.Completed != 1) throw new InvalidOperationException(progress?.Reason ?? "Battle replay was not completed.");
-        Console.WriteLine(Path.Combine(Path.GetFullPath(output), "operations", progress.OperationId!, "battle-coach-replay.json"));
+        return Path.Combine(Path.GetFullPath(output), "operations", progress.OperationId!, "battle-coach-replay.json");
     }
 }
