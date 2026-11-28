@@ -1,3 +1,5 @@
+using ProjectMaelstrom.Data;
+
 namespace ProjectMaelstrom.Utilities;
 
 /// <summary>Read owns observation resource cleanup: it must latch the current
@@ -5,7 +7,8 @@ namespace ProjectMaelstrom.Utilities;
 internal sealed record W101IdleCycleRuntime(Func<bool> Ready, Size Geometry,
     Func<OperationContext, int, RoutineBinding, CancellationToken, Task<W101ModuleObservation>> Read,
     Func<OperationContext, ModuleDecision, W101ModuleObservation, Func<bool>, CancellationToken, Task<RoutineReceipt>> Dispatch,
-    Func<double> Clock, Func<long> UtcTicks, Func<string>? ReadinessDiagnostic = null, Func<CancellationToken, Task<bool>>? WaitForFocus = null);
+    Func<double> Clock, Func<long> UtcTicks, Func<string>? ReadinessDiagnostic = null, Func<CancellationToken, Task<bool>>? WaitForFocus = null,
+    MaelstromDataHub? Hub = null);
 
 /// <summary>One owned Idle/options/Idle visit. No navigation, quest advancement,
 /// purchases or unbounded retry. Real clicks use the existing tagged UI transport.</summary>
@@ -28,8 +31,13 @@ internal static class W101IdleCycleOperation
         var admitted = WizwalkerOperation.Prepare(session, launch, validation, Id, Version, W101UiTreeOperation.WorkerSha256);
         var pins = new Dictionary<string, string>(admitted.Pins, StringComparer.OrdinalIgnoreCase)
         { [helper] = helperDigest };
-        var request = admitted with { TimeoutSeconds = 65, Pins = pins, PersistentFocusWait = mode is "idle" or "round-trip",
-            Target = "pid-" + session.Target.ProcessId + "-start-" + session.Target.StartedUtcTicks };
+        var request = admitted with
+        {
+            TimeoutSeconds = 65,
+            Pins = pins,
+            PersistentFocusWait = mode is "idle" or "round-trip",
+            Target = "pid-" + session.Target.ProcessId + "-start-" + session.Target.StartedUtcTicks
+        };
         return new(request, async (context, token) =>
         {
             if (runtime != null) return await RunCommandAsync(context, session.Target, runtime, token, mode).ConfigureAwait(false);
@@ -66,13 +74,16 @@ internal static class W101IdleCycleOperation
         if (mode == "wake") return await RunOwnedAsync(context, target, runtime, token, mode).ConfigureAwait(false);
 
         bool wakeReleased = false;
-        var watched = runtime with { Dispatch = async (owner, decision, evidence, ready, cancellation) =>
+        var watched = runtime with
+        {
+            Dispatch = async (owner, decision, evidence, ready, cancellation) =>
         {
             var receipt = await runtime.Dispatch(owner, decision, evidence, ready, cancellation).ConfigureAwait(false);
             wakeReleased |= decision.Action == W101IdleCycle.Wake && receipt.ProposalId == decision.ProposalId &&
                 receipt.ActionId == decision.ActionId && receipt.Accepted && receipt.InputReleased;
             return receipt;
-        } };
+        }
+        };
         // Reserve part of the operation budget for restoration if observation
         // after the released wake stalls. Cleanup stays under the original owner.
         using var fallbackBudget = context.FocusBudget is null ? new OperationFocusBudget() : null;
@@ -159,84 +170,84 @@ internal static class W101IdleCycleOperation
     internal static W101IdleCycleRuntime CreateRuntime(WizwalkerTarget target, WizwalkerLaunch launch,
         W101ControlScope scope, Size geometry, bool recordSafeHarborObservation = false)
     {
-            var menu = new PetDanceMenuInput(scope.Tag);
-            return new W101IdleCycleRuntime(scope.Ready, geometry,
-            async (owner, index, binding, cancellation) =>
+        var menu = new PetDanceMenuInput(scope.Tag);
+        return new W101IdleCycleRuntime(scope.Ready, geometry,
+        async (owner, index, binding, cancellation) =>
+        {
+            var sample = await W101ModuleObserver.ReadAsync(owner, target, launch, index, binding, geometry,
+                scope.Ready, cancellation).ConfigureAwait(false);
+            if (recordSafeHarborObservation &&
+                W101SafeHarborFinalization.ProjectModuleObservation(owner, target, sample, binding, scope.InspectReadiness(),
+                    geometry, DateTime.UtcNow, releaseVerified: false) is { } observation &&
+                (observation.NativeIdleVerified || observation.State.Loading == true))
             {
-                var sample = await W101ModuleObserver.ReadAsync(owner, target, launch, index, binding, geometry,
-                    scope.Ready, cancellation).ConfigureAwait(false);
-                if (recordSafeHarborObservation &&
-                    W101SafeHarborFinalization.ProjectModuleObservation(owner, target, sample, binding, scope.InspectReadiness(),
-                        geometry, DateTime.UtcNow, releaseVerified: false) is { } observation &&
-                    (observation.NativeIdleVerified || observation.State.Loading == true))
+                var name = observation.NativeIdleVerified ? "safe-harbor-idle-observation.json" : "safe-harbor-loading-observation.json";
+                var path = Path.Combine(owner.Directory, name);
+                if (!File.Exists(path)) GameExperiments.WriteAtomic(path, observation);
+            }
+            var first = sample.Recognition;
+            if (scope.Ready() && ForegroundRecoveryScene(sample) is { } expected &&
+                W101CombatShimmerLive.TryBounds(target.Window, out var visible, out var client) && visible.Size == geometry)
+            {
+                try
                 {
-                    var name = observation.NativeIdleVerified ? "safe-harbor-idle-observation.json" : "safe-harbor-loading-observation.json";
-                    var path = Path.Combine(owner.Directory, name);
-                    if (!File.Exists(path)) GameExperiments.WriteAtomic(path, observation);
-                }
-                var first = sample.Recognition;
-                if (scope.Ready() && ForegroundRecoveryScene(sample) is { } expected &&
-                    W101CombatShimmerLive.TryBounds(target.Window, out var visible, out var client) && visible.Size == geometry)
-                {
-                    try
+                    using var bitmap = Capture.CaptureProvider.Default.CaptureRegion(visible);
+                    var stamp = FrameTimeline.TimestampMs();
+                    if (scope.Ready() && W101CombatShimmerLive.TryBounds(target.Window, out var current, out var currentClient) &&
+                        current == visible && currentClient == client)
                     {
-                        using var bitmap = Capture.CaptureProvider.Default.CaptureRegion(visible);
-                        var stamp = FrameTimeline.TimestampMs();
-                        if (scope.Ready() && W101CombatShimmerLive.TryBounds(target.Window, out var current, out var currentClient) &&
-                            current == visible && currentClient == client)
-                        {
-                            var recovered = await W101ModuleObserver.RecognizeAndSaveBitmapAsync(bitmap, stamp, binding,
-                                Path.Combine(owner.Directory, $"module-frame-{index:D2}-foreground.bmp"), async (pixels, frame, ct) =>
-                                {
-                                    if (expected == "NativeIdle")
-                                        return await W101MenuRecognition.ReadNativeIdleBannerAsync(pixels, frame, ct).ConfigureAwait(false);
-                                    var recognition = await W101MenuRecognition.ReadCapturedBitmapAsync(pixels, frame, ct).ConfigureAwait(false);
-                                    return recognition.Scene == expected ? recognition :
-                                        await W101MenuRecognition.ReadOptionsIdleAsync(pixels, frame, ct).ConfigureAwait(false);
-                                }, cancellation).ConfigureAwait(false);
-                            if (recovered.Result.Scene == expected)
-                                return sample with { Recognition = recovered.Result, ReadinessReason = "foreground-visual-refresh" };
-                        }
+                        var recovered = await W101ModuleObserver.RecognizeAndSaveBitmapAsync(bitmap, stamp, binding,
+                            Path.Combine(owner.Directory, $"module-frame-{index:D2}-foreground.bmp"), async (pixels, frame, ct) =>
+                            {
+                                if (expected == "NativeIdle")
+                                    return await W101MenuRecognition.ReadNativeIdleBannerAsync(pixels, frame, ct).ConfigureAwait(false);
+                                var recognition = await W101MenuRecognition.ReadCapturedBitmapAsync(pixels, frame, ct).ConfigureAwait(false);
+                                return recognition.Scene == expected ? recognition :
+                                    await W101MenuRecognition.ReadOptionsIdleAsync(pixels, frame, ct).ConfigureAwait(false);
+                            }, cancellation).ConfigureAwait(false);
+                        if (recovered.Result.Scene == expected)
+                            return sample with { Recognition = recovered.Result, ReadinessReason = "foreground-visual-refresh" };
                     }
-                    catch (System.ComponentModel.Win32Exception) { }
                 }
-                if (!scope.Ready() || first.Scene != "MenuObserved" ||
-                    FrameTimeline.TimestampMs() - first.Frame.CapturedMs <= ModuleRecognition.MaximumAgeMs - 50)
-                    return sample;
+                catch (System.ComponentModel.Win32Exception) { }
+            }
+            if (!scope.Ready() || first.Scene != "MenuObserved" ||
+                FrameTimeline.TimestampMs() - first.Frame.CapturedMs <= ModuleRecognition.MaximumAgeMs - 50)
+                return sample;
 
-                // Preserve the original tree and evidence. Only replace visual
-                // admission with a newer, independently recognized menu frame.
-                var fresh = await W101ModuleObserver.ReadCapturedFrameAsync(target, geometry, scope.Ready,
-                    async (bitmap, stamp, ct) =>
-                    {
-                        if (stamp <= first.Frame.CapturedMs) return first;
-                        using var encoded = new MemoryStream();
-                        bitmap.Save(encoded, System.Drawing.Imaging.ImageFormat.Bmp);
-                        var path = Path.Combine(owner.Directory, $"module-frame-{index:D2}-menu-refresh.bmp");
-                        var bytes = encoded.GetBuffer().AsMemory(0, checked((int)encoded.Length));
-                        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes.Span)).ToLowerInvariant();
-                        await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
-                            await file.WriteAsync(bytes, ct).ConfigureAwait(false);
-                        return await W101MenuRecognition.ReadCapturedBitmapAsync(bitmap,
-                            new(hash, stamp, geometry, binding, "local-windows-ocr"), ct).ConfigureAwait(false);
-                    }, cancellation).ConfigureAwait(false);
-                return sample with { Recognition = fresh, ReadinessReason = "menu-visual-refresh" };
-            },
-                async (owner, proposal, evidence, ready, cancellation) =>
+            // Preserve the original tree and evidence. Only replace visual
+            // admission with a newer, independently recognized menu frame.
+            var fresh = await W101ModuleObserver.ReadCapturedFrameAsync(target, geometry, scope.Ready,
+                async (bitmap, stamp, ct) =>
                 {
-                    if (proposal.Action == W101IdleCycle.SelectIdle)
-                    {
-                        var controls = evidence.Recognition.Controls.Where(c => c.ControlId == "game-menu.idle").ToArray();
-                        if (controls.Length != 1 || !ready())
-                            return new(proposal.ProposalId!, proposal.ActionId!, FrameTimeline.TimestampMs(), false, true);
-                        var receipt = await menu.DispatchAsync(new(PetDanceLifecycleAction.SelectIdle, true, "verified-options-idle",
-                            controls[0].Bounds), target.Window, geometry, ready, cancellation, continuing: scope.Ready).ConfigureAwait(false);
-                        return new(proposal.ProposalId!, proposal.ActionId!, FrameTimeline.TimestampMs(), receipt.Accepted, receipt.InputReleased);
-                    }
-                    return await W101ModuleInput.DispatchAsync(proposal, owner, ready,
-                        (key, release) => W101ModuleInput.Send(target, key, release), FrameTimeline.TimestampMs, cancellation,
-                        continuing: scope.Ready).ConfigureAwait(false);
-                }, FrameTimeline.TimestampMs, () => DateTime.UtcNow.Ticks, () => scope.ReadinessReason, scope.WaitForFocusAsync);
+                    if (stamp <= first.Frame.CapturedMs) return first;
+                    using var encoded = new MemoryStream();
+                    bitmap.Save(encoded, System.Drawing.Imaging.ImageFormat.Bmp);
+                    var path = Path.Combine(owner.Directory, $"module-frame-{index:D2}-menu-refresh.bmp");
+                    var bytes = encoded.GetBuffer().AsMemory(0, checked((int)encoded.Length));
+                    var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes.Span)).ToLowerInvariant();
+                    await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+                        await file.WriteAsync(bytes, ct).ConfigureAwait(false);
+                    return await W101MenuRecognition.ReadCapturedBitmapAsync(bitmap,
+                        new(hash, stamp, geometry, binding, "local-windows-ocr"), ct).ConfigureAwait(false);
+                }, cancellation).ConfigureAwait(false);
+            return sample with { Recognition = fresh, ReadinessReason = "menu-visual-refresh" };
+        },
+            async (owner, proposal, evidence, ready, cancellation) =>
+            {
+                if (proposal.Action == W101IdleCycle.SelectIdle)
+                {
+                    var controls = evidence.Recognition.Controls.Where(c => c.ControlId == "game-menu.idle").ToArray();
+                    if (controls.Length != 1 || !ready())
+                        return new(proposal.ProposalId!, proposal.ActionId!, FrameTimeline.TimestampMs(), false, true);
+                    var receipt = await menu.DispatchAsync(new(PetDanceLifecycleAction.SelectIdle, true, "verified-options-idle",
+                        controls[0].Bounds), target.Window, geometry, ready, cancellation, continuing: scope.Ready).ConfigureAwait(false);
+                    return new(proposal.ProposalId!, proposal.ActionId!, FrameTimeline.TimestampMs(), receipt.Accepted, receipt.InputReleased);
+                }
+                return await W101ModuleInput.DispatchAsync(proposal, owner, ready,
+                    (key, release) => W101ModuleInput.Send(target, key, release), FrameTimeline.TimestampMs, cancellation,
+                    continuing: scope.Ready).ConfigureAwait(false);
+            }, FrameTimeline.TimestampMs, () => DateTime.UtcNow.Ticks, () => scope.ReadinessReason, scope.WaitForFocusAsync);
     }
 
     internal static string? ForegroundRecoveryScene(W101ModuleObservation sample)
@@ -325,6 +336,12 @@ internal static class W101IdleCycleOperation
         }
         try
         {
+            runtime.Hub?.PublishActions(a => a with
+            {
+                ActiveOperationId = context.Request.Id,
+                ActiveActionKind = $"{Id}:{mode}",
+                ActiveTargetId = target.ProcessId.ToString(),
+            });
             for (var index = 0; index < 16; index++)
             {
                 if (!Ready())
@@ -437,10 +454,41 @@ internal static class W101IdleCycleOperation
         if (state == OperationState.Failed && interruptedIdleEvidence is not null)
             reason += " The saved frame and UI tree both showed native Idle after the click. The final recheck did not complete.";
         var report = Path.Combine(context.Directory, "idle-cycle.json");
-        GameExperiments.WriteAtomic(report, new { schemaVersion = 1, mode, state = state.ToString(), reason, binding,
-            actions = cycle.Actions, elapsedMs = runtime.Clock() - started, events, readinessDiagnostic, interruptedIdleEvidence,
+        runtime.Hub?.PublishContext(c => c with
+        {
+            Loading = reason == "loading-pending",
+        });
+        runtime.Hub?.PublishGovernance(g => g with
+        {
+            DispatchState = state == OperationState.Completed && mode != "wake" ? "Idle" : g.DispatchState,
+            RecoveryRequired = context.Input?.RecoveryRequired == true,
+        });
+        runtime.Hub?.PublishActions(a => a with
+        {
+            ActiveOperationId = null,
+            ActiveActionKind = null,
+            ActiveTargetId = null,
+            LastReceiptId = context.Request.Id,
+            LastReceiptAction = Id,
+            LastReceiptAccepted = state == OperationState.Completed,
+            LastReceiptReleased = context.Input?.RecoveryRequired != true,
+            LastReceiptSummary = reason,
+        });
+        GameExperiments.WriteAtomic(report, new
+        {
+            schemaVersion = 1,
+            mode,
+            state = state.ToString(),
+            reason,
+            binding,
+            actions = cycle.Actions,
+            elapsedMs = runtime.Clock() - started,
+            events,
+            readinessDiagnostic,
+            interruptedIdleEvidence,
             finalIdleVerified = state == OperationState.Completed && mode != "wake",
-            finalAwakeVerified = state == OperationState.Completed && mode == "wake" });
+            finalAwakeVerified = state == OperationState.Completed && mode == "wake"
+        });
         return new(state, reason, [report]);
     }
 }

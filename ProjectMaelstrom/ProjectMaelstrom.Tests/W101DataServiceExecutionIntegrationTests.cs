@@ -539,6 +539,29 @@ public sealed class W101DataServiceExecutionIntegrationTests : IDisposable
         Assert.Contains("gold=12435/50000", summaryText);
     }
 
+    [Fact]
+    public void HomeFormHudToggleDiagnosticsAndProgramHarnessRouterBoundariesWorkCleanly()
+    {
+        // Primary GUI/CLI switches stay in Program.cs and must NOT be swallowed by ProgramHarnessRouter
+        Assert.False(ProgramHarnessRouter.TryRunPreBootstrap(Array.Empty<string>()));
+        Assert.False(ProgramHarnessRouter.TryRunPreBootstrap(new[] { "--cli", "status" }));
+        Assert.False(ProgramHarnessRouter.TryRunPostDevInit(Array.Empty<string>()));
+        Assert.False(ProgramHarnessRouter.TryRunPostBootstrap(new[] { "--tools" }));
+        Assert.False(ProgramHarnessRouter.TryRunPostBootstrap(new[] { "--legacy" }));
+
+        using var home = new MaelstromHomeForm();
+        home.DataHub.PublishGrounding(MakeGrounding("RAVENWOOD", epoch: 9));
+        home.DataHub.PublishResources(r => r with { GoldCurrent = 7777, BackpackUsed = 12 });
+
+        Assert.True(home.ToggleDataHubHud(showForm: false));
+        Assert.False(home.ToggleDataHubHud(showForm: false));
+
+        string diag = home.BuildDataHubDiagnosticsText();
+        Assert.Contains("RAVENWOOD", diag);
+        Assert.Contains("gold=7777/", diag);
+        Assert.Contains("Registered Capabilities:", diag);
+    }
+
     public void Dispose()
     {
         try

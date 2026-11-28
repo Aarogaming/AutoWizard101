@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using ProjectMaelstrom.Data;
+using ProjectMaelstrom.Routing;
 using ProjectMaelstrom.Utilities;
 
 namespace ProjectMaelstrom;
@@ -13,11 +15,16 @@ internal sealed class MaelstromHomeForm : Form
     private HomeMovementForm? _homeMovement;
     private DodgeWorkspaceForm? _dodgeWorkspace;
     private JobDeckForm? _deck;
+    private OverlayHudForm? _dataHubHud;
+    private readonly MaelstromDataHub _dataHub = new();
+    private readonly MaelstromCapabilityRouter _capabilityRouter;
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(680, 0) };
     private readonly Button _open = new() { Text = "Open Game Pack Workshop", AutoSize = true, Padding = new Padding(16, 10, 16, 10) };
+    private readonly Button _hudToggle = new() { Text = "Show live DataHub HUD", AutoSize = true, Padding = new Padding(8) };
 
     public MaelstromHomeForm()
     {
+        _capabilityRouter = new MaelstromCapabilityRouter(_dataHub);
         Text = "Maelstrom";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
@@ -97,6 +104,11 @@ internal sealed class MaelstromHomeForm : Form
         var settings = new Button { Text = "Settings", AutoSize = true, Padding = new Padding(8) };
         settings.Click += (_, _) => { using var form = new ResearchSettingsForm(WorkshopHost.DataRoot(AppContext.BaseDirectory)); form.ShowDialog(this); };
         body.Controls.Add(settings);
+        _hudToggle.Click += (_, _) => ToggleDataHubHud();
+        body.Controls.Add(_hudToggle);
+        var hubDiag = new Button { Text = "Inspect DataHub telemetry", AutoSize = true, Padding = new Padding(8) };
+        hubDiag.Click += (_, _) => MessageBox.Show(this, BuildDataHubDiagnosticsText(), "Maelstrom DataHub Telemetry", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        body.Controls.Add(hubDiag);
         if (ToolIntegrationService.FindWorkspace(AppContext.BaseDirectory) != null)
         {
             var tools = new Button { Text = "Development tools", AutoSize = true, Padding = new Padding(8) };
@@ -125,8 +137,58 @@ internal sealed class MaelstromHomeForm : Form
                 await _homeMovement.StopForOwnerCloseAsync(); _homeMovement.Close(); _homeMovement = null; Close();
             }
         };
-        FormClosed += (_, _) => { _job?.Dispose(); _workshop?.Dispose(); };
+        FormClosed += (_, _) =>
+        {
+            if (_dataHubHud is { IsDisposed: false })
+            {
+                _dataHubHud.Close();
+                _dataHubHud.Dispose();
+                _dataHubHud = null;
+            }
+            _capabilityRouter.Inspector.Dispose();
+            _dataHub.Dispose();
+            _job?.Dispose();
+            _workshop?.Dispose();
+        };
     }
+
+    internal MaelstromDataHub DataHub => _dataHub;
+    internal MaelstromCapabilityRouter CapabilityRouter => _capabilityRouter;
+    internal bool IsDataHubHudVisible => _dataHubHud is { IsDisposed: false, Visible: true };
+
+    internal bool ToggleDataHubHud(bool showForm = true)
+    {
+        if (_dataHubHud is { IsDisposed: false })
+        {
+            _dataHubHud.Close();
+            _dataHubHud.Dispose();
+            _dataHubHud = null;
+            _hudToggle.Text = "Show live DataHub HUD";
+            _status.Text = "Live DataHub HUD closed.";
+            return false;
+        }
+
+        _dataHubHud = new OverlayHudForm();
+        _dataHubHud.BindToDataHub(_dataHub);
+        _dataHubHud.FormClosed += (_, _) =>
+        {
+            _dataHubHud = null;
+            if (!IsDisposed)
+            {
+                _hudToggle.Text = "Show live DataHub HUD";
+            }
+        };
+        if (showForm)
+        {
+            _dataHubHud.Show(this);
+        }
+        _hudToggle.Text = "Hide live DataHub HUD";
+        _status.Text = "Live DataHub HUD active.";
+        return true;
+    }
+
+    internal string BuildDataHubDiagnosticsText() =>
+        DiagnosticsService.FormatDataHubDiagnostics(_dataHub, _capabilityRouter.Inspector, _capabilityRouter);
 
     internal void OpenWorkshop(string? packPath = null, string? dodgeSession = null)
     {

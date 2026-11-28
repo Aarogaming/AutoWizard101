@@ -1,12 +1,14 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ProjectMaelstrom.Data;
 
 namespace ProjectMaelstrom.Utilities;
 
 internal sealed record W101QuestConversationRuntime(Func<WizwalkerTarget, bool> IsCurrent, Func<uint> Activity,
     Func<WizwalkerTarget, uint, bool> Ready,
     Func<OperationContext, WizwalkerTarget, WizwalkerLaunch, int, CancellationToken, Task<W101UiTreeResult>> Read,
-    Func<WizwalkerTarget, bool, bool> Send, Func<double> Clock, Func<long> UtcTicks);
+    Func<WizwalkerTarget, bool, bool> Send, Func<double> Clock, Func<long> UtcTicks,
+    MaelstromDataHub? Hub = null);
 
 /// <summary>One selected conversation through the existing scheduler/control owner.
 /// All observations disconnect before an addressed Space pulse. No walking,
@@ -75,6 +77,17 @@ internal static class W101QuestConversationOperation
             ReferenceEquals(context.Input, GameInputLease.Current) && runtime.IsCurrent(target) && runtime.Ready(target, baseline);
         try
         {
+            runtime.Hub?.PublishContext(c => c with { DialogueOpen = true });
+            if (!string.IsNullOrWhiteSpace(selected.ObjectiveBefore))
+            {
+                runtime.Hub?.PublishIntent(i => i with { ActiveQuestObjective = selected.ObjectiveBefore });
+            }
+            runtime.Hub?.PublishActions(a => a with
+            {
+                ActiveOperationId = context.Request.Id,
+                ActiveActionKind = Id,
+                ActiveTargetId = selected.ObjectiveBefore,
+            });
             for (int index = 0; index < 24 && runtime.Clock() - started < W101QuestConversation.TimeoutMs; index++)
             {
                 if (!Ready()) { reason = "user-activity-or-target-change"; break; }
@@ -104,11 +117,39 @@ internal static class W101QuestConversationOperation
         catch (OperationCanceledException) { reason = "cancelled"; }
         catch (Exception error) { reason = "conversation-error: " + error.Message; }
         var cleanup = released && context.Input?.RecoveryRequired != true;
-        GameExperiments.WriteAtomic(report, new { schemaVersion = 1, selected, binding, complete, reason,
-            objectiveBefore = selected.ObjectiveBefore, objectiveAfter = conversation.ObjectiveAfter,
-            actions = conversation.Actions, cleanupConfirmed = cleanup, inputReleased = released,
-            elapsedMs = runtime.Clock() - started, events, idleCleanupAttempted = false,
-            scope = "One selected conversation; objective transition is not whole-quest or chain completion." });
+        runtime.Hub?.PublishContext(c => c with { DialogueOpen = !complete && c.DialogueOpen });
+        if (!string.IsNullOrWhiteSpace(conversation.ObjectiveAfter))
+        {
+            runtime.Hub?.PublishIntent(i => i with { ActiveQuestObjective = conversation.ObjectiveAfter });
+        }
+        runtime.Hub?.PublishActions(a => a with
+        {
+            ActiveOperationId = null,
+            ActiveActionKind = null,
+            ActiveTargetId = null,
+            LastReceiptId = context.Request.Id,
+            LastReceiptAction = Id,
+            LastReceiptAccepted = complete,
+            LastReceiptReleased = cleanup,
+            LastReceiptSummary = reason,
+        });
+        GameExperiments.WriteAtomic(report, new
+        {
+            schemaVersion = 1,
+            selected,
+            binding,
+            complete,
+            reason,
+            objectiveBefore = selected.ObjectiveBefore,
+            objectiveAfter = conversation.ObjectiveAfter,
+            actions = conversation.Actions,
+            cleanupConfirmed = cleanup,
+            inputReleased = released,
+            elapsedMs = runtime.Clock() - started,
+            events,
+            idleCleanupAttempted = false,
+            scope = "One selected conversation; objective transition is not whole-quest or chain completion."
+        });
         return new(!cleanup ? OperationState.CleanupFailed : token.IsCancellationRequested ? OperationState.Cancelled : complete ? OperationState.Completed : OperationState.Failed,
             complete ? "Selected conversation ended and a new objective was observed. Stopped before further gameplay." : reason,
             [report, Path.Combine(context.Directory, "selected-conversation.json"), Path.Combine(context.Directory, "admitted-bundle.json")]);
