@@ -47,7 +47,7 @@ struct Frame {
     card_selected: bool,
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Deserialize)]
 struct Context {
     snapshot_id: Option<String>,
     observed_ms: Option<u64>,
@@ -107,36 +107,49 @@ pub(super) struct Evidence {
 }
 
 impl Evidence {
-    /// A saved binding can preserve a numbered planning observation even when its
-    /// companion roster export omits the round. The ordinary actor checks still
-    /// compare the prompt, spell instances, timestamps, health globe and roster.
-    pub(super) fn saved_hand_round(&self, ticks: u64) -> Result<u32> {
+    /// Check any supplied hand against its frame. Older bindings can omit the
+    /// hand entirely and rely on the duel round and the ordinary actor checks.
+    pub(super) fn checked_hand_round(&self, ticks: u64) -> Result<Option<u32>> {
+        let Some(hand) = &self.binding.hand else {
+            return Ok(None);
+        };
         let frame = self
             .binding
             .frame
             .as_ref()
             .ok_or("Missing numbered party frame")?;
-        let hand = self
-            .binding
-            .hand
-            .as_ref()
-            .ok_or("Missing saved hand for round recovery")?;
+        let recorded = hand.context.as_ref().ok_or("Missing saved hand context")?;
         let ctx = &frame.context;
         let number = ctx
             .round
             .filter(|r| *r > 0)
             .ok_or("Saved party round is unknown")?;
-        if hand.context.as_ref() != Some(ctx)
-            || !ctx
-                .snapshot_id
-                .as_ref()
-                .is_some_and(|id| id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()))
+        let same_snapshot = ctx
+            .snapshot_id
+            .as_deref()
+            .zip(recorded.snapshot_id.as_deref())
+            .is_some_and(|(frame_id, hand_id)| {
+                frame_id.len() == 64
+                    && frame_id.bytes().all(|c| c.is_ascii_hexdigit())
+                    && frame_id.eq_ignore_ascii_case(hand_id)
+            });
+        if !same_snapshot
+            || recorded.wizard_id != ctx.wizard_id
+            || recorded.encounter_id != ctx.encounter_id
+            || recorded.round != ctx.round
+            || recorded.observed_ms != ctx.observed_ms
             || ctx.observed_ms != Some(ticks / 10_000)
             || frame.source_utc_ticks != ticks
-            || !(1..=16).contains(&hand.instances.len())
+        {
+            return Err(
+                "Saved hand and planning frame describe different or incomplete observations"
+                    .into(),
+            );
+        }
+        if !(1..=16).contains(&hand.instances.len())
             || hand.instances.len() != self.binding.cards.len()
         {
-            return Err("Saved hand context does not corroborate the missing duel round".into());
+            return Err("Saved hand and bound card counts disagree".into());
         }
         let instances: BTreeSet<_> = hand
             .instances
@@ -149,9 +162,11 @@ impl Evidence {
             .iter()
             .all(|c| instances.contains(&(&c.subject_id, c.enabled)))
         {
-            return Err("Saved hand instances disagree during round recovery".into());
+            return Err(
+                "Saved hand spell instances or enabled states disagree with bound cards".into(),
+            );
         }
-        Ok(number)
+        Ok(Some(number))
     }
 
     fn local_health(&self, frame: &Frame) -> Result<u32> {
@@ -469,6 +484,7 @@ mod tests {
         let numbered = evaluate(&raw, &binding);
         assert!(numbered["proposal"].is_object());
         assert!(numbered["basis"].get("roundSource").is_none());
+        let numbered_read = raw.clone();
         raw["CombatContext"]["DuelCandidates"]
             .as_object_mut()
             .unwrap()
@@ -491,11 +507,13 @@ mod tests {
         for (path, value) in [
             ("/hand", Value::Null),
             ("/hand/context/round", json!(2)),
+            ("/hand/context/encounter_id", json!("other-duel")),
             ("/hand/context/snapshot_id", json!("cd".repeat(32))),
             ("/hand/context/observed_ms", json!(1)),
             ("/hand/context/wizard_id", json!("ally")),
             ("/hand/instances/0/enabled", json!(false)),
             ("/hand/instances/0/subject_id", json!("spell:24")),
+            ("/hand/instances", json!([])),
             ("/selection_prompt/round", Value::Null),
             ("/selection_prompt/round", json!(2)),
             ("/frame/context/round", Value::Null),
@@ -506,7 +524,21 @@ mod tests {
             let result = evaluate(&raw, &other);
             assert_eq!(result["support"], "waiting", "{path}");
             assert!(result["proposal"].is_null());
+            let direct = evaluate(&numbered_read, &other);
+            if path == "/hand" {
+                assert_eq!(direct, numbered, "legacy binding without the optional hand");
+            } else {
+                assert_eq!(direct["support"], "waiting", "numbered duel at {path}");
+                assert!(direct["proposal"].is_null());
+            }
         }
+        let mut equivalent = binding.clone();
+        equivalent["hand"]["context"]["snapshot_id"] = json!("AB".repeat(32));
+        assert_eq!(evaluate(&numbered_read, &equivalent), numbered);
+        assert_eq!(
+            evaluate(&raw, &equivalent)["proposal"],
+            numbered["proposal"]
+        );
         for invalid in [json!(0), json!(2), json!(-1), json!("1")] {
             raw["CombatContext"]["DuelCandidates"]["Round"] = invalid;
             assert_eq!(evaluate(&raw, &binding)["support"], "waiting");

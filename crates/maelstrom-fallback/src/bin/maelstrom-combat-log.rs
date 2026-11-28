@@ -150,10 +150,16 @@ fn parse_with_review(value: &Value, evidence: Option<&party::Evidence>) -> Resul
         Some(number) => number,
         None => evidence
             .ok_or("Recorded duel round is missing")?
-            .saved_hand_round(read.observed_utc_ticks)?,
+            .checked_hand_round(read.observed_utc_ticks)?
+            .ok_or("Missing saved hand for round recovery")?,
     };
     if let Some(evidence) = evidence {
         read.reviewed_party_actor = Some(evidence.actor(&read, value)?);
+        // A numbered duel already passed the ordinary visual, card and roster checks.
+        // Any attached hand must agree as well, before the coach can see this read.
+        if read.duel().observed_round.is_some() {
+            evidence.checked_hand_round(read.observed_utc_ticks)?;
+        }
     }
     let ctx = &read.combat_context;
     let owners: BTreeSet<_> = ctx
