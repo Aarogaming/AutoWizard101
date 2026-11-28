@@ -1,5 +1,6 @@
-//! `data_hub`: Pure-Rust Owner/Borrower truth hub, `TransitionEpoch` fencing,
-//! and tiered planner clock (`Reflex` / `ShortTerm` / `LongTerm`) with quiet suppression.
+//! `data_hub`: Compact Owner/Borrower seam kept for `core_seam_parity_v1.json` compatibility.
+//! Live categorized 6-domain state (`Context`, `Knowledge`, `Intent`, `Resources`, `Actions`,
+//! `Governance`) and topic-filtered pub/sub reside in [`crate::data_service`].
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlannerTier {

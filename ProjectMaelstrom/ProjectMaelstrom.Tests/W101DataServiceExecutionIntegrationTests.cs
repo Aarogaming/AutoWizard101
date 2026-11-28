@@ -641,6 +641,57 @@ public sealed class W101DataServiceExecutionIntegrationTests : IDisposable
         Assert.True(borrow.ActionsDomain?.LastReceiptAccepted);
     }
 
+    [Fact]
+    public async Task PetDanceProductionRuntimePublishesActionsAndSafeGovernanceToDataHub()
+    {
+        using var hub = new MaelstromDataHub();
+        var window = new GameWindow(5678, 1234, DateTime.UtcNow.Ticks, "WizardGraphicalClient", "Wizard101");
+        var options = new PetDanceVisitOptions("target-pid", new Size(1282, 760), "pet-hub-ctx", PetDanceArena.WizardCity, Enabled: true);
+        double clock = 4000.0;
+        var exitCue = new PetDanceMenuText(options.Geometry, Array.Empty<PetDanceMenuWord>());
+
+        using var runtime = new PetDanceProductionRuntime(
+            window,
+            options,
+            "profile.json",
+            _tempDir,
+            inputTag: 9999,
+            levelVision: null,
+            playVision: null,
+            menuInput: null,
+            monitor: null,
+            controlPermission: null,
+            audioComparisonPath: null,
+            readFrame: () => Task.FromResult<CapturedWindowFrame?>(new CapturedWindowFrame(
+                new Bitmap(options.Geometry.Width, options.Geometry.Height), TimeSpan.FromMilliseconds(clock - 10))),
+            readOcr: (_, _) => Task.FromResult(exitCue),
+            runSpecialist: (_, _, _, _, _, _, _, _, _, _, _) =>
+            {
+                clock += 25.0;
+                return Task.FromResult(new PetDanceSpecialistResult("report.json", true, true, 10, true, "five-results-observed", 5, 0));
+            },
+            isTargetCurrent: _ => true,
+            getClientSize: _ => new Size(1282, 760),
+            clock: () => clock,
+            hub: hub);
+
+        var opReq = new OperationRequest("pet-req-1", "w101.pet.dance", "v1", 60, true, "target-pid", new Dictionary<string, string>());
+        var ctx = new OperationContext(opReq, _tempDir, null);
+        var playPlan = new PetDanceVisitPlan(PetDanceLifecycleAction.TeacherHandoff, true, "teacher-handoff", "play-1", new RectangleF(400, 550, 100, 40), PetDanceArena.WizardCity);
+
+        var specialist = await runtime.PlayAsync(ctx, playPlan, CancellationToken.None);
+        Assert.Equal("w101.pet-dance", hub.Borrow().ActionsDomain?.LastReceiptAction);
+        Assert.Equal("Running", hub.Borrow().GovernanceDomain?.DispatchState);
+        Assert.False(hub.Borrow().GovernanceDomain?.SnackFeedingAuthorized ?? true);
+
+        var finish = await runtime.FinishAsync(ctx, idleAlreadyVerified: true, CancellationToken.None);
+        Assert.True(finish.IdleVerified);
+        Assert.Equal("Idle", hub.Borrow().GovernanceDomain?.DispatchState);
+        Assert.False(hub.Borrow().GovernanceDomain?.SnackFeedingAuthorized ?? true);
+        Assert.Equal("w101.pet-dance.finish", hub.Borrow().ActionsDomain?.LastReceiptAction);
+        Assert.True(hub.Borrow().ActionsDomain?.LastReceiptAccepted);
+    }
+
     public void Dispose()
     {
         try

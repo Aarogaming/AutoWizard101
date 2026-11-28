@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Security.Cryptography;
+using ProjectMaelstrom.Data;
 
 namespace ProjectMaelstrom.Utilities;
 
@@ -41,6 +42,7 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
     private readonly Func<OperationContext, CancellationToken, Task<W101DanceEnergyCandidate?>>? _readEnergy;
     private readonly Func<bool>? _pointerAway;
     private readonly int _maximumEnergy;
+    private readonly MaelstromDataHub? _hub;
     private long? _sigilObservedTicks;
     private W101DanceEnergyCandidate? _energy;
 
@@ -106,7 +108,8 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
         Func<OperationContext, CancellationToken, Task<long?>>? readSigil = null,
         Func<OperationContext, CancellationToken, Task<W101DanceEnergyCandidate?>>? readEnergy = null,
         Func<bool>? pointerAway = null,
-        Size? clientGeometry = null)
+        Size? clientGeometry = null,
+        MaelstromDataHub? hub = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(options);
@@ -137,6 +140,7 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
         _readSigil = readSigil;
         _readEnergy = readEnergy;
         _pointerAway = pointerAway;
+        _hub = hub;
 
         _readFrame = readFrame ?? (() => GetObserver().ReadTimestampedAsync(latestOnly: true));
         _closeVisitCapture = closeVisitCapture ?? DisposeObserverAsync;
@@ -261,6 +265,11 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
 
         if (postgame.Scene == PetDanceScene.NativeIdle)
         {
+            _hub?.PublishGovernance(g => g with
+            {
+                DispatchState = "Idle",
+                SnackFeedingAuthorized = false,
+            });
             return new(capturedMs, hashString, PetDanceScene.NativeIdle, _options.TargetId, _options.Geometry, _options.ContextId,
                 Fresh: true, TargetReady: targetReady, ContextVerified: true, InputOwned: inputOwned,
                 ControlBounds: postgame.ActionBounds);
@@ -337,6 +346,13 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
             if (refinedEntry.Scene == PetDanceScene.InstructionsReady && _readEnergy is not null && _energy is null && Ready(context))
             {
                 _energy = await _readEnergy(context, token).ConfigureAwait(false);
+                if (_energy is { Current: >= 0 and var currentEnergy })
+                {
+                    _hub?.PublishResources(r => r with
+                    {
+                        EnergyCurrent = currentEnergy,
+                    });
+                }
                 var blocked = W101PetDanceCard.EnergyBlock(_energy, _maximumEnergy, DateTime.UtcNow.Ticks);
                 GameExperiments.WriteAtomic(Path.Combine(context.Directory, "dance-entry-energy.json"),
                     new { reading = _energy, maximumEnergy = _maximumEnergy, blocked });
@@ -454,6 +470,17 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
             }
         }
 
+        _hub?.PublishActions(a => a with
+        {
+            ActiveOperationId = context.Request.Id,
+            ActiveActionKind = "w101.pet-dance",
+            ActiveTargetId = _options.Arena.ToString(),
+        });
+        _hub?.PublishGovernance(g => g with
+        {
+            DispatchState = "Running",
+            SnackFeedingAuthorized = false,
+        });
         var control = CreateSpecialistControl(context, token);
         var specialistResult = await _runSpecialist(
             context, _target, _clientGeometry, _profilePath, _outputPath,
@@ -467,6 +494,17 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
         }
 
         _specialistCompleted = specialistResult.Armed && specialistResult.MayContinuePostGame && specialistResult.InputReleaseConfirmed;
+        _hub?.PublishActions(a => a with
+        {
+            ActiveOperationId = null,
+            ActiveActionKind = null,
+            ActiveTargetId = null,
+            LastReceiptId = playPlan.ProposalId ?? context.Request.Id,
+            LastReceiptAction = "w101.pet-dance",
+            LastReceiptAccepted = specialistResult.Armed && specialistResult.MayContinuePostGame,
+            LastReceiptReleased = specialistResult.InputReleaseConfirmed,
+            LastReceiptSummary = specialistResult.Reason,
+        });
         return PetDanceScheduledVisit.SpecialistReceipt(_options, handoffPlan, specialistResult, _clock());
     }
 
@@ -482,6 +520,17 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
             throw new InvalidOperationException("arena-unqualified");
 
         await DisposeObserverAsync().ConfigureAwait(false);
+        _hub?.PublishActions(a => a with
+        {
+            ActiveOperationId = context.Request.Id,
+            ActiveActionKind = "w101.pet-dance",
+            ActiveTargetId = _options.Arena.ToString(),
+        });
+        _hub?.PublishGovernance(g => g with
+        {
+            DispatchState = "Running",
+            SnackFeedingAuthorized = false,
+        });
         var control = CreateSpecialistControl(context, token);
         var specialistResult = await _runSpecialist(
             context, _target, _clientGeometry, _profilePath, _outputPath,
@@ -489,6 +538,17 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
             null, null).ConfigureAwait(false);
 
         _specialistCompleted = specialistResult.Armed && specialistResult.MayContinuePostGame && specialistResult.InputReleaseConfirmed;
+        _hub?.PublishActions(a => a with
+        {
+            ActiveOperationId = null,
+            ActiveActionKind = null,
+            ActiveTargetId = null,
+            LastReceiptId = plan.ProposalId ?? context.Request.Id,
+            LastReceiptAction = "w101.pet-dance",
+            LastReceiptAccepted = specialistResult.Armed && specialistResult.MayContinuePostGame,
+            LastReceiptReleased = specialistResult.InputReleaseConfirmed,
+            LastReceiptSummary = specialistResult.Reason,
+        });
         return PetDanceScheduledVisit.SpecialistReceipt(_options, plan, specialistResult, _clock());
     }
 
@@ -522,6 +582,23 @@ internal sealed class PetDanceProductionRuntime : IPrimedPetDanceVisitRuntime, I
         var reason = idleAlreadyVerified
             ? "Visit finished with verified native Idle."
             : "Visit finished without verified native Idle.";
+
+        _hub?.PublishGovernance(g => g with
+        {
+            DispatchState = idleAlreadyVerified ? "Idle" : g.DispatchState,
+            SnackFeedingAuthorized = false,
+        });
+        _hub?.PublishActions(a => a with
+        {
+            ActiveOperationId = null,
+            ActiveActionKind = null,
+            ActiveTargetId = null,
+            LastReceiptId = context.Request.Id,
+            LastReceiptAction = "w101.pet-dance.finish",
+            LastReceiptAccepted = idleAlreadyVerified,
+            LastReceiptReleased = inputReleased,
+            LastReceiptSummary = reason,
+        });
 
         return new PetDanceVisitCleanup(idleAlreadyVerified, inputReleased, reason);
     }
