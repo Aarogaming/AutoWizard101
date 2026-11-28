@@ -230,3 +230,80 @@ fn arc4_endgame_combat_pack_enforces_shadow_shrike_pierce_and_endgame_boss_cheat
         "expected Freddie Kroaker ForbidHealing + Count Croakula lifesteal drain selection: {debug_fk}"
     );
 }
+
+#[test]
+fn polaris_topology_and_boss_cheat_pack_covers_key_zones_and_boss_constraints() {
+    let topo = WorldTopologyPack::w101_default();
+    let (tayg_hops, _) = topo
+        .shortest_zone_path("ARCANUM", "POLARIS_FORLORN_TAYG", &[])
+        .expect("Arcanum -> Polaris Forlorn Tayg route");
+    assert_eq!(tayg_hops[0].to_zone, "POLARIS_WALRUSKBERG");
+    assert_eq!(tayg_hops.last().unwrap().to_zone, "POLARIS_FORLORN_TAYG");
+
+    let baba_yaga = topo
+        .find_anchor("Baba Yaga", Some("POLARIS_FORLORN_TAYG"))
+        .expect("Baba Yaga sigil anchor");
+    assert!(baba_yaga.is_sigil);
+    assert_eq!(baba_yaga.evidence_grade, CorridorGrade::Candidate);
+
+    let omen = topo
+        .find_anchor("Omen Stribog", Some("POLARIS_RIVER_OF_FROZEN_TEARS"))
+        .expect("Omen Stribog sigil anchor");
+    assert!(omen.is_sigil);
+    assert_eq!(omen.evidence_grade, CorridorGrade::Candidate);
+
+    let pack = CombatKnowledgePack::w101_default();
+
+    // Numbskull Chieftain forbids blades, traps, and heals -> evaluator picks unbuffed Attack directly.
+    let mut eval_chief = CombatTurnEvaluator::new(MagicSchool::Fire, 0.40);
+    let mut player_chief =
+        CombatantState::new(4, "Pyro", MagicSchool::Fire, 2200.0).with_max_health(6000.0);
+    let mut enemies_chief = vec![CombatantState::new(
+        0,
+        "Numbskull Chieftain",
+        MagicSchool::Life,
+        10240.0,
+    )];
+    let mut hand_chief = vec![
+        CombatCardCandidate::new(
+            0,
+            "Fireblade",
+            MagicSchool::Fire,
+            0,
+            SpellCardType::BladeSelf,
+        )
+        .with_buff(0.35),
+        CombatCardCandidate::new(1, "Feint", MagicSchool::Death, 1, SpellCardType::TrapEnemy)
+            .with_buff(0.70),
+        CombatCardCandidate::new(2, "Satyr", MagicSchool::Life, 4, SpellCardType::HealSelf)
+            .with_heal(1100.0),
+        CombatCardCandidate::new(
+            3,
+            "Fire Dragon",
+            MagicSchool::Fire,
+            7,
+            SpellCardType::DamageAoE,
+        )
+        .with_damage(785.0),
+    ];
+    pack.enrich_turn(
+        &mut eval_chief,
+        &mut player_chief,
+        &mut enemies_chief,
+        &mut hand_chief,
+    );
+    let dec_chief = eval_chief.evaluate_turn(
+        &CombatPips::new(4, 3, 0),
+        &hand_chief,
+        &player_chief,
+        &enemies_chief,
+    );
+    let debug_chief = format!("{dec_chief:?}");
+    assert!(
+        debug_chief.contains("Fire Dragon")
+            && !debug_chief.contains("Fireblade")
+            && !debug_chief.contains("Feint")
+            && !debug_chief.contains("Satyr"),
+        "expected Numbskull Chieftain constraints to forbid blades/traps/heals: {debug_chief}"
+    );
+}

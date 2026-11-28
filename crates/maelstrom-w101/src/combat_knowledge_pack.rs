@@ -574,6 +574,146 @@ impl CombatKnowledgePack {
                 .with_counter_constraint(CounterConstraint::CapDamagePerHit(25_000.0))],
                 custom_affinities: vec![(MagicSchool::Shadow, 0.50)],
             },
+            // Arc 3 Polaris Bosses (derived from WizWiki Companion cheat & school records)
+            BossCombatProfile {
+                boss_name: "Warden Vissarovich".to_string(),
+                cheats: Vec::new(),
+                custom_affinities: vec![(MagicSchool::Ice, 0.80)],
+            },
+            BossCombatProfile {
+                boss_name: "Assistant Warden Porfiry".to_string(),
+                cheats: Vec::new(),
+                custom_affinities: vec![(MagicSchool::Balance, 0.70)],
+            },
+            BossCombatProfile {
+                boss_name: "Ivan".to_string(),
+                cheats: Vec::new(),
+                custom_affinities: vec![(MagicSchool::Fire, 0.80)],
+            },
+            BossCombatProfile {
+                boss_name: "Numbskull Chieftain".to_string(),
+                cheats: vec![
+                    BossCheatRule::new(
+                        "Frozen Tears Triple-Charm Centaur Counter",
+                        CheatTriggerCondition::SpellCastType(SpellCardType::BladeSelf),
+                        CheatInterruptPhase::ImmediateReaction,
+                        CheatEffect::RemoveCharms,
+                    )
+                    .with_counter_constraint(CounterConstraint::ForbidBlades),
+                    BossCheatRule::new(
+                        "Frozen Tears Anti-Trap Spirit/Elemental Shields",
+                        CheatTriggerCondition::SpellCastType(SpellCardType::TrapEnemy),
+                        CheatInterruptPhase::ImmediateReaction,
+                        CheatEffect::ApplyAura {
+                            aura_name: "DualSchoolShield".to_string(),
+                        },
+                    )
+                    .with_counter_constraint(CounterConstraint::ForbidTraps),
+                    BossCheatRule::new(
+                        "Frozen Tears Pet Guiding Light Heal Match",
+                        CheatTriggerCondition::SpellCastType(SpellCardType::HealSelf),
+                        CheatInterruptPhase::ImmediateReaction,
+                        CheatEffect::CastSpell {
+                            spell_name: "Guiding Light".to_string(),
+                            target_pedestal: 0,
+                        },
+                    )
+                    .with_counter_constraint(CounterConstraint::ForbidHealing),
+                ],
+                custom_affinities: vec![(MagicSchool::Life, 0.80)],
+            },
+            BossCombatProfile {
+                boss_name: "Tajniak".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Sunless Shrine Anti-Feint Swap Ward",
+                    CheatTriggerCondition::SpellCastType(SpellCardType::TrapEnemy),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::RemoveWards,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidTraps)],
+                custom_affinities: vec![(MagicSchool::Life, 0.80)],
+            },
+            BossCombatProfile {
+                boss_name: "Omen Stribog".to_string(),
+                cheats: vec![
+                    BossCheatRule::new(
+                        "Omen Hideout Anti-Feint Trap Removal",
+                        CheatTriggerCondition::SpellCastType(SpellCardType::TrapEnemy),
+                        CheatInterruptPhase::ImmediateReaction,
+                        CheatEffect::RemoveWards,
+                    )
+                    .with_counter_constraint(CounterConstraint::ForbidTraps),
+                    BossCheatRule::new(
+                        "Dark Sentinel Anti-Charm Enfeeble",
+                        CheatTriggerCondition::SpellCastType(SpellCardType::BladeSelf),
+                        CheatInterruptPhase::ImmediateReaction,
+                        CheatEffect::RemoveCharms,
+                    )
+                    .with_counter_constraint(CounterConstraint::ForbidBlades),
+                ],
+                custom_affinities: vec![(MagicSchool::Shadow, 0.60)],
+            },
+            BossCombatProfile {
+                boss_name: "Baba Yaga".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Statue Garden Positive-Ward Shatter",
+                    CheatTriggerCondition::SpellCastType(SpellCardType::ShieldSelf),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::RemoveWards,
+                )],
+                custom_affinities: vec![(MagicSchool::Myth, 0.80)],
+            },
+            BossCombatProfile {
+                boss_name: "Snowbeard".to_string(),
+                cheats: Vec::new(),
+                custom_affinities: vec![(MagicSchool::Life, 0.80)],
+            },
+            BossCombatProfile {
+                boss_name: "Detolli the Destroyer".to_string(),
+                cheats: Vec::new(),
+                custom_affinities: vec![(MagicSchool::Fire, 0.80)],
+            },
+            BossCombatProfile {
+                boss_name: "Ygor".to_string(),
+                cheats: Vec::new(),
+                custom_affinities: vec![(MagicSchool::Death, 0.80)],
+            },
+            BossCombatProfile {
+                boss_name: "Colonel Ivanenko".to_string(),
+                cheats: vec![
+                    BossCheatRule::new(
+                        "Urville Station Anti-Feint Tower Shield",
+                        CheatTriggerCondition::SpellCastType(SpellCardType::TrapEnemy),
+                        CheatInterruptPhase::ImmediateReaction,
+                        CheatEffect::ApplyAura {
+                            aura_name: "TowerShield".to_string(),
+                        },
+                    )
+                    .with_counter_constraint(CounterConstraint::ForbidTraps),
+                    BossCheatRule::new(
+                        "Urville Station Anti-Heal Current",
+                        CheatTriggerCondition::SpellCastType(SpellCardType::HealSelf),
+                        CheatInterruptPhase::ImmediateReaction,
+                        CheatEffect::CastSpell {
+                            spell_name: "Healing Current".to_string(),
+                            target_pedestal: 0,
+                        },
+                    )
+                    .with_counter_constraint(CounterConstraint::ForbidHealing),
+                ],
+                custom_affinities: vec![(MagicSchool::Storm, 0.80)],
+            },
+            BossCombatProfile {
+                boss_name: "Ludus the Beastmaster".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Urville Kennels Anti-Feint/Trap Swap Ward",
+                    CheatTriggerCondition::SpellCastType(SpellCardType::TrapEnemy),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::RemoveWards,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidTraps)],
+                custom_affinities: vec![(MagicSchool::Balance, 0.70)],
+            },
         ];
 
         Self {
