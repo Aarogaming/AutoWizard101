@@ -38,6 +38,45 @@ internal sealed class CardFactRefresh(MaelstromDataHub hub,
         var groups = dependencies.Where(d => !Current(original, d)).GroupBy(d => d.Producer).ToArray();
         async Task<bool> ReadAsync(CancellationToken token)
         {
+            if (groups.Length > 0 && bindings.Count > 1)
+            {
+                if (original.Loading || !BindingsCurrent() || bindings.ContainsValue(null)) return false;
+                token.ThrowIfCancellationRequested();
+                // Take a complete sample. A partial reply must never replace its sibling in LatestFacts.
+                async Task<JobFacts?> ReadGroup(IGrouping<string, JobFactDefinition> group)
+                {
+                    JobFacts? reply = null;
+                    var previous = hub.StageProviderFacts.Value;
+                    hub.StageProviderFacts.Value = facts => Volatile.Write(ref reply, facts);
+                    try
+                    {
+                        await bindings[group.Key]!(targetId, group.Select(d => d.Id).ToArray(), token)
+                            .WaitAsync(token).ConfigureAwait(false);
+                        var sample = Volatile.Read(ref reply);
+                        if (sample == null || sample.GameId != game || sample.TargetId != targetId ||
+                            sample.WizardSubject != original.LatestFacts?.WizardSubject || sample.ObservedUtc > now() ||
+                            group.Any(d => now() - sample.ObservedUtc > TimeSpan.FromSeconds(Math.Min(2, d.FreshnessSeconds)) ||
+                                !sample.Values.TryGetValue(d.Id, out var value) || !JobFactCatalog.ValueMatches(d.Id, value, definitions)))
+                            return null;
+                        return sample with { Values = group.ToDictionary(d => d.Id, d => sample.Values[d.Id].Clone()) };
+                    }
+                    finally { hub.StageProviderFacts.Value = previous; }
+                }
+                var replies = await Task.WhenAll(dependencies.GroupBy(d => d.Producer).Select(ReadGroup)).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                if (replies.Any(r => r == null)) return false;
+                var samples = replies.OfType<JobFacts>().ToArray();
+                var combined = new JobFacts(game, targetId, samples.Min(r => r.ObservedUtc),
+                    samples.SelectMany(r => r.Values).ToDictionary(), string.Join("+", bindings.Keys), samples[0].WizardSubject);
+                var priorBinding = hub.PublishingBinding.Value;
+                try
+                {
+                    hub.PublishingBinding.Value = () => !token.IsCancellationRequested && BindingsCurrent();
+                    hub.AcceptFacts(combined, original);
+                }
+                finally { hub.PublishingBinding.Value = priorBinding; }
+                return ReferenceEquals(hub.Borrow().LatestFacts, combined) && AllCurrent();
+            }
             foreach (var group in groups)
             {
                 token.ThrowIfCancellationRequested();

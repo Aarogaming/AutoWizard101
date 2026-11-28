@@ -116,6 +116,8 @@ internal sealed class MaelstromDataHub : IDisposable
     private JobFacts? _latestFacts;
     private Func<bool>? _factsBindingCurrent;
     internal readonly AsyncLocal<Func<bool>?> PublishingBinding = new();
+    // Parallel card reads stage partial observations until the whole dependency set is available.
+    internal readonly AsyncLocal<Action<JobFacts>?> StageProviderFacts = new();
     private long? _latestFactsEpoch;
     private W101WizardSubject? _factWizard;
     private MissingWizardVitals? _missingOwnerVitals;
@@ -807,7 +809,15 @@ internal sealed class MaelstromDataHub : IDisposable
     }
 
     private void OnDataServiceFacts(JobFacts facts)
+        => AcceptFacts(facts, null);
+
+    internal void AcceptFacts(JobFacts facts, DataBorrow? expected)
     {
+        if (StageProviderFacts.Value is { } stage)
+        {
+            stage(facts);
+            return;
+        }
         DataBorrow borrow;
         Action<DataBorrow>[] listeners;
         Action<DataServiceEvent>[] topicListeners;
@@ -817,6 +827,10 @@ internal sealed class MaelstromDataHub : IDisposable
 
         lock (_ownerGate)
         {
+            if (expected != null && (_loading || _transitionEpoch != expected.TransitionEpoch ||
+                _latestFacts?.GameId != facts.GameId || _latestFacts?.TargetId != facts.TargetId ||
+                _latestFacts?.WizardSubject != expected.LatestFacts?.WizardSubject ||
+                _latestFacts != expected.LatestFacts || PublishingBinding.Value?.Invoke() != true)) return;
             var wizard = W101WizardFacts.ValidSubject(facts.WizardSubject) ? facts.WizardSubject : null;
             bool targetChanged = _latestFacts is { } prior
                 ? prior.GameId != facts.GameId || prior.TargetId != facts.TargetId
