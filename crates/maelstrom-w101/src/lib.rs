@@ -23,6 +23,7 @@ pub mod combat_geometry;
 pub mod combat_knowledge_pack;
 pub mod combat_session_orchestrator;
 pub mod combat_turn_evaluator;
+pub mod daily_circuit_orchestrator;
 #[cfg(feature = "deck_codec")]
 pub mod deck_encoder;
 pub mod deck_profile_manager;
@@ -47,6 +48,7 @@ pub mod pet_and_cantrip_arbiter;
 pub mod pet_pavilion_orchestrator;
 pub mod player_mimicry_card_synthesizer;
 pub mod progression_supervisor;
+pub mod quest_combat_autopilot;
 pub mod quest_domain;
 pub mod quest_interpreter;
 pub mod quest_objective_executor;
@@ -89,6 +91,10 @@ pub use combat_session_orchestrator::{
 pub use combat_turn_evaluator::{
     CombatCardCandidate, CombatDecision, CombatPips, CombatTurnEvaluator, CombatantState,
     MagicSchool,
+};
+pub use daily_circuit_orchestrator::{
+    DailyCircuitAction, DailyCircuitOrchestrator, DailyCircuitPlan, DailyCircuitPolicy,
+    DailyCircuitRequest, DailyCircuitStep, WizardDailyProfile,
 };
 pub use deck_profile_manager::{
     starter_boss_feint_profile, starter_mob_aoe_profile, starter_school_prism_profile,
@@ -134,6 +140,10 @@ pub use pet_pavilion_orchestrator::{
     DanceArrow, PetPavilionConfig, PetPavilionOrchestrator, PetSnack, PetStatType,
     PetTrainingOrchestratorStep, PetTrainingPhase, PetTrainingStepReceipt, SnackAffinity,
     SnackFeedingPolicy,
+};
+pub use quest_combat_autopilot::{
+    AutopilotDecision, AutopilotOrchestrator, AutopilotPolicy, AutopilotStateSnapshot,
+    AutopilotTickAction, AutopilotTickRequest, NearbyCantripChest, NearbyWorldCollectible,
 };
 pub use quest_interpreter::{
     DialogueState, DialogueStateMachine, QuestAcceptPolicy, QuestArchetype, W101QuestFact,

@@ -8,6 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
+use crate::audio_cue::{AudioCueDetector, AudioCueProfile};
 use crate::fishing_domain::{CastPlanner, FishEntity, FishSchool, PondSurface, Vector3D};
 use crate::minigame_domain::{
     evaluate_dance_game_exit, evaluate_gobbler_drop_exit, evaluate_maze_game_exit,
@@ -368,6 +369,95 @@ pub fn evaluate_fishing_step(req: &FishingStepRequest) -> FishingStepDecision {
         FishingStepDecision::CastBobber {
             target_fish_id: None,
             cast_world_xyz: (fallback.x, fallback.y, fallback.z),
+        }
+    }
+}
+
+fn default_sample_rate_hz() -> f64 {
+    48_000.0
+}
+
+/// Request payload for `fishing.detect-splash` (Goertzel + RMS bobber splash detection).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FishingSplashDetectRequest {
+    #[serde(default = "default_sample_rate_hz")]
+    pub sample_rate_hz: f64,
+    pub now_ms: f64,
+    pub samples: Vec<f32>,
+    pub target_frequencies_hz: Option<Vec<f64>>,
+    pub min_rms_threshold: Option<f64>,
+    pub min_snr_ratio: Option<f64>,
+}
+
+impl Default for FishingSplashDetectRequest {
+    fn default() -> Self {
+        Self {
+            sample_rate_hz: 48_000.0,
+            now_ms: 0.0,
+            samples: Vec::new(),
+            target_frequencies_hz: None,
+            min_rms_threshold: None,
+            min_snr_ratio: None,
+        }
+    }
+}
+
+/// Output emitted by `detect_fishing_splash`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FishingSplashDetectDecision {
+    pub splash_detected: bool,
+    pub splash_cue_timestamp_ms: Option<f64>,
+    pub confidence: f64,
+    pub in_band_power: f64,
+    pub total_rms: f64,
+    pub snr_ratio: f64,
+    pub target_frequencies_hz: Vec<f64>,
+}
+
+/// Evaluates raw mono float32 PCM samples using `AudioCueDetector` + `GoertzelFilter`
+/// against the calibrated Wizard101 bobber splash profile.
+pub fn detect_fishing_splash(req: &FishingSplashDetectRequest) -> FishingSplashDetectDecision {
+    let mut profile = AudioCueProfile::fishing_bobber_splash();
+    if let Some(ref freqs) = req.target_frequencies_hz {
+        if !freqs.is_empty() {
+            profile.target_frequencies_hz = freqs.clone();
+        }
+    }
+    if let Some(min_rms) = req.min_rms_threshold {
+        profile.min_rms_threshold = min_rms;
+    }
+    if let Some(min_snr) = req.min_snr_ratio {
+        profile.min_snr_ratio = min_snr;
+    }
+
+    let sample_rate = if req.sample_rate_hz > 100.0 {
+        req.sample_rate_hz
+    } else {
+        48_000.0
+    };
+    let rms = AudioCueDetector::compute_rms(&req.samples);
+    let mut detector = AudioCueDetector::new(sample_rate).with_profile(profile.clone());
+    let events = detector.process_buffer(&req.samples, (req.now_ms / 1000.0).max(0.0));
+    if let Some(ev) = events.first() {
+        FishingSplashDetectDecision {
+            splash_detected: true,
+            splash_cue_timestamp_ms: Some(req.now_ms),
+            confidence: ev.confidence,
+            in_band_power: ev.in_band_power,
+            total_rms: ev.total_rms,
+            snr_ratio: ev.snr_ratio,
+            target_frequencies_hz: profile.target_frequencies_hz,
+        }
+    } else {
+        FishingSplashDetectDecision {
+            splash_detected: false,
+            splash_cue_timestamp_ms: None,
+            confidence: 0.0,
+            in_band_power: 0.0,
+            total_rms: rms,
+            snr_ratio: 0.0,
+            target_frequencies_hz: profile.target_frequencies_hz,
         }
     }
 }
@@ -1448,5 +1538,37 @@ mod tests {
             }),
             FairgroundsStepDecision::FireHotShots { .. }
         ));
+    }
+
+    #[test]
+    fn test_fishing_splash_detects_target_band_and_rejects_background_hum() {
+        let mut hum = Vec::with_capacity(1024);
+        let mut splash = Vec::with_capacity(1024);
+        for i in 0..1024 {
+            let t = i as f64 / 48_000.0;
+            // Pure no_std sine wave approximation or standard f64::sin when std enabled:
+            // reuse library test under default `std` feature
+            hum.push((0.25 * (2.0 * core::f64::consts::PI * 440.0 * t).sin()) as f32);
+            splash.push((0.35 * (2.0 * core::f64::consts::PI * 2200.0 * t).sin()) as f32);
+        }
+
+        let hum_dec = detect_fishing_splash(&FishingSplashDetectRequest {
+            sample_rate_hz: 48_000.0,
+            now_ms: 1000.0,
+            samples: hum,
+            ..Default::default()
+        });
+        assert!(!hum_dec.splash_detected);
+        assert!(hum_dec.splash_cue_timestamp_ms.is_none());
+
+        let splash_dec = detect_fishing_splash(&FishingSplashDetectRequest {
+            sample_rate_hz: 48_000.0,
+            now_ms: 2500.0,
+            samples: splash,
+            ..Default::default()
+        });
+        assert!(splash_dec.splash_detected);
+        assert_eq!(splash_dec.splash_cue_timestamp_ms, Some(2500.0));
+        assert!(splash_dec.confidence >= 0.8);
     }
 }

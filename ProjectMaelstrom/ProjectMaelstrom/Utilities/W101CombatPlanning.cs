@@ -1,7 +1,22 @@
+using System.Text.Json;
+
 namespace ProjectMaelstrom.Utilities;
 
 internal sealed record W101CombatPlanningParticipant(string SubjectId, CombatantState Model);
 internal sealed record W101CombatPlanningCard(string SubjectId, CombatCardState Model, W101CombatControlRole TargetRole);
+
+/// <summary>
+/// Advisory free/auxiliary combat action recommendation backed by Rust <c>combat.evaluate-aux</c>
+/// (<c>TcDrawEvaluator</c>, <c>DiscardSelector</c>, Reshuffle readiness, and <c>PetAndCantripArbiter</c>).
+/// </summary>
+internal sealed record W101CombatAuxRecommendation(
+    bool HasPetWillCast,
+    string? PetWillCastSpellName,
+    string? TcDemandReason,
+    string? RecommendedTcName,
+    string? DiscardForTcSubjectId,
+    bool ReshuffleNeeded,
+    bool HasReshuffleTc);
 
 /// <summary>Explicit, complete facts supplied by a trusted replay or observation binding for one
 /// snapshot. An empty modifier list means confirmed absent; null means unknown. This contract
@@ -71,9 +86,15 @@ internal static class W101CombatPlanning
         {
             if (allowDiscard && facts.Hand.Count >= 6)
             {
+                var aux = EvaluateAux(snapshot, facts);
+                if (aux?.DiscardForTcSubjectId is { } rustDiscardId && controls.ContainsKey(rustDiscardId))
+                    return new(snapshot.Id, W101CombatPlanKind.Discard, rustDiscardId,
+                        Rationale: $"Cycle hand card via Rust DiscardSelector ({rustDiscardId})");
+
                 int effectivePips = player.NormalPips + (player.PowerPips * 2);
                 var discardCandidate = facts.Hand
                     .Where(c => !string.Equals(c.Model.SpellType, "Heal", StringComparison.OrdinalIgnoreCase) &&
+                                !string.Equals(c.Model.Name, "Feint", StringComparison.OrdinalIgnoreCase) &&
                                 (!controls[c.SubjectId].Enabled || !c.Model.IsCastable || c.Model.PipCost > effectivePips))
                     .OrderByDescending(c => c.Model.PipCost)
                     .ThenBy(c => c.Model.HandIndex)
@@ -204,4 +225,132 @@ internal static class W101CombatPlanning
         modifiers is not null && modifiers.All(m => m is not null && double.IsFinite(m.Percent));
 
     private static bool ValidPercent(double value) => double.IsFinite(value) && value >= 0;
+
+    /// <summary>
+    /// Consults Rust <c>combat.evaluate-aux</c> (<c>TcDrawEvaluator</c>, <c>DiscardSelector</c>,
+    /// Reshuffle check, and <c>PetAndCantripArbiter</c>) without mutating input controls.
+    /// </summary>
+    internal static W101CombatAuxRecommendation? EvaluateAux(
+        W101CombatSnapshot snapshot,
+        W101CombatPlanningFacts? facts,
+        string? plannedCardType = null,
+        bool useStarterQuiver = true,
+        bool includeStarterSpritePet = false)
+    {
+        if (facts is null || facts.Hand is not { Count: > 0 })
+            return null;
+
+        try
+        {
+            object? petState = includeStarterSpritePet
+                ? new
+                {
+                    equipped = true,
+                    pet_name = "Daisy",
+                    current_morale = 100,
+                    max_morale = 100,
+                    will_cast_talent = new
+                    {
+                        name = "Sprite",
+                        school = "Life",
+                        card_type = "HealSelf",
+                        base_damage = 0.0,
+                        heal_amount = 240.0,
+                        buff_percentage = 0.0,
+                        cooldown_rounds = 2,
+                        morale_cost = 10,
+                    },
+                    last_cast_round = (object?)null,
+                    total_will_casts = 0,
+                }
+                : null;
+
+            string auxJson = W101TelemetryBridge.EvaluateAuxiliaryTurnJson(
+                facts.Player.Model,
+                facts.Enemies.Select(e => e.Model).ToArray(),
+                facts.Hand.Select(h => h.Model).ToArray(),
+                currentRound: Math.Max(1, snapshot.Round ?? 1),
+                remainingDeckCount: facts.RemainingDeck?.Count,
+                plannedCardType: plannedCardType,
+                useStarterQuiver: useStarterQuiver,
+                petState: petState);
+
+            if (string.IsNullOrWhiteSpace(auxJson) || auxJson.Contains("\"error\"", StringComparison.Ordinal))
+                return null;
+
+            using var doc = JsonDocument.Parse(auxJson);
+            var root = doc.RootElement;
+
+            bool hasPet = false;
+            string? petSpell = null;
+            if (root.TryGetProperty("pet_will_cast", out var petEl) &&
+                petEl.ValueKind == JsonValueKind.Object)
+            {
+                var firstProp = petEl.EnumerateObject().FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(firstProp.Name) &&
+                    !string.Equals(firstProp.Name, "Hold", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(firstProp.Name, "None", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasPet = true;
+                    if (firstProp.Value.ValueKind == JsonValueKind.Object &&
+                        firstProp.Value.TryGetProperty("talent_name", out var tlEl) &&
+                        tlEl.ValueKind == JsonValueKind.String)
+                    {
+                        petSpell = tlEl.GetString();
+                    }
+                    else
+                    {
+                        petSpell = firstProp.Name;
+                    }
+                }
+            }
+
+            string? demandReason = null;
+            if (root.TryGetProperty("tc_demand", out var demEl) &&
+                demEl.ValueKind == JsonValueKind.Object &&
+                demEl.TryGetProperty("reason", out var reasonEl))
+            {
+                demandReason = reasonEl.ValueKind switch
+                {
+                    JsonValueKind.String => reasonEl.GetString(),
+                    JsonValueKind.Object => reasonEl.EnumerateObject().FirstOrDefault().Name,
+                    _ => null,
+                };
+            }
+
+            string? recTcName = null;
+            if (root.TryGetProperty("recommended_tc", out var tcEl) &&
+                tcEl.ValueKind == JsonValueKind.Object &&
+                tcEl.TryGetProperty("name", out var tcNameEl))
+            {
+                recTcName = tcNameEl.GetString();
+            }
+
+            string? discardSubject = null;
+            if (root.TryGetProperty("discard_slot_for_tc", out var discEl) &&
+                discEl.ValueKind == JsonValueKind.Number &&
+                discEl.TryGetInt32(out int discIdx))
+            {
+                var matched = facts.Hand.FirstOrDefault(h => h.Model.HandIndex == discIdx)
+                    ?? (discIdx >= 0 && discIdx < facts.Hand.Count ? facts.Hand[discIdx] : null);
+                discardSubject = matched?.SubjectId;
+            }
+
+            bool reshuffleNeeded = root.TryGetProperty("reshuffle_needed", out var rEl) && rEl.ValueKind == JsonValueKind.True;
+            bool hasReshuffleTc = root.TryGetProperty("has_reshuffle_tc", out var rtEl) && rtEl.ValueKind == JsonValueKind.True;
+
+            return new W101CombatAuxRecommendation(
+                HasPetWillCast: hasPet,
+                PetWillCastSpellName: petSpell,
+                TcDemandReason: demandReason,
+                RecommendedTcName: recTcName,
+                DiscardForTcSubjectId: discardSubject,
+                ReshuffleNeeded: reshuffleNeeded,
+                HasReshuffleTc: hasReshuffleTc);
+        }
+        catch
+        {
+            return null;
+        }
+    }
 }

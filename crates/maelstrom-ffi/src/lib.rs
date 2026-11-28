@@ -1589,6 +1589,334 @@ pub unsafe extern "C" fn maelstrom_plan_garden_circle_json(
         .unwrap_or(std::ptr::null_mut())
 }
 
+fn plan_daily_circuit_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::daily_circuit_orchestrator::{
+        DailyCircuitOrchestrator, DailyCircuitRequest,
+    };
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let req: DailyCircuitRequest = if let Some(inner) = val.get("request") {
+        serde_json::from_value(inner.clone()).map_err(|e| e.to_string())?
+    } else {
+        serde_json::from_value(val).map_err(|e| e.to_string())?
+    };
+    let plan = DailyCircuitOrchestrator::plan(&req);
+    serde_json::to_string(&plan).map_err(|e| e.to_string())
+}
+
+/// Plans a multi-wizard daily account circuit (`WiltReviveInfiniteMature`, Blacksmith's Fjord
+/// forge harvest, Shared Bank Amber/Mega-Snack consolidation, and pre-logout Energy gear equip)
+/// over JSON (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_plan_daily_circuit_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match plan_daily_circuit_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+fn eval_autopilot_tick_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack;
+    use maelstrom_w101::quest_combat_autopilot::{AutopilotOrchestrator, AutopilotTickRequest};
+    use maelstrom_w101::world_topology_pack::WorldTopologyPack;
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "request must be a JSON object".to_string())?;
+
+    let mut knowledge = CombatKnowledgePack::w101_default();
+    if let Some(kp_val) = obj.get("knowledge_pack").filter(|v| !v.is_null()) {
+        if !kp_val.as_str().is_some_and(|s| s.trim().is_empty()) {
+            let overlay = parse_knowledge_pack_value(kp_val)?;
+            knowledge.merge(overlay);
+        }
+    }
+
+    let mut topology = WorldTopologyPack::w101_default();
+    if let Some(tp_val) = obj.get("topology_pack").filter(|v| !v.is_null()) {
+        if !tp_val.as_str().is_some_and(|s| s.trim().is_empty()) {
+            let overlay = parse_world_topology_value(tp_val)?;
+            topology.merge(overlay);
+        }
+    }
+
+    let req: AutopilotTickRequest = if let Some(inner) = obj.get("request") {
+        serde_json::from_value(inner.clone()).map_err(|e| e.to_string())?
+    } else {
+        serde_json::from_value(val).map_err(|e| e.to_string())?
+    };
+
+    let decision = AutopilotOrchestrator::evaluate_tick(&req, &knowledge, &topology);
+    serde_json::to_string(&decision).map_err(|e| e.to_string())
+}
+
+/// Evaluates a unified closed-loop Quest + Auto-Battle + Dungeon + Field Pickup + Side-Activity
+/// tick via `AutopilotOrchestrator` over JSON (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_evaluate_autopilot_tick_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match eval_autopilot_tick_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+fn plan_estate_tapestry_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
+    use maelstrom_w101::castle_magic_and_estate_orchestrator::{
+        CastleMagicAndEstateOrchestrator, CastleMagicConfig, EstateZone, TapestryTeleport,
+    };
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "request must be a JSON object".to_string())?;
+
+    let goal_zone = obj
+        .get("goal_zone")
+        .and_then(|v| v.as_str())
+        .unwrap_or("BAZAAR");
+    let now_ms = obj.get("now_ms").and_then(|v| v.as_f64()).unwrap_or(1000.0);
+    let active_prompt = obj.get("active_ui_prompt_text").and_then(|v| v.as_str());
+
+    let mut orch = CastleMagicAndEstateOrchestrator::new(CastleMagicConfig::default());
+    orch.set_current_estate_zone(EstateZone::RedBarnFarmExterior);
+    orch.start();
+
+    let mut registered: Vec<TapestryTeleport> = Vec::new();
+    if let Some(arr) = obj.get("tapestries").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Ok(tp) = serde_json::from_value::<TapestryTeleport>(item.clone()) {
+                orch.add_tapestry(tp.clone());
+                registered.push(tp);
+            }
+        }
+    }
+    if registered.is_empty() {
+        for tp in [
+            TapestryTeleport::new(
+                1,
+                "Bazaar Tapestry",
+                "BAZAAR",
+                "WizardCity",
+                (4.0, 2.0, 0.0),
+            ),
+            TapestryTeleport::new(
+                2,
+                "Pet Pavilion Tapestry",
+                "PET_PAVILION",
+                "WizardCity",
+                (8.0, 2.0, 0.0),
+            ),
+            TapestryTeleport::new(
+                3,
+                "Celestia Tapestry",
+                "CELESTIA",
+                "Celestia",
+                (-4.0, 2.0, 0.0),
+            ),
+            TapestryTeleport::new(
+                4,
+                "Darkmoor Tapestry",
+                "DARKMOOR",
+                "Darkmoor",
+                (-8.0, 2.0, 0.0),
+            ),
+        ] {
+            orch.add_tapestry(tp.clone());
+            registered.push(tp);
+        }
+    }
+
+    let mut sup = DispatchSupervisor::new(OperatingMode::Normal);
+    sup.start(now_ms);
+
+    let matched = registered.iter().find(|tp| {
+        tp.destination_zone.eq_ignore_ascii_case(goal_zone)
+            || tp
+                .destination_zone
+                .to_ascii_lowercase()
+                .contains(&goal_zone.to_ascii_lowercase())
+    });
+
+    if let Some(tp) = matched {
+        let _ = orch.start_tapestry_teleport(tp.tapestry_id, now_ms);
+    }
+
+    let player_pos = obj.get("player_pos").and_then(|v| {
+        let arr = v.as_array()?;
+        if arr.len() >= 3 {
+            Some((arr[0].as_f64()?, arr[1].as_f64()?, arr[2].as_f64()?))
+        } else {
+            None
+        }
+    });
+    let receipt = orch.step(now_ms, player_pos, active_prompt, &sup, true);
+
+    if receipt.crown_blocked {
+        let out = serde_json::json!({
+            "action": "AbortCrownPrompt",
+            "key": "ESCAPE",
+            "crown_blocked": true,
+            "phase": format!("{:?}", receipt.phase),
+        });
+        return serde_json::to_string(&out).map_err(|e| e.to_string());
+    }
+
+    if let Some(tp) = matched {
+        let out = serde_json::json!({
+            "action": "UseTapestryTeleport",
+            "tapestry_id": tp.tapestry_id,
+            "tapestry_name": tp.name,
+            "destination_zone": tp.destination_zone,
+            "world": tp.world,
+            "position": tp.position,
+            "key": "X",
+            "crown_blocked": false,
+            "estate_zone": orch.current_estate_zone().as_str(),
+            "phase": format!("{:?}", receipt.phase),
+        });
+        return serde_json::to_string(&out).map_err(|e| e.to_string());
+    }
+
+    let out = serde_json::json!({
+        "action": "NoMatchingTapestry",
+        "goal_zone": goal_zone,
+        "crown_blocked": false,
+        "tapestry_count": orch.tapestry_count(),
+    });
+    serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
+/// Plans Castle Magic estate tapestry fast-travel (Red Barn Farm -> Bazaar/Pet Pavilion/Worlds)
+/// via `CastleMagicAndEstateOrchestrator` over JSON (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_plan_estate_tapestry_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match plan_estate_tapestry_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+fn detect_fishing_splash_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::minigame_and_fishing_bridge::{
+        detect_fishing_splash, FishingSplashDetectRequest,
+    };
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let req: FishingSplashDetectRequest = if let Some(inner) = val.get("request") {
+        serde_json::from_value(inner.clone()).map_err(|e| e.to_string())?
+    } else {
+        serde_json::from_value(val).map_err(|e| e.to_string())?
+    };
+    let dec = detect_fishing_splash(&req);
+    serde_json::to_string(&dec).map_err(|e| e.to_string())
+}
+
+/// Runs the Goertzel + RMS bobber splash detector on PCM float32 audio samples over JSON
+/// (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_detect_fishing_splash_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match detect_fishing_splash_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// Low-overhead raw PCM float32 bobber splash detection entry point for live WASAPI audio buffers.
+/// Returns `1` when a bobber splash cue is detected, `0` when no splash is detected, and `-1` on invalid pointers.
+///
+/// # Safety
+/// `samples_ptr` must be valid for `sample_count` readable `f32` elements; `out_confidence` and
+/// `out_snr_ratio` may be null or must point to writable `f64` slots.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_detect_fishing_splash_pcm_f32(
+    samples_ptr: *const f32,
+    sample_count: usize,
+    sample_rate_hz: f64,
+    now_ms: f64,
+    out_confidence: *mut f64,
+    out_snr_ratio: *mut f64,
+) -> i32 {
+    use maelstrom_w101::minigame_and_fishing_bridge::{
+        detect_fishing_splash, FishingSplashDetectRequest,
+    };
+
+    if samples_ptr.is_null() || sample_count == 0 {
+        return -1;
+    }
+    let samples = std::slice::from_raw_parts(samples_ptr, sample_count).to_vec();
+    let dec = detect_fishing_splash(&FishingSplashDetectRequest {
+        sample_rate_hz,
+        now_ms,
+        samples,
+        ..Default::default()
+    });
+    if !out_confidence.is_null() {
+        *out_confidence = dec.confidence;
+    }
+    if !out_snr_ratio.is_null() {
+        *out_snr_ratio = dec.snr_ratio;
+    }
+    i32::from(dec.splash_detected)
+}
+
 fn distill_demonstration_from_json(raw: &str) -> Result<String, String> {
     use maelstrom_w101::demonstration_pack_distiller::{
         distill_demonstration, DemonstrationDistillRequest,
@@ -2616,6 +2944,77 @@ mod tests {
             assert!(
                 intent_out.contains("Defeat Rattlebones") && intent_out.contains("UNICORN_WAY"),
                 "expected updated intent domain snapshot: {intent_out}"
+            );
+
+            // Multi-wizard daily circuit planner FFI export
+            let circuit_req = serde_json::json!({
+                "wizards": [
+                    {
+                        "slot_index": 0,
+                        "wizard_name": "FFIWizard",
+                        "is_active_slot": true,
+                        "current_energy": 140,
+                        "max_energy": 140,
+                        "has_energy_gear_set": true,
+                        "is_energy_gear_equipped": false,
+                        "has_gardening_house": true,
+                        "garden_strategy": "WiltReviveInfiniteMature",
+                        "min_full_garden_energy": 40,
+                        "canary_progress_to_elder": 0.85,
+                        "canary_confidence": 0.96,
+                        "mature_count": 68,
+                        "has_pending_needs": true,
+                        "has_blacksmiths_fjord": true,
+                        "forge_ready": true,
+                        "current_amber": 15
+                    }
+                ]
+            });
+            let circuit_cstr = CString::new(circuit_req.to_string()).unwrap();
+            let circuit_ptr = maelstrom_plan_daily_circuit_json(circuit_cstr.as_ptr());
+            assert!(!circuit_ptr.is_null());
+            let circuit_out = CStr::from_ptr(circuit_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(circuit_ptr);
+            assert!(
+                circuit_out.contains("HarvestMatureKeepNeeds")
+                    && circuit_out.contains("CollectBlacksmithsFjordForge")
+                    && circuit_out.contains("EquipEnergyGearBeforeLogout")
+                    && circuit_out.contains("\"total_amber_to_bank\":10"),
+                "expected full daily circuit actions: {circuit_out}"
+            );
+
+            // Unified closed-loop Quest + Auto-Battle + Field Pickup Autopilot FFI export
+            let autopilot_req = serde_json::json!({
+                "snapshot": {
+                    "wizard_level": 32,
+                    "wizard_school": "Fire",
+                    "current_zone": "WATERWORKS",
+                    "quest_tracker_line": "Defeat Luska Charmbeak in Waterworks",
+                    "active_boss_name": "Luska Charmbeak",
+                    "active_deck_tag": "MobAoE",
+                    "is_safe_from_mobs": true
+                }
+            });
+            let auto_cstr = CString::new(autopilot_req.to_string()).unwrap();
+            let auto_ptr = maelstrom_evaluate_autopilot_tick_json(auto_cstr.as_ptr());
+            assert!(!auto_ptr.is_null());
+            let auto_out = CStr::from_ptr(auto_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(auto_ptr);
+            assert!(
+                auto_out.contains("SwapDeckProfile") && auto_out.contains("BossFeint"),
+                "expected AutopilotOrchestrator BossFeint counter-deck swap: {auto_out}"
+            );
+
+            // Castle Magic / Housing Tapestry fast-travel FFI export
+            let tap_req = serde_json::json!({ "goal_zone": "BAZAAR" });
+            let tap_cstr = CString::new(tap_req.to_string()).unwrap();
+            let tap_ptr = maelstrom_plan_estate_tapestry_json(tap_cstr.as_ptr());
+            assert!(!tap_ptr.is_null());
+            let tap_out = CStr::from_ptr(tap_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(tap_ptr);
+            assert!(
+                tap_out.contains("UseTapestryTeleport") && tap_out.contains("Bazaar Tapestry"),
+                "expected Bazaar Tapestry teleport plan: {tap_out}"
             );
 
             maelstrom_destroy(h);

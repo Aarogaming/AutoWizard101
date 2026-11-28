@@ -277,6 +277,22 @@ internal sealed class MaelstromCapabilityRouter
             (req, borrow, _, _) => Task.FromResult(RoutePlanGardenCircle(req, borrow)));
 
         Registry.Register(
+            new("daily.plan-circuit", "Progression", false, "Plan multi-wizard daily account sweep (UKP Wilt-Revive scheduling, Blacksmith's Fjord forge harvest, Shared Bank Amber consolidation, pre-logout Energy gear equip) via Rust FFI."),
+            (req, borrow, _, _) => Task.FromResult(RoutePlanDailyCircuit(req, borrow)));
+
+        Registry.Register(
+            new("autopilot.evaluate-tick", "Progression", false, "Evaluate closed-loop Quest, Auto-Battle, Dungeon, Reagent, Cantrip, and Side-Activity tick via Rust AutopilotOrchestrator FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteEvaluateAutopilotTick(req, borrow)));
+
+        Registry.Register(
+            new("estate.plan-tapestry", "Housing", false, "Plan housing Tapestry fast-travel and Castle Magic trigger dispatch via Rust CastleMagicAndEstateOrchestrator FFI."),
+            (req, borrow, _, _) => Task.FromResult(RoutePlanEstateTapestry(req, borrow)));
+
+        Registry.Register(
+            new("fishing.detect-splash", "Minigame", false, "Run Goertzel spectral + RMS fishing bobber splash detection over PCM float32 audio samples via Rust FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteDetectFishingSplash(req, borrow)));
+
+        Registry.Register(
             new("learn.distill-demonstration", "Learning", false, "Distill a recorded human walkthrough demonstration into Repeatable Tier-1 world_topology.json corridors/anchors and SpellbookCards."),
             (req, borrow, _, _) => Task.FromResult(RouteDistillDemonstration(req, borrow)));
 
@@ -741,6 +757,87 @@ internal sealed class MaelstromCapabilityRouter
             });
         }
         return new(ok, req.Capability, ok ? "planned-garden-circle" : "garden-circle-plan-failed", _hub.Borrow(), planJson);
+    }
+
+    private CapabilityOutcome RoutePlanDailyCircuit(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-daily-circuit-request-json", borrow);
+
+        string planJson = MaelstromRustBridge.PlanDailyCircuitJson(req.CombatTurnRequestJson);
+        bool ok = !string.IsNullOrWhiteSpace(planJson) && !planJson.Contains("\"error\"", StringComparison.Ordinal);
+        if (ok)
+        {
+            _hub.PublishActions(a => a with
+            {
+                LastReceiptAction = req.Capability,
+                LastReceiptAccepted = true,
+                LastReceiptReleased = true,
+                LastReceiptSummary = "planned-daily-circuit",
+            });
+        }
+        return new(ok, req.Capability, ok ? "planned-daily-circuit" : "daily-circuit-plan-failed", _hub.Borrow(), planJson);
+    }
+
+    private CapabilityOutcome RouteEvaluateAutopilotTick(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-autopilot-tick-request-json", borrow);
+
+        string payload = EnrichNavigationRequestWithTopology(req.CombatTurnRequestJson, borrow, req.WorldTopologyJson);
+        string decJson = MaelstromRustBridge.EvaluateAutopilotTickJson(payload);
+        bool ok = !string.IsNullOrWhiteSpace(decJson) && !decJson.Contains("\"error\"", StringComparison.Ordinal);
+        if (ok)
+        {
+            _hub.PublishActions(a => a with
+            {
+                LastReceiptAction = req.Capability,
+                LastReceiptAccepted = true,
+                LastReceiptReleased = true,
+                LastReceiptSummary = "evaluated-autopilot-tick",
+            });
+        }
+        return new(ok, req.Capability, ok ? "evaluated-autopilot-tick" : "autopilot-tick-eval-failed", _hub.Borrow(), decJson);
+    }
+
+    private CapabilityOutcome RoutePlanEstateTapestry(CapabilityRequest req, DataBorrow borrow)
+    {
+        string rawReq = string.IsNullOrWhiteSpace(req.CombatTurnRequestJson)
+            ? "{}"
+            : req.CombatTurnRequestJson!;
+        string planJson = MaelstromRustBridge.PlanEstateTapestryJson(rawReq);
+        bool ok = !string.IsNullOrWhiteSpace(planJson) && !planJson.Contains("\"error\"", StringComparison.Ordinal);
+        if (ok)
+        {
+            _hub.PublishActions(a => a with
+            {
+                LastReceiptAction = req.Capability,
+                LastReceiptAccepted = true,
+                LastReceiptReleased = true,
+                LastReceiptSummary = "planned-estate-tapestry",
+            });
+        }
+        return new(ok, req.Capability, ok ? "planned-estate-tapestry" : "estate-tapestry-plan-failed", _hub.Borrow(), planJson);
+    }
+
+    private CapabilityOutcome RouteDetectFishingSplash(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-splash-detect-request-json", borrow);
+
+        string decJson = MaelstromRustBridge.DetectFishingSplashJson(req.CombatTurnRequestJson);
+        bool ok = !string.IsNullOrWhiteSpace(decJson) && !decJson.Contains("\"error\"", StringComparison.Ordinal);
+        if (ok)
+        {
+            _hub.PublishActions(a => a with
+            {
+                LastReceiptAction = req.Capability,
+                LastReceiptAccepted = true,
+                LastReceiptReleased = true,
+                LastReceiptSummary = "evaluated-fishing-splash",
+            });
+        }
+        return new(ok, req.Capability, ok ? "evaluated-fishing-splash" : "splash-detect-failed", _hub.Borrow(), decJson);
     }
 
     private static string? TryGetJsonVariantKind(string json)

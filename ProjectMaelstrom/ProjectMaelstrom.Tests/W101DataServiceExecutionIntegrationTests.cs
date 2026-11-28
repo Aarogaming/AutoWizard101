@@ -1760,6 +1760,135 @@ public sealed class W101DataServiceExecutionIntegrationTests : IDisposable
         Assert.Contains("DeferGardenVisit", Assert.IsType<string>(wiltCutRes.Payload));
     }
 
+    [Fact]
+    public async Task AcousticFishingListenerDetectsSplashViaRustGoertzelFfiAndStrikesWithin150MsSla()
+    {
+        using var hub = new MaelstromDataHub();
+        var router = new MaelstromCapabilityRouter(hub);
+        await using var scheduler = new OperationScheduler(_tempDir, Path.Combine(_tempDir, "locks-acoustic-fishing"));
+
+        static float[] SynthesizeTone(double freqHz, double sampleRateHz, int count, double amplitude)
+        {
+            var buf = new float[count];
+            for (int i = 0; i < count; i++)
+                buf[i] = (float)(amplitude * Math.Sin(2.0 * Math.PI * freqHz * i / sampleRateHz));
+            return buf;
+        }
+
+        const double sampleRate = 48_000.0;
+        var humSamples = SynthesizeTone(440.0, sampleRate, 1024, 0.25);
+        var splashSamples = SynthesizeTone(2200.0, sampleRate, 1024, 0.35);
+
+        // 1. Verify fishing.detect-splash ignores 440 Hz background hum and detects 2200 Hz splash band.
+        var humRes = await router.DispatchAsync(
+            new CapabilityRequest(
+                "fishing.detect-splash",
+                CombatTurnRequestJson: JsonSerializer.Serialize(new
+                {
+                    sample_rate_hz = sampleRate,
+                    now_ms = 1000.0,
+                    samples = humSamples,
+                })));
+        Assert.True(humRes.Executed);
+        using (var humDoc = JsonDocument.Parse(Assert.IsType<string>(humRes.Payload)))
+            Assert.False(humDoc.RootElement.GetProperty("splash_detected").GetBoolean());
+
+        var splashRes = await router.DispatchAsync(
+            new CapabilityRequest(
+                "fishing.detect-splash",
+                CombatTurnRequestJson: JsonSerializer.Serialize(new
+                {
+                    sample_rate_hz = sampleRate,
+                    now_ms = 2000.0,
+                    samples = splashSamples,
+                })));
+        Assert.True(splashRes.Executed);
+        using (var spDoc = JsonDocument.Parse(Assert.IsType<string>(splashRes.Payload)))
+        {
+            Assert.True(spDoc.RootElement.GetProperty("splash_detected").GetBoolean());
+            Assert.Equal(2000.0, spDoc.RootElement.GetProperty("splash_cue_timestamp_ms").GetDouble());
+            Assert.True(spDoc.RootElement.GetProperty("confidence").GetDouble() >= 0.8);
+        }
+
+        // 2. Drive W101AcousticSplashListener with IEEE float32 stereo bytes inside W101FishingOperation (no manual SplashCueTimestampMs!).
+        double clock = 5000.0;
+        using var listener = new W101AcousticSplashListener(createLoopback: null, clock: () => clock, debounceMs: 500.0);
+        static byte[] ToStereoFloatBytes(float[] mono)
+        {
+            var bytes = new byte[mono.Length * 8];
+            for (int i = 0; i < mono.Length; i++)
+            {
+                Buffer.BlockCopy(BitConverter.GetBytes(mono[i]), 0, bytes, i * 8, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes(mono[i]), 0, bytes, i * 8 + 4, 4);
+            }
+            return bytes;
+        }
+
+        var waveFmt = NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat((int)sampleRate, 2);
+        var humBytes = ToStereoFloatBytes(humSamples);
+        var splashBytes = ToStereoFloatBytes(splashSamples);
+
+        int phase = 0;
+        var keysPressed = new List<string>();
+        var fishingRuntime = new W101FishingRuntime(
+            t => ReferenceEquals(t, _target),
+            () => 1u,
+            (_, _) => true,
+            (_, _) =>
+            {
+                if (phase == 2)
+                {
+                    Assert.False(listener.FeedWaveBytes(humBytes, waveFmt, clock));
+                    phase = 3;
+                }
+                else if (phase == 3)
+                {
+                    Assert.True(listener.FeedWaveBytes(splashBytes, waveFmt, clock - 60.0));
+                }
+
+                return Task.FromResult(phase switch
+                {
+                    0 => new W101FishingSnapshot("af-0", DateTime.UtcNow.Ticks, true, CurrentEnergy: 20, LureArmed: false, WaitingForBite: false),
+                    1 => new W101FishingSnapshot("af-1", DateTime.UtcNow.Ticks, true, CurrentEnergy: 20, LureArmed: true, WaitingForBite: false),
+                    2 or 3 => new W101FishingSnapshot("af-2", DateTime.UtcNow.Ticks, true, CurrentEnergy: 17, LureArmed: false, WaitingForBite: true),
+                    _ => new W101FishingSnapshot("af-4", DateTime.UtcNow.Ticks, true, CurrentEnergy: 17, LureArmed: false, WaitingForBite: false, RewardDialogOpen: true),
+                });
+            },
+            (_, key, ready, _) =>
+            {
+                Assert.True(ready());
+                keysPressed.Add(key);
+                if (key == "1") phase = 1;
+                else if (key == "SPACE") phase = 4;
+                else if (key == "X") phase = 5;
+                clock += 15.0;
+                return Task.FromResult(new RoutineReceipt("afk-" + key, key, clock, Accepted: true, InputReleased: true));
+            },
+            (_, _, ready, _) =>
+            {
+                Assert.True(ready());
+                phase = 2;
+                clock += 20.0;
+                return Task.FromResult(new RoutineReceipt("af-cast", "fishing.cast", clock, Accepted: true, InputReleased: true));
+            },
+            () => clock,
+            (_, _) => { clock += 10.0; return Task.CompletedTask; },
+            Router: router,
+            AcousticListener: listener);
+
+        var job = W101FishingOperation.Prepare(
+            _target,
+            enableActions: true,
+            fishingRuntime,
+            new W101FishingOptions(MaxFishToCatch: 1, MaxSteps: 10, PollMilliseconds: 1));
+        var outcome = await scheduler.Submit(job.Request, job.Execute).Completion;
+        Assert.Equal(OperationState.Completed, outcome.State);
+        Assert.Contains("1", keysPressed);
+        Assert.Contains("SPACE", keysPressed);
+        Assert.Contains("X", keysPressed);
+        Assert.Contains("fishing-quota-completed:1-caught", outcome.Message);
+    }
+
     public void Dispose()
     {
         try
