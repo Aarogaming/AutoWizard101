@@ -35,6 +35,12 @@ public sealed class ScheduledFactRefreshTests
                     Assert.Equal(target, subject);
                     Assert.Equal(fact, Assert.Single(keys));
                     Interlocked.Increment(ref calls);
+                    if (calls == 2 && control is ("pause" or "stop"))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        Observe(now);
+                        return;
+                    }
                     requested.SetResult(token);
                     await reply.Task;
                     Observe(now);
@@ -104,6 +110,14 @@ public sealed class ScheduledFactRefreshTests
                 Assert.False(File.Exists(artifact));
                 Assert.Empty(deck.State.Progress);
                 Assert.Equal(control == "replace" ? "Deferred" : "Paused", deck.State.Status);
+                if (control is "pause" or "stop")
+                {
+                    deck.Start(Guid.NewGuid().ToString("N"), continuous: false);
+                    await deck.DrainAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                    Assert.Equal(2, calls);
+                    Assert.Equal(1, deck.State.Progress[card.Id].Completed);
+                    Assert.True(File.Exists(artifact));
+                }
             }
         }
         finally { Directory.Delete(root, true); }

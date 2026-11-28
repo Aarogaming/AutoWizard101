@@ -46,7 +46,8 @@ internal sealed class CardFactRefresh(MaelstromDataHub hub,
                     !BindingsCurrent() || bindings[group.Key] is not { } refresh) return false;
                 var previous = hub.PublishingBinding.Value;
                 var producer = group.Key;
-                hub.PublishingBinding.Value = () => ReferenceEquals(refresh, providers.GetValueOrDefault((game, producer)));
+                hub.PublishingBinding.Value = () => !token.IsCancellationRequested &&
+                    ReferenceEquals(refresh, providers.GetValueOrDefault((game, producer)));
                 try { await refresh(targetId, group.Select(d => d.Id).ToArray(), token).WaitAsync(token).ConfigureAwait(false); }
                 finally { hub.PublishingBinding.Value = previous; }
             }
