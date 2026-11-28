@@ -24,7 +24,7 @@ use crate::gardening_session_orchestrator::{
     GardenPlant, GardeningActionProposal, GardeningConfig, GardeningSessionOrchestrator,
 };
 use crate::minigame_domain::{
-    evaluate_dance_game_exit, PetAgeBracket, PetGameExitDecision, PetGameGoal,
+    evaluate_dance_game_exit, PetAgeBracket, PetGameExitDecision, PetGameGoal, PetPavilionMiniGame,
 };
 use crate::pet_pavilion_orchestrator::{PetSnack, SnackFeedingPolicy};
 
@@ -71,6 +71,8 @@ pub struct SideActivityContext {
 
     // Gardening inputs
     pub garden_plants: Vec<GardenPlant>,
+    pub empty_garden_plots: u32,
+    pub replant_seed_name: Option<String>,
 
     // Crafting & Bazaar inputs
     pub crafter_rank: CrafterRank,
@@ -84,6 +86,7 @@ pub struct SideActivityContext {
 
     // Pet Pavilion inputs
     pub pet_training_enabled: bool,
+    pub preferred_pet_game: Option<PetPavilionMiniGame>,
     pub pet_age: PetAgeBracket,
     pub pet_school: MagicSchool,
     pub favorite_snack_class: String,
@@ -109,6 +112,8 @@ impl Default for SideActivityContext {
             max_gold: 300_000,
             min_gold_reserve: 5_000,
             garden_plants: Vec::new(),
+            empty_garden_plots: 0,
+            replant_seed_name: None,
             crafter_rank: CrafterRank::Novice,
             crafting_slots_ready: true,
             current_station: None,
@@ -118,6 +123,7 @@ impl Default for SideActivityContext {
             tc_inventory: BTreeMap::new(),
             bazaar_listings: BTreeMap::new(),
             pet_training_enabled: false,
+            preferred_pet_game: None,
             pet_age: PetAgeBracket::Baby,
             pet_school: MagicSchool::Fire,
             favorite_snack_class: "Fruit".to_string(),
@@ -141,6 +147,12 @@ pub enum SideActivityAction {
     ExecuteGardenCare {
         target_zone: String,
         proposal: GardeningActionProposal,
+    },
+    /// Replant empty soil plots at Home after harvesting Elder crops when seed reserves allow.
+    ExecuteGardenReplant {
+        target_zone: String,
+        seed_name: String,
+        empty_plots: u32,
     },
     /// Synthesize a ready crafting recipe at the matching crafting station.
     ExecuteCraftingSynthesis {
@@ -271,6 +283,26 @@ impl SideActivityConductor {
                     };
                 }
                 _ => {}
+            }
+        }
+
+        if ctx.empty_garden_plots > 0 {
+            if let Some(ref seed_name) = ctx.replant_seed_name {
+                if !seed_name.trim().is_empty()
+                    && (energy_near_cap || !ctx.garden_plants.is_empty())
+                {
+                    return SideActivityDecision {
+                        action: SideActivityAction::ExecuteGardenReplant {
+                            target_zone: "HOME".to_string(),
+                            seed_name: seed_name.clone(),
+                            empty_plots: ctx.empty_garden_plots,
+                        },
+                        rationale: format!(
+                            "Garden replant queued for {} empty plot(s) with '{}'",
+                            ctx.empty_garden_plots, seed_name
+                        ),
+                    };
+                }
             }
         }
 

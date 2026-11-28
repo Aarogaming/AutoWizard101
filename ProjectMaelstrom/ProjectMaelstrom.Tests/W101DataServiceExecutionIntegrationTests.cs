@@ -1375,6 +1375,292 @@ public sealed class W101DataServiceExecutionIntegrationTests : IDisposable
         Assert.Contains(deathBossDeck!.TargetCombatCards, c => c.Name == "Scarecrow" && c.IsAoe);
     }
 
+    [Fact]
+    public async Task WholeGameAllDomainsEndToEndReplayCoversQuestCombatGardenFishChestPetAndFairgrounds()
+    {
+        var hub = new MaelstromDataHub();
+        var router = new MaelstromCapabilityRouter(hub);
+
+        // 1. Verify unified Whole-Game replay trace crossing Progression -> Garden Replant -> Fishing -> PicturePuzzle Chest -> Pet Maze -> PotionMotion -> GobblerDrop
+        var trace = new W101ProgressionReplayTrace(
+            SchemaVersion: 1,
+            TraceId: "whole-game-all-domains-e2e",
+            WizardSchool: "Fire",
+            InitialDeckTag: "MobAoE",
+            Frames:
+            [
+                new W101ProgressionReplayFrame(
+                    "quest-step",
+                    "POLARIS_WALRUSKBERG",
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    Loading: false,
+                    MetaTags: [],
+                    Facts: new Dictionary<string, JsonElement>
+                    {
+                        ["wizard.level"] = JsonSerializer.SerializeToElement(110),
+                        ["nativeIdle"] = JsonSerializer.SerializeToElement(true),
+                    }),
+                new W101ProgressionReplayFrame(
+                    "garden-replant",
+                    "HOME",
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    Loading: false,
+                    MetaTags: [],
+                    Facts: new Dictionary<string, JsonElement>
+                    {
+                        ["energy"] = JsonSerializer.SerializeToElement(95),
+                        ["energy.max"] = JsonSerializer.SerializeToElement(100),
+                        ["nativeIdle"] = JsonSerializer.SerializeToElement(true),
+                        ["garden.empty_plots"] = JsonSerializer.SerializeToElement(4),
+                        ["garden.replant_seed"] = JsonSerializer.SerializeToElement("Couch Potatoes"),
+                    },
+                    StepKind: "side"),
+                new W101ProgressionReplayFrame(
+                    "fishing-splash",
+                    "WIZARD_CITY_COMMONS",
+                    0,
+                    0,
+                    0,
+                    0,
+                    2,
+                    Loading: false,
+                    MetaTags: [],
+                    Facts: new Dictionary<string, JsonElement>(),
+                    StepKind: "fishing",
+                    StepPayloadJson: JsonSerializer.Serialize(new
+                    {
+                        now_ms = 1090.0,
+                        current_energy = 80,
+                        lure_armed = true,
+                        waiting_for_bite = true,
+                        splash_cue_timestamp_ms = 1000.0,
+                    })),
+                new W101ProgressionReplayFrame(
+                    "silver-chest-picture",
+                    "WIZARD_CITY_COMMONS",
+                    0,
+                    0,
+                    0,
+                    0,
+                    3,
+                    Loading: false,
+                    MetaTags: [],
+                    Facts: new Dictionary<string, JsonElement>(),
+                    StepKind: "chest",
+                    StepPayloadJson: JsonSerializer.Serialize(new
+                    {
+                        puzzle_type = "PicturePuzzle",
+                        picture_puzzle = new
+                        {
+                            rows = 2,
+                            cols = 2,
+                            tiles = new[] { 1, 0, 2, 3 },
+                        },
+                    })),
+                new W101ProgressionReplayFrame(
+                    "pet-maze",
+                    "PET_PAVILION",
+                    0,
+                    0,
+                    0,
+                    0,
+                    4,
+                    Loading: false,
+                    MetaTags: [],
+                    Facts: new Dictionary<string, JsonElement>(),
+                    StepKind: "pet",
+                    StepPayloadJson: JsonSerializer.Serialize(new
+                    {
+                        game = "MazeGame",
+                        current_energy = 50,
+                        maze_width = 5,
+                        maze_height = 5,
+                        maze_player = new[] { 1, 1 },
+                        maze_ghosts = new[] { new[] { 0, 1 } },
+                        maze_snacks = new[] { new[] { 3, 1 } },
+                    })),
+                new W101ProgressionReplayFrame(
+                    "fairgrounds-potion",
+                    "FAIREGROUNDS",
+                    0,
+                    0,
+                    0,
+                    0,
+                    5,
+                    Loading: false,
+                    MetaTags: [],
+                    Facts: new Dictionary<string, JsonElement>(),
+                    StepKind: "minigame",
+                    StepPayloadJson: JsonSerializer.Serialize(new
+                    {
+                        game = "PotionMotion",
+                        grid_rows = 4,
+                        grid_cols = 4,
+                        grid_cells = new[] { 1, 1, 2, 1, 2, 3, 4, 2, 3, 4, 1, 3, 4, 2, 3, 4 },
+                    })),
+                new W101ProgressionReplayFrame(
+                    "fairgrounds-diego",
+                    "FAIREGROUNDS",
+                    0,
+                    0,
+                    0,
+                    0,
+                    6,
+                    Loading: false,
+                    MetaTags: [],
+                    Facts: new Dictionary<string, JsonElement>(),
+                    StepKind: "minigame",
+                    StepPayloadJson: JsonSerializer.Serialize(new
+                    {
+                        game = "DuelingDiego",
+                        diego_hazard_dist = 0.15,
+                        diego_hazard_is_low = true,
+                    })),
+            ]);
+
+        W101ProgressionReplayReport report = await W101ProgressionReplayRunner.ReplayAsync(trace);
+        Assert.True(report.Succeeded);
+        Assert.Equal(7, report.FrameCount);
+        Assert.Equal("TakeMilestoneDetour", report.Steps[0].ProgressionAction);
+        Assert.Equal("ExecuteGardenReplant", report.Steps[1].ProgressionAction);
+        Assert.Equal("StrikeBobber", report.Steps[2].ProgressionAction);
+        Assert.Equal("SwapPictureTiles", report.Steps[3].ProgressionAction);
+        Assert.Equal("MoveMazeDirection", report.Steps[4].ProgressionAction);
+        Assert.Equal("SwapPotionTiles", report.Steps[5].ProgressionAction);
+        Assert.Equal("ExecuteDiegoMove", report.Steps[6].ProgressionAction);
+
+        // 2. Verify W101PetGameOperation bounded execution (Maze move -> Exit & Skip Snack) + W101SilverChestOperation (PicturePuzzle solve -> Reward dismiss)
+        await using var scheduler = new OperationScheduler(_tempDir, Path.Combine(_tempDir, "locks-whole-game"));
+        int petObs = 0;
+        var petKeys = new List<string>();
+        double petClock = 1000.0;
+        var petRuntime = new W101PetGameRuntime(
+            t => ReferenceEquals(t, _target),
+            () => 1u,
+            (_, _) => true,
+            (_, _) => Task.FromResult((petObs++) switch
+            {
+                0 => new W101PetGameSnapshot(
+                    "p0",
+                    DateTime.UtcNow.Ticks,
+                    CleanupConfirmed: true,
+                    Game: "MazeGame",
+                    CurrentEnergy: 40,
+                    MazeWidth: 5,
+                    MazeHeight: 5,
+                    MazePlayer: [1, 1],
+                    MazeGhosts: [[0, 1]],
+                    MazeSnacks: [[3, 1]]),
+                _ => new W101PetGameSnapshot(
+                    "p1",
+                    DateTime.UtcNow.Ticks,
+                    CleanupConfirmed: true,
+                    Game: "MazeGame",
+                    CurrentEnergy: 34,
+                    SnacksCollected: 70,
+                    RewardDialogOpen: true,
+                    SelectedSnackName: "Fancy Yogurt"),
+            }),
+            (_, key, ready, _) =>
+            {
+                Assert.True(ready());
+                petKeys.Add(key);
+                petClock += 15.0;
+                return Task.FromResult(new RoutineReceipt("pet-key-" + key, key, petClock, Accepted: true, InputReleased: true));
+            },
+            (_, bounds, ready, _) =>
+            {
+                Assert.True(ready());
+                petClock += 15.0;
+                return Task.FromResult(new RoutineReceipt("pet-click", $"{bounds}", petClock, Accepted: true, InputReleased: true));
+            },
+            () => petClock,
+            (_, _) => { petClock += 10.0; return Task.CompletedTask; },
+            Router: router);
+
+        var petJob = W101PetGameOperation.Prepare(
+            _target,
+            enableActions: true,
+            petRuntime,
+            new W101PetGameOptions(AuthorizeLiveSnackFeeding: false, MaxSteps: 6, PollMilliseconds: 1));
+        var petOut = await scheduler.Submit(petJob.Request, petJob.Execute).Completion;
+        Assert.Equal(OperationState.Completed, petOut.State);
+        Assert.Contains("RIGHT", petKeys);
+        Assert.Equal("pet-game-complete-snack-skipped", petOut.Message);
+
+        int chestObs = 0;
+        var chestClicks = new List<RectangleF>();
+        double chestClock = 3000.0;
+        var chestRuntime = new W101SilverChestRuntime(
+            t => ReferenceEquals(t, _target),
+            () => 1u,
+            (_, _) => true,
+            (_, _) => Task.FromResult((chestObs++) switch
+            {
+                0 => new W101SilverChestSnapshot(
+                    "c0",
+                    DateTime.UtcNow.Ticks,
+                    CleanupConfirmed: true,
+                    ChestUiOpen: true,
+                    RewardDialogOpen: false,
+                    PuzzleType: "PicturePuzzle",
+                    ShockALockGridJson: JsonSerializer.SerializeToElement(new
+                    {
+                        rows = 2,
+                        cols = 2,
+                        tiles = new[] { 1, 0, 2, 3 },
+                    })),
+                1 => new W101SilverChestSnapshot(
+                    "c1",
+                    DateTime.UtcNow.Ticks,
+                    CleanupConfirmed: true,
+                    ChestUiOpen: true,
+                    RewardDialogOpen: true,
+                    PuzzleType: "PicturePuzzle"),
+                _ => new W101SilverChestSnapshot(
+                    "c2",
+                    DateTime.UtcNow.Ticks,
+                    CleanupConfirmed: true,
+                    ChestUiOpen: false,
+                    RewardDialogOpen: false,
+                    PuzzleType: "PicturePuzzle"),
+            }),
+            (_, key, ready, _) =>
+            {
+                Assert.True(ready());
+                chestClock += 15.0;
+                return Task.FromResult(new RoutineReceipt("chest-k-" + key, key, chestClock, Accepted: true, InputReleased: true));
+            },
+            (_, rect, ready, _) =>
+            {
+                Assert.True(ready());
+                chestClicks.Add(rect);
+                chestClock += 15.0;
+                return Task.FromResult(new RoutineReceipt("chest-c", $"{rect}", chestClock, Accepted: true, InputReleased: true));
+            },
+            () => chestClock,
+            (_, _) => { chestClock += 10.0; return Task.CompletedTask; },
+            Router: router);
+
+        var chestJob = W101SilverChestOperation.Prepare(
+            _target,
+            enableActions: true,
+            chestRuntime,
+            new W101SilverChestLimits(MaxSteps: 6, PollMilliseconds: 1));
+        var chestOut = await scheduler.Submit(chestJob.Request, chestJob.Execute).Completion;
+        Assert.Equal(OperationState.Completed, chestOut.State);
+        Assert.Equal(2, chestClicks.Count);
+        Assert.Equal("silver-chest-solved-and-collected", chestOut.Message);
+    }
+
     public void Dispose()
     {
         try

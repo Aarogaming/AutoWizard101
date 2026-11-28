@@ -265,6 +265,14 @@ internal sealed class MaelstromCapabilityRouter
             (req, borrow, _, _) => Task.FromResult(RouteFishingEvaluate(req, borrow)));
 
         Registry.Register(
+            new("pet.evaluate", "Minigame", false, "Evaluate all Pet Pavilion mini-games (DanceGame, MazeGame, GobblerDrop, CannonGame, GrumpyGobblers, ChooChooZoo) via Rust FFI."),
+            (req, borrow, _, _) => Task.FromResult(RoutePetGameEvaluate(req, borrow)));
+
+        Registry.Register(
+            new("minigame.evaluate", "Minigame", false, "Evaluate all Fairgrounds mini-games (PotionMotion, Conjuration, SorceryStones, ChooChooZoo, DuelingDiego, DoodleDug, SkullRiders, HotShots) via Rust FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteMinigameEvaluate(req, borrow)));
+
+        Registry.Register(
             new("learn.distill-demonstration", "Learning", false, "Distill a recorded human walkthrough demonstration into Repeatable Tier-1 world_topology.json corridors/anchors and SpellbookCards."),
             (req, borrow, _, _) => Task.FromResult(RouteDistillDemonstration(req, borrow)));
 
@@ -671,6 +679,46 @@ internal sealed class MaelstromCapabilityRouter
             });
         }
         return new(ok, req.Capability, ok ? "evaluated-fishing-step" : "fishing-eval-failed", _hub.Borrow(), decJson);
+    }
+
+    private CapabilityOutcome RoutePetGameEvaluate(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-pet-game-request-json", borrow);
+
+        string decJson = MaelstromRustBridge.EvaluatePetGameJson(req.CombatTurnRequestJson);
+        bool ok = !string.IsNullOrWhiteSpace(decJson) && !decJson.Contains("\"error\"", StringComparison.Ordinal);
+        if (ok)
+        {
+            _hub.PublishActions(a => a with
+            {
+                LastReceiptAction = req.Capability,
+                LastReceiptAccepted = true,
+                LastReceiptReleased = true,
+                LastReceiptSummary = "evaluated-pet-game-step",
+            });
+        }
+        return new(ok, req.Capability, ok ? "evaluated-pet-game-step" : "pet-game-eval-failed", _hub.Borrow(), decJson);
+    }
+
+    private CapabilityOutcome RouteMinigameEvaluate(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-minigame-request-json", borrow);
+
+        string decJson = MaelstromRustBridge.EvaluateMinigameJson(req.CombatTurnRequestJson);
+        bool ok = !string.IsNullOrWhiteSpace(decJson) && !decJson.Contains("\"error\"", StringComparison.Ordinal);
+        if (ok)
+        {
+            _hub.PublishActions(a => a with
+            {
+                LastReceiptAction = req.Capability,
+                LastReceiptAccepted = true,
+                LastReceiptReleased = true,
+                LastReceiptSummary = "evaluated-minigame-step",
+            });
+        }
+        return new(ok, req.Capability, ok ? "evaluated-minigame-step" : "minigame-eval-failed", _hub.Borrow(), decJson);
     }
 
     private static string? TryGetJsonVariantKind(string json)

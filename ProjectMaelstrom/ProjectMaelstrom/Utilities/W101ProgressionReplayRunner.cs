@@ -19,7 +19,9 @@ internal sealed record W101ProgressionReplayFrame(
     IReadOnlyList<string> MetaTags,
     IReadOnlyDictionary<string, JsonElement> Facts,
     W101ObservedCombatAnomaly? DistillCombatAnomaly = null,
-    bool DistillArrivedQuestTarget = false);
+    bool DistillArrivedQuestTarget = false,
+    string StepKind = "progression",
+    string? StepPayloadJson = null);
 
 /// <summary>
 /// Self-contained JSON trace replayed deterministically by <see cref="W101ProgressionReplayRunner"/>
@@ -180,6 +182,48 @@ internal static class W101ProgressionReplayRunner
                     session.ActiveDeckTag,
                     session.ActiveDetourBookmark,
                     "Frame marked loading; holding action dispatch."));
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(frame.StepKind) &&
+                !frame.StepKind.Equals("progression", StringComparison.OrdinalIgnoreCase))
+            {
+                string capability = frame.StepKind.ToLowerInvariant() switch
+                {
+                    "side" => "side.evaluate",
+                    "fishing" => "fishing.evaluate",
+                    "chest" => "chest.solve",
+                    "pet" => "pet.evaluate",
+                    "minigame" => "minigame.evaluate",
+                    _ => frame.StepKind,
+                };
+                string reqJson = !string.IsNullOrWhiteSpace(frame.StepPayloadJson)
+                    ? frame.StepPayloadJson
+                    : (capability == "side.evaluate"
+                        ? W101SideActivityOperation.BuildSideActivityRequestFromBorrow(borrow, session, new W101SideActivityOptions())
+                        : "{}");
+                var capOutcome = await router.DispatchAsync(
+                    new CapabilityRequest(capability, CombatTurnRequestJson: reqJson),
+                    token).ConfigureAwait(false);
+                if (!capOutcome.Executed)
+                {
+                    allOk = false;
+                    break;
+                }
+                string decJson = capOutcome.Payload as string ?? string.Empty;
+                string variantKind = ExtractReplayVariantKind(decJson, capability);
+                receipts.Add(new W101ProgressionReplayStepReceipt(
+                    i,
+                    frame.FrameId,
+                    frame.Zone,
+                    frame.TransitionEpoch,
+                    $"Domain:{capability}",
+                    variantKind,
+                    capability,
+                    null,
+                    session.ActiveDeckTag,
+                    session.ActiveDetourBookmark,
+                    capOutcome.Reason));
                 continue;
             }
 
@@ -344,5 +388,29 @@ internal static class W101ProgressionReplayRunner
             DistilledTopologyAnchors: session.DistilledAnchors.ToArray(),
             DistilledCombatEncounters: session.DistilledCombatEncounters.ToArray(),
             Steps: receipts);
+    }
+
+    private static string ExtractReplayVariantKind(string decisionJson, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(decisionJson))
+            return fallback;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(decisionJson);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("action", out var actionEl))
+                root = actionEl;
+            if (root.ValueKind == JsonValueKind.String)
+                return root.GetString() ?? fallback;
+            if (root.ValueKind == JsonValueKind.Object)
+                return root.EnumerateObject().First().Name;
+        }
+        catch
+        {
+            // Keep caller fallback label when decision JSON isn't an object/string variant.
+        }
+
+        return fallback;
     }
 }

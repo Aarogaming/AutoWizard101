@@ -108,7 +108,10 @@ internal static class W101SideActivityOperation
         string? uiPrompt = ReadString(facts, "ui.prompt_text");
 
         JsonElement? gardenPlants = facts is not null && facts.TryGetValue("garden.plants", out var gp) ? gp : null;
+        int emptyGardenPlots = Math.Max(0, (int)Math.Round(ReadDouble(facts, "garden.empty_plots") ?? 0.0));
+        string? replantSeedName = ReadString(facts, "garden.replant_seed");
         JsonElement? availableSnacks = facts is not null && facts.TryGetValue("pet.snacks", out var ps) ? ps : null;
+        string? preferredPetGame = ReadString(facts, "pet.preferred_game");
         JsonElement? targetRecipe = facts is not null && facts.TryGetValue("crafting.target_recipe", out var tr) ? tr : null;
         JsonElement? knownTransmutes = facts is not null && facts.TryGetValue("crafting.known_transmutes", out var kt) ? kt : null;
         JsonElement? reagentInv = facts is not null && facts.TryGetValue("crafting.reagents", out var ri) ? ri : null;
@@ -128,12 +131,15 @@ internal static class W101SideActivityOperation
                 current_gold = Math.Max(0, curGold),
                 max_gold = Math.Max(50_000, session.MaxGold),
                 garden_plants = gardenPlants ?? JsonSerializer.SerializeToElement(Array.Empty<object>()),
+                empty_garden_plots = emptyGardenPlots,
+                replant_seed_name = replantSeedName,
                 crafting_slots_ready = ReadBool(facts, "crafting.slots_ready") ?? true,
                 target_recipe = targetRecipe,
                 known_transmutes = knownTransmutes ?? JsonSerializer.SerializeToElement(Array.Empty<object>()),
                 reagent_inventory = reagentInv ?? JsonSerializer.SerializeToElement(new Dictionary<string, int>()),
                 bazaar_listings = bazaarListings ?? JsonSerializer.SerializeToElement(new Dictionary<string, int[]>()),
                 pet_training_enabled = options.PetTrainingEnabled,
+                preferred_pet_game = preferredPetGame,
                 pet_school = session.WizardSchool,
                 snack_feeding_policy = new
                 {
@@ -326,6 +332,36 @@ internal static class W101SideActivityOperation
                                 else
                                 {
                                     reason = "garden-care-executed";
+                                }
+                                break;
+                            }
+
+                        case "ExecuteGardenReplant":
+                            {
+                                var pose = runtime.ReadPose();
+                                if (!pose.Zone.Contains("HOME", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    var homePulse = await runtime.SendKeyPulse(context, "HOME", Ready, token).ConfigureAwait(false);
+                                    receipts.Add(new { step = "go-home-replant", homePulse });
+                                    if (!homePulse.InputReleased)
+                                    {
+                                        context.Input!.RequireRecovery("Home recall key release unconfirmed.");
+                                        state = OperationState.CleanupFailed;
+                                        reason = "garden-replant-home-release-unconfirmed";
+                                        break;
+                                    }
+                                }
+                                var interact = await runtime.SendKeyPulse(context, "X", Ready, token).ConfigureAwait(false);
+                                receipts.Add(new { step = "garden-replant", details = actionBody.Clone(), interact });
+                                if (!interact.InputReleased)
+                                {
+                                    context.Input!.RequireRecovery("Garden replant interact key release unconfirmed.");
+                                    state = OperationState.CleanupFailed;
+                                    reason = "garden-replant-interact-release-unconfirmed";
+                                }
+                                else
+                                {
+                                    reason = "garden-replant-executed";
                                 }
                                 break;
                             }

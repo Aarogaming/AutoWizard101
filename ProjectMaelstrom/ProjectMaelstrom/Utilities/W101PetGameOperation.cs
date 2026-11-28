@@ -414,6 +414,6 @@ internal static class W101PetGameOperation
             }, new JsonSerializerOptions { WriteIndented = true }),
             CancellationToken.None).ConfigureAwait(false);
 
-        return new OperationOutcome(state, reason, new Dictionary<string, string> { ["report"] = reportPath });
+        return new OperationOutcome(state, reason, [reportPath]);
     }
 }

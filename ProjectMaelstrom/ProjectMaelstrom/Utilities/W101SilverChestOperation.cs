@@ -265,6 +265,48 @@ internal static class W101SilverChestOperation
                             break;
                         }
 
+                    case "SwapPictureTiles":
+                        {
+                            var swapReceipts = new List<object>();
+                            bool releaseFailed = false;
+                            if (planBody.TryGetProperty("swaps", out var swapsArr) && swapsArr.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var swap in swapsArr.EnumerateArray())
+                                {
+                                    int ar = swap.GetProperty("tile_a_row").GetInt32();
+                                    int ac = swap.GetProperty("tile_a_col").GetInt32();
+                                    int br = swap.GetProperty("tile_b_row").GetInt32();
+                                    int bc = swap.GetProperty("tile_b_col").GetInt32();
+                                    var clickA = await runtime.ClickControl(context, ResolveTileRect(snap, ar, ac), Ready, token).ConfigureAwait(false);
+                                    swapReceipts.Add(new { ar, ac, phase = "select-a", clickA });
+                                    if (!clickA.InputReleased)
+                                    {
+                                        context.Input!.RequireRecovery("PicturePuzzle first tile click release unconfirmed.");
+                                        state = OperationState.CleanupFailed;
+                                        reason = "picture-puzzle-click-release-unconfirmed";
+                                        releaseFailed = true;
+                                        break;
+                                    }
+                                    await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);
+                                    var clickB = await runtime.ClickControl(context, ResolveTileRect(snap, br, bc), Ready, token).ConfigureAwait(false);
+                                    swapReceipts.Add(new { br, bc, phase = "select-b", clickB });
+                                    if (!clickB.InputReleased)
+                                    {
+                                        context.Input!.RequireRecovery("PicturePuzzle second tile click release unconfirmed.");
+                                        state = OperationState.CleanupFailed;
+                                        reason = "picture-puzzle-click-release-unconfirmed";
+                                        releaseFailed = true;
+                                        break;
+                                    }
+                                    await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);
+                                }
+                            }
+                            steps.Add(new { stepIdx, planKind, swapReceipts });
+                            if (releaseFailed)
+                                shouldBreak = true;
+                            break;
+                        }
+
                     case "CircuitAlreadyComplete":
                         steps.Add(new { stepIdx, planKind });
                         await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);
@@ -408,13 +450,15 @@ internal static class W101SilverChestOperation
 
     private static string BuildSolveRequestJson(W101SilverChestSnapshot snap, int maxFailures)
     {
+        bool isPicture = snap.PuzzleType.Equals("PicturePuzzle", StringComparison.OrdinalIgnoreCase);
         var reqObj = new
         {
             puzzle_type = snap.PuzzleType,
             failures_so_far = Math.Max(0, snap.FailuresSoFar),
             max_failures = maxFailures,
             reward_dialog_open = snap.RewardDialogOpen,
-            shock_a_lock = snap.ShockALockGridJson,
+            shock_a_lock = isPicture ? null : snap.ShockALockGridJson,
+            picture_puzzle = isPicture ? snap.ShockALockGridJson : null,
             basket_x = Math.Clamp(snap.BasketX, 0.0, 1.0),
             falling_items = snap.FallingItemsJson ?? JsonSerializer.SerializeToElement(Array.Empty<object>()),
         };

@@ -1473,6 +1473,83 @@ pub unsafe extern "C" fn maelstrom_evaluate_fishing_step_json(
         .unwrap_or(std::ptr::null_mut())
 }
 
+fn eval_pet_game_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::minigame_and_fishing_bridge::{evaluate_pet_game_step, PetGameStepRequest};
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let req: PetGameStepRequest = if let Some(inner) = val.get("request") {
+        serde_json::from_value(inner.clone()).map_err(|e| e.to_string())?
+    } else {
+        serde_json::from_value(val).map_err(|e| e.to_string())?
+    };
+    let dec = evaluate_pet_game_step(&req);
+    serde_json::to_string(&dec).map_err(|e| e.to_string())
+}
+
+/// Evaluates any Pet Pavilion mini-game step (`DanceGame`, `MazeGame`, `GobblerDrop`,
+/// `CannonGame`, `GrumpyGobblers`, `ChooChooZoo`) over JSON (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_evaluate_pet_game_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match eval_pet_game_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+fn eval_fairgrounds_minigame_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::minigame_and_fishing_bridge::{
+        evaluate_fairgrounds_minigame, FairgroundsStepRequest,
+    };
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let req: FairgroundsStepRequest = if let Some(inner) = val.get("request") {
+        serde_json::from_value(inner.clone()).map_err(|e| e.to_string())?
+    } else {
+        serde_json::from_value(val).map_err(|e| e.to_string())?
+    };
+    let dec = evaluate_fairgrounds_minigame(&req);
+    serde_json::to_string(&dec).map_err(|e| e.to_string())
+}
+
+/// Evaluates any Fairgrounds mini-game (`PotionMotion`, `Conjuration`, `SorceryStones`,
+/// `ChooChooZoo`, `DuelingDiego`, `DoodleDug`, `SkullRiders`, `HotShots`) over JSON
+/// (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_evaluate_minigame_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match eval_fairgrounds_minigame_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 fn distill_demonstration_from_json(raw: &str) -> Result<String, String> {
     use maelstrom_w101::demonstration_pack_distiller::{
         distill_demonstration, DemonstrationDistillRequest,
