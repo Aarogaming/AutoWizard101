@@ -18,6 +18,7 @@ internal sealed class MaelstromHomeForm : Form
     private OverlayHudForm? _dataHubHud;
     private readonly MaelstromDataHub _dataHub = new();
     private readonly MaelstromCapabilityRouter _capabilityRouter;
+    private readonly MaelstromDataHubObservationPump _observationPump;
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(680, 0) };
     private readonly Button _open = new() { Text = "Open Game Pack Workshop", AutoSize = true, Padding = new Padding(16, 10, 16, 10) };
     private readonly Button _hudToggle = new() { Text = "Show live DataHub HUD", AutoSize = true, Padding = new Padding(8) };
@@ -25,6 +26,7 @@ internal sealed class MaelstromHomeForm : Form
     public MaelstromHomeForm()
     {
         _capabilityRouter = new MaelstromCapabilityRouter(_dataHub);
+        _observationPump = new MaelstromDataHubObservationPump(_dataHub);
         Text = "Maelstrom";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
@@ -154,6 +156,7 @@ internal sealed class MaelstromHomeForm : Form
 
     internal MaelstromDataHub DataHub => _dataHub;
     internal MaelstromCapabilityRouter CapabilityRouter => _capabilityRouter;
+    internal MaelstromDataHubObservationPump ObservationPump => _observationPump;
     internal bool IsDataHubHudVisible => _dataHubHud is { IsDisposed: false, Visible: true };
 
     internal bool ToggleDataHubHud(bool showForm = true)

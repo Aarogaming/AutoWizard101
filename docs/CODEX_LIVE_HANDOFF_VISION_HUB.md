@@ -6,7 +6,7 @@ All offline implementation and verification on `maelstrom/rust-architecture-v1` 
 
 - **Input / Data Side (`MaelstromDataHub`, `MaelstromDataHubInspector`, `MaelstromVisionEngine`, `W101ObservationSubscriber`, `W101GroundingSubscriber`)**:
   - **6 Categorized Data Domains + Topic Pub/Sub**: `MaelstromDataHub` mirrors Rust `maelstrom_core::data_service` (`Context`, `Knowledge`, `Intent`, `Resources`, `Actions`, `Governance`) over a `DataTopic` bitmask subscriber bus (`SubscribeTopics`), automatically pre-seeding default W101 `WorldTopologyPack` and `CombatKnowledgePack` on startup without advancing sensor staleness (`ObservedUtcTicks`).
-  - **Live Telemetry Inspector & HUD**: `MaelstromDataHubInspector` subscribes to `DataTopic.All` (bounded 64-event ring buffer) and feeds `data.inspect`, `DiagnosticsService.FormatDataHubDiagnostics`, and `MaelstromHomeForm` / `OverlayHudForm.BindToDataHub`.
+  - **Live Telemetry Inspector, Pump & HUD**: `MaelstromDataHubInspector` subscribes to `DataTopic.All` (bounded 64-event ring buffer) and feeds `data.inspect`, `DiagnosticsService.FormatDataHubDiagnostics`, and `MaelstromHomeForm` / `OverlayHudForm.BindToDataHub`. `MaelstromDataHubObservationPump` (also reachable via `data.poll-telemetry`) ingests read-only `W101TelemetryData` and verified `W101UiTreeResult` frames with fail-closed hook/cleanup guards and monotonic `TransitionEpoch` advancement.
   - **Lock-free multi-subscriber observation tailer**: `W101ObservationSubscriber` reads `ui-observations.jsonl` with `FileShare.ReadWrite | FileShare.Delete` (zero `scheduler.lock` contention, zero second hook).
   - **Tiered clock (`PlannerTier`)**:
     - `Reflex` (`16 ms`): tail poll + immediate `TransitionEpoch` invalidation on `loading: true -> false`.
@@ -18,7 +18,7 @@ All offline implementation and verification on `maelstrom/rust-architecture-v1` 
     - Model-free by default (`MAELSTROM_VISION_VLM=false`). Optional Tier 3 Ollama VLM (`qwen2.5vl:3b` verified present locally on `127.0.0.1:11434`) auto-distills patches into Tier 2 `ContextAnchorRegistry`.
 - **Output Side (`MaelstromCapabilityRouter`, `JobDeckHost`)**:
   - `JobDeckHost.Handle("borrow")` returns the current `DataBorrow` (`Sequence`, `TransitionEpoch`, `ObservedUtcTicks`, `Loading`, `Grounded`, `Location`, plus the 6 domain snapshots).
-  - `JobDeckHost.Handle("capability-catalog")` lists all `25` registered capabilities (`data.*`, `vision.*`, `nav.*`, `combat.*`, `deck.*`, `inventory.*`, `progression.*`, `dungeon.*`, `side.*`, `supervisor.step`, `chest.solve`, `fishing.evaluate`, `learn.*`, `onboard.*`).
+  - `JobDeckHost.Handle("capability-catalog")` lists all `26` registered capabilities (`data.*`, `vision.*`, `nav.*`, `combat.*`, `deck.*`, `inventory.*`, `progression.*`, `dungeon.*`, `side.*`, `supervisor.step`, `chest.solve`, `fishing.evaluate`, `learn.*`, `onboard.*`).
   - `JobDeckHost.Handle("route-capability")` dispatches any registered capability — enforcing `!Loading && !IsStale && EpochMatch` before any Navigation or Action runs.
 
 ## 2. Pre-Live Build Step (Run Once `ProjectMaelstrom.exe` Is Unlocked)

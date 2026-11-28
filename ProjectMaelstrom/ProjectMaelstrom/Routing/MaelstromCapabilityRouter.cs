@@ -123,6 +123,10 @@ internal sealed class MaelstromCapabilityRouter
             (req, borrow, _, _) => Task.FromResult(RouteDataInspect(req, borrow)));
 
         Registry.Register(
+            new("data.poll-telemetry", "Data", false, "Poll read-only W101TelemetryService (if authorized) and ingest fresh context/resources into MaelstromDataHub."),
+            (req, borrow, _, _) => Task.FromResult(RouteDataPollTelemetry(req, borrow)));
+
+        Registry.Register(
             new("data.publish-intent", "Data", false, "Publish or update DataTopic.Intent directly in MaelstromDataHub."),
             (req, borrow, _, _) => Task.FromResult(RouteDataPublishIntent(req, borrow)));
 
@@ -613,24 +617,70 @@ internal sealed class MaelstromCapabilityRouter
         return new(ok, req.Capability, ok ? "stepped-dispatch-supervisor" : "supervisor-step-failed", borrow, outJson);
     }
 
-    private static CapabilityOutcome RouteSilverChestSolve(CapabilityRequest req, DataBorrow borrow)
+    private CapabilityOutcome RouteSilverChestSolve(CapabilityRequest req, DataBorrow borrow)
     {
         if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
             return new(false, req.Capability, "missing-silver-chest-request-json", borrow);
 
         string planJson = MaelstromRustBridge.SolveSilverChestJson(req.CombatTurnRequestJson);
         bool ok = !string.IsNullOrWhiteSpace(planJson) && !planJson.Contains("\"error\"", StringComparison.Ordinal);
-        return new(ok, req.Capability, ok ? "solved-silver-chest" : "silver-chest-solve-failed", borrow, planJson);
+        if (ok)
+        {
+            string? planKind = TryGetJsonVariantKind(planJson);
+            bool chestOpen = planKind is not ("DismissChestReward" or "AbortChestCooldown" or "UnsolvableGrid");
+            _hub.PublishContext(c => c with { SilverChestOpen = chestOpen });
+            _hub.PublishActions(a => a with
+            {
+                LastReceiptAction = req.Capability,
+                LastReceiptAccepted = true,
+                LastReceiptReleased = true,
+                LastReceiptSummary = "solved-silver-chest",
+            });
+        }
+        return new(ok, req.Capability, ok ? "solved-silver-chest" : "silver-chest-solve-failed", _hub.Borrow(), planJson);
     }
 
-    private static CapabilityOutcome RouteFishingEvaluate(CapabilityRequest req, DataBorrow borrow)
+    private CapabilityOutcome RouteFishingEvaluate(CapabilityRequest req, DataBorrow borrow)
     {
         if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
             return new(false, req.Capability, "missing-fishing-request-json", borrow);
 
         string decJson = MaelstromRustBridge.EvaluateFishingStepJson(req.CombatTurnRequestJson);
         bool ok = !string.IsNullOrWhiteSpace(decJson) && !decJson.Contains("\"error\"", StringComparison.Ordinal);
-        return new(ok, req.Capability, ok ? "evaluated-fishing-step" : "fishing-eval-failed", borrow, decJson);
+        if (ok)
+        {
+            string? decKind = TryGetJsonVariantKind(decJson);
+            bool pondActive = decKind is not ("DismissCatchReward" or "HaltEnergyDepleted");
+            _hub.PublishContext(c => c with { FishingPondActive = pondActive });
+            _hub.PublishActions(a => a with
+            {
+                LastReceiptAction = req.Capability,
+                LastReceiptAccepted = true,
+                LastReceiptReleased = true,
+                LastReceiptSummary = "evaluated-fishing-step",
+            });
+        }
+        return new(ok, req.Capability, ok ? "evaluated-fishing-step" : "fishing-eval-failed", _hub.Borrow(), decJson);
+    }
+
+    private static string? TryGetJsonVariantKind(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.String)
+                return root.GetString();
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in root.EnumerateObject())
+                    return prop.Name;
+            }
+        }
+        catch (JsonException)
+        {
+        }
+        return null;
     }
 
     private CapabilityOutcome RouteDistillDemonstration(CapabilityRequest req, DataBorrow borrow)
@@ -934,6 +984,17 @@ internal sealed class MaelstromCapabilityRouter
             ? Inspector.BuildSummaryText(borrow)
             : Inspector.BuildReportJson(borrow, maxEvents);
         return new(true, req.Capability, "inspected-data-hub", borrow, payload);
+    }
+
+    private CapabilityOutcome RouteDataPollTelemetry(CapabilityRequest req, DataBorrow borrow)
+    {
+        var pump = new MaelstromDataHubObservationPump(_hub, Math.Max(1L, borrow.TransitionEpoch));
+        bool ingested = pump.PollW101TelemetryService(string.IsNullOrWhiteSpace(req.Label) ? "wizard101" : req.Label!);
+        return new(
+            ingested,
+            req.Capability,
+            ingested ? "ingested-w101-telemetry" : "telemetry-unavailable-or-unauthorized",
+            _hub.Borrow());
     }
 
     private CapabilityOutcome RouteDataPublishIntent(CapabilityRequest req, DataBorrow borrow)

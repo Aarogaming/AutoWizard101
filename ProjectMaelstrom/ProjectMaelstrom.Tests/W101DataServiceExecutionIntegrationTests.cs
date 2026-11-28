@@ -692,6 +692,165 @@ public sealed class W101DataServiceExecutionIntegrationTests : IDisposable
         Assert.True(hub.Borrow().ActionsDomain?.LastReceiptAccepted);
     }
 
+    [Fact]
+    public async Task ObservationPumpAndRouterMinigameSyncUpdateDataHubWithFailClosedGuards()
+    {
+        using var hub = new MaelstromDataHub();
+        var pump = new MaelstromDataHubObservationPump(hub);
+        Assert.Equal(1L, pump.CurrentEpoch);
+
+        // Stale telemetry is rejected cleanly.
+        var stale = new W101TelemetryData(
+            X: 10.0,
+            Y: 20.0,
+            Z: 0.0,
+            ZoneId: "WC_Commons",
+            CurrentHealth: 500,
+            MaxHealth: 1000,
+            TimestampUtc: DateTime.UtcNow.AddSeconds(-30));
+        Assert.False(pump.IngestTelemetry(stale));
+
+        // Fresh telemetry updates ContextDomain + ResourcesDomain.
+        var fresh = new W101TelemetryData(
+            X: 120.5,
+            Y: -45.0,
+            Z: 0.0,
+            Yaw: 1.25,
+            ZoneId: "WC_Commons",
+            CurrentHealth: 750,
+            MaxHealth: 1000,
+            CurrentMana: 50,
+            MaxMana: 100,
+            CurrentEnergy: 42,
+            MaxEnergy: 60,
+            InCombat: true,
+            TimestampUtc: DateTime.UtcNow);
+        Assert.True(pump.IngestTelemetry(fresh));
+
+        var afterTelem = hub.Borrow();
+        Assert.Equal("WC_Commons", afterTelem.ContextDomain?.Zone);
+        Assert.True(afterTelem.ContextDomain?.InCombat);
+        Assert.Equal(0.75, afterTelem.ResourcesDomain?.HealthRatio);
+        Assert.Equal(0.50, afterTelem.ResourcesDomain?.ManaRatio);
+        Assert.Equal(42, afterTelem.ResourcesDomain?.EnergyCurrent);
+        Assert.Equal(60, afterTelem.ResourcesDomain?.EnergyMax);
+
+        // Fail-closed UI tree guards reject unconfirmed cleanup or un-restored hook.
+        var target = new WizwalkerTarget(901, 42, 88, "WizardGraphicalClient", Path.Combine(_tempDir, "WizardGraphicalClient.exe"), new string('0', 64));
+        var emptyStates = new Dictionary<string, bool?>();
+        long ticks = DateTime.UtcNow.Ticks;
+
+        Assert.False(pump.IngestUiTree(new W101UiTreeResult(
+            1, "run-1", "ui", new string('0', 64), target, "observed", "ok",
+            Loading: false, emptyStates, ticks, ticks, 5,
+            CleanupConfirmed: false, HookRestored: true, 0, 1, 0, emptyStates)));
+        Assert.False(pump.IngestUiTree(new W101UiTreeResult(
+            1, "run-2", "ui", new string('0', 64), target, "observed", "ok",
+            Loading: false, emptyStates, ticks, ticks, 5,
+            CleanupConfirmed: true, HookRestored: false, 0, 1, 0, emptyStates)));
+
+        // Loading -> settled increments TransitionEpoch monotonically and clears IsLoading.
+        Assert.True(pump.IngestUiTree(new W101UiTreeResult(
+            1, "run-3", "ui", new string('0', 64), target, "observed", "loading",
+            Loading: true, emptyStates, ticks + 10, ticks + 10, 5,
+            CleanupConfirmed: true, HookRestored: true, 1, 0, 0, emptyStates)));
+        Assert.Equal(2L, pump.CurrentEpoch);
+        Assert.True(hub.Borrow().ContextDomain?.Loading);
+
+        using var zoneDoc = JsonDocument.Parse("""{"zoneName":"WC_Ravenwood"}""");
+        var pose = new W101PoseCandidate(
+            "layout-1", "observed", true, false,
+            new W101PosePoint(10.0, 20.0, 0.0), 0.5, ticks + 20, 1, 16,
+            ZoneCandidate: zoneDoc.RootElement.Clone());
+        Assert.True(pump.IngestUiTree(new W101UiTreeResult(
+            1, "run-4", "ui", new string('0', 64), target, "observed", "ok",
+            Loading: false, emptyStates, ticks + 20, ticks + 20, 5,
+            CleanupConfirmed: true, HookRestored: true, 0, 1, 0, emptyStates,
+            PoseCandidate: pose)));
+        Assert.Equal(3L, pump.CurrentEpoch);
+        var settled = hub.Borrow();
+        Assert.False(settled.ContextDomain?.Loading);
+        Assert.Equal(3L, settled.ContextDomain?.TransitionEpoch);
+        Assert.Equal("WC_Ravenwood", settled.ContextDomain?.Zone);
+
+        // Capability router syncs data.poll-telemetry, chest.solve, and fishing.evaluate with DataHub.
+        var router = new MaelstromCapabilityRouter(hub);
+        Assert.Contains(router.Registry.List(), d => d.Name == "data.poll-telemetry");
+        var pollResult = await router.DispatchAsync(new CapabilityRequest("data.poll-telemetry"));
+        Assert.NotEqual("unknown-capability", pollResult.Reason);
+
+        string chestReq = """
+        {
+          "puzzle_type": "ShockALock",
+          "failures_so_far": 0,
+          "max_failures": 2,
+          "reward_dialog_open": false,
+          "shock_a_lock": {
+            "rows": 3,
+            "cols": 1,
+            "source_pos": [0, 0],
+            "sink_pos": [2, 0],
+            "grid": [
+              [{ "tile_type": "Source", "current_rotation": 0, "fixed": true }],
+              [{ "tile_type": "Straight", "current_rotation": 1, "fixed": false }],
+              [{ "tile_type": "Sink", "current_rotation": 0, "fixed": true }]
+            ]
+          },
+          "basket_x": 0.5,
+          "falling_items": []
+        }
+        """;
+        var chestRes = await router.DispatchAsync(new CapabilityRequest("chest.solve", CombatTurnRequestJson: chestReq));
+        Assert.True(chestRes.Executed);
+        Assert.True(hub.Borrow().ContextDomain?.SilverChestOpen);
+        Assert.Equal("chest.solve", hub.Borrow().ActionsDomain?.LastReceiptAction);
+
+        string chestDismissReq = """
+        {
+          "puzzle_type": "ShockALock",
+          "failures_so_far": 0,
+          "max_failures": 2,
+          "reward_dialog_open": true,
+          "basket_x": 0.5,
+          "falling_items": []
+        }
+        """;
+        var chestDismissRes = await router.DispatchAsync(new CapabilityRequest("chest.solve", CombatTurnRequestJson: chestDismissReq));
+        Assert.True(chestDismissRes.Executed);
+        Assert.False(hub.Borrow().ContextDomain?.SilverChestOpen);
+
+        string fishReq = """
+        {
+          "now_ms": 5000.0,
+          "current_energy": 12,
+          "lure_energy_cost": 3,
+          "lure_slot_index": 0,
+          "lure_armed": false,
+          "waiting_for_bite": false,
+          "reward_dialog_open": false
+        }
+        """;
+        var fishRes = await router.DispatchAsync(new CapabilityRequest("fishing.evaluate", CombatTurnRequestJson: fishReq));
+        Assert.True(fishRes.Executed);
+        Assert.True(hub.Borrow().ContextDomain?.FishingPondActive);
+        Assert.Equal("fishing.evaluate", hub.Borrow().ActionsDomain?.LastReceiptAction);
+
+        string fishDismissReq = """
+        {
+          "now_ms": 5200.0,
+          "current_energy": 9,
+          "lure_energy_cost": 3,
+          "lure_slot_index": 0,
+          "lure_armed": false,
+          "waiting_for_bite": false,
+          "reward_dialog_open": true
+        }
+        """;
+        var fishDismissRes = await router.DispatchAsync(new CapabilityRequest("fishing.evaluate", CombatTurnRequestJson: fishDismissReq));
+        Assert.True(fishDismissRes.Executed);
+        Assert.False(hub.Borrow().ContextDomain?.FishingPondActive);
+    }
+
     public void Dispose()
     {
         try
