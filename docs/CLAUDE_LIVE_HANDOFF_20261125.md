@@ -1,3 +1,7 @@
+> **Historical live handoff — 2026-11-25.** The Rust-core note is now present at HEAD; the
+> session-specific live scope below is evidence, not the current authorization. Use the current
+> owner-authorized live handoff and [INDEX.md](INDEX.md) before any live step.
+
 # HANDOFF TO CLAUDE — live work (2026-11-25)
 
 Paste this whole file. Owner is currently in-game: **do not start any live step until they

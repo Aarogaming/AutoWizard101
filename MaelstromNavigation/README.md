@@ -18,7 +18,8 @@ client access or qualification happens here.
   influences, build-gated connector qualification, zone+pose location join and exact-match arrival
   prompts, all fail-closed and caller-supplied.
 - `tests/unified.rs`, `tests/world.rs`, `tests/qualification.rs`, `tests/location.rs`,
-  `tests/prompt.rs` — 14 contract tests over the new core.
+  `tests/prompt.rs`, `tests/corpus.rs`, `tests/ffi.rs` — contract, saved-corpus and C ABI tests
+  over the new core.
 - `rust/core_*.rs`, `rust/w101_*.rs`, `rust/tests/` — legacy Rust modules retained for their
   existing crates via `#[path]` links; now flat, no per-crate subdirectories.
 - `bridge/python/` — flattened Python implementations; `tools/*.py` are importlib shims.
@@ -32,10 +33,19 @@ All inputs are candidate evidence supplied by the caller. This crate sends no in
 client handle and never claims a live outcome. Live qualification remains with the owner-scoped
 handoff; packaging and shared-checkout integration remain with the coordinator.
 
-## Verification recorded in the branch
+## Verification
 
-- `cargo test -p maelstrom-navigation --offline`: 6/6.
-- `cargo test -p maelstrom-core --offline`: all test groups green after the flatten.
-- C# `-warnaserror` build: 0 warnings/0 errors; 4354/4354 tests green.
-- Python navigation/layout tests green; three pre-existing W101 UI worker-pin failures remain at
-  the base commit and are unrelated to this work.
+Run the current checks from the repository root:
+
+```powershell
+cargo test --workspace --offline
+dotnet test ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj -c Release --no-restore -warnaserror
+python -m unittest discover -s tools/tests
+python tools/local_gate.py --only board,claims,response,encoding
+```
+
+The Rust suite includes the flat-core contracts, saved waypoint corpus, C ABI, and the linked
+legacy Rust tests. The C# project links `bridge/csharp/tests/`; the Python suite includes
+layout and navigation bridge tests via `tools/` shims. Exact pass counts are intentionally not
+pinned here: run the commands against the current checkout and record results in the active
+workstream evidence instead.

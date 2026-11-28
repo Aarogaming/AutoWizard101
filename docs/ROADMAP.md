@@ -15,9 +15,22 @@ Maelstrom remains a lightweight game-neutral player and experiment workbench. Wi
 3. **Generic quest/combat loop:** navigation + verified dialogue/battle/collection + objective progress. No claim of autonomous Fire Elf completion or general farming.
 4. **Expand packs:** other minigames, snacks, resource routines and additional games through the same contracts; do not create separate controllers.
 
+Current engineering gate: keep the `MaelstromNavigation` Rust core canonical; preserve the
+C#/Python bridges as compatibility surfaces; route new navigation work through the shared
+contracts; and maintain offline parity evidence before any live qualification.
+
 ## Current qualified checkpoint
 
-[Release62](coordination/results/RUST-LIVE-RELEASE-62.md) is installed at version `a534bf82cce04f6dba3448b77cf4df79`. Installed Rust bridge and native scheduler read live W101 facts; expiry/disconnect/hook cleanup passed without game inputs. This is telemetry qualification, not automated gameplay.
+The current source checkpoint is the active `maelstrom/rust-architecture-v1` HEAD. Use the
+[workstream board](coordination/workstreams.json), [claims](coordination/claims.json), and
+`python tools/local_gate.py` for exact current status; a dated checkpoint is not a live
+qualification. Navigation is consolidated in `MaelstromNavigation/`, but broad navigation,
+repeatable complete visits, full combat and unattended wizard switching remain unqualified.
+
+Historical telemetry evidence: [Release62](coordination/results/RUST-LIVE-RELEASE-62.md)
+was installed at version `a534bf82cce04f6dba3448b77cf4df79`. The installed Rust bridge and
+native scheduler read live W101 facts; expiry/disconnect/hook cleanup passed without game
+inputs. That was telemetry qualification, not automated gameplay.
 
 Source-only follow-ups63–70 repair disconnected context, blank host roots, ambiguous/interrupted teaching attribution, cross-focus input scoring and bounded log ingestion. Their focused tests passed; they are not included in release62. Earlier all-front snapshot remains historical. Broad navigation, repeatable complete Dance visits, full combat and unattended wizard switching still require integration/qualification.
 
@@ -123,5 +136,5 @@ no timer manipulation, purchases or automatic character changes are implemented.
 ## Unified Data Service & Rust Capability Architecture (Current Source)
 
 - **6-Domain Categorized Data Service**: `MaelstromDataHub` (`ProjectMaelstrom/Data/MaelstromDataHub.cs`) mirrors Rust `maelstrom_core::data_service` and `maelstrom_platform::data_server` across `Context`, `Knowledge`, `Intent`, `Resources`, `Actions`, and `Governance` with a `DataTopic` bitmask subscriber bus, default W101 pack pre-seeding, and `MaelstromDataHubInspector` + `OverlayHudForm` live telemetry binding in `MaelstromHomeForm`.
-- **Capability Routing & Separation**: `MaelstromCapabilityRouter` exposes `26` built-in capabilities (`data.*`, `vision.*`, `nav.*`, `combat.*`, `deck.*`, `inventory.*`, `progression.*`, `dungeon.*`, `side.*`, `supervisor.step`, `chest.solve`, `fishing.evaluate`, `learn.*`, `onboard.*`) over Rust `maelstrom-ffi`. Standalone dev/replay/preview harnesses are isolated in `ProgramHarnessRouter` away from `Program.cs`.
+- **Capability Routing & Separation**: `MaelstromCapabilityRouter` exposes `25` built-in capabilities (`data.*`, `vision.*`, `nav.*`, `combat.*`, `deck.*`, `inventory.*`, `progression.*`, `dungeon.*`, `side.*`, `supervisor.step`, `chest.solve`, `fishing.evaluate`, `learn.*`, `onboard.*`) over Rust `maelstrom-ffi`. Standalone dev/replay/preview harnesses are isolated in `ProgramHarnessRouter` away from `Program.cs`.
 - **Historical Navigation Logs**: Checkpoints 124–140 were archived to [navigation checkpoints archive](history/NAVIGATION_CHECKPOINTS_202611.md) to keep this roadmap concise.

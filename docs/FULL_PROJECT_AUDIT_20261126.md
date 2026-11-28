@@ -1,3 +1,8 @@
+> **Historical audit — 2026-11-26.** Findings about three steering stacks, unjoined contracts and
+> duplicated navigation authority are useful background, but later consolidation and follow-up
+> evidence supersede parts of this document. Use [INDEX.md](INDEX.md) and the current workstream
+> board for present status.
+
 # Full project audit — 2026-11-26
 
 Scope: whole repository, read-only review. Root performed build/test verification; a separate

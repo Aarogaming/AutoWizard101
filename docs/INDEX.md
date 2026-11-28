@@ -1,5 +1,16 @@
 # Documentation map
 
+## Start here
+
+- [README](../README.md) — what the project is and where the current source lives.
+- [Worker manual](../WORKER_MANUAL.md) — one-page entry point for agents: claim, stay in scope, prove with evidence, hand back.
+- [Product charter](PRODUCT.md), [roadmap](ROADMAP.md), and [project organization](PROJECT_ORGANIZATION.md) — scope, order, and ownership.
+- [Navigation core index](../MaelstromNavigation/docs/INDEX.md) — canonical navigation design; the matching `docs/` pages below are redirects or history.
+
+Everything else in this index is either a focused component guide, a current workstream record, or a dated evidence document. Dated reports are historical evidence, not current project status.
+
+## Core guides
+
 - [Worker manual](../WORKER_MANUAL.md) — one-page entry point for agents: claim, stay in scope, prove with evidence, hand back.
 - [MaelstromVision](MAELSTROM_VISION.md) — unified OCR, multi-scale template matching, `ContextAnchorRegistry`, desktop UIA, and tiered VLM grounding.
 - [Codex live handoff: Vision, DataHub & CapabilityRouter](CODEX_LIVE_HANDOFF_VISION_HUB.md) — plug-and-play live qualification steps, 6-domain categorized DataHub, `MaelstromDataHubInspector`, and `25` capability routes.
@@ -126,9 +137,9 @@
 - [W101 capability integration map](W101_CAPABILITY_INTEGRATION_MAP.md) — all archive/tool roles, teacher-to-native paths, proposed operations, scheduler repairs and dependency-gated acceptance criteria.
 - [Shared operations](SHARED_OPERATIONS.md) — implemented bounded queue, native/Python input ownership, run history, scheduled Pet Dance review and remaining live gates.
 - [Shared operations validation](SHARED_OPERATIONS_VALIDATION_20261108.md) — installed release, tests, preserved user data and the brief native Idle return check.
-- [Destination navigation](DESTINATION_NAVIGATION.md) — candidate graph to owned execution, Nav2 3-layer costmap engine (W101-COSTMAP-01), ZoneNavMesh parser and edge-cost planner library (W101-ZONE-COSTMAP-02; not wired to a caller), Behavior Tree state orchestration (ROUTINE_EXECUTION_MODEL.md; library code ticked only by the offline bridge, several leaves only emit a string), threat repulsion and native Idle restoration; early requirements in [W101 destination navigation](W101_DESTINATION_NAVIGATION.md).
-- [Dynamic 3D Spatial Indexing](SPATIAL_INDEXING_ROBOTICS.md) — draft design note: height-balanced 3D bounding-volume tree in spatial_index.rs (held by the costmap) with insert, remove, update and range, nearest and corridor queries; not on the planner's cost path.
-- [Opportunistic Detour Filter](OPPORTUNISTIC_DETOUR_FILTER.md) — design note, partly aspirational (see its status banner): detour budget equation and two-leg corridor check exist as library code with offline tests; nothing calls them yet.
+- [Destination navigation (redirect)](DESTINATION_NAVIGATION.md) — historical root path; use [MaelstromNavigation/docs/DESTINATION_NAVIGATION.md](../MaelstromNavigation/docs/DESTINATION_NAVIGATION.md). The old design mentioned candidate graphs, costmaps, ZoneNavMesh and threat repulsion.
+- [Dynamic 3D Spatial Indexing (historical)](SPATIAL_INDEXING_ROBOTICS.md) — draft note in the canonical [navigation docs](../MaelstromNavigation/docs/SPATIAL_INDEXING_ROBOTICS.md); not on the planner's cost path.
+- [Opportunistic Detour Filter (historical)](OPPORTUNISTIC_DETOUR_FILTER.md) — partly aspirational note in the canonical [navigation docs](../MaelstromNavigation/docs/OPPORTUNISTIC_DETOUR_FILTER.md); existing code has offline tests but no production caller.
 - [W101 route demonstration](W101_ROUTE_DEMONSTRATION.md) — passive video and navigation-key recording, human-ready coordination, measured capture limits and route-learning boundaries.
 - [Recorded Commons route and Tiny UI study](W101_DEMONSTRATION_20261108.md) — human route and Dance footage, synchronized input evidence, native arrow calibration and fade-transition gap.
 - [W101 operating knowledge and version history](W101_GAME_RESEARCH_20261108.md) — sourced travel mechanics, chronological changes, Tiny UI requirements, current observations and the first Pavilion route.

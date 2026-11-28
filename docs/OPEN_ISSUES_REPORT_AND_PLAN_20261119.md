@@ -1,4 +1,9 @@
 <!-- response-format: 5w1h-bda -->
+
+> **Historical plan — 2026-11-19.** This was a draft for owner review at that time. Current
+> status lives in the workstream board, claims, and current handoffs. The R10 rule below was
+> later narrowed to opt-in documents; see the audit correction in R10.
+
 # Open issues: report and plan (2026-11-19)
 
 **Status: draft for owner review.** Written by Claude after the evidence-gate work on PR #77. It is a plan,
@@ -274,10 +279,6 @@ evidence note; no claim that navigation is qualified.
 
 ## R10. The new response-format rule
 
-**Who.** Every agent working in this repo, including Claude, Codex and Gemini. **What.** Every response states Who,
-What, When, Where, Why and How, plus Before, During and After. **When.** From the commit that adds this report.
-**Where.** `AGENTS.md`, `docs/coordination/EXTERNAL_AGENT_GUIDE.md`, `tools/check_response_format.py`, CI, and a saved
-memory note. **Why.** Plans were missing preconditions, stop conditions and follow-through, which is how drafts
-read as finished. **How.** Marker on line 1 plus `## R<n>` sections; the checker lists missing labels. **Before.** Rule
-and checker were added together. **During.** Short items are fine; "n/a - reason" is allowed, silence is not. **After.**
-The gate runs in CI and over this file; chat replies are not machine-checked, so that part relies on the rule and on review.
+**Who.** Agents writing formal Maelstrom plans and reports, including Claude, Codex and Gemini. **What.** Documents that opt in state Who, What, When, Where, Why and How, plus Before, During and After; chat replies are not machine-checked. **When.** Current rule supersedes the original blanket wording in this 2026-11-19 report.
+**Where.** `AGENTS.md`, `docs/coordination/EXTERNAL_AGENT_GUIDE.md`, `tools/check_response_format.py`, and opt-in docs with the line-1 marker. **Why.** Plans were missing preconditions, stop conditions and follow-through, which is how drafts read as finished. **How.** Marker on line 1 in a doc plus `## R<n>` sections; the checker lists missing labels. **Before.**
+Rule and checker were added together. **During.** Short items are fine; "n/a - reason" is allowed, silence in a marked document is not. **After.** The gate runs in CI and over marked files; chat replies rely on review, not the checker.

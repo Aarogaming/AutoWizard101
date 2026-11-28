@@ -17,6 +17,17 @@ Maelstrom builds reusable game-player infrastructure. Pet Dance is the first ful
 
 The board is an organizer, not a background execution service. It cannot launch games, schedule input, or grant permissions. Local reports may contain private recordings and remain local; share sanitized evidence, never credentials or clipboard contents.
 
+## Current ownership map
+
+| Area | Current home | Boundary |
+| --- | --- | --- |
+| Desktop runtime, Win32 capture/input, scheduler and packaged host | `ProjectMaelstrom/` | C# is the shipped runtime anchor and owns live dispatch policy. |
+| Navigation geometry, influences, planning, qualification, location and prompts | `MaelstromNavigation/src/` | Canonical Rust core; pure and caller-supplied, with no live input. |
+| Navigation compatibility bridges | `MaelstromNavigation/bridge/csharp/`, `MaelstromNavigation/bridge/python/`, `tools/mn_ffi.py` | Thin compatibility surfaces; not independent navigation authorities. |
+| Rust systems and JSON C ABI | `crates/maelstrom-core/`, `crates/maelstrom-w101/`, `crates/maelstrom-reflex/`, `crates/maelstrom-platform/`, `crates/maelstrom-fallback/`, `crates/maelstrom-ffi/` | Native engines and host adapters; maturity varies by module. |
+| Python tools and offline tests | `tools/` | Stdlib tools, replay/evaluation scripts, shims, and offline fixtures. |
+| Product direction, evidence and coordination | `docs/`, `MaelstromNavigation/docs/`, `docs/coordination/` | Current direction, dated evidence, and board records; historical docs must be labelled. |
+
 ## Current parallel lanes
 
 1. **Shared foundation:** bounded capture and cleanup, registered actions, receipt-aware routine graphs, offline replay and target/context checks. These changes reduce duplicated code across games.

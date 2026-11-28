@@ -18,16 +18,18 @@ This is the AutoWizard101 repository; existing code is the starting material.
 - [Experiment workbench](docs/EXPERIMENT_WORKBENCH.md): compare private game trials, preserve candidates and review gameplay footage.
 - [Optional W101 home movement](docs/HOME_MOVEMENT.md): bounded steps with explicit Start/Stop and pause on desktop activity; live W101 qualification pending.
 - [Implemented baseline](docs/MAELSTROM_STANDALONE_PROFILE.md): actual runtime and limitations.
+- [Navigation core index](MaelstromNavigation/docs/INDEX.md): canonical navigation design and evidence.
 - [Documentation index](docs/INDEX.md): implementation guides, reuse evidence and history.
 
 ## What exists today
 
-The repository contains a C# WinForms application, overlay components, guided
-Python activity adapters, local tool setup and an offline Diego observer with
-validated reports and synthetic fixtures. These are reusable components, not yet
-a finished generic game player. The Workshop, visual teaching and isolated Dodge
-experiment workflow exist; a unified multi-game execution runtime remains in development.
-Live connection checks do not establish successful autonomous gameplay.
+The repository has a C# WinForms desktop host with the packaged runtime path, a
+Rust workspace with the main native engines, and an offline-first Python/tooling
+layer. Navigation is consolidated under `MaelstromNavigation/` with a single Rust
+core and compatibility bridges. The Game Pack Workshop, routine replay, visual
+teaching and bounded W101 adapters exist, but this is not a finished generic
+game player. A unified multi-game execution runtime remains in development, and
+live connection checks do not establish successful autonomous gameplay.
 
 Existing entry points:
 
@@ -53,10 +55,20 @@ Observe → understand state → select a skill → propose a bounded action →
 through one input owner → verify the result. Recording and the overlay expose this
 loop. A game pack supplies controls, detectors, skills, fixtures and outcome checks.
 
+## Source map today
+
+- `ProjectMaelstrom/` — C# WinForms host, UI, capture/input adapters, scheduler, capability router, and packaged desktop runtime.
+- `MaelstromNavigation/` — canonical navigation Rust crate (`src/`), pure core modules, saved-fixture tests, C ABI, and thin C#/Python compatibility bridges.
+- `crates/` — Rust workspace systems: core primitives, W101 domain logic, reflex/vision, platform host, fallback CLIs, IDE tooling, and the large `maelstrom-ffi` JSON ABI.
+- `tools/` — stdlib Python tools, offline replay/evaluation scripts, adapters, layout shims, and their tests.
+- `games/` and `tools/fixtures/game_packs/` — game packs, candidates, and saved evidence.
+- `docs/` — product direction, coordination records, dated evidence, and historical reports. Current navigation design lives in `MaelstromNavigation/docs/`.
+
+Older navigation paths under `docs/` are redirects/history, not the canonical source.
+
 ## Rust Native Engine & CLI (`crates/`)
 
-The native Rust workspace (`Cargo.toml`) provides the zero-copy perception, kinematics,
-safety veto, FFI (`maelstrom-ffi`), and CLI player-emulator runtime:
+The native Rust workspace (`Cargo.toml`) includes `MaelstromNavigation` and the crates below. It provides perception, kinematics, safety veto, FFI (`maelstrom-ffi`), and CLI player-emulator runtime:
 
 - **Verify workspace**: `cargo check --workspace --all-targets && cargo test --workspace`
 - **Interactive CLI REPL (offline)**: `cargo run -p maelstrom-platform --bin maelstrom-runner -- --dry-run --repl`
@@ -77,16 +89,18 @@ Devtools are optional sources of reusable ideas, not runtime prerequisites.
 ```powershell
 dotnet build ProjectMaelstrom/ProjectMaelstrom/ProjectMaelstrom.csproj
 dotnet test ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj
-.local/envs/dance/Scripts/python.exe -m unittest discover -s tools/tests
+cargo test --workspace --offline
+python -m unittest discover -s tools/tests
+python tools/local_gate.py --only board,claims,response,encoding
 git diff --check
 ```
 
-The Python command assumes the existing local evaluation environment; a portable
-clean-machine installer remains planned. See the standalone profile for dependencies
-and publishing. Live execution stays subject to the existing local policy controls.
+The Python command uses the current interpreter; optional vision/audio suites skip
+when their dependencies are absent. A portable clean-machine installer remains
+planned. See the standalone profile for dependencies and publishing. Live execution
+stays subject to the existing local policy controls.
 
-Source remains in `ProjectMaelstrom/`, adapters/observer tools in `tools/`, and
-plans/evidence in `docs/`. Reference clones under `.local/reference-repos/` are
-ignored source material, not production dependencies. Earlier server, tray and
-handoff utilities are retained; [historical documentation](docs/history/) explains
-them without making them part of the new player architecture.
+Reference clones under `.local/reference-repos/` are ignored source material, not
+production dependencies. Earlier server, tray and handoff utilities are retained;
+[historical documentation](docs/history/) explains them without making them part of
+the new player architecture.

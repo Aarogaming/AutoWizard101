@@ -1,3 +1,6 @@
+> **Historical live handoff — 2026-11-25.** Check `docs/coordination/workstreams.json` and the
+> current owner-authorized live brief before acting; the G6/G9 notes below are not current state.
+
 # Live scope handoff — 2026-11-25
 
 Claude: W101/Maelstrom live work is the remaining scope; root does not do live client sessions
