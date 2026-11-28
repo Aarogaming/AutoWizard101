@@ -171,6 +171,9 @@ internal static partial class W101ProgressionConductorOperation
         string? text = ReadStringFact(facts, "quest.objective");
         var quest = ParseJournalObjective(text);
         long observed = fresh ? borrow.LatestFacts!.ObservedUtc.Ticks : 0;
+        var previous = session.LastTrackedObjective;
+        bool countConsistent = !SameObjective(previous, quest) || previous!.CurrentCount is not int before ||
+            quest.RequiredCount == previous.RequiredCount && quest.CurrentCount >= before;
         void Remember()
         {
             session.LastTrackedObjective = quest;
@@ -178,17 +181,21 @@ internal static partial class W101ProgressionConductorOperation
         }
         if (action == "AdvanceDialogue" && !CanAdvanceDialogue(session, borrow, targetId, nowUtcTicks))
             return session.BattleEndedUtcTicks > 0 ? "awaiting-fresh-post-battle-dialogue" : "awaiting-fresh-dialogue";
-        if (session.BattleEndedUtcTicks == 0)
+        if (session.BattleEndedUtcTicks > 0 && action == "ExecuteCombatTurn")
         {
-            if (quest.IsRecognized && observed > session.LastTrackedObjectiveUtcTicks) Remember();
+            bool planning = ReadBoolFact(facts, "combat.hand_visible") == true || ReadBoolFact(facts, "combat.planning_visible") == true;
+            if (!planning || observed < session.LastTrackedObjectiveUtcTicks)
+                return "awaiting-fresh-combat-or-journal";
+        }
+        if (session.BattleEndedUtcTicks == 0 || action == "ExecuteCombatTurn")
+        {
+            // A new objective may first appear with the opening hand of the next encounter.
+            // Its credit check must use that journal when Battle returns.
+            if (quest.IsRecognized && observed > session.LastTrackedObjectiveUtcTicks && countConsistent) Remember();
             return null;
         }
-        if (action == "ExecuteCombatTurn")
-            return ReadBoolFact(facts, "combat.hand_visible") == true || ReadBoolFact(facts, "combat.planning_visible") == true
-                ? null : "awaiting-fresh-combat-or-journal";
         if (action is not ("EngageQuestMobs" or "EnterSigilInstance" or "NavigateAndInteract" or "IdleAwaitQuest"))
             return null;
-        var previous = session.LastTrackedObjective;
         if (!quest.IsRecognized)
         {
             // An uncounted boss visit can end with an empty journal snapshot. Once a later
@@ -213,7 +220,7 @@ internal static partial class W101ProgressionConductorOperation
                 Remember();
                 return null;
             }
-            if (SameObjective(previous, quest) && previous!.CurrentCount is int before && (required != previous.RequiredCount || current < before))
+            if (!countConsistent)
                 return "tracked-count-changed-inconsistently";
             Remember();
             return current < required ? null : "awaiting-next-journal-objective";
