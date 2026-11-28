@@ -10,7 +10,7 @@ use maelstrom_w101::combat_coach::{
     CombatCoachTarget, CombatCoachView,
 };
 use maelstrom_w101::combat_turn_evaluator::{
-    CombatCardCandidate, CombatTurnEvaluator, CombatantState, MagicSchool, SpellCardType,
+    CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState, MagicSchool, SpellCardType,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -100,6 +100,7 @@ struct Participant {
     max_health: Option<u32>,
     health_hidden: bool,
     pips: Value,
+    school_pips_known: Option<bool>,
 }
 
 fn parse(value: &Value) -> Result<Read> {
@@ -165,7 +166,7 @@ impl Read {
             "participants": self.combat_context.field_candidates.participants.iter().map(|p| json!({
                 "subjectId": p.owner_id, "templateId": p.template_id, "team": p.team_id, "schoolId": p.school_id,
                 "health": p.visible_health(), "maxHealth": p.max_health.filter(|_| !p.health_hidden),
-                "pips": p.pips, "activeEffects": null
+                "pips": p.pips, "ownSchoolPipCapacity": p.own_school_capacity(), "activeEffects": null
             })).collect::<Vec<_>>(),
             "hand": self.combat_context.field_candidates.cards.iter().map(|c| json!({
                 "instanceId": c.spell_id, "templateId": c.template_id, "name": c.template_name,
@@ -191,6 +192,40 @@ fn school(id: u32) -> Option<MagicSchool> {
 }
 
 impl Participant {
+    /// Capacity for an ordinary spell of the participant's own school. This
+    /// describes available pips, not the cost or damage of an enemy's next cast.
+    fn own_school_capacity(&self) -> Option<u32> {
+        if self.school_pips_known != Some(true) {
+            return None;
+        }
+        let school = school(self.school_id)?;
+        school.school_pip_index()?;
+        // The live observer preserves dictionary keys ("power"). Older replays
+        // capitalized them with the surrounding schema ("Power").
+        let values = self.pips.as_object()?;
+        let count = |name: &str| {
+            let mut matches = values
+                .iter()
+                .filter(|(key, _)| key.eq_ignore_ascii_case(name));
+            let (_, value) = matches.next()?;
+            if matches.next().is_some() {
+                return None;
+            }
+            u8::try_from(value.as_u64()?).ok()
+        };
+        let mut pool = CombatPips::new(count("Generic")?.into(), count("Power")?.into(), 0);
+        for (index, name) in ["Fire", "Ice", "Storm", "Myth", "Life", "Death", "Balance"]
+            .iter()
+            .enumerate()
+        {
+            pool.school_pips[index] = count(name)?;
+        }
+        if pool.regular_pips + pool.power_pips + pool.total_school_pips() > 7 {
+            return None;
+        }
+        Some(pool.effective_pips(school, school))
+    }
+
     fn visible_health(&self) -> Option<u32> {
         self.health.filter(|_| !self.health_hidden)
     }
@@ -207,6 +242,9 @@ impl Participant {
             f64::from(health),
         );
         model.max_health = f64::from(max);
+        if let Some(capacity) = self.own_school_capacity() {
+            model.enemy_effective_pips = capacity;
+        }
         Some(model)
     }
 }
@@ -788,6 +826,28 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_and_replayed_pip_keys_give_the_same_enemy_pressure() {
+        // Ice opponent in the third recorded party duel. Its shadow pip is separate.
+        let raw = json!({
+            "OwnerId":"1","TemplateId":"2","TeamId":1,"IsPlayer":false,"SchoolId":72777,
+            "Health":400,"MaxHealth":400,"HealthHidden":false,"SchoolPipsKnown":true,
+            "Pips":{"generic":2,"power":1,"balance":0,"death":0,"fire":0,"ice":0,
+                    "life":0,"myth":0,"storm":0,"shadow":1}
+        });
+        let mut enemy: Participant = serde_json::from_value(raw).unwrap();
+        assert_eq!(enemy.own_school_capacity(), Some(4));
+        assert_eq!(enemy.base_model(0).unwrap().enemy_effective_pips, 4);
+        enemy.pips = json!({"Generic":2,"Power":1,"Balance":0,"Death":0,"Fire":0,
+            "Ice":0,"Life":0,"Myth":0,"Storm":0,"Shadow":1});
+        assert_eq!(enemy.own_school_capacity(), Some(4));
+        enemy.pips["power"] = json!(0);
+        assert_eq!(enemy.own_school_capacity(), None);
+        enemy.pips.as_object_mut().unwrap().remove("Power");
+        enemy.pips.as_object_mut().unwrap().remove("Ice");
+        assert_eq!(enemy.own_school_capacity(), None);
+    }
 
     fn planning_read(castable: Value) -> Value {
         json!({
