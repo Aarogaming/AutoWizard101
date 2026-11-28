@@ -346,4 +346,20 @@ fn polaris_topology_and_boss_cheat_pack_covers_key_zones_and_boss_constraints() 
         debug_porfiry.contains("Fire Dragon") && !debug_porfiry.contains("Frenzy"),
         "expected Assistant Warden Porfiry ForbidAuras to skip Frenzy: {debug_porfiry}"
     );
+
+    // Complete Arc 3 Mirage & Empyrea street-zone connectivity from Arcanum.
+    let (mirage_hops, _) = topo
+        .shortest_zone_path("ARCANUM", "MIRAGE_ISTANBOA", &[])
+        .expect("Arcanum -> Mirage Istanboa route");
+    assert_eq!(mirage_hops[0].to_zone, "MIRAGE_CARAVAN");
+    assert_eq!(mirage_hops.last().unwrap().to_zone, "MIRAGE_ISTANBOA");
+
+    let (empyrea_hops, _) = topo
+        .shortest_zone_path("ARCANUM", "EMPYREA_NIMBUS_CITADEL", &[])
+        .expect("Arcanum -> Empyrea Nimbus Citadel route");
+    assert_eq!(empyrea_hops[0].to_zone, "EMPYREA_AERIAL_SHORES");
+    assert_eq!(
+        empyrea_hops.last().unwrap().to_zone,
+        "EMPYREA_NIMBUS_CITADEL"
+    );
 }
