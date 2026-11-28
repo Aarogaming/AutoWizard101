@@ -277,6 +277,10 @@ internal sealed class MaelstromCapabilityRouter
             (req, borrow, _, _) => Task.FromResult(RoutePlanGardenCircle(req, borrow)));
 
         Registry.Register(
+            new("daily.plan-circuit", "Progression", false, "Plan multi-wizard daily account sweep (UKP Wilt-Revive scheduling, Blacksmith's Fjord forge harvest, Shared Bank Amber consolidation, pre-logout Energy gear equip) via Rust FFI."),
+            (req, borrow, _, _) => Task.FromResult(RoutePlanDailyCircuit(req, borrow)));
+
+        Registry.Register(
             new("fishing.detect-splash", "Minigame", false, "Run Goertzel spectral + RMS fishing bobber splash detection over PCM float32 audio samples via Rust FFI."),
             (req, borrow, _, _) => Task.FromResult(RouteDetectFishingSplash(req, borrow)));
 
@@ -745,6 +749,26 @@ internal sealed class MaelstromCapabilityRouter
             });
         }
         return new(ok, req.Capability, ok ? "planned-garden-circle" : "garden-circle-plan-failed", _hub.Borrow(), planJson);
+    }
+
+    private CapabilityOutcome RoutePlanDailyCircuit(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-daily-circuit-request-json", borrow);
+
+        string planJson = MaelstromRustBridge.PlanDailyCircuitJson(req.CombatTurnRequestJson);
+        bool ok = !string.IsNullOrWhiteSpace(planJson) && !planJson.Contains("\"error\"", StringComparison.Ordinal);
+        if (ok)
+        {
+            _hub.PublishActions(a => a with
+            {
+                LastReceiptAction = req.Capability,
+                LastReceiptAccepted = true,
+                LastReceiptReleased = true,
+                LastReceiptSummary = "planned-daily-circuit",
+            });
+        }
+        return new(ok, req.Capability, ok ? "planned-daily-circuit" : "daily-circuit-plan-failed", _hub.Borrow(), planJson);
     }
 
     private CapabilityOutcome RouteDetectFishingSplash(CapabilityRequest req, DataBorrow borrow)

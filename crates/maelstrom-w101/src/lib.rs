@@ -23,6 +23,7 @@ pub mod combat_geometry;
 pub mod combat_knowledge_pack;
 pub mod combat_session_orchestrator;
 pub mod combat_turn_evaluator;
+pub mod daily_circuit_orchestrator;
 #[cfg(feature = "deck_codec")]
 pub mod deck_encoder;
 pub mod deck_profile_manager;
@@ -89,6 +90,10 @@ pub use combat_session_orchestrator::{
 pub use combat_turn_evaluator::{
     CombatCardCandidate, CombatDecision, CombatPips, CombatTurnEvaluator, CombatantState,
     MagicSchool,
+};
+pub use daily_circuit_orchestrator::{
+    DailyCircuitAction, DailyCircuitOrchestrator, DailyCircuitPlan, DailyCircuitPolicy,
+    DailyCircuitRequest, DailyCircuitStep, WizardDailyProfile,
 };
 pub use deck_profile_manager::{
     starter_boss_feint_profile, starter_mob_aoe_profile, starter_school_prism_profile,

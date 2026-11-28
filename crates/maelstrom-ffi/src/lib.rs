@@ -1589,6 +1589,46 @@ pub unsafe extern "C" fn maelstrom_plan_garden_circle_json(
         .unwrap_or(std::ptr::null_mut())
 }
 
+fn plan_daily_circuit_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::daily_circuit_orchestrator::{
+        DailyCircuitOrchestrator, DailyCircuitRequest,
+    };
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let req: DailyCircuitRequest = if let Some(inner) = val.get("request") {
+        serde_json::from_value(inner.clone()).map_err(|e| e.to_string())?
+    } else {
+        serde_json::from_value(val).map_err(|e| e.to_string())?
+    };
+    let plan = DailyCircuitOrchestrator::plan(&req);
+    serde_json::to_string(&plan).map_err(|e| e.to_string())
+}
+
+/// Plans a multi-wizard daily account circuit (`WiltReviveInfiniteMature`, Blacksmith's Fjord
+/// forge harvest, Shared Bank Amber/Mega-Snack consolidation, and pre-logout Energy gear equip)
+/// over JSON (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_plan_daily_circuit_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match plan_daily_circuit_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 fn detect_fishing_splash_from_json(raw: &str) -> Result<String, String> {
     use maelstrom_w101::minigame_and_fishing_bridge::{
         detect_fishing_splash, FishingSplashDetectRequest,
@@ -2693,6 +2733,43 @@ mod tests {
             assert!(
                 intent_out.contains("Defeat Rattlebones") && intent_out.contains("UNICORN_WAY"),
                 "expected updated intent domain snapshot: {intent_out}"
+            );
+
+            // Multi-wizard daily circuit planner FFI export
+            let circuit_req = serde_json::json!({
+                "wizards": [
+                    {
+                        "slot_index": 0,
+                        "wizard_name": "FFIWizard",
+                        "is_active_slot": true,
+                        "current_energy": 140,
+                        "max_energy": 140,
+                        "has_energy_gear_set": true,
+                        "is_energy_gear_equipped": false,
+                        "has_gardening_house": true,
+                        "garden_strategy": "WiltReviveInfiniteMature",
+                        "min_full_garden_energy": 40,
+                        "canary_progress_to_elder": 0.85,
+                        "canary_confidence": 0.96,
+                        "mature_count": 68,
+                        "has_pending_needs": true,
+                        "has_blacksmiths_fjord": true,
+                        "forge_ready": true,
+                        "current_amber": 15
+                    }
+                ]
+            });
+            let circuit_cstr = CString::new(circuit_req.to_string()).unwrap();
+            let circuit_ptr = maelstrom_plan_daily_circuit_json(circuit_cstr.as_ptr());
+            assert!(!circuit_ptr.is_null());
+            let circuit_out = CStr::from_ptr(circuit_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(circuit_ptr);
+            assert!(
+                circuit_out.contains("HarvestMatureKeepNeeds")
+                    && circuit_out.contains("CollectBlacksmithsFjordForge")
+                    && circuit_out.contains("EquipEnergyGearBeforeLogout")
+                    && circuit_out.contains("\"total_amber_to_bank\":10"),
+                "expected full daily circuit actions: {circuit_out}"
             );
 
             maelstrom_destroy(h);
