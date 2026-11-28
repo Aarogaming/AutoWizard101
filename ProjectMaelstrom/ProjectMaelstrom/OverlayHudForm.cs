@@ -20,7 +20,7 @@ namespace ProjectMaelstrom
             ForeColor = Color.Gold;
             Opacity = 0.9;
             StartPosition = FormStartPosition.Manual;
-            Size = new Size(300, 140);
+            Size = new Size(420, 140);
 
             _titleLabel = new Label
             {
@@ -89,15 +89,29 @@ namespace ProjectMaelstrom
         internal void UpdateFromDataBorrow(DataBorrow borrow)
         {
             ArgumentNullException.ThrowIfNull(borrow);
-            string zone = borrow.ContextDomain?.Zone ?? borrow.Location ?? "Unknown";
+            var ctx = borrow.ContextDomain;
+            string zone = ctx?.Zone ?? borrow.Location ?? "Unknown";
+            var modeTags = new List<string>(5);
+            if (ctx?.Loading == true || borrow.Loading) modeTags.Add("Loading");
+            if (ctx?.InCombat == true) modeTags.Add("Combat");
+            if (ctx?.SilverChestOpen == true) modeTags.Add("Chest");
+            if (ctx?.FishingPondActive == true) modeTags.Add("Fishing");
+            if (ctx?.DialogueOpen == true) modeTags.Add("Dialogue");
+            string modeSuffix = modeTags.Count > 0 ? $" [{string.Join(",", modeTags)}]" : string.Empty;
+
             string dispatch = borrow.GovernanceDomain?.DispatchState ?? "Idle";
             string goal = borrow.IntentDomain?.ActiveQuestTarget ?? borrow.IntentDomain?.ProgressionStage ?? "None";
             string hp = borrow.ResourcesDomain is { } r ? $"{r.HealthRatio:P0}" : "-";
+            string mp = borrow.ResourcesDomain is { } rm ? $"{rm.ManaRatio:P0}" : "-";
+            string en = borrow.ResourcesDomain is { } re ? $"{re.EnergyCurrent}/{re.EnergyMax}" : "-";
             string gold = borrow.ResourcesDomain is { } rg ? $"{rg.GoldCurrent}" : "-";
+            string deck = borrow.ResourcesDomain?.ActiveDeckTag ?? "MobAoE";
+            string act = borrow.ActionsDomain?.ActiveActionKind
+                ?? (borrow.ActionsDomain?.LastReceiptAction is { Length: > 0 } last ? $"Idle ({last})" : "Idle");
 
-            _titleLabel.Text = $"Maelstrom · {zone} (e{borrow.TransitionEpoch})";
-            _statusLabel.Text = $"Dispatch: {dispatch} · Goal: {goal}";
-            _playlistLabel.Text = $"HP: {hp} · Gold: {gold} · Act: {borrow.ActionsDomain?.ActiveActionKind ?? "Idle"}";
+            _titleLabel.Text = $"Maelstrom · {zone} (e{borrow.TransitionEpoch}){modeSuffix}";
+            _statusLabel.Text = $"Dispatch: {dispatch} · Goal: {goal} · Deck: {deck}";
+            _playlistLabel.Text = $"HP: {hp} · MP: {mp} · EN: {en} · Gold: {gold} · Act: {act}";
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)

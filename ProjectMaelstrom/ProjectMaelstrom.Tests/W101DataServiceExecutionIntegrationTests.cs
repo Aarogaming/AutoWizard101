@@ -994,6 +994,56 @@ public sealed class W101DataServiceExecutionIntegrationTests : IDisposable
         Assert.Equal(OperationState.Completed, modReceipt.State);
         Assert.Equal("w101.module.menu", hub.Borrow().ActionsDomain?.LastReceiptAction);
         Assert.True(hub.Borrow().ActionsDomain?.LastReceiptAccepted);
+
+        // Verify data.poll-telemetry supports incremental stream directory polling, shared HomeForm ObservationPump, and rich OverlayHudForm text.
+        var router = new MaelstromCapabilityRouter(hub);
+        string routerStreamDir = Path.Combine(_tempDir, "router-obs-stream");
+        Directory.CreateDirectory(routerStreamDir);
+        string routerObsPath = Path.Combine(routerStreamDir, "ui-observations.jsonl");
+        long tRouter = DateTime.UtcNow.Ticks;
+        await File.WriteAllLinesAsync(routerObsPath, new[]
+        {
+            JsonSerializer.Serialize(new { Kind = "loading", ObservedUtcTicks = tRouter, Loading = false }),
+            JsonSerializer.Serialize(new
+            {
+                Kind = "tree",
+                ObservedUtcTicks = tRouter + 50,
+                StatesObservedUtcTicks = tRouter + 50,
+                PoseCandidate = new
+                {
+                    LayoutId = "layout-router",
+                    Status = "observed",
+                    LiveQualified = true,
+                    MovementAuthorized = false,
+                    ZoneCandidate = new { zoneName = "WC_Golem_Court" }
+                }
+            })
+        });
+
+        var missingStreamRes = await router.DispatchAsync(new CapabilityRequest("data.poll-telemetry", RouteInput: Path.Combine(_tempDir, "does-not-exist")));
+        Assert.False(missingStreamRes.Executed);
+        Assert.Equal("stream-directory-not-found", missingStreamRes.Reason);
+
+        var streamPoll1 = await router.DispatchAsync(new CapabilityRequest("data.poll-telemetry", Label: "w101-router-stream", RouteInput: routerStreamDir));
+        Assert.True(streamPoll1.Executed);
+        Assert.Equal("ingested-stream-observations:2", streamPoll1.Reason);
+        Assert.Equal("WC_Golem_Court", hub.Borrow().ContextDomain?.Zone);
+
+        var streamPoll2 = await router.DispatchAsync(new CapabilityRequest("data.poll-telemetry", Label: "w101-router-stream", RouteInput: routerStreamDir));
+        Assert.False(streamPoll2.Executed);
+        Assert.Equal("no-new-stream-observations", streamPoll2.Reason);
+
+        hub.PublishContext(c => c with { SilverChestOpen = true });
+        using var hud = new OverlayHudForm();
+        hud.BindToDataHub(hub);
+        string hudText = string.Join(" | ", hud.Controls.OfType<Label>().Select(l => l.Text));
+        Assert.Contains("WC_Golem_Court", hudText);
+        Assert.Contains("Chest", hudText);
+        Assert.Contains("BossFeintBurst", hudText);
+        Assert.Contains("w101.module.menu", hudText);
+
+        using var home = new MaelstromHomeForm();
+        Assert.Same(home.ObservationPump, home.CapabilityRouter.ObservationPump);
     }
 
     public void Dispose()

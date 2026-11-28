@@ -25,8 +25,8 @@ internal sealed class MaelstromHomeForm : Form
 
     public MaelstromHomeForm()
     {
-        _capabilityRouter = new MaelstromCapabilityRouter(_dataHub);
         _observationPump = new MaelstromDataHubObservationPump(_dataHub);
+        _capabilityRouter = new MaelstromCapabilityRouter(_dataHub, _observationPump);
         Text = "Maelstrom";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;

@@ -96,15 +96,21 @@ internal sealed class MaelstromCapabilityRegistry
 internal sealed class MaelstromCapabilityRouter
 {
     private readonly MaelstromDataHub _hub;
+    private readonly object _streamSync = new();
+    private readonly Dictionary<string, W101ObservationSubscriber> _streamSubscribers = new(StringComparer.OrdinalIgnoreCase);
     internal MaelstromDataHub Hub => _hub;
     internal MaelstromDataHubInspector Inspector { get; }
+    internal MaelstromDataHubObservationPump ObservationPump { get; }
     internal MaelstromCapabilityRegistry Registry { get; } = new();
     internal OnboardingRegistry Onboarding { get; } = new();
 
-    internal MaelstromCapabilityRouter(MaelstromDataHub hub)
+    internal MaelstromCapabilityRouter(
+        MaelstromDataHub hub,
+        MaelstromDataHubObservationPump? observationPump = null)
     {
         _hub = hub ?? throw new ArgumentNullException(nameof(hub));
         Inspector = new MaelstromDataHubInspector(hub);
+        ObservationPump = observationPump ?? new MaelstromDataHubObservationPump(hub);
         RegisterBuiltins();
     }
 
@@ -988,8 +994,34 @@ internal sealed class MaelstromCapabilityRouter
 
     private CapabilityOutcome RouteDataPollTelemetry(CapabilityRequest req, DataBorrow borrow)
     {
-        var pump = new MaelstromDataHubObservationPump(_hub, Math.Max(1L, borrow.TransitionEpoch));
-        bool ingested = pump.PollW101TelemetryService(string.IsNullOrWhiteSpace(req.Label) ? "wizard101" : req.Label!);
+        string targetId = string.IsNullOrWhiteSpace(req.Label) ? "wizard101" : req.Label!;
+        if (!string.IsNullOrWhiteSpace(req.RouteInput))
+        {
+            string dir = Path.GetFullPath(req.RouteInput);
+            if (!Directory.Exists(dir))
+            {
+                return new(false, req.Capability, "stream-directory-not-found", _hub.Borrow());
+            }
+
+            W101ObservationSubscriber subscriber;
+            lock (_streamSync)
+            {
+                if (!_streamSubscribers.TryGetValue(dir, out subscriber!))
+                {
+                    subscriber = new W101ObservationSubscriber(dir);
+                    _streamSubscribers[dir] = subscriber;
+                }
+            }
+
+            int ingestedStream = subscriber.PollInto(ObservationPump, targetId);
+            return new(
+                ingestedStream > 0,
+                req.Capability,
+                ingestedStream > 0 ? $"ingested-stream-observations:{ingestedStream}" : "no-new-stream-observations",
+                _hub.Borrow());
+        }
+
+        bool ingested = ObservationPump.PollW101TelemetryService(targetId);
         return new(
             ingested,
             req.Capability,
