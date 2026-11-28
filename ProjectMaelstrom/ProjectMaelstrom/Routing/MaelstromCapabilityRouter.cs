@@ -233,6 +233,82 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("learn.distill-demonstration", "Learning", false, "Distill a recorded human walkthrough demonstration into Repeatable Tier-1 world_topology.json corridors/anchors and SpellbookCards."),
             (req, borrow, _, _) => Task.FromResult(RouteDistillDemonstration(req, borrow)));
+
+        Registry.Register(
+            new("learn.record-walkthrough", "Learning", false, "Record bounded passive/active walkthrough samples from DataBorrow and flush directly into learn.distill-demonstration."),
+            (req, borrow, _, ct) => RouteRecordWalkthroughAsync(req, borrow, ct));
+    }
+
+    internal W101WalkthroughRecorder WalkthroughRecorder { get; } = new();
+
+    private async Task<CapabilityOutcome> RouteRecordWalkthroughAsync(CapabilityRequest req, DataBorrow borrow, CancellationToken token)
+    {
+        string action = "observe";
+        string? sessionName = req.Label;
+        double timestampMs = TimeSpan.FromTicks(DateTime.UtcNow.Ticks).TotalMilliseconds;
+        string? key = null;
+        bool release = false;
+        string? traceDir = null;
+
+        string? rawJson = !string.IsNullOrWhiteSpace(req.CombatTurnRequestJson)
+            ? req.CombatTurnRequestJson
+            : req.RouteInput;
+        if (!string.IsNullOrWhiteSpace(rawJson))
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(rawJson);
+                var root = doc.RootElement;
+                if (root.TryGetProperty("action", out var aEl) && aEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                    action = aEl.GetString() ?? action;
+                if (root.TryGetProperty("session_name", out var sEl) && sEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                    sessionName = sEl.GetString();
+                if (root.TryGetProperty("timestamp_ms", out var tEl) && tEl.TryGetDouble(out double tv))
+                    timestampMs = tv;
+                if (root.TryGetProperty("key", out var kEl) && kEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                    key = kEl.GetString();
+                if (root.TryGetProperty("release", out var rEl) && (rEl.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False))
+                    release = rEl.GetBoolean();
+                if (root.TryGetProperty("trace_directory", out var tdEl) && tdEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                    traceDir = tdEl.GetString();
+            }
+            catch
+            {
+                return new(false, req.Capability, "malformed-walkthrough-command-json", borrow);
+            }
+        }
+
+        switch (action.Trim().ToLowerInvariant())
+        {
+            case "start":
+                WalkthroughRecorder.StartSession(sessionName);
+                return new(true, req.Capability, $"started:{WalkthroughRecorder.SessionName}", borrow, WalkthroughRecorder.SessionName);
+
+            case "observe":
+                bool observed = WalkthroughRecorder.ObserveBorrow(borrow, timestampMs);
+                return new(true, req.Capability, observed ? $"recorded-sample:{WalkthroughRecorder.SampleCount}" : "sample-coalesced-or-loading", borrow, WalkthroughRecorder.SampleCount);
+
+            case "key":
+                if (string.IsNullOrWhiteSpace(key))
+                    return new(false, req.Capability, "missing-walkthrough-key", borrow);
+                bool keyRecorded = WalkthroughRecorder.RecordKeyEvent(borrow, timestampMs, key, release);
+                return new(keyRecorded, req.Capability, keyRecorded ? $"recorded-key:{key}" : "key-ignored-not-recording-or-loading", borrow, WalkthroughRecorder.SampleCount);
+
+            case "export":
+                string exportedJson = WalkthroughRecorder.ExportDistillRequestJson();
+                return new(true, req.Capability, $"exported:{WalkthroughRecorder.SampleCount}-samples", borrow, exportedJson);
+
+            case "flush-distill":
+                var receipt = await WalkthroughRecorder.FlushAndDistillAsync(
+                    this,
+                    packAssetDirectory: req.AssetDirectory,
+                    traceArtifactDirectory: traceDir,
+                    token: token).ConfigureAwait(false);
+                return new(receipt.Succeeded, req.Capability, receipt.Reason, _hub.Borrow(), receipt);
+
+            default:
+                return new(false, req.Capability, $"unknown-walkthrough-action:{action}", borrow);
+        }
     }
 
     internal async Task<CapabilityOutcome> DispatchAsync(CapabilityRequest request, CancellationToken token = default)

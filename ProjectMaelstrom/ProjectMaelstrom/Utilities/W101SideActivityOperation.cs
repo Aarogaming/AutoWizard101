@@ -21,7 +21,9 @@ internal sealed record W101SideActivityRuntime(
     MaelstromCapabilityRouter? Router = null,
     RectangleF? SkipSnackButtonBounds = null,
     RectangleF? FeedSnackButtonBounds = null,
-    RectangleF? CraftConfirmButtonBounds = null);
+    RectangleF? CraftConfirmButtonBounds = null,
+    W101SilverChestRuntime? SilverChestRuntime = null,
+    W101FishingRuntime? FishingRuntime = null);
 
 /// <summary>
 /// Explicit live-session policy options for <see cref="W101SideActivityOperation"/>.
@@ -35,7 +37,9 @@ internal sealed record W101SideActivityOptions(
     int MaxPermittedSnackRank = 7,
     bool AllowMegaSnacks = false,
     double EnergyCapRatioTrigger = 0.85,
-    int TimeoutSeconds = 60);
+    int TimeoutSeconds = 60,
+    bool FishingEnabled = false,
+    string? PreferredFishSchool = null);
 
 /// <summary>
 /// Bounded Energy, Gardening, Crafting/Transmutation/Bazaar, and Policy-Gated Pet Pavilion
@@ -225,7 +229,41 @@ internal static class W101SideActivityOperation
                     switch (actionKind)
                     {
                         case "IdleNone":
-                            reason = "side-activity-idle-none";
+                            if (runtime.SilverChestRuntime is not null &&
+                                ReadBool(borrow.LatestFacts?.Values, "silver_chest.active") == true)
+                            {
+                                var chestFolder = Path.Combine(context.Directory, "silver-chest-child");
+                                Directory.CreateDirectory(chestFolder);
+                                var chestOut = await W101SilverChestOperation.RunAsync(
+                                    context with { Directory = chestFolder },
+                                    target,
+                                    runtime.SilverChestRuntime,
+                                    new W101SilverChestLimits(),
+                                    token).ConfigureAwait(false);
+                                receipts.Add(new { delegated = "w101.silver-chest", chestOut.State, chestOut.Message });
+                                state = chestOut.State;
+                                reason = $"side-activity-silver-chest:{chestOut.Message}";
+                            }
+                            else if (options.FishingEnabled &&
+                                     runtime.FishingRuntime is not null &&
+                                     ReadBool(borrow.LatestFacts?.Values, "fishing.pond_active") == true)
+                            {
+                                var fishFolder = Path.Combine(context.Directory, "fishing-child");
+                                Directory.CreateDirectory(fishFolder);
+                                var fishOut = await W101FishingOperation.RunAsync(
+                                    context with { Directory = fishFolder },
+                                    target,
+                                    runtime.FishingRuntime,
+                                    new W101FishingOptions(MaxFishToCatch: 1, PreferredSchool: options.PreferredFishSchool),
+                                    token).ConfigureAwait(false);
+                                receipts.Add(new { delegated = "w101.fishing", fishOut.State, fishOut.Message });
+                                state = fishOut.State;
+                                reason = $"side-activity-fishing:{fishOut.Message}";
+                            }
+                            else
+                            {
+                                reason = "side-activity-idle-none";
+                            }
                             break;
 
                         case "AbortCrownPrompt":

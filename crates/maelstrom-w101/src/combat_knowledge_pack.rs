@@ -224,28 +224,27 @@ impl CombatKnowledgePack {
             ..Default::default()
         });
 
-        // Personal Star Auras
-        for (aura_name, bonus) in [
-            ("Frenzy", 0.40),
-            ("Berserk", 0.30),
-            ("Amplify", 0.15),
-            ("Furnace", 0.25),
-            ("Galvanic Field", 0.25),
-            ("Reliquary", 0.25),
-            ("Morganthe's Requiem", 0.25),
-            ("Infallible", 0.0),
-            ("Fortify", 0.15),
-            ("Brace", 0.20),
+        // Personal Star & Shadow Auras
+        for (aura_name, bonus, pierce) in [
+            ("Frenzy", 0.40, None),
+            ("Berserk", 0.30, None),
+            ("Amplify", 0.15, None),
+            ("Furnace", 0.25, None),
+            ("Galvanic Field", 0.25, None),
+            ("Reliquary", 0.25, None),
+            ("Morganthe's Requiem", 0.25, None),
+            ("Infallible", 0.0, Some(0.15)),
+            ("Shadow Shrike", 0.10, Some(0.50)),
+            ("Shadow Sentinel", 0.25, None),
+            ("Punish", 0.20, Some(0.10)),
+            ("Fortify", 0.15, None),
+            ("Brace", 0.20, None),
         ] {
             spell_rules.push(SoftcodedSpellRule {
                 spell_name: aura_name.to_string(),
                 is_aura: true,
                 buff_override: if bonus > 0.0 { Some(bonus) } else { None },
-                pierce_override: if aura_name == "Infallible" {
-                    Some(0.15)
-                } else {
-                    None
-                },
+                pierce_override: pierce,
                 accuracy_override: Some(1.0),
                 source_group: Some(normalize_spell_stem(aura_name)),
                 ..Default::default()
@@ -336,8 +335,116 @@ impl CombatKnowledgePack {
             });
         }
 
-        // Arc 1 - Arc 3 Iconic Cheating Boss Profiles (overridable/extensible via combat_knowledge.json)
+        // Arc 4 / Endgame Archmastery & Wallaru Death Lifesteal Drains
+        for endgame_drain in ["Snack Attack", "Grim Reader", "Count Croakula"] {
+            spell_rules.push(SoftcodedSpellRule {
+                spell_name: endgame_drain.to_string(),
+                drain_ratio: 0.50,
+                ..Default::default()
+            });
+        }
+
+        // Arc 1 - Arc 4 Iconic Cheating Boss Profiles (overridable/extensible via combat_knowledge.json)
         let boss_profiles = vec![
+            BossCombatProfile {
+                boss_name: "The Rat".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Polaris Rasputin Trap Cleanse",
+                    CheatTriggerCondition::SpellCastType(SpellCardType::TrapEnemy),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::RemoveWards,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidTraps)],
+                custom_affinities: vec![(MagicSchool::Shadow, 0.50)],
+            },
+            BossCombatProfile {
+                boss_name: "Medulla".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Pork-Mind Blade Confusion",
+                    CheatTriggerCondition::SpellCastType(SpellCardType::BladeSelf),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::RemoveCharms,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidBlades)],
+                custom_affinities: vec![(MagicSchool::Myth, 0.70)],
+            },
+            BossCombatProfile {
+                boss_name: "Storm Titan".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Husk Trident DoT Requirement",
+                    CheatTriggerCondition::RoundNumber {
+                        modulo: 1,
+                        offset: 0,
+                    },
+                    CheatInterruptPhase::EndOfRound,
+                    CheatEffect::CastSpell {
+                        spell_name: "Titan Beam".to_string(),
+                        target_pedestal: 4,
+                    },
+                )
+                .with_counter_constraint(CounterConstraint::RequireDamageOverTime)],
+                custom_affinities: vec![(MagicSchool::Storm, 0.80)],
+            },
+            BossCombatProfile {
+                boss_name: "King Detritus".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Garbage Royal Trap Cleanse",
+                    CheatTriggerCondition::SpellCastType(SpellCardType::TrapEnemy),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::RemoveWards,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidTraps)],
+                custom_affinities: vec![(MagicSchool::Fire, 0.70)],
+            },
+            BossCombatProfile {
+                boss_name: "Judge Veg".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Karamelle Sugar Shield Cap",
+                    CheatTriggerCondition::RoundNumber {
+                        modulo: 1,
+                        offset: 0,
+                    },
+                    CheatInterruptPhase::PassiveAura,
+                    CheatEffect::ApplyAura {
+                        aura_name: "SugarCap".to_string(),
+                    },
+                )
+                .with_counter_constraint(CounterConstraint::CapDamagePerHit(40_000.0))],
+                custom_affinities: vec![(MagicSchool::Life, 0.70), (MagicSchool::Shadow, 0.45)],
+            },
+            BossCombatProfile {
+                boss_name: "Aeon of Atavus".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Novus Polymorph Anti-Blade",
+                    CheatTriggerCondition::SpellCastType(SpellCardType::BladeSelf),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::RemoveCharms,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidBlades)],
+                custom_affinities: vec![(MagicSchool::Balance, 0.60)],
+            },
+            BossCombatProfile {
+                boss_name: "Freddie Kroaker".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Wallaru Nightmare Anti-Heal",
+                    CheatTriggerCondition::SpellCastType(SpellCardType::HealSelf),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::InterruptStun,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidHealing)],
+                custom_affinities: vec![(MagicSchool::Death, 0.75)],
+            },
+            BossCombatProfile {
+                boss_name: "Malus".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Dreaming Trap Purge",
+                    CheatTriggerCondition::SpellCastType(SpellCardType::TrapEnemy),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::RemoveWards,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidTraps)],
+                custom_affinities: vec![(MagicSchool::Shadow, 0.60)],
+            },
             BossCombatProfile {
                 boss_name: "Grubb".to_string(),
                 cheats: Vec::new(),
