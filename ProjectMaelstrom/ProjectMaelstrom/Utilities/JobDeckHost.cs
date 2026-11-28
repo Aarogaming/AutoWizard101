@@ -45,7 +45,8 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private string? _learningRun;
     private bool Learning => _learningUntil > DateTime.UtcNow;
     internal JobDeckService Deck { get; }
-    internal JobDeckHost(string dataRoot, OperationScheduler scheduler, Func<(GameWindow? Window, bool Ready)>? deckbookWindow = null)
+    internal JobDeckHost(string dataRoot, OperationScheduler scheduler, Func<(GameWindow? Window, bool Ready)>? deckbookWindow = null,
+        Func<ProjectMaelstrom.Data.MaelstromDataHub, ProjectMaelstrom.Data.CardFactRefresh>? adapterRefresh = null)
     {
         _dataRoot = Path.GetFullPath(dataRoot); _scheduler = scheduler;
         _deckbookWindow = deckbookWindow ?? CurrentDeckbookWindow;
@@ -79,8 +80,11 @@ internal sealed class JobDeckHost : IAsyncDisposable
         catch (EntryPointNotFoundException) { }
         _dataHub = new ProjectMaelstrom.Data.MaelstromDataHub(bridge: _dataServiceBridge, subscriber: _dataSubscriber);
         _capabilityRouter = new ProjectMaelstrom.Routing.MaelstromCapabilityRouter(_dataHub);
+        var refresh = adapterRefresh?.Invoke(_dataHub);
         Deck = new(_dataRoot, scheduler, routines, JobDeckRoutines.Initial(routines),
-            () => Volatile.Read(ref _facts) ?? (_session != null ? Volatile.Read(ref _dataServiceFacts) : null));
+            () => refresh != null && _dataHub.Borrow().LatestFacts is { } observed && refresh.Supports(observed.GameId)
+                ? observed : Volatile.Read(ref _facts) ?? (_session != null ? Volatile.Read(ref _dataServiceFacts) : null),
+            factRefresh: refresh);
         // Construct synchronously so a duplicate host fails visibly before being advertised.
         var pipe = NewPipe(); _server = ServeAsync(pipe);
         _refreshLoop = RefreshAsync();

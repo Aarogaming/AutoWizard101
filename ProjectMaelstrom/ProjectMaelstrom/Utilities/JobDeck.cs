@@ -179,6 +179,8 @@ internal sealed class JobDeckService : IAsyncDisposable
     private readonly FileStream _lease;
     private JobDeckState _state;
     private OperationTicket? _active;
+    private readonly ProjectMaelstrom.Data.CardFactRefresh? _factRefresh;
+    private CancellationTokenSource? _reading;
     private Task _completion = Task.CompletedTask;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Task _loop;
@@ -189,8 +191,10 @@ internal sealed class JobDeckService : IAsyncDisposable
     // and never resumes them, so the first write after a restart is gated by ordinary freshness.
     private DateTime? _writeReleasedUtc;
     internal JobDeckService(string dataRoot, OperationScheduler scheduler, IEnumerable<JobRoutine> registry,
-        JobDeckDocument initial, Func<JobFacts?>? observe = null, Func<DateTime>? now = null)
+        JobDeckDocument initial, Func<JobFacts?>? observe = null, Func<DateTime>? now = null,
+        ProjectMaelstrom.Data.CardFactRefresh? factRefresh = null)
     {
+        _factRefresh = factRefresh;
         _scheduler = scheduler; _registry = registry.Select(r => r with { Facts = JobFactCatalog.Freeze(r.Facts) }).ToDictionary(r => r.Info.Id, StringComparer.Ordinal);
         _observe = observe ?? (() => null); _now = now ?? (() => DateTime.UtcNow);
         var folder = Path.Combine(dataRoot, "job-decks"); Directory.CreateDirectory(folder);
@@ -225,7 +229,7 @@ internal sealed class JobDeckService : IAsyncDisposable
                 StringComparer.Ordinal));
     internal JobFacts? Facts => _observe() is { } facts ? JobDeckRules.Copy(facts) : null;
     internal JobDeckState State { get { lock (_gate) return JobDeckRules.Copy(_state); } }
-    internal bool IsBusy { get { lock (_gate) return _active != null; } }
+    internal bool IsBusy { get { lock (_gate) return _active != null || _reading != null; } }
     internal Task DrainAsync() { lock (_gate) return _completion; }
     internal void RefreshEligibility()
     {
@@ -244,10 +248,11 @@ internal sealed class JobDeckService : IAsyncDisposable
         if ((card.Conditions?.Length ?? 0) == 0 && (card.Filters?.Length ?? 0) == 0) return window;
         return window is not null && observed?.TargetId == window.TargetId ? observed : null;
     }
-    private IEnumerable<JobEligibility> Evaluate(JobFacts? facts)
+    private IEnumerable<JobEligibility> Evaluate(JobFacts? facts, bool scheduleRefresh = false, string? selected = null)
     {
         foreach (var card in _state.Deck.Cards.OrderBy(c => c.Priority))
         {
+            if (selected != null && card.Id != selected) continue;
             var routine = _registry[card.RoutineId];
             var info = routine.Info;
             var evidence = card.InDeck && info.Available ? AdmissionFacts(routine, card, facts) : null;
@@ -256,8 +261,21 @@ internal sealed class JobDeckService : IAsyncDisposable
                 progress.Completed >= card.Runs ? "All copies completed." : progress.Attempts >= card.AttemptLimit ? "Attempt limit reached." :
                 card.AfterCard is { } predecessor && _state.Progress.GetValueOrDefault(predecessor, new()).ResolutionCount <= progress.ResolutionCount
                     ? "Waiting for the preceding card to complete." :
-                progress.LastAttemptUtc is { } last && _now() - last < TimeSpan.FromSeconds(card.CooldownSeconds) ? "Cooling down." :
-                JobDeckRules.FactBlock(card, _state.Deck.GameId, evidence, _now(), routine.WritesGame(card), routine.Facts,
+                progress.LastAttemptUtc is { } last && _now() - last < TimeSpan.FromSeconds(card.CooldownSeconds) ? "Cooling down." : null;
+            if (reason == null && _factRefresh is { } refresh && refresh.Supports(_state.Deck.GameId))
+            {
+                var plan = refresh.Plan(card, _state.Deck.GameId, evidence?.TargetId ?? "", routine.Facts);
+                if (plan.Needed)
+                {
+                    if (scheduleRefresh && evidence?.GameId == _state.Deck.GameId && !string.IsNullOrWhiteSpace(evidence.TargetId))
+                    {
+                        BeginRefresh(card.Id, evidence.TargetId, plan);
+                        yield break;
+                    }
+                    reason = "Waiting for adapter observations.";
+                }
+            }
+            reason ??= JobDeckRules.FactBlock(card, _state.Deck.GameId, evidence, _now(), routine.WritesGame(card), routine.Facts,
                     routine.WritesGame(card) ? _writeReleasedUtc : null) ?? routine.Eligibility?.Invoke(card, evidence);
             yield return new(card.Id, reason is null, reason ?? "Ready");
         }
@@ -287,7 +305,7 @@ internal sealed class JobDeckService : IAsyncDisposable
     private void CheckEditable(long revision)
     {
         ObjectDisposedException.ThrowIf(_closed, this);
-        if (_storageFailed || _active != null || _continuous || _state.PendingRunRequest != null || revision != _state.Revision)
+        if (_reading != null || _storageFailed || _active != null || _continuous || _state.PendingRunRequest != null || revision != _state.Revision)
             throw new InvalidOperationException("Stop the deck and reload its current revision before editing or resetting.");
     }
     internal JobDeckState Start(string requestId, bool continuous, long? expectedRevision = null)
@@ -311,7 +329,7 @@ internal sealed class JobDeckService : IAsyncDisposable
             if (expectedRevision is { } revision && revision != _state.Revision)
                 throw new InvalidOperationException("The deck changed. Review its current cards before starting.");
             if ((_state.RunRequests?.Length ?? 0) >= 1024) throw new InvalidOperationException("This deck session reached its request-history limit. Archive its saved state before creating a new session.");
-            if (_storageFailed || _active != null || _continuous || _state.PendingRunRequest != null) throw new InvalidOperationException("The deck is busy or its storage needs attention.");
+            if (_reading != null || _storageFailed || _active != null || _continuous || _state.PendingRunRequest != null) throw new InvalidOperationException("The deck is busy or its storage needs attention.");
             if ((_state.Deck.AttemptLimit > 0 && _state.Progress.Values.Sum(p => p.Attempts) >= _state.Deck.AttemptLimit) ||
                 (_state.DeadlineUtc is { } deadline && _now() >= deadline))
             { Save(_state with { Status = "BudgetReached" }); return State; }
@@ -330,16 +348,17 @@ internal sealed class JobDeckService : IAsyncDisposable
             Advance(cardId, targetId); return State;
         }
     }
-    private void Advance(string? cardId = null, string? targetId = null)
+    private void Advance(string? cardId = null, string? targetId = null, Func<bool>? stillCurrent = null)
     {
-        if (_active != null || _storageFailed || _closed) return;
+        if (_reading != null || _active != null || _storageFailed || _closed) return;
         var deadline = _state.DeadlineUtc;
         if ((deadline is { } end && _now() >= end) ||
             (_state.Deck.AttemptLimit > 0 && _state.Progress.Values.Sum(p => p.Attempts) >= _state.Deck.AttemptLimit))
         { _continuous = false; Save(_state with { Status = "BudgetReached" }); return; }
         var facts = _observe();
-        var next = Evaluate(facts).FirstOrDefault(e => e.Ready && (cardId == null || e.CardId == cardId) &&
+        var next = Evaluate(facts, cardId == null, cardId).FirstOrDefault(e => e.Ready &&
             (targetId == null || facts?.TargetId == targetId));
+        if (_reading != null) return;
         if (next is null)
         {
             var remaining = _state.Deck.Cards.Where(c => c.InDeck).Any(c =>
@@ -354,6 +373,8 @@ internal sealed class JobDeckService : IAsyncDisposable
         var card = _state.Deck.Cards.Single(c => c.Id == next.CardId);
         var routine = _registry[card.RoutineId];
         facts = AdmissionFacts(routine, card, facts);
+        if (stillCurrent == null && _factRefresh?.Supports(_state.Deck.GameId) == true && facts != null)
+            stillCurrent = _factRefresh.Plan(card, _state.Deck.GameId, facts.TargetId, routine.Facts).Current;
         var progress = _state.Progress.GetValueOrDefault(card.Id, new());
         try
         {
@@ -386,7 +407,7 @@ internal sealed class JobDeckService : IAsyncDisposable
                 var latest = AdmissionFacts(routine, card, _observe());
                 var blocked = JobDeckRules.FactBlock(card, _state.Deck.GameId, latest, _now(), routine.WritesGame(card), routine.Facts,
                     writeFloor) ?? routine.Eligibility?.Invoke(card, latest);
-                if (blocked != null || targetId != null && latest?.TargetId != targetId || routine.WritesGame(card) && (latest?.TargetId != facts?.TargetId ||
+                if (stillCurrent?.Invoke() == false || blocked != null || targetId != null && latest?.TargetId != targetId || routine.WritesGame(card) && (latest?.TargetId != facts?.TargetId ||
                     (latest?.WizardSubject is not null || facts?.WizardSubject is not null) &&
                     !W101WizardFacts.SameSubject(latest?.WizardSubject, facts?.WizardSubject)))
                     return new(OperationState.Failed, blocked ?? "Selected target changed while queued.", [admission]);
@@ -445,6 +466,44 @@ internal sealed class JobDeckService : IAsyncDisposable
             catch (UnauthorizedAccessException) { }
         }
     }
+    private void BeginRefresh(string cardId, string targetId, ProjectMaelstrom.Data.CardFactRefresh.RefreshPlan plan)
+    {
+        var reading = new CancellationTokenSource();
+        Save(_state with { Status = "Observing" });
+        _reading = reading;
+        _completion = Task.Run(async () =>
+        {
+            using (reading)
+            {
+                bool fresh = false;
+                string? error = null;
+                try { fresh = await plan.ReadAsync(reading.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (reading.IsCancellationRequested) { }
+                catch (Exception ex) { error = ex.Message; }
+                Task? dispatched = null;
+                lock (_gate)
+                {
+                    if (_reading != reading || _closed) return;
+                    _reading = null;
+                    if (fresh && plan.Current())
+                    {
+                        Advance(cardId, targetId, plan.Current);
+                        if (_active != null) dispatched = _completion;
+                    }
+                    else Save(_state with { Status = _continuous ? "Waiting" : "Deferred", Error = error });
+                }
+                if (dispatched != null) await dispatched.ConfigureAwait(false);
+            }
+        });
+    }
+
+    private void CancelRefresh()
+    {
+        var reading = _reading;
+        _reading = null;
+        if (reading != null) _ = reading.CancelAsync();
+    }
+
     internal void ReleaseObservationRequest(string requestId)
     {
         lock (_gate)
@@ -457,6 +516,7 @@ internal sealed class JobDeckService : IAsyncDisposable
         lock (_gate)
         {
             if (_state.Status == "Stopping" || _storageFailed) return State;
+            CancelRefresh();
             _continuous = false;
             Save(_state with { Status = _active is null ? "Paused" : "Pausing", PendingRunRequest = null });
             return State;
@@ -466,7 +526,7 @@ internal sealed class JobDeckService : IAsyncDisposable
     {
         lock (_gate)
         {
-            _continuous = false; _active?.Cancel();
+            CancelRefresh(); _continuous = false; _active?.Cancel();
             Save(_state with { Status = _storageFailed ? _state.Status : _active is null ? "Paused" : "Stopping", PendingRunRequest = null });
             return State;
         }
@@ -484,7 +544,7 @@ internal sealed class JobDeckService : IAsyncDisposable
         }
         catch
         {
-            _storageFailed = true; _continuous = false; _active?.Cancel();
+            _storageFailed = true; CancelRefresh(); _continuous = false; _active?.Cancel();
             _state = _state with { RecoveryRequired = true, Status = "StorageError", Error = "Deck state could not be saved. Dispatch is blocked; preserve operation receipts and repair storage before reopening." };
             throw;
         }
@@ -501,6 +561,12 @@ internal sealed class JobDeckService : IAsyncDisposable
                     // The deck deadline still blocks admission of another card.
                     if (_active is { Request.TimeoutSeconds: > 0 } active && _state.DeadlineUtc is { } deadline && _now() >= deadline)
                     { _continuous = false; active.Cancel(); }
+                    if (_reading != null && _state.DeadlineUtc is { } limit && _now() >= limit)
+                    {
+                        CancelRefresh();
+                        _continuous = false;
+                        Save(_state with { Status = "BudgetReached" });
+                    }
                     AdvanceContinuous();
                 }
         }
@@ -514,7 +580,7 @@ internal sealed class JobDeckService : IAsyncDisposable
     }
     public async ValueTask DisposeAsync()
     {
-        lock (_gate) { _closed = true; _continuous = false; _active?.Cancel(); _lifetime.Cancel(); }
+        lock (_gate) { _closed = true; CancelRefresh(); _continuous = false; _active?.Cancel(); _lifetime.Cancel(); }
         try { await _loop.ConfigureAwait(false); await _completion.ConfigureAwait(false); }
         finally { _lease.Dispose(); _lifetime.Dispose(); }
     }

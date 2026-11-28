@@ -8,6 +8,45 @@ internal sealed class CardFactRefresh(MaelstromDataHub hub,
     IReadOnlyDictionary<(string Game, string Producer), Func<string, string[], CancellationToken, Task>> providers,
     Func<DateTime> now)
 {
+    internal bool Supports(string game) => providers.Keys.Any(key => key.Game == game);
+
+    internal sealed record RefreshPlan(bool Needed, Func<CancellationToken, Task<bool>> ReadAsync, Func<bool> Current);
+
+    internal RefreshPlan Plan(JobCardSpec card, string game, string targetId, IReadOnlyList<JobFactDefinition>? definitions)
+    {
+        var original = hub.Borrow();
+        var dependencies = (card.Conditions ?? []).Select(c => c.Fact)
+            .Concat((card.Filters ?? []).Select(f => f.Fact)).Concat(card.DataRequests ?? [])
+            .Select(id => JobFactCatalog.Find(id, definitions) ?? throw new InvalidDataException($"Unknown fact {id}."))
+            .DistinctBy(d => d.Id).ToArray();
+        bool Current(DataBorrow view, JobFactDefinition d) =>
+            !view.Loading && view.TransitionEpoch == original.TransitionEpoch &&
+            view.LatestFactsEpoch == original.TransitionEpoch && view.LatestFacts is { } facts &&
+            facts.GameId == game && facts.TargetId == targetId && facts.ObservedUtc <= now() &&
+            now() - facts.ObservedUtc <= TimeSpan.FromSeconds(Math.Min(2, d.FreshnessSeconds)) &&
+            facts.Values.TryGetValue(d.Id, out var value) && JobFactCatalog.ValueMatches(d.Id, value, definitions);
+        bool AllCurrent()
+        {
+            var view = hub.Borrow();
+            return dependencies.All(d => Current(view, d));
+        }
+        var groups = dependencies.Where(d => !Current(original, d)).GroupBy(d => d.Producer).ToArray();
+        async Task<bool> ReadAsync(CancellationToken token)
+        {
+            foreach (var group in groups)
+            {
+                token.ThrowIfCancellationRequested();
+                var view = hub.Borrow();
+                if (view.Loading || view.TransitionEpoch != original.TransitionEpoch ||
+                    !providers.TryGetValue((game, group.Key), out var refresh)) return false;
+                await refresh(targetId, group.Select(d => d.Id).ToArray(), token).WaitAsync(token).ConfigureAwait(false);
+            }
+            token.ThrowIfCancellationRequested();
+            return AllCurrent();
+        }
+        return new(groups.Length > 0, ReadAsync, AllCurrent);
+    }
+
     internal async Task<JobDeckState> ResumeAsync(JobDeckService deck, string cardId, string targetId,
         IReadOnlyList<JobFactDefinition> definitions, CancellationToken token)
     {
@@ -19,26 +58,8 @@ internal sealed class CardFactRefresh(MaelstromDataHub hub,
         if (reserved.PendingRunRequest != request) return reserved;
         try
         {
-            var original = hub.Borrow();
-            var dependencies = (card.Conditions ?? []).Select(c => c.Fact)
-                .Concat((card.Filters ?? []).Select(f => f.Fact)).Concat(card.DataRequests ?? [])
-                .Select(id => JobFactCatalog.Find(id, definitions) ?? throw new InvalidDataException($"Unknown fact {id}."))
-                .DistinctBy(d => d.Id).ToArray();
-            bool Current(DataBorrow view, JobFactDefinition definition) =>
-                !view.Loading && view.TransitionEpoch == original.TransitionEpoch &&
-                view.LatestFactsEpoch == original.TransitionEpoch && view.LatestFacts is { } facts &&
-                facts.GameId == game && facts.TargetId == targetId && facts.ObservedUtc <= now() &&
-                now() - facts.ObservedUtc <= TimeSpan.FromSeconds(Math.Min(2, definition.FreshnessSeconds)) &&
-                facts.Values.TryGetValue(definition.Id, out var value) && JobFactCatalog.ValueMatches(definition.Id, value, definitions);
-            foreach (var group in dependencies.Where(d => !Current(original, d)).GroupBy(d => d.Producer))
-            {
-                token.ThrowIfCancellationRequested();
-                if (original.Loading || !providers.TryGetValue((game, group.Key), out var refresh)) break;
-                await refresh(targetId, group.Select(d => d.Id).ToArray(), token).ConfigureAwait(false);
-            }
-            token.ThrowIfCancellationRequested();
-            var latest = hub.Borrow();
-            if (dependencies.All(d => Current(latest, d)) && !latest.Loading && latest.TransitionEpoch == original.TransitionEpoch)
+            var plan = Plan(card, game, targetId, definitions);
+            if (await plan.ReadAsync(token).ConfigureAwait(false))
                 return deck.CompleteReservedStart(request, reserved.Revision, false, cardId, targetId);
         }
         finally { deck.ReleaseObservationRequest(request); }
