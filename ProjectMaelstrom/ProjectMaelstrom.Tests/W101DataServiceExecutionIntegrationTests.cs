@@ -1661,6 +1661,65 @@ public sealed class W101DataServiceExecutionIntegrationTests : IDisposable
         Assert.Equal("silver-chest-solved-and-collected", chestOut.Message);
     }
 
+    [Fact]
+    public async Task HousingGardenCirclePlannerBuildsSingleLayer68UltraKingParsleyAnd66MarginSetups()
+    {
+        var hub = new MaelstromDataHub();
+        var router = new MaelstromCapabilityRouter(hub);
+
+        // 1. Modern Single-Layer Advanced-Movement 68-plot setup for Ultra King Parsley with center Garden Gnome anchor
+        var res68 = await router.DispatchAsync(
+            new CapabilityRequest(
+                "housing.plan-garden-circle",
+                CombatTurnRequestJson: JsonSerializer.Serialize(new
+                {
+                    preset = "CenterTarget68",
+                    crop = "UltraKingParsley",
+                    method = "SingleLayerAdvancedMovement",
+                    center = new[] { 10.0, 20.0, 5.0 },
+                    center_target_item = "Garden Gnome",
+                })));
+        Assert.True(res68.Executed);
+        string json68 = Assert.IsType<string>(res68.Payload);
+        using (var doc68 = JsonDocument.Parse(json68))
+        {
+            var root = doc68.RootElement;
+            Assert.False(root.GetProperty("blocked_by_crown_guard").GetBoolean());
+            Assert.Equal(68, root.GetProperty("target_plot_count").GetInt32());
+            Assert.True(root.GetProperty("leaves_center_target_open").GetBoolean());
+            Assert.Equal("Garden Gnome", root.GetProperty("center_target_item").GetString());
+            Assert.Equal(5.0, root.GetProperty("single_layer_flat_z").GetDouble());
+            Assert.True(root.GetProperty("effective_max_radius").GetDouble() < 25.0);
+
+            foreach (var slot in root.GetProperty("slots").EnumerateArray())
+            {
+                double r = slot.GetProperty("radius_from_center").GetDouble();
+                double z = slot.GetProperty("position")[2].GetDouble();
+                Assert.True(r >= 3.0 && r < 25.0);
+                Assert.Equal(5.0, z, precision: 5);
+            }
+        }
+
+        // 2. Symmetric 66-plot Couch Potatoes margin setup + Crown prompt block
+        var res66 = await router.DispatchAsync(
+            new CapabilityRequest(
+                "housing.plan-garden-circle",
+                CombatTurnRequestJson: JsonSerializer.Serialize(new
+                {
+                    preset = "Symmetric66",
+                    crop = "CouchPotatoes",
+                    method = "SingleLayerAdvancedMovement",
+                })));
+        Assert.True(res66.Executed);
+        string json66 = Assert.IsType<string>(res66.Payload);
+        using (var doc66 = JsonDocument.Parse(json66))
+        {
+            var root = doc66.RootElement;
+            Assert.Equal(66, root.GetProperty("target_plot_count").GetInt32());
+            Assert.True(root.GetProperty("effective_max_radius").GetDouble() <= 23.0);
+        }
+    }
+
     public void Dispose()
     {
         try

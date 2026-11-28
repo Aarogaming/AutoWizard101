@@ -273,6 +273,10 @@ internal sealed class MaelstromCapabilityRouter
             (req, borrow, _, _) => Task.FromResult(RouteMinigameEvaluate(req, borrow)));
 
         Registry.Register(
+            new("housing.plan-garden-circle", "Housing", false, "Plan Single-Layer Advanced-Movement 69/68/66/60/56 Circle Garden setups (center target anchor, tucked Likes, Enchanted Soil) via Rust FFI."),
+            (req, borrow, _, _) => Task.FromResult(RoutePlanGardenCircle(req, borrow)));
+
+        Registry.Register(
             new("learn.distill-demonstration", "Learning", false, "Distill a recorded human walkthrough demonstration into Repeatable Tier-1 world_topology.json corridors/anchors and SpellbookCards."),
             (req, borrow, _, _) => Task.FromResult(RouteDistillDemonstration(req, borrow)));
 
@@ -719,6 +723,24 @@ internal sealed class MaelstromCapabilityRouter
             });
         }
         return new(ok, req.Capability, ok ? "evaluated-minigame-step" : "minigame-eval-failed", _hub.Borrow(), decJson);
+    }
+
+    private CapabilityOutcome RoutePlanGardenCircle(CapabilityRequest req, DataBorrow borrow)
+    {
+        string reqJson = string.IsNullOrWhiteSpace(req.CombatTurnRequestJson) ? "{}" : req.CombatTurnRequestJson;
+        string planJson = MaelstromRustBridge.PlanGardenCircleJson(reqJson);
+        bool ok = !string.IsNullOrWhiteSpace(planJson) && !planJson.Contains("\"error\"", StringComparison.Ordinal);
+        if (ok)
+        {
+            _hub.PublishActions(a => a with
+            {
+                LastReceiptAction = req.Capability,
+                LastReceiptAccepted = true,
+                LastReceiptReleased = true,
+                LastReceiptSummary = "planned-garden-circle",
+            });
+        }
+        return new(ok, req.Capability, ok ? "planned-garden-circle" : "garden-circle-plan-failed", _hub.Borrow(), planJson);
     }
 
     private static string? TryGetJsonVariantKind(string json)

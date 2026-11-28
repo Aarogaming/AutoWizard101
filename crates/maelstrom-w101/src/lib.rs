@@ -32,6 +32,7 @@ pub mod dungeon_instance_conductor;
 pub mod encounter_reactions;
 pub mod fishing_domain;
 pub mod fishing_session_orchestrator;
+pub mod garden_circle_builder;
 pub mod gardening_session_orchestrator;
 pub mod intent_decomposer;
 pub mod inventory_manager;

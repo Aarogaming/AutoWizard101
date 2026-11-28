@@ -1550,6 +1550,45 @@ pub unsafe extern "C" fn maelstrom_evaluate_minigame_json(
         .unwrap_or(std::ptr::null_mut())
 }
 
+fn plan_garden_circle_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::garden_circle_builder::{
+        build_garden_circle_plan, GardenCirclePlanRequest,
+    };
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let req: GardenCirclePlanRequest = if let Some(inner) = val.get("request") {
+        serde_json::from_value(inner.clone()).map_err(|e| e.to_string())?
+    } else {
+        serde_json::from_value(val).map_err(|e| e.to_string())?
+    };
+    let plan = build_garden_circle_plan(&req);
+    serde_json::to_string(&plan).map_err(|e| e.to_string())
+}
+
+/// Plans a Single-Layer Advanced-Movement Circle Garden (`69`, `68` center-target, `66`, `60`, `56`)
+/// over JSON (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_plan_garden_circle_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match plan_garden_circle_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 fn distill_demonstration_from_json(raw: &str) -> Result<String, String> {
     use maelstrom_w101::demonstration_pack_distiller::{
         distill_demonstration, DemonstrationDistillRequest,
