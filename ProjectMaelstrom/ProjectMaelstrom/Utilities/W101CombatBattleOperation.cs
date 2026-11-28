@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ProjectMaelstrom.Data;
 
 namespace ProjectMaelstrom.Utilities;
 
@@ -82,6 +83,13 @@ internal static class W101CombatBattleOperation
 
         try
         {
+            runtime.Hub?.PublishContext(c => c with { InCombat = true });
+            runtime.Hub?.PublishActions(a => a with
+            {
+                ActiveOperationId = context.Request.Id,
+                ActiveActionKind = Id,
+                ActiveTargetId = target.ProcessId.ToString(),
+            });
             for (var number = 1; number <= limits.MaximumTurns; number++)
             {
                 token.ThrowIfCancellationRequested();
@@ -247,6 +255,21 @@ internal static class W101CombatBattleOperation
         }
         else if (recovery is not null && state == OperationState.Completed)
         { state = OperationState.Interrupted; reason = "combat-finalization-context-unverified"; }
+        runtime.Hub?.PublishContext(c => c with
+        {
+            InCombat = !victoryObserved && state != OperationState.Completed && c.InCombat,
+        });
+        runtime.Hub?.PublishActions(a => a with
+        {
+            ActiveOperationId = null,
+            ActiveActionKind = null,
+            ActiveTargetId = null,
+            LastReceiptId = context.Request.Id,
+            LastReceiptAction = Id,
+            LastReceiptAccepted = state == OperationState.Completed,
+            LastReceiptReleased = cleanupConfirmed,
+            LastReceiptSummary = reason,
+        });
         GameExperiments.WriteAtomic(report, new
         {
             schemaVersion = 3,

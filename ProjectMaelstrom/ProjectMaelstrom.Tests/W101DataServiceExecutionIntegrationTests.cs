@@ -562,6 +562,85 @@ public sealed class W101DataServiceExecutionIntegrationTests : IDisposable
         Assert.Contains("Registered Capabilities:", diag);
     }
 
+    [Fact]
+    public async Task CombatBattleAndTurnOperationsPublishCombatContextAndActionsToDataHub()
+    {
+        using var hub = new MaelstromDataHub();
+        var observedTopics = new List<DataTopic>();
+        using var sub = hub.SubscribeTopics(DataTopic.Context | DataTopic.Actions, ev => observedTopics.Add(ev.ChangedTopics));
+
+        await using var scheduler = new OperationScheduler(_tempDir, Path.Combine(_tempDir, "locks-combat-hub"));
+        long baseUtc = new DateTime(2026, 11, 27, 12, 0, 0, DateTimeKind.Utc).Ticks;
+        double clock = 3000.0;
+        int readCall = 0;
+
+        var controls = new[]
+        {
+            new W101CombatControl("c-self", "wizard-1", W101CombatControlRole.Self, new RectangleF(0.10f, 0.80f, 0.08f, 0.08f), Enabled: true, Alive: true),
+            new W101CombatControl("c-card", "card-meteor", W101CombatControlRole.Card, new RectangleF(0.35f, 0.72f, 0.10f, 0.12f), Enabled: true),
+        };
+
+        var runtime = new W101CombatTurnRuntime(
+            _ => true,
+            () => 1u,
+            (_, _) => true,
+            (_, target, _, _) =>
+            {
+                readCall++;
+                clock += 150.0;
+                long obsTicks = baseUtc + (long)(clock * TimeSpan.TicksPerMillisecond);
+                if (readCall <= 2)
+                {
+                    return Task.FromResult(new W101CombatSnapshot(
+                        $"snap-{readCall}",
+                        target,
+                        "duel-101",
+                        Round: 1,
+                        "1280x720",
+                        obsTicks,
+                        W101CombatPhase.Planning,
+                        controls,
+                        CleanupConfirmed: true,
+                        PlayerSubjectId: "wizard-1"));
+                }
+                return Task.FromResult(new W101CombatSnapshot(
+                    $"snap-{readCall}",
+                    target,
+                    "duel-101",
+                    Round: 1,
+                    "1280x720",
+                    obsTicks,
+                    W101CombatPhase.Victory,
+                    controls,
+                    CleanupConfirmed: true,
+                    PlayerSubjectId: "wizard-1",
+                    ActionObserved: new W101CombatActionObservation(1, "wizard-1", W101CombatActionOutcome.SpellCast, "card-meteor", null, obsTicks)));
+            },
+            (snap, _) => Task.FromResult<W101CombatTurnPlan?>(
+                new W101CombatTurnPlan(snap.Id, W101CombatPlanKind.Card, "card-meteor", Rationale: "cast-aoe")),
+            (action, _, ready, _) =>
+            {
+                Assert.True(ready());
+                clock += 40.0;
+                return Task.FromResult(new RoutineReceipt(action.ProposalId, action.ActionId, clock, Accepted: true, InputReleased: true));
+            },
+            () => clock,
+            () => baseUtc + (long)(clock * TimeSpan.TicksPerMillisecond),
+            (_, _) => { clock += 10.0; return Task.CompletedTask; },
+            Hub: hub);
+
+        var job = W101CombatBattleOperation.Prepare(_target, enableCombatActions: true, runtime, new W101CombatBattleLimits(MaximumTurns: 2));
+        var outcome = await scheduler.Submit(job.Request, job.Execute).Completion;
+        Assert.Equal(OperationState.Completed, outcome.State);
+
+        var borrow = hub.Borrow();
+        Assert.Contains(DataTopic.Context, observedTopics);
+        Assert.Contains(DataTopic.Actions, observedTopics);
+        Assert.False(borrow.ContextDomain?.InCombat ?? true);
+        Assert.Equal(W101CombatBattleOperation.Id, borrow.ActionsDomain?.LastReceiptAction);
+        Assert.True(borrow.ActionsDomain?.LastReceiptAccepted);
+    }
+
     public void Dispose()
     {
         try

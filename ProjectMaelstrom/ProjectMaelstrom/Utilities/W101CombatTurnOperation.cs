@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using ProjectMaelstrom.Data;
 
 namespace ProjectMaelstrom.Utilities;
 
@@ -53,7 +54,8 @@ internal sealed record W101CombatTurnRuntime(Func<WizwalkerTarget, bool> IsCurre
     Func<W101CombatDispatch, OperationContext, Func<bool>, CancellationToken, Task<RoutineReceipt>> Dispatch,
     Func<double> Clock, Func<long> UtcTicks, Func<int, CancellationToken, Task> Delay,
     Func<CancellationToken, Task<bool>>? Resume = null,
-    Func<W101CombatSnapshot, bool>? CanRecoverWithoutPlan = null);
+    Func<W101CombatSnapshot, bool>? CanRecoverWithoutPlan = null,
+    MaelstromDataHub? Hub = null);
 
 /// <summary>One bounded, observed combat turn under the existing scheduler/control owner.
 /// The caller must qualify the observation, planner and input bindings independently.
@@ -152,6 +154,16 @@ internal static class W101CombatTurnOperation
             var proposal = await runtime.Plan(Freeze(read), token).ConfigureAwait(false);
             RequireReady();
             if (proposal is not null) ValidatePlan(proposal, read);
+            if (proposal is not null)
+            {
+                runtime.Hub?.PublishContext(c => c with { InCombat = true });
+                runtime.Hub?.PublishActions(a => a with
+                {
+                    ActiveOperationId = context.Request.Id,
+                    ActiveActionKind = $"{Id}:{proposal.Kind}",
+                    ActiveTargetId = proposal.TargetSubjectId ?? proposal.ControlSubjectId,
+                });
+            }
             return proposal;
         }
         async Task<W101CombatSnapshot> ReadAsync()
@@ -408,6 +420,21 @@ internal static class W101CombatTurnOperation
             reason = "combat-action-outcome-unverified";
         var cleanup = context.Input?.RecoveryRequired != true;
         var outcomeUnverified = dispatches > 0 && !complete;
+        runtime.Hub?.PublishContext(c => c with
+        {
+            InCombat = !victoryObserved && c.InCombat,
+        });
+        runtime.Hub?.PublishActions(a => a with
+        {
+            ActiveOperationId = null,
+            ActiveActionKind = null,
+            ActiveTargetId = null,
+            LastReceiptId = context.Request.Id,
+            LastReceiptAction = Id,
+            LastReceiptAccepted = complete,
+            LastReceiptReleased = cleanup,
+            LastReceiptSummary = reason,
+        });
         GameExperiments.WriteAtomic(report, new
         {
             schemaVersion = 2,
