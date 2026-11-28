@@ -10,15 +10,10 @@ internal static class W101CombatHandPlacement
 {
     internal static W101VisibleHand Read(Bitmap image, bool advisory = false, int? observedCount = null, bool readPrompt = false)
     {
-        var width = W101CombatHandAnchors.ReferenceWidth;
-        var height = (int)Math.Round((double)image.Height * width / image.Width);
-        if (height is < 540 or > 970) return new("unsupported-capture-aspect", 0, []);
-        using var scaled = new Bitmap(width, height);
-        using (var graphics = Graphics.FromImage(scaled))
-        {
-            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-            graphics.DrawImage(image, new Rectangle(0, 0, width, height));
-        }
+        using var scaled = ReferenceFrame(image);
+        if (scaled is null) return new("unsupported-capture-aspect", 0, []);
+        var width = scaled.Width;
+        var height = scaled.Height;
         var hand = Locate(scaled, W101CombatHandAnchors.Read(scaled, advisory), advisory, observedCount);
         Rectangle ToSource(Rectangle bounds) => Rectangle.FromLTRB(
             Scale(bounds.Left, image.Width, width), Scale(bounds.Top, image.Height, height),
@@ -31,6 +26,21 @@ internal static class W101CombatHandPlacement
             Flee = hand.Flee is { } flee ? ToSource(flee) : null,
             HoverPreview = hand.HoverPreview is { } preview ? ToSource(preview) : null
         };
+    }
+
+    /// <summary>Caller-owned center band at the coach's reference scale, covering the clock and instruction.</summary>
+    internal static Bitmap? RecordingControlBand(Bitmap image) => ReferenceFrame(image, bandHeight: 200);
+
+    private static Bitmap? ReferenceFrame(Bitmap image, int? bandHeight = null)
+    {
+        const int width = W101CombatHandAnchors.ReferenceWidth;
+        int height = (int)Math.Round((double)image.Height * width / image.Width);
+        if (height is < 540 or > 970) return null;
+        var frame = new Bitmap(width, bandHeight ?? height);
+        using var graphics = Graphics.FromImage(frame);
+        graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+        graphics.DrawImage(image, new Rectangle(0, -(height - frame.Height) / 2, width, height));
+        return frame;
     }
 
     private static int Scale(int position, int native, int measured) => (int)Math.Round((double)position * native / measured);

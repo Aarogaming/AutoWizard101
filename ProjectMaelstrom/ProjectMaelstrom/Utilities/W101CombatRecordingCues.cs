@@ -19,6 +19,7 @@ internal sealed class W101CombatRecordingCues : IDisposable
         if (image.Width < 900 || image.Height < 500) return W101RecordingScene.Unknown;
         bool hasRails = HasExperienceFrame(image);
         if (hasRails && HasSpellbook(image)) return W101RecordingScene.Overworld;
+        token.ThrowIfCancellationRequested();
         if (await HasPlanningControlsAsync(image, token).ConfigureAwait(false)) return W101RecordingScene.Planning;
 
         // Quest dialogue can cover the progress bar at victory. The returning spellbook and
@@ -36,11 +37,41 @@ internal sealed class W101CombatRecordingCues : IDisposable
     {
         var pass = SavedFrameSearch.ProjectRegion(new NormalizedRect(.365, .561, .078, .076), image.Size);
         var flee = SavedFrameSearch.ProjectRegion(new NormalizedRect(.558, .561, .078, .076), image.Size);
-        if (!HasWord(await MaelstromVision.ReadTextRegionAsync(image, pass, 2, token, pixels => PetDanceMenuOcrContrast.Apply(pixels, PetDanceTextContrast.YellowText), 8).ConfigureAwait(false), "PASS") &&
-            !HasWord(await MaelstromVision.ReadTextRegionAsync(image, pass, 2, token, whitePadding: 8).ConfigureAwait(false), "PASS"))
-            return false;
-        return HasWord(await MaelstromVision.ReadTextRegionAsync(image, flee, 2, token, whitePadding: 8).ConfigureAwait(false), "FLEE") ||
+        bool hasPass = HasWord(await MaelstromVision.ReadTextRegionAsync(image, pass, 2, token, pixels => PetDanceMenuOcrContrast.Apply(pixels, PetDanceTextContrast.YellowText), 8).ConfigureAwait(false), "PASS") ||
+            HasWord(await MaelstromVision.ReadTextRegionAsync(image, pass, 2, token, whitePadding: 8).ConfigureAwait(false), "PASS");
+        async Task<bool> HasFleeAsync() =>
+            HasWord(await MaelstromVision.ReadTextRegionAsync(image, flee, 2, token, whitePadding: 8).ConfigureAwait(false), "FLEE") ||
             HasWord(await MaelstromVision.ReadTextRegionAsync(image, flee, 2, token, pixels => PetDanceMenuOcrContrast.Apply(pixels, PetDanceTextContrast.YellowText), 8).ConfigureAwait(false), "FLEE");
+        if (hasPass && await HasFleeAsync().ConfigureAwait(false)) return true;
+        using var band = W101CombatHandPlacement.RecordingControlBand(image);
+        if (band is null) return false;
+        var instruction = W101CombatHandAnchors.ReadRecordingInstruction(band);
+        if (instruction == W101RecordingInstruction.None) return false;
+        bool hasFooter = hasPass || await HasFleeAsync().ConfigureAwait(false);
+        if (instruction == W101RecordingInstruction.Recognized && hasFooter) return true;
+        if (instruction == W101RecordingInstruction.SelectionFragment && !hasFooter) return false;
+
+        // The planning clock is separate from the round number. A preview can cover both
+        // footer labels while enchantment targeting leaves the clock and instruction visible.
+        var clock = new Rectangle(band.Width / 2 - 42, band.Height / 2 - 94, 84, 52);
+        foreach (int scale in new[] { 1, 2 })
+        {
+            var words = await MaelstromVision.ReadTextRegionAsync(band, clock, scale, token, whitePadding: 8).ConfigureAwait(false);
+            if (HasPlanningClock(words, band.Size)) return true;
+        }
+        return false;
+    }
+
+    internal static bool HasPlanningClock(IReadOnlyList<PetDanceMenuWord> words, Size size)
+    {
+        if (words.Count != 1) return false;
+        var word = words[0];
+        float unit = size.Width / 1280f;
+        return word.Text.Length is 1 or 2 && word.Text.All(char.IsAsciiDigit) &&
+            int.TryParse(word.Text, out var seconds) && seconds is >= 0 and <= 30 &&
+            Math.Abs(word.Bounds.Left + word.Bounds.Width / 2 - size.Width / 2f) <= 6 * unit &&
+            Math.Abs(word.Bounds.Top + word.Bounds.Height / 2 - (size.Height / 2f - 68 * unit)) <= 7 * unit &&
+            word.Bounds.Height >= 24 * unit && word.Bounds.Height <= 39 * unit;
     }
 
     internal static bool HasVictoryBanner(IReadOnlyList<PetDanceMenuWord> words, Size size) =>

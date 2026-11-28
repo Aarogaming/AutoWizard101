@@ -6,6 +6,15 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-RECORDED-HOVER-ENTRY-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 44 focused native tests, all four saved fights, menu/loading and scale controls, two scheduled Rust coach comparisons, scoped formatting and analyzers. See docs/coordination/results/W101-RECORDED-HOVER-ENTRY-01.md.",
+      "owned_paths": ["docs/coordination/results/W101-RECORDED-HOVER-ENTRY-01.md", "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/Combat/planning-clock-and-footers.png"],
+      "notes": "Reuse root's W101-AUTOMATIC-COMBAT-RECORDER-01 and W101-COMBAT-HOVER-ADVISORY-01 ownership for the recorder, its tests and shared glyph/hand readers. Rehearse entry on saved hover-obscured planning hands, animation, menus and verified exits. Offline only."
+    },
+    {
       "task_id": "W101-RECORDED-EXIT-HUD-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",
