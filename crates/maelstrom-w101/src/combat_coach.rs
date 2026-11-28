@@ -68,6 +68,7 @@ pub struct CombatCoachView<'a> {
 pub enum CombatCoachTarget {
     Enemy(String),
     Caster(String),
+    Ally(String),
     AllEnemies,
 }
 
@@ -98,6 +99,8 @@ impl CombatCoachSuggestion {
                     && card.model.name == self.spell_name
             })
             && match &self.target {
+                // This snapshot has no party roster. Ally advice needs a fresh party review.
+                CombatCoachTarget::Ally(_) => false,
                 CombatCoachTarget::Caster(id) => id == &current.player.subject_id,
                 CombatCoachTarget::Enemy(id) => current.enemies.iter().any(|enemy| {
                     &enemy.subject_id == id
@@ -179,7 +182,7 @@ pub fn suggest_card(
         enemies: &snapshot.enemies,
         hand: &snapshot.hand,
     };
-    suggest(evaluator, &view, now_ms, Some(&snapshot.pips))
+    suggest(evaluator, &view, now_ms, Some(&snapshot.pips), None)
 }
 
 /// Evaluate a saved hand when only observed card enablement is known.
@@ -189,7 +192,25 @@ pub fn suggest_observed_card(
     snapshot: &CombatCoachView<'_>,
     now_ms: u64,
 ) -> Option<CombatCoachSuggestion> {
-    suggest(evaluator, snapshot, now_ms, None)
+    suggest(evaluator, snapshot, now_ms, None, None)
+}
+
+/// Review confirmed friendly targets in the same observed planning hand. The
+/// supplied slots identify cards whose observed effect permits a single ally.
+pub fn suggest_observed_party_card(
+    evaluator: &CombatTurnEvaluator,
+    snapshot: &CombatCoachView<'_>,
+    now_ms: u64,
+    allies: &[CombatCoachParticipant],
+    friendly_slots: &[usize],
+) -> Option<CombatCoachSuggestion> {
+    suggest(
+        evaluator,
+        snapshot,
+        now_ms,
+        None,
+        Some((allies, friendly_slots)),
+    )
 }
 
 fn suggest(
@@ -197,6 +218,7 @@ fn suggest(
     snapshot: &CombatCoachView<'_>,
     now_ms: u64,
     pips: Option<&CombatPips>,
+    party: Option<(&[CombatCoachParticipant], &[usize])>,
 ) -> Option<CombatCoachSuggestion> {
     let context = snapshot.context;
     let player = snapshot.player;
@@ -243,9 +265,27 @@ fn suggest(
         .map(|enemy| enemy.model.clone())
         .collect();
     enemies.sort_unstable_by_key(|enemy| enemy.pedestal_index);
-    let options = match pips {
-        Some(pips) => evaluator.evaluate_all_options(pips, &hand, &player.model, &enemies),
-        None => evaluator.evaluate_observed_options(&hand, &player.model, &enemies),
+    let options = match (party, pips) {
+        (Some((allies, slots)), _) => {
+            let mut seats = BTreeSet::from([player.model.pedestal_index]);
+            let mut ids = BTreeSet::from([player.subject_id.as_str()]);
+            ids.extend(snapshot.enemies.iter().map(|e| e.subject_id.as_str()));
+            ids.extend(snapshot.hand.iter().map(|c| c.subject_id.as_str()));
+            if allies.len() > 3
+                || allies.iter().any(|a| {
+                    !valid_participant(a)
+                        || !(4..=7).contains(&a.model.pedestal_index)
+                        || !seats.insert(a.model.pedestal_index)
+                        || !ids.insert(a.subject_id.as_str())
+                })
+            {
+                return None;
+            }
+            let models: Vec<_> = allies.iter().map(|ally| ally.model.clone()).collect();
+            evaluator.evaluate_party_pass_recovery(&hand, &player.model, &enemies, &models, slots)
+        }
+        (None, Some(pips)) => evaluator.evaluate_all_options(pips, &hand, &player.model, &enemies),
+        (None, None) => evaluator.evaluate_observed_options(&hand, &player.model, &enemies),
     };
     let top = options.into_iter().next()?;
     let CombatDecision::PlayCard {
@@ -268,6 +308,13 @@ fn suggest(
         .find(|card| card.model.slot_index == slot_index)?;
     let target = match card.model.card_type {
         SpellCardType::DamageAoE => CombatCoachTarget::AllEnemies,
+        SpellCardType::HealSelf if target_index != player.model.pedestal_index => {
+            let ally = party?
+                .0
+                .iter()
+                .find(|a| a.model.pedestal_index == target_index)?;
+            CombatCoachTarget::Ally(ally.subject_id.clone())
+        }
         SpellCardType::BladeSelf | SpellCardType::HealSelf | SpellCardType::ShieldSelf => {
             CombatCoachTarget::Caster(player.subject_id.clone())
         }

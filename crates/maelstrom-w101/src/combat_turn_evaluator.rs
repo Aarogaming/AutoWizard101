@@ -1240,6 +1240,55 @@ impl CombatTurnEvaluator {
         }
     }
 
+    fn heal_option(
+        card: &CombatCardCandidate,
+        recipient: &CombatantState,
+        total_cards: usize,
+        incoming_threat_pressure: f64,
+        label: &str,
+    ) -> ScoredCombatOption {
+        let health_ratio = recipient.health_ratio();
+        let missing_hp = (recipient.max_health - recipient.current_health).max(0.0);
+        let effective_heal = (card.heal_amount
+            + card
+                .periodic_self_heal
+                .as_ref()
+                .map_or(0.0, PeriodicEffect::average_tick))
+        .min(missing_hp);
+        let urgent_threshold = if incoming_threat_pressure >= 6.0 {
+            0.45
+        } else {
+            0.30
+        };
+        let score = if health_ratio < urgent_threshold && card.heal_amount > 0.0 {
+            50_000.0 + effective_heal
+        } else if health_ratio < 0.65 {
+            effective_heal * (1.0 - health_ratio) * 1.5 + incoming_threat_pressure * 25.0
+        } else {
+            // Paying for mostly overheal can consume every new pip indefinitely.
+            let overheal = (card.heal_amount - effective_heal).max(0.0);
+            let waste = if card.is_pip_free() { 0.0 } else { overheal };
+            (effective_heal - waste) * 0.1
+        };
+        ScoredCombatOption {
+            decision: CombatDecision::PlayCard {
+                slot_index: card.slot_index,
+                total_cards,
+                target_index: recipient.pedestal_index,
+                spell_name: card.name.clone(),
+                estimated_damage: 0.0,
+                is_lethal: false,
+            },
+            score,
+            rationale: format!(
+                "{label}: hp_ratio={health_ratio:.2}, effective_heal={effective_heal:.0}"
+            ),
+            survival_priority: SurvivalPriority::Ordinary,
+            enchant_slot_index: None,
+            enchant_name: None,
+        }
+    }
+
     /// Evaluates every legal `(card, target)` option and `Pass`, returning them ranked highest-score first.
     pub fn evaluate_all_options(
         &self,
@@ -1248,7 +1297,7 @@ impl CombatTurnEvaluator {
         player: &CombatantState,
         enemies: &[CombatantState],
     ) -> Vec<ScoredCombatOption> {
-        self.evaluate_all_options_with_eligibility(hand, player, enemies, Some(pips))
+        self.evaluate_all_options_with_eligibility(hand, player, enemies, Some(pips), None)
     }
 
     /// Evaluates every legal option for an already filtered castable hand, ranked highest-score first.
@@ -1258,7 +1307,26 @@ impl CombatTurnEvaluator {
         player: &CombatantState,
         enemies: &[CombatantState],
     ) -> Vec<ScoredCombatOption> {
-        self.evaluate_all_options_with_eligibility(hand, player, enemies, None)
+        self.evaluate_all_options_with_eligibility(hand, player, enemies, None, None)
+    }
+
+    /// In an observed party hand an otherwise preferred pass can yield to a legal
+    /// single-friendly heal. A previously selected cast retains its priority.
+    pub(crate) fn evaluate_party_pass_recovery(
+        &self,
+        hand: &[CombatCardCandidate],
+        player: &CombatantState,
+        enemies: &[CombatantState],
+        allies: &[CombatantState],
+        friendly_slots: &[usize],
+    ) -> Vec<ScoredCombatOption> {
+        self.evaluate_all_options_with_eligibility(
+            hand,
+            player,
+            enemies,
+            None,
+            Some((allies, friendly_slots)),
+        )
     }
 
     /// Evaluates every legal option in the turn using full combat context and returns the top-ranked decision.
@@ -1290,7 +1358,7 @@ impl CombatTurnEvaluator {
         enemies: &[CombatantState],
         pips: Option<&CombatPips>,
     ) -> CombatDecision {
-        self.evaluate_all_options_with_eligibility(hand, player, enemies, pips)
+        self.evaluate_all_options_with_eligibility(hand, player, enemies, pips, None)
             .into_iter()
             .next()
             .map(|opt| opt.decision)
@@ -1305,6 +1373,7 @@ impl CombatTurnEvaluator {
         player: &CombatantState,
         enemies: &[CombatantState],
         pips: Option<&CombatPips>,
+        party: Option<(&[CombatantState], &[usize])>,
     ) -> Vec<ScoredCombatOption> {
         let is_eligible = |card: &CombatCardCandidate| {
             pips.is_none_or(|pool| pool.can_afford(card, self.player_school))
@@ -1445,45 +1514,13 @@ impl CombatTurnEvaluator {
                     if forbid_healing {
                         continue;
                     }
-                    let effective_heal = (card.heal_amount
-                        + card
-                            .periodic_self_heal
-                            .as_ref()
-                            .map_or(0.0, PeriodicEffect::average_tick))
-                    .min(missing_hp);
-                    let urgent_threshold = if incoming_threat_pressure >= 6.0 {
-                        0.45
-                    } else {
-                        0.30
-                    };
-                    let score = if health_ratio < urgent_threshold && card.heal_amount > 0.0 {
-                        50_000.0 + effective_heal
-                    } else if health_ratio < 0.65 {
-                        effective_heal * (1.0 - health_ratio) * 1.5
-                            + incoming_threat_pressure * 25.0
-                    } else {
-                        // Paying for mostly overheal can consume every new pip indefinitely.
-                        let overheal = (card.heal_amount - effective_heal).max(0.0);
-                        let waste = if card.is_pip_free() { 0.0 } else { overheal };
-                        (effective_heal - waste) * 0.1
-                    };
-                    options.push(ScoredCombatOption {
-                        decision: CombatDecision::PlayCard {
-                            slot_index: card.slot_index,
-                            total_cards,
-                            target_index: player.pedestal_index,
-                            spell_name: card.name.clone(),
-                            estimated_damage: 0.0,
-                            is_lethal: false,
-                        },
-                        score,
-                        rationale: format!(
-                            "HealSelf: hp_ratio={health_ratio:.2}, effective_heal={effective_heal:.0}"
-                        ),
-                        survival_priority: SurvivalPriority::Ordinary,
-                        enchant_slot_index: None,
-                        enchant_name: None,
-                    });
+                    options.push(Self::heal_option(
+                        card,
+                        player,
+                        total_cards,
+                        incoming_threat_pressure,
+                        "HealSelf",
+                    ));
                 }
                 SpellCardType::ShieldSelf => {
                     if card.is_aura
@@ -2324,7 +2361,7 @@ impl CombatTurnEvaluator {
             }
         }
 
-        options.sort_by(|a, b| {
+        let rank_options = |a: &ScoredCombatOption, b: &ScoredCombatOption| {
             b.compare_rank(a)
                 .then_with(|| match (&a.decision, &b.decision) {
                     (
@@ -2347,8 +2384,44 @@ impl CombatTurnEvaluator {
                     }
                     _ => core::cmp::Ordering::Equal,
                 })
-        });
-
+        };
+        options.sort_by(rank_options);
+        let Some((allies, friendly_slots)) = party else {
+            return options;
+        };
+        let Some(pass) = options
+            .first()
+            .filter(|o| matches!(o.decision, CombatDecision::Pass { .. }))
+            .cloned()
+        else {
+            return options;
+        };
+        for card in affordable {
+            if card.card_type != SpellCardType::HealSelf
+                || card.periodic_self_heal.is_some()
+                || card.heal_amount <= 0.0
+                || card.accuracy <= 0.0
+                || !friendly_slots.contains(&card.slot_index)
+            {
+                continue;
+            }
+            for ally in allies
+                .iter()
+                .filter(|a| a.is_alive && a.current_health > 0.0 && a.current_health < a.max_health)
+            {
+                let option = Self::heal_option(
+                    card,
+                    ally,
+                    total_cards,
+                    incoming_threat_pressure,
+                    "HealAlly",
+                );
+                if option.compare_rank(&pass).is_gt() {
+                    options.push(option);
+                }
+            }
+        }
+        options.sort_by(rank_options);
         options
     }
 }

@@ -1,6 +1,6 @@
 use maelstrom_w101::combat_coach::{
-    suggest_card, CombatCoachCard, CombatCoachContext, CombatCoachParticipant, CombatCoachSnapshot,
-    CombatCoachTarget,
+    suggest_card, suggest_observed_party_card, CombatCoachCard, CombatCoachContext,
+    CombatCoachParticipant, CombatCoachSnapshot, CombatCoachTarget, CombatCoachView,
 };
 use maelstrom_w101::combat_turn_evaluator::{
     CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState, MagicSchool,
@@ -59,6 +59,82 @@ fn suggests_a_stable_card_and_target_when_enemies_share_names() {
     assert!(suggestion.modeled_finisher);
     snapshot.enemies.reverse();
     assert_eq!(suggest_card(&evaluator, &snapshot, 4_100), Some(suggestion));
+}
+
+#[test]
+fn reviewed_ally_heal_can_replace_a_voluntary_pass_only() {
+    use maelstrom_w101::combat_turn_evaluator::{
+        BossCheatRule, CheatEffect, CheatInterruptPhase, CheatTriggerCondition, CounterConstraint,
+    };
+    let mut snapshot = snapshot();
+    snapshot.hand[0].model = CombatCardCandidate::from_unpriced_observation(
+        3,
+        "Mend",
+        MagicSchool::Life,
+        SpellCardType::HealSelf,
+    )
+    .with_heal(100.0);
+    let ally = CombatCoachParticipant {
+        subject_id: "teammate".into(),
+        model: CombatantState::new(5, "Same Name", MagicSchool::Life, 5.0).with_max_health(200.0),
+    };
+    let advise = |s: &CombatCoachSnapshot, allies: &[CombatCoachParticipant], slots: &[usize]| {
+        let view = CombatCoachView {
+            context: &s.context,
+            planning: s.planning,
+            card_selected: s.card_selected,
+            player: &s.player,
+            enemies: &s.enemies,
+            hand: &s.hand,
+        };
+        suggest_observed_party_card(
+            &CombatTurnEvaluator::new(MagicSchool::Fire, 0.0),
+            &view,
+            4_100,
+            allies,
+            slots,
+        )
+    };
+    let allies = core::slice::from_ref(&ally);
+    assert!(advise(&snapshot, allies, &[]).is_none());
+    let advice = advise(&snapshot, allies, &[3]).unwrap();
+    assert_eq!(advice.target, CombatCoachTarget::Ally("teammate".into()));
+    assert!(!advice.is_current(&snapshot, 4_100));
+    let mut other = ally.clone();
+    other.subject_id = "other".into();
+    other.model.pedestal_index = 6;
+    other.model.current_health = 125.0;
+    for roster in [[ally.clone(), other.clone()], [other, ally.clone()]] {
+        assert_eq!(
+            advise(&snapshot, &roster, &[3]).unwrap().target,
+            advice.target
+        );
+    }
+    let mut duplicate = ally.clone();
+    duplicate.subject_id = snapshot.player.subject_id.clone();
+    assert!(advise(&snapshot, &[duplicate], &[3]).is_none());
+    snapshot.player.model.current_health = 10.0;
+    assert_eq!(
+        advise(&snapshot, allies, &[3]).unwrap().target,
+        CombatCoachTarget::Caster(snapshot.player.subject_id.clone())
+    );
+    snapshot.player.model.current_health = snapshot.player.model.max_health;
+    snapshot.player.model.is_stunned = true;
+    assert!(advise(&snapshot, allies, &[3]).is_none());
+    snapshot.player.model.is_stunned = false;
+    snapshot.enemies[0].model.cheats.push(
+        BossCheatRule::new(
+            "Healing restriction",
+            CheatTriggerCondition::SpellCastType(SpellCardType::HealSelf),
+            CheatInterruptPhase::ImmediateReaction,
+            CheatEffect::CastSpell {
+                spell_name: "Counter".into(),
+                target_pedestal: 4,
+            },
+        )
+        .with_counter_constraint(CounterConstraint::ForbidHealing),
+    );
+    assert!(advise(&snapshot, allies, &[3]).is_none());
 }
 
 #[test]

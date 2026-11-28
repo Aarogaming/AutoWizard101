@@ -262,6 +262,15 @@ impl Evidence {
     }
 }
 
+pub(super) fn has_control_identity(read: &Read, p: &super::Participant) -> bool {
+    read.combat_context
+        .field_candidates
+        .participant_identities
+        .iter()
+        .flatten()
+        .any(|id| Some(id.control_index) == p.control_index && id.owner_id == p.owner_id)
+}
+
 /// Conditional single-recipient branches. A control identity corroborates the stat
 /// row for that wizard; the actual target and amount healed remain unobserved.
 pub(super) fn friendly_heal_options(read: &Read, base_heal: u32) -> Value {
@@ -276,10 +285,7 @@ pub(super) fn friendly_heal_options(read: &Read, base_heal: u32) -> Value {
     let recipients: Vec<_> = allies
         .into_iter()
         .map(|p| {
-            let identified =
-                fields.participant_identities.iter().flatten().any(|id| {
-                    Some(id.control_index) == p.control_index && id.owner_id == p.owner_id
-                });
+            let identified = has_control_identity(read, p);
             let (status, projection) = match (identified, p.visible_health(), p.max_health) {
                 (false, _, _) => ("participant-control-unconfirmed", None),
                 (true, Some(0), _) => ("revival-unmodeled", None),
@@ -337,7 +343,7 @@ fn report(input: &Value, evidence: &Evidence) -> Value {
         "frameSha256": evidence.globe.frame_sha256,
         "localHealth": read.player().visible_health(),
         "actorSubjectId": read.player().owner_id,
-        "unmodeled": ["ally actions", "ally target selection", "enemy next action"]
+        "unmodeled": ["ally actions", "ally healing versus a selected cast", "enemy next action"]
     });
     result
 }
@@ -418,6 +424,10 @@ mod tests {
             assert_eq!(recipients[0]["projection"]["baseHealthAfterHeal"], 100);
             assert_eq!(recipients[1]["subjectId"], "wizard");
             assert_eq!(recipients[1]["projection"]["baseHpRestored"], 0);
+            assert_eq!(
+                result["proposal"]["target"],
+                json!({"kind":"ally","subject":"ally"})
+            );
             assert_eq!(result["dispatchAuthorized"], false);
             raw["CombatContext"]["FieldCandidates"]["Participants"]
                 .as_array_mut()
@@ -471,6 +481,7 @@ mod tests {
         assert_eq!(recipients[0]["status"], "participant-control-unconfirmed");
         assert!(recipients[0]["projection"].is_null());
         assert_eq!(recipients[1]["status"], "conditional");
+        assert!(result["proposal"].is_null());
         for (path, value) in [
             (
                 "/CombatContext/FieldCandidates/ParticipantIdentities/0/OwnerId",
