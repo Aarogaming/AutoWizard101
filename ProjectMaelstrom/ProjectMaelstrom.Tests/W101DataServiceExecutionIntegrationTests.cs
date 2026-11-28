@@ -1172,6 +1172,41 @@ public sealed class W101DataServiceExecutionIntegrationTests : IDisposable
         string porfiryTurnJson = Assert.IsType<string>(porfiryTurn.Payload);
         Assert.Contains("Fire Dragon", porfiryTurnJson);
         Assert.DoesNotContain("Frenzy", porfiryTurnJson);
+
+        // Verify Fire/Life Amber gathering & PathA spellement priorities via data.amber-spellement-plan + DeckApply FFI.
+        var amberPlanRes = await router.DispatchAsync(new CapabilityRequest(
+            "data.amber-spellement-plan",
+            CombatTurnRequestJson: JsonSerializer.Serialize(new
+            {
+                profile = new
+                {
+                    level = 110,
+                    school = "Fire",
+                    crafting_rank = "Visionary",
+                    has_tartarus_unlocked = true,
+                    has_olympus_unlocked = true,
+                    has_marleybone_unlocked = true,
+                    has_red_barn_farm = true,
+                },
+                mode = "Farming",
+                dual_fire_life = true,
+            })));
+        Assert.True(amberPlanRes.Executed);
+        string amberPlanJson = Assert.IsType<string>(amberPlanRes.Payload);
+        Assert.Contains("CronusTartarus", amberPlanJson);
+        Assert.Contains("Ratatoskr", amberPlanJson);
+        Assert.Contains("Meteor Strike", amberPlanJson);
+        Assert.Contains("PathA", amberPlanJson);
+        Assert.Equal("MobAoE", hub.Borrow().IntentDomain?.TargetDeckTag);
+
+        var firePolarisDeck = W101DeckApplyOperation.SynthesizePlan("Fire", 110, "MobAoE");
+        Assert.NotNull(firePolarisDeck);
+        Assert.Contains(firePolarisDeck!.TargetCombatCards, c => c.Name == "Meteor Strike" && c.IsAoe);
+
+        var lifeSupportDeck = W101DeckApplyOperation.SynthesizePlan("Life", 110, "HealSupport");
+        Assert.NotNull(lifeSupportDeck);
+        Assert.Contains(lifeSupportDeck!.TargetCombatCards, c => c.Name == "Forest Lord" && c.IsAoe);
+        Assert.Contains(lifeSupportDeck.TargetCombatCards, c => c.Name == "Pigsie" && c.SpellType == "Heal");
     }
 
     public void Dispose()

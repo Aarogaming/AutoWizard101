@@ -27,7 +27,7 @@ use maelstrom_w101::combat_turn_evaluator::{
     CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState, MagicSchool,
 };
 use maelstrom_w101::deck_profile_manager::DeckCardEntry;
-use maelstrom_w101::intent_decomposer::WizardProfile;
+use maelstrom_w101::intent_decomposer::{IntentDecomposer, SpellActivityMode, WizardProfile};
 
 struct FfiNoopBackend;
 impl RawInputBackend for FfiNoopBackend {
@@ -1632,6 +1632,58 @@ pub unsafe extern "C" fn maelstrom_plan_deck_json(request_json: *const c_char) -
         return std::ptr::null_mut();
     };
     let json = match plan_deck_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+fn plan_amber_spellements_from_json(raw: &str) -> Result<String, String> {
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "request must be a JSON object".to_string())?;
+    let profile: WizardProfile = obj
+        .get("profile")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let mode: SpellActivityMode = obj
+        .get("mode")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    let dual_fire_life = obj
+        .get("dual_fire_life")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let plan =
+        IntentDecomposer::plan_fire_life_amber_and_spellements(&profile, mode, dual_fire_life);
+    serde_json::to_string(&plan).map_err(|e| e.to_string())
+}
+
+/// Plans Fire/Life Amber gathering routes and PathA/PathB spellement priorities for
+/// `Questing` or `Farming` via `IntentDecomposer::plan_fire_life_amber_and_spellements`.
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_plan_amber_spellements_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match plan_amber_spellements_from_json(raw) {
         Ok(out) => out,
         Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
     };

@@ -14,7 +14,7 @@ use crate::deck_profile_manager::{
     starter_boss_feint_profile, starter_mob_aoe_profile, starter_school_prism_profile,
     DeckCardEntry, DeckProfile,
 };
-use crate::intent_decomposer::WizardProfile;
+use crate::intent_decomposer::{SpellActivityMode, WizardProfile};
 
 /// An unlocked spell available in the wizard's spellbook for deck synthesis.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -53,8 +53,20 @@ pub struct DeckBuildPlan {
 pub struct CombatDeckBuilder;
 
 impl CombatDeckBuilder {
-    /// Builds a lean combat `DeckProfile` tailored to `profile` (school + level) and `tag`.
+    /// Builds a lean combat `DeckProfile` tailored to `profile` (school + level) and `tag`,
+    /// defaulting to questing balance at higher levels.
     pub fn build_for(profile: &WizardProfile, tag: DeckProfileTag) -> DeckProfile {
+        Self::build_for_mode(profile, tag, SpellActivityMode::Questing)
+    }
+
+    /// Builds a lean combat `DeckProfile` tailored to `profile`, `tag`, and `mode` (`Questing` vs `Farming`),
+    /// giving Fire and Life explicit PathA AoE/farming staples (`Meteor Strike`, `Fire Dragon`,
+    /// `Raging Bull`, `Ratatoskr's Spin`, `Forest Lord`, `Pigsie`) once level gates are met.
+    pub fn build_for_mode(
+        profile: &WizardProfile,
+        tag: DeckProfileTag,
+        mode: SpellActivityMode,
+    ) -> DeckProfile {
         let mut deck = match tag {
             DeckProfileTag::MobAoE => starter_mob_aoe_profile(profile.school),
             DeckProfileTag::BossFeint => starter_boss_feint_profile(profile.school),
@@ -69,8 +81,144 @@ impl CombatDeckBuilder {
             tag
         );
 
-        // Replace starter Fire-named spells when building for another school
-        if profile.school != MagicSchool::Fire {
+        if profile.school == MagicSchool::Fire {
+            if profile.level >= 22 {
+                deck.main_deck.clear();
+                deck.main_deck.push(
+                    DeckCardEntry::new(
+                        "Fire Blade",
+                        MagicSchool::Fire,
+                        SpellCardType::BladeSelf,
+                        2,
+                        0,
+                    )
+                    .with_buff(0.35),
+                );
+                if mode == SpellActivityMode::Farming || tag == DeckProfileTag::MobAoE {
+                    deck.main_deck.push(
+                        DeckCardEntry::new(
+                            "Meteor Strike",
+                            MagicSchool::Fire,
+                            SpellCardType::DamageAoE,
+                            2,
+                            4,
+                        )
+                        .with_damage(310.0),
+                    );
+                }
+                if profile.level >= 48
+                    && (mode == SpellActivityMode::Questing || tag == DeckProfileTag::BossFeint)
+                {
+                    deck.main_deck.push(
+                        DeckCardEntry::new(
+                            "Fire Dragon",
+                            MagicSchool::Fire,
+                            SpellCardType::DamageAoE,
+                            if tag == DeckProfileTag::BossFeint {
+                                2
+                            } else {
+                                1
+                            },
+                            7,
+                        )
+                        .with_damage(540.0),
+                    );
+                }
+                if profile.level >= 108 && mode == SpellActivityMode::Questing {
+                    deck.main_deck.push(
+                        DeckCardEntry::new(
+                            "Raging Bull",
+                            MagicSchool::Fire,
+                            SpellCardType::DamageAoE,
+                            1,
+                            6,
+                        )
+                        .with_damage(775.0),
+                    );
+                }
+                if tag == DeckProfileTag::SchoolPrism {
+                    deck.main_deck.push(
+                        DeckCardEntry::new(
+                            "Fire Prism",
+                            MagicSchool::Fire,
+                            SpellCardType::TrapEnemy,
+                            2,
+                            0,
+                        )
+                        .with_buff(0.0),
+                    );
+                }
+            }
+        } else if profile.school == MagicSchool::Life && profile.level >= 16 {
+            deck.main_deck.clear();
+            deck.main_deck.push(
+                DeckCardEntry::new(
+                    "Lifeblade",
+                    MagicSchool::Life,
+                    SpellCardType::BladeSelf,
+                    2,
+                    0,
+                )
+                .with_buff(0.35),
+            );
+            if mode == SpellActivityMode::Farming || profile.level < 48 {
+                deck.main_deck.push(
+                    DeckCardEntry::new(
+                        "Ratatoskr's Spin",
+                        MagicSchool::Life,
+                        SpellCardType::DamageAoE,
+                        2,
+                        4,
+                    )
+                    .with_damage(340.0),
+                );
+            }
+            if profile.level >= 48
+                && (mode == SpellActivityMode::Questing || tag != DeckProfileTag::MobAoE)
+            {
+                deck.main_deck.push(
+                    DeckCardEntry::new(
+                        "Forest Lord",
+                        MagicSchool::Life,
+                        SpellCardType::DamageAoE,
+                        2,
+                        7,
+                    )
+                    .with_damage(540.0),
+                );
+            }
+            if tag == DeckProfileTag::HealSupport || mode == SpellActivityMode::Questing {
+                deck.main_deck.push(
+                    DeckCardEntry::new("Pigsie", MagicSchool::Life, SpellCardType::HealSelf, 1, 4)
+                        .with_heal(525.0),
+                );
+                if tag == DeckProfileTag::HealSupport {
+                    deck.main_deck.push(
+                        DeckCardEntry::new(
+                            "Satyr",
+                            MagicSchool::Life,
+                            SpellCardType::HealSelf,
+                            1,
+                            4,
+                        )
+                        .with_heal(860.0),
+                    );
+                }
+            }
+            if tag == DeckProfileTag::SchoolPrism {
+                deck.main_deck.push(
+                    DeckCardEntry::new(
+                        "Life Prism",
+                        MagicSchool::Life,
+                        SpellCardType::TrapEnemy,
+                        2,
+                        0,
+                    )
+                    .with_buff(0.0),
+                );
+            }
+        } else if profile.school != MagicSchool::Fire {
+            // Replace starter Fire-named spells when building for another school
             let (blade_name, hit_name, hit_dmg, hit_pips) =
                 school_defaults(profile.school, profile.level);
             for entry in &mut deck.main_deck {
@@ -509,5 +657,64 @@ mod tests {
         assert!(
             matches!(plan.diff_ops.first(), Some(DeckDiffOp::RemoveCard { name, copies: 4 }) if name == "Thunder Snake")
         );
+    }
+
+    #[test]
+    fn test_fire_and_life_quest_vs_farm_profiles_emit_path_a_aoes_and_amber_spells() {
+        let mut fire_wiz = WizardProfile::default();
+        fire_wiz.school = MagicSchool::Fire;
+        fire_wiz.level = 110;
+
+        let fire_farm = CombatDeckBuilder::build_for_mode(
+            &fire_wiz,
+            DeckProfileTag::MobAoE,
+            SpellActivityMode::Farming,
+        );
+        assert!(fire_farm
+            .main_deck
+            .iter()
+            .any(|c| c.name == "Meteor Strike" && c.card_type == SpellCardType::DamageAoE));
+        assert!(!fire_farm.main_deck.iter().any(|c| c.name == "Fire Dragon"));
+
+        let fire_quest = CombatDeckBuilder::build_for_mode(
+            &fire_wiz,
+            DeckProfileTag::BossFeint,
+            SpellActivityMode::Questing,
+        );
+        assert!(fire_quest
+            .main_deck
+            .iter()
+            .any(|c| c.name == "Fire Dragon" && c.card_type == SpellCardType::DamageAoE));
+        assert!(fire_quest
+            .main_deck
+            .iter()
+            .any(|c| c.name == "Raging Bull" && c.card_type == SpellCardType::DamageAoE));
+        assert!(fire_quest.main_deck.iter().any(|c| c.name == "Epic"));
+
+        let mut life_wiz = fire_wiz;
+        life_wiz.school = MagicSchool::Life;
+        let life_farm = CombatDeckBuilder::build_for_mode(
+            &life_wiz,
+            DeckProfileTag::MobAoE,
+            SpellActivityMode::Farming,
+        );
+        assert!(life_farm
+            .main_deck
+            .iter()
+            .any(|c| c.name == "Ratatoskr's Spin" && c.card_type == SpellCardType::DamageAoE));
+
+        let life_quest = CombatDeckBuilder::build_for_mode(
+            &life_wiz,
+            DeckProfileTag::HealSupport,
+            SpellActivityMode::Questing,
+        );
+        assert!(life_quest
+            .main_deck
+            .iter()
+            .any(|c| c.name == "Forest Lord" && c.card_type == SpellCardType::DamageAoE));
+        assert!(life_quest
+            .main_deck
+            .iter()
+            .any(|c| c.name == "Pigsie" && c.card_type == SpellCardType::HealSelf));
     }
 }

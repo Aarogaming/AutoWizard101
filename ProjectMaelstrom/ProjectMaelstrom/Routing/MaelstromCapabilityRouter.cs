@@ -141,6 +141,10 @@ internal sealed class MaelstromCapabilityRouter
             (req, borrow, _, _) => Task.FromResult(RouteDataPublishGovernance(req, borrow)));
 
         Registry.Register(
+            new("data.amber-spellement-plan", "Data", false, "Plan Fire/Life Amber gathering routes and PathA spellement upgrade priorities for Questing or Farming via Rust FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteDataAmberSpellementPlan(req, borrow)));
+
+        Registry.Register(
             new("vision.resolve", "Vision", false, "Resolve control via Tier 1 UIA -> Tier 2a Anchor -> Tier 2b OCR -> optional Tier 3 VLM."),
             RouteVisionResolveAsync);
 
@@ -1027,6 +1031,38 @@ internal sealed class MaelstromCapabilityRouter
             req.Capability,
             ingested ? "ingested-w101-telemetry" : "telemetry-unavailable-or-unauthorized",
             _hub.Borrow());
+    }
+
+    private CapabilityOutcome RouteDataAmberSpellementPlan(CapabilityRequest req, DataBorrow borrow)
+    {
+        string rawReq = string.IsNullOrWhiteSpace(req.CombatTurnRequestJson)
+            ? "{}"
+            : req.CombatTurnRequestJson!;
+        string planJson = MaelstromRustBridge.PlanAmberSpellementsJson(rawReq);
+        bool ok = !string.IsNullOrWhiteSpace(planJson) && !planJson.Contains("\"error\"", StringComparison.Ordinal);
+        if (ok)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(planJson);
+                if (doc.RootElement.TryGetProperty("recommended_deck_tag", out var tagEl) &&
+                    tagEl.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(tagEl.GetString()))
+                {
+                    string deckTag = tagEl.GetString()!;
+                    _hub.PublishIntent(cur => cur with { TargetDeckTag = deckTag });
+                }
+            }
+            catch (JsonException)
+            {
+            }
+        }
+        return new(
+            ok,
+            req.Capability,
+            ok ? "planned-amber-spellements" : "amber-spellement-plan-failed",
+            _hub.Borrow(),
+            planJson);
     }
 
     private CapabilityOutcome RouteDataPublishIntent(CapabilityRequest req, DataBorrow borrow)
