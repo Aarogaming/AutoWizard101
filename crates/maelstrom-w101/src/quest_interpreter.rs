@@ -186,6 +186,181 @@ impl W101QuestFact {
 
         None
     }
+
+    /// Parses live or recorded Wizard101 tracker lines case-insensitively with optional trailing
+    /// progress counts `(cur/req)` or `(cur of req)` and ` in <Zone>` suffixes across Tutorial-Endgame.
+    pub fn parse_tracker_line(
+        title: &str,
+        line: &str,
+        is_mainline: bool,
+        compass_deg: Option<f64>,
+    ) -> Option<Self> {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+
+        let (body, progress) = strip_progress_fraction(trimmed);
+        let (body_no_zone, zone) = split_trailing_zone(body);
+
+        let build_fact = |archetype: QuestArchetype, target: &str, req: u32| Self {
+            quest_title: title.to_string(),
+            is_mainline,
+            archetype,
+            target_entity_or_landmark: target.trim().to_string(),
+            target_zone: zone.to_string(),
+            current_count: progress.map(|(cur, _)| cur).unwrap_or(0),
+            required_count: progress
+                .map(|(_, req_cnt)| req_cnt.max(1))
+                .unwrap_or(req.max(1)),
+            fallback_bearing_deg: compass_deg,
+        };
+
+        if let Some(rest) = strip_any_prefix_ignore_case(body_no_zone, &["Talk to ", "Speak to "]) {
+            return Some(build_fact(QuestArchetype::TalkToNpc, rest, 1));
+        }
+
+        if let Some(rest) = strip_any_prefix_ignore_case(body_no_zone, &["Assault ", "Enter "]) {
+            return Some(build_fact(QuestArchetype::BossSigilInstance, rest, 1));
+        }
+
+        if let Some(rest) = strip_any_prefix_ignore_case(
+            body_no_zone,
+            &["Explore ", "Go to ", "Find ", "Locate ", "Investigate "],
+        ) {
+            return Some(build_fact(QuestArchetype::ExploreLandmark, rest, 1));
+        }
+
+        if let Some(rest) = strip_prefix_ignore_case(body_no_zone, "Defeat ") {
+            if let Some(collect_idx) = find_ignore_case(rest, " and collect ") {
+                let mob = rest[..collect_idx].trim();
+                let after_collect = rest[collect_idx + " and collect ".len()..].trim();
+                let (count, item) = parse_count_and_name(after_collect);
+                return Some(build_fact(
+                    QuestArchetype::DefeatAndCollect,
+                    &format!("{mob} / {item}"),
+                    count,
+                ));
+            }
+
+            let is_boss = is_boss_dungeon_text(title) || is_boss_dungeon_text(rest);
+            let archetype = if is_boss {
+                QuestArchetype::BossSigilInstance
+            } else {
+                QuestArchetype::DefeatCount
+            };
+            let (count, mob_name) = parse_count_and_name(rest);
+            return Some(build_fact(archetype, mob_name, count));
+        }
+
+        if let Some(rest) = strip_prefix_ignore_case(body_no_zone, "Collect ") {
+            let (count, obj) = parse_count_and_name(rest);
+            return Some(build_fact(QuestArchetype::InteractGather, obj, count));
+        }
+
+        if let Some(rest) =
+            strip_any_prefix_ignore_case(body_no_zone, &["Use ", "Examine ", "Destroy "])
+        {
+            let (count, obj) = parse_count_and_name(rest);
+            return Some(build_fact(QuestArchetype::InteractGather, obj, count));
+        }
+
+        None
+    }
+}
+
+fn strip_progress_fraction(text: &str) -> (&str, Option<(u32, u32)>) {
+    let trimmed = text.trim();
+    if let Some(stripped) = trimmed.strip_suffix(')') {
+        if let Some(open_idx) = stripped.rfind('(') {
+            let inside = stripped[open_idx + 1..].trim();
+            let parsed = if let Some((lhs, rhs)) = inside.split_once('/') {
+                parse_pair(lhs, rhs)
+            } else if let Some(of_idx) = find_ignore_case(inside, " of ") {
+                parse_pair(&inside[..of_idx], &inside[of_idx + 4..])
+            } else {
+                None
+            };
+            if let Some(counts) = parsed {
+                return (trimmed[..open_idx].trim(), Some(counts));
+            }
+        }
+    }
+    (trimmed, None)
+}
+
+fn parse_pair(lhs: &str, rhs: &str) -> Option<(u32, u32)> {
+    let cur = lhs.trim().parse::<u32>().ok()?;
+    let req = rhs.trim().parse::<u32>().ok()?;
+    Some((cur, req))
+}
+
+fn split_trailing_zone(text: &str) -> (&str, &str) {
+    if let Some(idx) = rfind_ignore_case(text, " in ") {
+        let head = text[..idx].trim();
+        let zone = text[idx + 4..].trim();
+        if !head.is_empty() && !zone.is_empty() {
+            return (head, zone);
+        }
+    }
+    (text.trim(), "")
+}
+
+fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    if text.len() >= prefix.len()
+        && text.is_char_boundary(prefix.len())
+        && text[..prefix.len()].eq_ignore_ascii_case(prefix)
+    {
+        Some(&text[prefix.len()..])
+    } else {
+        None
+    }
+}
+
+fn strip_any_prefix_ignore_case<'a>(text: &'a str, prefixes: &[&str]) -> Option<&'a str> {
+    prefixes
+        .iter()
+        .find_map(|prefix| strip_prefix_ignore_case(text, prefix))
+}
+
+fn find_ignore_case(haystack: &str, needle: &str) -> Option<usize> {
+    let lower_h = haystack.to_ascii_lowercase();
+    let lower_n = needle.to_ascii_lowercase();
+    lower_h.find(&lower_n)
+}
+
+fn rfind_ignore_case(haystack: &str, needle: &str) -> Option<usize> {
+    let lower_h = haystack.to_ascii_lowercase();
+    let lower_n = needle.to_ascii_lowercase();
+    lower_h.rfind(&lower_n)
+}
+
+fn is_boss_dungeon_text(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "tower",
+        "boss",
+        "kraken",
+        "palace",
+        "citadel",
+        "sanctum",
+        "dungeon",
+        "fortress",
+        "shrine",
+        "lair",
+        "vault",
+        "hold",
+        "hall",
+        "tomb",
+        "pyramid",
+        "spire",
+        "cathedral",
+        "gauntlet",
+        "hideout",
+        "basstille",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
 }
 
 fn parse_count_and_name(input: &str) -> (u32, &str) {
@@ -571,5 +746,84 @@ mod tests {
                 cooldown_ms: 3000
             }
         );
+    }
+
+    #[test]
+    fn test_parse_tracker_line_covers_tutorial_to_endgame_objectives() {
+        let tut = W101QuestFact::parse_tracker_line(
+            "Opening Ceremonies",
+            "Talk to Merle Ambrose",
+            true,
+            None,
+        )
+        .expect("Tutorial Talk to");
+        assert_eq!(tut.archetype, QuestArchetype::TalkToNpc);
+        assert_eq!(tut.target_entity_or_landmark, "Merle Ambrose");
+        assert_eq!(tut.target_zone, "");
+
+        let arc1 = W101QuestFact::parse_tracker_line(
+            "Privateer Patrol",
+            "Defeat 4 Skeletal Pirates in Triton Avenue (2/4)",
+            true,
+            Some(90.0),
+        )
+        .expect("Arc 1 progress defeat");
+        assert_eq!(arc1.archetype, QuestArchetype::DefeatCount);
+        assert_eq!(arc1.target_entity_or_landmark, "Skeletal Pirates");
+        assert_eq!(arc1.target_zone, "Triton Avenue");
+        assert_eq!(arc1.current_count, 2);
+        assert_eq!(arc1.required_count, 4);
+
+        let arc2 = W101QuestFact::parse_tracker_line(
+            "Horn Hunt",
+            "Defeat Greyhorn Mercenaries and Collect 3 Horns in Savannah (1/3)",
+            true,
+            None,
+        )
+        .expect("Arc 2 defeat and collect in zone");
+        assert_eq!(arc2.archetype, QuestArchetype::DefeatAndCollect);
+        assert_eq!(
+            arc2.target_entity_or_landmark,
+            "Greyhorn Mercenaries / Horns"
+        );
+        assert_eq!(arc2.target_zone, "Savannah");
+        assert_eq!(arc2.current_count, 1);
+        assert_eq!(arc2.required_count, 3);
+
+        let polaris_talk = W101QuestFact::parse_tracker_line(
+            "Polaris Diplomacy",
+            "Talk To Red Rosa in Walruskberg",
+            true,
+            None,
+        )
+        .expect("Polaris case-insensitive Talk To");
+        assert_eq!(polaris_talk.archetype, QuestArchetype::TalkToNpc);
+        assert_eq!(polaris_talk.target_entity_or_landmark, "Red Rosa");
+        assert_eq!(polaris_talk.target_zone, "Walruskberg");
+
+        let polaris_assault = W101QuestFact::parse_tracker_line(
+            "Storming the Palace",
+            "Assault the Imperial Palace in Walruskberg",
+            true,
+            None,
+        )
+        .expect("Polaris Assault dungeon");
+        assert_eq!(polaris_assault.archetype, QuestArchetype::BossSigilInstance);
+        assert_eq!(
+            polaris_assault.target_entity_or_landmark,
+            "the Imperial Palace"
+        );
+        assert_eq!(polaris_assault.target_zone, "Walruskberg");
+
+        let wallaru_enter = W101QuestFact::parse_tracker_line(
+            "Final Dream",
+            "Enter Nightmare in The Dreaming",
+            true,
+            None,
+        )
+        .expect("Arc 4 Enter dungeon");
+        assert_eq!(wallaru_enter.archetype, QuestArchetype::BossSigilInstance);
+        assert_eq!(wallaru_enter.target_entity_or_landmark, "Nightmare");
+        assert_eq!(wallaru_enter.target_zone, "The Dreaming");
     }
 }

@@ -1209,6 +1209,172 @@ public sealed class W101DataServiceExecutionIntegrationTests : IDisposable
         Assert.Contains(lifeSupportDeck.TargetCombatCards, c => c.Name == "Pigsie" && c.SpellType == "Heal");
     }
 
+    [Fact]
+    public async Task TutorialToEndgameFullArcReplayWalksStagesMilestonesDeckSwapsAndDistillation()
+    {
+        var trace = new W101ProgressionReplayTrace(
+            SchemaVersion: 1,
+            TraceId: "tutorial-to-endgame-full-arc-trace",
+            WizardSchool: "Fire",
+            InitialDeckTag: "MobAoE",
+            Frames:
+            [
+                // Frame 0: Tutorial combat intro -> Tutorial stage
+                new W101ProgressionReplayFrame(
+                    "tut",
+                    "GOLEM_TOWER",
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    Loading: false,
+                    MetaTags: ["tutorial:tut_combat_intro"],
+                    Facts: new Dictionary<string, JsonElement>
+                    {
+                        ["wizard.level"] = JsonSerializer.SerializeToElement(1),
+                        ["health"] = JsonSerializer.SerializeToElement(400.0),
+                        ["health.max"] = JsonSerializer.SerializeToElement(400.0),
+                        ["mana"] = JsonSerializer.SerializeToElement(50.0),
+                        ["mana.max"] = JsonSerializer.SerializeToElement(50.0),
+                    }),
+
+                // Frame 1: Arc 1 Lv 26 Fire wizard -> DivertToMilestone TrainFeintLv26
+                new W101ProgressionReplayFrame(
+                    "arc1-feint",
+                    "WIZARD_CITY_COMMONS",
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    Loading: false,
+                    MetaTags: [],
+                    Facts: new Dictionary<string, JsonElement>
+                    {
+                        ["wizard.level"] = JsonSerializer.SerializeToElement(26),
+                        ["health"] = JsonSerializer.SerializeToElement(1200.0),
+                        ["health.max"] = JsonSerializer.SerializeToElement(1200.0),
+                        ["mana"] = JsonSerializer.SerializeToElement(150.0),
+                        ["mana.max"] = JsonSerializer.SerializeToElement(150.0),
+                        ["nativeIdle"] = JsonSerializer.SerializeToElement(true),
+                        ["quest.objective"] = JsonSerializer.SerializeToElement("Defeat Rattlebones in Unicorn Way"),
+                        ["quest.area"] = JsonSerializer.SerializeToElement("UNICORN_WAY"),
+                        ["quest.target"] = JsonSerializer.SerializeToElement("Rattlebones"),
+                        ["quest.action"] = JsonSerializer.SerializeToElement("Defeat"),
+                    }),
+
+                // Frame 2: Arc 2 Celestia Trial of the Spheres Lv 55 outdoor arrival -> Arc2CelestiaToKhrysalis + anchor distillation
+                new W101ProgressionReplayFrame(
+                    "arc2-celestia",
+                    "CELESTIA_TRIAL_OF_THE_SPHERES",
+                    125.0,
+                    240.0,
+                    0,
+                    0.5,
+                    2,
+                    Loading: false,
+                    MetaTags: [],
+                    Facts: new Dictionary<string, JsonElement>
+                    {
+                        ["wizard.level"] = JsonSerializer.SerializeToElement(55),
+                        ["health"] = JsonSerializer.SerializeToElement(2600.0),
+                        ["health.max"] = JsonSerializer.SerializeToElement(2600.0),
+                        ["mana"] = JsonSerializer.SerializeToElement(280.0),
+                        ["mana.max"] = JsonSerializer.SerializeToElement(280.0),
+                        ["quest.objective"] = JsonSerializer.SerializeToElement("Talk to Edith in Celestia Trial of the Spheres"),
+                        ["quest.area"] = JsonSerializer.SerializeToElement("CELESTIA_TRIAL_OF_THE_SPHERES"),
+                        ["quest.target"] = JsonSerializer.SerializeToElement("Edith"),
+                        ["quest.action"] = JsonSerializer.SerializeToElement("Talk"),
+                    },
+                    DistillArrivedQuestTarget: true),
+
+                // Frame 3: Arc 3 Polaris Lv 110 -> Arc3PolarisToEmpyrea + TrainEpicLv110 milestone
+                new W101ProgressionReplayFrame(
+                    "arc3-polaris",
+                    "POLARIS_WALRUSKBERG",
+                    10.0,
+                    20.0,
+                    0,
+                    0,
+                    3,
+                    Loading: false,
+                    MetaTags: [],
+                    Facts: new Dictionary<string, JsonElement>
+                    {
+                        ["wizard.level"] = JsonSerializer.SerializeToElement(110),
+                        ["health"] = JsonSerializer.SerializeToElement(6200.0),
+                        ["health.max"] = JsonSerializer.SerializeToElement(6200.0),
+                        ["mana"] = JsonSerializer.SerializeToElement(450.0),
+                        ["mana.max"] = JsonSerializer.SerializeToElement(450.0),
+                        ["nativeIdle"] = JsonSerializer.SerializeToElement(true),
+                        ["quest.objective"] = JsonSerializer.SerializeToElement("Defeat Icebrood Mob (1/3) in Walruskberg Harbor"),
+                        ["quest.area"] = JsonSerializer.SerializeToElement("POLARIS_WALRUSKBERG_HARBOR"),
+                        ["quest.target"] = JsonSerializer.SerializeToElement("Icebrood Mob"),
+                        ["quest.action"] = JsonSerializer.SerializeToElement("Defeat"),
+                    }),
+
+                // Frame 4: Arc 4 Endgame Wallaru The Dreaming Lv 170 boss (Fire vs Fire Malus) -> SwapDungeonDeck SchoolPrism + Malus cheat distill
+                new W101ProgressionReplayFrame(
+                    "arc4-wallaru",
+                    "DREAMING_NIGHTMARE",
+                    0,
+                    0,
+                    0,
+                    0,
+                    4,
+                    Loading: false,
+                    MetaTags: ["dungeon"],
+                    Facts: new Dictionary<string, JsonElement>
+                    {
+                        ["wizard.level"] = JsonSerializer.SerializeToElement(170),
+                        ["health"] = JsonSerializer.SerializeToElement(11500.0),
+                        ["health.max"] = JsonSerializer.SerializeToElement(11500.0),
+                        ["mana"] = JsonSerializer.SerializeToElement(650.0),
+                        ["mana.max"] = JsonSerializer.SerializeToElement(650.0),
+                        ["dungeon.is_boss_room"] = JsonSerializer.SerializeToElement(true),
+                        ["dungeon.boss_name"] = JsonSerializer.SerializeToElement("Malus"),
+                        ["dungeon.boss_school"] = JsonSerializer.SerializeToElement("Fire"),
+                        ["quest.objective"] = JsonSerializer.SerializeToElement("Talk to Freddy Kroaker in The Dreaming"),
+                        ["quest.area"] = JsonSerializer.SerializeToElement("DREAMING_NIGHTMARE"),
+                        ["quest.target"] = JsonSerializer.SerializeToElement("Freddy Kroaker"),
+                        ["quest.action"] = JsonSerializer.SerializeToElement("Talk"),
+                    },
+                    DistillCombatAnomaly: new W101ObservedCombatAnomaly(
+                        "Malus",
+                        2,
+                        "TrapEnemy",
+                        "RemovedEnemyTraps",
+                        "ForbidTraps")),
+            ]);
+
+        W101ProgressionReplayReport report = await W101ProgressionReplayRunner.ReplayAsync(trace);
+        Assert.True(report.Succeeded);
+        Assert.Equal(5, report.FrameCount);
+        Assert.Equal("Tutorial", report.Steps[0].ProgressionStage);
+        Assert.Equal("Arc1WizardCityToDragonspyre", report.Steps[1].ProgressionStage);
+        Assert.Equal("TakeMilestoneDetour", report.Steps[1].ProgressionAction);
+        Assert.Contains("TrainFeintLv26", report.Steps[1].Rationale);
+        Assert.Equal("Arc2CelestiaToKhrysalis", report.Steps[2].ProgressionStage);
+        Assert.Equal("Arc3PolarisToEmpyrea", report.Steps[3].ProgressionStage);
+        Assert.Equal("TakeMilestoneDetour", report.Steps[3].ProgressionAction);
+        Assert.Contains("TrainEpicLv110", report.Steps[3].Rationale);
+        Assert.Equal("Arc4Endgame", report.Steps[4].ProgressionStage);
+        Assert.Equal("SwapDungeonDeck", report.Steps[4].DungeonActionKind);
+        Assert.Equal("SchoolPrism", report.FinalDeckTag);
+        Assert.Contains("CELESTIA_TRIAL_OF_THE_SPHERES/Edith", report.DistilledTopologyAnchors);
+        Assert.Contains("Malus:ForbidTraps", report.DistilledCombatEncounters);
+
+        // Verify all-7-school real AoE deck synthesis through the C# W101DeckApplyOperation surface.
+        var stormMobDeck = W101DeckApplyOperation.SynthesizePlan("Storm", 110, "MobAoE");
+        Assert.NotNull(stormMobDeck);
+        Assert.Contains(stormMobDeck!.TargetCombatCards, c => c.Name == "Storm Lord" && c.IsAoe);
+
+        var deathBossDeck = W101DeckApplyOperation.SynthesizePlan("Death", 110, "BossFeint");
+        Assert.NotNull(deathBossDeck);
+        Assert.Contains(deathBossDeck!.TargetCombatCards, c => c.Name == "Scarecrow" && c.IsAoe);
+    }
+
     public void Dispose()
     {
         try

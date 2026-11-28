@@ -363,3 +363,56 @@ fn polaris_topology_and_boss_cheat_pack_covers_key_zones_and_boss_constraints() 
         "EMPYREA_NIMBUS_CITADEL"
     );
 }
+
+#[test]
+fn arc1_to_arc4_full_world_topology_connects_all_story_worlds() {
+    let topo = WorldTopologyPack::w101_default();
+
+    // Arc 2 story zone connectivity across Celestia -> Khrysalis.
+    for (world_hub, final_zone) in [
+        ("CELESTIA_BASE_CAMP", "CELESTIA_TRIAL_OF_THE_SPHERES"),
+        ("ZAFARIA_BAOBAB", "MIRROR_LAKE"),
+        ("AVALON_CALIBURN", "AVALON_KEEP_OF_GANELON"),
+        ("AZTECA_ZOCALO", "AZTECA_XIBALBA"),
+        ("KHRYSALIS_BASTION", "KHRYSALIS_SHADOW_PALACE"),
+    ] {
+        let (hops, _) = topo
+            .shortest_zone_path(world_hub, final_zone, &[])
+            .unwrap_or_else(|| panic!("expected path from {world_hub} to {final_zone}"));
+        assert!(
+            !hops.is_empty() && hops.last().unwrap().to_zone == final_zone,
+            "broken Arc 2 path {world_hub} -> {final_zone}: {hops:?}"
+        );
+    }
+
+    // Arc 4 story zone connectivity across Karamelle -> Wallaru.
+    for (world_hub, final_zone) in [
+        ("KARAMELLE_CITY", "KARAMELLE_GOBBLERTON"),
+        ("KARAMELLE_SWEETZBURG", "GUTENSTADT"),
+        ("LEMURIA_TELOS", "LEMURIA_HEAP"),
+        ("LEMURIA_WILDLANDS", "HALL_OF_HEROES"),
+        ("NOVUS_CONATUS", "NOVUS_PUERTO_NUEVO"),
+        ("NOVUS_NEW_VICORGUA", "ATAVISTIC_PLATEAU"),
+        ("WALLARU_HOPE_SPRINGS", "WALLARU_WARINGA_ISLAND"),
+        ("WALLARU_EUCALYPTUS_HILLS", "DREAMING_NIGHTMARE"),
+    ] {
+        let (hops, _) = topo
+            .shortest_zone_path(world_hub, final_zone, &[])
+            .unwrap_or_else(|| panic!("expected path from {world_hub} to {final_zone}"));
+        assert!(
+            hops.len() >= 2 && hops.last().unwrap().to_zone == final_zone,
+            "expected multi-zone Arc 4 path {world_hub} -> {final_zone}: {hops:?}"
+        );
+    }
+
+    // Tracker lines should resolve alias strings back to canonical zone IDs across Arc 2 and Arc 4.
+    assert_eq!(
+        topo.resolve_zone("Trial of the Spheres"),
+        "CELESTIA_TRIAL_OF_THE_SPHERES"
+    );
+    assert_eq!(topo.resolve_zone("Xibalba"), "AZTECA_XIBALBA");
+    assert_eq!(
+        topo.resolve_zone("Billabong Resort"),
+        "WALLARU_BILLABONG_RESORT"
+    );
+}

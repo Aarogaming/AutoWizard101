@@ -217,6 +217,64 @@ impl CombatDeckBuilder {
                     .with_buff(0.0),
                 );
             }
+        } else if let Some((blade_name, prism_name, fast_aoe, seven_pip_aoe, endgame_aoe)) =
+            five_school_aoe_kit(profile.school, profile.level)
+        {
+            deck.main_deck.clear();
+            deck.main_deck.push(
+                DeckCardEntry::new(blade_name, profile.school, SpellCardType::BladeSelf, 2, 0)
+                    .with_buff(0.35),
+            );
+            if mode == SpellActivityMode::Farming || seven_pip_aoe.is_none() {
+                deck.main_deck.push(
+                    DeckCardEntry::new(
+                        fast_aoe.0,
+                        profile.school,
+                        SpellCardType::DamageAoE,
+                        2,
+                        fast_aoe.1,
+                    )
+                    .with_damage(fast_aoe.2),
+                );
+            }
+            if let Some((hit7_name, hit7_pips, hit7_dmg)) = seven_pip_aoe {
+                if mode == SpellActivityMode::Questing || tag == DeckProfileTag::BossFeint {
+                    deck.main_deck.push(
+                        DeckCardEntry::new(
+                            hit7_name,
+                            profile.school,
+                            SpellCardType::DamageAoE,
+                            if tag == DeckProfileTag::BossFeint {
+                                2
+                            } else {
+                                1
+                            },
+                            hit7_pips,
+                        )
+                        .with_damage(hit7_dmg),
+                    );
+                }
+            }
+            if let Some((end_name, end_pips, end_dmg)) = endgame_aoe {
+                if mode == SpellActivityMode::Questing {
+                    deck.main_deck.push(
+                        DeckCardEntry::new(
+                            end_name,
+                            profile.school,
+                            SpellCardType::DamageAoE,
+                            1,
+                            end_pips,
+                        )
+                        .with_damage(end_dmg),
+                    );
+                }
+            }
+            if tag == DeckProfileTag::SchoolPrism {
+                deck.main_deck.push(
+                    DeckCardEntry::new(prism_name, profile.school, SpellCardType::TrapEnemy, 2, 0)
+                        .with_buff(0.0),
+                );
+            }
         } else if profile.school != MagicSchool::Fire {
             // Replace starter Fire-named spells when building for another school
             let (blade_name, hit_name, hit_dmg, hit_pips) =
@@ -524,6 +582,56 @@ fn school_label(school: MagicSchool) -> &'static str {
     }
 }
 
+fn five_school_aoe_kit(
+    school: MagicSchool,
+    level: u32,
+) -> Option<(
+    &'static str,
+    &'static str,
+    (&'static str, u32, f64),
+    Option<(&'static str, u32, f64)>,
+    Option<(&'static str, u32, f64)>,
+)> {
+    match school {
+        MagicSchool::Storm if level >= 28 => Some((
+            "Stormblade",
+            "Storm Prism",
+            ("Tempest", 4, 320.0),
+            (level >= 48).then_some(("Storm Lord", 7, 690.0)),
+            (level >= 100).then_some(("Glowbug Squall", 5, 940.0)),
+        )),
+        MagicSchool::Ice if level >= 26 => Some((
+            "Iceblade",
+            "Ice Prism",
+            ("Blizzard", 4, 290.0),
+            (level >= 48).then_some(("Frost Giant", 7, 475.0)),
+            (level >= 108).then_some(("Snowball Barrage", 5, 650.0)),
+        )),
+        MagicSchool::Myth if level >= 22 => Some((
+            "Mythblade",
+            "Myth Prism",
+            ("Humongofrog", 4, 325.0),
+            (level >= 48).then_some(("Orthrus", 7, 700.0)),
+            (level >= 108).then_some(("Mystic Colossus", 5, 880.0)),
+        )),
+        MagicSchool::Death if level >= 22 => Some((
+            "Deathblade",
+            "Death Prism",
+            ("Ship of Fools", 4, 300.0),
+            (level >= 48).then_some(("Scarecrow", 7, 590.0)),
+            (level >= 100).then_some(("Call of Khrulhu", 5, 830.0)),
+        )),
+        MagicSchool::Balance if level >= 16 => Some((
+            "Balanceblade",
+            "Spirit Blade",
+            ("Sandstorm", 4, 305.0),
+            (level >= 48).then_some(("Power Nova", 7, 665.0)),
+            (level >= 108).then_some(("Nested Fury", 5, 955.0)),
+        )),
+        _ => None,
+    }
+}
+
 fn school_defaults(school: MagicSchool, level: u32) -> (&'static str, &'static str, f64, u32) {
     match school {
         MagicSchool::Storm => (
@@ -716,5 +824,48 @@ mod tests {
             .main_deck
             .iter()
             .any(|c| c.name == "Pigsie" && c.card_type == SpellCardType::HealSelf));
+    }
+
+    #[test]
+    fn test_all_seven_schools_tutorial_to_endgame_decks_emit_real_aoes() {
+        for (school, level, expected_aoe) in [
+            (MagicSchool::Fire, 110, "Meteor Strike"),
+            (MagicSchool::Life, 110, "Forest Lord"),
+            (MagicSchool::Storm, 110, "Storm Lord"),
+            (MagicSchool::Ice, 110, "Frost Giant"),
+            (MagicSchool::Myth, 110, "Orthrus"),
+            (MagicSchool::Death, 110, "Scarecrow"),
+            (MagicSchool::Balance, 110, "Power Nova"),
+        ] {
+            let prof = WizardProfile {
+                level,
+                school,
+                ..WizardProfile::default()
+            };
+            let deck = CombatDeckBuilder::build_for_mode(
+                &prof,
+                DeckProfileTag::MobAoE,
+                SpellActivityMode::Questing,
+            );
+            assert!(
+                deck.main_deck
+                    .iter()
+                    .any(|c| c.name == expected_aoe && c.card_type == SpellCardType::DamageAoE),
+                "expected {school:?} Lv {level} Questing deck to contain {expected_aoe}: {:?}",
+                deck.main_deck.iter().map(|c| &c.name).collect::<Vec<_>>()
+            );
+        }
+
+        // Starter Lv 5 wizards keep single-target / early spells via school_defaults fallback.
+        let starter_storm = WizardProfile {
+            level: 5,
+            school: MagicSchool::Storm,
+            ..WizardProfile::default()
+        };
+        let starter_deck = CombatDeckBuilder::build_for(&starter_storm, DeckProfileTag::MobAoE);
+        assert!(starter_deck
+            .main_deck
+            .iter()
+            .any(|c| c.name == "Lightning Bats"));
     }
 }
