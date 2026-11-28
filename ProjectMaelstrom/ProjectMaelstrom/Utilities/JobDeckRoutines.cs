@@ -66,12 +66,18 @@ internal static class JobDeckRoutines
                 combatReviewAvailable ? "Saved combat evidence" : "Requires the local Rust reviewer",
                 combatReviewAvailable, false,
                 [new("workspace", "Evidence workspace folder", "text", true),
-                    new("castFile", "Cast evidence", "file", true), new("openingFile", "Opening hands", "file", true),
-                    new("followupFile", "Follow-up observation (optional)", "file")],
-                "Compare the recorded turn and a Pass branch, then get Rust coach suggestions for the saved hands."),
-                _ => { }, (card, _) =>
+                    new("mode", "Review", "choice:turn,party-hand", false, "turn"),
+                    new("castFile", "Turn · cast evidence", "file"), new("openingFile", "Turn · opening hands", "file"),
+                    new("followupFile", "Turn · follow-up observation (optional)", "file"),
+                    new("handFile", "Party · observed hand and roster", "file"), new("bindingFile", "Party · card positions", "file"),
+                    new("globeFile", "Party · visible health", "file")],
+                "Review a recorded turn and its opening hands, or match a party hand to its screen evidence for a coach recommendation."),
+                ValidateCombatReview, (card, _) =>
                 {
+                    ValidateCombatReview(card);
                     var settings = card.Settings!;
+                    if (settings.GetValueOrDefault("mode") == "party-hand")
+                        return W101CombatLogReplay.PrepareParty(settings["workspace"], settings["handFile"], settings["bindingFile"], settings["globeFile"]);
                     var followup = settings.GetValueOrDefault("followupFile");
                     return W101CombatLogReplay.Prepare(settings["workspace"], settings["castFile"], settings["openingFile"],
                         string.IsNullOrWhiteSpace(followup) ? "-" : followup, W101CombatLogReplay.LocalReviewer);
@@ -275,6 +281,19 @@ internal static class JobDeckRoutines
         routines.AddRange(W101GoalCards.Create(routines.Select(routine => routine.Info).ToArray()));
         return routines.ToArray();
     }
+    private static void ValidateCombatReview(JobCardSpec card)
+    {
+        string[] required = (card.Settings?.GetValueOrDefault("mode") ?? "turn") switch
+        {
+            "turn" => ["workspace", "castFile", "openingFile"],
+            "party-hand" => ["workspace", "handFile", "bindingFile", "globeFile"],
+            _ => throw new InvalidDataException("Choose a turn or party-hand review.")
+        };
+        foreach (var key in required)
+            if (string.IsNullOrWhiteSpace(card.Settings?.GetValueOrDefault(key)))
+                throw new InvalidDataException($"Combat Review requires {key}.");
+    }
+
     internal static JobCardSpec NewCard(JobRoutineInfo info) => new(Guid.NewGuid().ToString("N"), info.Id, info.Title,
         Settings: info.Options.ToDictionary(o => o.Name, o => o.Default ?? ""));
     internal static JobDeckDocument Initial(IEnumerable<JobRoutine> routines) => new("My Routine Deck", "wizard101",
