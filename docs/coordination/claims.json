@@ -6,6 +6,15 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-FIRE-LIFE-SPELLEMENT-SCOPE-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Offline source comparison and route matrix in W101-AMBER-FARM-PROGRESSION-01.md. The 38 native Battle-operation tests passed with exit code 0. No game access or resource spending.",
+      "owned_paths": ["docs/coordination/results/W101-AMBER-FARM-PROGRESSION-01.md"],
+      "notes": "Extend the existing offline farming scope with spell-specific Fire and Life routes, level bands and evidence for quest and party-combat preparation. Rust exit accounting stays under AMBER-BATTLE-EXIT-01."
+    },
+    {
       "task_id": "W101-AMBER-FARM-PROGRESSION-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",
@@ -7041,7 +7050,8 @@
       "task_id": "AMBER-BATTLE-EXIT-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
+      "release_note": "Isolated cargo test --locked --offline -j 1 -p maelstrom-w101 --lib combat_farming_loop returned exit code 0, 5 tests passed. Reviewed 21 saved Twoface battle receipts, zero observed wins. See W101-AMBER-FARM-PROGRESSION-01.md.",
       "owned_paths": [
         "crates/maelstrom-w101/src/combat_farming_loop.rs"
       ],

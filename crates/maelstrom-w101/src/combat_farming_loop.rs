@@ -4,7 +4,7 @@
 //! 1. Engagement (`ApproachingTarget` -> `SoftPathTo` / sigil `InteractPrimitive`)
 //! 2. In-Duel Execution (`InDuelCombat` -> pre-enchant pairing + `CombatSessionOrchestrator`)
 //! 3. Post-Battle Vitals & Fountain Recovery (`PostCombatRecovery` via `VitalsRecoveryManager`)
-//! 4. Loop Budget & Telemetry (`battles_won`, `spells_enchanted`, `potions_drunk`, `max_battles`)
+//! 4. Loop Budget & Telemetry (settled battle exits, enchant proposals and recovery).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -56,7 +56,9 @@ pub enum CombatFarmingPhase {
 /// Cumulative telemetry for combat farming runs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CombatFarmingStats {
-    pub battles_won: u32,
+    /// Includes any settled exit. Historical snapshots mislabeled this same counter as wins.
+    #[serde(alias = "battles_won")]
+    pub battles_exited: u32,
     pub total_rounds: u32,
     pub spells_enchanted: u32,
     pub potions_drunk: u32,
@@ -66,10 +68,10 @@ pub struct CombatFarmingStats {
 
 impl CombatFarmingStats {
     pub fn avg_rounds_per_battle(&self) -> f64 {
-        if self.battles_won == 0 {
+        if self.battles_exited == 0 {
             0.0
         } else {
-            self.total_rounds as f64 / self.battles_won as f64
+            self.total_rounds as f64 / self.battles_exited as f64
         }
     }
 }
@@ -104,6 +106,7 @@ pub struct CombatFarmingLoop {
     route_synthesizer: QuestRouteSynthesizer,
     safety_veto: SafetyVetoFilter,
     was_in_combat: bool,
+    first_exit_sample_ms: Option<f64>,
     stats: CombatFarmingStats,
 }
 
@@ -140,17 +143,26 @@ impl CombatFarmingLoop {
             route_synthesizer: QuestRouteSynthesizer::new(),
             safety_veto: SafetyVetoFilter::default(),
             was_in_combat: false,
+            first_exit_sample_ms: None,
             stats: CombatFarmingStats::default(),
         }
     }
 
     pub fn start(&mut self) {
-        self.phase = CombatFarmingPhase::ApproachingTarget;
+        if self
+            .max_battles
+            .is_some_and(|max| self.stats.battles_exited >= max)
+        {
+            self.phase = CombatFarmingPhase::CompletedBudget;
+        } else if self.phase == CombatFarmingPhase::Inactive {
+            self.phase = CombatFarmingPhase::ApproachingTarget;
+        }
     }
 
     pub fn stop(&mut self) -> Vec<InputEvent> {
         self.phase = CombatFarmingPhase::Inactive;
         self.was_in_combat = false;
+        self.first_exit_sample_ms = None;
         self.soft_path.release()
     }
 
@@ -202,6 +214,11 @@ impl CombatFarmingLoop {
     ) -> CombatFarmingStepReceipt {
         let mut events = Vec::new();
 
+        if !verified || !now_ms.is_finite() {
+            self.first_exit_sample_ms = None;
+            return self.wait_for_observation();
+        }
+
         // 1. Global Safety Veto
         if let SafetyVetoOutcome::Vetoed { dismiss_events, .. } =
             self.safety_veto.evaluate_prompt(prompt_text)
@@ -228,10 +245,23 @@ impl CombatFarmingLoop {
             };
         }
 
-        // 2. Duel Transition Detection (Victory / Exit)
+        // Budget a disappearance only when the flag stays clear on two increasing
+        // observation ticks. The visual feed cannot identify a winner or prove a kill.
+        if in_combat {
+            self.first_exit_sample_ms = None;
+        }
         if self.was_in_combat && !in_combat {
+            match self.first_exit_sample_ms {
+                Some(first) if now_ms > first => {}
+                Some(_) => return self.wait_for_observation(),
+                None => {
+                    self.first_exit_sample_ms = Some(now_ms);
+                    return self.wait_for_observation();
+                }
+            }
             self.was_in_combat = false;
-            self.stats.battles_won += 1;
+            self.first_exit_sample_ms = None;
+            self.stats.battles_exited += 1;
             let _ = self.combat.step(
                 now_ms,
                 false,
@@ -245,7 +275,7 @@ impl CombatFarmingLoop {
             );
 
             if let Some(max) = self.max_battles {
-                if self.stats.battles_won >= max {
+                if self.stats.battles_exited >= max {
                     self.phase = CombatFarmingPhase::CompletedBudget;
                     events.extend(self.soft_path.release());
                     return CombatFarmingStepReceipt {
@@ -300,8 +330,13 @@ impl CombatFarmingLoop {
 
         // 4. Post-Combat Vitals Check & Potion/Fountain Recovery
         if self.phase == CombatFarmingPhase::PostCombatRecovery {
-            let h = health_ratio.unwrap_or(1.0);
-            let m = mana_ratio.unwrap_or(1.0);
+            let valid_ratio = |ratio: &f64| (0.0..=1.0).contains(ratio);
+            let (Some(h), Some(m)) = (
+                health_ratio.filter(valid_ratio),
+                mana_ratio.filter(valid_ratio),
+            ) else {
+                return self.wait_for_observation();
+            };
             let zone = match &self.target_mode {
                 FarmingTargetMode::DungeonSigil { sigil_zone, .. } => sigil_zone.as_str(),
                 FarmingTargetMode::StreetMobPatrol { .. } => ZONE_COMMONS,
@@ -401,6 +436,16 @@ impl CombatFarmingLoop {
             recovery_action: None,
         }
     }
+
+    fn wait_for_observation(&mut self) -> CombatFarmingStepReceipt {
+        CombatFarmingStepReceipt {
+            phase: self.phase,
+            events: self.soft_path.release(),
+            enchant_pair: None,
+            combat_step: None,
+            recovery_action: None,
+        }
+    }
 }
 
 impl DomainSubsystem for CombatFarmingLoop {
@@ -437,7 +482,7 @@ impl DomainSubsystem for CombatFarmingLoop {
             ctx.combat_player,
             ctx.combat_enemies,
             supervisor,
-            ctx.verified,
+            ctx.verified && !ctx.is_loading,
         );
         SubsystemStepResult {
             events: r.events,
@@ -462,8 +507,13 @@ impl DomainSubsystem for CombatFarmingLoop {
         SubsystemTelemetry {
             subsystem_name: self.name(),
             phase_label,
-            actions_completed: self.stats.battles_won,
-            is_active: self.phase != CombatFarmingPhase::Inactive,
+            // A visual exit has no wizard-bound result. Consumers must use the
+            // Battle card's explicit terminal receipt to credit quest or farm wins.
+            actions_completed: 0,
+            is_active: !matches!(
+                self.phase,
+                CombatFarmingPhase::Inactive | CombatFarmingPhase::CompletedBudget
+            ),
         }
     }
 }
@@ -506,7 +556,7 @@ mod tests {
     }
 
     #[test]
-    fn test_full_farming_cycle_engagement_enchant_victory_and_recovery() {
+    fn farming_cycle_ends_on_observed_exit_without_awarding_a_win() {
         let (mut eng, sup) = make_loop(Some(1), 1);
         eng.start();
         assert_eq!(eng.phase(), CombatFarmingPhase::ApproachingTarget);
@@ -576,7 +626,8 @@ mod tests {
         );
         assert_eq!(eng.stats().spells_enchanted, 1);
 
-        // 3. Duel finishes -> budget 1 reached -> CompletedBudget
+        // A second clear sample settles an exit. Neither one says who won.
+        tick(&mut eng, &sup, 900.0, false, false);
         let r3 = eng.step(
             1000.0,
             Some(&far_pose),
@@ -592,7 +643,8 @@ mod tests {
             true,
         );
         assert_eq!(r3.phase, CombatFarmingPhase::CompletedBudget);
-        assert_eq!(eng.stats().battles_won, 1);
+        assert_eq!(eng.stats().battles_exited, 1);
+        assert_eq!(eng.telemetry().actions_completed, 0);
     }
 
     #[test]
@@ -605,7 +657,7 @@ mod tests {
             yaw_rad: 0.0,
         };
 
-        // Enter & win 1 battle with low health and 0 potions -> triggers immediate refill diversion on exit
+        // Low health and no potions trigger a refill after the exit settles.
         let _ = eng.step(
             100.0,
             Some(&pose),
@@ -620,6 +672,7 @@ mod tests {
             &sup,
             true,
         );
+        tick(&mut eng, &sup, 490.0, false, false);
         let r_exit = eng.step(
             500.0,
             Some(&pose),
@@ -639,7 +692,7 @@ mod tests {
             r_exit.recovery_action,
             Some(RecoveryCycleAction::DivertToRefill { .. })
         ));
-        assert_eq!(eng.stats().battles_won, 1);
+        assert_eq!(eng.stats().battles_exited, 1);
         assert_eq!(eng.stats().refill_excursions, 1);
 
         // Subsequent idle tick holds RefillExcursionRequired idempotently without double-counting
@@ -659,5 +712,94 @@ mod tests {
         );
         assert_eq!(r_rec.phase, CombatFarmingPhase::RefillExcursionRequired);
         assert_eq!(eng.stats().refill_excursions, 1);
+    }
+
+    fn tick(
+        eng: &mut CombatFarmingLoop,
+        supervisor: &DispatchSupervisor,
+        now_ms: f64,
+        in_combat: bool,
+        is_loading: bool,
+    ) -> SubsystemStepResult {
+        let context = PerceptionContext {
+            now_ms,
+            in_combat,
+            is_loading,
+            verified: true,
+            player_pose: None,
+            prompt_text: None,
+            health_ratio: Some(1.0),
+            mana_ratio: Some(1.0),
+            current_energy: 0,
+            combat_pips: None,
+            combat_hand: None,
+            combat_player: None,
+            combat_enemies: None,
+        };
+        DomainSubsystem::step(eng, &context, supervisor)
+    }
+
+    #[test]
+    fn loading_duplicate_samples_and_a_returning_hand_cannot_spend_an_attempt() {
+        let (mut eng, sup) = make_loop(Some(1), 0);
+        eng.start();
+        for (time, combat, loading) in [
+            (1., true, false),
+            (2., false, false),
+            (3., false, true),
+            (4., false, false),
+            (4., false, false),
+            (3., false, false),
+            (5., true, false),
+            (6., false, false),
+        ] {
+            let result = tick(&mut eng, &sup, time, combat, loading);
+            assert_eq!(eng.phase(), CombatFarmingPhase::InDuelCombat);
+            assert_eq!(eng.stats().battles_exited, 0);
+            assert!(result.events.is_empty());
+        }
+        tick(&mut eng, &sup, 7., false, false);
+        tick(&mut eng, &sup, 8., false, false);
+        assert_eq!(eng.stats().battles_exited, 1);
+        assert_eq!(eng.telemetry().actions_completed, 0);
+        assert_eq!(eng.phase(), CombatFarmingPhase::CompletedBudget);
+    }
+
+    #[test]
+    fn legacy_exit_counts_remain_readable_and_zero_budget_never_engages() {
+        let legacy = serde_json::json!({"battles_won": 2, "total_rounds": 6, "spells_enchanted": 0,
+            "potions_drunk": 0, "refill_excursions": 0, "vetoes_triggered": 0});
+        let stats: CombatFarmingStats = serde_json::from_value(legacy).unwrap();
+        assert_eq!(stats.avg_rounds_per_battle(), 3.0);
+        let serialized = serde_json::to_value(&stats).unwrap();
+        assert_eq!(serialized["battles_exited"], 2);
+        assert!(serialized.get("battles_won").is_none());
+        let (mut eng, sup) = make_loop(Some(0), 1);
+        eng.start();
+        assert_eq!(eng.phase(), CombatFarmingPhase::CompletedBudget);
+        assert!(tick(&mut eng, &sup, 1., false, false).events.is_empty());
+    }
+
+    #[test]
+    fn missing_or_invalid_vitals_after_exit_wait_before_reengaging() {
+        let (mut eng, sup) = make_loop(Some(2), 1);
+        eng.start();
+        tick(&mut eng, &sup, 1., true, false);
+        tick(&mut eng, &sup, 2., false, false);
+        for (time, health, mana) in [
+            (3., None, Some(1.)),
+            (4., Some(1.), Some(f64::NAN)),
+            (5., Some(-0.1), Some(1.)),
+            (6., Some(1.), None),
+        ] {
+            let r = eng.step(
+                time, None, false, health, mana, None, None, None, None, None, &sup, true,
+            );
+            assert_eq!(r.phase, CombatFarmingPhase::PostCombatRecovery);
+            assert!(r.events.is_empty());
+        }
+        tick(&mut eng, &sup, 7., false, false);
+        assert_eq!(eng.phase(), CombatFarmingPhase::ApproachingTarget);
+        assert_eq!(eng.stats().battles_exited, 1);
     }
 }
