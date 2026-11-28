@@ -6,6 +6,15 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-HARBOR-OBJECT-JOURNAL-01",
+      "workstream_id": "W101-QUESTS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 108 native and 193 Rust tests. The archived Harbor recording reproduced 18 corrected crate projections in 229 observations. See docs/coordination/results/W101-HARBOR-OBJECT-JOURNAL-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101QuestIntent.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/QuestExecutionEngine.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionConductorOperation.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101HarborObjectJournalTests.cs", "crates/maelstrom-w101/src/quest_interpreter.rs", "crates/maelstrom-w101/src/progression_supervisor.rs", "docs/coordination/results/W101-HARBOR-OBJECT-JOURNAL-01.md"],
+      "notes": "Replay Harbor's Red Rosa and Dump objectives from the archived tracker through the normal data service and Rust progression evaluator. Preserve object identity and counted completion. Offline only."
+    },
+    {
       "task_id": "W101-OBSERVED-HEAL-COST-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",

@@ -165,6 +165,11 @@ internal static class QuestExecutionEngine
                     RecommendedMode: CardExecutionMode.ContainedLoop,
                     Summary: $"In target zone {targetZone}. Seeking mob '{enemyName}' for battle{progress}.");
 
+            case W101QuestIntentAction.UseObject:
+                return new(intent, targetZone, true, [sourceZone], sourceZone,
+                    $"InteractWithObject:{intent.Target}", CardExecutionMode.OneShot,
+                    $"Locate the named object '{intent.Target}' and verify the journal after interaction.");
+
             case W101QuestIntentAction.Collect:
                 return new QuestExecutionResolution(
                     Intent: intent,

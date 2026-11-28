@@ -171,17 +171,8 @@ impl W101QuestFact {
                 fallback_bearing_deg: compass_deg,
             });
         }
-        if let Some(rest) = trimmed.strip_prefix("Use ") {
-            return Some(Self {
-                quest_title: title.to_string(),
-                is_mainline,
-                archetype: QuestArchetype::InteractGather,
-                target_entity_or_landmark: rest.trim().to_string(),
-                target_zone: String::new(),
-                current_count: 0,
-                required_count: 1,
-                fallback_bearing_deg: compass_deg,
-            });
+        if trimmed.starts_with("Dump ") || trimmed.starts_with("Use ") {
+            return Self::parse_tracker_line(title, trimmed, is_mainline, compass_deg);
         }
 
         None
@@ -259,9 +250,19 @@ impl W101QuestFact {
         }
 
         if let Some(rest) =
-            strip_any_prefix_ignore_case(body_no_zone, &["Use ", "Examine ", "Destroy "])
+            strip_any_prefix_ignore_case(body_no_zone, &["Use ", "Dump ", "Examine ", "Destroy "])
         {
             let (count, obj) = parse_count_and_name(rest);
+            if !obj.chars().any(char::is_alphabetic)
+                || obj.split_whitespace().any(|word| {
+                    ["and", "then", "or"]
+                        .iter()
+                        .any(|v| word.eq_ignore_ascii_case(v))
+                })
+                || progress.is_some_and(|(current, required)| required == 0 || current > required)
+            {
+                return None;
+            }
             return Some(build_fact(QuestArchetype::InteractGather, obj, count));
         }
 

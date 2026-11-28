@@ -1312,39 +1312,25 @@ internal static partial class W101ProgressionConductorOperation
         string? rawArea = ReadStringFact(facts, "quest.area");
         string? rawTarget = ReadStringFact(facts, "quest.target");
 
-        if (string.IsNullOrWhiteSpace(rawObjective) && string.IsNullOrWhiteSpace(rawAction))
-            return null;
-
-        string objectiveText = rawObjective ?? $"{rawAction} {rawTarget} in {rawArea}".Trim();
-        string zone = !string.IsNullOrWhiteSpace(rawArea) ? rawArea : (fallbackZone ?? "WizardCity");
-        string target = !string.IsNullOrWhiteSpace(rawTarget) ? rawTarget : objectiveText;
-
-        return BuildQuestFactObject(objectiveText, rawAction, zone, target);
+        return BuildQuestFactObject(rawObjective, rawAction, rawArea, rawTarget, fallbackZone);
     }
 
     private static object? BuildQuestFactFromIntent(DataIntentSnapshot? intent, string? fallbackZone)
     {
         if (intent is null)
             return null;
-        if (string.IsNullOrWhiteSpace(intent.ActiveQuestObjective) &&
-            string.IsNullOrWhiteSpace(intent.ActiveQuestAction))
-            return null;
-
-        string objectiveText = !string.IsNullOrWhiteSpace(intent.ActiveQuestObjective)
-            ? intent.ActiveQuestObjective
-            : $"{intent.ActiveQuestAction} {intent.ActiveQuestTarget} in {intent.ActiveQuestZone}".Trim();
-        string zone = !string.IsNullOrWhiteSpace(intent.ActiveQuestZone)
-            ? intent.ActiveQuestZone
-            : (fallbackZone ?? "WizardCity");
-        string target = !string.IsNullOrWhiteSpace(intent.ActiveQuestTarget)
-            ? intent.ActiveQuestTarget
-            : objectiveText;
-
-        return BuildQuestFactObject(objectiveText, intent.ActiveQuestAction, zone, target);
+        return BuildQuestFactObject(intent.ActiveQuestObjective, intent.ActiveQuestAction,
+            intent.ActiveQuestZone, intent.ActiveQuestTarget, fallbackZone);
     }
 
-    private static object BuildQuestFactObject(string objectiveText, string? rawAction, string zone, string target)
+    private static object? BuildQuestFactObject(string? objective, string? rawAction,
+        string? rawArea, string? rawTarget, string? fallbackZone)
     {
+        if (string.IsNullOrWhiteSpace(objective) && string.IsNullOrWhiteSpace(rawAction)) return null;
+        string verb = rawAction == nameof(W101QuestIntentAction.UseObject) ? "Use" : rawAction ?? "";
+        string objectiveText = !string.IsNullOrWhiteSpace(objective) ? objective : $"{verb} {rawTarget} in {rawArea}".Trim();
+        string zone = !string.IsNullOrWhiteSpace(rawArea) ? rawArea : fallbackZone ?? "WizardCity";
+        string target = !string.IsNullOrWhiteSpace(rawTarget) ? rawTarget : objectiveText;
         int currentCount = 0;
         int requiredCount = 1;
         if (ProgressCounterRegex().Match(objectiveText) is { Success: true } m &&
@@ -1357,8 +1343,26 @@ internal static partial class W101ProgressionConductorOperation
         }
 
         var tracked = ParseJournalObjective(objectiveText);
+        bool suppliedObjectArea = false;
+        if (!tracked.IsRecognized && W101QuestIntent.StartsObjectObjective(objectiveText))
+        {
+            if (string.IsNullOrWhiteSpace(rawArea)) return null;
+            string suffix = $" in {rawArea}";
+            string? objectText = tracked.UnsupportedReason == "missing-target-or-area" ? objectiveText :
+                objectiveText.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) ? objectiveText[..^suffix.Length] : null;
+            if (objectText is null) return null;
+            tracked = ParseJournalObjective($"{objectText} in {rawArea.Replace('_', ' ')}");
+            if (!tracked.IsRecognized) return null;
+            suppliedObjectArea = true;
+        }
         string archetype = ClassifyArchetype(rawAction, objectiveText);
-        if (tracked.CurrentCount.HasValue && tracked.Action is W101QuestIntentAction.Defeat or W101QuestIntentAction.DefeatAndCollect)
+        if (tracked.Action == W101QuestIntentAction.UseObject)
+        {
+            archetype = "InteractGather";
+            target = tracked.Target!;
+            if (!suppliedObjectArea) zone = tracked.Area!;
+        }
+        else if (tracked.CurrentCount.HasValue && tracked.Action is W101QuestIntentAction.Defeat or W101QuestIntentAction.DefeatAndCollect)
         {
             archetype = tracked.Action == W101QuestIntentAction.Defeat ? "DefeatCount" : "DefeatAndCollect";
             target = tracked.Enemy!;

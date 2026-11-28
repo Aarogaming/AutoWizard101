@@ -399,6 +399,15 @@ impl ProgressionSupervisor {
         if let Some(q) = &ctx.active_quest {
             let remaining = q.required_count.saturating_sub(q.current_count);
             return match q.archetype {
+                QuestArchetype::InteractGather | QuestArchetype::DefeatCount | QuestArchetype::DefeatAndCollect if remaining == 0 => {
+                    ProgressionDecision {
+                        stage,
+                        action: ProgressionAction::IdleAwaitQuest,
+                        rationale: String::from(
+                            "Awaiting an updated tracked objective after the displayed count was met",
+                        ),
+                    }
+                }
                 QuestArchetype::TalkToNpc
                 | QuestArchetype::ExploreLandmark
                 | QuestArchetype::InteractGather => ProgressionDecision {
@@ -414,13 +423,6 @@ impl ProgressionSupervisor {
                     ),
                 },
                 QuestArchetype::DefeatCount | QuestArchetype::DefeatAndCollect => {
-                    if remaining == 0 {
-                        return ProgressionDecision {
-                            stage,
-                            action: ProgressionAction::IdleAwaitQuest,
-                            rationale: String::from("Awaiting an updated tracked objective after the displayed count was met"),
-                        };
-                    }
                     ProgressionDecision {
                         stage,
                         action: ProgressionAction::EngageQuestMobs {
@@ -459,6 +461,39 @@ impl ProgressionSupervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn harbor_object_goes_to_navigation_until_its_count_is_met() {
+        let line = "Dump Imported Tuna Crates in Walruskberg Harbor";
+        let fact = W101QuestFact::parse_tracker_line("Poisson Party", line, true, None).unwrap();
+        assert_eq!(
+            Some(&fact),
+            W101QuestFact::parse_from_text("Poisson Party", line, true, None).as_ref()
+        );
+        let mut ctx = ProgressionContext {
+            active_quest: Some(fact),
+            ..Default::default()
+        };
+        let supervisor = ProgressionSupervisor::default();
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::NavigateAndInteract {
+                zone: String::from("Walruskberg Harbor"),
+                target: String::from("Imported Tuna Crates"),
+                archetype: QuestArchetype::InteractGather,
+            }
+        );
+        ctx.active_quest = W101QuestFact::parse_tracker_line(
+            "Poisson Party",
+            &format!("{line} (3 of 3)"),
+            true,
+            None,
+        );
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::IdleAwaitQuest
+        );
+    }
 
     #[test]
     fn counted_battles_request_only_the_displayed_remaining_credit() {
