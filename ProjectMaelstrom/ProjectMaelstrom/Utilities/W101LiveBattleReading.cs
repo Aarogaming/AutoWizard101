@@ -215,16 +215,24 @@ internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLau
         else if (plan.TargetSubjectId is null) _fireCharmOutstanding = false;
     }
 
-    internal W101CombatControl? DiscardCandidate(W101CombatSnapshot snapshot) => snapshot.Id == _planningId &&
-        snapshot is { Phase: W101CombatPhase.Planning, CleanupConfirmed: true, EncounterId: { } encounter, Round: { } round } &&
-        _targeting is null && _discardAttempted != (encounter, round) && _planning is { FieldCandidates: { } fields } &&
-        Plan(snapshot) is null && snapshot.Controls is { } controls &&
-        fields.Participants.SingleOrDefault(participant => participant.OwnerId == wizard) is { Health: > 0, MaxHealth: > 0 } self &&
-        self.Health > self.MaxHealth * .45
-        ? controls.FirstOrDefault(control => control.Role == W101CombatControlRole.Card && control.Enabled &&
+    internal W101CombatControl? DiscardCandidate(W101CombatSnapshot snapshot)
+    {
+        if (snapshot.Id != _planningId || snapshot is not { Phase: W101CombatPhase.Planning, CleanupConfirmed: true,
+                EncounterId: { } encounter, Round: { } round, SelectedCardSubjectId: null } || snapshot.PlayerSubjectId != wizard ||
+            _targeting is not null || _discardAttempted == (encounter, round) ||
+            _planning is not { FieldCandidates: { } fields } || !W101CombatSelectionPrompt.CanChoose(_planning) ||
+            Plan(snapshot) is not null ||
+            fields.Participants.SingleOrDefault(participant => participant.OwnerId == wizard) is not { Health: > 0, MaxHealth: > 0 } self ||
+            self.Health <= self.MaxHealth * .45) return null;
+        var controls = snapshot.Controls.Where(c => c.Role == W101CombatControlRole.Card && c.Enabled).ToArray();
+        var duplicate = W101LiveBattlePlanning.DuplicateUtility(_planning, wizard,
+            id => controls.Count(c => c.SubjectId == FormattableString.Invariant($"spell:{id}")) == 1);
+        if (duplicate is not null) return controls.Single(c => c.SubjectId == CardId(duplicate));
+        return controls.FirstOrDefault(control =>
             fields.Cards.SingleOrDefault(card => CardId(card) == control.SubjectId) is { } candidate &&
-            W101LiveBattlePlanning.CanCycle(candidate, fields.Cards, W101LiveBattlePlanning.AtPipCapacity(self)))
-        : null;
+            (fields.Rejected.Length == 0 || W101LiveBattlePlanning.LowImpactWand(candidate)) &&
+            W101LiveBattlePlanning.CanCycle(candidate, fields.Cards, W101LiveBattlePlanning.AtPipCapacity(self)));
+    }
 
     internal string[] HandSubjects(W101CombatSnapshot snapshot) => snapshot.Id == _planningId &&
         _planning?.FieldCandidates is { } fields ? fields.Cards.Select(CardId).ToArray() : [];

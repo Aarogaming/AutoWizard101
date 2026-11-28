@@ -53,6 +53,7 @@ internal sealed class W101ProgressionSessionState
     public int TotalDungeonFloors { get; set; } = 1;
     public bool CurrentDungeonFloorCleared { get; set; }
     internal W101QuestIntent? LastTrackedObjective { get; set; }
+    internal long LastTrackedObjectiveUtcTicks { get; set; }
     internal W101QuestIntent? ObjectiveAtBattleEnd { get; set; }
     internal long BattleEndedUtcTicks { get; set; }
     public List<string> DistilledCombatEncounters { get; } = [];
@@ -151,9 +152,15 @@ internal static partial class W101ProgressionConductorOperation
         var facts = fresh ? borrow.LatestFacts!.Values : null;
         string? text = ReadStringFact(facts, "quest.objective");
         var quest = ParseJournalObjective(text);
+        long observed = fresh ? borrow.LatestFacts!.ObservedUtc.Ticks : 0;
+        void Remember()
+        {
+            session.LastTrackedObjective = quest;
+            session.LastTrackedObjectiveUtcTicks = observed;
+        }
         if (session.BattleEndedUtcTicks == 0)
         {
-            if (quest.IsRecognized) session.LastTrackedObjective = quest;
+            if (quest.IsRecognized && observed > session.LastTrackedObjectiveUtcTicks) Remember();
             return null;
         }
         if (action == "ExecuteCombatTurn")
@@ -163,23 +170,34 @@ internal static partial class W101ProgressionConductorOperation
             return null;
         var previous = session.LastTrackedObjective;
         if (!quest.IsRecognized)
-            return action == "IdleAwaitQuest" && previous?.CurrentCount is null ? null : "awaiting-post-battle-journal";
+        {
+            // An uncounted boss visit can end with an empty journal snapshot. Once a later
+            // objective is tracked, a missing field cannot close that objective.
+            bool laterObjective = previous is not null && !SameObjective(session.ObjectiveAtBattleEnd, previous);
+            return action == "IdleAwaitQuest" && fresh && observed > session.LastTrackedObjectiveUtcTicks &&
+                string.IsNullOrWhiteSpace(text) && (text is not null || !laterObjective) &&
+                previous?.CurrentCount is null ? null : "awaiting-post-battle-journal";
+        }
+        if (observed < session.LastTrackedObjectiveUtcTicks ||
+            observed == session.LastTrackedObjectiveUtcTicks && (!SameObjective(previous, quest) ||
+                previous!.CurrentCount != quest.CurrentCount || previous.RequiredCount != quest.RequiredCount))
+            return "awaiting-ordered-post-battle-journal";
         bool nextObjective = session.ObjectiveAtBattleEnd is not null && !SameObjective(session.ObjectiveAtBattleEnd, quest);
         if (quest.Action is W101QuestIntentAction.Defeat or W101QuestIntentAction.DefeatAndCollect)
         {
             if (quest.CurrentCount is not int current || quest.RequiredCount is not int required)
             {
                 if (!nextObjective) return "awaiting-observed-defeat-count";
-                session.LastTrackedObjective = quest;
+                Remember();
                 return null;
             }
             if (SameObjective(previous, quest) && previous!.CurrentCount is int before && (required != previous.RequiredCount || current < before))
                 return "tracked-count-changed-inconsistently";
-            session.LastTrackedObjective = quest;
+            Remember();
             return current < required ? null : "awaiting-next-journal-objective";
         }
         if (quest.Action == W101QuestIntentAction.Assault && !nextObjective) return "awaiting-next-journal-objective";
-        session.LastTrackedObjective = quest;
+        Remember();
         return null;
     }
 
