@@ -514,6 +514,9 @@ fn test_boss_cheat_forbid_healing_constraint() {
         ];
 
     let hand = vec![
+        CombatCardCandidate::new(2, "Link", MagicSchool::Fire, 1, SpellCardType::DamageSingle)
+            .with_damage(1.0)
+            .with_heal(400.0),
         CombatCardCandidate::new(0, "Pixie", MagicSchool::Life, 2, SpellCardType::HealSelf)
             .with_heal(420.0),
         CombatCardCandidate::new(
@@ -1801,6 +1804,113 @@ fn test_softcoded_prism_placement_and_damage_school_conversion() {
     match after_prism {
         CombatDecision::PlayCard { spell_name, .. } => assert_eq!(spell_name, "Sunbird"),
         other => panic!("expected Sunbird after prism is active, got {other:?}"),
+    }
+}
+
+#[test]
+fn threatened_wizard_defers_setup_at_forty_percent_without_assuming_the_enemy_cast() {
+    let mut evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let setup =
+        CombatCardCandidate::new(0, "Blade", MagicSchool::Fire, 0, SpellCardType::BladeSelf)
+            .with_buff(0.45);
+    let link =
+        CombatCardCandidate::new(1, "Link", MagicSchool::Fire, 1, SpellCardType::DamageSingle)
+            .with_damage(5.0)
+            .with_heal(20.0);
+    let hand = [setup, link];
+    let foe = CombatantState::new(0, "Boss", MagicSchool::Ice, 1000.0);
+    let threatened = foe.clone().with_enemy_pips(6);
+    let player =
+        |hp| CombatantState::new(4, "Wizard", MagicSchool::Fire, hp).with_max_health(1000.0);
+    let name = |ranked: &[ScoredCombatOption]| match &ranked[0].decision {
+        CombatDecision::PlayCard { spell_name, .. } => spell_name.clone(),
+        other => panic!("unexpected {other:?}"),
+    };
+    let options = evaluator.evaluate_observed_options(&hand, &player(400.0), &[threatened.clone()]);
+    assert_eq!(name(&options), "Link");
+    assert!(options[0].rationale.contains("enemy pip pressure"));
+    assert_eq!(
+        name(&evaluator.evaluate_observed_options(&hand, &player(401.0), &[threatened.clone()])),
+        "Blade"
+    );
+    assert_eq!(
+        name(&evaluator.evaluate_observed_options(&hand, &player(400.0), &[foe])),
+        "Blade"
+    );
+    let mut stunned = threatened.clone();
+    stunned.is_stunned = true;
+    assert_eq!(
+        name(&evaluator.evaluate_observed_options(&hand, &player(400.0), &[stunned])),
+        "Blade"
+    );
+    evaluator.max_damage_before_action = Some(300);
+    let finisher = CombatCardCandidate::new(
+        2,
+        "Finish",
+        MagicSchool::Fire,
+        1,
+        SpellCardType::DamageSingle,
+    )
+    .with_damage(1000.0);
+    assert_eq!(
+        name(&evaluator.evaluate_observed_options(
+            &[hand[1].clone(), finisher],
+            &player(400.0),
+            &[threatened]
+        )),
+        "Finish"
+    );
+}
+
+#[test]
+fn up_to_sixty_percent_setup_preserves_the_best_direct_heal_when_pip_costs_are_known() {
+    let eval = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let paid = CombatCardCandidate::new(
+        0,
+        "Paid blade",
+        MagicSchool::Fire,
+        1,
+        SpellCardType::BladeSelf,
+    )
+    .with_buff(0.60);
+    let free = CombatCardCandidate::new(
+        1,
+        "Free blade",
+        MagicSchool::Fire,
+        0,
+        SpellCardType::BladeSelf,
+    )
+    .with_buff(0.20);
+    let heal = CombatCardCandidate::new(2, "Satyr", MagicSchool::Life, 4, SpellCardType::HealSelf)
+        .with_heal(860.0);
+    let hand = [paid, free, heal];
+    let enemies = [CombatantState::new(0, "Enemy", MagicSchool::Ice, 5000.0)];
+    let player =
+        |hp| CombatantState::new(4, "Wizard", MagicSchool::Fire, hp).with_max_health(1000.0);
+    let scarce = CombatPips::new(4, 0, 0);
+    let options = eval.evaluate_all_options(&scarce, &hand, &player(600.0), &enemies);
+    assert!(matches!(
+        &options[0].decision,
+        CombatDecision::PlayCard { slot_index: 1, .. }
+    ));
+    let paid_option = options
+        .iter()
+        .find(|o| matches!(o.decision, CombatDecision::PlayCard { slot_index: 0, .. }))
+        .unwrap();
+    assert_eq!(
+        paid_option.survival_priority,
+        SurvivalPriority::DeferredSetup
+    );
+    assert!(paid_option.rationale.contains("unaffordable"));
+    for options in [
+        eval.evaluate_all_options(&scarce, &hand, &player(601.0), &enemies),
+        eval.evaluate_all_options(&CombatPips::new(5, 0, 0), &hand, &player(600.0), &enemies),
+        eval.evaluate_observed_options(&hand, &player(600.0), &enemies),
+    ] {
+        assert!(matches!(
+            &options[0].decision,
+            CombatDecision::PlayCard { slot_index: 0, .. }
+        ));
     }
 }
 

@@ -481,6 +481,43 @@ impl CombatPips {
         remaining.effective_pips(card.school, player_school) >= card.pip_cost
     }
 
+    // A definite conflict even if either spell receives the most favorable
+    // pip assignment. Future pip grants and a particular spend order are unknown.
+    fn costs_conflict(
+        &self,
+        setup: &CombatCardCandidate,
+        heal: &CombatCardCandidate,
+        wizard: MagicSchool,
+    ) -> bool {
+        if u64::from(setup.shadow_pip_cost) + u64::from(heal.shadow_pip_cost)
+            > u64::from(self.shadow_pips)
+        {
+            return true;
+        }
+        let mut remaining = *self;
+        for card in [setup, heal] {
+            if card.school_pip_cost > u32::from(remaining.get_school_pips(card.school)) {
+                return true;
+            }
+            if let Some(i) = card.school.school_pip_index() {
+                remaining.school_pips[i] -= card.school_pip_cost as u8;
+            }
+        }
+        let setup_capacity = remaining.effective_pips(setup.school, wizard);
+        let heal_capacity = remaining.effective_pips(heal.school, wizard);
+        let shared_capacity = if setup.school == heal.school {
+            setup_capacity
+        } else if setup.school == wizard || heal.school == wizard {
+            remaining.effective_pips(wizard, wizard)
+        } else {
+            // Each off-school spell can double its own school pips only.
+            setup_capacity.saturating_add(u32::from(remaining.get_school_pips(heal.school)))
+        };
+        setup.pip_cost > setup_capacity
+            || heal.pip_cost > heal_capacity
+            || u64::from(setup.pip_cost) + u64::from(heal.pip_cost) > u64::from(shared_capacity)
+    }
+
     /// Evaluates pip conversion at capacity grounded in `Duel::UpdateOnePip` (0x1420c5c60).
     /// "max pips! regular pip to power pip Pip conversion roll: %.2f chance: %.2f"
     /// If total pips >= 7 and regular_pips > 0, attempts to convert 1 regular pip to 1 power pip.
@@ -771,6 +808,7 @@ pub struct ScoredCombatOption {
 /// counts usable immediate HP on resolution, excluding ticks and critical hits.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum SurvivalPriority {
+    DeferredSetup,
     #[default]
     Ordinary,
     ImmediateHeal(u32),
@@ -1131,9 +1169,7 @@ impl CombatTurnEvaluator {
         player: &CombatantState,
         enemies: &[CombatantState],
     ) -> Vec<ScoredCombatOption> {
-        self.evaluate_all_options_with_eligibility(hand, player, enemies, |card| {
-            pips.can_afford(card, self.player_school)
-        })
+        self.evaluate_all_options_with_eligibility(hand, player, enemies, Some(pips))
     }
 
     /// Evaluates every legal option for an already filtered castable hand, ranked highest-score first.
@@ -1143,7 +1179,7 @@ impl CombatTurnEvaluator {
         player: &CombatantState,
         enemies: &[CombatantState],
     ) -> Vec<ScoredCombatOption> {
-        self.evaluate_all_options_with_eligibility(hand, player, enemies, |_| true)
+        self.evaluate_all_options_with_eligibility(hand, player, enemies, None)
     }
 
     /// Evaluates every legal option in the turn using full combat context and returns the top-ranked decision.
@@ -1154,9 +1190,7 @@ impl CombatTurnEvaluator {
         player: &CombatantState,
         enemies: &[CombatantState],
     ) -> CombatDecision {
-        self.evaluate_with_eligibility(hand, player, enemies, |card| {
-            pips.can_afford(card, self.player_school)
-        })
+        self.evaluate_with_eligibility(hand, player, enemies, Some(pips))
     }
 
     /// Ranks an already filtered hand when the observation supplies castability but not numeric costs.
@@ -1167,7 +1201,7 @@ impl CombatTurnEvaluator {
         player: &CombatantState,
         enemies: &[CombatantState],
     ) -> CombatDecision {
-        self.evaluate_with_eligibility(hand, player, enemies, |_| true)
+        self.evaluate_with_eligibility(hand, player, enemies, None)
     }
 
     fn evaluate_with_eligibility(
@@ -1175,9 +1209,9 @@ impl CombatTurnEvaluator {
         hand: &[CombatCardCandidate],
         player: &CombatantState,
         enemies: &[CombatantState],
-        is_eligible: impl Fn(&CombatCardCandidate) -> bool,
+        pips: Option<&CombatPips>,
     ) -> CombatDecision {
-        self.evaluate_all_options_with_eligibility(hand, player, enemies, is_eligible)
+        self.evaluate_all_options_with_eligibility(hand, player, enemies, pips)
             .into_iter()
             .next()
             .map(|opt| opt.decision)
@@ -1191,8 +1225,11 @@ impl CombatTurnEvaluator {
         hand: &[CombatCardCandidate],
         player: &CombatantState,
         enemies: &[CombatantState],
-        is_eligible: impl Fn(&CombatCardCandidate) -> bool,
+        pips: Option<&CombatPips>,
     ) -> Vec<ScoredCombatOption> {
+        let is_eligible = |card: &CombatCardCandidate| {
+            pips.is_none_or(|pool| pool.can_afford(card, self.player_school))
+        };
         if player.is_stunned {
             return vec![ScoredCombatOption {
                 decision: CombatDecision::Pass {
@@ -1280,6 +1317,7 @@ impl CombatTurnEvaluator {
         // Incoming enemy burst threat: enemy pips amplified by active enemy blades
         let incoming_threat_pressure: f64 = alive_enemies
             .iter()
+            .filter(|enemy| !enemy.is_stunned)
             .map(|e| {
                 let blade_amp = 1.0 + e.blades.iter().copied().filter(|b| *b > 0.0).sum::<f64>();
                 (e.enemy_effective_pips as f64) * blade_amp
@@ -2045,7 +2083,18 @@ impl CombatTurnEvaluator {
             enchant_name: None,
         });
 
-        if health_ratio <= 0.20 {
+        if health_ratio <= 0.60 {
+            let mut heals: Vec<_> = affordable.iter().copied().filter(|card| {
+                !forbid_healing && card.heal_amount.min(missing_hp) >= 1.0 && card.accuracy > 0.0
+                    && options.iter().any(|option| matches!(option.decision,
+                        CombatDecision::PlayCard { slot_index, .. } if slot_index == card.slot_index))
+            }).collect();
+            let best_heal = heals
+                .iter()
+                .map(|card| card.heal_amount.min(missing_hp) as u32)
+                .max();
+            heals.retain(|card| Some(card.heal_amount.min(missing_hp) as u32) == best_heal);
+            let pressured = health_ratio <= 0.40 && incoming_threat_pressure >= 6.0;
             for option in &mut options {
                 let CombatDecision::PlayCard {
                     slot_index,
@@ -2091,8 +2140,33 @@ impl CombatTurnEvaluator {
                         .is_some_and(|loss| f64::from(loss) < player.current_health)
                 {
                     option.survival_priority = SurvivalPriority::ImmediateVictory;
-                } else if heal > 0 && card.accuracy > 0.0 {
+                    option.rationale.push_str("; immediate hit can finish every opponent within the verified pre-cast damage bound");
+                } else if health_ratio <= 0.20 && !forbid_healing && heal > 0 && card.accuracy > 0.0
+                {
                     option.survival_priority = SurvivalPriority::ImmediateHeal(heal);
+                    option.rationale.push_str(&format!(
+                        "; emergency recovery of {heal} immediate HP on resolution"
+                    ));
+                } else if !heals.is_empty()
+                    && matches!(
+                        card.card_type,
+                        SpellCardType::BladeSelf | SpellCardType::TrapEnemy
+                    )
+                    && card.converts_to_school.is_none()
+                {
+                    if pressured {
+                        option.survival_priority = SurvivalPriority::DeferredSetup;
+                        option.rationale.push_str("; defer setup while a direct heal is available against high enemy pip pressure");
+                    } else if pips.is_some_and(|pool| {
+                        heals
+                            .iter()
+                            .all(|heal| pool.costs_conflict(card, heal, self.player_school))
+                    }) {
+                        option.survival_priority = SurvivalPriority::DeferredSetup;
+                        option.rationale.push_str("; spending these pips would leave the strongest available direct heal unaffordable");
+                    }
+                } else if pressured && !forbid_healing && heal > 0 && card.accuracy > 0.0 {
+                    option.rationale.push_str(&format!("; restores {heal} immediate HP under enemy pip pressure of {incoming_threat_pressure:.1}"));
                 }
             }
         }

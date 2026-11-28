@@ -77,6 +77,7 @@ pub struct CombatCoachSuggestion {
     pub actor_subject_id: String,
     pub card_subject_id: String,
     pub spell_name: String,
+    pub rationale: String,
     pub target: CombatCoachTarget,
     pub estimated_damage: f64,
     pub modeled_finisher: bool,
@@ -242,10 +243,11 @@ fn suggest(
         .map(|enemy| enemy.model.clone())
         .collect();
     enemies.sort_unstable_by_key(|enemy| enemy.pedestal_index);
-    let decision = match pips {
-        Some(pips) => evaluator.evaluate_turn(pips, &hand, &player.model, &enemies),
-        None => evaluator.evaluate_observed_castable_hand(&hand, &player.model, &enemies),
+    let options = match pips {
+        Some(pips) => evaluator.evaluate_all_options(pips, &hand, &player.model, &enemies),
+        None => evaluator.evaluate_observed_options(&hand, &player.model, &enemies),
     };
+    let top = options.into_iter().next()?;
     let CombatDecision::PlayCard {
         slot_index,
         target_index,
@@ -253,7 +255,7 @@ fn suggest(
         estimated_damage,
         is_lethal,
         ..
-    } = decision
+    } = top.decision
     else {
         return None;
     };
@@ -284,6 +286,7 @@ fn suggest(
         actor_subject_id: player.subject_id.clone(),
         card_subject_id: card.subject_id.clone(),
         spell_name,
+        rationale: top.rationale,
         target,
         estimated_damage,
         modeled_finisher: is_lethal,
