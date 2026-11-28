@@ -217,6 +217,22 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("side.evaluate", "Progression", false, "Evaluate safe-hub energy, gardening, crafting/transmutation/Bazaar, and policy-gated Pet Pavilion actions via Rust SideActivityConductor FFI."),
             (req, borrow, _, _) => Task.FromResult(RouteSideActivityEvaluate(req, borrow)));
+
+        Registry.Register(
+            new("supervisor.step", "Safety", false, "Step Rust DispatchSupervisor (NORMAL fluid auto-resume vs. SAFE caution mode, 3s quiet + 3s countdown, explicit latches, recovery hold)."),
+            (req, borrow, _, _) => Task.FromResult(RouteSupervisorStep(req, borrow)));
+
+        Registry.Register(
+            new("chest.solve", "Minigame", false, "Solve Silver Chest puzzles (ShockALock 2D BFS circuit, CatchAKey bomb evasion, LavaLock) via Rust FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteSilverChestSolve(req, borrow)));
+
+        Registry.Register(
+            new("fishing.evaluate", "Minigame", false, "Evaluate kinematic lead-cast and sub-150ms Goertzel splash strike fishing steps via Rust FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteFishingEvaluate(req, borrow)));
+
+        Registry.Register(
+            new("learn.distill-demonstration", "Learning", false, "Distill a recorded human walkthrough demonstration into Repeatable Tier-1 world_topology.json corridors/anchors and SpellbookCards."),
+            (req, borrow, _, _) => Task.FromResult(RouteDistillDemonstration(req, borrow)));
     }
 
     internal async Task<CapabilityOutcome> DispatchAsync(CapabilityRequest request, CancellationToken token = default)
@@ -467,6 +483,76 @@ internal sealed class MaelstromCapabilityRouter
         string decisionJson = MaelstromRustBridge.EvaluateSideActivityJson(req.CombatTurnRequestJson);
         bool ok = !string.IsNullOrWhiteSpace(decisionJson) && !decisionJson.Contains("\"error\"", StringComparison.Ordinal);
         return new(ok, req.Capability, ok ? "evaluated-side-activity" : "side-activity-eval-failed", borrow, decisionJson);
+    }
+
+    private static CapabilityOutcome RouteSupervisorStep(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-supervisor-step-request-json", borrow);
+
+        string outJson = MaelstromRustBridge.StepDispatchSupervisorJson(req.CombatTurnRequestJson);
+        bool ok = !string.IsNullOrWhiteSpace(outJson) && !outJson.Contains("\"error\"", StringComparison.Ordinal);
+        return new(ok, req.Capability, ok ? "stepped-dispatch-supervisor" : "supervisor-step-failed", borrow, outJson);
+    }
+
+    private static CapabilityOutcome RouteSilverChestSolve(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-silver-chest-request-json", borrow);
+
+        string planJson = MaelstromRustBridge.SolveSilverChestJson(req.CombatTurnRequestJson);
+        bool ok = !string.IsNullOrWhiteSpace(planJson) && !planJson.Contains("\"error\"", StringComparison.Ordinal);
+        return new(ok, req.Capability, ok ? "solved-silver-chest" : "silver-chest-solve-failed", borrow, planJson);
+    }
+
+    private static CapabilityOutcome RouteFishingEvaluate(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-fishing-request-json", borrow);
+
+        string decJson = MaelstromRustBridge.EvaluateFishingStepJson(req.CombatTurnRequestJson);
+        bool ok = !string.IsNullOrWhiteSpace(decJson) && !decJson.Contains("\"error\"", StringComparison.Ordinal);
+        return new(ok, req.Capability, ok ? "evaluated-fishing-step" : "fishing-eval-failed", borrow, decJson);
+    }
+
+    private CapabilityOutcome RouteDistillDemonstration(CapabilityRequest req, DataBorrow borrow)
+    {
+        string? rawReq = !string.IsNullOrWhiteSpace(req.CombatTurnRequestJson)
+            ? req.CombatTurnRequestJson
+            : req.RouteInput;
+        if (string.IsNullOrWhiteSpace(rawReq))
+            return new(false, req.Capability, "missing-demonstration-request-json", borrow);
+
+        string payload = EnrichNavigationRequestWithTopology(rawReq, borrow, req.WorldTopologyJson);
+        string outJson = MaelstromRustBridge.DistillDemonstrationJson(payload);
+        bool ok = !string.IsNullOrWhiteSpace(outJson) && !outJson.Contains("\"error\"", StringComparison.Ordinal);
+        if (ok)
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(outJson);
+                if (doc.RootElement.TryGetProperty("updated_topology_pack", out var packEl))
+                {
+                    string topologyJson = packEl.GetRawText();
+                    _hub.PublishWorldTopologyPack(topologyJson);
+                    if (!string.IsNullOrWhiteSpace(req.AssetDirectory))
+                    {
+                        string fullDir = Path.GetFullPath(req.AssetDirectory);
+                        Directory.CreateDirectory(fullDir);
+                        File.WriteAllText(Path.Combine(fullDir, "world_topology.json"), topologyJson);
+                        if (doc.RootElement.TryGetProperty("synthesized_cards", out var cardsEl))
+                        {
+                            File.WriteAllText(Path.Combine(fullDir, "synthesized_cards.json"), cardsEl.GetRawText());
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                ok = false;
+            }
+        }
+        return new(ok, req.Capability, ok ? "distilled-demonstration-to-pack" : "demonstration-distill-failed", _hub.Borrow(), outJson);
     }
 
     private CapabilityOutcome RouteLoadPack(CapabilityRequest req, DataBorrow borrow)

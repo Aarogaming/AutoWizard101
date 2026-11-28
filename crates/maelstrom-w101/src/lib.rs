@@ -26,6 +26,7 @@ pub mod combat_turn_evaluator;
 #[cfg(feature = "deck_codec")]
 pub mod deck_encoder;
 pub mod deck_profile_manager;
+pub mod demonstration_pack_distiller;
 pub mod domain_subsystem;
 pub mod dungeon_instance_conductor;
 pub mod encounter_reactions;
@@ -35,6 +36,7 @@ pub mod gardening_session_orchestrator;
 pub mod intent_decomposer;
 pub mod inventory_manager;
 pub mod ladder_interlock_engine;
+pub mod minigame_and_fishing_bridge;
 pub mod minigame_domain;
 pub mod navigation_conductor;
 #[path = "../../../MaelstromNavigation/rust/w101_navigation_session_orchestrator.rs"]

@@ -1319,6 +1319,218 @@ pub unsafe extern "C" fn maelstrom_evaluate_side_activity_json(
         .unwrap_or(std::ptr::null_mut())
 }
 
+fn step_dispatch_supervisor_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_core::dispatch_supervisor::{DispatchSupervisor, OperatingMode, PauseTrigger};
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "request must be a JSON object".to_string())?;
+
+    let default_mode = match obj.get("mode").and_then(|v| v.as_str()) {
+        Some(s) if s.eq_ignore_ascii_case("Safe") => OperatingMode::Safe,
+        _ => OperatingMode::Normal,
+    };
+
+    let mut supervisor: DispatchSupervisor = match obj.get("supervisor").filter(|v| !v.is_null()) {
+        Some(sv) => serde_json::from_value(sv.clone()).map_err(|e| e.to_string())?,
+        None => DispatchSupervisor::new(default_mode),
+    };
+
+    let now_ms = obj.get("now_ms").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let is_verified = obj
+        .get("is_verified")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let recovery_required = obj
+        .get("recovery_required")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let event = obj
+        .get("event")
+        .and_then(|v| v.as_str())
+        .unwrap_or("observe");
+
+    match event {
+        "start" => supervisor.start(now_ms),
+        "loading" => supervisor.implicit_pause(PauseTrigger::Loading, now_ms),
+        "focus_lost" => supervisor.implicit_pause(PauseTrigger::FocusLost, now_ms),
+        "mouse_activity" => supervisor.implicit_pause(PauseTrigger::MouseActivity, now_ms),
+        "verification_lost" => supervisor.implicit_pause(PauseTrigger::VerificationLost, now_ms),
+        "explicit_pause" => supervisor.explicit_pause(now_ms),
+        "stop" => supervisor.stop(now_ms),
+        "resume" => {
+            let _ = supervisor.resume(now_ms, is_verified, recovery_required);
+        }
+        _ => supervisor.observe(now_ms, is_verified, recovery_required),
+    }
+
+    let snap = supervisor.snapshot(now_ms, is_verified, recovery_required);
+    serde_json::to_string(&serde_json::json!({
+        "supervisor": supervisor,
+        "snapshot": snap,
+    }))
+    .map_err(|e| e.to_string())
+}
+
+/// Steps `maelstrom_core::dispatch_supervisor::DispatchSupervisor` (`NORMAL` fluid auto-resume
+/// vs. `SAFE` mode, 3000ms sustained quiet, 3000ms visible countdown, explicit latches, and
+/// recovery-hold veto) over JSON (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_step_dispatch_supervisor_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match step_dispatch_supervisor_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+fn solve_silver_chest_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::minigame_and_fishing_bridge::{
+        evaluate_silver_chest, SilverChestSolveRequest,
+    };
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let req: SilverChestSolveRequest = if let Some(inner) = val.get("request") {
+        serde_json::from_value(inner.clone()).map_err(|e| e.to_string())?
+    } else {
+        serde_json::from_value(val).map_err(|e| e.to_string())?
+    };
+    let plan = evaluate_silver_chest(&req);
+    serde_json::to_string(&plan).map_err(|e| e.to_string())
+}
+
+/// Solves a Silver Chest puzzle (`ShockALock` BFS circuit, `CatchAKey` bomb dodge, `LavaLock`)
+/// over JSON (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_solve_silver_chest_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match solve_silver_chest_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+fn eval_fishing_step_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::minigame_and_fishing_bridge::{evaluate_fishing_step, FishingStepRequest};
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let req: FishingStepRequest = if let Some(inner) = val.get("request") {
+        serde_json::from_value(inner.clone()).map_err(|e| e.to_string())?
+    } else {
+        serde_json::from_value(val).map_err(|e| e.to_string())?
+    };
+    let dec = evaluate_fishing_step(&req);
+    serde_json::to_string(&dec).map_err(|e| e.to_string())
+}
+
+/// Evaluates an acoustic/kinematic fishing step over JSON (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_evaluate_fishing_step_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match eval_fishing_step_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+fn distill_demonstration_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::demonstration_pack_distiller::{
+        distill_demonstration, DemonstrationDistillRequest,
+    };
+    use maelstrom_w101::world_topology_pack::WorldTopologyPack;
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "request must be a JSON object".to_string())?;
+
+    let overlay = match obj.get("topology_pack").filter(|v| !v.is_null()) {
+        Some(tp_val) if !tp_val.as_str().is_some_and(|s| s.trim().is_empty()) => {
+            parse_world_topology_value(tp_val)?
+        }
+        _ => WorldTopologyPack {
+            pack_id: "w101.topology.distilled".to_string(),
+            version: 1,
+            zones: Vec::new(),
+            links: Vec::new(),
+            anchors: Vec::new(),
+        },
+    };
+
+    let req: DemonstrationDistillRequest = if let Some(inner) = obj.get("demonstration") {
+        serde_json::from_value(inner.clone()).map_err(|e| e.to_string())?
+    } else {
+        serde_json::from_value(val).map_err(|e| e.to_string())?
+    };
+
+    let outcome = distill_demonstration(overlay, &req);
+    serde_json::to_string_pretty(&outcome).map_err(|e| e.to_string())
+}
+
+/// Distills a recorded human walkthrough demonstration into Repeatable Tier-1 `WorldTopologyPack`
+/// corridors/portals/anchors and synthesized `SpellbookCard`s (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_distill_demonstration_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match distill_demonstration_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// Evaluates a combat turn using `maelstrom_w101::combat_turn_evaluator::CombatTurnEvaluator`.
 /// Accepts a JSON object with `evaluator`, `pips`, `hand`, `player`, `enemies` and returns
 /// JSON `CombatDecision` or `{"error":"..."}` (free with `maelstrom_free_string`).

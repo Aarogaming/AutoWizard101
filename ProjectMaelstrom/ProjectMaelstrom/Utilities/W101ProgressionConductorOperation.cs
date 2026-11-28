@@ -79,10 +79,33 @@ internal sealed record W101ProgressionRuntime(
     Func<int, CancellationToken, Task> Delay,
     MaelstromCapabilityRouter? Router = null);
 
+/// <summary>
+/// Session supervisory mode per <c>AGENTS.md</c>:
+/// <see cref="Normal"/> (default fluid mode) pauses on loading, focus loss, or mouse movement and
+/// auto-resumes after &gt;= 3s sustained quiet + &gt;= 3s visible countdown + fresh target/focus/cleanup verification.
+/// <see cref="Safe"/> never auto-resumes after an implicit pause.
+/// </summary>
+internal enum W101OperatingMode
+{
+    Normal,
+    Safe,
+}
+
+/// <summary>
+/// Optional supervisory policy and callbacks wired into Rust <c>DispatchSupervisor</c>.
+/// </summary>
+internal sealed record W101SupervisoryOptions(
+    W101OperatingMode Mode = W101OperatingMode.Normal,
+    Func<bool>? IsFocused = null,
+    Func<bool>? IsExplicitlyPaused = null,
+    Func<bool>? IsHardStopped = null,
+    Action<double>? OnPreResumeCountdown = null);
+
 internal sealed record W101ProgressionLimits(
     int MaximumCycles = 16,
     int TimeoutSeconds = 300,
-    int PollMilliseconds = 250);
+    int PollMilliseconds = 250,
+    W101SupervisoryOptions? Supervisory = null);
 
 /// <summary>
 /// Top-level Tutorial-to-Endgame progression conductor (<c>w101.progression-conductor</c>).
@@ -242,6 +265,72 @@ internal static partial class W101ProgressionConductorOperation
         }
     }
 
+    private sealed record SupervisorStepView(
+        JsonElement SupervisorState,
+        string State,
+        bool MayDispatch,
+        double CountdownRemainingMs,
+        string Reason);
+
+    private static async Task<SupervisorStepView?> StepSupervisorAsync(
+        W101ProgressionRuntime runtime,
+        W101OperatingMode mode,
+        JsonElement? currentSupervisor,
+        string eventKind,
+        double nowMs,
+        bool isVerified,
+        bool recoveryRequired,
+        CancellationToken token)
+    {
+        var reqObj = new
+        {
+            mode = mode == W101OperatingMode.Safe ? "Safe" : "Normal",
+            supervisor = currentSupervisor,
+            @event = eventKind,
+            now_ms = nowMs,
+            is_verified = isVerified,
+            recovery_required = recoveryRequired,
+        };
+        string reqJson = JsonSerializer.Serialize(reqObj);
+        string outJson;
+        if (runtime.Router is not null)
+        {
+            var routed = await runtime.Router.DispatchAsync(
+                new CapabilityRequest("supervisor.step", CombatTurnRequestJson: reqJson),
+                token).ConfigureAwait(false);
+            outJson = routed.Payload as string ?? string.Empty;
+        }
+        else
+        {
+            outJson = MaelstromRustBridge.StepDispatchSupervisorJson(reqJson);
+        }
+
+        if (string.IsNullOrWhiteSpace(outJson))
+            return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(outJson);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("error", out _) ||
+                !root.TryGetProperty("supervisor", out var supEl) ||
+                !root.TryGetProperty("snapshot", out var snapEl))
+            {
+                return null;
+            }
+
+            string stateStr = snapEl.TryGetProperty("state", out var stEl) ? (stEl.GetString() ?? "Unknown") : "Unknown";
+            bool mayDispatch = snapEl.TryGetProperty("may_dispatch", out var mdEl) && mdEl.ValueKind == JsonValueKind.True;
+            double countdownMs = snapEl.TryGetProperty("countdown_remaining_ms", out var cdEl) && cdEl.TryGetDouble(out double cd) ? cd : 0.0;
+            string reasonStr = snapEl.TryGetProperty("reason", out var rsEl) ? (rsEl.GetString() ?? string.Empty) : string.Empty;
+            return new SupervisorStepView(supEl.Clone(), stateStr, mayDispatch, countdownMs, reasonStr);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private static async Task<OperationOutcome> RunAsync(
         OperationContext context,
         WizwalkerTarget target,
@@ -254,6 +343,7 @@ internal static partial class W101ProgressionConductorOperation
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellation, deadline.Token);
         var token = bounded.Token;
 
+        var supervisory = limits.Supervisory ?? new W101SupervisoryOptions();
         double started = runtime.Clock();
         uint baseline = runtime.Activity();
         string reportPath = Path.Combine(context.Directory, "progression-conductor.json");
@@ -261,15 +351,13 @@ internal static partial class W101ProgressionConductorOperation
         var state = OperationState.Completed;
         string reason = "progression-cycle-budget-completed";
 
-        bool Ready() =>
+        bool LeaseAndTargetValid() =>
             !token.IsCancellationRequested &&
             context.Request.WritesGame &&
             !context.Request.DelegatedInput &&
             context.Input is { CanDispatch: true } &&
             ReferenceEquals(context.Input, GameInputLease.Current) &&
             runtime.IsCurrent(target) &&
-            runtime.Activity() == baseline &&
-            runtime.Ready(target, baseline) &&
             double.IsFinite(started) &&
             double.IsFinite(runtime.Clock()) &&
             runtime.Clock() >= started &&
@@ -277,22 +365,211 @@ internal static partial class W101ProgressionConductorOperation
 
         try
         {
+            var supStep = await StepSupervisorAsync(
+                runtime,
+                supervisory.Mode,
+                currentSupervisor: null,
+                eventKind: "start",
+                nowMs: started,
+                isVerified: true,
+                recoveryRequired: context.Input?.RecoveryRequired == true,
+                token).ConfigureAwait(false);
+            JsonElement? supervisorState = supStep?.SupervisorState;
+
             for (int cycle = 1; cycle <= limits.MaximumCycles; cycle++)
             {
                 token.ThrowIfCancellationRequested();
-                if (!Ready())
+
+                if (supervisory.IsHardStopped?.Invoke() == true)
+                {
+                    await StepSupervisorAsync(
+                        runtime, supervisory.Mode, supervisorState, "stop", runtime.Clock(), false, true, token).ConfigureAwait(false);
+                    state = OperationState.Cancelled;
+                    reason = "progression-hard-stop-latched";
+                    break;
+                }
+
+                if (supervisory.IsExplicitlyPaused?.Invoke() == true)
+                {
+                    await StepSupervisorAsync(
+                        runtime, supervisory.Mode, supervisorState, "explicit_pause", runtime.Clock(), false, false, token).ConfigureAwait(false);
+                    state = OperationState.Cancelled;
+                    reason = "progression-explicit-pause-latched";
+                    break;
+                }
+
+                if (!LeaseAndTargetValid())
                 {
                     state = OperationState.Failed;
-                    reason = "progression-target-owner-or-activity-changed";
+                    reason = "progression-target-owner-or-deadline-changed";
+                    break;
+                }
+
+                if (context.Input?.RecoveryRequired == true)
+                {
+                    state = OperationState.CleanupFailed;
+                    reason = "progression-input-recovery-required";
                     break;
                 }
 
                 var borrow = runtime.BorrowTruth();
-                if (borrow.Loading)
+                bool focused = supervisory.IsFocused?.Invoke() ?? true;
+                uint currentAct = runtime.Activity();
+                bool activityChanged = currentAct != baseline;
+                bool readyNow = !activityChanged && focused && !borrow.Loading && runtime.Ready(target, baseline);
+
+                if (!readyNow)
                 {
-                    cycleRecords.Add(new { cycle, status = "waiting-loading", epoch = borrow.TransitionEpoch });
-                    await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);
-                    continue;
+                    string pauseEvent = borrow.Loading
+                        ? "loading"
+                        : !focused
+                            ? "focus_lost"
+                            : activityChanged
+                                ? "mouse_activity"
+                                : "verification_lost";
+
+                    supStep = await StepSupervisorAsync(
+                        runtime,
+                        supervisory.Mode,
+                        supervisorState,
+                        pauseEvent,
+                        runtime.Clock(),
+                        isVerified: false,
+                        recoveryRequired: context.Input?.RecoveryRequired == true,
+                        token).ConfigureAwait(false);
+                    supervisorState = supStep?.SupervisorState ?? supervisorState;
+
+                    if (supervisory.Mode == W101OperatingMode.Safe)
+                    {
+                        cycleRecords.Add(new
+                        {
+                            cycle,
+                            status = "safe-mode-paused",
+                            trigger = pauseEvent,
+                            epoch = borrow.TransitionEpoch,
+                        });
+                        state = OperationState.Failed;
+                        reason = "safe-mode-implicit-pause-requires-manual-resume";
+                        break;
+                    }
+
+                    cycleRecords.Add(new
+                    {
+                        cycle,
+                        status = "implicitly-paused",
+                        trigger = pauseEvent,
+                        epoch = borrow.TransitionEpoch,
+                        pausedAtMs = runtime.Clock(),
+                    });
+
+                    uint quietBaseline = currentAct;
+                    bool resumed = false;
+                    while (!resumed)
+                    {
+                        await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);
+                        token.ThrowIfCancellationRequested();
+
+                        if (supervisory.IsHardStopped?.Invoke() == true)
+                        {
+                            await StepSupervisorAsync(
+                                runtime, supervisory.Mode, supervisorState, "stop", runtime.Clock(), false, true, token).ConfigureAwait(false);
+                            state = OperationState.Cancelled;
+                            reason = "progression-hard-stop-latched";
+                            break;
+                        }
+
+                        if (supervisory.IsExplicitlyPaused?.Invoke() == true)
+                        {
+                            await StepSupervisorAsync(
+                                runtime, supervisory.Mode, supervisorState, "explicit_pause", runtime.Clock(), false, false, token).ConfigureAwait(false);
+                            state = OperationState.Cancelled;
+                            reason = "progression-explicit-pause-latched";
+                            break;
+                        }
+
+                        if (!LeaseAndTargetValid())
+                        {
+                            state = OperationState.Failed;
+                            reason = "progression-target-owner-or-deadline-changed";
+                            break;
+                        }
+
+                        if (context.Input?.RecoveryRequired == true)
+                        {
+                            state = OperationState.CleanupFailed;
+                            reason = "progression-input-recovery-required";
+                            break;
+                        }
+
+                        uint polledAct = runtime.Activity();
+                        bool polledFocused = supervisory.IsFocused?.Invoke() ?? true;
+                        var polledBorrow = runtime.BorrowTruth();
+
+                        if (polledAct != quietBaseline)
+                        {
+                            quietBaseline = polledAct;
+                            supStep = await StepSupervisorAsync(
+                                runtime, supervisory.Mode, supervisorState, "mouse_activity", runtime.Clock(), false, false, token).ConfigureAwait(false);
+                            supervisorState = supStep?.SupervisorState ?? supervisorState;
+                        }
+                        else if (polledBorrow.Loading)
+                        {
+                            supStep = await StepSupervisorAsync(
+                                runtime, supervisory.Mode, supervisorState, "loading", runtime.Clock(), false, false, token).ConfigureAwait(false);
+                            supervisorState = supStep?.SupervisorState ?? supervisorState;
+                        }
+                        else if (!polledFocused)
+                        {
+                            supStep = await StepSupervisorAsync(
+                                runtime, supervisory.Mode, supervisorState, "focus_lost", runtime.Clock(), false, false, token).ConfigureAwait(false);
+                            supervisorState = supStep?.SupervisorState ?? supervisorState;
+                        }
+                        else
+                        {
+                            bool verifiedNow = runtime.Ready(target, quietBaseline) && context.Input?.RecoveryRequired != true;
+                            supStep = await StepSupervisorAsync(
+                                runtime,
+                                supervisory.Mode,
+                                supervisorState,
+                                "observe",
+                                runtime.Clock(),
+                                isVerified: verifiedNow,
+                                recoveryRequired: context.Input?.RecoveryRequired == true,
+                                token).ConfigureAwait(false);
+                            supervisorState = supStep?.SupervisorState ?? supervisorState;
+
+                            if (supStep is null)
+                            {
+                                state = OperationState.Failed;
+                                reason = "progression-supervisor-unavailable";
+                                break;
+                            }
+
+                            if (supStep.State == "ResumePending")
+                            {
+                                supervisory.OnPreResumeCountdown?.Invoke(supStep.CountdownRemainingMs);
+                            }
+
+                            if (supStep.MayDispatch && verifiedNow)
+                            {
+                                baseline = quietBaseline;
+                                borrow = polledBorrow;
+                                cycleRecords.Add(new
+                                {
+                                    cycle,
+                                    status = "auto-resumed",
+                                    resumedAtMs = runtime.Clock(),
+                                    epoch = borrow.TransitionEpoch,
+                                });
+                                resumed = true;
+                            }
+                        }
+                    }
+
+                    if (!resumed)
+                    {
+                        break;
+                    }
                 }
 
                 string reqJson = BuildProgressionRequestFromBorrow(borrow, session);
@@ -564,7 +841,7 @@ internal static partial class W101ProgressionConductorOperation
         if (facts is null)
             return [];
         var list = new List<object>();
-        foreach (string key in new[] { "world.reagent_observed", "world.wooden_chest_observed", "world.find_item_observed" })
+        foreach (string key in new[] { "world.reagent_observed", "world.wooden_chest_observed", "world.silver_chest_observed", "world.find_item_observed" })
         {
             if (!facts.TryGetValue(key, out var el))
                 continue;
