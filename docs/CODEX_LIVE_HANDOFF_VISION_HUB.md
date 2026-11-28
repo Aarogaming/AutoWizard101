@@ -4,7 +4,9 @@ All offline implementation and verification on `maelstrom/rust-architecture-v1` 
 
 ## 1. Architecture Summary (Input -> Truth -> Output)
 
-- **Input / Data Side (`MaelstromDataHub`, `MaelstromVisionEngine`, `W101ObservationSubscriber`, `W101GroundingSubscriber`)**:
+- **Input / Data Side (`MaelstromDataHub`, `MaelstromDataHubInspector`, `MaelstromVisionEngine`, `W101ObservationSubscriber`, `W101GroundingSubscriber`)**:
+  - **6 Categorized Data Domains + Topic Pub/Sub**: `MaelstromDataHub` mirrors Rust `maelstrom_core::data_service` (`Context`, `Knowledge`, `Intent`, `Resources`, `Actions`, `Governance`) over a `DataTopic` bitmask subscriber bus (`SubscribeTopics`), automatically pre-seeding default W101 `WorldTopologyPack` and `CombatKnowledgePack` on startup without advancing sensor staleness (`ObservedUtcTicks`).
+  - **Live Telemetry Inspector & HUD**: `MaelstromDataHubInspector` subscribes to `DataTopic.All` (bounded 64-event ring buffer) and feeds `data.inspect`, `DiagnosticsService.FormatDataHubDiagnostics`, and `MaelstromHomeForm` / `OverlayHudForm.BindToDataHub`.
   - **Lock-free multi-subscriber observation tailer**: `W101ObservationSubscriber` reads `ui-observations.jsonl` with `FileShare.ReadWrite | FileShare.Delete` (zero `scheduler.lock` contention, zero second hook).
   - **Tiered clock (`PlannerTier`)**:
     - `Reflex` (`16 ms`): tail poll + immediate `TransitionEpoch` invalidation on `loading: true -> false`.
@@ -15,8 +17,8 @@ All offline implementation and verification on `maelstrom/rust-architecture-v1` 
     - Pure-C# (`TemplateButtonFinder`) and Rust (`crates/maelstrom-reflex/src/template_finder.rs` -> `maelstrom_find_template_bgra`) multi-scale ZNCC matching (`0.65x–1.40x`) + `EntityTrackletRegistry` velocity prediction.
     - Model-free by default (`MAELSTROM_VISION_VLM=false`). Optional Tier 3 Ollama VLM (`qwen2.5vl:3b` verified present locally on `127.0.0.1:11434`) auto-distills patches into Tier 2 `ContextAnchorRegistry`.
 - **Output Side (`MaelstromCapabilityRouter`, `JobDeckHost`)**:
-  - `JobDeckHost.Handle("borrow")` returns the current `DataBorrow` (`Sequence`, `TransitionEpoch`, `ObservedUtcTicks`, `Loading`, `Grounded`, `Location`).
-  - `JobDeckHost.Handle("capability-catalog")` lists all 10 registered capabilities (`data.borrow`, `vision.resolve`, `vision.ground`, `vision.track`, `nav.propose`, `action.bounded-click`, `learn.distill`, `onboard.route`, `onboard.templates`, `onboard.anchor`).
+  - `JobDeckHost.Handle("borrow")` returns the current `DataBorrow` (`Sequence`, `TransitionEpoch`, `ObservedUtcTicks`, `Loading`, `Grounded`, `Location`, plus the 6 domain snapshots).
+  - `JobDeckHost.Handle("capability-catalog")` lists all `25` registered capabilities (`data.*`, `vision.*`, `nav.*`, `combat.*`, `deck.*`, `inventory.*`, `progression.*`, `dungeon.*`, `side.*`, `supervisor.step`, `chest.solve`, `fishing.evaluate`, `learn.*`, `onboard.*`).
   - `JobDeckHost.Handle("route-capability")` dispatches any registered capability — enforcing `!Loading && !IsStale && EpochMatch` before any Navigation or Action runs.
 
 ## 2. Pre-Live Build Step (Run Once `ProjectMaelstrom.exe` Is Unlocked)
@@ -25,10 +27,9 @@ All offline implementation and verification on `maelstrom/rust-architecture-v1` 
 # 1. Build Release native + managed binaries (requires no running Release ProjectMaelstrom.exe locking bin\Release)
 $env:DOTNET_PROCESSOR_COUNT='2'
 dotnet build ProjectMaelstrom/ProjectMaelstrom/ProjectMaelstrom.csproj -c Release --no-restore -m:1 -p:UseSharedCompilation=false -warnaserror
-dotnet test ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj -c Release --no-restore -m:1 -p:UseSharedCompilation=false -warnaserror --filter "FullyQualifiedName~MaelstromUnifiedHostTests"
+dotnet test ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj -c Release --no-restore -m:1 -p:UseSharedCompilation=false -warnaserror --filter "FullyQualifiedName~MaelstromUnifiedHostTests|FullyQualifiedName~MaelstromCategorizedDataServiceTests|FullyQualifiedName~W101DataServiceExecutionIntegrationTests"
+cargo test --workspace --offline
 ```
-
-*(Note: `cargo test -p maelstrom-ffi` is currently blocked only by an unrelated uncommitted error in `crates/maelstrom-w101/src/combat_farming_loop.rs:435-438`; `cargo test -p maelstrom-reflex` passes `41/41`.)*
 
 ## 3. Live Qualification Sequence (Follow `docs/MAELSTROM_OPERATIONS_FOR_DUMMIES.md`)
 
