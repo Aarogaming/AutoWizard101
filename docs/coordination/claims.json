@@ -6,6 +6,15 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-COMBAT-TARGET-REACQUIRE-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 143 focused scheduler checks and two archived party reviews. Six regressions failed before the change. See docs/coordination/results/W101-COMBAT-TARGET-REACQUIRE-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatTurnOperation.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatTurnOperationTests.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatBattleOperationTests.cs", "docs/coordination/results/W101-COMBAT-TARGET-REACQUIRE-01.md"],
+      "notes": "Replay temporary target-control loss after selection using the Night Orb and raid recommendations. Preserve the selected card, independent outcome evidence, scope and existing turn budgets. Offline only."
+    },
+    {
       "task_id": "W101-QUEST-POTION-OUTCOME-01",
       "workstream_id": "W101-QUESTS",
       "owner": "root",
