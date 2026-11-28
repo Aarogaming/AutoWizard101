@@ -7355,8 +7355,10 @@
       "owner": "root",
       "state": "active",
       "owned_paths": [
+        "crates/maelstrom-fallback/src/deck_rehearsal.rs",
         "crates/maelstrom-fallback/src/lib.rs",
-        "crates/maelstrom-fallback/tests/phase2_runner.rs"
+        "crates/maelstrom-fallback/tests/phase2_runner.rs",
+        "docs/ROUTINE_EXECUTION_MODEL.md"
       ],
       "notes": "Resolve shared subdecks by identity, verify nesting, bounded execution and missing targets. Offline runner only."
     },
@@ -7884,6 +7886,15 @@
       "release_note": "Design recorded in docs/ROUTINE_EXECUTION_MODEL.md. `python tools/check_project_board.py --allow-missing-local --strict-claims` returned exit code 0. Both source links resolved. No runtime changes.",
       "owned_paths": ["docs/ROUTINE_EXECUTION_MODEL.md"],
       "notes": "Record the owner's reusable card and deck composition contract. Review the Rust SubDeck payload and its fallback runner. Check claims, document links and formatting. Design only."
+    },
+    {
+      "task_id": "CORE-UNIFIED-RUNTIME-AUDIT-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "released",
+      "release_note": "`python tools/check_project_board.py --allow-missing-local --strict-claims` returned exit code 0 in the reporting worktree. Source hashes and all 25 report links checked. Shared integration has five overlap findings and 35 registry violations. Dated report only.",
+      "owned_paths": ["docs/INDEX.md", "docs/MAELSTROM_UNIFIED_REPORT_20261128.md"],
+      "notes": "Consolidate the three owner-supplied audits with the measured performance and card composition evidence. Compare the shared and isolated checkouts, preserve open decisions and verify report references. Offline documentation."
     }
   ]
 }
