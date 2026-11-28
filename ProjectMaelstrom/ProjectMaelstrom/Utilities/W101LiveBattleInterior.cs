@@ -9,25 +9,29 @@ internal static class W101LiveBattleInterior
     internal const string Zone = "Khrysalis/Interiors/KR_Z00_TwoFaced";
     private const double LastProbeY = 2790;
 
-    internal static async Task<OperationOutcome> ApproachAsync(OperationContext owner, WizwalkerTarget target,
-        WizwalkerLaunch launch, W101ControlScope scope, CancellationToken token)
+    internal static async Task<(OperationOutcome Outcome, W101BattleRescue.Encounter? Duel)> ApproachAsync(
+        OperationContext owner, WizwalkerTarget target, WizwalkerLaunch launch, W101ControlScope scope,
+        W101DungeonEntryCard card, string expectedOwner, CancellationToken token)
     {
         var directory = Directory.CreateDirectory(Path.Combine(owner.Directory, "interior-approach")).FullName;
         var report = Path.Combine(directory, "approach.json");
         var movements = new List<object>();
         string? wizard = null;
+        W101UiTreeResult? landing = null;
+        W101BattleRescue.Encounter? duel = null;
         int resumes = 0;
         W101PosePoint? previous = null;
+        bool observeOnly = false;
         using var fallbackBudget = owner.FocusBudget is null ? new OperationFocusBudget() : null;
         using var deadline = (owner.FocusBudget ?? fallbackBudget!).CreateDeadline(TimeSpan.FromSeconds(150), token);
         var bounded = deadline.Token;
         bool Ready() => !bounded.IsCancellationRequested && scope.Ready() && owner.Input is { CanDispatch: true } &&
             ReferenceEquals(owner.Input, GameInputLease.Current) && target.IsCurrent();
-        OperationOutcome Result(OperationState state, string reason)
+        (OperationOutcome, W101BattleRescue.Encounter?) Result(OperationState state, string reason)
         {
             if (owner.Input?.RecoveryRequired == true) state = OperationState.CleanupFailed;
-            GameExperiments.WriteAtomic(report, new { state, reason, zone = Zone, verifiedWizard = wizard is not null, movements });
-            return new(state, reason, [report]);
+            GameExperiments.WriteAtomic(report, new { state, reason, zone = card.Interior, verifiedWizard = wizard is not null, duel, movements });
+            return (new(state, reason, [report]), state == OperationState.Completed ? duel : null);
         }
 
         try
@@ -46,25 +50,43 @@ internal static class W101LiveBattleInterior
                 }
                 catch (W101UiObservationUnavailableException)
                 {
+                    landing = null;
                     await Task.Delay(250, bounded).ConfigureAwait(false);
                     continue;
                 }
-                if (read.Target != target || !read.CleanupConfirmed || !read.HookRestored || read.Loading != false) continue;
-                if (wizard is not null && read.CombatContext is { } combat && (combat.PlanningVisible == true || combat.HandVisible == true ||
+                if (read.Target != target || !read.CleanupConfirmed || !read.HookRestored || read.Loading != false)
+                {
+                    landing = null;
+                    previous = null;
+                    continue;
+                }
+                long now = DateTime.UtcNow.Ticks;
+                if (read.PoseCandidate is { } observed)
+                {
+                    landing = null;
+                    if (W101UiTreeOperation.ValidPose(observed, true, now) &&
+                        CharacterInZone(observed, card.Interior) is { } identity)
+                    {
+                        if (wizard is not null && wizard != identity)
+                            return Result(OperationState.Interrupted, "interior-approach-wizard-changed");
+                        wizard = identity;
+                        landing = read;
+                    }
+                }
+                duel = card.MatchDuel(target, expectedOwner, read, landing, now);
+                if (duel is not null) return Result(OperationState.Completed, "interior-owned-duel-verified");
+                if (read.CombatContext is { } combat && (combat.PlanningVisible == true || combat.HandVisible == true ||
                     combat.DuelCandidates is { Status: "matched" } || combat.DuelContinuityCandidate is not null ||
                     combat.Controls.Any(control => control is { Kind: "combatant-container", Visible: true })))
-                    return Result(OperationState.Completed, "interior-combat-observed-movement-released");
+                    continue;
 
                 if (read.PoseCandidate is not { Position: { } pose, YawRadians: { } yaw } position ||
-                    CharacterInZone(position, Zone) is not { } currentWizard) continue;
-                if (wizard is not null && wizard != currentWizard)
-                    return Result(OperationState.Interrupted, "interior-approach-wizard-changed");
-                wizard ??= currentWizard;
+                    landing is null) continue;
                 if (previous is { } before && (pose.Y <= before.Y + 2 || pose.Y - before.Y > 240 || Math.Abs(pose.X - before.X) > 45))
-                    return Result(OperationState.Unknown, "interior-approach-progress-unconfirmed");
+                    observeOnly = true;
                 previous = null;
-                if (pose.Y >= LastProbeY)
-                    return Result(OperationState.Unknown, "interior-ring-approach-reached-watching-for-combat");
+                if (observeOnly || pose.Y >= LastProbeY)
+                    continue;
                 var duration = ForwardMilliseconds(pose, yaw);
                 if (duration == 0) return Result(OperationState.Unknown, "interior-lane-or-heading-unverified");
 

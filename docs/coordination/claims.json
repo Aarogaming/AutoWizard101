@@ -7604,6 +7604,25 @@
       ],
       "notes": "Full visual profile, backend evidence review and Rust replay. Existing root paths coordinated: ProjectMaelstrom/ProjectMaelstrom/ProjectMaelstrom.csproj, ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDanceLifecycle.cs, crates/maelstrom-w101/src/combat_coach.rs, crates/maelstrom-fallback/src/bin/maelstrom-replay.rs",
       "release_note": "Both stat sheets read offline and imported into Rust profile replay (commit d9229dcd; 51 numerical values verified, Release profile/host tests passed 74 of 74; see docs/coordination/results/W101-INSPECT-FULL-PROFILE-01.md). Verified equipment and current combat owner remain required for bound use."
+    },
+    {
+      "task_id": "W101-NAMED-DUNGEON-ENTRY-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "dotnet test exit code 0: 90 scoped checks, .local/named-dungeon-entry/replay.trx. cargo test exit code 0: 323 Rust library checks. Both Bastion prompts, named interior and Luke's round-six Battle handoff replayed offline.",
+      "owned_paths": [
+        "crates/maelstrom-core/src/primitives.rs",
+        "crates/maelstrom-w101/src/combat_farming_loop.rs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101DungeonEntryCard.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101BattleRescue.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveBattleInterior.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101NamedDungeonEntryTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/Combat/twofaces-entry.json",
+        "games/w101/cards/twofaces-lair.json",
+        "docs/coordination/results/W101-NAMED-DUNGEON-ENTRY-01.md"
+      ],
+      "notes": "Root uses its existing Battle visit claim for the host entry point. Bind the named sigil, landing and duel to the existing Battle operation. Offline replay only."
     }
   ]
 }
