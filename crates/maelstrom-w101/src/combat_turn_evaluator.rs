@@ -4,7 +4,7 @@
 //! damage multipliers, and enemy health pools to determine the mathematically optimal
 //! combat action within the 30-second decision window.
 //!
-//! Adheres strictly to `Facts ≠ Authority ≠ Actions`.
+//! Adheres strictly to `Facts â‰  Authority â‰  Actions`.
 //!
 //! ## Resolution-order facts corroborated against the installed client
 //!
@@ -16,8 +16,8 @@
 //! `ProcessMultiroundWards` (a depleting damage-absorption shield, mechanically distinct
 //! from the flat `school_resistance` stat already modeled here) and
 //! `ProcessCriticalHitEffect` (a chance-based damage bonus). Both are now modeled below
-//! as `estimate_damage` inputs — wards on the target, critical hit on the evaluator
-//! (gear-based, same as `gear_damage_multiplier`) — as an *expected-value* estimate, not
+//! as `estimate_damage` inputs - wards on the target, critical hit on the evaluator
+//! (gear-based, same as `gear_damage_multiplier`) - as an *expected-value* estimate, not
 //! a guaranteed roll. No exact formula, percentage, or threshold was recovered from the
 //! decompile; only that these are real, separate resolution steps. Treat the numbers a
 //! caller supplies for wards/crit as its own estimate, the same way `gear_damage_multiplier`
@@ -758,11 +758,35 @@ pub enum CombatDecision {
 pub struct ScoredCombatOption {
     pub decision: CombatDecision,
     pub score: f64,
+    #[serde(default)]
+    pub survival_priority: SurvivalPriority,
     pub rationale: String,
     #[serde(default)]
     pub enchant_slot_index: Option<usize>,
     #[serde(default)]
     pub enchant_name: Option<String>,
+}
+
+/// Critical-health priorities precede the normal tactical score. Direct healing
+/// counts usable immediate HP on resolution, excluding ticks and critical hits.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum SurvivalPriority {
+    #[default]
+    Ordinary,
+    ImmediateHeal(u32),
+    ImmediateVictory,
+}
+
+impl ScoredCombatOption {
+    pub fn compare_rank(&self, other: &Self) -> core::cmp::Ordering {
+        self.survival_priority
+            .cmp(&other.survival_priority)
+            .then_with(|| {
+                self.score
+                    .partial_cmp(&other.score)
+                    .unwrap_or(core::cmp::Ordering::Equal)
+            })
+    }
 }
 
 /// Remaining-deck entry used to compute next-turn hypergeometric draw probabilities.
@@ -800,6 +824,10 @@ pub fn hypergeometric_draw_prob(deck_total: u32, target_copies: u32, draws: u32)
 pub struct CombatTurnEvaluator {
     pub player_school: MagicSchool,
     pub gear_damage_multiplier: f64,
+    /// Verified upper bound on damage before this cast. Observed net losses
+    /// and enemy pip counts do not establish a bound.
+    #[serde(default)]
+    pub max_damage_before_action: Option<u32>,
     pub critical_chance: f64,
     pub critical_damage_bonus: f64,
     #[serde(default)]
@@ -899,6 +927,7 @@ impl CombatTurnEvaluator {
         Self {
             player_school,
             gear_damage_multiplier: gear_damage_multiplier.max(0.0),
+            max_damage_before_action: None,
             critical_chance: 0.0,
             critical_damage_bonus: 0.0,
             pierce: 0.0,
@@ -1171,6 +1200,7 @@ impl CombatTurnEvaluator {
                 },
                 score: 1.0,
                 rationale: String::from("Player stunned -> forced Pass"),
+                survival_priority: SurvivalPriority::Ordinary,
                 enchant_slot_index: None,
                 enchant_name: None,
             }];
@@ -1184,6 +1214,7 @@ impl CombatTurnEvaluator {
                 },
                 score: 1.0,
                 rationale: String::from("Hand is empty"),
+                survival_priority: SurvivalPriority::Ordinary,
                 enchant_slot_index: None,
                 enchant_name: None,
             }];
@@ -1201,6 +1232,7 @@ impl CombatTurnEvaluator {
                 },
                 score: 1.0,
                 rationale: String::from("No living enemies remaining"),
+                survival_priority: SurvivalPriority::Ordinary,
                 enchant_slot_index: None,
                 enchant_name: None,
             }];
@@ -1235,6 +1267,7 @@ impl CombatTurnEvaluator {
                 },
                 score: 1.0,
                 rationale: String::from("No affordable cards for available pips"),
+                survival_priority: SurvivalPriority::Ordinary,
                 enchant_slot_index: None,
                 enchant_name: None,
             }];
@@ -1325,6 +1358,7 @@ impl CombatTurnEvaluator {
                         rationale: format!(
                             "HealSelf: hp_ratio={health_ratio:.2}, effective_heal={effective_heal:.0}"
                         ),
+                        survival_priority: SurvivalPriority::Ordinary,
                         enchant_slot_index: None,
                         enchant_name: None,
                     });
@@ -1347,6 +1381,7 @@ impl CombatTurnEvaluator {
                             },
                             score: 0.5,
                             rationale: format!("Defensive aura {} already active", card.name),
+                            survival_priority: SurvivalPriority::Ordinary,
                             enchant_slot_index: None,
                             enchant_name: None,
                         });
@@ -1378,6 +1413,7 @@ impl CombatTurnEvaluator {
                             "ShieldSelf: hp_ratio={health_ratio:.2}, enemies={}, threat={incoming_threat_pressure:.1}",
                             alive_enemies.len()
                         ),
+                        survival_priority: SurvivalPriority::Ordinary,
                         enchant_slot_index: None,
                         enchant_name: None,
                     });
@@ -1465,6 +1501,7 @@ impl CombatTurnEvaluator {
                         },
                         score,
                         rationale,
+                        survival_priority: SurvivalPriority::Ordinary,
                         enchant_slot_index: None,
                         enchant_name: None,
                     });
@@ -1530,6 +1567,7 @@ impl CombatTurnEvaluator {
                                 },
                                 score,
                                 rationale,
+                                survival_priority: SurvivalPriority::Ordinary,
                                 enchant_slot_index: None,
                                 enchant_name: None,
                             });
@@ -1581,6 +1619,7 @@ impl CombatTurnEvaluator {
                             },
                             score: base,
                             rationale,
+                            survival_priority: SurvivalPriority::Ordinary,
                             enchant_slot_index: None,
                             enchant_name: None,
                         });
@@ -1648,6 +1687,7 @@ impl CombatTurnEvaluator {
                             "DamageAoE: enemies={}, kills={kills}, total_est={total_clamped:.0}, all_warded={all_heavily_warded}",
                             alive_enemies.len()
                         ),
+                        survival_priority: SurvivalPriority::Ordinary,
                         enchant_slot_index: None,
                         enchant_name: None,
                     });
@@ -1714,6 +1754,7 @@ impl CombatTurnEvaluator {
                                 "Attack {} on {}: est={:.0}, lethal={is_lethal}, heavy_ward={has_heavy_ward}",
                                 card.name, enemy.name, est.expected
                             ),
+                            survival_priority: SurvivalPriority::Ordinary,
                             enchant_slot_index: None,
                             enchant_name: None,
                         });
@@ -1783,6 +1824,7 @@ impl CombatTurnEvaluator {
                                     base_card.name,
                                     total_buff * 100.0
                                 ),
+                                survival_priority: SurvivalPriority::Ordinary,
                                 enchant_slot_index: Some(enchant.slot_index),
                                 enchant_name: Some(enchant.name.clone()),
                             });
@@ -1828,6 +1870,7 @@ impl CombatTurnEvaluator {
                                         enemy.name,
                                         total_buff * 100.0
                                     ),
+                                    survival_priority: SurvivalPriority::Ordinary,
                                     enchant_slot_index: Some(enchant.slot_index),
                                     enchant_name: Some(enchant.name.clone()),
                                 });
@@ -1921,6 +1964,7 @@ impl CombatTurnEvaluator {
                                 "Enchanted AoE {}+{}: kills={kills}, total_est={total_clamped:.0}",
                                 enchant.name, enchanted.name
                             ),
+                            survival_priority: SurvivalPriority::Ordinary,
                             enchant_slot_index: Some(enchant.slot_index),
                             enchant_name: Some(enchant.name.clone()),
                         });
@@ -1980,6 +2024,7 @@ impl CombatTurnEvaluator {
                                     "Enchanted {}+{} on {}: est={:.0}, lethal={is_lethal}",
                                     enchant.name, enchanted.name, enemy.name, est.expected
                                 ),
+                                survival_priority: SurvivalPriority::Ordinary,
                                 enchant_slot_index: Some(enchant.slot_index),
                                 enchant_name: Some(enchant.name.clone()),
                             });
@@ -1995,14 +2040,65 @@ impl CombatTurnEvaluator {
             },
             score: 1.0,
             rationale: String::from("Pass baseline"),
+            survival_priority: SurvivalPriority::Ordinary,
             enchant_slot_index: None,
             enchant_name: None,
         });
 
+        if health_ratio <= 0.20 {
+            for option in &mut options {
+                let CombatDecision::PlayCard {
+                    slot_index,
+                    target_index,
+                    ..
+                } = option.decision
+                else {
+                    continue;
+                };
+                let Some(card) = affordable.iter().find(|card| card.slot_index == slot_index)
+                else {
+                    continue;
+                };
+                let attack = matches!(
+                    card.card_type,
+                    SpellCardType::DamageSingle
+                        | SpellCardType::DamageAoE
+                        | SpellCardType::DamageOverTime
+                );
+                let mut kills = 0;
+                let mut drain = 0.0;
+                if attack && card.base_damage > 0.0 {
+                    for enemy in alive_enemies.iter().filter(|enemy| {
+                        card.card_type == SpellCardType::DamageAoE
+                            || enemy.pedestal_index == target_index
+                    }) {
+                        let landed = self.damage_estimate(card, &player.blades, enemy);
+                        kills += usize::from(landed.can_finish(enemy));
+                        if !forbid_healing {
+                            drain +=
+                                landed.without_crit.min(enemy.current_health) * card.drain_ratio;
+                        }
+                    }
+                }
+                let heal = (card.heal_amount + drain).min(missing_hp) as u32;
+                // An unobserved enchanted replacement, uncertain hit, or lethal
+                // enemy-first order cannot displace a heal as a safe victory.
+                if kills == alive_enemies.len()
+                    && card.accuracy == 1.0
+                    && option.enchant_slot_index.is_none()
+                    && self
+                        .max_damage_before_action
+                        .is_some_and(|loss| f64::from(loss) < player.current_health)
+                {
+                    option.survival_priority = SurvivalPriority::ImmediateVictory;
+                } else if heal > 0 && card.accuracy > 0.0 {
+                    option.survival_priority = SurvivalPriority::ImmediateHeal(heal);
+                }
+            }
+        }
+
         options.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(core::cmp::Ordering::Equal)
+            b.compare_rank(a)
                 .then_with(|| match (&a.decision, &b.decision) {
                     (
                         CombatDecision::PlayCard {

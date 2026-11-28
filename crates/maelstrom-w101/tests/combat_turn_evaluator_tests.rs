@@ -1810,6 +1810,7 @@ fn test_death_drain_lifesteal_beats_pure_heal_when_lethal_at_critical_hp() {
 
     let pack = CombatKnowledgePack::w101_default();
     let mut evaluator = CombatTurnEvaluator::new(MagicSchool::Death, 0.0);
+    evaluator.max_damage_before_action = Some(100);
     let pips = CombatPips::new(0, 4, 0); // 8 Death pips (4 regular for Life Pixie)
     let mut player =
         CombatantState::new(4, "Necromancer", MagicSchool::Death, 200.0).with_max_health(1000.0); // 20% HP (< 30% emergency threshold)
@@ -1848,6 +1849,70 @@ fn test_death_drain_lifesteal_beats_pure_heal_when_lethal_at_critical_hp() {
         }
         other => panic!("expected lethal lifesteal Scarecrow, got {other:?}"),
     }
+}
+
+#[test]
+fn twenty_percent_prioritizes_immediate_rescue_until_the_whole_board_can_be_finished() {
+    let mut evaluator =
+        CombatTurnEvaluator::new(MagicSchool::Fire, 0.0).with_critical_hit(1.0, 1.0);
+    let heal = CombatCardCandidate::new(
+        0,
+        "Power Link",
+        MagicSchool::Fire,
+        0,
+        SpellCardType::DamageSingle,
+    )
+    .with_damage(5.0)
+    .with_heal(40.0);
+    let mut dragon =
+        CombatCardCandidate::new(1, "Dragon", MagicSchool::Fire, 0, SpellCardType::DamageAoE)
+            .with_damage(100.0);
+    let foes = [
+        CombatantState::new(0, "A", MagicSchool::Ice, 100.0),
+        CombatantState::new(1, "B", MagicSchool::Ice, 150.0),
+    ];
+    let chosen =
+        |eval: &CombatTurnEvaluator, hp, hit: &CombatCardCandidate, enemies: &[CombatantState]| {
+            let player =
+                CombatantState::new(4, "Wizard", MagicSchool::Fire, hp).with_max_health(1000.0);
+            let ranked =
+                eval.evaluate_observed_options(&[heal.clone(), hit.clone()], &player, enemies);
+            (ranked[0].decision.clone(), ranked[0].survival_priority)
+        };
+    assert_eq!(
+        chosen(&evaluator, 201.0, &dragon, &foes).1,
+        SurvivalPriority::Ordinary
+    );
+    assert_eq!(
+        chosen(&evaluator, 200.0, &dragon, &foes).1,
+        SurvivalPriority::ImmediateHeal(40)
+    );
+    evaluator.max_damage_before_action = Some(199);
+    assert_eq!(
+        chosen(&evaluator, 200.0, &dragon, &foes).1,
+        SurvivalPriority::ImmediateHeal(40)
+    );
+    dragon.base_damage = 150.0;
+    assert_eq!(
+        chosen(&evaluator, 200.0, &dragon, &foes).1,
+        SurvivalPriority::ImmediateVictory
+    );
+    dragon.accuracy = 0.75;
+    assert_eq!(
+        chosen(&evaluator, 200.0, &dragon, &foes).1,
+        SurvivalPriority::ImmediateHeal(40)
+    );
+    dragon.accuracy = 1.0;
+    evaluator.max_damage_before_action = Some(200);
+    assert_eq!(
+        chosen(&evaluator, 200.0, &dragon, &foes).1,
+        SurvivalPriority::ImmediateHeal(40)
+    );
+    evaluator.max_damage_before_action = None;
+    assert_eq!(
+        chosen(&evaluator, 1.0, &dragon, &foes).1,
+        SurvivalPriority::ImmediateHeal(40)
+    );
 }
 
 #[test]
