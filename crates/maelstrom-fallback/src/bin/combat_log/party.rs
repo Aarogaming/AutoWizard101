@@ -11,7 +11,21 @@ struct Binding {
     state: String,
     frame: Option<Frame>,
     selection_prompt: Option<Prompt>,
+    hand: Option<HandObservation>,
     cards: Vec<BoundCard>,
+}
+
+#[derive(Deserialize)]
+struct HandObservation {
+    context: Option<Context>,
+    #[serde(default)]
+    instances: Vec<HandInstance>,
+}
+
+#[derive(Deserialize)]
+struct HandInstance {
+    subject_id: String,
+    enabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -33,11 +47,13 @@ struct Frame {
     card_selected: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 struct Context {
+    snapshot_id: Option<String>,
+    observed_ms: Option<u64>,
     wizard_id: String,
     encounter_id: String,
-    round: u32,
+    round: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -45,7 +61,7 @@ struct Prompt {
     mode: String,
     wizard: String,
     duel: String,
-    round: u32,
+    round: Option<u32>,
     tree_utc_ticks: u64,
     frame_utc_ticks: u64,
 }
@@ -91,6 +107,53 @@ pub(super) struct Evidence {
 }
 
 impl Evidence {
+    /// A saved binding can preserve a numbered planning observation even when its
+    /// companion roster export omits the round. The ordinary actor checks still
+    /// compare the prompt, spell instances, timestamps, health globe and roster.
+    pub(super) fn saved_hand_round(&self, ticks: u64) -> Result<u32> {
+        let frame = self
+            .binding
+            .frame
+            .as_ref()
+            .ok_or("Missing numbered party frame")?;
+        let hand = self
+            .binding
+            .hand
+            .as_ref()
+            .ok_or("Missing saved hand for round recovery")?;
+        let ctx = &frame.context;
+        let number = ctx
+            .round
+            .filter(|r| *r > 0)
+            .ok_or("Saved party round is unknown")?;
+        if hand.context.as_ref() != Some(ctx)
+            || !ctx
+                .snapshot_id
+                .as_ref()
+                .is_some_and(|id| id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()))
+            || ctx.observed_ms != Some(ticks / 10_000)
+            || frame.source_utc_ticks != ticks
+            || !(1..=16).contains(&hand.instances.len())
+            || hand.instances.len() != self.binding.cards.len()
+        {
+            return Err("Saved hand context does not corroborate the missing duel round".into());
+        }
+        let instances: BTreeSet<_> = hand
+            .instances
+            .iter()
+            .map(|c| (&c.subject_id, c.enabled))
+            .collect();
+        if !self
+            .binding
+            .cards
+            .iter()
+            .all(|c| instances.contains(&(&c.subject_id, c.enabled)))
+        {
+            return Err("Saved hand instances disagree during round recovery".into());
+        }
+        Ok(number)
+    }
+
     fn local_health(&self, frame: &Frame) -> Result<u32> {
         let globe = &self.globe;
         if frame.frame_sha256.len() != 64
@@ -141,17 +204,13 @@ impl Evidence {
             .ok_or("Planning selection prompt is unconfirmed")?;
         let fields = &read.combat_context.field_candidates;
         let ticks = read.observed_utc_ticks;
-        let round = input
-            .pointer("/CombatContext/DuelCandidates/Round")
-            .and_then(Value::as_u64);
         if binding.state != "bound"
             || !frame.planning
             || frame.card_selected
             || ctx.wizard_id.is_empty()
             || frame.actor_subject_id != ctx.wizard_id
             || ctx.encounter_id != read.duel().id
-            || ctx.round == 0
-            || round != Some(u64::from(ctx.round))
+            || ctx.round != Some(read.duel().round)
             || frame.source_utc_ticks != ticks
             || prompt.mode != "select-discard"
             || prompt.wizard != ctx.wizard_id
@@ -339,6 +398,10 @@ fn report(input: &Value, evidence: &Evidence) -> Value {
         }
     };
     let mut result = forecast(&read);
+    if read.duel().observed_round.is_none() {
+        result["basis"]["roundSource"] = json!("saved-hand-binding");
+        result["basis"]["observedDuelRound"] = Value::Null;
+    }
     result["partyReview"] = json!({
         "frameSha256": evidence.globe.frame_sha256,
         "localHealth": read.player().visible_health(),
@@ -385,6 +448,69 @@ mod tests {
             globe: serde_json::from_value(globe.clone())?,
         };
         Ok(forecast(&parse_with_review(raw, Some(&evidence))?))
+    }
+
+    #[test]
+    fn missing_duel_round_can_use_the_same_saved_hand_but_never_overrides_a_conflict() {
+        let (mut raw, mut binding, globe) = fixture();
+        binding["frame"]["context"]["snapshot_id"] = json!("ab".repeat(32));
+        binding["frame"]["context"]["observed_ms"] = json!(0);
+        binding["hand"] = json!({"context":binding["frame"]["context"],
+            "instances":[{"subject_id":"spell:42","enabled":true}]});
+        let evaluate = |raw: &Value, bind: &Value| {
+            report(
+                raw,
+                &Evidence {
+                    binding: serde_json::from_value(bind.clone()).unwrap(),
+                    globe: serde_json::from_value(globe.clone()).unwrap(),
+                },
+            )
+        };
+        let numbered = evaluate(&raw, &binding);
+        assert!(numbered["proposal"].is_object());
+        assert!(numbered["basis"].get("roundSource").is_none());
+        raw["CombatContext"]["DuelCandidates"]
+            .as_object_mut()
+            .unwrap()
+            .remove("Round");
+        for absent in [true, false] {
+            if !absent {
+                raw["CombatContext"]["DuelCandidates"]["Round"] = Value::Null;
+            }
+            let recovered = evaluate(&raw, &binding);
+            assert_eq!(recovered["proposal"], numbered["proposal"]);
+            assert_eq!(recovered["basis"]["round"], 1);
+            assert_eq!(recovered["basis"]["roundSource"], "saved-hand-binding");
+            assert_eq!(
+                recovered["basis"].get("observedDuelRound"),
+                Some(&Value::Null)
+            );
+            assert_eq!(recovered["dispatchAuthorized"], false);
+            assert!(parse(&raw).is_err());
+        }
+        for (path, value) in [
+            ("/hand", Value::Null),
+            ("/hand/context/round", json!(2)),
+            ("/hand/context/snapshot_id", json!("cd".repeat(32))),
+            ("/hand/context/observed_ms", json!(1)),
+            ("/hand/context/wizard_id", json!("ally")),
+            ("/hand/instances/0/enabled", json!(false)),
+            ("/hand/instances/0/subject_id", json!("spell:24")),
+            ("/selection_prompt/round", Value::Null),
+            ("/selection_prompt/round", json!(2)),
+            ("/frame/context/round", Value::Null),
+            ("/frame/source_utc_ticks", json!(2)),
+        ] {
+            let mut other = binding.clone();
+            *other.pointer_mut(path).unwrap() = value;
+            let result = evaluate(&raw, &other);
+            assert_eq!(result["support"], "waiting", "{path}");
+            assert!(result["proposal"].is_null());
+        }
+        for invalid in [json!(0), json!(2), json!(-1), json!("1")] {
+            raw["CombatContext"]["DuelCandidates"]["Round"] = invalid;
+            assert_eq!(evaluate(&raw, &binding)["support"], "waiting");
+        }
     }
 
     fn healing_hand() -> (Value, Value, Value) {

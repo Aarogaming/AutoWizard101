@@ -64,6 +64,10 @@ struct Duel {
     id: String,
     status: String,
     phase: String,
+    #[serde(rename = "Round")]
+    observed_round: Option<u32>,
+    // Set during parsing from the duel read or a matching saved party hand.
+    #[serde(skip)]
     round: u32,
     participant_owner_ids: BTreeSet<String>,
 }
@@ -140,6 +144,14 @@ fn parse(value: &Value) -> Result<Read> {
 
 fn parse_with_review(value: &Value, evidence: Option<&party::Evidence>) -> Result<Read> {
     let mut read: Read = serde_json::from_value(value.clone())?;
+    let duel = &mut read.combat_context.duel_candidates;
+    duel.round = match duel.observed_round {
+        Some(0) => return Err("Recorded duel round is zero".into()),
+        Some(number) => number,
+        None => evidence
+            .ok_or("Recorded duel round is missing")?
+            .saved_hand_round(read.observed_utc_ticks)?,
+    };
     if let Some(evidence) = evidence {
         read.reviewed_party_actor = Some(evidence.actor(&read, value)?);
     }
@@ -157,7 +169,6 @@ fn parse_with_review(value: &Value, evidence: Option<&party::Evidence>) -> Resul
         || ctx.duel_candidates.status != "matched"
         || ctx.duel_candidates.phase != "planning"
         || ctx.duel_candidates.id.is_empty()
-        || ctx.duel_candidates.round == 0
         || read.observed_utc_ticks == 0
         || owners != ctx.duel_candidates.participant_owner_ids
         || owners.len() != ctx.field_candidates.participants.len()
