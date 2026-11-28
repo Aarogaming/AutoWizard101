@@ -40,6 +40,47 @@ public sealed class W101FullDispatcherDungeonReplayTests : IDisposable
     }
 
     [Fact]
+    public void CountedBattleRepeatsOnlyAfterFreshMatchingJournalEvidence()
+    {
+        long now = DateTime.UtcNow.Ticks;
+        string target = W101QuestStep.TargetBinding(_target);
+        const string first = "Defeat Lost Souls and Collect Ribbons in Haunted Tower (1 of 3)";
+        DataBorrow Journal(string? objective, long stamp, string? targetId = null, long epoch = 2)
+        {
+            var values = new Dictionary<string, JsonElement>();
+            if (objective != null) values["quest.objective"] = JsonSerializer.SerializeToElement(objective);
+            var facts = new JobFacts("wizard101", targetId ?? target, new DateTime(stamp, DateTimeKind.Utc), values, "reviewed-w101-ui-tree");
+            return new(1, 2, now, 2000, false, true, "Haunted Tower", ["dungeon"], null, facts, LatestFactsEpoch: epoch);
+        }
+        var session = new W101ProgressionSessionState();
+        string? Check(DataBorrow borrow, string action = "EngageQuestMobs") =>
+            W101ProgressionConductorOperation.CheckBattleCredit(session, borrow, target, action, now + 10);
+        Assert.Null(Check(Journal(first, now - 1)));
+        session.ObjectiveAtBattleEnd = session.LastTrackedObjective;
+        session.BattleEndedUtcTicks = now;
+        Assert.Equal("awaiting-post-battle-journal", Check(Journal(first, now)));
+        Assert.Equal("awaiting-post-battle-journal", Check(Journal(null, now + 1)));
+        Assert.Equal("awaiting-post-battle-journal", Check(Journal(first, now + 1, "another-client")));
+        Assert.Equal("awaiting-post-battle-journal", Check(Journal(first, now + 1, epoch: 1)));
+        Assert.Equal("awaiting-post-battle-journal", Check(Journal(first, now + 11)));
+        Assert.Null(Check(Journal(first, now + 1)));
+        var incomplete = Journal(first.Replace("1 of 3", "2/3"), now + 2);
+        Assert.Null(Check(incomplete));
+        using var request = JsonDocument.Parse(W101ProgressionConductorOperation.BuildProgressionRequestFromBorrow(incomplete, session));
+        var tracked = request.RootElement.GetProperty("context").GetProperty("active_quest");
+        Assert.Equal("DefeatAndCollect", tracked.GetProperty("archetype").GetString());
+        Assert.Equal("Lost Souls", tracked.GetProperty("target_entity_or_landmark").GetString());
+        Assert.Equal(2, tracked.GetProperty("current_count").GetInt32());
+        Assert.Equal("tracked-count-changed-inconsistently", Check(Journal(first, now + 3)));
+        Assert.Equal("awaiting-next-journal-objective", Check(Journal(first.Replace("1 of 3", "3 of 3"), now + 4), "IdleAwaitQuest"));
+        Assert.Equal("awaiting-observed-defeat-count", Check(Journal(first.Replace(" (1 of 3)", ""), now + 5)));
+        Assert.Null(Check(Journal("Talk To Penny in Haunted Tower", now + 6), "NavigateAndInteract"));
+        Assert.Equal(W101QuestIntentAction.Talk, session.LastTrackedObjective!.Action);
+        Assert.Null(Check(Journal("Defeat Nightshade in Haunted Tower", now + 7)));
+        Assert.False(session.CurrentDungeonFloorCleared);
+    }
+
+    [Fact]
     public async Task StepDispatcherChainsTutorialDialogueMultiHopMilestoneDungeonWispsDeckSwapAndBossDistillation()
     {
         string packDir = Path.Combine(_tempDir, "pack-e2e");
@@ -361,6 +402,7 @@ public sealed class W101FullDispatcherDungeonReplayTests : IDisposable
                     // Pulled boss -> enter active combat!
                     SyncWorldTruth("AQUILA_INTERIOR", ["dungeon", "combat"], new()
                     {
+                        ["combat.hand_visible"] = JsonSerializer.SerializeToElement(true),
                         ["quest.objective"] = JsonSerializer.SerializeToElement("Defeat Apollo in Mount Olympus"),
                         ["quest.area"] = JsonSerializer.SerializeToElement("AQUILA_INTERIOR"),
                         ["quest.target"] = JsonSerializer.SerializeToElement("Apollo"),
@@ -415,6 +457,8 @@ public sealed class W101FullDispatcherDungeonReplayTests : IDisposable
         Assert.Equal("SchoolPrism", deckTagDuringBossFight); // 5a. Swapped BossFeint -> SchoolPrism before same-school Fire boss!
         Assert.Equal("MobAoE", session.ActiveDeckTag); // 5b. Restored MobAoE automatically once boss cleared in safe room!
         Assert.Contains("Apollo:ForbidBlades", session.DistilledCombatEncounters); // 6. Distilled boss cheat into combat_knowledge.json!
+        Assert.True(session.BattleEndedUtcTicks > 0);
+        Assert.False(session.CurrentDungeonFloorCleared);
         Assert.True(File.Exists(Path.Combine(packDir, "combat_knowledge.json")));
         Assert.Contains("Apollo", File.ReadAllText(Path.Combine(packDir, "combat_knowledge.json")));
     }

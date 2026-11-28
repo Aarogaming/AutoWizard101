@@ -397,7 +397,7 @@ impl ProgressionSupervisor {
 
         // 7. Active quest objective execution.
         if let Some(q) = &ctx.active_quest {
-            let remaining = q.required_count.saturating_sub(q.current_count).max(1);
+            let remaining = q.required_count.saturating_sub(q.current_count);
             return match q.archetype {
                 QuestArchetype::TalkToNpc
                 | QuestArchetype::ExploreLandmark
@@ -414,6 +414,13 @@ impl ProgressionSupervisor {
                     ),
                 },
                 QuestArchetype::DefeatCount | QuestArchetype::DefeatAndCollect => {
+                    if remaining == 0 {
+                        return ProgressionDecision {
+                            stage,
+                            action: ProgressionAction::IdleAwaitQuest,
+                            rationale: String::from("Awaiting an updated tracked objective after the displayed count was met"),
+                        };
+                    }
                     ProgressionDecision {
                         stage,
                         action: ProgressionAction::EngageQuestMobs {
@@ -452,6 +459,33 @@ impl ProgressionSupervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counted_battles_request_only_the_displayed_remaining_credit() {
+        let supervisor = ProgressionSupervisor::default();
+        for archetype in [QuestArchetype::DefeatCount, QuestArchetype::DefeatAndCollect] {
+            let mut ctx = ProgressionContext {
+                is_safe_from_mobs: false,
+                active_quest: Some(W101QuestFact {
+                    quest_title: String::from("Tracked quest"),
+                    is_mainline: true,
+                    archetype,
+                    target_entity_or_landmark: String::from("Lost Souls"),
+                    target_zone: String::from("Unicorn Way"),
+                    current_count: 1,
+                    required_count: 3,
+                    fallback_bearing_deg: None,
+                }),
+                ..Default::default()
+            };
+            assert!(matches!(
+                supervisor.evaluate(&ctx).action,
+                ProgressionAction::EngageQuestMobs { remaining: 2, .. }
+            ));
+            ctx.active_quest.as_mut().unwrap().current_count = 3;
+            assert_eq!(supervisor.evaluate(&ctx).action, ProgressionAction::IdleAwaitQuest);
+        }
+    }
 
     #[test]
     fn test_priority_arbitration_from_tutorial_to_endgame() {

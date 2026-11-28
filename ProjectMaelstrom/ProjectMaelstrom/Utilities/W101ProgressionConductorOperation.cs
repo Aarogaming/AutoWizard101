@@ -52,6 +52,9 @@ internal sealed class W101ProgressionSessionState
     public int CurrentDungeonFloor { get; set; }
     public int TotalDungeonFloors { get; set; } = 1;
     public bool CurrentDungeonFloorCleared { get; set; }
+    internal W101QuestIntent? LastTrackedObjective { get; set; }
+    internal W101QuestIntent? ObjectiveAtBattleEnd { get; set; }
+    internal long BattleEndedUtcTicks { get; set; }
     public List<string> DistilledCombatEncounters { get; } = [];
 }
 
@@ -123,6 +126,62 @@ internal static partial class W101ProgressionConductorOperation
 
     [GeneratedRegex(@"\((\d+)\s*(?:of|/)\s*(\d+)\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ProgressCounterRegex();
+
+    internal static bool FreshTargetFacts(DataBorrow borrow, string targetId, long afterUtcTicks, long nowUtcTicks) =>
+        !borrow.Loading && borrow.LatestFactsEpoch == borrow.TransitionEpoch &&
+        borrow.LatestFacts is { GameId: "wizard101" } facts && facts.TargetId == targetId &&
+        facts.ObservedUtc.Ticks > afterUtcTicks && facts.ObservedUtc.Ticks <= nowUtcTicks &&
+        nowUtcTicks - facts.ObservedUtc.Ticks <= TimeSpan.FromMilliseconds(borrow.MaxStalenessMs).Ticks;
+
+    // Older recordings use (2/3); the shared journal parser accepts (2 of 3).
+    private static W101QuestIntent ParseJournalObjective(string? text) =>
+        W101QuestIntent.Parse(text is null ? null : ProgressCounterRegex().Replace(text, "($1 of $2)"));
+
+    internal static bool SameObjective(W101QuestIntent? before, W101QuestIntent after) =>
+        before is not null && after.Action == before.Action &&
+        string.Equals(after.Target, before.Target, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(after.Area, before.Area, StringComparison.OrdinalIgnoreCase);
+
+    // The combat worker can verify victory while quest credit is still pending. Only the
+    // observed tracked objective can decide whether the same quest needs another encounter.
+    internal static string? CheckBattleCredit(W101ProgressionSessionState session, DataBorrow borrow,
+        string targetId, string action, long nowUtcTicks)
+    {
+        bool fresh = FreshTargetFacts(borrow, targetId, session.BattleEndedUtcTicks, nowUtcTicks);
+        var facts = fresh ? borrow.LatestFacts!.Values : null;
+        string? text = ReadStringFact(facts, "quest.objective");
+        var quest = ParseJournalObjective(text);
+        if (session.BattleEndedUtcTicks == 0)
+        {
+            if (quest.IsRecognized) session.LastTrackedObjective = quest;
+            return null;
+        }
+        if (action == "ExecuteCombatTurn")
+            return ReadBoolFact(facts, "combat.hand_visible") == true || ReadBoolFact(facts, "combat.planning_visible") == true
+                ? null : "awaiting-fresh-combat-or-journal";
+        if (action is not ("EngageQuestMobs" or "EnterSigilInstance" or "NavigateAndInteract" or "IdleAwaitQuest"))
+            return null;
+        var previous = session.LastTrackedObjective;
+        if (!quest.IsRecognized)
+            return action == "IdleAwaitQuest" && previous?.CurrentCount is null ? null : "awaiting-post-battle-journal";
+        bool nextObjective = session.ObjectiveAtBattleEnd is not null && !SameObjective(session.ObjectiveAtBattleEnd, quest);
+        if (quest.Action is W101QuestIntentAction.Defeat or W101QuestIntentAction.DefeatAndCollect)
+        {
+            if (quest.CurrentCount is not int current || quest.RequiredCount is not int required)
+            {
+                if (!nextObjective) return "awaiting-observed-defeat-count";
+                session.LastTrackedObjective = quest;
+                return null;
+            }
+            if (SameObjective(previous, quest) && previous!.CurrentCount is int before && (required != previous.RequiredCount || current < before))
+                return "tracked-count-changed-inconsistently";
+            session.LastTrackedObjective = quest;
+            return current < required ? null : "awaiting-next-journal-objective";
+        }
+        if (quest.Action == W101QuestIntentAction.Assault && !nextObjective) return "awaiting-next-journal-objective";
+        session.LastTrackedObjective = quest;
+        return null;
+    }
 
     internal static PreparedDeckJob Prepare(
         WizwalkerTarget target,
@@ -777,6 +836,19 @@ internal static partial class W101ProgressionConductorOperation
                     break;
                 }
 
+                if (CheckBattleCredit(session, borrow, W101QuestStep.TargetBinding(target), decision.ActionKind, DateTime.UtcNow.Ticks) is { } pendingCredit)
+                {
+                    cycleRecords.Add(new { cycle, action = decision.ActionKind, outcome = pendingCredit });
+                    if (cycle == limits.MaximumCycles)
+                    {
+                        state = OperationState.Interrupted;
+                        reason = pendingCredit;
+                        break;
+                    }
+                    await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);
+                    continue;
+                }
+
                 SyncDecisionIntent(decision, borrow);
 
                 if (decision.ActionKind == "IdleAwaitQuest")
@@ -1266,7 +1338,13 @@ internal static partial class W101ProgressionConductorOperation
             requiredCount = req;
         }
 
+        var tracked = ParseJournalObjective(objectiveText);
         string archetype = ClassifyArchetype(rawAction, objectiveText);
+        if (tracked.CurrentCount.HasValue && tracked.Action is W101QuestIntentAction.Defeat or W101QuestIntentAction.DefeatAndCollect)
+        {
+            archetype = tracked.Action == W101QuestIntentAction.Defeat ? "DefeatCount" : "DefeatAndCollect";
+            target = tracked.Enemy!;
+        }
         return new
         {
             quest_title = objectiveText,

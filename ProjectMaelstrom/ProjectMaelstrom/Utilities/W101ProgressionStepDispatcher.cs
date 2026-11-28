@@ -109,7 +109,7 @@ internal static class W101ProgressionStepDispatcher
         session.InDungeonInstance = inDungeon;
 
         // These legs can commit the wizard to a fight before another scheduler decision.
-        if (!inDungeon && bindings.CombatRuntime is null && decision.ActionKind is "EnterSigilInstance" or "EngageQuestMobs")
+        if (bindings.CombatRuntime is null && decision.ActionKind is "EnterSigilInstance" or "EngageQuestMobs")
             return new OperationOutcome(OperationState.Failed, "combat-runtime-not-configured", []);
 
         switch (decision.ActionKind)
@@ -252,8 +252,9 @@ internal static class W101ProgressionStepDispatcher
 
         if (battleOutcome.State == OperationState.Completed)
         {
-            if (session.InDungeonInstance)
-                session.CurrentDungeonFloorCleared = true;
+            session.ObjectiveAtBattleEnd = session.LastTrackedObjective;
+            session.BattleEndedUtcTicks = DateTime.UtcNow.Ticks;
+            session.CurrentDungeonFloorCleared = false;
 
             if (bindings.ObservePostCombatAnomalies is not null)
             {
@@ -513,7 +514,10 @@ internal static class W101ProgressionStepDispatcher
                                                  t.Equals("in_combat", StringComparison.OrdinalIgnoreCase));
         bool dialogue = ReadFactBool(borrow, "dialogue") ?? false;
         string? puzzlePrompt = ReadFactString(facts, "dungeon.puzzle_prompt");
-        bool objDone = ReadFactBool(borrow, "dungeon.objective_complete") ?? false;
+        bool freshDungeonFacts = W101ProgressionConductorOperation.FreshTargetFacts(
+            borrow, W101QuestStep.TargetBinding(bindings.Target), session.BattleEndedUtcTicks, DateTime.UtcNow.Ticks);
+        bool objDone = freshDungeonFacts && ReadFactBool(borrow, "dungeon.objective_complete") == true;
+        session.CurrentDungeonFloorCleared = freshDungeonFacts && ReadFactBool(borrow, "dungeon.room_cleared") == true;
         int totalFloors = Math.Max(1, ReadFactInt(borrow, "dungeon.total_floors") ?? session.TotalDungeonFloors);
         session.TotalDungeonFloors = totalFloors;
 
@@ -634,13 +638,26 @@ internal static class W101ProgressionStepDispatcher
 
             case "EngageFloorEncounter":
                 {
+                    if (bindings.CombatRuntime is null)
+                        return new OperationOutcome(OperationState.Failed, "combat-runtime-not-configured", []);
+                    if (session.BattleEndedUtcTicks > 0 && (!freshDungeonFacts ||
+                        W101ProgressionConductorOperation.CheckBattleCredit(session, borrow, W101QuestStep.TargetBinding(bindings.Target),
+                            "EngageQuestMobs", DateTime.UtcNow.Ticks) is not null ||
+                        session.LastTrackedObjective?.Action is not (W101QuestIntentAction.Defeat or W101QuestIntentAction.DefeatAndCollect or W101QuestIntentAction.Assault)))
+                        return new OperationOutcome(OperationState.Interrupted, "awaiting-dungeon-encounter-objective", []);
                     string targetName = ReadString(actionBody, "target_name") ?? "Dungeon Encounter";
+                    long approachStarted = DateTime.UtcNow.Ticks;
                     var step = await bindings.MoveTowardWaypoint(context, (0.0, 180.0, 0.0), "DungeonPullEncounter", ready, token).ConfigureAwait(false);
                     if (!step.ReleasedAllKeys)
                     {
                         context.Input!.RequireRecovery("Dungeon encounter pull release unconfirmed.");
                         return new OperationOutcome(OperationState.CleanupFailed, "dungeon-pull-release-unconfirmed", []);
                     }
+                    var after = bindings.BorrowTruth();
+                    if (!step.InterruptedByCombat && !(W101ProgressionConductorOperation.FreshTargetFacts(after,
+                        W101QuestStep.TargetBinding(bindings.Target), approachStarted, DateTime.UtcNow.Ticks) &&
+                        (ReadFactBool(after, "combat.hand_visible") == true || ReadFactBool(after, "combat.planning_visible") == true)))
+                        return new OperationOutcome(OperationState.Interrupted, "awaiting-dungeon-combat-observation", []);
                     return OperationOutcome.Completed($"engaged-dungeon-floor:{targetName}");
                 }
 

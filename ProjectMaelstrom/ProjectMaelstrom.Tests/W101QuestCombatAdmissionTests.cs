@@ -92,9 +92,11 @@ public class W101QuestCombatAdmissionTests
     }
 
     [Theory]
-    [InlineData("EngageQuestMobs")]
-    [InlineData("EnterSigilInstance")]
-    public async Task QuestCannotApproachAFightWithoutItsBattleRunner(string action)
+    [InlineData("EngageQuestMobs", false)]
+    [InlineData("EnterSigilInstance", false)]
+    [InlineData("EngageQuestMobs", true)]
+    [InlineData("EnterSigilInstance", true)]
+    public async Task QuestCannotApproachAFightWithoutItsBattleRunner(string action, bool inside)
     {
         using var hub = new MaelstromDataHub();
         var target = new WizwalkerTarget(1, 2, 3, "WizardGraphicalClient", "fixture", "fixture");
@@ -107,7 +109,7 @@ public class W101QuestCombatAdmissionTests
         var context = new OperationContext(new("test", "quest", "1", 60, true, "fixture", new Dictionary<string, string>()), "unused", null);
         var outcome = await W101ProgressionStepDispatcher.ExecuteStepAsync(context,
             new W101ProgressionDecisionView("quest", action, JsonSerializer.SerializeToElement(new { }), "fixture"),
-            new W101ProgressionSessionState(), bindings, default);
+            new W101ProgressionSessionState { InDungeonInstance = inside }, bindings, default);
         Assert.Equal(OperationState.Failed, outcome.State);
         Assert.Equal("combat-runtime-not-configured", outcome.Message);
     }
