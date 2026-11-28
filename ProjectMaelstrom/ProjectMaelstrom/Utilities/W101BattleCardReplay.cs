@@ -68,15 +68,13 @@ internal static class W101BattleCardReplay
                             !duel.TryGetProperty("round", out var round) || round.ValueKind != JsonValueKind.Number || !round.TryGetInt32(out var number) || number < 1)
                         { missingRound++; continue; }
                         var ticks = r.GetProperty("observedUtcTicks").GetInt64();
-                        var fields = ctx.GetProperty("fieldCandidates");
-                        var players = fields.ValueKind == JsonValueKind.Object && fields.TryGetProperty("participants", out var participants) &&
-                            participants.ValueKind == JsonValueKind.Array ? participants.EnumerateArray()
-                                .Where(member => member.TryGetProperty("isPlayer", out var flag) && flag.ValueKind == JsonValueKind.True)
-                                .Select(member => member.GetProperty("ownerId").GetString()).ToArray() : [];
-                        if (players is not [{ Length: > 0 } wizard] || duel.GetProperty("duelId").GetString() is not { Length: > 0 } encounter)
+                        var (wizard, bindingIssue) = ReadSoloOwner(ctx);
+                        string? encounter = duel.TryGetProperty("duelId", out var id) && id.ValueKind == JsonValueKind.String
+                            ? id.GetString() : null;
+                        if (wizard is null || string.IsNullOrWhiteSpace(encounter))
                         {
                             decisions.Add(new { window = Path.GetFileName(window), lineNumber, ticks, round = number,
-                                status = "player-or-encounter-unbound", proposal = (object?)null });
+                                status = "player-or-encounter-unbound", reason = bindingIssue ?? "duel-id-missing", proposal = (object?)null });
                             continue;
                         }
                         GameExperiments.WriteAtomic(input, new { Target = receipt.GetProperty("Target"), ObservedUtcTicks = ticks,
@@ -94,6 +92,29 @@ internal static class W101BattleCardReplay
                     dispatches = 0, liveQualified = false, battleOutcome = (string?)null });
                 return OperationOutcome.Completed("Finished reviewing saved Battle observations.", path);
             });
+    }
+
+    // A single observed player can bind a solo hand only if every roster entry has a known player flag.
+    internal static (string? Owner, string? Issue) ReadSoloOwner(JsonElement context)
+    {
+        if (!context.TryGetProperty("fieldCandidates", out var fields) || fields.ValueKind != JsonValueKind.Object ||
+            !fields.TryGetProperty("participants", out var roster) || roster.ValueKind != JsonValueKind.Array)
+            return (null, "roster-missing");
+
+        string? owner = null;
+        int players = 0;
+        foreach (var member in roster.EnumerateArray())
+        {
+            if (member.ValueKind != JsonValueKind.Object || !member.TryGetProperty("isPlayer", out var flag) ||
+                flag.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                return (null, "player-flag-unknown");
+            if (!flag.GetBoolean()) continue;
+            players++;
+            owner = member.TryGetProperty("ownerId", out var id) && id.ValueKind == JsonValueKind.String ? id.GetString() : null;
+        }
+        if (players == 0) return (null, "no-player-observed");
+        if (players > 1) return (null, "multiple-players-without-local-binding");
+        return string.IsNullOrWhiteSpace(owner) ? (null, "player-owner-id-missing") : (owner, null);
     }
 
     // Worker JSON uses lower camel case. Preserve absent/null fields during conversion to the native read schema.
