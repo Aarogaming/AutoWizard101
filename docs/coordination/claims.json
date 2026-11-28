@@ -6,6 +6,15 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-FAIRGROUNDS-SESSION-RECEIPT-01",
+      "workstream_id": "W101-POTION-MOTION",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Filtered Release test run passed 207 with exit code 0. .local/fairgrounds-session-proof/rounds.trx covers the shared host, four saved Potion Motion outcomes and stock comparison. Offline only.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FairgroundsRoutineHost.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FairgroundsRuntime.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ConjurationRefill.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101FairgroundsRoutineHostTests.cs", "docs/coordination/results/W101-FAIRGROUNDS-SESSION-RECEIPT-01.md"],
+      "notes": "Bind verified play, per-round evidence, potion stock and Idle to the existing Fairgrounds scheduler visit. Offline regression and saved-visit comparison."
+    },
+    {
       "task_id": "W101-PARTY-MEMBERSHIP-REPLAY-01",
       "workstream_id": "W101-COMBAT",
       "owner": "roster_rehearsal",

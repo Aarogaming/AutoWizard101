@@ -40,7 +40,8 @@ internal static class W101FairgroundsRoutineHost
     };
 
     internal static async Task<OperationOutcome> RunOwnedAsync(OperationContext owner, Size geometry,
-        W101FairgroundsVisitRuntime runtime, W101FairgroundsGame game, int rounds, CancellationToken token)
+        W101FairgroundsVisitRuntime runtime, W101FairgroundsGame game, int rounds, CancellationToken token,
+        Func<OperationContext, CancellationToken, Task<W101PotionSnapshot?>>? readPotionStock = null, bool boardCaptureOnly = false)
     {
         var binding = new RoutineBinding(owner.Request.Target, $"capture-{geometry.Width}x{geometry.Height}", "fairgrounds-routine." + owner.Request.Id);
         var report = Path.Combine(owner.Directory, ReportName);
@@ -49,9 +50,18 @@ internal static class W101FairgroundsRoutineHost
         var trusted = graphs.Values.SelectMany(graph => graph.Nodes).SelectMany(node => node.Edges)
             .Select(edge => edge.ActionId).ToHashSet(StringComparer.Ordinal);
         var played = 0;
+        var roundsVerified = 0;
+        var boardsCaptured = 0;
+        var returnedFromRounds = 0;
         var guided = 0;
         var idleVerified = false;
+        var finished = false;
         bool? lastOutcome = null;
+        string? playFailure = null;
+        W101PotionSnapshot? before = null, afterStock = null;
+        var baselineAttempted = false;
+        var guidedAtBaseline = 0;
+        TimeSpan? pausedAtBaseline = null;
         string reason = "not-started";
         var lastTime = -1.0;
         string? surveyedScene = null;
@@ -61,6 +71,17 @@ internal static class W101FairgroundsRoutineHost
 
         bool Ready() => !token.IsCancellationRequested && owner.Input is { CanDispatch: true } &&
             ReferenceEquals(owner.Input, GameInputLease.Current) && owner.Input.RecoveryRequired != true && runtime.Ready();
+
+        async Task<W101PotionSnapshot?> ObserveStockAsync()
+        {
+            if (readPotionStock is null || !Ready()) return null;
+            W101PotionSnapshot? stock;
+            try { stock = await readPotionStock(owner, token).ConfigureAwait(false); }
+            catch (IOException) when (Ready()) { return null; }
+            if (stock is null || !Ready() || $"pid-{stock.Target.ProcessId}-start-{stock.Target.StartedUtcTicks}" != owner.Request.Target ||
+                stock.VisitId is not null && stock.VisitId != owner.Request.Id) return null;
+            return stock with { VisitId = owner.Request.Id };
+        }
 
         async Task<ModuleVisualRecognition?> ObserveAsync(string stage)
         {
@@ -127,6 +148,15 @@ internal static class W101FairgroundsRoutineHost
                     : pixelScene == "IdleVerified" ? pixelScene
                     : "Unknown";
                 if (uiFresh && scene == "Unknown") { surveyedScene = null; }   // disagreement: re-survey on the next look
+                if (readPotionStock is not null && !baselineAttempted && played == 0 &&
+                    name == "fairgrounds-round-entry" && scene == "Sigil")
+                {
+                    baselineAttempted = true;
+                    before = await ObserveStockAsync().ConfigureAwait(false);
+                    guidedAtBaseline = guided;
+                    pausedAtBaseline = owner.FocusBudget?.PausedDuration;
+                    continue;   // the optional stock read takes time; recheck the scene before any action
+                }
                 // Controls are verified by the wrapper's template/OCR readers on this exact frame.
                 var nodeEdge = graph.Nodes.SelectMany(node => node.Edges).FirstOrDefault(edge => edge.Scene == scene);
                 var control = nodeEdge is null ? null : ActionFor(nodeEdge.ActionId, game);
@@ -181,43 +211,119 @@ internal static class W101FairgroundsRoutineHost
 
         try
         {
-            while (played < rounds)
+            var player = runtime.BoardCapture;
+            if (rounds > 0 && (player?.Game != game || player.Record is null || !boardCaptureOnly && player.Outcome is null))
+                playFailure = "round-player-or-verifier-unavailable";
+            while (played < rounds && playFailure is null)
             {
                 var (entered, board) = await RunGraphAsync("fairgrounds-round-entry").ConfigureAwait(false);
-                if (!entered) break;
+                if (!entered) { playFailure = reason; break; }
                 // The board is up: the game's own player plays the round (it never opens or closes the game).
                 played++;
                 var after = board?.Frame.CapturedMs ?? runtime.Clock();
-                events.Add(new { kind = "round-start", round = played });
-                if (runtime.BoardCapture?.Record is { } play)
+                var evidenceDirectory = rounds == 1 ? "." : $"round-{played:D2}";
+                var roundOwner = rounds == 1 ? owner : owner with { Directory = Path.Combine(owner.Directory, evidenceDirectory) };
+                events.Add(new { kind = "round-start", round = played, evidenceDirectory });
+                int? frames = null;
+                lastOutcome = null;
+                try
                 {
-                    var frames = await play(owner, after, token).ConfigureAwait(false);
-                    lastOutcome = runtime.BoardCapture.Outcome?.Invoke();
-                    events.Add(new { kind = "round-end", round = played, frames, natural = lastOutcome });
+                    Directory.CreateDirectory(roundOwner.Directory);
+                    frames = await player!.Record!(roundOwner, after, token).ConfigureAwait(false);
+                    if (frames > 0) boardsCaptured++;
+                    if (boardCaptureOnly)
+                    {
+                        if (frames <= 0) playFailure = "board-capture-empty";
+                    }
+                    else
+                    {
+                        lastOutcome = player.Outcome!();
+                        if (game == W101FairgroundsGame.PotionMotion && frames <= 0) lastOutcome = false;
+                        if (lastOutcome == true) roundsVerified++;
+                        else playFailure = "round-outcome-unverified";
+                    }
                 }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    playFailure = "round-evidence-io-failed";
+                }
+                finally
+                {
+                    events.Add(new
+                    {
+                        kind = "round-end",
+                        round = played,
+                        frames,
+                        outcomeVerified = lastOutcome,
+                        natural = game == W101FairgroundsGame.SorceryStones ? null : lastOutcome,
+                        evidenceDirectory
+                    });
+                }
+                if (playFailure is not null) break;
                 var (back, _) = await RunGraphAsync("fairgrounds-after-round").ConfigureAwait(false);
-                if (!back) break;
+                if (!back) { playFailure = reason; break; }
+                returnedFromRounds++;
             }
             // Always end at a set point: close everything and verify native Idle.
             if (!token.IsCancellationRequested && Ready())
             {
-                var (finished, _) = await RunGraphAsync("fairgrounds-finish").ConfigureAwait(false);
-                if (finished) reason = played >= rounds ? "rounds-complete-idle-verified" : "ended-early-idle-verified";
+                (finished, _) = await RunGraphAsync("fairgrounds-finish").ConfigureAwait(false);
+                if (finished)
+                {
+                    reason = playFailure ?? "rounds-complete-idle-verified";
+                    if (idleVerified && rounds > 0 && played > 0) afterStock = await ObserveStockAsync().ConfigureAwait(false);
+                }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { reason = "cancelled"; }
         finally
         {
-            GameExperiments.WriteAtomic(report, new { schema_version = 1, game = game.Id, rounds, played, guided,
-                idleVerified, lastOutcome, reason, graphs = Graphs, events });
+            // Without a wizard ID the comparison relies on uninterrupted ownership of this visit.
+            var continuous = guidedAtBaseline == guided && pausedAtBaseline == owner.FocusBudget?.PausedDuration;
+            var delta = continuous || before?.WizardId is not null ? W101ConjurationRefill.ExactUsableDelta(before, afterStock) : null;
+            GameExperiments.WriteAtomic(report, new
+            {
+                schema_version = 2,
+                visitId = owner.Request.Id,
+                traceId = owner.Request.TraceId,
+                target = owner.Request.Target,
+                game = game.Id,
+                rounds,
+                played,
+                boardCaptureOnly,
+                boardsCaptured,
+                roundsVerified,
+                returnedFromRounds,
+                guided,
+                idleVerified,
+                finished,
+                lastOutcome,
+                playFailure,
+                reason,
+                potionStock = readPotionStock is null ? null : new { before = StockEvidence(before), after = StockEvidence(afterStock), usableDelta = delta },
+                graphs = Graphs,
+                events
+            });
         }
         var state = owner.Input?.RecoveryRequired == true ? OperationState.CleanupFailed :
             token.IsCancellationRequested ? OperationState.Cancelled :
-            idleVerified && played >= rounds ? OperationState.Completed :
+            finished && idleVerified && playFailure is null && returnedFromRounds == rounds ? OperationState.Completed :
             idleVerified ? OperationState.Failed : OperationState.Interrupted;
-        var message = idleVerified
-            ? $"{game.Name}: {played} of {rounds} round(s) played. Native Idle verified."
-            : $"{game.Name}: {played} of {rounds} round(s) played; ended without verified Idle ({reason}).";
+        var message = (boardCaptureOnly ? $"{game.Name}: captured {boardsCaptured} of {rounds} requested boards. " :
+            $"{game.Name}: verified {roundsVerified} of {rounds} requested round outcome(s). ") +
+            (idleVerified ? "Native Idle verified." : "Idle unverified.") +
+            (state == OperationState.Completed ? "" : $" ({playFailure ?? reason})");
         return new(state, message, [report]);
     }
+
+    private static object? StockEvidence(W101PotionSnapshot? stock) => stock is null ? null : new
+    {
+        stock.Usable,
+        stock.Capacity,
+        stock.Exact,
+        stock.Source,
+        stock.ObservedUtcTicks,
+        stock.WizardId,
+        stock.ImageSha256
+    };
 }

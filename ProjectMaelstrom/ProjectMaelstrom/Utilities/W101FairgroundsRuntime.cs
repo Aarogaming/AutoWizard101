@@ -694,7 +694,10 @@ internal static class W101FairgroundsRuntime
             // Minigame play and close-only visits run through the shared routine graph runner; inspections and the
             // older per-game capture paths keep the existing visit until they are migrated.
             var outcome = playGame is not null
-                ? await W101FairgroundsRoutineHost.RunOwnedAsync(owner, geometry, runtime, playGame, closeOnly ? 0 : rounds, token).ConfigureAwait(false)
+                ? await W101FairgroundsRoutineHost.RunOwnedAsync(owner, geometry, runtime, playGame, closeOnly ? 0 : rounds, token,
+                    playGame == W101FairgroundsGame.PotionMotion && !closeOnly ? ReadPotions : null,
+                    boardCaptureOnly: !closeOnly && gamePlayer is null && playGame != W101FairgroundsGame.PotionMotion &&
+                        !playConjuration && !diegoViaRoutine && !playSorcery).ConfigureAwait(false)
                 : await W101FairgroundsVisit.RunOwnedAsync(owner, geometry, runtime, token).ConfigureAwait(false);
             if (playedGame)
             {

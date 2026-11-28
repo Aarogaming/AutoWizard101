@@ -44,6 +44,9 @@ internal static class W101ConjurationRefill
     internal static bool HasNewUsablePotion(W101PotionSnapshot? before, W101PotionSnapshot? after) =>
         Comparable(before, after) && after!.Usable > before!.Usable;
 
+    internal static int? ExactUsableDelta(W101PotionSnapshot? before, W101PotionSnapshot? after) =>
+        after is { Exact: true } && Comparable(before, after) ? after.Usable - before!.Usable : null;
+
     internal static bool HasNewVisiblePartial(W101PotionSnapshot? before, W101PotionSnapshot? after) =>
         Comparable(before, after) && after is { Exact: true, PartialChargeVisible: true } &&
         before is { PartialChargeVisible: false } && after.Usable == before.Usable;
