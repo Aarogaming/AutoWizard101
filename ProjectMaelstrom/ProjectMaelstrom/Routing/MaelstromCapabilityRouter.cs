@@ -213,6 +213,10 @@ internal sealed class MaelstromCapabilityRouter
         Registry.Register(
             new("progression.replay", "Progression", false, "Replay a recorded progression, navigation, and dungeon trace deterministically offline with zero desktop input."),
             (req, borrow, _, ct) => RouteProgressionReplayAsync(req, borrow, ct));
+
+        Registry.Register(
+            new("side.evaluate", "Progression", false, "Evaluate safe-hub energy, gardening, crafting/transmutation/Bazaar, and policy-gated Pet Pavilion actions via Rust SideActivityConductor FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteSideActivityEvaluate(req, borrow)));
     }
 
     internal async Task<CapabilityOutcome> DispatchAsync(CapabilityRequest request, CancellationToken token = default)
@@ -453,6 +457,16 @@ internal sealed class MaelstromCapabilityRouter
         {
             return new(false, req.Capability, $"progression-replay-error:{ex.Message}", borrow);
         }
+    }
+
+    private static CapabilityOutcome RouteSideActivityEvaluate(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-side-activity-request-json", borrow);
+
+        string decisionJson = MaelstromRustBridge.EvaluateSideActivityJson(req.CombatTurnRequestJson);
+        bool ok = !string.IsNullOrWhiteSpace(decisionJson) && !decisionJson.Contains("\"error\"", StringComparison.Ordinal);
+        return new(ok, req.Capability, ok ? "evaluated-side-activity" : "side-activity-eval-failed", borrow, decisionJson);
     }
 
     private CapabilityOutcome RouteLoadPack(CapabilityRequest req, DataBorrow borrow)

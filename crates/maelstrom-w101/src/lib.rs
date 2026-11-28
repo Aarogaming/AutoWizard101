@@ -50,6 +50,7 @@ pub mod quest_objective_executor;
 #[path = "../../../MaelstromNavigation/rust/w101_quest_route_synthesizer.rs"]
 pub mod quest_route_synthesizer;
 pub mod reagent_and_loot_collector;
+pub mod side_activity_conductor;
 pub mod silver_chest_orchestrator;
 pub mod spellbook_controller_schema;
 pub mod teleport_gatekeeper;

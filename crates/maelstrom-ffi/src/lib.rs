@@ -1281,6 +1281,44 @@ pub unsafe extern "C" fn maelstrom_distill_combat_encounter_json(
         .unwrap_or(std::ptr::null_mut())
 }
 
+fn eval_side_activity_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::side_activity_conductor::{SideActivityConductor, SideActivityContext};
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let ctx: SideActivityContext = if let Some(inner) = val.get("context") {
+        serde_json::from_value(inner.clone()).map_err(|e| e.to_string())?
+    } else {
+        serde_json::from_value(val).map_err(|e| e.to_string())?
+    };
+
+    let decision = SideActivityConductor::evaluate(&ctx);
+    serde_json::to_string(&decision).map_err(|e| e.to_string())
+}
+
+/// Evaluates safe-hub energy, gardening, crafting/transmutation/Bazaar, and policy-gated
+/// Pet Pavilion side activities via `SideActivityConductor` (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_evaluate_side_activity_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match eval_side_activity_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// Evaluates a combat turn using `maelstrom_w101::combat_turn_evaluator::CombatTurnEvaluator`.
 /// Accepts a JSON object with `evaluator`, `pips`, `hand`, `player`, `enemies` and returns
 /// JSON `CombatDecision` or `{"error":"..."}` (free with `maelstrom_free_string`).
@@ -2107,6 +2145,22 @@ mod tests {
             assert!(
                 enc_out.contains("Belloq") && enc_out.contains("ForbidBlades"),
                 "expected distilled Belloq ForbidBlades rule: {enc_out}"
+            );
+
+            // SideActivityConductor: Crown Shop hard block + energy-cap Pet Pavilion snack policy gate
+            let crown_req = serde_json::json!({
+                "context": {
+                    "active_ui_prompt_text": "Speed up crafting slot with 50 Crowns?"
+                }
+            });
+            let crown_cstr = CString::new(crown_req.to_string()).unwrap();
+            let crown_ptr = maelstrom_evaluate_side_activity_json(crown_cstr.as_ptr());
+            assert!(!crown_ptr.is_null());
+            let crown_out = CStr::from_ptr(crown_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(crown_ptr);
+            assert!(
+                crown_out.contains("AbortCrownPrompt") && crown_out.contains("ESCAPE"),
+                "expected immediate Crown prompt hard block: {crown_out}"
             );
 
             maelstrom_destroy(h);

@@ -272,8 +272,154 @@ impl CombatKnowledgePack {
             });
         }
 
-        // Sample softcoded Boss Cheat Profiles (overridable/extensible via JSON)
+        // Mass School Prisms (Arc 2/3 multi-enemy conversions)
+        for (name, from, to) in [
+            ("Mass Fire Prism", MagicSchool::Fire, MagicSchool::Ice),
+            ("Mass Ice Prism", MagicSchool::Ice, MagicSchool::Fire),
+            ("Mass Storm Prism", MagicSchool::Storm, MagicSchool::Myth),
+            ("Mass Myth Prism", MagicSchool::Myth, MagicSchool::Storm),
+            ("Mass Life Prism", MagicSchool::Life, MagicSchool::Death),
+            ("Mass Death Prism", MagicSchool::Death, MagicSchool::Life),
+        ] {
+            spell_rules.push(SoftcodedSpellRule {
+                spell_name: name.to_string(),
+                prism_from_school: Some(from),
+                converts_to_school: Some(to),
+                accuracy_override: Some(1.0),
+                source_group: Some(normalize_spell_stem(name)),
+                ..Default::default()
+            });
+        }
+
+        // Additional Death Lifesteal Drains & Lore Spells
+        for drain_spell in [
+            "Deer Knight",
+            "Lord Nightshade",
+            "Nosferabbit",
+            "Call of Khrulhu",
+        ] {
+            spell_rules.push(SoftcodedSpellRule {
+                spell_name: drain_spell.to_string(),
+                drain_ratio: 0.50,
+                ..Default::default()
+            });
+        }
+
+        // Canonical Blades, Tri-Blades, Traps, Feint, & Indemnity/Aegis Enchants
+        for (charm_or_ward, buff, group) in [
+            ("Elemental Blade", 0.35, "elemental_blade"),
+            ("Spirit Blade", 0.35, "spirit_blade"),
+            ("Balanceblade", 0.25, "balanceblade"),
+            ("Bladestorm", 0.20, "bladestorm"),
+            ("Dragonblade", 0.30, "dragonblade"),
+            ("Elemental Trap", 0.25, "elemental_trap"),
+            ("Spirit Trap", 0.25, "spirit_trap"),
+            ("Hex", 0.30, "hex"),
+            ("Curse", 0.20, "curse"),
+            ("Feint", 0.70, "feint"),
+        ] {
+            spell_rules.push(SoftcodedSpellRule {
+                spell_name: charm_or_ward.to_string(),
+                buff_override: Some(buff),
+                accuracy_override: Some(1.0),
+                source_group: Some(group.to_string()),
+                ..Default::default()
+            });
+        }
+        for prot_enchant in ["Indemnity", "Aegis"] {
+            spell_rules.push(SoftcodedSpellRule {
+                spell_name: prot_enchant.to_string(),
+                is_buff_enchant: true,
+                accuracy_override: Some(1.0),
+                source_group: Some(normalize_spell_stem(prot_enchant)),
+                ..Default::default()
+            });
+        }
+
+        // Arc 1 - Arc 3 Iconic Cheating Boss Profiles (overridable/extensible via combat_knowledge.json)
         let boss_profiles = vec![
+            BossCombatProfile {
+                boss_name: "Grubb".to_string(),
+                cheats: Vec::new(),
+                custom_affinities: vec![(MagicSchool::Death, 0.80)],
+            },
+            BossCombatProfile {
+                boss_name: "Luska Charmbeak".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Trap Detonation Retaliation",
+                    CheatTriggerCondition::SpellCastType(SpellCardType::TrapEnemy),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::RemoveWards,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidTraps)],
+                custom_affinities: vec![(MagicSchool::Myth, 0.80), (MagicSchool::Storm, 0.40)],
+            },
+            BossCombatProfile {
+                boss_name: "Sylster Glowstorm".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Disarming Bolt Blade Strip",
+                    CheatTriggerCondition::SpellCastType(SpellCardType::BladeSelf),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::RemoveCharms,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidBlades)],
+                custom_affinities: vec![(MagicSchool::Storm, 0.80)],
+            },
+            BossCombatProfile {
+                boss_name: "Ervin Barksdale".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Tower Of The Helephant Anti-Trap",
+                    CheatTriggerCondition::SpellCastType(SpellCardType::TrapEnemy),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::RemoveWards,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidTraps)],
+                custom_affinities: Vec::new(),
+            },
+            BossCombatProfile {
+                boss_name: "Gladiator Dimachaerus".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Sandstorm Heal Punish",
+                    CheatTriggerCondition::SpellCastType(SpellCardType::HealSelf),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::InterruptStun,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidHealing)],
+                custom_affinities: vec![(MagicSchool::Balance, 0.60)],
+            },
+            BossCombatProfile {
+                boss_name: "Cronus".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Tartarus Blade Strip",
+                    CheatTriggerCondition::SpellCastType(SpellCardType::BladeSelf),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::RemoveCharms,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidBlades)],
+                custom_affinities: vec![(MagicSchool::Balance, 0.65)],
+            },
+            BossCombatProfile {
+                boss_name: "Yevgeny NightCreeper".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Darkmoor Graveyard Blade Strip",
+                    CheatTriggerCondition::SpellCastType(SpellCardType::BladeSelf),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::RemoveCharms,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidBlades)],
+                custom_affinities: vec![(MagicSchool::Death, 0.80)],
+            },
+            BossCombatProfile {
+                boss_name: "Shane von Shane".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Upper Halls Trap Cleanse",
+                    CheatTriggerCondition::SpellCastType(SpellCardType::TrapEnemy),
+                    CheatInterruptPhase::ImmediateReaction,
+                    CheatEffect::RemoveWards,
+                )
+                .with_counter_constraint(CounterConstraint::ForbidTraps)],
+                custom_affinities: vec![(MagicSchool::Death, 0.75)],
+            },
             BossCombatProfile {
                 boss_name: "Malistaire the Undying".to_string(),
                 cheats: vec![BossCheatRule::new(
@@ -304,6 +450,22 @@ impl CombatKnowledgePack {
                 )
                 .with_counter_constraint(CounterConstraint::RequireDamageOverTime)],
                 custom_affinities: Vec::new(),
+            },
+            BossCombatProfile {
+                boss_name: "The Devourer".to_string(),
+                cheats: vec![BossCheatRule::new(
+                    "Catacombs Damage Absorption Cap",
+                    CheatTriggerCondition::RoundNumber {
+                        modulo: 1,
+                        offset: 0,
+                    },
+                    CheatInterruptPhase::PassiveAura,
+                    CheatEffect::ApplyAura {
+                        aura_name: "DevourShield".to_string(),
+                    },
+                )
+                .with_counter_constraint(CounterConstraint::CapDamagePerHit(25_000.0))],
+                custom_affinities: vec![(MagicSchool::Shadow, 0.50)],
             },
         ];
 

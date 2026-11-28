@@ -1,0 +1,442 @@
+//! `side_activity_conductor`: Energy, Gardening, Pet Pavilion, and Crafting/Bazaar Side-Conductor.
+//!
+//! Bridges `GardeningSessionOrchestrator`, `PetPavilionOrchestrator` (`SnackFeedingPolicy`),
+//! and `BazaarAndCraftingOrchestrator` behind a single stateless JSON-friendly arbiter:
+//! 1. Hard Crown Shop / Cooldown Speedup / Energy Elixir exclusion (`AbortCrownPrompt` -> `ESCAPE`).
+//! 2. Zero-energy Mature/Elder garden harvests + energy-cap AoE pest/need maintenance (preserving Pixies).
+//! 3. Crafting slot cooldown readiness, Card-Station reagent transmutation, and Bazaar reagent trades
+//!    within strict gold-reserve floors and gold-cap ceilings.
+//! 4. Safe-hub Pet Pavilion Dance Game energy sink with strict `SnackFeedingPolicy.authorized` gating
+//!    (`false` by default in unattended mode per `AGENTS.md`).
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use serde::{Deserialize, Serialize};
+
+use crate::bazaar_and_crafting_orchestrator::{
+    BazaarAndCraftingConfig, BazaarAndCraftingOrchestrator, BazaarTransaction, CrafterRank,
+    CraftingRecipe, CraftingStationKind, CraftingSynthesisDecision,
+};
+use crate::combat_turn_evaluator::MagicSchool;
+use crate::gardening_session_orchestrator::{
+    GardenPlant, GardeningActionProposal, GardeningConfig, GardeningSessionOrchestrator,
+};
+use crate::minigame_domain::{
+    evaluate_dance_game_exit, PetAgeBracket, PetGameExitDecision, PetGameGoal,
+};
+use crate::pet_pavilion_orchestrator::{PetSnack, SnackFeedingPolicy};
+
+fn default_energy_trigger() -> f64 {
+    0.85
+}
+
+fn default_max_energy() -> u32 {
+    100
+}
+
+fn default_min_energy_reserve() -> u32 {
+    10
+}
+
+fn default_max_gold() -> u32 {
+    300_000
+}
+
+fn default_min_gold_reserve() -> u32 {
+    5_000
+}
+
+/// Complete snapshot fed into `SideActivityConductor::evaluate`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SideActivityContext {
+    pub is_safe_from_mobs: bool,
+    pub in_dungeon_instance: bool,
+    pub in_combat: bool,
+    pub active_ui_prompt_text: Option<String>,
+    pub current_energy: u32,
+    #[serde(default = "default_max_energy")]
+    pub max_energy: u32,
+    #[serde(default = "default_energy_trigger")]
+    pub energy_cap_ratio_trigger: f64,
+    #[serde(default = "default_min_energy_reserve")]
+    pub min_energy_reserve: u32,
+    pub current_gold: u32,
+    #[serde(default = "default_max_gold")]
+    pub max_gold: u32,
+    #[serde(default = "default_min_gold_reserve")]
+    pub min_gold_reserve: u32,
+
+    // Gardening inputs
+    pub garden_plants: Vec<GardenPlant>,
+
+    // Crafting & Bazaar inputs
+    pub crafter_rank: CrafterRank,
+    pub crafting_slots_ready: bool,
+    pub current_station: Option<CraftingStationKind>,
+    pub target_recipe: Option<CraftingRecipe>,
+    pub known_transmutes: Vec<CraftingRecipe>,
+    pub reagent_inventory: BTreeMap<String, u32>,
+    pub tc_inventory: BTreeMap<String, u32>,
+    pub bazaar_listings: BTreeMap<String, (u32, u32)>,
+
+    // Pet Pavilion inputs
+    pub pet_training_enabled: bool,
+    pub pet_age: PetAgeBracket,
+    pub pet_school: MagicSchool,
+    pub favorite_snack_class: String,
+    /// Strictly defaults to `authorized: false` per `AGENTS.md`.
+    pub snack_feeding_policy: SnackFeedingPolicy,
+    pub available_snacks: Vec<PetSnack>,
+    pub dance_rounds_completed: Option<u32>,
+    pub dance_goal: PetGameGoal,
+}
+
+impl Default for SideActivityContext {
+    fn default() -> Self {
+        Self {
+            is_safe_from_mobs: true,
+            in_dungeon_instance: false,
+            in_combat: false,
+            active_ui_prompt_text: None,
+            current_energy: 90,
+            max_energy: 100,
+            energy_cap_ratio_trigger: 0.85,
+            min_energy_reserve: 10,
+            current_gold: 50_000,
+            max_gold: 300_000,
+            min_gold_reserve: 5_000,
+            garden_plants: Vec::new(),
+            crafter_rank: CrafterRank::Novice,
+            crafting_slots_ready: true,
+            current_station: None,
+            target_recipe: None,
+            known_transmutes: Vec::new(),
+            reagent_inventory: BTreeMap::new(),
+            tc_inventory: BTreeMap::new(),
+            bazaar_listings: BTreeMap::new(),
+            pet_training_enabled: false,
+            pet_age: PetAgeBracket::Baby,
+            pet_school: MagicSchool::Fire,
+            favorite_snack_class: "Fruit".to_string(),
+            snack_feeding_policy: SnackFeedingPolicy::default(),
+            available_snacks: Vec::new(),
+            dance_rounds_completed: None,
+            dance_goal: PetGameGoal::MaxPetXp,
+        }
+    }
+}
+
+/// Concrete bounded side-activity action returned by `SideActivityConductor::evaluate`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum SideActivityAction {
+    /// Immediate Crown Shop / Crowns speedup / Energy Elixir dismiss guard (`VK_ESCAPE`).
+    AbortCrownPrompt {
+        dismiss_key: String,
+        detected_prompt: String,
+    },
+    /// Execute a zero-energy harvest or energy-budgeted AoE/single garden spell at Home.
+    ExecuteGardenCare {
+        target_zone: String,
+        proposal: GardeningActionProposal,
+    },
+    /// Synthesize a ready crafting recipe at the matching crafting station.
+    ExecuteCraftingSynthesis {
+        station: CraftingStationKind,
+        recipe_id: String,
+        slot_id: u8,
+    },
+    /// Transmute abundant base reagents into a missing rare reagent at a Card Crafting Station.
+    ExecuteCardStationTransmute {
+        transmute_recipe_id: String,
+        output_reagent: String,
+    },
+    /// Buy missing recipe reagents (preserving `min_gold_reserve`) or sell surplus stockpiles at the Bazaar.
+    ExecuteBazaarReagentTrades {
+        target_zone: String,
+        transactions: Vec<BazaarTransaction>,
+    },
+    /// Train equipped pet at the Pet Pavilion Dance Game with policy-gated snack selection.
+    ExecutePetPavilionTraining {
+        target_zone: String,
+        energy_cost: u32,
+        exit_after_current_round: bool,
+        snack_feeding_authorized: bool,
+        selected_snack_name: Option<String>,
+        expected_snack_xp: u32,
+    },
+    /// No side activity warranted right now; continue mainline questing or idle.
+    IdleNone,
+}
+
+/// Decision envelope emitted by `SideActivityConductor::evaluate`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SideActivityDecision {
+    pub action: SideActivityAction,
+    pub rationale: String,
+}
+
+/// Stateless side-activity coordinator.
+pub struct SideActivityConductor;
+
+impl SideActivityConductor {
+    pub fn evaluate(ctx: &SideActivityContext) -> SideActivityDecision {
+        // 1. Unconditional Crown Shop / Cooldown Speedup / Energy Elixir Exclusion Guard (`AGENTS.md`)
+        if let Some(ref prompt) = ctx.active_ui_prompt_text {
+            let lower = prompt.to_ascii_lowercase();
+            if lower.contains("crown")
+                || lower.contains("speed up")
+                || lower.contains("energy elixir")
+                || lower.contains("buy with crowns")
+            {
+                return SideActivityDecision {
+                    action: SideActivityAction::AbortCrownPrompt {
+                        dismiss_key: "ESCAPE".to_string(),
+                        detected_prompt: prompt.clone(),
+                    },
+                    rationale: format!(
+                        "Crown Shop / Crowns prompt '{}' detected -> hard block + ESCAPE dismiss",
+                        prompt
+                    ),
+                };
+            }
+        }
+
+        // 2. Never interrupt active combat, dungeons, or unsafe mob streets.
+        if ctx.in_combat || ctx.in_dungeon_instance || !ctx.is_safe_from_mobs {
+            return SideActivityDecision {
+                action: SideActivityAction::IdleNone,
+                rationale: "Outside safe hub or inside dungeon/combat; side activities deferred"
+                    .to_string(),
+            };
+        }
+
+        let energy_ratio = if ctx.max_energy > 0 {
+            (ctx.current_energy as f64 / ctx.max_energy as f64).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let energy_near_cap = energy_ratio >= ctx.energy_cap_ratio_trigger;
+
+        // 3. Gardening Orchestrator: Zero-energy Mature/Elder harvests always qualify;
+        //    energy-spending pest/need/revive care triggers when energy >= cap trigger or urgent wilt/pests!
+        if !ctx.garden_plants.is_empty() {
+            let mut g_cfg = GardeningConfig::default();
+            g_cfg.policy.min_energy_reserve = ctx.min_energy_reserve;
+            let mut g_orch = GardeningSessionOrchestrator::new(g_cfg);
+            let mut has_urgent_care = false;
+            for p in &ctx.garden_plants {
+                if p.has_harmful_pest()
+                    || matches!(
+                        p.stage,
+                        crate::gardening_session_orchestrator::PlantGrowthStage::Wilting
+                            | crate::gardening_session_orchestrator::PlantGrowthStage::Dead
+                    )
+                {
+                    has_urgent_care = true;
+                }
+                g_orch.upsert_plant(p.clone());
+            }
+
+            let proposal = g_orch.plan_next_action(ctx.current_energy);
+            match proposal {
+                GardeningActionProposal::HarvestPlant { is_elder, .. } => {
+                    return SideActivityDecision {
+                        action: SideActivityAction::ExecuteGardenCare {
+                            target_zone: "HOME".to_string(),
+                            proposal,
+                        },
+                        rationale: format!(
+                            "Zero-energy {} crop harvest available at Home garden",
+                            if is_elder { "Elder" } else { "Mature" }
+                        ),
+                    };
+                }
+                GardeningActionProposal::RevivePlant { .. }
+                | GardeningActionProposal::CastPestSpell { .. }
+                | GardeningActionProposal::CastNeedSpell { .. }
+                    if energy_near_cap || has_urgent_care =>
+                {
+                    return SideActivityDecision {
+                        action: SideActivityAction::ExecuteGardenCare {
+                            target_zone: "HOME".to_string(),
+                            proposal,
+                        },
+                        rationale: format!(
+                            "Gardening care triggered (energy={}/{}, urgent={})",
+                            ctx.current_energy, ctx.max_energy, has_urgent_care
+                        ),
+                    };
+                }
+                _ => {}
+            }
+        }
+
+        // 4. Crafting Synthesis, Card-Station Transmutation, & Bazaar Reagent Procurement/Liquidation
+        if ctx.crafting_slots_ready
+            || ctx.target_recipe.is_some()
+            || !ctx.reagent_inventory.is_empty()
+        {
+            let mut b_cfg = BazaarAndCraftingConfig {
+                rank: ctx.crafter_rank,
+                ..Default::default()
+            };
+            b_cfg.policy.min_gold_reserve = ctx.min_gold_reserve;
+            b_cfg.policy.max_gold_cap = ctx.max_gold;
+
+            let mut c_orch = BazaarAndCraftingOrchestrator::new(b_cfg);
+            for (name, &qty) in &ctx.reagent_inventory {
+                c_orch.set_reagent_count(name, qty);
+            }
+            for (tc_name, &qty) in &ctx.tc_inventory {
+                c_orch.set_tc_count(tc_name, qty);
+            }
+            for tr in &ctx.known_transmutes {
+                c_orch.register_recipe(tr.clone());
+            }
+
+            if let Some(ref recipe) = ctx.target_recipe {
+                c_orch.register_recipe(recipe.clone());
+                let station = ctx.current_station.unwrap_or(recipe.station_required);
+                if ctx.crafting_slots_ready {
+                    match c_orch.evaluate_synthesis(recipe, station, 1_000.0) {
+                        CraftingSynthesisDecision::ReadyToSynthesize { recipe_id, slot_id } => {
+                            return SideActivityDecision {
+                                action: SideActivityAction::ExecuteCraftingSynthesis {
+                                    station,
+                                    recipe_id: recipe_id.clone(),
+                                    slot_id,
+                                },
+                                rationale: format!(
+                                    "All ingredients verified for '{}' on slot {} -> synthesizing",
+                                    recipe_id, slot_id
+                                ),
+                            };
+                        }
+                        CraftingSynthesisDecision::MissingReagents { missing } => {
+                            for req in &missing {
+                                if let Some(transmute) = c_orch.find_transmute_solution(&req.name) {
+                                    return SideActivityDecision {
+                                        action: SideActivityAction::ExecuteCardStationTransmute {
+                                            transmute_recipe_id: transmute.recipe_id.clone(),
+                                            output_reagent: transmute.output_item.clone(),
+                                        },
+                                        rationale: format!(
+                                            "Missing rare reagent '{}' solvable via Card Station transmutation '{}'",
+                                            req.name, transmute.recipe_id
+                                        ),
+                                    };
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
+            let trades = c_orch.plan_bazaar_trades(
+                ctx.current_gold,
+                ctx.target_recipe.as_ref(),
+                &ctx.bazaar_listings,
+            );
+            if !trades.is_empty() {
+                return SideActivityDecision {
+                    action: SideActivityAction::ExecuteBazaarReagentTrades {
+                        target_zone: "BAZAAR".to_string(),
+                        transactions: trades.clone(),
+                    },
+                    rationale: format!(
+                        "Planned {} bounded Bazaar reagent trade(s) within gold reserve/cap",
+                        trades.len()
+                    ),
+                };
+            }
+        }
+
+        // 5. Pet Pavilion Energy-Cap Training + Strict `SnackFeedingPolicy.authorized` Gate
+        if ctx.pet_training_enabled {
+            let energy_cost = ctx.pet_age.energy_cost();
+            let usable_energy = ctx.current_energy.saturating_sub(ctx.min_energy_reserve);
+            if energy_near_cap && usable_energy >= energy_cost {
+                let exit_now = ctx
+                    .dance_rounds_completed
+                    .map(|r| {
+                        matches!(
+                            evaluate_dance_game_exit(r, ctx.dance_goal),
+                            PetGameExitDecision::ExitImmediately { .. }
+                        )
+                    })
+                    .unwrap_or(false);
+
+                let (selected_snack_name, expected_snack_xp) =
+                    if ctx.snack_feeding_policy.authorized {
+                        select_authorized_snack(
+                            &ctx.available_snacks,
+                            ctx.pet_school,
+                            &ctx.favorite_snack_class,
+                            &ctx.snack_feeding_policy,
+                        )
+                    } else {
+                        (None, 0)
+                    };
+
+                return SideActivityDecision {
+                    action: SideActivityAction::ExecutePetPavilionTraining {
+                        target_zone: "PET_PAVILION".to_string(),
+                        energy_cost,
+                        exit_after_current_round: exit_now,
+                        snack_feeding_authorized: ctx.snack_feeding_policy.authorized,
+                        selected_snack_name,
+                        expected_snack_xp,
+                    },
+                    rationale: format!(
+                        "Energy {:.0}% >= {:.0}% cap trigger -> Pet Pavilion training (cost={}, snack_auth={})",
+                        energy_ratio * 100.0,
+                        ctx.energy_cap_ratio_trigger * 100.0,
+                        energy_cost,
+                        ctx.snack_feeding_policy.authorized
+                    ),
+                };
+            }
+        }
+
+        SideActivityDecision {
+            action: SideActivityAction::IdleNone,
+            rationale: "No garden, crafting, Bazaar, or energy-cap pet training actions due"
+                .to_string(),
+        }
+    }
+}
+
+fn select_authorized_snack(
+    snacks: &[PetSnack],
+    pet_school: MagicSchool,
+    favorite_class: &str,
+    policy: &SnackFeedingPolicy,
+) -> (Option<String>, u32) {
+    if !policy.authorized {
+        return (None, 0);
+    }
+    let mut best: Option<(&PetSnack, u32)> = None;
+    for snack in snacks {
+        if snack.quantity <= policy.reserve_count {
+            continue;
+        }
+        if snack.rank > policy.max_snack_rank {
+            continue;
+        }
+        if !policy.allow_mega_snacks && (snack.rank >= 8 || snack.base_xp >= 25) {
+            continue;
+        }
+        let xp = snack.total_xp(pet_school, favorite_class);
+        if best.map_or(true, |(_, best_xp)| xp > best_xp) {
+            best = Some((snack, xp));
+        }
+    }
+    match best {
+        Some((s, xp)) => (Some(s.name.clone()), xp),
+        None => (None, 0),
+    }
+}
