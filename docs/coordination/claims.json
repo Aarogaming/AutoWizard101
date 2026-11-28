@@ -7439,7 +7439,7 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101FullWizardProfileTests.cs"
       ],
       "notes": "Full visual profile, backend evidence review and Rust replay. Existing root paths coordinated: ProjectMaelstrom/ProjectMaelstrom/ProjectMaelstrom.csproj, ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDanceLifecycle.cs, crates/maelstrom-w101/src/combat_coach.rs, crates/maelstrom-fallback/src/bin/maelstrom-replay.rs",
-      "release_note": "Both stat sheets read offline and imported into Rust profile replay. 51 numerical values verified. Verified equipment and current combat owner remain required for bound use."
+      "release_note": "Both stat sheets read offline and imported into Rust profile replay (commit d9229dcd; 51 numerical values verified, Release profile/host tests passed 74 of 74; see docs/coordination/results/W101-INSPECT-FULL-PROFILE-01.md). Verified equipment and current combat owner remain required for bound use."
     }
   ]
 }
