@@ -74,12 +74,22 @@ struct Fields {
     selected_card: Option<Value>,
     cards: Vec<Card>,
     participants: Vec<Participant>,
+    participant_identities: Option<Vec<ParticipantIdentity>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ParticipantIdentity {
+    control_index: u32,
+    owner_id: String,
+    runtime_type: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Control {
     index: u32,
+    kind: Option<String>,
     visible: Option<bool>,
     enabled: Option<bool>,
 }
@@ -111,6 +121,7 @@ struct Effect {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Participant {
+    control_index: Option<u32>,
     owner_id: String,
     template_id: String,
     team_id: i32,
@@ -428,6 +439,12 @@ fn candidate_receipt(read: &Read, slot: usize, card: &Card) -> Value {
         return entry;
     };
     entry["status"] = json!("conditional-base-effects");
+    if read.reviewed_party_actor.is_some()
+        && model.card_type == SpellCardType::HealSelf
+        && matches!(card.effects.as_slice(), [effect] if effect.target == 9)
+    {
+        entry["friendlyHealOptions"] = party::friendly_heal_options(read, model.heal_amount as u32);
+    }
     let effects = match model.card_type {
         SpellCardType::DamageSingle | SpellCardType::DamageAoE => {
             let enemies = ctx.field_candidates.participants.iter().filter(|p| {

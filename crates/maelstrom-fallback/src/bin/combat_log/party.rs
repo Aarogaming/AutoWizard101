@@ -203,6 +203,35 @@ impl Evidence {
         if member_count != Some(read.duel().participant_owner_ids.len()) {
             return Err("Duel member owner IDs must be unique".into());
         }
+        if let Some(identities) = &fields.participant_identities {
+            if roster.len() > 8 || identities.len() > roster.len() {
+                return Err("Participant identity count exceeds the party roster".into());
+            }
+            let mut indices = BTreeSet::new();
+            let mut owners = BTreeSet::new();
+            for id in identities {
+                let mut rows = roster
+                    .iter()
+                    .filter(|p| p.control_index == Some(id.control_index));
+                let mut controls = read
+                    .combat_context
+                    .controls
+                    .iter()
+                    .filter(|c| c.index == id.control_index);
+                if !indices.insert(id.control_index)
+                    || !owners.insert(&id.owner_id)
+                    || id.runtime_type != "ClientCombatParticipant"
+                    || !matches!(rows.next(), Some(p) if p.owner_id == id.owner_id)
+                    || rows.next().is_some()
+                    || !matches!(controls.next(), Some(c) if c.visible == Some(true) && c.kind.as_deref() == Some("combatant-container"))
+                    || controls.next().is_some()
+                {
+                    return Err(
+                        "Participant identity disagrees with the visible roster controls".into(),
+                    );
+                }
+            }
+        }
         let mut matches = roster
             .iter()
             .enumerate()
@@ -231,6 +260,46 @@ impl Evidence {
         }
         Ok(index)
     }
+}
+
+/// Conditional single-recipient branches. A control identity corroborates the stat
+/// row for that wizard; the actual target and amount healed remain unobserved.
+pub(super) fn friendly_heal_options(read: &Read, base_heal: u32) -> Value {
+    let actor = read.player();
+    let fields = &read.combat_context.field_candidates;
+    let mut allies: Vec<_> = fields
+        .participants
+        .iter()
+        .filter(|p| p.is_player && p.team_id == actor.team_id)
+        .collect();
+    allies.sort_by(|a, b| a.owner_id.cmp(&b.owner_id));
+    let recipients: Vec<_> = allies
+        .into_iter()
+        .map(|p| {
+            let identified =
+                fields.participant_identities.iter().flatten().any(|id| {
+                    Some(id.control_index) == p.control_index && id.owner_id == p.owner_id
+                });
+            let (status, projection) = match (identified, p.visible_health(), p.max_health) {
+                (false, _, _) => ("participant-control-unconfirmed", None),
+                (true, Some(0), _) => ("revival-unmodeled", None),
+                (true, Some(hp), Some(max)) if hp <= max && max > 0 => {
+                    let gain = base_heal.min(max - hp);
+                    (
+                        "conditional",
+                        Some(json!({
+                            "healthBefore": hp, "maxHealth": max, "baseHpRestored": gain,
+                            "baseHealthAfterHeal": hp + gain
+                        })),
+                    )
+                }
+                _ => ("health-range-unknown", None),
+            };
+            json!({"subjectId":p.owner_id, "isCaster":p.owner_id == actor.owner_id,
+            "status":status, "projection":projection})
+        })
+        .collect();
+    json!({"targetMode":"one-friendly", "baseHeal":base_heal, "recipients":recipients})
 }
 
 fn load<T: DeserializeOwned>(path: &Path, limit: u64) -> Result<T> {
@@ -268,7 +337,7 @@ fn report(input: &Value, evidence: &Evidence) -> Value {
         "frameSha256": evidence.globe.frame_sha256,
         "localHealth": read.player().visible_health(),
         "actorSubjectId": read.player().owner_id,
-        "unmodeled": ["ally actions", "ally targeting", "enemy next action"]
+        "unmodeled": ["ally actions", "ally target selection", "enemy next action"]
     });
     result
 }
@@ -310,6 +379,114 @@ mod tests {
             globe: serde_json::from_value(globe.clone())?,
         };
         Ok(forecast(&parse_with_review(raw, Some(&evidence))?))
+    }
+
+    fn healing_hand() -> (Value, Value, Value) {
+        let (mut raw, mut binding, globe) = fixture();
+        let ctx = &mut raw["CombatContext"];
+        let mut identities = Vec::new();
+        for (row, owner) in ["ally", "wizard", "enemy"].iter().enumerate() {
+            let index = 10 + row;
+            ctx["FieldCandidates"]["Participants"][row]["ControlIndex"] = json!(index);
+            identities.push(json!({"ControlIndex":index, "OwnerId":owner,
+                "RuntimeType":"ClientCombatParticipant"}));
+            ctx["Controls"].as_array_mut().unwrap().push(json!({
+                "Index":index, "Kind":"combatant-container", "Visible":true
+            }));
+        }
+        let fields = &mut ctx["FieldCandidates"];
+        fields["ParticipantIdentities"] = json!(identities);
+        fields["Cards"][0]["TemplateName"] = json!("Mend");
+        fields["Cards"][0]["Effects"] = json!([{
+            "EffectType":3, "Target":9, "SchoolId":2343174, "Parameter":40, "Rounds":0
+        }]);
+        binding["cards"][0]["template_name"] = json!("Mend");
+        (raw, binding, globe)
+    }
+
+    #[test]
+    fn friendly_heal_is_capped_per_identified_wizard_and_survives_roster_reordering() {
+        let (mut raw, binding, globe) = healing_hand();
+        for _ in 0..3 {
+            let result = review(&raw, &binding, &globe).unwrap();
+            let options = &result["candidates"][0]["friendlyHealOptions"];
+            let recipients = options["recipients"].as_array().unwrap();
+            assert_eq!(options["baseHeal"], 40);
+            assert_eq!(recipients.len(), 2);
+            assert_eq!(recipients[0]["subjectId"], "ally");
+            assert_eq!(recipients[0]["projection"]["baseHpRestored"], 27);
+            assert_eq!(recipients[0]["projection"]["baseHealthAfterHeal"], 100);
+            assert_eq!(recipients[1]["subjectId"], "wizard");
+            assert_eq!(recipients[1]["projection"]["baseHpRestored"], 0);
+            assert_eq!(result["dispatchAuthorized"], false);
+            raw["CombatContext"]["FieldCandidates"]["Participants"]
+                .as_array_mut()
+                .unwrap()
+                .rotate_left(1);
+        }
+    }
+
+    #[test]
+    fn ally_estimates_require_a_castable_single_friendly_heal() {
+        let (raw, binding, globe) = healing_hand();
+        for unsupported_target in [6, 7, 11, 16] {
+            let mut altered = raw.clone();
+            altered["CombatContext"]["FieldCandidates"]["Cards"][0]["Effects"][0]["Target"] =
+                json!(unsupported_target);
+            let result = review(&altered, &binding, &globe).unwrap();
+            assert!(result["candidates"][0].get("friendlyHealOptions").is_none());
+        }
+        let mut grayed = raw;
+        let card = &mut grayed["CombatContext"]["FieldCandidates"]["Cards"][0];
+        card["GrayedCandidate"] = json!(true);
+        card["CastableCandidate"] = json!(false);
+        let mut disabled = binding;
+        disabled["cards"][0]["enabled"] = json!(false);
+        let result = review(&grayed, &disabled, &globe).unwrap();
+        assert!(result["candidates"][0].get("friendlyHealOptions").is_none());
+    }
+
+    #[test]
+    fn friendly_heal_distinguishes_unknown_recipient_from_contradictory_evidence() {
+        let (raw, binding, globe) = healing_hand();
+        for (field, value, expected) in [
+            ("Health", json!(0), "revival-unmodeled"),
+            ("MaxHealth", Value::Null, "health-range-unknown"),
+            ("MaxHealth", json!(60), "health-range-unknown"),
+        ] {
+            let mut altered = raw.clone();
+            altered["CombatContext"]["FieldCandidates"]["Participants"][0][field] = value;
+            let result = review(&altered, &binding, &globe).unwrap();
+            let ally = &result["candidates"][0]["friendlyHealOptions"]["recipients"][0];
+            assert_eq!(ally["status"], expected);
+            assert!(ally["projection"].is_null());
+        }
+        let mut partial = raw.clone();
+        partial["CombatContext"]["FieldCandidates"]["ParticipantIdentities"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        let result = review(&partial, &binding, &globe).unwrap();
+        let recipients = &result["candidates"][0]["friendlyHealOptions"]["recipients"];
+        assert_eq!(recipients[0]["status"], "participant-control-unconfirmed");
+        assert!(recipients[0]["projection"].is_null());
+        assert_eq!(recipients[1]["status"], "conditional");
+        for (path, value) in [
+            (
+                "/CombatContext/FieldCandidates/ParticipantIdentities/0/OwnerId",
+                json!("wizard"),
+            ),
+            (
+                "/CombatContext/FieldCandidates/ParticipantIdentities/1/ControlIndex",
+                json!(10),
+            ),
+            ("/CombatContext/Controls/1/Visible", json!(false)),
+            ("/CombatContext/Controls/1/Kind", json!("card")),
+        ] {
+            let mut altered = raw.clone();
+            *altered.pointer_mut(path).unwrap() = value;
+            assert!(review(&altered, &binding, &globe).is_err(), "{path}");
+        }
     }
 
     #[test]
