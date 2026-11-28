@@ -256,7 +256,7 @@ impl ProgressionSupervisor {
     pub fn evaluate(&self, ctx: &ProgressionContext) -> ProgressionDecision {
         let stage = Self::classify_stage(ctx);
 
-        // 1. Scripted tutorial popups & modal NPC dialogue take top UI priority.
+        // Named tutorials can ask the player to act inside a duel.
         if ctx.tutorial_active {
             if let Some(prompt) = &ctx.tutorial_prompt_id {
                 return ProgressionDecision {
@@ -270,15 +270,7 @@ impl ProgressionSupervisor {
                 };
             }
         }
-        if ctx.dialogue_open {
-            return ProgressionDecision {
-                stage,
-                action: ProgressionAction::AdvanceDialogue,
-                rationale: String::from("Modal NPC dialogue open; advancing conversation"),
-            };
-        }
-
-        // 2. Active turn-based combat owns execution until Victory/Defeat.
+        // Ordinary dialogue can remain visible over an active planning hand.
         if ctx.in_combat {
             return ProgressionDecision {
                 stage,
@@ -286,6 +278,14 @@ impl ProgressionSupervisor {
                 rationale: String::from(
                     "Character is in active combat; delegating to battle engine",
                 ),
+            };
+        }
+
+        if ctx.dialogue_open {
+            return ProgressionDecision {
+                stage,
+                action: ProgressionAction::AdvanceDialogue,
+                rationale: String::from("Modal NPC dialogue open; advancing conversation"),
             };
         }
 
@@ -616,6 +616,33 @@ mod tests {
             ctx.active_quest.as_mut().unwrap().current_count = 3;
             assert_eq!(supervisor.evaluate(&ctx).action, ProgressionAction::IdleAwaitQuest);
         }
+    }
+
+    #[test]
+    fn dialogue_over_a_planning_hand_yields_until_combat_ends() {
+        let supervisor = ProgressionSupervisor::default();
+        let mut ctx = ProgressionContext {
+            dialogue_open: true,
+            in_combat: true,
+            tutorial_active: true,
+            health_ratio: 0.12,
+            potions_available: 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::ExecuteCombatTurn
+        );
+        ctx.in_combat = false;
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::AdvanceDialogue
+        );
+        ctx.dialogue_open = false;
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::ConsumePotion
+        );
     }
 
     #[test]

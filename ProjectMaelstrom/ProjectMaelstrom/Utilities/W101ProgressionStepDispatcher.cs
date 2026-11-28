@@ -118,7 +118,7 @@ internal static class W101ProgressionStepDispatcher
                 return await ExecuteTutorialPromptAsync(context, decision, bindings, Ready, token).ConfigureAwait(false);
 
             case "AdvanceDialogue":
-                return await ExecuteDialogueAdvanceAsync(context, bindings, Ready, token).ConfigureAwait(false);
+                return await ExecuteDialogueAdvanceAsync(context, session, bindings, Ready, token).ConfigureAwait(false);
 
             case "ConsumePotion":
                 return await ExecuteConsumePotionAsync(context, bindings, Ready, token).ConfigureAwait(false);
@@ -187,17 +187,19 @@ internal static class W101ProgressionStepDispatcher
 
     private static async Task<OperationOutcome> ExecuteDialogueAdvanceAsync(
         OperationContext context,
+        W101ProgressionSessionState session,
         W101ProgressionStepBindings bindings,
         Func<bool> ready,
         CancellationToken token)
     {
         int pulses = 0;
+        string targetId = W101QuestStep.TargetBinding(bindings.Target);
         for (int i = 0; i < Math.Max(1, bindings.MaxDialoguePulses); i++)
         {
             var borrow = bindings.BorrowTruth();
-            bool stillOpen = ReadFactBool(borrow, "dialogue") ?? (i == 0);
-            if (!stillOpen && pulses > 0)
-                return OperationOutcome.Completed($"dialogue-cleared-in-{pulses}-pulses");
+            // A fight can start, or the panel can close, between the decision and the next key.
+            if (!W101ProgressionConductorOperation.CanAdvanceDialogue(session, borrow, targetId, DateTime.UtcNow.Ticks))
+                return OperationOutcome.Completed($"dialogue-yielded-after-{pulses}-pulses");
 
             var receipt = await bindings.SendKeyPulse(context, "SPACE", ready, token).ConfigureAwait(false);
             pulses++;
@@ -209,6 +211,7 @@ internal static class W101ProgressionStepDispatcher
             if (!receipt.Accepted)
                 return new OperationOutcome(OperationState.Failed, "dialogue-space-rejected", []);
 
+            session.LastAdvancedDialogueObservationTicks = borrow.LatestFacts!.ObservedUtc.Ticks;
             await bindings.Delay(bindings.PollMilliseconds, token).ConfigureAwait(false);
         }
 
@@ -582,7 +585,7 @@ internal static class W101ProgressionStepDispatcher
                 return await ExecuteCombatEncounterAsync(context, session, bindings, token).ConfigureAwait(false);
 
             case "AdvanceDungeonDialogue":
-                return await ExecuteDialogueAdvanceAsync(context, bindings, ready, token).ConfigureAwait(false);
+                return await ExecuteDialogueAdvanceAsync(context, session, bindings, ready, token).ConfigureAwait(false);
 
             case "DrinkPotionBeforeRoom":
                 return await ExecuteConsumePotionAsync(context, bindings, ready, token).ConfigureAwait(false);

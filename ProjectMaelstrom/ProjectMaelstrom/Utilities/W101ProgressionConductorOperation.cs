@@ -56,6 +56,7 @@ internal sealed class W101ProgressionSessionState
     internal long LastTrackedObjectiveUtcTicks { get; set; }
     internal W101QuestIntent? ObjectiveAtBattleEnd { get; set; }
     internal long BattleEndedUtcTicks { get; set; }
+    internal long LastAdvancedDialogueObservationTicks { get; set; }
     public List<string> DistilledCombatEncounters { get; } = [];
 }
 
@@ -143,6 +144,23 @@ internal static partial class W101ProgressionConductorOperation
         string.Equals(after.Target, before.Target, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(after.Area, before.Area, StringComparison.OrdinalIgnoreCase);
 
+    private static bool HasCombatContext(DataBorrow borrow) =>
+        borrow.ContextDomain?.InCombat == true || borrow.MetaTags.Any(t =>
+            t.Equals("combat", StringComparison.OrdinalIgnoreCase) || t.Equals("in_combat", StringComparison.OrdinalIgnoreCase));
+
+    internal static bool CanAdvanceDialogue(W101ProgressionSessionState session, DataBorrow borrow,
+        string targetId, long nowUtcTicks)
+    {
+        long after = Math.Max(session.BattleEndedUtcTicks, session.LastAdvancedDialogueObservationTicks);
+        if (!FreshTargetFacts(borrow, targetId, after, nowUtcTicks) ||
+            borrow.LatestFacts!.ObservedUtc.Ticks < session.LastTrackedObjectiveUtcTicks || HasCombatContext(borrow))
+            return false;
+        var values = borrow.LatestFacts.Values;
+        return (ReadBoolFact(values, "dialogue") ?? ReadBoolFact(values, "dialogue_open")) == true &&
+            ReadBoolFact(values, "in_combat") != true && ReadBoolFact(values, "combat.in_combat") != true &&
+            ReadBoolFact(values, "combat.hand_visible") != true && ReadBoolFact(values, "combat.planning_visible") != true;
+    }
+
     // The combat worker can verify victory while quest credit is still pending. Only the
     // observed tracked objective can decide whether the same quest needs another encounter.
     internal static string? CheckBattleCredit(W101ProgressionSessionState session, DataBorrow borrow,
@@ -158,6 +176,8 @@ internal static partial class W101ProgressionConductorOperation
             session.LastTrackedObjective = quest;
             session.LastTrackedObjectiveUtcTicks = observed;
         }
+        if (action == "AdvanceDialogue" && !CanAdvanceDialogue(session, borrow, targetId, nowUtcTicks))
+            return session.BattleEndedUtcTicks > 0 ? "awaiting-fresh-post-battle-dialogue" : "awaiting-fresh-dialogue";
         if (session.BattleEndedUtcTicks == 0)
         {
             if (quest.IsRecognized && observed > session.LastTrackedObjectiveUtcTicks) Remember();
@@ -270,11 +290,9 @@ internal static partial class W101ProgressionConductorOperation
         int backpackUsed = ReadIntFact(facts, "inventory")
             ?? (backpackFull ? backpackMax : (facts is null ? (borrow.ResourcesDomain?.BackpackUsed ?? 0) : 0));
 
-        bool dialogueOpen = ReadBoolFact(facts, "dialogue") ?? borrow.ContextDomain?.DialogueOpen ?? false;
+        bool dialogueOpen = ReadBoolFact(facts, "dialogue") ?? ReadBoolFact(facts, "dialogue_open") ?? borrow.ContextDomain?.DialogueOpen ?? false;
         bool nativeIdle = ReadBoolFact(facts, "nativeIdle") ?? false;
-        bool inCombat = borrow.ContextDomain?.InCombat == true ||
-                        borrow.MetaTags.Any(t => t.Equals("combat", StringComparison.OrdinalIgnoreCase) ||
-                                                 t.Equals("in_combat", StringComparison.OrdinalIgnoreCase));
+        bool inCombat = HasCombatContext(borrow);
         bool inDungeon = borrow.ContextDomain?.InDungeonInstance == true ||
                          borrow.MetaTags.Any(t => t.Equals("dungeon", StringComparison.OrdinalIgnoreCase) ||
                                                   t.Equals("instance", StringComparison.OrdinalIgnoreCase));
