@@ -1,3 +1,5 @@
+using ProjectMaelstrom.Data;
+
 namespace ProjectMaelstrom.Utilities;
 
 internal sealed record W101ModuleSample(W101UiTreeResult Reading, W101ModuleContext Context,
@@ -8,7 +10,7 @@ internal sealed record W101ModuleSample(W101UiTreeResult Reading, W101ModuleCont
 internal sealed record W101ModuleRuntime(Func<bool> Ready,
     Func<OperationContext, string?, CancellationToken, Task<W101ModuleSample>> Read,
     Func<OperationContext, ModuleDecision, Func<bool>, CancellationToken, Task<RoutineReceipt>> Dispatch,
-    Func<double> Clock, Func<long> UtcTicks);
+    Func<double> Clock, Func<long> UtcTicks, MaelstromDataHub? Hub = null);
 
 internal static class W101ModuleOperation
 {
@@ -69,6 +71,13 @@ internal static class W101ModuleOperation
         bool Ready() => !token.IsCancellationRequested && context.Input is { CanDispatch: true } &&
             ReferenceEquals(context.Input, GameInputLease.Current) && runtime.Ready() &&
             double.IsFinite(runtime.Clock()) && runtime.Clock() >= started && runtime.Clock() - started < bundle.TimeoutMs;
+        string actionId = "w101.module." + mode;
+        runtime.Hub?.PublishActions(a => a with
+        {
+            ActiveOperationId = context.Request.Id,
+            ActiveActionKind = actionId,
+            InputLeaseHeld = true,
+        });
         try
         {
             for (var index = 0; index < maximumReadings; index++)
@@ -127,6 +136,30 @@ internal static class W101ModuleOperation
         { state = OperationState.Failed; reason = "runtime-error-" + error.GetType().Name; }
         finally
         {
+            if (runtime.Hub is not null)
+            {
+                bool releaseClean = context.Input?.RecoveryRequired != true;
+                if (!releaseClean)
+                {
+                    runtime.Hub.PublishGovernance(g => g with
+                    {
+                        RecoveryRequired = true,
+                        DispatchState = "RecoveryHold",
+                    });
+                }
+                runtime.Hub.PublishActions(a => a with
+                {
+                    ActiveOperationId = null,
+                    ActiveActionKind = null,
+                    InputLeaseHeld = false,
+                    LatchesClean = releaseClean,
+                    LastReceiptId = context.Request.Id,
+                    LastReceiptAction = actionId,
+                    LastReceiptAccepted = state == OperationState.Completed,
+                    LastReceiptReleased = releaseClean,
+                    LastReceiptSummary = reason,
+                });
+            }
             GameExperiments.WriteAtomic(report, new { schema_version = 1, mode, state = state.ToString(), reason,
                 live_qualified = false, completed_modules = runner.CompletedModules, events });
         }

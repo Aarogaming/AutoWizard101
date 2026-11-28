@@ -137,6 +137,26 @@ internal sealed class W101ObservationSubscriber
     }
 
     /// <summary>
+    /// Polls newly appended <c>loading</c> and <c>tree</c> observations from the stream and feeds
+    /// them directly into <see cref="MaelstromDataHubObservationPump"/> without requiring a second game hook.
+    /// </summary>
+    internal int PollInto(
+        Data.MaelstromDataHubObservationPump pump,
+        string targetId = "w101-subscribed-stream",
+        string? jsonlSinkPath = null)
+    {
+        ArgumentNullException.ThrowIfNull(pump);
+        var events = PollStructured(host: null, jsonlSinkPath, targetId);
+        int ingested = 0;
+        foreach (var ev in events)
+        {
+            if (pump.IngestStreamEvent(ev, targetId))
+                ingested++;
+        }
+        return ingested;
+    }
+
+    /// <summary>
     /// Polls all newly appended <c>loading</c> and <c>tree</c> samples with full timestamping,
     /// optional <paramref name="host"/> DataService ingestion, and optional structured JSONL persistence.
     /// </summary>

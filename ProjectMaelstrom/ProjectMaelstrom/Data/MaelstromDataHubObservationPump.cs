@@ -170,8 +170,104 @@ internal sealed class MaelstromDataHubObservationPump
 
         _hub.PublishLoadingTransition(false, nowTicks);
 
-        string? zoneName = ExtractZoneName(reading);
+        string? zoneName = ExtractZoneName(reading.PoseCandidate);
         bool inCombat = reading.CombatContext?.PlanningVisible == true || reading.CombatContext?.HandVisible == true;
+        long snapshotTicks = reading.StatesObservedUtcTicks > 0 ? reading.StatesObservedUtcTicks : nowTicks;
+
+        PublishTreeSnapshot(
+            nowTicks,
+            epoch,
+            snapshotTicks,
+            W101QuestStep.TargetBinding(reading.Target),
+            W101FactsMapper.UiProducer,
+            zoneName,
+            inCombat,
+            reading.Resources,
+            reading.StableStates,
+            reading.StableQuestContext?.ObjectiveText,
+            reading.PoseCandidate,
+            extraFacts);
+
+        return true;
+    }
+
+    internal bool IngestStreamEvent(
+        StructuredObservationEvent ev,
+        string targetBinding = "w101-subscribed-stream")
+    {
+        ArgumentNullException.ThrowIfNull(ev);
+        long nowTicks = ev.SourceObservedUtcTicks > 0 ? ev.SourceObservedUtcTicks : DateTime.UtcNow.Ticks;
+
+        if (string.Equals(ev.Kind, "loading", StringComparison.OrdinalIgnoreCase))
+        {
+            if (ev.Loading is not { } loadingState)
+                return false;
+
+            lock (_sync)
+            {
+                if (_wasLoading != loadingState)
+                {
+                    _wasLoading = loadingState;
+                    _transitionEpoch++;
+                }
+            }
+            _hub.PublishLoadingTransition(loadingState, nowTicks);
+            return true;
+        }
+
+        if (!string.Equals(ev.Kind, "tree", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        long epoch;
+        bool emitSettledLoading = false;
+        lock (_sync)
+        {
+            if (ev.Loading == false && _wasLoading)
+            {
+                _wasLoading = false;
+                _transitionEpoch++;
+                emitSettledLoading = true;
+            }
+            epoch = _transitionEpoch;
+        }
+        if (emitSettledLoading)
+            _hub.PublishLoadingTransition(false, nowTicks);
+
+        string? zoneName = ExtractZoneName(ev.PoseCandidate);
+        bool inCombat = ev.CombatContext?.PlanningVisible == true || ev.CombatContext?.HandVisible == true;
+        long snapshotTicks = ev.StatesObservedUtcTicks is > 0 ? ev.StatesObservedUtcTicks.Value : nowTicks;
+
+        PublishTreeSnapshot(
+            nowTicks,
+            epoch,
+            snapshotTicks,
+            string.IsNullOrWhiteSpace(targetBinding) ? "w101-subscribed-stream" : targetBinding,
+            W101FactsMapper.UiProducer,
+            zoneName,
+            inCombat,
+            ev.Resources,
+            ev.StableStates,
+            ev.StableQuestContext?.ObjectiveText,
+            ev.PoseCandidate,
+            ev.Facts);
+
+        return true;
+    }
+
+    private void PublishTreeSnapshot(
+        long nowTicks,
+        long epoch,
+        long snapshotTicks,
+        string targetBinding,
+        string producer,
+        string? zoneName,
+        bool inCombat,
+        W101ResourceReading? resources,
+        IReadOnlyDictionary<string, bool?>? stableStates,
+        string? objectiveText,
+        W101PoseCandidate? poseCandidate,
+        IReadOnlyDictionary<string, JsonElement>? extraFacts)
+    {
         var tags = new List<string>();
         if (inCombat)
         {
@@ -186,7 +282,7 @@ internal sealed class MaelstromDataHubObservationPump
                 Grounded: true,
                 PendingPostTransition: false,
                 Location: zoneName,
-                Source: W101FactsMapper.UiProducer,
+                Source: producer,
                 MetaTags: tags,
                 SourceObservedUtcTicks: nowTicks,
                 GroundedUtcTicks: nowTicks,
@@ -199,27 +295,29 @@ internal sealed class MaelstromDataHubObservationPump
         }
 
         var facts = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
-        long snapshotTicks = reading.StatesObservedUtcTicks > 0 ? reading.StatesObservedUtcTicks : nowTicks;
-        W101ResourceFacts.Add(facts, reading.Resources, snapshotTicks);
+        W101ResourceFacts.Add(facts, resources, snapshotTicks);
 
-        foreach (var key in new[] { "interactionPrompt", "dialogue", "menu", "nativeIdle" })
+        if (stableStates is not null)
         {
-            if (reading.StableStates.TryGetValue(key, out var val) && val is not null)
+            foreach (var key in new[] { "interactionPrompt", "dialogue", "menu", "nativeIdle" })
             {
-                facts[key] = JsonSerializer.SerializeToElement(val.Value);
+                if (stableStates.TryGetValue(key, out var val) && val is not null)
+                {
+                    facts[key] = JsonSerializer.SerializeToElement(val.Value);
+                }
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(reading.StableQuestContext?.ObjectiveText))
-            facts["quest.objective"] = JsonSerializer.SerializeToElement(reading.StableQuestContext.ObjectiveText);
+        if (!string.IsNullOrWhiteSpace(objectiveText))
+            facts["quest.objective"] = JsonSerializer.SerializeToElement(objectiveText);
 
-        if (reading.PoseCandidate?.Position is { } pos)
+        if (poseCandidate?.Position is { } pos)
         {
             facts["player.x"] = JsonSerializer.SerializeToElement(pos.X);
             facts["player.y"] = JsonSerializer.SerializeToElement(pos.Y);
             facts["player.z"] = JsonSerializer.SerializeToElement(pos.Z);
         }
-        if (reading.PoseCandidate?.YawRadians is { } yaw && double.IsFinite(yaw))
+        if (poseCandidate?.YawRadians is { } yaw && double.IsFinite(yaw))
             facts["player.yaw"] = JsonSerializer.SerializeToElement(yaw);
         if (!string.IsNullOrWhiteSpace(zoneName))
             facts["zone"] = JsonSerializer.SerializeToElement(zoneName);
@@ -234,17 +332,15 @@ internal sealed class MaelstromDataHubObservationPump
 
         _hub.PublishFacts(new JobFacts(
             "wizard101",
-            W101QuestStep.TargetBinding(reading.Target),
+            targetBinding,
             new DateTime(snapshotTicks, DateTimeKind.Utc),
             facts,
-            W101FactsMapper.UiProducer));
-
-        return true;
+            producer));
     }
 
-    private static string? ExtractZoneName(W101UiTreeResult reading)
+    private static string? ExtractZoneName(W101PoseCandidate? poseCandidate)
     {
-        if (reading.PoseCandidate?.ZoneCandidate is { ValueKind: JsonValueKind.Object } zObj)
+        if (poseCandidate?.ZoneCandidate is { ValueKind: JsonValueKind.Object } zObj)
         {
             if (zObj.TryGetProperty("zoneName", out var zn) && zn.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(zn.GetString()))
                 return zn.GetString();

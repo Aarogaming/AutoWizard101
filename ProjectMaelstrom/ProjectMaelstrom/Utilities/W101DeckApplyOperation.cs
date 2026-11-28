@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ProjectMaelstrom.Data;
 
 namespace ProjectMaelstrom.Utilities;
 
@@ -39,7 +40,8 @@ internal sealed record W101DeckApplyRuntime(
     Func<OperationContext, string, Func<bool>, CancellationToken, Task<RoutineReceipt>> SendKeyPulse,
     Func<OperationContext, RectangleF, Func<bool>, CancellationToken, Task<RoutineReceipt>> ClickControl,
     Func<double> Clock,
-    Func<int, CancellationToken, Task> Delay);
+    Func<int, CancellationToken, Task> Delay,
+    MaelstromDataHub? Hub = null);
 
 /// <summary>
 /// Bounded Spellbook Deck Applier (<c>w101.deck-apply</c>).
@@ -260,6 +262,13 @@ internal static class W101DeckApplyOperation
             return snap;
         }
 
+        runtime.Hub?.PublishActions(a => a with
+        {
+            ActiveOperationId = context.Request.Id,
+            ActiveActionKind = Id,
+            InputLeaseHeld = true,
+        });
+
         try
         {
             var ui = await ReadVerifiedUiAsync().ConfigureAwait(false);
@@ -389,6 +398,44 @@ internal static class W101DeckApplyOperation
         {
             sessionToUpdate.ActiveDeckTag = plan.TargetTag;
             sessionToUpdate.ActiveDeckCards = plan.TargetCombatCards;
+        }
+
+        if (runtime.Hub is not null)
+        {
+            if (state == OperationState.Completed)
+            {
+                runtime.Hub.PublishResources(r => r with
+                {
+                    ActiveDeckTag = plan.TargetTag,
+                    ActiveDeckCardCount = plan.TargetCombatCards.Count,
+                });
+                runtime.Hub.PublishIntent(i => i with
+                {
+                    TargetDeckTag = plan.TargetTag,
+                });
+            }
+
+            if (context.Input?.RecoveryRequired == true)
+            {
+                runtime.Hub.PublishGovernance(g => g with
+                {
+                    RecoveryRequired = true,
+                    DispatchState = "RecoveryHold",
+                });
+            }
+
+            runtime.Hub.PublishActions(a => a with
+            {
+                ActiveOperationId = null,
+                ActiveActionKind = null,
+                InputLeaseHeld = false,
+                LatchesClean = context.Input?.RecoveryRequired != true,
+                LastReceiptId = context.Request.Id,
+                LastReceiptAction = Id,
+                LastReceiptAccepted = state == OperationState.Completed,
+                LastReceiptReleased = context.Input?.RecoveryRequired != true,
+                LastReceiptSummary = reason,
+            });
         }
 
         GameExperiments.WriteAtomic(reportPath, new

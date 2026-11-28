@@ -851,6 +851,151 @@ public sealed class W101DataServiceExecutionIntegrationTests : IDisposable
         Assert.False(hub.Borrow().ContextDomain?.FishingPondActive);
     }
 
+    [Fact]
+    public async Task ObservationSubscriberFeedsDataHubPumpAndDeckApplyPublishesResourcesToDataHub()
+    {
+        using var hub = new MaelstromDataHub();
+        var pump = new MaelstromDataHubObservationPump(hub);
+        string streamDir = Path.Combine(_tempDir, "obs-stream");
+        Directory.CreateDirectory(streamDir);
+        string obsPath = Path.Combine(streamDir, "ui-observations.jsonl");
+        long t0 = DateTime.UtcNow.Ticks;
+
+        await File.WriteAllLinesAsync(obsPath, new[]
+        {
+            JsonSerializer.Serialize(new
+            {
+                Kind = "loading",
+                ObservedUtcTicks = t0,
+                Loading = true
+            }),
+            JsonSerializer.Serialize(new
+            {
+                Kind = "loading",
+                ObservedUtcTicks = t0 + 100,
+                Loading = false
+            }),
+            JsonSerializer.Serialize(new
+            {
+                Kind = "tree",
+                ObservedUtcTicks = t0 + 200,
+                StatesObservedUtcTicks = t0 + 200,
+                States = new Dictionary<string, bool?> { ["nativeIdle"] = true },
+                StableStates = new Dictionary<string, bool?> { ["nativeIdle"] = true, ["dialogue"] = false },
+                PoseCandidate = new
+                {
+                    LayoutId = "layout-stream",
+                    Status = "observed",
+                    LiveQualified = true,
+                    MovementAuthorized = false,
+                    Position = new { X = 44.0, Y = -12.0, Z = 0.0 },
+                    YawRadians = 0.25,
+                    ObservedUtcTicks = t0 + 200,
+                    ReadCalls = 1,
+                    ReadBytes = 16,
+                    ZoneCandidate = new { zoneName = "WC_WizardCity_Hub" }
+                }
+            })
+        });
+
+        var subscriber = new W101ObservationSubscriber(streamDir);
+        int ingested = subscriber.PollInto(pump, "w101-stream-test");
+        Assert.Equal(3, ingested);
+        var streamBorrow = hub.Borrow();
+        Assert.False(streamBorrow.ContextDomain?.Loading);
+        Assert.Equal(3L, streamBorrow.TransitionEpoch);
+        Assert.Equal("WC_WizardCity_Hub", streamBorrow.ContextDomain?.Zone);
+        Assert.Equal(44.0, streamBorrow.LatestFacts!.Values["player.x"].GetDouble());
+
+        // Verify W101DeckApplyOperation publishes verified ResourcesDomain + IntentDomain + ActionsDomain updates.
+        string exe = Path.Combine(_tempDir, "WizardGraphicalClient.exe");
+        await File.WriteAllTextAsync(exe, "inert test binary");
+        var target = new WizwalkerTarget(905, 55, 111, "WizardGraphicalClient", exe, GameExperiments.Digest(exe));
+        var plan = new W101DeckBuildPlanView(
+            "BossFeintBurst",
+            new[] { new CombatCardState("Fire Cat", "Fire", "Attack", 1, BaseDamage: 90) },
+            Array.Empty<W101DeckDiffStep>(),
+            "{}");
+        bool spellbookOpen = true;
+        var deckRuntime = new W101DeckApplyRuntime(
+            IsCurrent: _ => true,
+            Activity: () => 1u,
+            Ready: (_, _) => true,
+            ReadUi: (_, _) => Task.FromResult(new W101DeckUiSnapshot(
+                "snap-deck", DateTime.UtcNow.Ticks, CleanupConfirmed: true,
+                SpellbookOpen: spellbookOpen, ActiveArchmasterySchool: null, Cards: Array.Empty<W101DeckUiCardSlot>())),
+            SendKeyPulse: (_, key, ready, _) =>
+            {
+                Assert.True(ready());
+                if (key == "P") spellbookOpen = !spellbookOpen;
+                return Task.FromResult(new RoutineReceipt("k-" + key, key, 100.0, Accepted: true, InputReleased: true));
+            },
+            ClickControl: (_, _, _, _) => Task.FromResult(new RoutineReceipt("c", "click", 100.0, Accepted: true, InputReleased: true)),
+            Clock: () => 100.0,
+            Delay: (_, _) => Task.CompletedTask,
+            Hub: hub);
+
+        await using var scheduler = new OperationScheduler(_tempDir, Path.Combine(_tempDir, "locks-deck"));
+        var job = W101DeckApplyOperation.Prepare(target, enableActions: true, deckRuntime, plan);
+        var outcome = await scheduler.Submit(job.Request, job.Execute).Completion;
+
+        Assert.Equal(OperationState.Completed, outcome.State);
+        var deckBorrow = hub.Borrow();
+        Assert.Equal("BossFeintBurst", deckBorrow.ResourcesDomain?.ActiveDeckTag);
+        Assert.Equal(1, deckBorrow.ResourcesDomain?.ActiveDeckCardCount);
+        Assert.Equal("BossFeintBurst", deckBorrow.IntentDomain?.TargetDeckTag);
+        Assert.Equal(W101DeckApplyOperation.Id, deckBorrow.ActionsDomain?.LastReceiptAction);
+        Assert.True(deckBorrow.ActionsDomain?.LastReceiptAccepted);
+
+        // Verify W101ModuleOperation publishes start/finish receipts to DataHub ActionsDomain.
+        double modClock = 10_000.0;
+        int modActions = 0;
+        var modTarget = W101QuestConversationTests.Target;
+        var modBundle = W101ModuleBindings.Bundle("menu");
+        var modBinding = modBundle.Bind("pid-" + modTarget.ProcessId + "-start-" + modTarget.StartedUtcTicks, "qualified-test-layout", "test");
+        var modRuntime = new W101ModuleRuntime(
+            () => true,
+            (_, pending, _) =>
+            {
+                modClock += 200.0;
+                bool menu = modActions > 0;
+                var states = new Dictionary<string, bool?>
+                {
+                    ["interactionPrompt"] = false,
+                    ["dialogue"] = false,
+                    ["menu"] = menu,
+                    ["nativeIdle"] = false,
+                };
+                var reading = W101QuestConversationTests.Read(modClock, null) with
+                {
+                    Target = modTarget,
+                    States = states,
+                    StableStates = new(states),
+                    Loading = false,
+                };
+                return Task.FromResult(new W101ModuleSample(
+                    reading,
+                    new(OutsideReady: !menu, InteractionVerified: false, GameMenuVerified: menu),
+                    pending));
+            },
+            (_, proposal, ready, _) =>
+            {
+                Assert.True(ready());
+                modActions++;
+                modClock += 10.0;
+                return Task.FromResult(new RoutineReceipt(proposal.ProposalId!, proposal.ActionId!, modClock, true, true));
+            },
+            () => modClock,
+            () => W101QuestConversationTests.Stamp(modClock),
+            Hub: hub);
+
+        var modJob = W101ModuleOperation.Prepare("menu", modTarget, modBinding, true, modRuntime, 8);
+        var modReceipt = await scheduler.Submit(modJob.Request, modJob.Execute).Completion;
+        Assert.Equal(OperationState.Completed, modReceipt.State);
+        Assert.Equal("w101.module.menu", hub.Borrow().ActionsDomain?.LastReceiptAction);
+        Assert.True(hub.Borrow().ActionsDomain?.LastReceiptAccepted);
+    }
+
     public void Dispose()
     {
         try
