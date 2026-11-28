@@ -45,6 +45,12 @@ The runner produces proposals only. A live adapter must independently resolve th
 
 ## First adapters and examples
 
+An event-driven watch can set `observation_only` to true. It has one node, one completion scene, zero action edges, a zero action budget and a zero timeout. Each call consumes one observation and returns immediately. A pending watch can wait across loading or an hour-long queue without holding input. An explicit cancellation, user takeover or changed binding closes it. Active graphs keep their finite deadlines and require an input owner.
+
+The built-in `w101-wait-for-quest-party` rehearses this with the existing offline replay command. Its completion event, `VerifiedPartyLanding`, means a fresh observation confirms the intended dungeon and at least one other living player on the bound wizard's team. Queue status, elapsed time and a solo landing each leave it pending. A live producer still has to establish the quest, instance, wizard and party before publishing that event. The [Harbor and Night Orb review](coordination/results/W101-PARTY-QUEST-REPLAY-01.md) identifies which of those observations the recordings contain.
+
+Replaying the Harbor badge observations left the watch pending through the last sampled frame at 74 seconds. In a separate synthetic two-hour wait, loading, solo arrival and a stale group reading all left it pending. A fresh group arrival completed it. Cancellation stayed latched when a later arrival was supplied. All three replays produced zero input proposals. The native replay receipts are summarized in `.local/offline-team-up-quest-review-20261128/wait-evidence.json`.
+
 The newer `PetDanceVisit` adapter consumes `Resources/Routines/pet-dance-visit.json`,
 including initial sigil/instructions branches and separate selected-arena, entry-cost,
 Watch-start and completed-specialist gates. It is available through offline
