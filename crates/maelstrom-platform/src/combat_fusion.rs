@@ -100,9 +100,8 @@ mod tests {
     fn recorded_snapshot_and_frame_drive_one_offline_fusion_tick() {
         use crate::host_telemetry::from_snapshot_file;
 
-        let dir = std::env::temp_dir().join(format!("maelstrom-fusion-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let snapshot = dir.join("snapshot.json");
+        let dir = tempfile::tempdir().unwrap();
+        let snapshot = dir.path().join("snapshot.json");
         let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ");
         let alias = |id: &str, kind: &str, value: &str| -> String {
             format!(
@@ -123,13 +122,12 @@ mod tests {
         )
         .unwrap();
 
-        let telemetry = from_snapshot_file(&dir, &snapshot).expect("recorded snapshot");
+        let telemetry = from_snapshot_file(dir.path(), &snapshot).expect("recorded snapshot");
         let rects = [NormalizedRect::new(0.0, 0.0, 1.0, 1.0)];
         let fused = fuse(&telemetry, &red_frame(), 2, 2, &rects);
         assert_eq!(fused.in_combat, Some(true)); // host, qualified
         assert_eq!(fused.occupied_slots, 1); // visual candidate
         assert!(fused.conflict.is_none());
-        std::fs::remove_file(&snapshot).unwrap();
     }
 
     #[test]
