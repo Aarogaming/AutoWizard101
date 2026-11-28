@@ -141,6 +141,86 @@ public sealed class W101QuestPotionRecoveryTests
     }
 
     [Theory]
+    [InlineData("delayed", nameof(OperationState.Completed), 1)]
+    [InlineData("stock-unchanged", nameof(OperationState.Unknown), 1)]
+    [InlineData("wrong-wizard", nameof(OperationState.Unknown), 1)]
+    [InlineData("missing-baseline", nameof(OperationState.Interrupted), 0)]
+    [InlineData("baseline-arrives", nameof(OperationState.Completed), 1)]
+    [InlineData("unreleased", nameof(OperationState.CleanupFailed), 1)]
+    [InlineData("rejected", nameof(OperationState.Failed), 1)]
+    public async Task WholeGameWaitsForTheSameWizardsRecovery(string scenario, string expectedState, int expectedClicks)
+    {
+        var expected = Enum.Parse<OperationState>(expectedState);
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var exe = Path.Combine(directory.FullName, "inert.exe");
+            File.WriteAllText(exe, "offline integration fixture");
+            var target = Target with { ImagePath = exe, ImageSha256 = GameExperiments.Digest(exe) };
+            var profileId = Guid.NewGuid().ToString("N");
+            long now = DateTime.UtcNow.Ticks;
+            int clicks = 0, polls = 0;
+            using var hub = new MaelstromDataHub();
+            void Publish(int health, int mana, int bottles, string wizard)
+            {
+                var subject = new W101WizardSubject(profileId, "Luke", "Fire", 1, now, wizard);
+                var flask = new W101PotionSnapshot(target, now, bottles, 2, wizard, VisitId: Guid.NewGuid().ToString("N"));
+                var reading = new W101PotionsObservation(flask, new(health, 1022), new(mana, 76), now);
+                hub.PublishFacts(new("wizard101", W101QuestStep.TargetBinding(target), new DateTime(now, DateTimeKind.Utc),
+                    new()
+                    {
+                        ["health"] = JsonSerializer.SerializeToElement(health),
+                        ["health.max"] = JsonSerializer.SerializeToElement(1022),
+                        ["mana"] = JsonSerializer.SerializeToElement(mana),
+                        ["mana.max"] = JsonSerializer.SerializeToElement(76),
+                        ["potions"] = JsonSerializer.SerializeToElement(bottles),
+                        ["dialogue"] = JsonSerializer.SerializeToElement(false),
+                        ["menu"] = JsonSerializer.SerializeToElement(false),
+                        [W101PotionsEvidence.ObservationFact] = JsonSerializer.SerializeToElement(reading)
+                    },
+                    W101FactsMapper.UiProducer, subject));
+            }
+            if (scenario is not ("missing-baseline" or "baseline-arrives")) Publish(200, 24, 2, Owner);
+            hub.PublishResources(r => r with { HealthRatio = .2, ManaRatio = .3, Potions = 2 });
+            var bindings = new W101WholeGameBindings(target, _ => true, () => 1, (_, _) => true,
+                hub, new MaelstromCapabilityRouter(hub), (_, _, _, _) => throw new InvalidOperationException(),
+                (_, _, ready, _) =>
+                {
+                    Assert.True(ready());
+                    clicks++;
+                    now += TimeSpan.TicksPerMillisecond;
+                    return Task.FromResult(new RoutineReceipt("replay", "potion", 1, scenario != "rejected", scenario != "unreleased"));
+                }, (_, _, _, _, _) => throw new InvalidOperationException(), () => 1, () => now,
+                (ms, _) =>
+                {
+                    now += ms * TimeSpan.TicksPerMillisecond;
+                    if (clicks == 0 && scenario == "baseline-arrives") Publish(200, 24, 2, Owner);
+                    if (clicks > 0 && ++polls >= 3)
+                        Publish(1022, 76, scenario == "stock-unchanged" ? 2 : 1, scenario == "wrong-wizard" ? new string('d', 64) : Owner);
+                    return Task.CompletedTask;
+                });
+            var ticks = scenario is "missing-baseline" or "baseline-arrives" or "wrong-wizard" or "stock-unchanged" ? 2 : 1;
+            var job = W101WholeGameConductor.ComposeAutopilotJob(bindings, true, new(MaxTicksPerRun: ticks));
+            await using var scheduler = new OperationScheduler(directory.FullName, Path.Combine(directory.FullName, "locks"));
+            var receipt = await scheduler.Submit(job.Request, job.Execute).Completion;
+            Assert.True(receipt.State == expected, $"{receipt.State}: {receipt.Message}");
+            Assert.Equal(expectedClicks, clicks);
+            var report = Assert.Single(receipt.Artifacts, path => Path.GetFileName(path) == "autopilot-loop-report.json");
+            using var loop = JsonDocument.Parse(File.ReadAllBytes(report));
+            var steps = loop.RootElement.GetProperty("receipts").EnumerateArray().ToArray();
+            Assert.All(steps, step => Assert.Equal("ConsumePotion", step.GetProperty("actionKind").GetString()));
+            Assert.Equal(scenario is "missing-baseline" or "baseline-arrives" ? 2 : 1, steps.Length);
+            if (expected is OperationState.Unknown or OperationState.Completed)
+            {
+                using var evidence = JsonDocument.Parse(File.ReadAllBytes(Assert.Single(receipt.Artifacts, path => Path.GetFileName(path) == "potion-recovery.json")));
+                Assert.Equal(expected == OperationState.Completed, evidence.RootElement.GetProperty("verified").GetBoolean());
+                if (expected == OperationState.Completed) Assert.Equal(3, polls);
+            }
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task QuestRechecksMissingBaselineButDoesNotRetryAnUnverifiedClick(bool releasedClick)
