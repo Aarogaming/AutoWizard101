@@ -284,6 +284,7 @@ fn forecast_with_profile(read: &Read, profile: Option<(&CombatProfile, ProfileMo
         "observedUtcTicks": read.observed_utc_ticks.to_string()
     });
     receipt["dispatchAuthorized"] = json!(false);
+    receipt["healPipReserve"] = json!("unknown: numeric card costs and the post-cast pip pool are unverified");
     receipt["candidates"] = json!(read
         .combat_context
         .field_candidates
@@ -454,7 +455,7 @@ fn choose(read: &Read, profile: Option<(&CombatProfile, ProfileMode)>) -> Value 
     };
     json!({
         "support": "base-model-advisory", "castability": "recorded-candidate",
-        "coach": {"context": advice.context, "actorSubjectId": advice.actor_subject_id,
+        "coach": {"context": advice.context, "rationale": advice.rationale, "actorSubjectId": advice.actor_subject_id,
             "cardSubjectId": advice.card_subject_id},
         "estimatedDamage": advice.estimated_damage,
         "unknownModifiers": ["wards", "charms", "resistance", "critical", "gear", "cheats", "numericPipCost"],
