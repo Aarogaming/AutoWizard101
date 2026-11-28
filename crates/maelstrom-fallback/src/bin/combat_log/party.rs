@@ -1,0 +1,420 @@
+//! Offline PvE party review. The native visual hand binding and the local health-globe
+//! OCR must describe the same frame. A nominated wizard ID alone cannot identify the caster.
+use super::{forecast, observed_control, parse_with_review, Read, Result};
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{collections::BTreeSet, fs::File, io::Read as _, path::Path};
+
+#[derive(Deserialize)]
+struct Binding {
+    state: String,
+    frame: Option<Frame>,
+    selection_prompt: Option<Prompt>,
+    cards: Vec<BoundCard>,
+}
+
+#[derive(Deserialize)]
+struct BoundCard {
+    subject_id: String,
+    template_name: String,
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct Frame {
+    frame_sha256: String,
+    context: Context,
+    source_utc_ticks: u64,
+    actor_subject_id: String,
+    client_width: u32,
+    client_height: u32,
+    planning: bool,
+    card_selected: bool,
+}
+
+#[derive(Deserialize)]
+struct Context {
+    wizard_id: String,
+    encounter_id: String,
+    round: u32,
+}
+
+#[derive(Deserialize)]
+struct Prompt {
+    mode: String,
+    wizard: String,
+    duel: String,
+    round: u32,
+    tree_utc_ticks: u64,
+    frame_utc_ticks: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Globe {
+    frame_sha256: String,
+    detector: String,
+    geometry: Size,
+    #[serde(rename = "Status")]
+    status: String,
+    #[serde(rename = "Matches")]
+    matches: Vec<TextMatch>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Size {
+    width: u32,
+    height: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct TextMatch {
+    text: String,
+    normalized: Region,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+struct Region {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+pub(super) struct Evidence {
+    binding: Binding,
+    globe: Globe,
+}
+
+impl Evidence {
+    fn local_health(&self, frame: &Frame) -> Result<u32> {
+        let globe = &self.globe;
+        if frame.frame_sha256.len() != 64
+            || !frame.frame_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            || !frame.frame_sha256.eq_ignore_ascii_case(&globe.frame_sha256)
+            || frame.client_width == 0
+            || frame.client_height == 0
+            || (frame.client_width, frame.client_height)
+                != (globe.geometry.width, globe.geometry.height)
+        {
+            return Err("Health globe and hand must come from the same saved image".into());
+        }
+        let [hit] = globe.matches.as_slice() else {
+            return Err("Local health globe text is missing or ambiguous".into());
+        };
+        let area = &hit.normalized;
+        // Reviewed Night Orb HUD layout. Limit the match itself, even if image search
+        // widened its search to a different HUD region containing the same digits.
+        if globe.status != "found"
+            || globe.detector != "windows-ocr-exact-text"
+            || !(area.w > 0.0
+                && area.h > 0.0
+                && area.x >= 0.0
+                && area.y >= 0.852
+                && area.x + area.w <= 0.055
+                && area.y + area.h <= 0.947)
+            || !hit.text.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err("Unverified local health-globe reading".into());
+        }
+        let health = hit.text.parse::<u32>()?;
+        if health == 0 {
+            return Err("Local wizard has no visible positive health".into());
+        }
+        Ok(health)
+    }
+
+    pub(super) fn actor(&self, read: &Read, input: &Value) -> Result<usize> {
+        let binding = &self.binding;
+        let frame = binding
+            .frame
+            .as_ref()
+            .ok_or("Visual planning hand is unconfirmed")?;
+        let ctx = &frame.context;
+        let prompt = binding
+            .selection_prompt
+            .as_ref()
+            .ok_or("Planning selection prompt is unconfirmed")?;
+        let fields = &read.combat_context.field_candidates;
+        let ticks = read.observed_utc_ticks;
+        let round = input
+            .pointer("/CombatContext/DuelCandidates/Round")
+            .and_then(Value::as_u64);
+        if binding.state != "bound"
+            || !frame.planning
+            || frame.card_selected
+            || ctx.wizard_id.is_empty()
+            || frame.actor_subject_id != ctx.wizard_id
+            || ctx.encounter_id != read.duel().id
+            || ctx.round == 0
+            || round != Some(u64::from(ctx.round))
+            || frame.source_utc_ticks != ticks
+            || prompt.mode != "select-discard"
+            || prompt.wizard != ctx.wizard_id
+            || prompt.duel != ctx.encounter_id
+            || prompt.round != ctx.round
+            || prompt.tree_utc_ticks == 0
+            || prompt.frame_utc_ticks == 0
+            || prompt.tree_utc_ticks > ticks
+            || ticks - prompt.tree_utc_ticks > 1_500_000
+            || ticks.abs_diff(prompt.frame_utc_ticks) > 1_500_000
+            || prompt.tree_utc_ticks.abs_diff(prompt.frame_utc_ticks) > 1_500_000
+        {
+            return Err("Party binding does not match this planning observation".into());
+        }
+        let no_rejections = input
+            .pointer("/CombatContext/FieldCandidates/Rejected")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty);
+        let subjects: BTreeSet<_> = binding.cards.iter().map(|card| &card.subject_id).collect();
+        if !no_rejections
+            || fields.selected_card.is_some()
+            || fields.cards.is_empty()
+            || fields.cards.len() > 16
+            || binding.cards.len() != fields.cards.len()
+            || subjects.len() != fields.cards.len()
+            || fields.cards.iter().any(|card| {
+                let id = format!("spell:{}", card.spell_id);
+                card.spell_id == 0
+                    || card.checked_candidate != Some(false)
+                    || !binding.cards.iter().any(|bound| {
+                        bound.subject_id == id
+                            && bound.template_name == card.template_name
+                            && bound.enabled == observed_control(&read.combat_context, card)
+                    })
+            })
+        {
+            return Err(
+                "Visible card instances or eligibility disagree with the saved hand".into(),
+            );
+        }
+
+        let health = self.local_health(frame)?;
+        let roster = &fields.participants;
+        let mut matches = roster
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.is_player && p.visible_health() == Some(health));
+        let (index, actor) = matches.next().ok_or("Local health matched no player")?;
+        if matches.next().is_some()
+            || actor.owner_id != ctx.wizard_id
+            || roster
+                .iter()
+                .filter(|p| p.is_player)
+                .any(|p| p.visible_health().is_none())
+        {
+            return Err("Local health does not uniquely identify the reviewed wizard".into());
+        }
+        let allies = roster.iter().filter(|p| p.team_id == actor.team_id).count();
+        let foes = roster.len() - allies;
+        let teams: BTreeSet<_> = roster.iter().map(|p| p.team_id).collect();
+        if !(2..=4).contains(&allies)
+            || !(1..=4).contains(&foes)
+            || teams.len() != 2
+            || roster
+                .iter()
+                .any(|p| p.owner_id.is_empty() || p.is_player != (p.team_id == actor.team_id))
+        {
+            return Err("Party review requires allied wizards and opposing PvE enemies".into());
+        }
+        Ok(index)
+    }
+}
+
+fn load<T: DeserializeOwned>(path: &Path, limit: u64) -> Result<T> {
+    let mut data = Vec::new();
+    File::open(path)?.take(limit + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > limit {
+        return Err("Party replay evidence exceeded size limit".into());
+    }
+    Ok(serde_json::from_slice(&data)?)
+}
+
+pub(super) fn run(hand: &Path, binding: &Path, globe: &Path) -> Result<()> {
+    let input = load(hand, 8 * 1024 * 1024)?;
+    let evidence = Evidence {
+        binding: load(binding, 256 * 1024)?,
+        globe: load(globe, 64 * 1024)?,
+    };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report(&input, &evidence))?
+    );
+    Ok(())
+}
+
+fn report(input: &Value, evidence: &Evidence) -> Value {
+    let read = match parse_with_review(input, Some(evidence)) {
+        Ok(read) => read,
+        Err(reason) => {
+            return json!({"support": "waiting", "reason": reason.to_string(),
+            "dispatchAuthorized": false, "proposal": null})
+        }
+    };
+    let mut result = forecast(&read);
+    result["partyReview"] = json!({
+        "frameSha256": evidence.globe.frame_sha256,
+        "localHealth": read.player().visible_health(),
+        "actorSubjectId": read.player().owner_id,
+        "unmodeled": ["ally actions", "ally targeting", "enemy next action"]
+    });
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{parse, tests::planning_read};
+
+    fn fixture() -> (Value, Value, Value) {
+        let mut raw = planning_read(json!(true));
+        let ctx = &mut raw["CombatContext"];
+        let mut ally = ctx["FieldCandidates"]["Participants"][0].clone();
+        ally["OwnerId"] = json!("ally");
+        ally["Health"] = json!(73);
+        ctx["FieldCandidates"]["Participants"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, ally);
+        ctx["FieldCandidates"]["Rejected"] = json!([]);
+        ctx["DuelCandidates"]["ParticipantOwnerIds"] = json!(["ally", "wizard", "enemy"]);
+        let digest = "ab".repeat(32);
+        let binding = json!({
+            "state":"bound","frame":{"frame_sha256":digest,"context":{"wizard_id":"wizard","encounter_id":"duel","round":1},
+                "source_utc_ticks":1,"actor_subject_id":"wizard","client_width":2544,"client_height":1372,
+                "planning":true,"card_selected":false},
+            "cards":[{"subject_id":"spell:42","template_name":"Hit","enabled":true}],
+            "selection_prompt":{"mode":"select-discard","wizard":"wizard","duel":"duel","round":1,"tree_utc_ticks":1,"frame_utc_ticks":2}
+        });
+        let globe = json!({"frameSha256": digest.to_uppercase(), "detector":"windows-ocr-exact-text",
+            "geometry":{"Width":2544,"Height":1372},"Status":"found",
+            "Matches":[{"Text":"100","Normalized":{"X":0.01,"Y":0.90,"W":0.03,"H":0.02}}]});
+        (raw, binding, globe)
+    }
+
+    fn review(raw: &Value, binding: &Value, globe: &Value) -> Result<Value> {
+        let evidence = Evidence {
+            binding: serde_json::from_value(binding.clone())?,
+            globe: serde_json::from_value(globe.clone())?,
+        };
+        Ok(forecast(&parse_with_review(raw, Some(&evidence))?))
+    }
+
+    #[test]
+    fn review_resolves_local_wizard_and_enemy_independently_of_roster_order() {
+        let (mut raw, binding, globe) = fixture();
+        assert!(parse(&raw).is_err());
+        for _ in 0..3 {
+            let receipt = review(&raw, &binding, &globe).unwrap();
+            assert_eq!(receipt["support"], "party-replay-advisory");
+            assert_eq!(receipt["dispatchAuthorized"], false);
+            assert_eq!(receipt["basis"]["wizard"], "wizard");
+            assert_eq!(receipt["proposal"]["target"]["subject"], "enemy");
+            raw["CombatContext"]["FieldCandidates"]["Participants"]
+                .as_array_mut()
+                .unwrap()
+                .rotate_left(1);
+        }
+    }
+
+    #[test]
+    fn replay_withholds_ambiguous_health_incomplete_party_and_card_disagreement() {
+        let (raw, binding, globe) = fixture();
+        for (path, value) in [
+            (
+                "/CombatContext/FieldCandidates/Participants/0/Health",
+                json!(100),
+            ),
+            (
+                "/CombatContext/FieldCandidates/Participants/0/HealthHidden",
+                json!(true),
+            ),
+            (
+                "/CombatContext/FieldCandidates/Participants/2/IsPlayer",
+                json!(true),
+            ),
+            (
+                "/CombatContext/FieldCandidates/Participants/0/TeamId",
+                json!(2),
+            ),
+            (
+                "/CombatContext/DuelCandidates/ParticipantOwnerIds",
+                json!(["wizard", "enemy"]),
+            ),
+            (
+                "/CombatContext/FieldCandidates/Rejected",
+                json!([{"Kind":"participant"}]),
+            ),
+            ("/CombatContext/FieldCandidates/Cards/0/SpellId", json!(41)),
+            (
+                "/CombatContext/FieldCandidates/Cards/0/CastableCandidate",
+                json!(false),
+            ),
+            (
+                "/CombatContext/FieldCandidates/Cards/0/CheckedCandidate",
+                Value::Null,
+            ),
+        ] {
+            let mut changed = raw.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            assert!(review(&changed, &binding, &globe).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn replay_rejects_foreign_frames_stale_prompts_and_text_outside_the_globe() {
+        let (raw, binding, globe) = fixture();
+        for (path, value) in [
+            ("/frame/source_utc_ticks", json!(2)),
+            ("/frame/context/encounter_id", json!("other")),
+            ("/frame/context/round", json!(2)),
+            ("/selection_prompt/frame_utc_ticks", json!(1_500_002)),
+            ("/selection_prompt/wizard", json!("ally")),
+            ("/frame/card_selected", json!(true)),
+        ] {
+            let mut changed = binding.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            assert!(review(&raw, &changed, &globe).is_err(), "{path}");
+        }
+        for (path, value) in [
+            ("/frameSha256", json!("cd".repeat(32))),
+            ("/Status", json!("ambiguous")),
+            ("/geometry/Width", json!(1280)),
+            ("/Matches/0/Normalized/X", json!(0.5)),
+            ("/Matches/0/Text", json!("73")),
+            ("/Matches", json!([])),
+        ] {
+            let mut changed = globe.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            assert!(review(&raw, &binding, &changed).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn missing_visual_hand_or_prompt_yields_a_wait_with_a_reason() {
+        let (raw, binding, globe) = fixture();
+        for (path, reason) in [
+            ("frame", "Visual planning hand is unconfirmed"),
+            (
+                "selection_prompt",
+                "Planning selection prompt is unconfirmed",
+            ),
+        ] {
+            let mut changed = binding.clone();
+            changed[path] = Value::Null;
+            let evidence = Evidence {
+                binding: serde_json::from_value(changed).unwrap(),
+                globe: serde_json::from_value(globe.clone()).unwrap(),
+            };
+            let result = report(&raw, &evidence);
+            assert_eq!(result["support"], "waiting");
+            assert_eq!(result["reason"], reason);
+            assert!(result["proposal"].is_null());
+            assert_eq!(result["dispatchAuthorized"], false);
+        }
+    }
+}

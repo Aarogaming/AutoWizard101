@@ -1,5 +1,8 @@
 //! Read-only projection of hash-pinned Wizard101 replay evidence. Invoked by the native scheduler.
 
+#[path = "combat_log/party.rs"]
+mod party;
+
 use maelstrom_core::combat_round::{
     resolve_round, Combatant, PlayerAction, RoundEffect, RoundRemainder, RoundState,
     ScheduledDamage,
@@ -21,6 +24,8 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Read {
+    #[serde(skip)]
+    reviewed_party_actor: Option<usize>,
     target: Value,
     gear_id: Option<String>,
     observed_utc_ticks: u64,
@@ -119,7 +124,14 @@ struct Participant {
 }
 
 fn parse(value: &Value) -> Result<Read> {
+    parse_with_review(value, None)
+}
+
+fn parse_with_review(value: &Value, evidence: Option<&party::Evidence>) -> Result<Read> {
     let mut read: Read = serde_json::from_value(value.clone())?;
+    if let Some(evidence) = evidence {
+        read.reviewed_party_actor = Some(evidence.actor(&read, value)?);
+    }
     let ctx = &read.combat_context;
     let owners: BTreeSet<_> = ctx
         .field_candidates
@@ -127,6 +139,7 @@ fn parse(value: &Value) -> Result<Read> {
         .iter()
         .map(|p| p.owner_id.clone())
         .collect();
+    let players = ctx.field_candidates.participants.iter().filter(|p| p.is_player).count();
     if !read.cleanup_confirmed
         || !ctx.planning_visible
         || !ctx.hand_visible
@@ -137,13 +150,7 @@ fn parse(value: &Value) -> Result<Read> {
         || read.observed_utc_ticks == 0
         || owners != ctx.duel_candidates.participant_owner_ids
         || owners.len() != ctx.field_candidates.participants.len()
-        || ctx
-            .field_candidates
-            .participants
-            .iter()
-            .filter(|p| p.is_player)
-            .count()
-            != 1
+        || (read.reviewed_party_actor.is_none() && players != 1)
         || ctx.field_candidates.cards.len() > 16
         || ctx
             .field_candidates
@@ -176,6 +183,9 @@ impl Read {
     }
 
     fn player(&self) -> &Participant {
+        if let Some(index) = self.reviewed_party_actor {
+            return &self.combat_context.field_candidates.participants[index];
+        }
         self.combat_context
             .field_candidates
             .participants
@@ -450,11 +460,14 @@ fn choose(read: &Read, profile: Option<(&CombatProfile, ProfileMode)>) -> Value 
         subject_id: read.player().owner_id.clone(),
         model: player,
     };
-    let foes: Vec<_> = fields
+    let mut foes: Vec<_> = fields
         .participants
         .iter()
         .filter(|p| p.team_id != read.player().team_id)
         .collect();
+    if read.reviewed_party_actor.is_some() {
+        foes.sort_by(|a, b| a.owner_id.cmp(&b.owner_id));
+    }
     let Some(enemies) = foes
         .iter()
         .enumerate()
@@ -468,7 +481,7 @@ fn choose(read: &Read, profile: Option<(&CombatProfile, ProfileMode)>) -> Value 
     else {
         return wait("opponent-state-unmodeled");
     };
-    if foes.len() + 1 != fields.participants.len() {
+    if read.reviewed_party_actor.is_none() && foes.len() + 1 != fields.participants.len() {
         return wait("solo-policy-only");
     }
     if foes.is_empty() || foes.len() > 4 || !player.model.is_alive {
@@ -531,7 +544,8 @@ fn choose(read: &Read, profile: Option<(&CombatProfile, ProfileMode)>) -> Value 
         CombatCoachTarget::Enemy(id) => json!({"kind":"enemy", "subject":id}),
     };
     json!({
-        "support": "base-model-advisory", "castability": "recorded-candidate",
+        "support": if read.reviewed_party_actor.is_some() { "party-replay-advisory" } else { "base-model-advisory" },
+        "castability": "recorded-candidate",
         "coach": {"context": advice.context, "rationale": advice.rationale, "actorSubjectId": advice.actor_subject_id,
             "cardSubjectId": advice.card_subject_id},
         "estimatedDamage": advice.estimated_damage,
@@ -826,6 +840,11 @@ fn reconcile_cast(
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let [mode, read, binding, globe] = args.as_slice() {
+        if mode == "--review-party-hand" {
+            return party::run(read.as_ref(), binding.as_ref(), globe.as_ref());
+        }
+    }
     let (single, path, profile) = match args.as_slice() {
         [bundle] => (false, bundle, None),
         [mode, path] if mode == "--predict-hand" => (true, path, None),
@@ -888,7 +907,7 @@ mod tests {
         assert_eq!(enemy.own_school_capacity(), None);
     }
 
-    fn planning_read(castable: Value) -> Value {
+    pub(super) fn planning_read(castable: Value) -> Value {
         json!({
             "Target": {}, "ObservedUtcTicks": 1, "CleanupConfirmed": true,
             "CombatContext": {

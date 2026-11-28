@@ -6,6 +6,18 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-PARTY-HAND-REVIEW-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "cargo test --locked --offline -j 1 -p maelstrom-fallback --bin maelstrom-combat-log returned exit code 0. Four Night Orb frames across two rounds verified Luke in 96 roster permutations. Two raid frames bound Luke and withheld advice, and two lacked a complete visual hand. Offline evidence in .local/party-owner-coach-replay/replay-summary.json.",
+      "owned_paths": [
+        "crates/maelstrom-fallback/src/bin/combat_log/party.rs",
+        "docs/coordination/results/W101-PARTY-HAND-REVIEW-01.md"
+      ],
+      "notes": "Offline party-hand review using paired MaelstromVision health and card receipts, with the existing root BATTLE-PREDICTION-01 owner handling the combat-log entry point. Replay Night Orb and test ambiguous bindings. No live session."
+    },
+    {
       "task_id": "W101-PASSIVE-TEAM-WAIT-01",
       "workstream_id": "W101-QUESTS",
       "owner": "root",
