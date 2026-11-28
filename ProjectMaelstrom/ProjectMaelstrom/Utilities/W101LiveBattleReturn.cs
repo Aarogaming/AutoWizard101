@@ -66,6 +66,7 @@ internal static class W101LiveBattleReturn
         bool departurePositionVerified = false;
         bool defeatConnector = false;
         bool southConnector = false;
+        bool finalApproach = false;
         var steps = new List<object>();
         var observations = new List<object>();
         double sessionTurnRate = 2.5;
@@ -79,7 +80,7 @@ internal static class W101LiveBattleReturn
             var report = Path.Combine(directory, "bastion-return.json");
             GameExperiments.WriteAtomic(report, new { schemaVersion = 1, state, reason, zone = Zone, reads, reached,
                 startPrompt, endPrompt, route, nativeIdleVerified = !toDungeon && state == OperationState.Completed,
-                evidence = southConnector ? "measured-south-sigil-approach" : defeatConnector ? "observed-defeat-spawn-archive-graph" :
+                evidence = finalApproach ? "observed-minigame-final-leg" : southConnector ? "measured-south-sigil-approach" : defeatConnector ? "observed-defeat-spawn-archive-graph" :
                     fromWorldGate ? "observed-world-gate-archive-graph-candidate" : "reversed-owned-outbound-measurements", steps, observations });
             return new(state, reason, [report, .. artifacts]);
         }
@@ -213,7 +214,15 @@ internal static class W101LiveBattleReturn
                 route = [.. connector, .. route];
             var firstLeg = 1;
             var startPosition = read.PoseCandidate!.Position!;
-            if (allowSouthApproach && !toDungeon && InCorridor(startPosition, SouthApproach[0], SouthApproach[1], 13) &&
+            if (allowSouthApproach && !toDungeon && State(read, "interactionPrompt", false) && OnMinigameFinalLeg(startPosition) &&
+                await ReadAsync().ConfigureAwait(false) is { } nearSigil && State(nearSigil, "interactionPrompt", false) &&
+                OnMinigameFinalLeg(nearSigil.PoseCandidate!.Position!) && Distance(startPosition, nearSigil.PoseCandidate.Position!) <= 2)
+            {
+                finalApproach = true;
+                route = [Route[^2], Route[^1]];
+                read = nearSigil;
+            }
+            else if (allowSouthApproach && !toDungeon && InCorridor(startPosition, SouthApproach[0], SouthApproach[1], 13) &&
                 await ReadAsync().ConfigureAwait(false) is { } southSettled && Distance(startPosition, southSettled.PoseCandidate!.Position!) <= 2)
             {
                 southConnector = true;
@@ -235,14 +244,15 @@ internal static class W101LiveBattleReturn
                 }
             }
             bool FromPrompt(W101UiTreeResult value) => Near(value.PoseCandidate!.Position!, route[0]) && Prompt(value, startPrompt);
-            bool FromLanding(W101UiTreeResult value) => southConnector && InCorridor(value.PoseCandidate!.Position!, SouthApproach[0], SouthApproach[1], 13) ||
+            bool FromLanding(W101UiTreeResult value) => finalApproach && OnMinigameFinalLeg(value.PoseCandidate!.Position!) ||
+                southConnector && InCorridor(value.PoseCandidate!.Position!, SouthApproach[0], SouthApproach[1], 13) ||
                 (defeatConnector && DefeatRouteLeg(route, value.PoseCandidate!.Position!) == firstLeg) ||
                 !fromWorldGate && fromVerifiedExit &&
                 Distance(value.PoseCandidate!.Position!, LandingCandidate) <= 15 &&
                 Math.Abs(value.PoseCandidate.Position!.Z - LandingCandidate.Z) <= 8;
             if (!FromPrompt(read) && !FromLanding(read))
                 return Finish(OperationState.Interrupted, "The verified Bastion landing did not match either reviewed return connector.");
-            var first = southConnector || defeatConnector || FromPrompt(read) ? route[0] : LandingCandidate;
+            var first = finalApproach || southConnector || defeatConnector || FromPrompt(read) ? route[0] : LandingCandidate;
 
             // The first owned movement doubles as wake. A subsequent movement
             // requires an independently observed awake scene.
@@ -366,6 +376,9 @@ internal static class W101LiveBattleReturn
         Math.Abs(pose.Z - Route[^1].Z) <= 13 &&
         (InCorridor(pose, Route[^2], Route[^1], 13) || InCorridor(pose, WorldGateRoute[^3], WorldGateRoute[^2], 13) ||
             InCorridor(pose, WorldGateRoute[^2], WorldGateRoute[^1], 13));
+
+    internal static bool OnMinigameFinalLeg(W101PosePoint pose) =>
+        Distance(pose, Route[^1]) <= 160 && InCorridor(pose, Route[^2], Route[^1], 13);
 
     internal static W101PosePoint[]? OutboundSigilConnector(W101PosePoint pose)
     {

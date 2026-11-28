@@ -6,6 +6,15 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-REFILL-LOCAL-TRAVEL-01",
+      "workstream_id": "W101-NAVIGATION",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 111 targeted Travel and CLI tests. Live named-walk selected the measured final leg, moved 32.8 planar units and observed the Mini Game Sigil. Its terminal Idle recheck was inconclusive. See docs/coordination/results/W101-REFILL-LOCAL-TRAVEL-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101TravelCard.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromCli.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveBattleReturn.cs", "docs/coordination/results/W101-REFILL-LOCAL-TRAVEL-01.md"],
+      "notes": "Route local walking selections through the same factory for CLI and JobDeckHost. Host and existing travel tests coordinated under root's existing claims."
+    },
+    {
       "task_id": "W101-BATTLE-CYCLE-JOURNAL-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",

@@ -755,7 +755,7 @@ internal static class MaelstromCli
                 "character-verify" => W101CharacterOperation.PrepareVerify(new(target, true), moduleLaunch, options.ModuleActions),
                 "character-enter" => W101CharacterOperation.PrepareRoster(new(target, true), moduleLaunch, options.ModuleActions, options.SelectionPath!, true),
                 "character-roster" => W101CharacterOperation.PrepareRoster(new(target, true), moduleLaunch, options.ModuleActions, options.SelectionPath!),
-                "travel-card" => W101WorldGateVisit.Prepare(new(target, true), moduleLaunch, options.ModuleActions, options: W101TravelCard.Load(options.SelectionPath!)),
+                "travel-card" => W101TravelCard.Prepare(new(target, true), moduleLaunch, options.ModuleActions, W101TravelCard.Load(options.SelectionPath!)),
                 "world-gate-travel-current" => W101WorldGateVisit.Prepare(new(target, true), moduleLaunch, options.ModuleActions, travelCurrent: true),
                 "world-gate-close" => W101WorldGateVisit.Prepare(new(target, true), moduleLaunch, options.ModuleActions, closeOnly: true),
                 "world-gate-inspect" => W101WorldGateVisit.Prepare(new(target, true), moduleLaunch, options.ModuleActions),

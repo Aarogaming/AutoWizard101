@@ -835,10 +835,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private PreparedDeckJob PrepareTravel(JobCardSpec card, JobFacts? facts)
     {
         if (_session is null || _launch is null || !_travelEnabled) throw new InvalidOperationException("Connect W101 and enable Travel cards first.");
-        var options = W101TravelCard.Options(card);
-        if (options.LocalWalk)
-            return W101NamedNavigation.Prepare(_session, _launch, true, options.Destination, () => Volatile.Read(ref _dataServiceFacts));
-        return W101WorldGateVisit.Prepare(_session, _launch, true, options: options);
+        return W101TravelCard.Prepare(_session, _launch, true, W101TravelCard.Options(card), () => Volatile.Read(ref _dataServiceFacts));
     }
     private PreparedDeckJob PrepareQuest(JobCardSpec card, JobFacts? facts)
     {
