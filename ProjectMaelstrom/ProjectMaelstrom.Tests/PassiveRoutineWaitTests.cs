@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ProjectMaelstrom.Utilities;
 
 namespace ProjectMaelstrom.Tests;
@@ -10,27 +11,25 @@ public sealed class PassiveRoutineWaitTests
     private static RoutineObservation Frame(double ms, string scene) =>
         new(ms, scene, Visit, Fresh: true, TargetReady: true, ContextVerified: true, InputOwned: false);
 
+    private sealed record WaitStep(RoutineObservation Frame, string Reason);
+
     [Fact]
     public void LongQueueCompletesOnlyOnFreshGroupLandingWithoutBorrowingInput()
     {
+        var path = Path.Combine(AppContext.BaseDirectory, "TestData", "TeamUp", "passive-wait.json");
+        var steps = JsonSerializer.Deserialize<WaitStep[]>(File.ReadAllText(path), RoutineGraphs.Json)!;
         var runner = Open();
-        var observations = new[]
+        Assert.Equal(10, steps.Length);
+        for (int i = 0; i < steps.Length; i++)
         {
-            Frame(0, "QueueWaiting"), Frame(300000, "QueueWaiting"), Frame(3600000, "Loading"),
-            Frame(3600001, "VerifiedPartyLanding") with { TargetReady = false },
-            Frame(3600000, "VerifiedPartyLanding"),
-            Frame(3600002, "VerifiedPartyLanding") with { ContextVerified = false },
-            Frame(3600003, "VerifiedPartyLanding") with { Fresh = false },
-            Frame(3600004, "SoloLanding"), Frame(3600005, "Unknown")
-        };
-        foreach (var observation in observations)
-        {
-            var status = runner.Observe(observation);
-            Assert.False(status.Stopped || status.Completed || status.IsProposal);
+            var step = steps[i];
+            Assert.False(step.Frame.InputOwned);
+            var decision = runner.Observe(step.Frame);
+            Assert.Equal(step.Reason, decision.Reason);
+            Assert.Equal(i == steps.Length - 1, decision.Completed);
+            Assert.False(decision.Stopped || decision.IsProposal);
         }
-        var done = runner.Observe(Frame(3600006, "VerifiedPartyLanding"));
-        Assert.True(done.Completed);
-        Assert.False(done.IsProposal);
+        Assert.True(runner.Status.Completed);
     }
 
     [Theory]
