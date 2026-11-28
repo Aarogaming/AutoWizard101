@@ -160,6 +160,29 @@ internal static class W101CombatHandPlacement
         }
     }
 
+    /// <summary>Use adjacent resting slots to bound a fresh four-edge measurement at native resolution.</summary>
+    internal static W101VisibleHandCard? FindInteriorGap(Bitmap image, W101VisibleHand hand)
+    {
+        if (hand.State != "aligned" || hand.HoverPreview.HasValue || hand.ExpectedCards is < 4 or > 12 ||
+            hand.Cards.Length != hand.ExpectedCards - 1) return null;
+        var missing = Enumerable.Range(1, hand.ExpectedCards).Except(hand.Cards.Select(c => c.SlotFromRight)).ToArray();
+        if (missing is not [var slot] || slot == 1 || slot == hand.ExpectedCards) return null;
+        var left = hand.Cards.Single(c => c.SlotFromRight == slot + 1).Bounds;
+        var right = hand.Cards.Single(c => c.SlotFromRight == slot - 1).Bounds;
+        var width = (left.Width + right.Width) / 2f;
+        var height = (left.Height + right.Height) / 2f;
+        var x = (CenterX(left) + CenterX(right)) / 2;
+        var y = (CenterY(left) + CenterY(right)) / 2;
+        var dx = Math.Clamp((int)MathF.Round(width * .14f), 2, 24);
+        var dy = Math.Clamp((int)MathF.Round(height * .13f), 2, 24);
+        if (Edge(image, x - width / 2, y - height * .35f, y + height * .35f, dx, true) is not int l ||
+            Edge(image, x + width / 2, y - height * .35f, y + height * .35f, dx, true) is not int r ||
+            Edge(image, y - height / 2, x - width * .32f, x + width * .32f, dy, false) is not int t ||
+            Edge(image, y + height / 2, x - width * .32f, x + width * .32f, dy, false) is not int b ||
+            l < left.Right || r > right.Left || r <= l || b <= t) return null;
+        return new(slot, Rectangle.FromLTRB(l, t, r, b));
+    }
+
     private static Rectangle? FindHover(Bitmap image, float midpoint, float cueY, float pitch, float rise, int count)
     {
         // The samples show roughly twice the resting width and height.

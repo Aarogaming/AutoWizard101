@@ -39,6 +39,52 @@ public sealed class W101CombatCoachBindingTests
         long photoTime = 4050, string owner = "17") =>
         W101CombatCoachBinding.Bind(context, hand ?? ImageHand, new(1280, 720), owner, "snapshot", "image", 4000, photoTime);
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void OneRestingInteriorGapNeedsFourMeasuredEdges(int scale)
+    {
+        using var image = new Bitmap(440 * scale, 180 * scale);
+        using var graphics = Graphics.FromImage(image);
+        Rectangle Box(int slot) => new((350 - 70 * (slot - 1)) * scale, 52 * scale, 60 * scale, 90 * scale);
+        var observed = new[] { 5, 2, 1, 4 }.Select(i => new W101VisibleHandCard(i, Box(i))).ToArray();
+        foreach (var card in observed) graphics.FillRectangle(Brushes.White, card.Bounds);
+        var hand = new W101VisibleHand("aligned", 5, observed);
+        Assert.Null(W101CombatHandPlacement.FindInteriorGap(image, hand));
+        var actual = Box(3);
+        actual.Offset(3 * scale, -2 * scale);
+        graphics.FillRectangle(Brushes.White, actual);
+        Assert.Equal(new W101VisibleHandCard(3, actual), W101CombatHandPlacement.FindInteriorGap(image, hand));
+        Assert.Null(W101CombatHandPlacement.FindInteriorGap(image, hand with { HoverPreview = actual }));
+        Assert.Null(W101CombatHandPlacement.FindInteriorGap(image, hand with { Cards = observed[..3] }));
+        Assert.Null(W101CombatHandPlacement.FindInteriorGap(image, hand with { Cards = [.. observed[..2], new(3, actual), observed[3]] }));
+    }
+
+    [Fact]
+    public void ArtworkMustMatchTheBackendNameInsideThisSlotAndPreservesEligibility()
+    {
+        using var image = new Bitmap(1282, 720);
+        using var graphics = Graphics.FromImage(image);
+        using var illustration = new Bitmap(Path.Combine(AppContext.BaseDirectory, "Resources", "Templates", "CombatHandArt", "Fire_Dragon-gray.png"));
+        var slot = new W101VisibleHandCard(2, new(477, 320, 64, 96));
+        var card = new W101CoachBoundCard("spell:42", 2, "Fire Dragon", false);
+        var binding = new W101CoachBindingReview("bound", null, [card]);
+        graphics.DrawImageUnscaled(illustration, slot.Bounds.Right + 5, slot.Bounds.Top + 10);
+        Assert.Null(W101CombatCoachBinding.ConfirmSlotArtwork(image, slot, binding));
+        graphics.DrawImageUnscaled(illustration, slot.Bounds.Left + 5, slot.Bounds.Top + 10);
+        Assert.Null(W101CombatCoachBinding.ConfirmSlotArtwork(image, slot,
+            binding with { Cards = [card with { TemplateName = "Satyr" }] }));
+        foreach (var enabled in new[] { true, false })
+        {
+            var confirmed = W101CombatCoachBinding.ConfirmSlotArtwork(image, slot,
+                binding with { Cards = [card with { Enabled = enabled }] });
+            var result = Assert.Single(Assert.IsType<W101CoachBindingReview>(confirmed).Cards);
+            Assert.Equal(card.SubjectId, result.SubjectId);
+            Assert.Equal(enabled, result.Enabled);
+            Assert.True(result.ArtworkSimilarity > .9);
+        }
+    }
+
     [Fact]
     public void RecordedDraftRequiresAPairedChoosePromptAndTheUsualFieldChecks()
     {

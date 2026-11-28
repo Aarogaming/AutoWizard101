@@ -13,11 +13,16 @@ internal static partial class MaelstromVision
 {
     /// <summary>Read artwork in a saved planning frame. Card resources are normal-size reference crops.
     /// A match supplies appearance evidence only. Ownership, unique instance and legality require other observations.</summary>
-    internal static IReadOnlyList<HandArtObservation> ReadHandArtwork(Mat color, string templateDirectory)
+    internal static IReadOnlyList<HandArtObservation> ReadHandArtwork(Mat color, string templateDirectory, Rectangle? within = null)
     {
         if (color.IsEmpty || color.NumberOfChannels != 3) throw new ArgumentException("Expected a BGR frame.");
         int width = color.Width, height = color.Height;
         var search = Rectangle.FromLTRB(width / 8, height / 3, width * 7 / 8, height * 7 / 10);
+        if (within is { } region)
+        {
+            search = Rectangle.Intersect(search, region);
+            if (search.Width <= 0 || search.Height <= 0) return [];
+        }
         using var gray = new Mat();
         CvInvoke.CvtColor(color, gray, ColorConversion.Bgr2Gray);
         var peaks = new List<(string Name, TemplateMatchResult Match, double Scale)>();

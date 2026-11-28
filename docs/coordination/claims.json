@@ -6,6 +6,15 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-PARTY-ART-SLOT-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 22 scheduled comparisons on eight source frames, 48 roster permutations and 73 focused native tests. The two seven-card raid reviews recovered the disabled Fire Dragon and selected a different playable spell. See docs/coordination/results/W101-PARTY-ART-SLOT-01.md.",
+      "owned_paths": ["docs/coordination/results/W101-PARTY-ART-SLOT-01.md"],
+      "notes": "Reuse root's W101-COMBAT-HOVER-ADVISORY-01 binding, placement and test paths and VISION-HAND-ART-01 for the bounded artwork search. Recover a single interior card in recorded planning hands using measured boundaries, independent same-image art and backend identity. Verify saved raid, Night Orb and negative controls via offline Combat Review."
+    },
+    {
       "task_id": "W101-PARTY-HAND-CONTINUITY-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",
