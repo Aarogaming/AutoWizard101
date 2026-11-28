@@ -6,6 +6,22 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "W101-BATTLE-RESCUE-01",
+      "state": "released",
+      "release_note": "Commit ba2324a6 wired mid-battle acquisition. Commits c489a557, 249c1a50 and 32ca640f cover early health decisions, explanations and live-format enemy pips. Commit bb78a03a repairs observation refresh. Offline and read-only evidence in docs/coordination/results/W101-BATTLE-RESCUE-01.md. A solo live cast remains unqualified.",
+      "owner": "root",
+      "workstream_id": "CORE-DELIVERY",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatTurnOperation.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatTurnOperationTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101BattleRescue.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveCombatFactAdapter.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101BattleRescueTests.cs",
+        "docs/coordination/results/W101-BATTLE-RESCUE-01.md"
+      ],
+      "notes": "Owner-requested mid-fight acquisition, adversarial offline challenge, Battle card wiring. Coordinator delegates turn acquisition to rescue_conditions, forecast and tests under BATTLE-PREDICTION-01/W101-COACH-HOVER-FACTS-01 to rescue_fixtures, saved replay under W101-BATTLE-CARD-COACH-REPLAY-01/BATTLE-PREDICTION-01 to rescue_packs. Reuse existing root claims for host, card schema, native planning reader and tests. No live input requested in this pass."
+    },
+    {
       "task_id": "W101-DIEGO-NATIVE-PLAY-01",
       "workstream_id": "W101-DUELING-DIEGO",
       "owner": "root",
