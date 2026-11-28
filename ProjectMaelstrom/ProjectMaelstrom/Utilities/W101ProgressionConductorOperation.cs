@@ -1009,6 +1009,12 @@ internal static partial class W101ProgressionConductorOperation
                 }
                 if (stepOutcome.State != OperationState.Completed)
                 {
+                    if (stepOutcome is { State: OperationState.Interrupted, Message: W101ProgressionStepDispatcher.AwaitPotionBaseline } &&
+                        cycle < limits.MaximumCycles)
+                    {
+                        await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);
+                        continue;
+                    }
                     state = stepOutcome.State;
                     reason = $"progression-step-{decision.ActionKind}:{stepOutcome.Message}";
                     break;

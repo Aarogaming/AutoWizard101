@@ -741,7 +741,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
 
     private void StreamUiTreeToDataService(W101UiTreeResult reading, Dictionary<string, JsonElement> facts, W101QuestIntent intent)
     {
-        _dataHub.PublishLoadingTransition(reading.Loading == true, reading.StatesObservedUtcTicks > 0 ? reading.StatesObservedUtcTicks : reading.ObservedUtcTicks);
+        _capabilityRouter.ObservationPump.IngestUiTree(reading, facts);
         if (_dataServiceBridge is not { IsCreated: true }) return;
         double nowMs = reading.StatesObservedUtcTicks / (double)TimeSpan.TicksPerMillisecond;
         string prompt = reading.StableInteractionTitle ?? reading.InteractionTitle ?? string.Empty;

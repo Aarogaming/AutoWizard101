@@ -49,12 +49,14 @@ internal static class W101LiveProgressionBindings
         W101UiTreeResult reading,
         MaelstromDataHub hub,
         long transitionEpoch,
-        IReadOnlyDictionary<string, JsonElement>? extraFacts = null)
+        IReadOnlyDictionary<string, JsonElement>? extraFacts = null,
+        long? receivedUtcTicks = null)
     {
         ArgumentNullException.ThrowIfNull(reading);
         ArgumentNullException.ThrowIfNull(hub);
 
-        long nowTicks = reading.ObservedUtcTicks > 0 ? reading.ObservedUtcTicks : DateTime.UtcNow.Ticks;
+        long received = receivedUtcTicks ?? DateTime.UtcNow.Ticks;
+        long nowTicks = reading.ObservedUtcTicks > 0 ? reading.ObservedUtcTicks : received;
         if (reading.Loading == true)
         {
             var loadingBorrow = hub.PublishLoadingTransition(true, nowTicks);
@@ -96,15 +98,16 @@ internal static class W101LiveProgressionBindings
         }
 
         var facts = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(zoneName)) facts["zone"] = JsonSerializer.SerializeToElement(zoneName);
         if (panels is not null)
         {
             facts["combat.hand_visible"] = JsonSerializer.SerializeToElement(panels.HandVisible);
             facts["combat.planning_visible"] = JsonSerializer.SerializeToElement(panels.PlanningVisible);
         }
-        W101ResourceFacts.Add(facts, reading.Resources, nowTicks);
-        var subject = W101WizardFacts.AddObserved(facts, reading, nowTicks);
+        W101ResourceFacts.Add(facts, reading.Resources, acquiredTicks);
+        var subject = W101WizardFacts.AddObserved(facts, reading, received);
         if (subject is null && reading.WizardReference is { } reference &&
-            W101WizardFacts.Add(facts, reading, reading.WizardSubject, reference, nowTicks))
+            W101WizardFacts.Add(facts, reading, reading.WizardSubject, reference, received))
             subject = reading.WizardSubject;
         if (subject is not null && reading.WizardSubject is { } reported && !W101WizardFacts.SameSubject(subject, reported))
         {
@@ -140,8 +143,14 @@ internal static class W101LiveProgressionBindings
         if (extraFacts is not null)
         {
             foreach (var kv in extraFacts)
-                facts[kv.Key] = kv.Value;
+                if (!kv.Key.Equals(W101PotionsEvidence.ObservationFact, StringComparison.OrdinalIgnoreCase))
+                    facts[kv.Key] = kv.Value;
         }
+
+        if (subject?.VerifiedCharacterId is { } owner &&
+            W101PotionsEvidence.ReadObservation(reading, reading.Target, reading.RunId, received) is { } potion &&
+            potion.Flask.WizardId == owner)
+            facts[W101PotionsEvidence.ObservationFact] = JsonSerializer.SerializeToElement(potion);
 
         var updatedBorrow = hub.PublishFacts(new JobFacts(
             "wizard101",

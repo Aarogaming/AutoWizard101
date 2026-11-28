@@ -45,7 +45,8 @@ internal sealed record W101ProgressionStepBindings(
     int MaxDialoguePulses = 16,
     int SigilEntryPolls = 200, // 30 seconds by default, including countdown and loading.
     int PollMilliseconds = 150,
-    Func<string, string, (string ExteriorZone, string Prompt, string InteriorZone)?>? ResolveSigilEntry = null);
+    Func<string, string, (string ExteriorZone, string Prompt, string InteriorZone)?>? ResolveSigilEntry = null,
+    Func<long>? UtcTicks = null);
 
 /// <summary>
 /// Canonical step dispatcher connecting <see cref="W101ProgressionConductorOperation"/>
@@ -56,6 +57,7 @@ internal sealed record W101ProgressionStepBindings(
 /// </summary>
 internal static class W101ProgressionStepDispatcher
 {
+    internal const string AwaitPotionBaseline = "awaiting-potion-baseline";
     private static readonly RectangleF DefaultPotionFlaskBounds = new(0.225f, 0.925f, 0.04f, 0.05f);
 
     /// <summary>
@@ -224,8 +226,29 @@ internal static class W101ProgressionStepDispatcher
         Func<bool> ready,
         CancellationToken token)
     {
+        var initial = bindings.BorrowTruth();
+        long Now() => bindings.UtcTicks?.Invoke() ?? DateTime.UtcNow.Ticks;
+        var started = Now();
+        var before = W101PotionsEvidence.ReadBorrow(initial, bindings.Target, started);
+        if (context.Request.Target != W101QuestStep.TargetBinding(bindings.Target) || before is null ||
+            before.Flask.Usable < 1 || before.Health.Current <= 0 ||
+            (before.Health.Current == before.Health.Maximum && before.Mana.Current == before.Mana.Maximum))
+            return new(OperationState.Interrupted, AwaitPotionBaseline, []);
+
+        bool SameBaseline()
+        {
+            if (!ready()) return false;
+            var current = bindings.BorrowTruth();
+            return current.TransitionEpoch == initial.TransitionEpoch &&
+                W101WizardFacts.SameSubject(initial.LatestFacts!.WizardSubject, current.LatestFacts?.WizardSubject) &&
+                W101PotionsEvidence.ReadBorrow(current, bindings.Target, Now()) is { } sample &&
+                sample.Flask.WizardId == before.Flask.WizardId && sample.Flask.Capacity == before.Flask.Capacity &&
+                sample.Flask.Charge == before.Flask.Charge && sample.Health == before.Health && sample.Mana == before.Mana;
+        }
+        if (!SameBaseline()) return new(OperationState.Interrupted, AwaitPotionBaseline, []);
         var rect = bindings.PotionFlaskBounds ?? DefaultPotionFlaskBounds;
-        var receipt = await bindings.ClickControl(context, rect, ready, token).ConfigureAwait(false);
+        var receipt = await bindings.ClickControl(context, rect, SameBaseline, token).ConfigureAwait(false);
+        var released = Now();
         if (!receipt.InputReleased)
         {
             context.Input!.RequireRecovery("Potion flask click release was not confirmed.");
@@ -234,8 +257,39 @@ internal static class W101ProgressionStepDispatcher
         if (!receipt.Accepted)
             return new OperationOutcome(OperationState.Failed, "potion-click-rejected", []);
 
-        await bindings.Delay(bindings.PollMilliseconds, token).ConfigureAwait(false);
-        return OperationOutcome.Completed("potion-flask-consumed");
+        // Allow the game to update its resource HUD. Only new observations can finish the step.
+        const int recoveryWindowMs = 15_000;
+        int pollMs = Math.Clamp(bindings.PollMilliseconds, 1, recoveryWindowMs);
+        W101PotionsObservation? after = null;
+        bool verified = false;
+        int remainingMs = recoveryWindowMs;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            var current = bindings.BorrowTruth();
+            if (!ready() || current.TransitionEpoch != initial.TransitionEpoch || current.InCombat ||
+                (current.LatestFacts is { } latest && latest.TargetId != context.Request.Target) ||
+                (current.LatestFacts?.WizardSubject is { VerifiedCharacterId: not null } wizard &&
+                 !W101WizardFacts.SameSubject(initial.LatestFacts!.WizardSubject, wizard)))
+                break;
+            long now = Now();
+            if (current.LatestFacts?.ObservedUtc.Ticks > released &&
+                W101PotionsEvidence.ReadBorrow(current, bindings.Target, now) is { } sample)
+            {
+                after = sample;
+                verified = W101PotionsEvidence.Recovered(before, after, started, released, now);
+                if (verified) break;
+            }
+            if (remainingMs == 0) break;
+            int delayMs = Math.Min(pollMs, remainingMs);
+            await bindings.Delay(delayMs, token).ConfigureAwait(false);
+            remainingMs -= delayMs;
+        }
+        var evidence = Path.Combine(context.Directory, "potion-recovery.json");
+        GameExperiments.WriteAtomic(evidence, new { before, after, dispatchStartedUtcTicks = started,
+            releasedUtcTicks = released, receipt, verified });
+        return new(verified ? OperationState.Completed : OperationState.Unknown,
+            verified ? "potion-flask-consumed" : "potion-released-recovery-unverified", [evidence]);
     }
 
     private static async Task<OperationOutcome> ExecuteCombatEncounterAsync(
@@ -512,7 +566,7 @@ internal static class W101ProgressionStepDispatcher
         var facts = borrow.LatestFacts?.Values;
         double hpRatio = ReadFactRatio(borrow, "health", "health.max", 1.0);
         double manaRatio = ReadFactRatio(borrow, "mana", "mana.max", 1.0);
-        int potions = ReadFactInt(borrow, "potions") ?? 0;
+        int potions = MaelstromDataHub.ReadUsablePotions(facts) ?? borrow.ResourcesDomain?.Potions ?? 0;
         bool inCombat = borrow.InCombat;
         bool dialogue = ReadFactBool(borrow, "dialogue") ?? false;
         string? puzzlePrompt = ReadFactString(facts, "dungeon.puzzle_prompt");

@@ -1,3 +1,6 @@
+using System.Text.Json;
+using ProjectMaelstrom.Data;
+
 namespace ProjectMaelstrom.Utilities;
 
 internal sealed record W101PotionsObservation(W101PotionSnapshot Flask, W101ResourcePair Health,
@@ -7,6 +10,7 @@ internal sealed record W101PotionsObservation(W101PotionSnapshot Flask, W101Reso
 internal static class W101PotionsEvidence
 {
     internal const string ActionId = "game.click-potion-flask";
+    internal const string ObservationFact = "potions.recovery_observation";
     private const string ResourceSource = "qualified-resource-reader";
     private const long MaximumAgeTicks = 2 * TimeSpan.TicksPerSecond;
     // The HUD exposes charge as a binary32 value with a capacity of at most 100.
@@ -30,19 +34,43 @@ internal static class W101PotionsEvidence
     {
         if (before is null || after is null || proposal.ActionId != ActionId || string.IsNullOrWhiteSpace(proposal.ProposalId) ||
             proposal.Completed || proposal.Stopped || receipt.ProposalId != proposal.ProposalId || receipt.ActionId != ActionId ||
-            !receipt.Accepted || !receipt.InputReleased || !double.IsFinite(receipt.TimeMs) || receipt.TimeMs < 0 ||
-            releasedUtcTicks < dispatchStartedUtcTicks || releasedUtcTicks > nowUtcTicks ||
-            !Valid(before, dispatchStartedUtcTicks) || !Valid(after, nowUtcTicks) ||
-            after.StatesObservedUtcTicks <= releasedUtcTicks)
+            !receipt.Accepted || !receipt.InputReleased || !double.IsFinite(receipt.TimeMs) || receipt.TimeMs < 0)
             return false;
 
-        return before.Flask.Target == after.Flask.Target && before.Flask.VisitId == after.Flask.VisitId &&
+        return Recovered(before, after, dispatchStartedUtcTicks, releasedUtcTicks, nowUtcTicks) &&
+            before.Flask.VisitId == after.Flask.VisitId;
+    }
+
+    /// <summary>Read the qualified UI sample belonging to this client and wizard from the current data-service epoch.</summary>
+    internal static W101PotionsObservation? ReadBorrow(DataBorrow borrow, WizwalkerTarget target, long now)
+    {
+        if (!W101ProgressionConductorOperation.FreshTargetFacts(borrow, W101QuestStep.TargetBinding(target), 0, now) ||
+            borrow.InCombat || borrow.ContextDomain?.DialogueOpen == true ||
+            borrow.LatestFacts is not { Source: W101FactsMapper.UiProducer, WizardSubject.VerifiedCharacterId: { } id } facts ||
+            !facts.Values.TryGetValue("dialogue", out var dialogue) || dialogue.ValueKind != JsonValueKind.False ||
+            !facts.Values.TryGetValue("menu", out var menu) || menu.ValueKind != JsonValueKind.False ||
+            !facts.Values.TryGetValue(ObservationFact, out var value) || value.ValueKind != JsonValueKind.Object)
+            return null;
+        try
+        {
+            var read = value.Deserialize<W101PotionsObservation>();
+            return read is not null && Valid(read, now) && read.Flask.Target == target &&
+                read.StatesObservedUtcTicks == facts.ObservedUtc.Ticks && read.Flask.WizardId == id ? read : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    // Independently acquired UI reads can have distinct run IDs within one scheduler step.
+    internal static bool Recovered(W101PotionsObservation before, W101PotionsObservation after,
+        long dispatchStartedUtcTicks, long releasedUtcTicks, long nowUtcTicks) =>
+            releasedUtcTicks >= dispatchStartedUtcTicks && releasedUtcTicks <= nowUtcTicks &&
+            Valid(before, dispatchStartedUtcTicks) && Valid(after, nowUtcTicks) &&
+            after.StatesObservedUtcTicks > releasedUtcTicks && before.Flask.Target == after.Flask.Target &&
             StringComparer.OrdinalIgnoreCase.Equals(before.Flask.WizardId, after.Flask.WizardId) && before.Flask.Capacity == after.Flask.Capacity &&
             before.Flask.Usable == after.Flask.Usable + 1 && Math.Abs(before.Flask.Charge - after.Flask.Charge - 1) <= ChargeTolerance &&
             before.Health.Current > 0 && (before.Health.Current < before.Health.Maximum || before.Mana.Current < before.Mana.Maximum) &&
             before.Health.Maximum == after.Health.Maximum && before.Mana.Maximum == after.Mana.Maximum &&
             after.Health.Current == after.Health.Maximum && after.Mana.Current == after.Mana.Maximum;
-    }
 
     private static bool Valid(W101PotionsObservation observation, long nowUtcTicks) =>
         Recent(observation.StatesObservedUtcTicks, nowUtcTicks) &&
