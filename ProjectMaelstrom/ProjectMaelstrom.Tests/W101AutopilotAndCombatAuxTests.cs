@@ -263,4 +263,167 @@ public sealed class W101AutopilotAndCombatAuxTests : IDisposable
         Assert.Contains("SPACE", sentKeys); // Tick 3 post-battle dialogue turn-in
         Assert.Equal("BossFeint", hub.Borrow().IntentDomain?.TargetDeckTag);
     }
+
+    [Fact]
+    public async Task CombatPerceptionBridgeCorroboratesHandVisionPrunesSpentDeckAndDistillsBossCheats()
+    {
+        using var hub = new MaelstromDataHub();
+        var router = new MaelstromCapabilityRouter(hub);
+
+        // Build 64x48 BGRA frame: slot 0 bright/castable + gold trim (enchanted), slot 1 dark/unusable
+        const int w = 64;
+        const int h = 48;
+        byte[] bgra = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < 32; x++)
+            {
+                int idx = (y * w + x) * 4;
+                bgra[idx + 0] = 0;
+                bgra[idx + 1] = 210; // saturated warm yellow/gold border+fill
+                bgra[idx + 2] = 245;
+                bgra[idx + 3] = 255;
+            }
+        }
+
+        var fullDeck = new[]
+        {
+            new CombatCardState("Meteor Strike", "Fire", "Attack", PipCost: 4, BaseDamage: 300, IsAoe: true),
+            new CombatCardState("Fireblade", "Fire", "Blade", PipCost: 0, BuffPercent: 35),
+            new CombatCardState("Phoenix", "Fire", "Attack", PipCost: 5, BaseDamage: 515),
+        };
+
+        var playerPre = new CombatantState(
+            "Player",
+            "Fire",
+            1000,
+            1000,
+            3,
+            1,
+            IsClient: true,
+            BattleSlot: 4,
+            ActiveBlades: [new CombatModifier("Fireblade", "Fire", 35, "Blade")],
+            ActiveShields: [],
+            ActiveTraps: [],
+            ActiveWeaknesses: []);
+        var bossPre = new CombatantState(
+            "Mysterious Cheat Boss",
+            "Storm",
+            1200,
+            1200,
+            3,
+            0,
+            IsBoss: true,
+            BattleSlot: 0,
+            ActiveBlades: [],
+            ActiveShields: [],
+            ActiveTraps: [],
+            ActiveWeaknesses: []);
+
+        var observedPre = new W101ObservedCombatFrame(
+            SnapshotId: "perc-1",
+            Target: _target,
+            EncounterId: "enc-perc",
+            Round: 2,
+            GeometryId: "geom-1",
+            ObservedUtcTicks: 8000,
+            Phase: W101CombatPhase.Planning,
+            PlayerSubjectId: "player-4",
+            Player: playerPre,
+            Enemies: [new W101CombatPlanningParticipant("boss-0", bossPre)],
+            Hand:
+            [
+                new W101CombatPlanningCard("c0", new CombatCardState("Fireblade", "Fire", "Blade", PipCost: 0, BuffPercent: 35, HandIndex: 0), W101CombatControlRole.Self),
+                new W101CombatPlanningCard("c1", new CombatCardState("Phoenix", "Fire", "Attack", PipCost: 5, BaseDamage: 515, HandIndex: 1), W101CombatControlRole.Enemy),
+            ],
+            Controls:
+            [
+                new("self-1", "player-4", W101CombatControlRole.Self, new RectangleF(0.05f, 0.7f, 0.1f, 0.1f), true, true),
+                new("enemy-0", "boss-0", W101CombatControlRole.Enemy, new RectangleF(0.05f, 0.1f, 0.1f, 0.1f), true, true),
+                new("ctrl-0", "c0", W101CombatControlRole.Card, new RectangleF(0.0f, 0.0f, 0.48f, 1.0f), true),
+                new("ctrl-1", "c1", W101CombatControlRole.Card, new RectangleF(0.5f, 0.0f, 0.48f, 1.0f), true),
+            ],
+            FullDeck: fullDeck,
+            SpentCardSubjects: ["Meteor Strike"],
+            FrameBgra: bgra,
+            FrameWidth: w,
+            FrameHeight: h);
+
+        var (snap, preFacts) = W101CombatPerceptionBridge.BuildSnapshotAndFacts(observedPre);
+        Assert.Equal(2, preFacts.RemainingDeck!.Count); // Meteor Strike pruned from remaining deck
+        Assert.DoesNotContain(preFacts.RemainingDeck, c => c.Name == "Meteor Strike");
+        Assert.False(snap.Controls.First(c => c.SubjectId == "c1").Enabled); // Dark slot 1 disabled by BGRA hand vision
+
+        // Simulate boss stripping our blade after we cast a non-Attack Fireblade -> DetectDistillableAnomalyJson
+        var postFacts = preFacts with
+        {
+            Player = preFacts.Player with
+            {
+                Model = preFacts.Player.Model with { ActiveBlades = [] },
+            },
+        };
+        var playedBladePlan = new W101CombatTurnPlan(snap.Id, W101CombatPlanKind.Card, "c0", "player-4");
+        string? anomalyJson = W101CombatPerceptionBridge.DetectDistillableAnomalyJson(
+            "Mysterious Cheat Boss",
+            2,
+            preFacts,
+            postFacts,
+            playedBladePlan);
+        Assert.NotNull(anomalyJson);
+        Assert.Contains("RemovedPlayerBlades", anomalyJson!);
+
+        // Autopilot loop executes Inventory cleanup, Milestone detour, W101DeckApply deck synthesis,
+        // Combat battle + anomaly distillation, and Navigation arrival + anchor distillation seamlessly!
+        int invCalls = 0, msCalls = 0;
+        double clock = 20_000;
+        string BuildLoopTick(int tick) => tick switch
+        {
+            0 => JsonSerializer.Serialize(new { snapshot = new { wizard_level = 26, wizard_school = "Fire", backpack_used = 75, backpack_max = 80, is_safe_from_mobs = true } }),
+            1 => JsonSerializer.Serialize(new { snapshot = new { wizard_level = 26, wizard_school = "Fire", has_feint_trained = false, is_safe_from_mobs = true } }),
+            2 => JsonSerializer.Serialize(new { snapshot = new { wizard_level = 26, wizard_school = "Fire", has_feint_trained = true, active_boss_name = "Luska Charmbeak", active_deck_tag = "MobAoE", is_safe_from_mobs = true } }),
+            3 => JsonSerializer.Serialize(new { snapshot = new { wizard_level = 26, wizard_school = "Fire", has_feint_trained = true, in_combat = true } }),
+            4 => JsonSerializer.Serialize(new { snapshot = new { wizard_level = 26, wizard_school = "Fire", has_feint_trained = true, current_zone = "UNICORN_WAY", quest_tracker_line = "Talk to Lady Oriel in Unicorn Way", is_safe_from_mobs = true } }),
+            _ => JsonSerializer.Serialize(new { snapshot = new { wizard_level = 26, wizard_school = "Fire", has_feint_trained = true, is_safe_from_mobs = true } }),
+        };
+
+        var loopRuntime = new W101AutopilotRuntime(
+            _ => true,
+            () => 1u,
+            (_, _) => true,
+            () => hub.Borrow(),
+            (_, key, _, _) => Task.FromResult(new RoutineReceipt("k-" + key, key, clock += 10, true, true)),
+            (_, _, _, _) => Task.FromResult(new RoutineReceipt("c", "click", clock += 10, true, true)),
+            (_, wp, _, _, _) => Task.FromResult(new W101WaypointStepResult(true, false, false, true, new("UNICORN_WAY", wp.X, wp.Y, wp.Z, 0, 1, false))),
+            () => clock,
+            (_, _) => Task.CompletedTask,
+            Router: router,
+            ExecuteCombatBattle: (_, _, _, _, _) => Task.FromResult(OperationOutcome.Completed("victory")),
+            BuildTickRequestJson: BuildLoopTick,
+            ExecuteInventoryCleanup: (_, kind, _, _) => { invCalls++; return Task.FromResult(OperationOutcome.Completed("inv-" + kind)); },
+            ExecuteMilestoneDetour: (_, ms, _, _) => { msCalls++; return Task.FromResult(OperationOutcome.Completed("ms-" + ms)); },
+            ObserveCombatAnomalyJson: _ => anomalyJson,
+            BuildArrivedAnchorJson: (_, targetName) => JsonSerializer.Serialize(new
+            {
+                zone = "UNICORN_WAY",
+                target_name = targetName,
+                x = 320.0,
+                y = -110.0,
+                z = 0.0,
+                observed_prompt = $"Talk to {targetName}",
+                is_sigil = false,
+            }));
+
+        await using var scheduler = new OperationScheduler(_tempDir, Path.Combine(_tempDir, "locks-e2e-distill"));
+        var job = W101AutopilotOperation.Prepare(_target, enableActions: true, loopRuntime, new W101AutopilotOptions(MaxTicksPerRun: 10));
+        var outcome = await scheduler.Submit(job.Request, job.Execute).Completion;
+
+        Assert.Equal(OperationState.Completed, outcome.State);
+        Assert.Equal("autopilot-idle-ready", outcome.Message);
+        Assert.Equal(1, invCalls);
+        Assert.Equal(1, msCalls);
+        var finalBorrow = hub.Borrow();
+        Assert.Equal("BossFeint", finalBorrow.IntentDomain?.TargetDeckTag);
+        Assert.Contains("Mysterious Cheat Boss", finalBorrow.KnowledgeDomain?.DistilledEncounters ?? []);
+        Assert.Contains("Lady Oriel", finalBorrow.KnowledgeDomain?.DistilledAnchors ?? []);
+    }
 }

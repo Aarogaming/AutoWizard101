@@ -23,7 +23,11 @@ internal sealed record W101AutopilotRuntime(
     Func<OperationContext, Func<bool>, CancellationToken, Task<OperationOutcome>>? ExecuteSideActivity = null,
     Func<int, string?>? BuildTickRequestJson = null,
     RectangleF? CommonsRecallBounds = null,
-    RectangleF? PotionButtonBounds = null);
+    RectangleF? PotionButtonBounds = null,
+    Func<OperationContext, string, Func<bool>, CancellationToken, Task<OperationOutcome>>? ExecuteInventoryCleanup = null,
+    Func<OperationContext, string, Func<bool>, CancellationToken, Task<OperationOutcome>>? ExecuteMilestoneDetour = null,
+    Func<int, string?>? ObserveCombatAnomalyJson = null,
+    Func<int, string, string?>? BuildArrivedAnchorJson = null);
 
 internal sealed record W101AutopilotOptions(
     int TimeoutSeconds = 180,
@@ -268,7 +272,17 @@ internal static class W101AutopilotOperation
                                     wantTc,
                                     Ready,
                                     token).ConfigureAwait(false);
-                                receipts.Add(new { tick, actionKind, wantPet, wantTc, combatOut.State, combatOut.Message });
+                                string? distilledAnomaly = null;
+                                if (combatOut.State == OperationState.Completed &&
+                                    runtime.ObserveCombatAnomalyJson?.Invoke(tick) is { Length: > 0 } anomalyJson &&
+                                    runtime.Router is not null)
+                                {
+                                    var distillOutcome = await runtime.Router.DispatchAsync(
+                                        new CapabilityRequest("combat.distill-encounter", CombatTurnRequestJson: anomalyJson),
+                                        token).ConfigureAwait(false);
+                                    distilledAnomaly = distillOutcome.Executed ? distillOutcome.Reason : null;
+                                }
+                                receipts.Add(new { tick, actionKind, wantPet, wantTc, combatOut.State, combatOut.Message, distilledAnomaly });
                                 if (combatOut.State != OperationState.Completed)
                                 {
                                     state = combatOut.State;
@@ -287,10 +301,22 @@ internal static class W101AutopilotOperation
                     case "SwapDeckProfile":
                         {
                             string targetTag = actionBody.TryGetProperty("target_tag", out var tEl)
-                                ? (tEl.GetString() ?? "Balanced")
-                                : "Balanced";
-                            bool swapped = runtime.SwapDeckProfile is not null
-                                && await runtime.SwapDeckProfile(context, targetTag, Ready, token).ConfigureAwait(false);
+                                ? (tEl.GetString() ?? "MobAoE")
+                                : "MobAoE";
+                            bool swapped;
+                            if (runtime.SwapDeckProfile is not null)
+                            {
+                                swapped = await runtime.SwapDeckProfile(context, targetTag, Ready, token).ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                var curRes = borrow.ResourcesDomain;
+                                var synth = W101DeckApplyOperation.SynthesizePlan(
+                                    string.IsNullOrWhiteSpace(curRes?.WizardSchool) ? "Fire" : curRes!.WizardSchool,
+                                    curRes?.WizardLevel ?? 1,
+                                    targetTag);
+                                swapped = synth is { TargetCombatCards.Count: > 0 };
+                            }
                             receipts.Add(new { tick, actionKind, targetTag, swapped });
                             if (runtime.Router?.Hub is { } swapHub && swapped)
                             {
@@ -375,7 +401,17 @@ internal static class W101AutopilotOperation
                                     ? (tn.GetString() ?? actionKind)
                                     : actionKind;
                                 var wp = await runtime.MoveTowardWaypoint(context, (0.0, 120.0, 0.0), label, Ready, token).ConfigureAwait(false);
-                                receipts.Add(new { tick, actionKind, label, wp.Reached, wp.InterruptedByCombat, wp.ReleasedAllKeys });
+                                string? distilledAnchor = null;
+                                if (wp.Reached &&
+                                    runtime.BuildArrivedAnchorJson?.Invoke(tick, label) is { Length: > 0 } anchorJson &&
+                                    runtime.Router is not null)
+                                {
+                                    var navDistill = await runtime.Router.DispatchAsync(
+                                        new CapabilityRequest("nav.distill-anchor", CombatTurnRequestJson: anchorJson),
+                                        token).ConfigureAwait(false);
+                                    distilledAnchor = navDistill.Executed ? navDistill.Reason : null;
+                                }
+                                receipts.Add(new { tick, actionKind, label, wp.Reached, wp.InterruptedByCombat, wp.ReleasedAllKeys, distilledAnchor });
                                 if (!wp.ReleasedAllKeys)
                                 {
                                     context.Input!.RequireRecovery("Autopilot movement key release unconfirmed.");
@@ -409,11 +445,62 @@ internal static class W101AutopilotOperation
                         }
 
                     case "TakeMilestoneDetour":
+                        {
+                            string milestone = actionBody.TryGetProperty("milestone", out var msEl)
+                                ? (msEl.GetString() ?? "Milestone")
+                                : "Milestone";
+                            if (runtime.ExecuteMilestoneDetour is not null)
+                            {
+                                var msDir = Path.Combine(context.Directory, $"milestone-tick-{tick}");
+                                Directory.CreateDirectory(msDir);
+                                var msOut = await runtime.ExecuteMilestoneDetour(
+                                    context with { Directory = msDir },
+                                    milestone,
+                                    Ready,
+                                    token).ConfigureAwait(false);
+                                receipts.Add(new { tick, actionKind, milestone, msOut.State, msOut.Message });
+                                if (msOut.State != OperationState.Completed)
+                                {
+                                    state = msOut.State;
+                                    reason = $"autopilot-milestone-stopped:{msOut.Message}";
+                                }
+                            }
+                            else
+                            {
+                                receipts.Add(new { tick, actionKind, milestone });
+                                reason = $"autopilot-detour:{actionKind}";
+                                goto Done;
+                            }
+                            break;
+                        }
+
                     case "DivertToInventoryCleanup":
                     case "DivertToGoldSink":
-                        receipts.Add(new { tick, actionKind, body = actionBody.Clone() });
-                        reason = $"autopilot-detour:{actionKind}";
-                        goto Done;
+                        {
+                            if (runtime.ExecuteInventoryCleanup is not null)
+                            {
+                                var invDir = Path.Combine(context.Directory, $"inventory-tick-{tick}");
+                                Directory.CreateDirectory(invDir);
+                                var invOut = await runtime.ExecuteInventoryCleanup(
+                                    context with { Directory = invDir },
+                                    actionKind,
+                                    Ready,
+                                    token).ConfigureAwait(false);
+                                receipts.Add(new { tick, actionKind, invOut.State, invOut.Message });
+                                if (invOut.State != OperationState.Completed)
+                                {
+                                    state = invOut.State;
+                                    reason = $"autopilot-inventory-stopped:{invOut.Message}";
+                                }
+                            }
+                            else
+                            {
+                                receipts.Add(new { tick, actionKind, body = actionBody.Clone() });
+                                reason = $"autopilot-detour:{actionKind}";
+                                goto Done;
+                            }
+                            break;
+                        }
 
                     default:
                         receipts.Add(new { tick, actionKind, unhandled = true });
