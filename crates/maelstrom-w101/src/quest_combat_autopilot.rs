@@ -28,7 +28,9 @@ use crate::dungeon_instance_conductor::{
 use crate::pet_and_cantrip_arbiter::{CantripChestType, CantripEnergyPool};
 use crate::progression_supervisor::{ProgressionAction, ProgressionContext, ProgressionSupervisor};
 use crate::quest_interpreter::{QuestArchetype, W101QuestFact};
-use crate::reagent_and_loot_collector::{classify_reagent, ReagentRarity};
+use crate::reagent_and_loot_collector::{
+    classify_reagent, parse_interact_prompt, ReagentRarity, WorldInteractKind,
+};
 use crate::world_topology_pack::WorldTopologyPack;
 
 fn default_health_threshold() -> f64 {
@@ -616,6 +618,81 @@ impl AutopilotOrchestrator {
                 rationale: "Out of potions with low HP/Mana; divert to Commons recovery loop."
                     .to_string(),
             };
+        }
+
+        // 7b. Live HUD Interact Prompt Classification (Crown block, Silver Chest open, Reagent harvest)
+        if let Some(prompt) = s
+            .interact_prompt_text
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        {
+            match parse_interact_prompt(prompt) {
+                WorldInteractKind::CrownShopPurchase { item_name, .. } => {
+                    return AutopilotDecision {
+                        crown_blocked: true,
+                        resolved_quest,
+                        action: AutopilotTickAction::AbortCrownPrompt {
+                            prompt_text: item_name,
+                            key: "ESCAPE".to_string(),
+                        },
+                        rationale:
+                            "HUD interact prompt is a Crown Shop purchase; abort via ESCAPE."
+                                .to_string(),
+                    };
+                }
+                WorldInteractKind::SilverChestPuzzle if p.enable_reagent_detours => {
+                    return AutopilotDecision {
+                        crown_blocked: false,
+                        resolved_quest,
+                        action: AutopilotTickAction::HarvestSafeReagentOrChest {
+                            item_name: "Silver Chest".to_string(),
+                            rarity: ReagentRarity::Exotic,
+                            priority: 100,
+                            key: "X".to_string(),
+                        },
+                        rationale:
+                            "HUD shows nearby Silver Chest interact prompt; press X to open puzzle."
+                                .to_string(),
+                    };
+                }
+                WorldInteractKind::ReagentHarvest {
+                    name,
+                    rarity,
+                    priority,
+                } if p.enable_reagent_detours && s.is_safe_from_mobs => {
+                    return AutopilotDecision {
+                        crown_blocked: false,
+                        resolved_quest,
+                        action: AutopilotTickAction::HarvestSafeReagentOrChest {
+                            item_name: name.clone(),
+                            rarity,
+                            priority,
+                            key: "X".to_string(),
+                        },
+                        rationale: format!(
+                            "HUD reagent prompt '{name}' ({rarity:?}, priority {priority}); press X to collect."
+                        ),
+                    };
+                }
+                WorldInteractKind::WoodenChestLoot
+                    if p.enable_reagent_detours && s.is_safe_from_mobs =>
+                {
+                    return AutopilotDecision {
+                        crown_blocked: false,
+                        resolved_quest,
+                        action: AutopilotTickAction::HarvestSafeReagentOrChest {
+                            item_name: "Wooden Chest".to_string(),
+                            rarity: ReagentRarity::WoodenChest,
+                            priority: ReagentRarity::WoodenChest.base_priority(),
+                            key: "X".to_string(),
+                        },
+                        rationale: "HUD Wooden Chest prompt detected while safe; press X to loot."
+                            .to_string(),
+                    };
+                }
+                _ => {}
+            }
         }
 
         // 7. Opportunistic Overworld Reagent / WoodenChest pickup when mob buffer is clean

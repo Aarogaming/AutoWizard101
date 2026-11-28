@@ -302,4 +302,107 @@ public sealed class W101FairgroundsAndWholeGameTests : IDisposable
         Assert.Equal(OperationState.Completed, dailyOut.State);
         Assert.Equal("daily-circuit-completed", dailyOut.Message);
     }
+
+    [Fact]
+    public async Task PromptClassifierFairgroundsVisionBridgeAndAccountScheduleRunnerWorkEndToEnd()
+    {
+        using var hub = new MaelstromDataHub();
+        var router = new MaelstromCapabilityRouter(hub);
+        Assert.Contains("world.classify-prompt", router.Registry.List().Select(d => d.Name));
+
+        // 1. world.classify-prompt over Router + FFI
+        var amberOut = await router.DispatchAsync(new CapabilityRequest("world.classify-prompt", Label: "Press X to Collect Amber"));
+        Assert.True(amberOut.Executed);
+        Assert.Contains("ReagentHarvest", Assert.IsType<string>(amberOut.Payload));
+
+        var crownOut = await router.DispatchAsync(new CapabilityRequest("world.classify-prompt", Label: "Buy Mega Snack Pack for 500 Crowns"));
+        Assert.True(crownOut.Executed);
+        Assert.Contains("\"crown_blocked\":true", Assert.IsType<string>(crownOut.Payload));
+
+        // 2. Autopilot triggers immediate ESCAPE when HUD interaction prompt is a Crown Shop modal,
+        //    and HarvestSafeReagentOrChest when HUD shows "Press X to Collect Amber"
+        var hudReagentOut = await router.DispatchAsync(new CapabilityRequest(
+            "autopilot.evaluate-tick",
+            CombatTurnRequestJson: JsonSerializer.Serialize(new
+            {
+                snapshot = new
+                {
+                    interact_prompt_text = "Press X to Collect Amber",
+                    is_safe_from_mobs = true,
+                },
+            })));
+        Assert.True(hudReagentOut.Executed);
+        Assert.Contains("HarvestSafeReagentOrChest", Assert.IsType<string>(hudReagentOut.Payload));
+
+        // 3. W101FairgroundsVisionBridge converts PotionMotion labels & SorceryStonesGridObservation -> minigame.evaluate moves
+        string[][] potionLabels =
+        [
+            ["red", "red", "blue", "red", "green", "cyan", "pink"],
+            ["yellow", "green", "cyan", "blue", "pink", "red", "orange"],
+            ["blue", "yellow", "green", "cyan", "orange", "pink", "red"],
+            ["cyan", "blue", "orange", "green", "red", "yellow", "green"],
+            ["green", "cyan", "pink", "yellow", "blue", "orange", "cyan"],
+            ["orange", "pink", "yellow", "red", "cyan", "blue", "green"],
+        ];
+        var potionSnap = W101FairgroundsVisionBridge.FromPotionMotionLabels("pm-vis-1", 1000, potionLabels);
+        var potionPlan = MaelstromRustBridge.EvaluateMinigameJson(W101FairgroundsMinigameOperation.BuildMinigameRequestJson(potionSnap));
+        Assert.Contains("SwapPotionTiles", potionPlan);
+
+        var stonesGrid = new SorceryStonesVisualGrid(new Size(640, 480), new PointF(100, 100), new SizeF(32, 32), 3, 3);
+        var stonesObs = new SorceryStonesGridObservation(
+            new ModuleVisualFrame("frame-ss", 1000, new Size(640, 480), new RoutineBinding(W101QuestStep.TargetBinding(_target), "geom", "run"), "test"),
+            stonesGrid,
+            [
+                [new SorceryStone(SorceryStoneState.Ordinary, 3), new SorceryStone(SorceryStoneState.Ordinary, 3), new SorceryStone(SorceryStoneState.Ordinary, 2)],
+                [new SorceryStone(SorceryStoneState.Ordinary, 3), new SorceryStone(SorceryStoneState.Ordinary, 1), new SorceryStone(SorceryStoneState.Ordinary, 2)],
+                [new SorceryStone(SorceryStoneState.Empty), new SorceryStone(SorceryStoneState.Empty), new SorceryStone(SorceryStoneState.Empty)],
+            ]);
+        var stoneSnap = W101FairgroundsVisionBridge.FromSorceryStonesObservation("ss-vis-1", 2000, stonesObs);
+        var stonePlan = MaelstromRustBridge.EvaluateMinigameJson(W101FairgroundsMinigameOperation.BuildMinigameRequestJson(stoneSnap));
+        Assert.Contains("ClickStoneCluster", stonePlan);
+
+        // 4. W101AccountScheduleRunner runs cycle 0 DailyCircuit, persists checkpoint, then runs cycle 1 QuestAutopilot!
+        double clock = 50_000;
+        long utcTicks = new DateTime(2026, 11, 28, 12, 0, 0, DateTimeKind.Utc).Ticks;
+        string checkpointPath = Path.Combine(_tempDir, "account-schedule-state.json");
+        var bindings = new W101WholeGameBindings(
+            _target,
+            _ => true,
+            () => 1u,
+            (_, _) => true,
+            hub,
+            router,
+            (_, key, _, _) => Task.FromResult(new RoutineReceipt("k-" + key, key, clock += 10, true, true)),
+            (_, rect, _, _) => Task.FromResult(new RoutineReceipt("c", "click", clock += 10, true, true)),
+            (_, wp, _, _, _) => Task.FromResult(new W101WaypointStepResult(true, false, false, true, new("COMMONS", wp.X, wp.Y, wp.Z, 0, 1, false))),
+            () => clock,
+            () => utcTicks += TimeSpan.FromSeconds(30).Ticks,
+            (_, _) => Task.CompletedTask,
+            OverrideTickRequestJson: _ => JsonSerializer.Serialize(new { snapshot = new { is_safe_from_mobs = true, current_energy = 10, max_energy = 100 } }));
+
+        string dailyReq = JsonSerializer.Serialize(new
+        {
+            wizards = new object[]
+            {
+                new { slot_index = 0, wizard_name = "CronWizard", is_active_slot = true, current_energy = 120, max_energy = 120, current_amber = 10 },
+            },
+        });
+
+        await using var scheduler = new OperationScheduler(_tempDir, Path.Combine(_tempDir, "locks-sched"));
+        var schedState = await W101AccountScheduleRunner.RunScheduleAsync(
+            scheduler,
+            bindings,
+            enableActions: true,
+            dailyReq,
+            checkpointPath,
+            new W101AccountScheduleOptions(DailyCircuitIntervalMinutes: 240, MaxScheduleCycles: 2));
+
+        Assert.Equal(1, schedState.DailyCircuitSweepsCompleted);
+        Assert.Equal(1, schedState.AutopilotRunsCompleted);
+        Assert.Equal("quest-autopilot", schedState.LastMode);
+        Assert.True(File.Exists(checkpointPath));
+        var reloaded = W101AccountScheduleRunner.LoadCheckpoint(checkpointPath);
+        Assert.Equal(1, reloaded.DailyCircuitSweepsCompleted);
+        Assert.Equal(1, reloaded.AutopilotRunsCompleted);
+    }
 }

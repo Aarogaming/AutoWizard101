@@ -289,6 +289,10 @@ internal sealed class MaelstromCapabilityRouter
             (req, borrow, _, _) => Task.FromResult(RoutePlanEstateTapestry(req, borrow)));
 
         Registry.Register(
+            new("world.classify-prompt", "Vision", false, "Classify Overworld interact prompt text (ReagentHarvest, SilverChestPuzzle, WoodenChestLoot, NpcTalk, CrownShopPurchase) via Rust FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteClassifyWorldPrompt(req, borrow)));
+
+        Registry.Register(
             new("fishing.detect-splash", "Minigame", false, "Run Goertzel spectral + RMS fishing bobber splash detection over PCM float32 audio samples via Rust FFI."),
             (req, borrow, _, _) => Task.FromResult(RouteDetectFishingSplash(req, borrow)));
 
@@ -818,6 +822,16 @@ internal sealed class MaelstromCapabilityRouter
             });
         }
         return new(ok, req.Capability, ok ? "planned-estate-tapestry" : "estate-tapestry-plan-failed", _hub.Borrow(), planJson);
+    }
+
+    private CapabilityOutcome RouteClassifyWorldPrompt(CapabilityRequest req, DataBorrow borrow)
+    {
+        string rawReq = !string.IsNullOrWhiteSpace(req.CombatTurnRequestJson)
+            ? req.CombatTurnRequestJson!
+            : JsonSerializer.Serialize(new { prompt_text = req.Label ?? string.Empty });
+        string outJson = MaelstromRustBridge.ClassifyWorldPromptJson(rawReq);
+        bool ok = !string.IsNullOrWhiteSpace(outJson) && !outJson.Contains("\"error\"", StringComparison.Ordinal);
+        return new(ok, req.Capability, ok ? "classified-world-prompt" : "world-prompt-classify-failed", borrow, outJson);
     }
 
     private CapabilityOutcome RouteDetectFishingSplash(CapabilityRequest req, DataBorrow borrow)

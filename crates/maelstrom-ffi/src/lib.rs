@@ -1840,6 +1840,52 @@ pub unsafe extern "C" fn maelstrom_plan_estate_tapestry_json(
         .unwrap_or(std::ptr::null_mut())
 }
 
+fn classify_world_prompt_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::reagent_and_loot_collector::{parse_interact_prompt, WorldInteractKind};
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let prompt_text = val
+        .as_object()
+        .and_then(|o| o.get("prompt_text"))
+        .and_then(|v| v.as_str())
+        .or_else(|| val.as_str())
+        .unwrap_or("");
+
+    let kind = parse_interact_prompt(prompt_text);
+    let crown_blocked = matches!(kind, WorldInteractKind::CrownShopPurchase { .. });
+    let out = serde_json::json!({
+        "prompt_text": prompt_text,
+        "crown_blocked": crown_blocked,
+        "kind": kind,
+    });
+    serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
+/// Classifies an Overworld HUD interact prompt (`ReagentHarvest`, `WoodenChestLoot`, `SilverChestPuzzle`,
+/// `NpcTalk`, `QuestObjectUse`, or forbidden `CrownShopPurchase`) via `parse_interact_prompt`
+/// (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_classify_world_prompt_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match classify_world_prompt_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 fn detect_fishing_splash_from_json(raw: &str) -> Result<String, String> {
     use maelstrom_w101::minigame_and_fishing_bridge::{
         detect_fishing_splash, FishingSplashDetectRequest,
@@ -3015,6 +3061,16 @@ mod tests {
             assert!(
                 tap_out.contains("UseTapestryTeleport") && tap_out.contains("Bazaar Tapestry"),
                 "expected Bazaar Tapestry teleport plan: {tap_out}"
+            );
+
+            let prompt_req = CString::new(r#"{"prompt_text":"Press X to Collect Amber"}"#).unwrap();
+            let prompt_ptr = maelstrom_classify_world_prompt_json(prompt_req.as_ptr());
+            assert!(!prompt_ptr.is_null());
+            let prompt_out = CStr::from_ptr(prompt_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(prompt_ptr);
+            assert!(
+                prompt_out.contains("ReagentHarvest") && prompt_out.contains("Exotic"),
+                "expected Exotic Amber classification: {prompt_out}"
             );
 
             maelstrom_destroy(h);
