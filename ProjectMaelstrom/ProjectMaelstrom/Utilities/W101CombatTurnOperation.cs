@@ -402,7 +402,7 @@ internal static class W101CombatTurnOperation
                     context.Input!.RequireRecovery("Combat input release is unconfirmed.");
                     throw new InvalidDataException("combat-input-release-unconfirmed");
                 }
-                events.Add(new { kind = "input-receipt", action, receipt });
+                events.Add(new { kind = "input-receipt", action, receipt, releaseConfirmedUtcTicks = runtime.UtcTicks() });
                 if (!double.IsFinite(receipt.TimeMs) || receipt.TimeMs < dispatchedAt || receipt.TimeMs > runtime.Clock())
                 { reason = "combat-receipt-time-invalid"; break; }
                 runner.RecordReceipt(receipt);

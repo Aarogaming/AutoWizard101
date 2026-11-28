@@ -10,12 +10,14 @@ internal static class W101BattleCardReplay
 
     internal static string? Block(JobCardSpec card) =>
         !Directory.Exists(card.Settings?.GetValueOrDefault("recording")) ? "Choose a saved recording folder." :
+        !File.Exists(Path.Combine(card.Settings!["recording"], "combat-turn.json")) &&
         !File.Exists(W101CombatLogReplay.LocalReviewer) ? "The bundled Rust combat reviewer is missing." : null;
 
     internal static PreparedDeckJob Prepare(JobCardSpec card)
     {
         if (Block(card) is { } reason) throw new InvalidOperationException(reason);
         var root = Path.GetFullPath(card.Settings!["recording"]);
+        if (File.Exists(Path.Combine(root, "combat-turn.json"))) return W101RecordedBattleTurn.Prepare(root);
         var reviewer = W101CombatLogReplay.LocalReviewer;
         var pins = new Dictionary<string, string> { [reviewer] = GameExperiments.Digest(reviewer) };
         var windows = new List<string>();
