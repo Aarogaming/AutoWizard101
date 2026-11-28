@@ -206,7 +206,8 @@ public static class W101TelemetryBridge
         int currentRound = 1,
         int? remainingDeckCount = null,
         string? plannedCardType = null,
-        bool useStarterQuiver = false)
+        bool useStarterQuiver = false,
+        object? petState = null)
     {
         ArgumentNullException.ThrowIfNull(player);
         ArgumentNullException.ThrowIfNull(enemies);
@@ -221,6 +222,7 @@ public static class W101TelemetryBridge
             remaining_deck_count = remainingDeckCount,
             planned_card_type = plannedCardType,
             gear_damage_multiplier = Math.Max(0.0, player.GearDamageBonus),
+            pet_state = petState,
             pips = new
             {
                 regular_pips = Math.Max(0, player.NormalPips),

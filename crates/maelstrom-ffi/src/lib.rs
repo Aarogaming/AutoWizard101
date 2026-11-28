@@ -1629,6 +1629,66 @@ pub unsafe extern "C" fn maelstrom_plan_daily_circuit_json(
         .unwrap_or(std::ptr::null_mut())
 }
 
+fn eval_autopilot_tick_from_json(raw: &str) -> Result<String, String> {
+    use maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack;
+    use maelstrom_w101::quest_combat_autopilot::{AutopilotOrchestrator, AutopilotTickRequest};
+    use maelstrom_w101::world_topology_pack::WorldTopologyPack;
+
+    let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "request must be a JSON object".to_string())?;
+
+    let mut knowledge = CombatKnowledgePack::w101_default();
+    if let Some(kp_val) = obj.get("knowledge_pack").filter(|v| !v.is_null()) {
+        if !kp_val.as_str().is_some_and(|s| s.trim().is_empty()) {
+            let overlay = parse_knowledge_pack_value(kp_val)?;
+            knowledge.merge(overlay);
+        }
+    }
+
+    let mut topology = WorldTopologyPack::w101_default();
+    if let Some(tp_val) = obj.get("topology_pack").filter(|v| !v.is_null()) {
+        if !tp_val.as_str().is_some_and(|s| s.trim().is_empty()) {
+            let overlay = parse_world_topology_value(tp_val)?;
+            topology.merge(overlay);
+        }
+    }
+
+    let req: AutopilotTickRequest = if let Some(inner) = obj.get("request") {
+        serde_json::from_value(inner.clone()).map_err(|e| e.to_string())?
+    } else {
+        serde_json::from_value(val).map_err(|e| e.to_string())?
+    };
+
+    let decision = AutopilotOrchestrator::evaluate_tick(&req, &knowledge, &topology);
+    serde_json::to_string(&decision).map_err(|e| e.to_string())
+}
+
+/// Evaluates a unified closed-loop Quest + Auto-Battle + Dungeon + Field Pickup + Side-Activity
+/// tick via `AutopilotOrchestrator` over JSON (free with `maelstrom_free_string`).
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_evaluate_autopilot_tick_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    if request_json.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(raw) = CStr::from_ptr(request_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let json = match eval_autopilot_tick_from_json(raw) {
+        Ok(out) => out,
+        Err(err) => format!(r#"{{"error":"{}"}}"#, err.replace('"', "'")),
+    };
+    CString::new(json)
+        .map(|c| c.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
 fn detect_fishing_splash_from_json(raw: &str) -> Result<String, String> {
     use maelstrom_w101::minigame_and_fishing_bridge::{
         detect_fishing_splash, FishingSplashDetectRequest,
@@ -2770,6 +2830,28 @@ mod tests {
                     && circuit_out.contains("EquipEnergyGearBeforeLogout")
                     && circuit_out.contains("\"total_amber_to_bank\":10"),
                 "expected full daily circuit actions: {circuit_out}"
+            );
+
+            // Unified closed-loop Quest + Auto-Battle + Field Pickup Autopilot FFI export
+            let autopilot_req = serde_json::json!({
+                "snapshot": {
+                    "wizard_level": 32,
+                    "wizard_school": "Fire",
+                    "current_zone": "WATERWORKS",
+                    "quest_tracker_line": "Defeat Luska Charmbeak in Waterworks",
+                    "active_boss_name": "Luska Charmbeak",
+                    "active_deck_tag": "MobAoE",
+                    "is_safe_from_mobs": true
+                }
+            });
+            let auto_cstr = CString::new(autopilot_req.to_string()).unwrap();
+            let auto_ptr = maelstrom_evaluate_autopilot_tick_json(auto_cstr.as_ptr());
+            assert!(!auto_ptr.is_null());
+            let auto_out = CStr::from_ptr(auto_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(auto_ptr);
+            assert!(
+                auto_out.contains("SwapDeckProfile") && auto_out.contains("BossFeint"),
+                "expected AutopilotOrchestrator BossFeint counter-deck swap: {auto_out}"
             );
 
             maelstrom_destroy(h);

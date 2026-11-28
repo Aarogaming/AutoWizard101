@@ -281,6 +281,10 @@ internal sealed class MaelstromCapabilityRouter
             (req, borrow, _, _) => Task.FromResult(RoutePlanDailyCircuit(req, borrow)));
 
         Registry.Register(
+            new("autopilot.evaluate-tick", "Progression", false, "Evaluate closed-loop Quest, Auto-Battle, Dungeon, Reagent, Cantrip, and Side-Activity tick via Rust AutopilotOrchestrator FFI."),
+            (req, borrow, _, _) => Task.FromResult(RouteEvaluateAutopilotTick(req, borrow)));
+
+        Registry.Register(
             new("fishing.detect-splash", "Minigame", false, "Run Goertzel spectral + RMS fishing bobber splash detection over PCM float32 audio samples via Rust FFI."),
             (req, borrow, _, _) => Task.FromResult(RouteDetectFishingSplash(req, borrow)));
 
@@ -769,6 +773,27 @@ internal sealed class MaelstromCapabilityRouter
             });
         }
         return new(ok, req.Capability, ok ? "planned-daily-circuit" : "daily-circuit-plan-failed", _hub.Borrow(), planJson);
+    }
+
+    private CapabilityOutcome RouteEvaluateAutopilotTick(CapabilityRequest req, DataBorrow borrow)
+    {
+        if (string.IsNullOrWhiteSpace(req.CombatTurnRequestJson))
+            return new(false, req.Capability, "missing-autopilot-tick-request-json", borrow);
+
+        string payload = EnrichNavigationRequestWithTopology(req.CombatTurnRequestJson, borrow, req.WorldTopologyJson);
+        string decJson = MaelstromRustBridge.EvaluateAutopilotTickJson(payload);
+        bool ok = !string.IsNullOrWhiteSpace(decJson) && !decJson.Contains("\"error\"", StringComparison.Ordinal);
+        if (ok)
+        {
+            _hub.PublishActions(a => a with
+            {
+                LastReceiptAction = req.Capability,
+                LastReceiptAccepted = true,
+                LastReceiptReleased = true,
+                LastReceiptSummary = "evaluated-autopilot-tick",
+            });
+        }
+        return new(ok, req.Capability, ok ? "evaluated-autopilot-tick" : "autopilot-tick-eval-failed", _hub.Borrow(), decJson);
     }
 
     private CapabilityOutcome RouteDetectFishingSplash(CapabilityRequest req, DataBorrow borrow)

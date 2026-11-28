@@ -48,6 +48,7 @@ pub mod pet_and_cantrip_arbiter;
 pub mod pet_pavilion_orchestrator;
 pub mod player_mimicry_card_synthesizer;
 pub mod progression_supervisor;
+pub mod quest_combat_autopilot;
 pub mod quest_domain;
 pub mod quest_interpreter;
 pub mod quest_objective_executor;
@@ -139,6 +140,10 @@ pub use pet_pavilion_orchestrator::{
     DanceArrow, PetPavilionConfig, PetPavilionOrchestrator, PetSnack, PetStatType,
     PetTrainingOrchestratorStep, PetTrainingPhase, PetTrainingStepReceipt, SnackAffinity,
     SnackFeedingPolicy,
+};
+pub use quest_combat_autopilot::{
+    AutopilotDecision, AutopilotOrchestrator, AutopilotPolicy, AutopilotStateSnapshot,
+    AutopilotTickAction, AutopilotTickRequest, NearbyCantripChest, NearbyWorldCollectible,
 };
 pub use quest_interpreter::{
     DialogueState, DialogueStateMachine, QuestAcceptPolicy, QuestArchetype, W101QuestFact,
