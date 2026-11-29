@@ -19,17 +19,23 @@ jobs:
         with:
           dotnet-version: 9.0.x
 
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Build native FFI DLL
+        run: cargo build --release --locked -p maelstrom-ffi
+
       - name: Restore
         run: dotnet restore ProjectMaelstrom/ProjectMaelstrom.sln
 
-      - name: Build
-        run: dotnet build ProjectMaelstrom/ProjectMaelstrom.sln -c Debug --no-restore
+      - name: Build (Release, warnings as errors)
+        run: dotnet build ProjectMaelstrom/ProjectMaelstrom.sln -c Release --no-restore -warnaserror
 
-      - name: Test
-        run: dotnet test ProjectMaelstrom/ProjectMaelstrom.sln -c Debug --no-build --verbosity normal
+      - name: Test (Release)
+        run: dotnet test ProjectMaelstrom/ProjectMaelstrom.sln -c Release --no-build --verbosity normal
 
-      - name: Installer tests
-        run: dotnet test Installer.Tests/Installer.Tests.csproj -c Debug --verbosity normal
+      - name: Installer tests (Release, warnings as errors)
+        run: dotnet test Installer.Tests/Installer.Tests.csproj -c Release -warnaserror --verbosity normal
 
       - name: Toolkit selftest
         run: dotnet run --project MaelstromToolkit/MaelstromToolkit.csproj -- selftest
@@ -53,6 +59,12 @@ jobs:
 
       - name: Text encoding gate
         run: python tools/check_text_encoding.py --quiet
+
+      - name: Python syntax check
+        run: python -m compileall -q tools
+
+      - name: Secret scan
+        run: pwsh -NoProfile -File scripts/scan_for_secrets.ps1
 
       - name: Python tests
         run: python -m unittest discover -s tools/tests -p "test_*.py"

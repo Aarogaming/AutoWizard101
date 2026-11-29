@@ -127,6 +127,7 @@ namespace ProjectMaelstrom
             ocrSpaceApiKey.Name = "ocrSpaceApiKey";
             ocrSpaceApiKey.Size = new Size(359, 35);
             ocrSpaceApiKey.TabIndex = 1;
+            ocrSpaceApiKey.UseSystemPasswordChar = true;
             // 
             // saveSettingsBtn
             // 
