@@ -181,3 +181,4 @@ Intelligence is allocated as a strict economic hierarchy where novel discoveries
 - **Tier 3 (`2–15 ms`):** Compact Neural Organelles (1–10 MB `Burn`/`ort` Policy-Value nets for *W101* combat, Apache-2.0 `RF-DETR`, GNN nav scorers, Tabular GBDT/`TabPFN`, JEPA).
 - **Tier 4 (`1–3 s`):** Local Multimodal Operator SLM (`3B–9B` fine-tuned on `rmcp` tool schemas) strictly for cold-start onboarding, unseen modal recovery, and offline Foundry synthesis.
 - **3-Wave Execution:** Wave 1 (Tiers 0/1/3-OCR) → Wave 2 (Tier 2 CPU adaptation) → Wave 3 (Ubuntu/RTX `Burn` Offline Gym + Tier 4 Operator SLM).
+- **Force Multipliers Folded In:** **Differential "Ghost Racing" Replay** (`PROP-SCORE-01`), **Active Foveated Capture / Attention Saccades** (`PROP-SENSOR-DEFAULT-01`), **Headless Synthetic UI Fuzzing** (`PROP-INVARIANT-01`), and a ~25-verb **Universal Player Vocabulary** (`PROP-CONTROL-PATTERN-01`).

@@ -65,7 +65,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-SCORE-01 — replay scorecard as advisory gate**
 - Layer: evidence. Extends `tools/replay_scorecard.py` on its isolated branch.
-- Intent: attach as an advisory checker first, with unlabeled cases unscored; no CI/live authority. Add `--ablate <feature>` single-component ablation runs, auto-generated markdown After-Action Reviews (AARs) on watchdog trips, and lightweight **Statistical Process Control (SPC)** drift monitoring (>3σ Calibration Drift Warning on OCR confidence, `FlowROI`, and latency before patches silently break decks).
+- Intent: attach as an advisory checker first, with unlabeled cases unscored; no CI/live authority. Add `--ablate <feature>` single-component ablation runs, **Differential "Ghost Racing" Replay** (side-by-side Baseline vs Candidate A/B overlays on the same `MCAP` trace in Studio's viewport and `InputRoll`), auto-generated markdown After-Action Reviews (AARs) on watchdog trips, and lightweight **Statistical Process Control (SPC)** drift monitoring (>3σ Calibration Drift Warning on OCR confidence, `FlowROI`, and latency before patches silently break decks).
 - Evidence gate: labeled coverage rules; no unlabeled report passes as scored.
 - Duplication: overlaps `PROP-WATCHDOG-01` evidence gates; keep scorecard as measurement, watchdog as runtime.
 - Status: proposed.
@@ -100,7 +100,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-SENSOR-DEFAULT-01 — default OCR and template-match readers in `GameAdapterSkeleton`**
 - Layer: perception / adapter. Extends `GameAdapterSkeleton.cs`, `MaelstromRustBridge.cs` (`TryFindTemplateBgra`), local Windows OCR, and `ort` (ONNX Runtime already in Cargo workspace).
-- Intent: wire local Windows OCR, optional classic PaddleOCR (`PP-OCRv5` via Rust `ort` on cropped `MaelstromRoiSpec` regions), and `MaelstromRustBridge.TryFindTemplateBgra` as default readers for `ocr_region` and `template_match` in `GameAdapterSkeleton.EvaluateFrame`, so adapters need zero custom C# sensor code.
+- Intent: wire local Windows OCR, optional classic PaddleOCR (`PP-OCRv5` via Rust `ort` on cropped `MaelstromRoiSpec` regions), and `MaelstromRustBridge.TryFindTemplateBgra` as default readers for `ocr_region` and `template_match` in `GameAdapterSkeleton.EvaluateFrame`, so adapters need zero custom C# sensor code. Add **Active Foveated Capture ("Attention Saccades")**: run low-res peripheral `FlowROI`/`pHash` at 60 Hz and only crop/run high-res OCR or `RF-DETR` on the 2–3 ROIs that changed or are referenced by the active Card's Contacts/Postconditions.
 - Evidence gate: offline PNG fixture tests for `bar_gauge`, `ocr_region`, and `template_match` across `minecraft-gui` and `height-ratio` scales.
 - Duplication: reuses `MaelstromRustBridge.TryFindTemplateBgra` and `MaelstromDesktopSensors`; do not add a second OCR/template engine.
 - Status: proposed; `PP-OCRv5` model weights require separate approval.
@@ -205,7 +205,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-INVARIANT-01 — property-based invariant fuzzing, perturbation replay & Live Gremlin HIL**
 - Layer: verification. Extends `crates/maelstrom-core`, `MaelstromNavigation`, `tools/replay_scorecard.py`, and `--replay-routine`.
-- Intent: combine `proptest` (Rust, dev-dependency) and `Hypothesis` (Python) offline perturbation replay (dropped frames, brightness shifts, latency spikes on golden traces) with a toggleable, **sandbox-only Live Gremlin** I/O middleware (injecting dropped frames, 120 ms input jitter, 25° camera bumps, and synthetic popups during *DodgeTheCreeps*/*Minecraft* runs) to prove `DriveSupervisor` and `CardWatchdog` recover on demand.
+- Intent: combine `proptest` (Rust, dev-dependency) and `Hypothesis` (Python) offline perturbation replay (dropped frames, brightness shifts, latency spikes on golden traces), a **Headless Synthetic UI Fuzzer** (rendering mock UIs in Rust that mutate DPI `100%→150%`, aspect ratios `16:9→21:9→4:3`, red vignettes, popups, and ±3 px layout drift at 10k UI transactions/min in CI without launching a game), and a toggleable, **sandbox-only Live Gremlin** I/O middleware (injecting dropped frames, 120 ms input jitter, 25° camera bumps, and synthetic popups during *DodgeTheCreeps*/*Minecraft* runs) to prove `DriveSupervisor` and `CardWatchdog` recover on demand.
 - Evidence gate: invariant properties pass across randomized seeds and perturbed golden traces; dev/test dependencies only.
 - Duplication: complements `PROP-SCORE-01` (advisory scorecard) and `PROP-WATCHDOG-01` (runtime limits).
 - Status: proposed; dev-dependency approval needed if adding `proptest` / `hypothesis`.
@@ -373,7 +373,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-CONTROL-PATTERN-01 — UIA / OPC-UA unified Control Patterns & ISA-88 Recipe separation**
 - Layer: adapter / UI contract. Extends `GameAdapterSkeleton.cs`, `MaelstromRoiSpec`, `PROP-UIA-DESKTOP-01`, and `PROP-UI-TX-01`.
-- Intent: attach semantic contracts (`AutomationML`/`AAS`: meaning, valid range, update rate, dependent cards) to every `MaelstromRoiSpec` and unify desktop UIA and game pixel/audio surfaces behind 6 abstract **Control Patterns** (`Invoke`, `Toggle`, `Value`, `RangeValue`, `Selection`, `Scroll`) plus `ISA-88` Recipe-vs-Equipment separation so identical `SubDeck` procedures run unchanged across Win32 UIA apps and 3D games.
+- Intent: attach semantic contracts (`AutomationML`/`AAS`: meaning, valid range, update rate, dependent cards) to every `MaelstromRoiSpec`, unify desktop UIA and game pixel/audio surfaces behind 6 abstract **Control Patterns** (`Invoke`, `Toggle`, `Value`, `RangeValue`, `Selection`, `Scroll`) plus `ISA-88` Recipe-vs-Equipment separation, and standardize a ~25-verb **Universal Player Vocabulary** (`Interact`, `ConfirmModal`, `CancelModal`, `Loot`, `HealSelf`, `Dodge`, `OpenInventory`, `MoveTo`, `LookAt`, `ToggleMap`, etc.) so identical `SubDeck` procedures transfer directly across Win32 UIA apps, *Skyrim*, *FNV*, *Minecraft*, and *W101* by swapping `skeleton_slots`.
 - Evidence gate: identical `SubDeck` recipe executes cleanly against both a Win32 UIA mock and a visual ROI mock via the same Control Pattern trait.
 - Duplication: unifies `PROP-UIA-DESKTOP-01` and `PROP-UI-TX-01` under one interface.
 - Status: proposed.
