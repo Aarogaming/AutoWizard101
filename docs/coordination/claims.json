@@ -5,6 +5,259 @@
   "maintained_by": "coordinator",
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
+    {"task_id":"W101-ADVISORY-WATCH-10","workstream_id":"CORE-TRANSITIONS","owner":"root","state":"released","release_note":"dotnet test exit code 0, 24 checks at .local/coach-watch/watch.trx. Live host waiting with casting disabled.","owned_paths":["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101AdvisoryWatch.cs","ProjectMaelstrom/ProjectMaelstrom.Tests/AdvisoryWatchTests.cs"],"notes":"Read-only host observation, source labels and advisory-only Rust planning. Existing host ownership."},
+    {"task_id":"CORE-OFFLINE-ADAPTER-09","workstream_id":"CORE-TRANSITIONS","owner":"root","state":"released","release_note":"dotnet test exit code 0: two pipe replays. Two executable runs verified one receipt each in .local/host-qualification-9c99987a7eb741c795ca50acb3d05928.","owned_paths":["ProjectMaelstrom/ProjectMaelstrom/Utilities/FileWorkspaceAdapter.cs","ProjectMaelstrom/ProjectMaelstrom.Tests/FileWorkspaceHostTests.cs"],"notes":"Explicit saved-pack offline host startup, production disk-backed Save and Export, normal API receipts. Host and harness edits coordinated in this worktree."},
+    {"task_id":"CORE-PACK-VERSION-08","workstream_id":"CORE-TRANSITIONS","owner":"root","state":"released","release_note":"dotnet test exit code 0: five pack checks in .local/refresh-binding-replay/pack-version.trx.","owned_paths":["ProjectMaelstrom/ProjectMaelstrom/Onboarding/OnboardingRegistry.cs","ProjectMaelstrom/ProjectMaelstrom.Tests/PackReaderContractTests.cs"],"notes":"Check pack schema before restoring versioned observations and anchors."},
+    {"task_id":"CORE-PACK-READERS-07","workstream_id":"CORE-TRANSITIONS","owner":"root","state":"released","release_note":"dotnet test exit code 0, two offline pack checks in .local/refresh-binding-replay/pack-readers.trx.","owned_paths":["ProjectMaelstrom/ProjectMaelstrom/Onboarding/OnboardingRegistry.cs","ProjectMaelstrom/ProjectMaelstrom.Tests/PackReaderContractTests.cs"],"notes":"Persist and resolve pack reader requirements before loading; router under existing root claim."},
+    {"task_id":"CORE-HOST-READERS-06","workstream_id":"CORE-TRANSITIONS","owner":"root","state":"released","release_note":"dotnet test exit code 0, 67 offline checks in .local/refresh-binding-replay/host-readers.trx.","owned_paths":["ProjectMaelstrom/ProjectMaelstrom/Routing/MaelstromCapabilityRouter.cs","ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckHost.cs","ProjectMaelstrom/ProjectMaelstrom.Tests/MultiProviderRefreshTests.cs"],"notes":"Use host capability registry for ordinary adapter reader registration and replay the scheduler."},
+    {"task_id":"CORE-MULTI-FACT-05","workstream_id":"CORE-TRANSITIONS","owner":"root","state":"released","release_note":"dotnet test exit code 0, 13 offline checks in .local/refresh-binding-replay/multi.trx.","owned_paths":["ProjectMaelstrom/ProjectMaelstrom/Data/CardFactRefresh.cs","ProjectMaelstrom/ProjectMaelstrom/Data/MaelstromDataHub.cs","ProjectMaelstrom/ProjectMaelstrom.Tests/MultiProviderRefreshTests.cs"],"notes":"Join two adapter replies and replay pause/restart offline."},
+    {"task_id":"CORE-CANCELLED-FACT-04","workstream_id":"CORE-TRANSITIONS","owner":"root","state":"released","release_note":"dotnet test exit code 0, 10 focused checks passed in .local/refresh-binding-replay/restart.trx.","owned_paths":["ProjectMaelstrom/ProjectMaelstrom/Data/CardFactRefresh.cs","ProjectMaelstrom/ProjectMaelstrom.Tests/ScheduledFactRefreshTests.cs"],"notes":"Replay explicit restart after a cancelled provider publishes late."},
+    {"task_id":"CORE-PROVIDER-CHANGE-03","workstream_id":"CORE-TRANSITIONS","owner":"root","state":"released","release_note":"dotnet test exit code 0, 10 focused tests passed. See .local/refresh-binding-replay/continuous-repair.trx.","owned_paths":["ProjectMaelstrom/ProjectMaelstrom/Data/MaelstromDataHub.cs","ProjectMaelstrom/ProjectMaelstrom/Data/CardFactRefresh.cs","ProjectMaelstrom/ProjectMaelstrom.Tests/ScheduledFactRefreshTests.cs"],"notes":"Fence in-flight refresh against provider replacement and replay the reported Save failure."},
+    {"task_id":"CORE-SCHEDULER-REFRESH-02","workstream_id":"CORE-TRANSITIONS","owner":"root","state":"released","release_note":"dotnet test exit code 0: 109 scheduler, host and adapter checks. See .local/desktop-decision-replay/scheduler-refresh.trx.","owned_paths":["ProjectMaelstrom/ProjectMaelstrom/Data/CardFactRefresh.cs","ProjectMaelstrom/ProjectMaelstrom.Tests/ScheduledFactRefreshTests.cs"],"notes":"Use existing root JobDeck.cs ownership. Verify normal Start, cancellation, pause and two adapter bindings offline."},
+    {"task_id":"CORE-DESKTOP-REFRESH-01","workstream_id":"CORE-TRANSITIONS","owner":"root","state":"released","release_note":"dotnet test exit code 0: 41 desktop Save refresh and job-deck tests; .local/desktop-decision-replay/refresh.trx.","owned_paths":["ProjectMaelstrom/ProjectMaelstrom/Data/CardFactRefresh.cs","ProjectMaelstrom/ProjectMaelstrom.Tests/DesktopSaveRefreshTests.cs"],"notes":"Reuse root JobDeck.cs ownership for pinned selection. Offline provider refresh and Save replay."},
+    {
+      "task_id": "MAELSTROM-DECISION-PERFORMANCE-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 3000 deck previews, 5000 native policy calls, and 390 timed combat replays. Timing and differing committed/research choices in docs/coordination/results/MAELSTROM-PROJECT-PERFORMANCE-20261128.md.",
+      "owned_paths": ["docs/coordination/results/MAELSTROM-PROJECT-PERFORMANCE-20261128.md"],
+      "notes": "Time native job-card eligibility, Rust priority arbitration and committed versus offline historical-loss combat reasoning; explain selection and recovery using actual callers. Offline report supplement."
+    },
+    {
+      "task_id": "W101-AUTOPILOT-POTION-OUTCOME-01",
+      "workstream_id": "W101-QUESTS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 80 scoped native checks, 56 staged resource comparisons and both read-only party reviews. See docs/coordination/results/W101-AUTOPILOT-POTION-OUTCOME-01.md. Isolated integration branch only.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101QuestPotionRecovery.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101AutopilotOperation.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101WholeGameConductor.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionStepDispatcher.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101QuestPotionRecoveryTests.cs", "docs/coordination/results/W101-AUTOPILOT-POTION-OUTCOME-01.md"],
+      "notes": "Qualify the shared quest and dungeon potion action through the whole-game composer on an isolated integration branch using the existing Rust planner, scheduler and synthetic post-dispatch evidence. No live use."
+    },
+    {
+      "task_id": "MAELSTROM-PROJECT-PERFORMANCE-20261128",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 96 timed party reviews, 4400 quest decisions, 5000 timed data-hub publications and 24 process resource comparisons. See docs/coordination/results/MAELSTROM-PROJECT-PERFORMANCE-20261128.md.",
+      "owned_paths": ["docs/coordination/results/MAELSTROM-PROJECT-PERFORMANCE-20261128.md"],
+      "notes": "Project-wide offline performance and readiness audit with measured scheduler, reviewer, quest evaluator and data hub costs, historical receipts and integration comparison. No client interaction or install."
+    },
+    {
+      "task_id": "W101-COMBAT-TARGET-REACQUIRE-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 143 focused scheduler checks and two archived party reviews. Six regressions failed before the change. See docs/coordination/results/W101-COMBAT-TARGET-REACQUIRE-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatTurnOperation.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatTurnOperationTests.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatBattleOperationTests.cs", "docs/coordination/results/W101-COMBAT-TARGET-REACQUIRE-01.md"],
+      "notes": "Replay temporary target-control loss after selection using the Night Orb and raid recommendations. Preserve the selected card, independent outcome evidence, scope and existing turn budgets. Offline only."
+    },
+    {
+      "task_id": "W101-QUEST-POTION-OUTCOME-01",
+      "workstream_id": "W101-QUESTS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 181 Release checks, 56 staged comparisons on seven owner-qualified recordings, and two archived party hands. See docs/coordination/results/W101-QUEST-POTION-OUTCOME-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionStepDispatcher.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionConductorOperation.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveProgressionBindings.cs", "ProjectMaelstrom/ProjectMaelstrom/Data/MaelstromDataHubObservationPump.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101PotionsEvidence.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101QuestPotionRecoveryTests.cs", "docs/coordination/results/W101-QUEST-POTION-OUTCOME-01.md"],
+      "notes": "Use root's UI-DTO-GENERATOR-TESTS-01 for the host handoff. Verify stock and restored vitals through saved observations and the existing scheduler after a single quest or dungeon flask click. Keep live play untouched."
+    },
+    {
+      "task_id": "W101-QUEST-DUEL-EXIT-ORDER-01",
+      "workstream_id": "W101-QUESTS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 242 offline progression comparisons, 199 native checks and two archived party coach reviews. See docs/coordination/results/W101-QUEST-DUEL-EXIT-ORDER-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionConductorOperation.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionStepDispatcher.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveProgressionBindings.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatBattleOperation.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatTurnOperation.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatExitOrderingTests.cs", "docs/coordination/results/W101-QUEST-DUEL-EXIT-ORDER-01.md"],
+      "notes": "Use root's CAPABILITY-GROUNDING-SAFETY-01 for the shared hub. Replay observed exits with delayed combat tags and empty animation frames, exercise scheduler and Rust decisions, preserve independent journal credit. Offline only."
+    },
+    {
+      "task_id": "W101-QUEST-RESOURCE-OWNER-01",
+      "workstream_id": "W101-QUESTS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 176 switch-sequence decisions, two retained party-coach reports, a 224-case holdout, seven Rust and 69 native checks. See docs/coordination/results/W101-QUEST-RESOURCE-OWNER-01.md.",
+      "owned_paths": ["crates/maelstrom-w101/src/progression_supervisor.rs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionConductorOperation.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveProgressionBindings.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101WizardFactsTests.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ProgressionVitalsTests.cs", "docs/coordination/results/W101-QUEST-RESOURCE-OWNER-01.md"],
+      "notes": "Use the existing root data hub claim for identity changes. Exercise a same-name wizard switch with a sparse journal, potion recovery and an active duel using the offline Rust evaluator and scheduler."
+    },
+    {
+      "task_id": "W101-QUEST-VITAL-UNITS-01",
+      "workstream_id": "W101-QUESTS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 224 archived and staged offline comparisons and 48 focused native tests, including the scheduled handoff from an active duel to recovery. See docs/coordination/results/W101-QUEST-VITAL-UNITS-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionConductorOperation.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ProgressionVitalsTests.cs", "docs/coordination/results/W101-QUEST-VITAL-UNITS-01.md"],
+      "notes": "Use root's CAPABILITY-GROUNDING-SAFETY-01 claim for the data hub. Test how per-cent and ratio inputs and partial bottle charge reach the Rust quest planner, navigation and party handoff in offline rehearsal."
+    },
+    {
+      "task_id": "W101-PARTY-ART-SLOT-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 22 scheduled comparisons on eight source frames, 48 roster permutations and 73 focused native tests. The two seven-card raid reviews recovered the disabled Fire Dragon and selected a different playable spell. See docs/coordination/results/W101-PARTY-ART-SLOT-01.md.",
+      "owned_paths": ["docs/coordination/results/W101-PARTY-ART-SLOT-01.md"],
+      "notes": "Reuse root's W101-COMBAT-HOVER-ADVISORY-01 binding, placement and test paths and VISION-HAND-ART-01 for the bounded artwork search. Recover a single interior card in recorded planning hands using measured boundaries, independent same-image art and backend identity. Verify saved raid, Night Orb and negative controls via offline Combat Review."
+    },
+    {
+      "task_id": "W101-PARTY-HAND-CONTINUITY-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 108 scheduled stress cases, 12 archived reports, the Twoface holdout, four staged quest handoffs, 73 Rust tests and 63 native tests. See docs/coordination/results/W101-PARTY-HAND-CONTINUITY-01.md.",
+      "owned_paths": ["crates/maelstrom-fallback/src/bin/combat_log/party.rs", "docs/coordination/results/W101-PARTY-HAND-CONTINUITY-01.md"],
+      "notes": "Reuse root's BATTLE-PREDICTION-01 ownership for maelstrom-combat-log.rs. Cross-check any supplied saved hand even when the backend provides a round. Compare same-duel mixed raid frames, Night Orb, earlier saved formats, and missing-round recovery through the offline scheduler and Rust coach. No live work."
+    },
+    {
+      "task_id": "W101-RECORDED-HOVER-ENTRY-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 44 focused native tests, all four saved fights, menu/loading and scale controls, two scheduled Rust coach comparisons, scoped formatting and analyzers. See docs/coordination/results/W101-RECORDED-HOVER-ENTRY-01.md.",
+      "owned_paths": ["docs/coordination/results/W101-RECORDED-HOVER-ENTRY-01.md", "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/Combat/planning-clock-and-footers.png"],
+      "notes": "Reuse root's W101-AUTOMATIC-COMBAT-RECORDER-01 and W101-COMBAT-HOVER-ADVISORY-01 ownership for the recorder, its tests and shared glyph/hand readers. Rehearse entry on saved hover-obscured planning hands, animation, menus and verified exits. Offline only."
+    },
+    {
+      "task_id": "W101-RECORDED-EXIT-HUD-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for the four-clip boundary check, three measured-clock holdouts, loading interruption, four counterexamples, two scheduled party reviews, 61 focused native tests and scoped formatting. See docs/coordination/results/W101-RECORDED-EXIT-HUD-01.md.",
+      "owned_paths": ["docs/coordination/results/W101-RECORDED-EXIT-HUD-01.md"],
+      "notes": "Use root's W101-AUTOMATIC-COMBAT-RECORDER-01 ownership for W101CombatRecordingCues.cs and W101AutomaticCombatRecordingTests.cs. Qualify overworld recognition on encoded frames and rehearse the existing recorder through exit, with combat/loading negatives and separate saved holdouts. Offline only."
+    },
+    {
+      "task_id": "W101-RECORDED-COMBAT-PANELS-01",
+      "workstream_id": "W101-QUESTS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 127 focused native tests, 623 source-matched tree imports, the quest evaluator, two offline party reviews and scoped formatting. Evidence in docs/coordination/results/W101-RECORDED-COMBAT-PANELS-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101RecordedFacts.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101RecordedCombatPanelTests.cs", "docs/coordination/results/W101-RECORDED-COMBAT-PANELS-01.md"],
+      "notes": "Retain structural combat-panel evidence in the teaching importer. Reuse root's OFFLINE-UI-PIN-01 and CAPABILITY-GROUNDING-SAFETY-01 for shared validation and hub projection. Verify Twoface import, animation/exit semantics, Rust progression and saved party reviews offline."
+    },
+    {
+      "task_id": "W101-SECOND-ENCOUNTER-JOURNAL-01",
+      "workstream_id": "W101-QUESTS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 61 native checks, 1,246 recorded-frame handoff decisions, two unchanged read-only Rust coach reviews and scoped formatting. See docs/coordination/results/W101-SECOND-ENCOUNTER-JOURNAL-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionConductorOperation.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101SecondEncounterJournalTests.cs", "docs/coordination/results/W101-SECOND-ENCOUNTER-JOURNAL-01.md"],
+      "notes": "Rehearse a second planning hand and an updated quest objective through the existing progression scheduler and Rust evaluator. Verify waiting during pre-hand animation, ordering of hand evidence, retention of counted journal progress and the handoff after victory. Offline only."
+    },
+    {
+      "task_id": "W101-QUEST-COMBAT-DIALOGUE-01",
+      "workstream_id": "W101-QUESTS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 51 native cases, six Rust progression tests, 72 offline arbitration comparisons and three scheduled saved party reviews. Scoped native formatting passed. Pre-existing Rust lint errors are documented. See docs/coordination/results/W101-QUEST-COMBAT-DIALOGUE-01.md.",
+      "owned_paths": ["crates/maelstrom-w101/src/progression_supervisor.rs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionConductorOperation.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionStepDispatcher.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatDialogueHandoffTests.cs", "docs/coordination/results/W101-QUEST-COMBAT-DIALOGUE-01.md"],
+      "notes": "Replay overlap between dialogue and combat, preserve named tutorial handling and verify fresh dialogue before the quest conductor resumes. Reuse the existing scheduler and Rust evaluator offline."
+    },
+    {
+      "task_id": "W101-PARTY-ROUND-EVIDENCE-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 73 focused Rust tests, 54 scheduled party comparisons, the native Release build, and the unchanged Twoface replay. Strict Clippy flagged a pre-existing library warning. See docs/coordination/results/W101-PARTY-ROUND-EVIDENCE-01.md.",
+      "owned_paths": ["crates/maelstrom-fallback/src/bin/combat_log/party.rs", "docs/coordination/results/W101-PARTY-ROUND-EVIDENCE-01.md"],
+      "notes": "Use existing root BATTLE-PREDICTION-01 for maelstrom-combat-log.rs. Rehearse missing duel-round fields on the saved Night Orb and raid hand pairs. Recover a missing round only from consistent same-observation hand evidence, retain its provenance, reject conflicts, and keep fully unnumbered hands explicit. Verify through the existing native Combat Review card and unchanged Twoface turn replay. Offline only."
+    },
+    {
+      "task_id": "W101-PARTY-REVIEW-CARD-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 54 focused native tests, seven scheduled party reviews matched against Rust, the unchanged legacy Twoface replay and both scoped format checks. Invalid JSON correctly failed the operation. See docs/coordination/results/W101-PARTY-REVIEW-CARD-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatLogReplay.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/ProgramHarnessRouter.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101PartyReviewCardTests.cs", "docs/coordination/results/W101-PARTY-REVIEW-CARD-01.md"],
+      "notes": "Use root's W101-GOAL-CARDS-01 ownership for JobDeckRoutines.cs and docs/JOB_DECK.md. Route the saved party-hand triplet through the existing Combat Review card, deck scheduler and bundled Rust coach. Verify ranked and waiting results on Night Orb and raid recordings, input pins and old turn replay. Offline only."
+    },
+    {
+      "task_id": "W101-PARTY-HEAL-SETUP-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 72 focused tests, 51 paired party replays, two prior regression matrices and a scheduled solo replay. See docs/coordination/results/W101-PARTY-HEAL-SETUP-01.md.",
+      "owned_paths": ["crates/maelstrom-fallback/src/bin/combat_log/party.rs", "docs/coordination/results/W101-PARTY-HEAL-SETUP-01.md"],
+      "notes": "Use existing root ownership of the Rust evaluator, coach and coach tests. Compare confirmed ally heals with pure blade/trap setup at emergency health or under pip pressure, using saved Night Orb and raid hands. Rehearse false positives, forced turns, self recovery, immediate attacks and thresholds offline. No game access."
+    },
+    {
+      "task_id": "W101-PARTY-HEAL-ON-PASS-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for the 36-case identity replay and 48-case health replay. All previously selected casts were preserved. See docs/coordination/results/W101-PARTY-HEAL-ON-PASS-01.md.",
+      "owned_paths": ["crates/maelstrom-fallback/src/bin/combat_log/party.rs", "docs/coordination/results/W101-PARTY-HEAL-ON-PASS-01.md"],
+      "notes": "Use root's existing coach, evaluator and combat-log ownership. Rank qualified single-ally heals against a voluntary pass in saved party hands. Verify the unchanged Night Orb choice, target identity under perturbation and preservation of caster decisions, with no game access."
+    },
+    {
+      "task_id": "W101-PARTY-FRIENDLY-HEAL-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 36 offline party-hand comparisons and 65 focused Rust tests. The saved raid projected 860 HP for the teammate and zero for Luke. See docs/coordination/results/W101-PARTY-FRIENDLY-HEAL-01.md.",
+      "owned_paths": ["crates/maelstrom-fallback/src/bin/combat_log/party.rs", "docs/coordination/results/W101-PARTY-FRIENDLY-HEAL-01.md"],
+      "notes": "Use the existing BATTLE-PREDICTION-01 root ownership of maelstrom-combat-log.rs. Replay immediate friendly healing against Night Orb and the raid holdout, cross-check current participant controls where available and keep every branch advisory. No game access."
+    },
+    {
+      "task_id": "W101-UNRESOLVED-QUEST-01",
+      "workstream_id": "W101-QUESTS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 95 native and 195 Rust tests. The scheduler waited on all three Firebrand Orb observations among 44 saved rows; the inert run resumed on a fresh supported objective. See docs/coordination/results/W101-UNRESOLVED-QUEST-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101QuestIntent.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/QuestExecutionEngine.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionConductorOperation.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101RescueObjectiveTests.cs", "crates/maelstrom-w101/src/quest_interpreter.rs", "crates/maelstrom-w101/src/progression_supervisor.rs", "docs/coordination/results/W101-UNRESOLVED-QUEST-01.md"],
+      "notes": "Replay the Firebrand Orb tracker through the native adapter and Rust progression. Keep a named but unbound interaction pending while observing the journal, including the route lookup under root's existing NAV-RUST-CORE-01 claim. Exercise combat precedence and resume with an inert scheduler. Offline only."
+    },
+    {
+      "task_id": "W101-QUEST-COMBAT-TARGET-01",
+      "workstream_id": "W101-QUESTS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 85 native and 194 Rust tests. Offline replay corrected all three Detolli targeting decisions among 44 observations. See docs/coordination/results/W101-QUEST-COMBAT-TARGET-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionConductorOperation.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101DefeatCollectJournalTests.cs", "crates/maelstrom-w101/src/quest_interpreter.rs", "crates/maelstrom-w101/src/progression_supervisor.rs", "crates/maelstrom-w101/src/quest_objective_executor.rs", "crates/maelstrom-w101/src/deck_profile_manager.rs", "docs/coordination/results/W101-QUEST-COMBAT-TARGET-01.md"],
+      "notes": "Replay the recorded Detolli journal through the normal progression and navigation request. Reuse root-owned NAV-RUST-CORE-01 for the route synthesizer lookup. Keep the item distinct from the opponent and test the scheduler's post-battle journal check. Offline only."
+    },
+    {
+      "task_id": "W101-HARBOR-OBJECT-JOURNAL-01",
+      "workstream_id": "W101-QUESTS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 108 native and 193 Rust tests. The archived Harbor recording reproduced 18 corrected crate projections in 229 observations. See docs/coordination/results/W101-HARBOR-OBJECT-JOURNAL-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101QuestIntent.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/QuestExecutionEngine.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionConductorOperation.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101HarborObjectJournalTests.cs", "crates/maelstrom-w101/src/quest_interpreter.rs", "crates/maelstrom-w101/src/progression_supervisor.rs", "docs/coordination/results/W101-HARBOR-OBJECT-JOURNAL-01.md"],
+      "notes": "Replay Harbor's Red Rosa and Dump objectives from the archived tracker through the normal data service and Rust progression evaluator. Preserve object identity and counted completion. Offline only."
+    },
+    {
+      "task_id": "W101-OBSERVED-HEAL-COST-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "62 focused Rust tests passed with exit code 0. The 48-case offline party rehearsal changed four near-full-health recommendations and retained all three recorded baselines. See docs/coordination/results/W101-OBSERVED-HEAL-COST-01.md.",
+      "owned_paths": ["docs/coordination/results/W101-OBSERVED-HEAL-COST-01.md"],
+      "notes": "Use root's existing evaluator, evaluator test and combat-log claims to distinguish unpriced observed spells from verified free spells. Offline party raid and Night Orb rehearsal, focused Rust tests and normal repository gates."
+    },
+    {
+      "task_id": "W101-REFILL-LOCAL-TRAVEL-01",
+      "workstream_id": "W101-NAVIGATION",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Exit code 0 for 111 targeted Travel and CLI tests. Live named-walk selected the measured final leg, moved 32.8 planar units and observed the Mini Game Sigil. Its terminal Idle recheck was inconclusive. See docs/coordination/results/W101-REFILL-LOCAL-TRAVEL-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101TravelCard.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromCli.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveBattleReturn.cs", "docs/coordination/results/W101-REFILL-LOCAL-TRAVEL-01.md"],
+      "notes": "Route local walking selections through the same factory for CLI and JobDeckHost. Host and existing travel tests coordinated under root's existing claims."
+    },
+    {
+      "task_id": "W101-BATTLE-CYCLE-JOURNAL-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Offline Battle card exit code 0 on all 130 Twoface samples. The 18 samples of the stalled utility hand identified the same duplicate; 112 cast proposals retained their instance and target. Both Night Orb checks passed. See docs/coordination/results/W101-BATTLE-CYCLE-JOURNAL-01.md.",
+      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveBattlePlanning.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionConductorOperation.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101BattleCycleJournalTests.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/Combat/twoface-utility-hand.json", "docs/coordination/results/W101-BATTLE-CYCLE-JOURNAL-01.md"],
+      "notes": "Reuse root's existing Battle reader and Battle replay claims for their call sites. Offline duplicate utility card rehearsal and post-battle journal ordering. Holdout and regression checks on this worktree."
+    },
+    {
+      "task_id": "W101-BATTLE-STALL-REHEARSAL-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Offline Battle card exit code 0 on 130 Twoface planning observations. The Night Orb same-image and different-image checks passed with the development Rust reviewer. Worktree receipts in .local/battle-stall-rehearsal/20261128T075353Z.",
+      "owned_paths": ["docs/coordination/results/W101-BATTLE-STALL-REHEARSAL-01.md"],
+      "notes": "Trace historical missed turns to timed observations and replay the saved opening of each stall through the offline Battle card and Rust coach, with Night Orb as the party check."
+    },
     {
       "task_id": "CORE-PASSIVE-WAIT-PARITY-01",
       "workstream_id": "CORE-TRANSITIONS",
@@ -7231,8 +7484,10 @@
       "owner": "root",
       "state": "released",
       "owned_paths": [
+        "crates/maelstrom-fallback/src/deck_rehearsal.rs",
         "crates/maelstrom-fallback/src/lib.rs",
-        "crates/maelstrom-fallback/tests/phase2_runner.rs"
+        "crates/maelstrom-fallback/tests/phase2_runner.rs",
+        "docs/ROUTINE_EXECUTION_MODEL.md"
       ],
       "notes": "Resolve shared subdecks by identity, verify nesting, bounded execution and missing targets. Offline runner only.",
       "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
@@ -7928,6 +8183,24 @@
         "docs/coordination/results/W101-NAMED-DUNGEON-ENTRY-01.md"
       ],
       "notes": "Root uses its existing Battle visit claim for the host entry point. Bind the named sigil, landing and duel to the existing Battle operation. Offline replay only."
+    },
+    {
+      "task_id": "CORE-CARD-COMPOSITION-MODEL-01",
+      "workstream_id": "CORE-TRANSITIONS",
+      "owner": "root",
+      "state": "released",
+      "release_note": "Design recorded in docs/ROUTINE_EXECUTION_MODEL.md. `python tools/check_project_board.py --allow-missing-local --strict-claims` returned exit code 0. Both source links resolved. No runtime changes.",
+      "owned_paths": ["docs/ROUTINE_EXECUTION_MODEL.md"],
+      "notes": "Record the owner's reusable card and deck composition contract. Review the Rust SubDeck payload and its fallback runner. Check claims, document links and formatting. Design only."
+    },
+    {
+      "task_id": "CORE-UNIFIED-RUNTIME-AUDIT-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "released",
+      "release_note": "`python tools/check_project_board.py --allow-missing-local --strict-claims` returned exit code 0 in the reporting worktree. Source hashes and all 25 report links checked. Shared integration has five overlap findings and 35 registry violations. Dated report only.",
+      "owned_paths": ["docs/INDEX.md", "docs/MAELSTROM_UNIFIED_REPORT_20261128.md"],
+      "notes": "Consolidate the three owner-supplied audits with the measured performance and card composition evidence. Compare the shared and isolated checkouts, preserve open decisions and verify report references. Offline documentation."
     }
   ]
 }

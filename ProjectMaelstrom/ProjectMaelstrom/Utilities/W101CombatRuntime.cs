@@ -41,6 +41,9 @@ internal static class W101CombatRuntime
     internal static bool ValidReviewCandidates(W101CombatUiContext context) =>
         ValidateFields(context, context.ScreenPrompt is { Mode: W101CombatSelectionPrompt.Choose });
 
+    // A build-bound passive receipt preserves candidate values for comparison with the screen.
+    internal static bool ValidAdvisoryFields(W101CombatUiContext context) => ValidateFields(context, true);
+
     private static bool ValidateFields(W101CombatUiContext context, bool reviewDraft)
     {
         var fields = context.FieldCandidates;

@@ -45,7 +45,8 @@ internal sealed record W101ProgressionStepBindings(
     int MaxDialoguePulses = 16,
     int SigilEntryPolls = 200, // 30 seconds by default, including countdown and loading.
     int PollMilliseconds = 150,
-    Func<string, string, (string ExteriorZone, string Prompt, string InteriorZone)?>? ResolveSigilEntry = null);
+    Func<string, string, (string ExteriorZone, string Prompt, string InteriorZone)?>? ResolveSigilEntry = null,
+    Func<long>? UtcTicks = null);
 
 /// <summary>
 /// Canonical step dispatcher connecting <see cref="W101ProgressionConductorOperation"/>
@@ -56,7 +57,7 @@ internal sealed record W101ProgressionStepBindings(
 /// </summary>
 internal static class W101ProgressionStepDispatcher
 {
-    private static readonly RectangleF DefaultPotionFlaskBounds = new(0.225f, 0.925f, 0.04f, 0.05f);
+    internal const string AwaitPotionBaseline = W101QuestPotionRecovery.AwaitPotionBaseline;
 
     /// <summary>
     /// Builds a complete <see cref="W101ProgressionRuntime"/> backed by <paramref name="bindings"/>.
@@ -118,7 +119,7 @@ internal static class W101ProgressionStepDispatcher
                 return await ExecuteTutorialPromptAsync(context, decision, bindings, Ready, token).ConfigureAwait(false);
 
             case "AdvanceDialogue":
-                return await ExecuteDialogueAdvanceAsync(context, bindings, Ready, token).ConfigureAwait(false);
+                return await ExecuteDialogueAdvanceAsync(context, session, bindings, Ready, token).ConfigureAwait(false);
 
             case "ConsumePotion":
                 return await ExecuteConsumePotionAsync(context, bindings, Ready, token).ConfigureAwait(false);
@@ -187,17 +188,19 @@ internal static class W101ProgressionStepDispatcher
 
     private static async Task<OperationOutcome> ExecuteDialogueAdvanceAsync(
         OperationContext context,
+        W101ProgressionSessionState session,
         W101ProgressionStepBindings bindings,
         Func<bool> ready,
         CancellationToken token)
     {
         int pulses = 0;
+        string targetId = W101QuestStep.TargetBinding(bindings.Target);
         for (int i = 0; i < Math.Max(1, bindings.MaxDialoguePulses); i++)
         {
             var borrow = bindings.BorrowTruth();
-            bool stillOpen = ReadFactBool(borrow, "dialogue") ?? (i == 0);
-            if (!stillOpen && pulses > 0)
-                return OperationOutcome.Completed($"dialogue-cleared-in-{pulses}-pulses");
+            // A fight can start, or the panel can close, between the decision and the next key.
+            if (!W101ProgressionConductorOperation.CanAdvanceDialogue(session, borrow, targetId, DateTime.UtcNow.Ticks))
+                return OperationOutcome.Completed($"dialogue-yielded-after-{pulses}-pulses");
 
             var receipt = await bindings.SendKeyPulse(context, "SPACE", ready, token).ConfigureAwait(false);
             pulses++;
@@ -209,31 +212,17 @@ internal static class W101ProgressionStepDispatcher
             if (!receipt.Accepted)
                 return new OperationOutcome(OperationState.Failed, "dialogue-space-rejected", []);
 
+            session.LastAdvancedDialogueObservationTicks = borrow.LatestFacts!.ObservedUtc.Ticks;
             await bindings.Delay(bindings.PollMilliseconds, token).ConfigureAwait(false);
         }
 
         return OperationOutcome.Completed($"dialogue-advanced-{pulses}-pulses");
     }
 
-    private static async Task<OperationOutcome> ExecuteConsumePotionAsync(
-        OperationContext context,
-        W101ProgressionStepBindings bindings,
-        Func<bool> ready,
-        CancellationToken token)
-    {
-        var rect = bindings.PotionFlaskBounds ?? DefaultPotionFlaskBounds;
-        var receipt = await bindings.ClickControl(context, rect, ready, token).ConfigureAwait(false);
-        if (!receipt.InputReleased)
-        {
-            context.Input!.RequireRecovery("Potion flask click release was not confirmed.");
-            return new OperationOutcome(OperationState.CleanupFailed, "potion-click-release-unconfirmed", []);
-        }
-        if (!receipt.Accepted)
-            return new OperationOutcome(OperationState.Failed, "potion-click-rejected", []);
-
-        await bindings.Delay(bindings.PollMilliseconds, token).ConfigureAwait(false);
-        return OperationOutcome.Completed("potion-flask-consumed");
-    }
+    private static Task<OperationOutcome> ExecuteConsumePotionAsync(OperationContext context,
+        W101ProgressionStepBindings bindings, Func<bool> ready, CancellationToken token) =>
+        W101QuestPotionRecovery.ExecuteAsync(context, bindings.Target, bindings.BorrowTruth, bindings.ClickControl,
+            ready, bindings.Delay, token, bindings.PollMilliseconds, bindings.PotionFlaskBounds, bindings.UtcTicks);
 
     private static async Task<OperationOutcome> ExecuteCombatEncounterAsync(
         OperationContext context,
@@ -247,7 +236,7 @@ internal static class W101ProgressionStepDispatcher
         var battleJob = W101CombatBattleOperation.Prepare(
             bindings.Target,
             enableCombatActions: true,
-            bindings.CombatRuntime);
+            bindings.CombatRuntime with { Hub = bindings.Router?.Hub ?? bindings.CombatRuntime.Hub });
         var battleOutcome = await battleJob.Execute(context, token).ConfigureAwait(false);
 
         if (battleOutcome.State == OperationState.Completed)
@@ -509,9 +498,8 @@ internal static class W101ProgressionStepDispatcher
         var facts = borrow.LatestFacts?.Values;
         double hpRatio = ReadFactRatio(borrow, "health", "health.max", 1.0);
         double manaRatio = ReadFactRatio(borrow, "mana", "mana.max", 1.0);
-        int potions = ReadFactInt(borrow, "potions") ?? 0;
-        bool inCombat = borrow.MetaTags.Any(t => t.Equals("combat", StringComparison.OrdinalIgnoreCase) ||
-                                                 t.Equals("in_combat", StringComparison.OrdinalIgnoreCase));
+        int potions = MaelstromDataHub.ReadUsablePotions(facts) ?? borrow.ResourcesDomain?.Potions ?? 0;
+        bool inCombat = borrow.InCombat;
         bool dialogue = ReadFactBool(borrow, "dialogue") ?? false;
         string? puzzlePrompt = ReadFactString(facts, "dungeon.puzzle_prompt");
         bool freshDungeonFacts = W101ProgressionConductorOperation.FreshTargetFacts(
@@ -586,7 +574,7 @@ internal static class W101ProgressionStepDispatcher
                 return await ExecuteCombatEncounterAsync(context, session, bindings, token).ConfigureAwait(false);
 
             case "AdvanceDungeonDialogue":
-                return await ExecuteDialogueAdvanceAsync(context, bindings, ready, token).ConfigureAwait(false);
+                return await ExecuteDialogueAdvanceAsync(context, session, bindings, ready, token).ConfigureAwait(false);
 
             case "DrinkPotionBeforeRoom":
                 return await ExecuteConsumePotionAsync(context, bindings, ready, token).ConfigureAwait(false);

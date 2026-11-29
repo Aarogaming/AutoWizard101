@@ -1,6 +1,7 @@
 namespace ProjectMaelstrom.Utilities;
 
 internal sealed record W101CombatHandAnchor(string Text, RectangleF Bounds);
+internal enum W101RecordingInstruction { None, SelectionFragment, Recognized }
 
 /// <summary>Glyph masks from the reviewed Night Orb planning frame, normalized
 /// to the capture width used for calibration. Search each mask independently.</summary>
@@ -20,6 +21,10 @@ internal static class W101CombatHandAnchors
 
     // The visible suffix survives a card covering the left side of the enchantment instruction.
     private static readonly Glyph Enchant = new(109, 13, true, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAABAAQAAAAgAAAAEAAAIAAAAIAAAY8BvznHHCe8xj3/jjnASKJkAQB2xqWZImSZBlAIgiRIeBJQYgkSXIkAAgEIUIEjCnIkSRJggQA0WBpi4AtLVGTJEmWAABEGMIAwCACEAAgIQAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==");
+    private static readonly Glyph CastEnchantment = Enchant.Slice(15, 94);
+    // "non-grey spell" from the opposite side of the instruction, where an enlarged
+    // right-hand card can cover the suffix. Used only for recording, never selecting.
+    private static readonly Glyph EnchantPrefix = new(73, 14, true, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAgAAAAAAAACAhDEMYBgDgncYibEsYGlJBmNpEilLQBKKBUZaJFKWwAQEDrA0SKYkAQ1IDEBJkgAGAhzgGHCOAwEAACAAEAAEAAAAAGgAMAAIAAAAAAAAIAAAAAAAAAAAAAAAAAA=");
     private static readonly Glyph Target = new(192, 14, true, W101LiveBattleTargetVisuals.CueMask);
     private static readonly Glyph SelectWord = new(49, 8, true, "AAAeMAMACAAGeAAgeAYE/Dj2YBbwpknCQCQAK9IEgEgAEiQEAJFgJ0mSBMKAhxPnBA==");
     private static readonly Glyph DiscardWord = new(56, 8, true, "AAA/AQAAGAQAWwAAABweA7ExxigPjAahDWF5C0QEIQkhCUlEBCGhIAnJxIYxISEJmYTDHznnAc4=");
@@ -47,6 +52,20 @@ internal static class W101CombatHandAnchors
             Find(image, right, new(first.X + distance - 2, first.Y - 1, 5, 3), .55) is not null;
     }
 
+    internal static W101RecordingInstruction ReadRecordingInstruction(Bitmap image)
+    {
+        int y = (image.Height - 690) / 2;
+        if (ReadSelectionPrompt(image) is not null ||
+            Find(image, EnchantPrefix, new(550, 290 + y, 18, 22), .60) is not null ||
+            Find(image, CastEnchantment, new(640, 290 + y, 21, 22), .55) is not null)
+            return W101RecordingInstruction.Recognized;
+        return FindSelectHalf(image, y) is not null || FindDiscardHalf(image, y) is not null
+            ? W101RecordingInstruction.SelectionFragment : W101RecordingInstruction.None;
+    }
+
+    private static Rectangle? FindSelectHalf(Bitmap image, int y) => Find(image, CueLeft, new(533, 279 + y, 65, 41), .45);
+    private static Rectangle? FindDiscardHalf(Bitmap image, int y) => Find(image, CueRight, new(608, 279 + y, 65, 41), .37);
+
     internal static W101CombatHandAnchor[] Read(Bitmap image, bool advisory = false)
     {
         var y = (image.Height - 690) / 2;
@@ -71,8 +90,8 @@ internal static class W101CombatHandAnchors
         if (cue is { } full)
             return [.. known, new("Full instruction", full)];
         if (flee is not { } visibleFlee) return [];
-        var left = Find(image, CueLeft, new(533, 279 + y, 65, 41), .45);
-        var right = Find(image, CueRight, new(608, 279 + y, 65, 41), .37);
+        var left = FindSelectHalf(image, y);
+        var right = FindDiscardHalf(image, y);
         var gap = visibleFlee.Left + visibleFlee.Width / 2f - (pass.Left + pass.Width / 2f);
         var cueTop = (pass.Top + visibleFlee.Top) / 2f - gap * .44f;
         var cueLeft = (pass.Left + pass.Width / 2f + visibleFlee.Left + visibleFlee.Width / 2f) / 2 - 75;

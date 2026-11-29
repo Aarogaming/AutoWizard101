@@ -30,7 +30,8 @@ internal sealed record W101AutopilotRuntime(
     Func<int, string, string?>? BuildArrivedAnchorJson = null,
     Func<OperationContext, Func<bool>, CancellationToken, Task<OperationOutcome>>? ExecuteSilverChest = null,
     Func<OperationContext, Func<bool>, CancellationToken, Task<OperationOutcome>>? ExecuteFishingSession = null,
-    Func<OperationContext, string, Func<bool>, CancellationToken, Task<OperationOutcome>>? ExecuteFairgroundsMiniGame = null);
+    Func<OperationContext, string, Func<bool>, CancellationToken, Task<OperationOutcome>>? ExecuteFairgroundsMiniGame = null,
+    Func<long>? UtcTicks = null);
 
 internal sealed record W101AutopilotOptions(
     int TimeoutSeconds = 180,
@@ -168,6 +169,7 @@ internal static class W101AutopilotOperation
             !context.Input.RecoveryRequired;
 
         var receipts = new List<object>();
+        var artifacts = new List<string> { reportPath };
         OperationState state = OperationState.Completed;
         string reason = "autopilot-loop-completed";
         bool crownBlocked = false;
@@ -338,17 +340,23 @@ internal static class W101AutopilotOperation
 
                     case "ConsumePotion":
                         {
-                            var click = await runtime.ClickControl(
-                                context,
-                                runtime.PotionButtonBounds ?? DefaultPotionButtonBounds,
-                                Ready,
-                                token).ConfigureAwait(false);
-                            receipts.Add(new { tick, actionKind, click });
-                            if (!click.InputReleased)
+                            var potionDir = Path.Combine(context.Directory, $"potion-tick-{tick}");
+                            Directory.CreateDirectory(potionDir);
+                            var result = await W101QuestPotionRecovery.ExecuteAsync(context with { Directory = potionDir },
+                                target, runtime.BorrowTruth, runtime.ClickControl, Ready, runtime.Delay, token,
+                                options.PollDelayMs, runtime.PotionButtonBounds ?? DefaultPotionButtonBounds, runtime.UtcTicks).ConfigureAwait(false);
+                            receipts.Add(new { tick, actionKind, result.State, result.Message, result.Artifacts });
+                            artifacts.AddRange(result.Artifacts);
+                            if (result is { State: OperationState.Interrupted, Message: W101QuestPotionRecovery.AwaitPotionBaseline } &&
+                                tick + 1 < options.MaxTicksPerRun && Ready())
                             {
-                                context.Input!.RequireRecovery("Autopilot potion click release unconfirmed.");
-                                state = OperationState.CleanupFailed;
-                                reason = "autopilot-potion-unconfirmed";
+                                await runtime.Delay(Math.Clamp(options.PollDelayMs, 1, 15_000), token).ConfigureAwait(false);
+                                break;
+                            }
+                            if (result.State != OperationState.Completed)
+                            {
+                                state = result.State;
+                                reason = result.Message;
                             }
                             break;
                         }
@@ -652,7 +660,7 @@ internal static class W101AutopilotOperation
             elapsedMs = runtime.Clock() - started,
         });
 
-        return new OperationOutcome(state, reason, [reportPath]);
+        return new OperationOutcome(state, reason, [.. artifacts]);
     }
 
     private static double? ReadDouble(IReadOnlyDictionary<string, JsonElement>? facts, string key) =>

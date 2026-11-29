@@ -3,7 +3,7 @@ using System.Globalization;
 namespace ProjectMaelstrom.Utilities;
 
 [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<W101QuestIntentAction>))]
-internal enum W101QuestIntentAction { Unknown, Destination, Explore, Talk, Defeat, Collect, DefeatAndCollect, Find, Assault }
+internal enum W101QuestIntentAction { Unknown, Destination, Explore, Talk, Defeat, Collect, DefeatAndCollect, Find, Assault, UseObject, Rescue }
 
 /// <summary>Data-only interpretation of one tracked objective. A recognized verb
 /// identifies an execution need, never a qualified routine, game entity, quest ID
@@ -20,6 +20,29 @@ internal sealed record W101QuestIntent
     }
 
     internal const int MaximumObjectiveLength = 256;
+    private static readonly (string Prefix, W101QuestIntentAction Action)[] Verbs =
+    [
+        ("Go To ", W101QuestIntentAction.Destination),
+        ("Explore ", W101QuestIntentAction.Explore),
+        ("Assault ", W101QuestIntentAction.Assault),
+        ("Talk To ", W101QuestIntentAction.Talk),
+        ("Rescue ", W101QuestIntentAction.Rescue),
+        ("Dump ", W101QuestIntentAction.UseObject),
+        ("Use ", W101QuestIntentAction.UseObject),
+        ("Defeat ", W101QuestIntentAction.Defeat),
+        ("Collect ", W101QuestIntentAction.Collect),
+        ("Find ", W101QuestIntentAction.Find)
+    ];
+
+    private static string NormalizeWords(string text) =>
+        string.Join(" ", text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    private static (string Prefix, W101QuestIntentAction Action) ReadVerb(string text) =>
+        Verbs.FirstOrDefault(verb => text.StartsWith(verb.Prefix, StringComparison.OrdinalIgnoreCase));
+
+    internal static bool StartsObjectObjective(string text) =>
+        ReadVerb(NormalizeWords(text) + " ").Action == W101QuestIntentAction.UseObject;
+
     public W101QuestIntentAction Action { get; }
     public string? Target { get; }
     public string? Area { get; }
@@ -31,13 +54,13 @@ internal sealed record W101QuestIntent
     public int? RequiredCount { get; }
     public bool IsRecognized => Action != W101QuestIntentAction.Unknown;
 
-    /// <summary>Registry lookup hint only. Unknown and advisory Find text have no execution key.
+    /// <summary>Registry lookup hint only. Unknown and advisory Find and Rescue text have no execution key.
     /// Interaction/combat/collection may also require navigation; resolving those
     /// prerequisites and admitting a routine remain separate operations.</summary>
     public string? ExecutionKey => Action switch
     {
         W101QuestIntentAction.Destination or W101QuestIntentAction.Explore => "navigate",
-        W101QuestIntentAction.Talk => "interact",
+        W101QuestIntentAction.Talk or W101QuestIntentAction.UseObject => "interact",
         W101QuestIntentAction.Defeat => "combat",
         W101QuestIntentAction.Collect => "collect",
         W101QuestIntentAction.DefeatAndCollect => "combat-collect",
@@ -50,7 +73,7 @@ internal sealed record W101QuestIntent
     public IReadOnlyList<string> ExecutionNeeds => Action switch
     {
         W101QuestIntentAction.Destination or W101QuestIntentAction.Explore => ["navigate"],
-        W101QuestIntentAction.Talk => ["navigate", "interact"],
+        W101QuestIntentAction.Talk or W101QuestIntentAction.UseObject => ["navigate", "interact"],
         W101QuestIntentAction.Defeat => ["navigate", "combat"],
         W101QuestIntentAction.Collect => ["navigate", "collect"],
         W101QuestIntentAction.DefeatAndCollect => ["navigate", "combat", "collect"],
@@ -66,7 +89,7 @@ internal sealed record W101QuestIntent
     /// <summary>Recognizes only verb + target + "in" + area. Case and horizontal
     /// whitespace are normalized for grammar matching, with proper-name case and
     /// raw text preserved. Also recognizes Defeat enemy and Collect item, and an
-    /// optional exact (current of total) suffix for defeat, collection, or Find progress.
+    /// optional exact (current of total) suffix for defeat, collection, object use, or Find progress.
     /// Other counts/compound commands remain unsupported. Names are text, not
     /// inferred catalog identities; progress counts never authorize execution.</summary>
     public static W101QuestIntent Parse(string? objective)
@@ -77,7 +100,7 @@ internal sealed record W101QuestIntent
         if (string.IsNullOrWhiteSpace(objective)) return Unknown("missing-objective");
         if (objective.Any(c => char.IsControl(c) && c != '\t' || c is '\u2028' or '\u2029'))
             return Unknown("invalid-objective-text");
-        var text = string.Join(" ", objective.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var text = NormalizeWords(objective);
         if (text.EndsWith('.')) text = text[..^1];
         int? currentCount = null, requiredCount = null;
         var countStart = text.LastIndexOf(" (", StringComparison.Ordinal);
@@ -96,17 +119,7 @@ internal sealed record W101QuestIntent
             text = text[..countStart];
             if (text.EndsWith('.')) text = text[..^1];
         }
-        (string Prefix, W101QuestIntentAction Action)[] verbs =
-        [
-            ("Go To ", W101QuestIntentAction.Destination),
-            ("Explore ", W101QuestIntentAction.Explore),
-            ("Assault ", W101QuestIntentAction.Assault),
-            ("Talk To ", W101QuestIntentAction.Talk),
-            ("Defeat ", W101QuestIntentAction.Defeat),
-            ("Collect ", W101QuestIntentAction.Collect),
-            ("Find ", W101QuestIntentAction.Find)
-        ];
-        var verb = verbs.FirstOrDefault(item => text.StartsWith(item.Prefix, StringComparison.OrdinalIgnoreCase));
+        var verb = ReadVerb(text);
         if (verb.Action == W101QuestIntentAction.Unknown) return Unknown("unsupported-verb");
         var body = text[verb.Prefix.Length..];
         var separator = body.IndexOf(" in ", StringComparison.OrdinalIgnoreCase);
@@ -127,7 +140,7 @@ internal sealed record W101QuestIntent
             }
         }
         var counted = action is W101QuestIntentAction.Defeat or W101QuestIntentAction.Collect or
-            W101QuestIntentAction.DefeatAndCollect or W101QuestIntentAction.Find;
+            W101QuestIntentAction.DefeatAndCollect or W101QuestIntentAction.Find or W101QuestIntentAction.UseObject;
         if (currentCount.HasValue && !counted) return Unknown("unsupported-count");
         if (counted && (target.Any(char.IsDigit) || area.Any(char.IsDigit) ||
             enemy is not null && HasCountPrefix(enemy) || item is not null && HasCountPrefix(item)))

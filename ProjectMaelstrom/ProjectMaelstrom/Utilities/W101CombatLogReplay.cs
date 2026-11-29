@@ -68,17 +68,10 @@ internal static class W101CombatLogReplay
 
         var request = new OperationRequest(Guid.NewGuid().ToString("N"), "w101.combat-log-replay", "1", 30,
             WritesGame: false, Target: "saved-combat", Pins: pins);
-        return new(request, (context, token) => ReviewAsync(context, reviewer, bundle, token));
+        return new(request, (context, token) => ReviewAsync(context, reviewer,
+            [("saved-combat.json", bundle)], partyHand: false, token));
 
-        string Resolve(string file)
-        {
-            var path = Path.GetFullPath(file, workspace);
-            var relative = Path.GetRelativePath(workspace, path);
-            if (relative == ".." || relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) ||
-                Path.IsPathRooted(relative))
-                throw new InvalidDataException("Replay evidence must be inside the selected workspace.");
-            return path;
-        }
+        string Resolve(string file) => ResolveEvidence(workspace, file);
 
         JsonElement ReadReference(JsonElement reference, string pathProperty) =>
             ReadJson(reference.GetProperty(pathProperty).GetString()!, ReferenceDigest(reference));
@@ -120,11 +113,66 @@ internal static class W101CombatLogReplay
     private static string ReferenceDigest(JsonElement reference) =>
         reference.GetProperty("sha256").GetString() ?? throw new InvalidDataException("Saved combat evidence has no digest.");
 
-    private static async Task<OperationOutcome> ReviewAsync(OperationContext context, string reviewer, byte[] bundle,
-        CancellationToken token)
+    private static string ResolveEvidence(string workspace, string file)
     {
-        var inputPath = Path.Combine(context.Directory, "saved-combat.json");
-        await File.WriteAllBytesAsync(inputPath, bundle, token).ConfigureAwait(false);
+        var path = Path.GetFullPath(file, workspace);
+        var relative = Path.GetRelativePath(workspace, path);
+        if (relative == ".." || relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) ||
+            Path.IsPathRooted(relative))
+            throw new InvalidDataException("Replay evidence must be inside the selected workspace.");
+        return path;
+    }
+
+    internal static PreparedDeckJob PrepareParty(string workspace, string handFile, string bindingFile, string globeFile)
+    {
+        workspace = Path.GetFullPath(workspace);
+        var reviewer = LocalReviewer;
+        var pins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [reviewer] = GameExperiments.Digest(reviewer)
+        };
+        var snapshots = new[]
+        {
+            Snapshot(handFile, "hand.json", 8 * 1024 * 1024),
+            Snapshot(bindingFile, "binding.json", 256 * 1024),
+            Snapshot(globeFile, "globe.json", 64 * 1024)
+        };
+        var request = new OperationRequest(Guid.NewGuid().ToString("N"), "w101.party-hand-replay", "1", 30,
+            WritesGame: false, Target: "saved-party-hand", Pins: pins);
+        return new(request, (context, token) => ReviewAsync(context, reviewer, snapshots, partyHand: true, token));
+
+        (string Name, byte[] Bytes) Snapshot(string source, string name, int limit)
+        {
+            var path = ResolveEvidence(workspace, source);
+            var bytes = GameExperiments.BoundedBytes(path, limit);
+            if (!pins.TryAdd(path, Convert.ToHexString(SHA256.HashData(bytes))))
+                throw new InvalidDataException("Choose separate evidence files for the hand, binding and globe.");
+            return (name, bytes);
+        }
+    }
+
+    internal static string PartyResultMessage(JsonElement report)
+    {
+        if (!report.TryGetProperty("dispatchAuthorized", out var authority) || authority.ValueKind != JsonValueKind.False)
+            throw new InvalidDataException("Unexpected party replay authority in report.");
+        var support = report.GetProperty("support").GetString();
+        var proposal = report.GetProperty("proposal");
+        if (support == "waiting" && proposal.ValueKind == JsonValueKind.Null &&
+            report.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String &&
+            !string.IsNullOrWhiteSpace(reason.GetString()))
+            return $"Party hand reviewed. Coach withheld advice: {reason.GetString()}";
+        if (support == "party-replay-advisory" && proposal.ValueKind == JsonValueKind.Object &&
+            proposal.TryGetProperty("instanceId", out var id) && id.ValueKind == JsonValueKind.Number &&
+            proposal.TryGetProperty("target", out var target) && target.ValueKind == JsonValueKind.Object &&
+            proposal.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String &&
+            !string.IsNullOrWhiteSpace(name.GetString()))
+            return $"Party hand reviewed. Coach suggests {name.GetString()}.";
+        throw new InvalidDataException("Inconsistent party replay recommendation.");
+    }
+
+    private static async Task<OperationOutcome> ReviewAsync(OperationContext context, string reviewer,
+        (string Name, byte[] Bytes)[] snapshots, bool partyHand, CancellationToken token)
+    {
         var start = new ProcessStartInfo(reviewer)
         {
             CreateNoWindow = true,
@@ -132,7 +180,13 @@ internal static class W101CombatLogReplay
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        start.ArgumentList.Add(inputPath);
+        if (partyHand) start.ArgumentList.Add("--review-party-hand");
+        foreach (var (name, bytes) in snapshots)
+        {
+            var inputPath = Path.Combine(context.Directory, name);
+            await File.WriteAllBytesAsync(inputPath, bytes, token).ConfigureAwait(false);
+            start.ArgumentList.Add(inputPath);
+        }
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Combat replay reviewer could not start.");
         var output = process.StandardOutput.ReadToEndAsync(token);
         var errors = process.StandardError.ReadToEndAsync(token);
@@ -145,12 +199,13 @@ internal static class W101CombatLogReplay
                 return new(OperationState.Failed, $"Saved combat replay rejected: {diagnostics[..Math.Min(diagnostics.Length, 500)]}", []);
 
             using var parsed = JsonDocument.Parse(report);
-            if (parsed.RootElement.GetProperty("dispatches").GetInt32() != 0 ||
-                parsed.RootElement.GetProperty("liveQualified").GetBoolean())
+            var message = partyHand ? PartyResultMessage(parsed.RootElement) : "Saved combat log and opening-hand forecasts completed.";
+            if (!partyHand && (parsed.RootElement.GetProperty("dispatches").GetInt32() != 0 ||
+                parsed.RootElement.GetProperty("liveQualified").GetBoolean()))
                 throw new InvalidDataException("Unexpected combat replay authority in report.");
-            var path = Path.Combine(context.Directory, "combat-log.json");
+            var path = Path.Combine(context.Directory, partyHand ? "party-hand.json" : "combat-log.json");
             await File.WriteAllTextAsync(path, report, token).ConfigureAwait(false);
-            return OperationOutcome.Completed("Saved combat log and opening-hand forecasts completed.", path);
+            return OperationOutcome.Completed(message, path);
         }
         catch (OperationCanceledException)
         {

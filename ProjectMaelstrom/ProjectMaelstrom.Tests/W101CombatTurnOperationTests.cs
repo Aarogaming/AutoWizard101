@@ -77,10 +77,12 @@ public sealed class W101CombatTurnOperationTests : IDisposable
             (delay, token) => { token.ThrowIfCancellationRequested(); _time += delay; return Task.CompletedTask; });
     }
 
-    private async Task<OperationReceipt> Run(W101CombatTurnRuntime runtime, int reads = 12, CancellationToken cancellation = default, int timeoutSeconds = 60)
+    private async Task<OperationReceipt> Run(W101CombatTurnRuntime runtime, int reads = 12, CancellationToken cancellation = default,
+        int timeoutSeconds = 60, bool continueOnNextRound = false)
     {
         await using var scheduler = new OperationScheduler(_root, Locks);
-        var prepared = W101CombatTurnOperation.Prepare(_target, true, runtime, new(TimeoutSeconds: timeoutSeconds, MaximumReads: reads));
+        var prepared = W101CombatTurnOperation.Prepare(_target, true, runtime, new(TimeoutSeconds: timeoutSeconds, MaximumReads: reads),
+            continueOnNextRound: continueOnNextRound);
         return await scheduler.Submit(prepared.Request, async (context, token) =>
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cancellation);
@@ -667,6 +669,77 @@ public sealed class W101CombatTurnOperationTests : IDisposable
         if (reject) Assert.Equal("current-pips-unavailable", receipt.Message);
         else Assert.Contains(Report(receipt).GetProperty("events").EnumerateArray(), entry =>
             entry.GetProperty("kind").GetString() == "reacquire-before-input" && entry.GetProperty("reason").GetString() == "plan-changed");
+    }
+
+    [Theory]
+    [InlineData("5309818", "2441513947993977929", "2441513947993977916", 2)]
+    [InlineData("4880430", "1688849862594384", "2439825098133155017", 1)]
+    public async Task ReacquiresRecordedTargetAtItsNewBoundsWithoutReselectingTheCard(
+        string card, string recipient, string duel, int round)
+    {
+        const string caster = "1688849862594384";
+        var runtime = Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning, W101CombatPhase.Targeting,
+            W101CombatPhase.Targeting, W101CombatPhase.Loading, W101CombatPhase.Targeting,
+            W101CombatPhase.Targeting, W101CombatPhase.Victory], alter: (read, index) =>
+        {
+            var targetRole = recipient == caster ? W101CombatControlRole.Self : W101CombatControlRole.Enemy;
+            var controls = read.Controls.Select(control => control.Role switch
+            {
+                W101CombatControlRole.Card => control with { SubjectId = card },
+                var role when role == targetRole && index is 3 or 5 => control with { SubjectId = "different-occupant", Role = W101CombatControlRole.Enemy },
+                var role when role == targetRole && index == 6 => control with { SubjectId = recipient, Bounds = new(.8f, .3f, .1f, .1f) },
+                var role when role == targetRole => control with { SubjectId = recipient },
+                W101CombatControlRole.Self => control with { SubjectId = caster },
+                _ => control,
+            }).Reverse().ToArray();
+            return read with
+            {
+                Controls = controls,
+                Round = round,
+                EncounterId = duel,
+                PlayerSubjectId = caster,
+                SelectedCardSubjectId = read.Phase == W101CombatPhase.Targeting ? card : null,
+                ActionObserved = read.ActionObserved is { } action ? action with { ActorSubjectId = caster, Round = round } : null
+            };
+        }, plan: read => new(read.Id, W101CombatPlanKind.Card, card, recipient));
+        var receipt = await Run(runtime);
+        Assert.Equal(OperationState.Completed, receipt.State);
+        Assert.Equal(new[] { card, recipient }, _sent.Select(action => action.Control.SubjectId));
+        Assert.Equal("snapshot-6", _sent[1].SnapshotId);
+        Assert.Equal(.8f, _sent[1].Control.Bounds.X);
+        Assert.True(Report(receipt).GetProperty("spellCastObserved").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData((int)W101CombatPhase.Victory, false, true)]
+    [InlineData((int)W101CombatPhase.Defeat, false, false)]
+    [InlineData((int)W101CombatPhase.Planning, true, false)]
+    [InlineData((int)W101CombatPhase.Targeting, false, false)]
+    public async Task MissingRecipientNeverCreditsACastOrTargetsItsReplacement(int finalPhase, bool advanced, bool victory)
+    {
+        var phase = (W101CombatPhase)finalPhase;
+        var runtime = Runtime([W101CombatPhase.Planning, W101CombatPhase.Planning, W101CombatPhase.Targeting,
+            W101CombatPhase.Targeting, phase], alter: (read, index) =>
+        {
+            if (index >= 3) read.Controls[1] = read.Controls[1] with { SubjectId = "another-enemy" };
+            return read;
+        });
+        var receipt = await Run(runtime, reads: 8, continueOnNextRound: true);
+        var report = Report(receipt);
+        Assert.Equal(OperationState.Unknown, receipt.State);
+        Assert.Equal(W101CombatTurnOperation.SelectCard, Assert.Single(_sent).ActionId);
+        Assert.Equal(victory, report.GetProperty("victoryObserved").GetBoolean());
+        Assert.Equal(advanced, report.GetProperty("roundAdvanced").GetBoolean());
+        Assert.False(report.GetProperty("actionVerified").GetBoolean());
+        Assert.False(report.GetProperty("questProgressVerified").GetBoolean());
+        var expectedReason = phase switch
+        {
+            W101CombatPhase.Planning => W101CombatTurnOperation.NextRoundWithoutAction,
+            W101CombatPhase.Victory => "combat-victory-before-target-selection",
+            W101CombatPhase.Defeat => "combat-defeat-observed",
+            _ => "combat-target-still-missing",
+        };
+        Assert.Equal(expectedReason, receipt.Message);
     }
 
     [Theory]

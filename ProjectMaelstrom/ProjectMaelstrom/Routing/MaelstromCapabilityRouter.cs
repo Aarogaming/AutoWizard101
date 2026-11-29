@@ -58,6 +58,22 @@ internal sealed class MaelstromCapabilityRegistry
         Func<CapabilityRequest, DataBorrow, long, CancellationToken, Task<CapabilityOutcome>> Handler);
 
     private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<(string Game, string Producer), Func<string, string[], CancellationToken, Task>> _factReaders = new();
+
+    /// <summary>Bind an adapter's declared producer to a read of the requested facts for one target.</summary>
+    internal void RegisterFactReader(string game, string producer, Func<string, string[], CancellationToken, Task> read)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(game);
+        ArgumentException.ThrowIfNullOrWhiteSpace(producer);
+        ArgumentNullException.ThrowIfNull(read);
+        _factReaders[(game, producer)] = read;
+    }
+
+    internal CardFactRefresh CreateCardRefresh(MaelstromDataHub hub, Func<DateTime> now) =>
+        new(hub, _factReaders, now);
+
+    internal string[] FactReaderNames(string game) => _factReaders.Keys
+        .Where(key => key.Game == game).Select(key => key.Producer).Order(StringComparer.Ordinal).ToArray();
 
     internal void Register(
         CapabilityDescriptor descriptor,
@@ -940,7 +956,7 @@ internal sealed class MaelstromCapabilityRouter
     {
         if (string.IsNullOrWhiteSpace(req.AssetDirectory))
             return new(false, req.Capability, "missing-pack-directory", borrow);
-        var manifest = OnboardingRegistry.LoadPack(req.AssetDirectory, _hub.Vision.Anchors, _hub);
+        var manifest = OnboardingRegistry.LoadPack(req.AssetDirectory, _hub.Vision.Anchors, _hub, Registry);
         return manifest is null
             ? new(false, req.Capability, "pack-not-found", borrow)
             : new(true, req.Capability, $"loaded-pack:{manifest.Anchors.Count}-anchors", _hub.Borrow(), manifest);

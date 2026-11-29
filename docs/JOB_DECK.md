@@ -71,8 +71,22 @@ enumerated font resources.
 | Card | Current behavior |
 | --- | --- |
 | Offline Replay | Freezes a recorded routine, manifest and events; submits to the ordinary scheduler; succeeds only if the saved replay completes. No game inputs. |
+| Combat Review | Reviews a saved turn and its opening hands, or a party planning hand with matching card-position and health evidence. Uses the bundled Rust coach. |
 | Quest | Generic objective auto-fill and scope filters. Can complete a currently open, explicitly enabled conversation through the existing verified conversation adapter. It does not yet walk, fight or gather. |
 | Other game cards | Customizable preparation entries. Clearly marked **Preparation only**, unavailable to dispatch. Standalone Dance evidence does not automatically qualify a deck visit. |
+
+Combat Review defaults to `turn` for new and existing cards. For a party recording,
+choose `party-hand` and select the evidence workspace, hand and roster JSON,
+card-position binding JSON, and health-globe JSON. The scheduler pins all three
+inputs and the bundled reviewer. For the same card from the command line:
+
+```text
+ProjectMaelstrom.exe --replay-party-hand WORKSPACE HAND BINDING GLOBE NEW_OUTPUT_FOLDER
+```
+
+The operation saves its input snapshots and `party-hand.json`. A completed review
+can contain either a suggested spell and target or a waiting reason with no
+proposal. Both are offline results. Invalid files fail the operation.
 
 The optional W101 connection selects exact window/process/start-time identity
 and separately enables reviewed UI-tree observation and quest actions. Play can

@@ -53,8 +53,10 @@ internal sealed class W101ProgressionSessionState
     public int TotalDungeonFloors { get; set; } = 1;
     public bool CurrentDungeonFloorCleared { get; set; }
     internal W101QuestIntent? LastTrackedObjective { get; set; }
+    internal long LastTrackedObjectiveUtcTicks { get; set; }
     internal W101QuestIntent? ObjectiveAtBattleEnd { get; set; }
     internal long BattleEndedUtcTicks { get; set; }
+    internal long LastAdvancedDialogueObservationTicks { get; set; }
     public List<string> DistilledCombatEncounters { get; } = [];
 }
 
@@ -142,6 +144,19 @@ internal static partial class W101ProgressionConductorOperation
         string.Equals(after.Target, before.Target, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(after.Area, before.Area, StringComparison.OrdinalIgnoreCase);
 
+    internal static bool CanAdvanceDialogue(W101ProgressionSessionState session, DataBorrow borrow,
+        string targetId, long nowUtcTicks)
+    {
+        long after = Math.Max(session.BattleEndedUtcTicks, session.LastAdvancedDialogueObservationTicks);
+        if (!FreshTargetFacts(borrow, targetId, after, nowUtcTicks) ||
+            borrow.LatestFacts!.ObservedUtc.Ticks < session.LastTrackedObjectiveUtcTicks || borrow.InCombat)
+            return false;
+        var values = borrow.LatestFacts.Values;
+        return (ReadBoolFact(values, "dialogue") ?? ReadBoolFact(values, "dialogue_open")) == true &&
+            ReadBoolFact(values, "in_combat") != true && ReadBoolFact(values, "combat.in_combat") != true &&
+            ReadBoolFact(values, "combat.hand_visible") != true && ReadBoolFact(values, "combat.planning_visible") != true;
+    }
+
     // The combat worker can verify victory while quest credit is still pending. Only the
     // observed tracked objective can decide whether the same quest needs another encounter.
     internal static string? CheckBattleCredit(W101ProgressionSessionState session, DataBorrow borrow,
@@ -151,35 +166,63 @@ internal static partial class W101ProgressionConductorOperation
         var facts = fresh ? borrow.LatestFacts!.Values : null;
         string? text = ReadStringFact(facts, "quest.objective");
         var quest = ParseJournalObjective(text);
-        if (session.BattleEndedUtcTicks == 0)
+        long observed = fresh ? borrow.LatestFacts!.ObservedUtc.Ticks : 0;
+        var previous = session.LastTrackedObjective;
+        bool countConsistent = !SameObjective(previous, quest) || previous!.CurrentCount is not int before ||
+            quest.RequiredCount == previous.RequiredCount && quest.CurrentCount >= before;
+        void Remember()
         {
-            if (quest.IsRecognized) session.LastTrackedObjective = quest;
+            session.LastTrackedObjective = quest;
+            session.LastTrackedObjectiveUtcTicks = observed;
+        }
+        if (action == "AdvanceDialogue" && !CanAdvanceDialogue(session, borrow, targetId, nowUtcTicks))
+            return session.BattleEndedUtcTicks > 0 ? "awaiting-fresh-post-battle-dialogue" : "awaiting-fresh-dialogue";
+        if (session.BattleEndedUtcTicks > 0 && action == "ExecuteCombatTurn")
+        {
+            bool planning = ReadBoolFact(facts, "combat.hand_visible") == true || ReadBoolFact(facts, "combat.planning_visible") == true;
+            if (!planning || observed < session.LastTrackedObjectiveUtcTicks)
+                return "awaiting-fresh-combat-or-journal";
+        }
+        if (session.BattleEndedUtcTicks == 0 || action == "ExecuteCombatTurn")
+        {
+            // A new objective may first appear with the opening hand of the next encounter.
+            // Its credit check must use that journal when Battle returns.
+            if (quest.IsRecognized && observed > session.LastTrackedObjectiveUtcTicks && countConsistent) Remember();
             return null;
         }
-        if (action == "ExecuteCombatTurn")
-            return ReadBoolFact(facts, "combat.hand_visible") == true || ReadBoolFact(facts, "combat.planning_visible") == true
-                ? null : "awaiting-fresh-combat-or-journal";
         if (action is not ("EngageQuestMobs" or "EnterSigilInstance" or "NavigateAndInteract" or "IdleAwaitQuest"))
             return null;
-        var previous = session.LastTrackedObjective;
         if (!quest.IsRecognized)
-            return action == "IdleAwaitQuest" && previous?.CurrentCount is null ? null : "awaiting-post-battle-journal";
+        {
+            // An uncounted boss visit can end with an empty journal snapshot. Once a later
+            // objective is tracked, a missing field cannot close that objective.
+            bool laterObjective = previous is not null && !SameObjective(session.ObjectiveAtBattleEnd, previous);
+            if (!laterObjective && session.ObjectiveAtBattleEnd?.Action == W101QuestIntentAction.DefeatAndCollect)
+                return "awaiting-post-battle-journal";
+            return action == "IdleAwaitQuest" && fresh && observed > session.LastTrackedObjectiveUtcTicks &&
+                string.IsNullOrWhiteSpace(text) && (text is not null || !laterObjective) &&
+                previous?.CurrentCount is null ? null : "awaiting-post-battle-journal";
+        }
+        if (observed < session.LastTrackedObjectiveUtcTicks ||
+            observed == session.LastTrackedObjectiveUtcTicks && (!SameObjective(previous, quest) ||
+                previous!.CurrentCount != quest.CurrentCount || previous.RequiredCount != quest.RequiredCount))
+            return "awaiting-ordered-post-battle-journal";
         bool nextObjective = session.ObjectiveAtBattleEnd is not null && !SameObjective(session.ObjectiveAtBattleEnd, quest);
         if (quest.Action is W101QuestIntentAction.Defeat or W101QuestIntentAction.DefeatAndCollect)
         {
             if (quest.CurrentCount is not int current || quest.RequiredCount is not int required)
             {
                 if (!nextObjective) return "awaiting-observed-defeat-count";
-                session.LastTrackedObjective = quest;
+                Remember();
                 return null;
             }
-            if (SameObjective(previous, quest) && previous!.CurrentCount is int before && (required != previous.RequiredCount || current < before))
+            if (!countConsistent)
                 return "tracked-count-changed-inconsistently";
-            session.LastTrackedObjective = quest;
+            Remember();
             return current < required ? null : "awaiting-next-journal-objective";
         }
         if (quest.Action == W101QuestIntentAction.Assault && !nextObjective) return "awaiting-next-journal-objective";
-        session.LastTrackedObjective = quest;
+        Remember();
         return null;
     }
 
@@ -231,30 +274,21 @@ internal static partial class W101ProgressionConductorOperation
         int currentGold = Math.Max(0, ReadIntFact(facts, "gold.current") ?? borrow.ResourcesDomain?.GoldCurrent ?? 0);
         int maxGold = Math.Max(50_000, session.MaxGold);
 
-        double healthRatio = ResolveRatio(
-            facts,
-            "health",
-            "health.max",
-            "health.percent",
-            defaultRatio: borrow.ResourcesDomain?.HealthRatio ?? 1.0);
-        double manaRatio = ResolveRatio(
-            facts,
-            "mana",
-            "mana.max",
-            "mana.percent",
-            defaultRatio: borrow.ResourcesDomain?.ManaRatio ?? 1.0);
-        int potions = Math.Max(0, (int)Math.Floor(ReadDoubleFact(facts, "potions") ?? borrow.ResourcesDomain?.Potions ?? 0.0));
+        // After an owner change only the hub's owner-bound projection can supply vitals.
+        var vitalFacts = borrow.MissingOwnerVitals.HasValue ? null : facts;
+        var missing = borrow.MissingOwnerVitals.GetValueOrDefault();
+        double healthRatio = MaelstromDataHub.ReadVitalRatio(vitalFacts, "health") ?? borrow.ResourcesDomain?.HealthRatio ?? 1.0;
+        double manaRatio = MaelstromDataHub.ReadVitalRatio(vitalFacts, "mana") ?? borrow.ResourcesDomain?.ManaRatio ?? 1.0;
+        int potions = Math.Max(0, MaelstromDataHub.ReadUsablePotions(vitalFacts) ?? borrow.ResourcesDomain?.Potions ?? 0);
 
         int backpackMax = Math.Max(1, ReadIntFact(facts, "inventory.capacity") ?? borrow.ResourcesDomain?.BackpackMax ?? 80);
         bool backpackFull = ReadBoolFact(facts, "inventory.full") ?? false;
         int backpackUsed = ReadIntFact(facts, "inventory")
             ?? (backpackFull ? backpackMax : (facts is null ? (borrow.ResourcesDomain?.BackpackUsed ?? 0) : 0));
 
-        bool dialogueOpen = ReadBoolFact(facts, "dialogue") ?? borrow.ContextDomain?.DialogueOpen ?? false;
+        bool dialogueOpen = ReadBoolFact(facts, "dialogue") ?? ReadBoolFact(facts, "dialogue_open") ?? borrow.ContextDomain?.DialogueOpen ?? false;
         bool nativeIdle = ReadBoolFact(facts, "nativeIdle") ?? false;
-        bool inCombat = borrow.ContextDomain?.InCombat == true ||
-                        borrow.MetaTags.Any(t => t.Equals("combat", StringComparison.OrdinalIgnoreCase) ||
-                                                 t.Equals("in_combat", StringComparison.OrdinalIgnoreCase));
+        bool inCombat = borrow.InCombat;
         bool inDungeon = borrow.ContextDomain?.InDungeonInstance == true ||
                          borrow.MetaTags.Any(t => t.Equals("dungeon", StringComparison.OrdinalIgnoreCase) ||
                                                   t.Equals("instance", StringComparison.OrdinalIgnoreCase));
@@ -291,6 +325,8 @@ internal static partial class W101ProgressionConductorOperation
             health_ratio = Math.Clamp(healthRatio, 0.0, 1.0),
             mana_ratio = Math.Clamp(manaRatio, 0.0, 1.0),
             potions_available = potions,
+            awaiting_owner_vitals = (missing & (MissingWizardVitals.Health | MissingWizardVitals.Mana)) != 0,
+            awaiting_owner_potions = (missing & MissingWizardVitals.Potions) != 0,
             backpack_used = Math.Max(0, backpackUsed),
             backpack_max = backpackMax,
             current_gold = currentGold,
@@ -440,6 +476,7 @@ internal static partial class W101ProgressionConductorOperation
         uint baseline = runtime.Activity();
         string reportPath = Path.Combine(context.Directory, "progression-conductor.json");
         var cycleRecords = new List<object>();
+        long? unresolvedQuestTicks = null;
         var state = OperationState.Completed;
         string reason = "progression-cycle-budget-completed";
         SupervisorStepView? lastSupervisorStep = null;
@@ -522,7 +559,7 @@ internal static partial class W101ProgressionConductorOperation
                     questZone = tzEl.GetString();
                 if (string.IsNullOrWhiteSpace(questTarget) && p.TryGetProperty("target", out var tEl) && tEl.ValueKind == JsonValueKind.String)
                     questTarget = tEl.GetString();
-                if (string.IsNullOrWhiteSpace(questTarget) && p.TryGetProperty("target_mob", out var tmEl) && tmEl.ValueKind == JsonValueKind.String)
+                if (dec.ActionKind == "EngageQuestMobs" && p.TryGetProperty("target_mob", out var tmEl) && tmEl.ValueKind == JsonValueKind.String)
                     questTarget = tmEl.GetString();
             }
 
@@ -836,13 +873,37 @@ internal static partial class W101ProgressionConductorOperation
                     break;
                 }
 
-                if (CheckBattleCredit(session, borrow, W101QuestStep.TargetBinding(target), decision.ActionKind, DateTime.UtcNow.Ticks) is { } pendingCredit)
+                string targetId = W101QuestStep.TargetBinding(target);
+                long nowTicks = DateTime.UtcNow.Ticks;
+                string? waitingFor = decision.ActionKind == "AwaitResourceEvidence" ? "awaiting-wizard-resource-evidence" : null;
+                if (decision.ActionKind == "AwaitQuestEvidence")
                 {
-                    cycleRecords.Add(new { cycle, action = decision.ActionKind, outcome = pendingCredit });
+                    unresolvedQuestTicks ??= 0;
+                    if (FreshTargetFacts(borrow, targetId, unresolvedQuestTicks.Value, nowTicks))
+                    {
+                        unresolvedQuestTicks = borrow.LatestFacts!.ObservedUtc.Ticks;
+                        SyncDecisionIntent(decision, borrow);
+                    }
+                    waitingFor = "awaiting-quest-interaction-evidence";
+                }
+                else if (unresolvedQuestTicks.HasValue && decision.ActionKind is
+                    "IdleAwaitQuest" or "EngageQuestMobs" or "NavigateAndInteract" or "EnterSigilInstance")
+                {
+                    if (decision.ActionKind != "IdleAwaitQuest" &&
+                        FreshTargetFacts(borrow, targetId, unresolvedQuestTicks.Value, nowTicks) &&
+                        !string.IsNullOrWhiteSpace(ReadStringFact(borrow.LatestFacts!.Values, "quest.objective")))
+                        unresolvedQuestTicks = null;
+                    else
+                        waitingFor = "awaiting-quest-interaction-evidence";
+                }
+                waitingFor ??= CheckBattleCredit(session, borrow, targetId, decision.ActionKind, nowTicks);
+                if (waitingFor is not null)
+                {
+                    cycleRecords.Add(new { cycle, action = decision.ActionKind, outcome = waitingFor, rationale = decision.Rationale });
                     if (cycle == limits.MaximumCycles)
                     {
                         state = OperationState.Interrupted;
-                        reason = pendingCredit;
+                        reason = waitingFor;
                         break;
                     }
                     await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);
@@ -948,10 +1009,21 @@ internal static partial class W101ProgressionConductorOperation
                 }
                 if (stepOutcome.State != OperationState.Completed)
                 {
+                    if (stepOutcome is { State: OperationState.Interrupted, Message: W101ProgressionStepDispatcher.AwaitPotionBaseline } &&
+                        cycle < limits.MaximumCycles)
+                    {
+                        await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);
+                        continue;
+                    }
                     state = stepOutcome.State;
                     reason = $"progression-step-{decision.ActionKind}:{stepOutcome.Message}";
                     break;
                 }
+            }
+            if (unresolvedQuestTicks.HasValue && state == OperationState.Completed && reason == "progression-cycle-budget-completed")
+            {
+                state = OperationState.Interrupted;
+                reason = "awaiting-quest-interaction-evidence";
             }
         }
         catch (OperationCanceledException)
@@ -1020,9 +1092,11 @@ internal static partial class W101ProgressionConductorOperation
         double currentYaw = poseOverride?.YawRad ?? ReadDoubleFact(facts, "player.yaw") ?? 0.0;
         ulong epoch = (ulong)Math.Max(1L, poseOverride?.TransitionEpoch ?? borrow.TransitionEpoch);
 
-        double healthRatio = ResolveRatio(facts, "health", "health.max", "health.percent", defaultRatio: 1.0);
-        double manaRatio = ResolveRatio(facts, "mana", "mana.max", "mana.percent", defaultRatio: 1.0);
-        bool vitalsSafe = healthRatio >= 0.35 && manaRatio >= 0.15;
+        bool scoped = borrow.MissingOwnerVitals.HasValue;
+        double healthRatio = (scoped ? borrow.ResourcesDomain?.HealthRatio : MaelstromDataHub.ReadVitalRatio(facts, "health")) ?? 1.0;
+        double manaRatio = (scoped ? borrow.ResourcesDomain?.ManaRatio : MaelstromDataHub.ReadVitalRatio(facts, "mana")) ?? 1.0;
+        bool vitalsKnown = (borrow.MissingOwnerVitals.GetValueOrDefault() & (MissingWizardVitals.Health | MissingWizardVitals.Mana)) == 0;
+        bool vitalsSafe = vitalsKnown && healthRatio >= 0.35 && manaRatio >= 0.15;
 
         bool commonsReady = ReadBoolFact(facts, "teleport.commons_ready") ?? true;
         bool homeReady = ReadBoolFact(facts, "teleport.home_ready") ?? true;
@@ -1299,39 +1373,26 @@ internal static partial class W101ProgressionConductorOperation
         string? rawArea = ReadStringFact(facts, "quest.area");
         string? rawTarget = ReadStringFact(facts, "quest.target");
 
-        if (string.IsNullOrWhiteSpace(rawObjective) && string.IsNullOrWhiteSpace(rawAction))
-            return null;
-
-        string objectiveText = rawObjective ?? $"{rawAction} {rawTarget} in {rawArea}".Trim();
-        string zone = !string.IsNullOrWhiteSpace(rawArea) ? rawArea : (fallbackZone ?? "WizardCity");
-        string target = !string.IsNullOrWhiteSpace(rawTarget) ? rawTarget : objectiveText;
-
-        return BuildQuestFactObject(objectiveText, rawAction, zone, target);
+        return BuildQuestFactObject(rawObjective, rawAction, rawArea, rawTarget, fallbackZone);
     }
 
     private static object? BuildQuestFactFromIntent(DataIntentSnapshot? intent, string? fallbackZone)
     {
         if (intent is null)
             return null;
-        if (string.IsNullOrWhiteSpace(intent.ActiveQuestObjective) &&
-            string.IsNullOrWhiteSpace(intent.ActiveQuestAction))
-            return null;
-
-        string objectiveText = !string.IsNullOrWhiteSpace(intent.ActiveQuestObjective)
-            ? intent.ActiveQuestObjective
-            : $"{intent.ActiveQuestAction} {intent.ActiveQuestTarget} in {intent.ActiveQuestZone}".Trim();
-        string zone = !string.IsNullOrWhiteSpace(intent.ActiveQuestZone)
-            ? intent.ActiveQuestZone
-            : (fallbackZone ?? "WizardCity");
-        string target = !string.IsNullOrWhiteSpace(intent.ActiveQuestTarget)
-            ? intent.ActiveQuestTarget
-            : objectiveText;
-
-        return BuildQuestFactObject(objectiveText, intent.ActiveQuestAction, zone, target);
+        return BuildQuestFactObject(intent.ActiveQuestObjective, intent.ActiveQuestAction,
+            intent.ActiveQuestZone, intent.ActiveQuestTarget, fallbackZone);
     }
 
-    private static object BuildQuestFactObject(string objectiveText, string? rawAction, string zone, string target)
+    private static object? BuildQuestFactObject(string? objective, string? rawAction,
+        string? rawArea, string? rawTarget, string? fallbackZone)
     {
+        if (string.IsNullOrWhiteSpace(objective) &&
+            (string.IsNullOrWhiteSpace(rawAction) || string.IsNullOrWhiteSpace(rawTarget))) return null;
+        string verb = rawAction == nameof(W101QuestIntentAction.UseObject) ? "Use" : rawAction ?? "";
+        string objectiveText = !string.IsNullOrWhiteSpace(objective) ? objective : $"{verb} {rawTarget} in {rawArea}".Trim();
+        string zone = !string.IsNullOrWhiteSpace(rawArea) ? rawArea : fallbackZone ?? "WizardCity";
+        string target = !string.IsNullOrWhiteSpace(rawTarget) ? rawTarget : objectiveText;
         int currentCount = 0;
         int requiredCount = 1;
         if (ProgressCounterRegex().Match(objectiveText) is { Success: true } m &&
@@ -1344,11 +1405,36 @@ internal static partial class W101ProgressionConductorOperation
         }
 
         var tracked = ParseJournalObjective(objectiveText);
-        string archetype = ClassifyArchetype(rawAction, objectiveText);
-        if (tracked.CurrentCount.HasValue && tracked.Action is W101QuestIntentAction.Defeat or W101QuestIntentAction.DefeatAndCollect)
+        bool suppliedObjectArea = false;
+        if (!tracked.IsRecognized && W101QuestIntent.StartsObjectObjective(objectiveText))
+        {
+            if (string.IsNullOrWhiteSpace(rawArea)) return null;
+            string suffix = $" in {rawArea}";
+            string? objectText = tracked.UnsupportedReason == "missing-target-or-area" ? objectiveText :
+                objectiveText.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) ? objectiveText[..^suffix.Length] : null;
+            if (objectText is null) return null;
+            tracked = ParseJournalObjective($"{objectText} in {rawArea.Replace('_', ' ')}");
+            if (!tracked.IsRecognized) return null;
+            suppliedObjectArea = true;
+        }
+        string archetype = ClassifyArchetype(rawAction, objectiveText, tracked.Action);
+        if (archetype == "UnresolvedInteraction")
+        {
+            target = tracked.Target ?? rawTarget ?? string.Empty;
+            zone = !string.IsNullOrWhiteSpace(rawArea) ? rawArea : tracked.Area ?? string.Empty;
+        }
+        else if (tracked.Action == W101QuestIntentAction.UseObject)
+        {
+            archetype = "InteractGather";
+            target = tracked.Target!;
+            if (!suppliedObjectArea) zone = tracked.Area!;
+        }
+        else if (tracked.Action == W101QuestIntentAction.DefeatAndCollect ||
+            (tracked.Action == W101QuestIntentAction.Defeat && tracked.CurrentCount.HasValue))
         {
             archetype = tracked.Action == W101QuestIntentAction.Defeat ? "DefeatCount" : "DefeatAndCollect";
             target = tracked.Enemy!;
+            if (string.IsNullOrWhiteSpace(rawArea)) zone = tracked.Area!;
         }
         return new
         {
@@ -1363,68 +1449,34 @@ internal static partial class W101ProgressionConductorOperation
         };
     }
 
-    private static string ClassifyArchetype(string? action, string objectiveText)
+    private static string ClassifyArchetype(string? action, string objectiveText, W101QuestIntentAction trackedAction)
     {
-        string probe = $"{action} {objectiveText}";
-        if (action == nameof(W101QuestIntentAction.Assault) ||
-            W101QuestIntent.Parse(objectiveText).Action == W101QuestIntentAction.Assault)
-            return "BossSigilInstance";
-        if (probe.Contains("Talk", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Speak", StringComparison.OrdinalIgnoreCase))
-            return "TalkToNpc";
-        if (probe.Contains("Enter", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Sigil", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Dungeon", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Olympus", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Tower", StringComparison.OrdinalIgnoreCase))
-            return "BossSigilInstance";
-        if (probe.Contains("Defeat", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Battle", StringComparison.OrdinalIgnoreCase))
+        string? verb = trackedAction == W101QuestIntentAction.Unknown ? action : trackedAction.ToString();
+        if (string.IsNullOrWhiteSpace(verb))
+            verb = objectiveText.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+        bool instance = objectiveText.Contains("Sigil", StringComparison.OrdinalIgnoreCase) ||
+            objectiveText.Contains("Dungeon", StringComparison.OrdinalIgnoreCase) ||
+            objectiveText.Contains("Olympus", StringComparison.OrdinalIgnoreCase) ||
+            objectiveText.Contains("Tower", StringComparison.OrdinalIgnoreCase);
+        return verb.ToUpperInvariant() switch
         {
-            return probe.Contains("Collect", StringComparison.OrdinalIgnoreCase)
-                ? "DefeatAndCollect"
-                : "DefeatCount";
-        }
-        if (probe.Contains("Collect", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Find", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Use", StringComparison.OrdinalIgnoreCase))
-            return "InteractGather";
-        if (probe.Contains("Go to", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Explore", StringComparison.OrdinalIgnoreCase) ||
-            probe.Contains("Locate", StringComparison.OrdinalIgnoreCase))
-            return "ExploreLandmark";
-        return "TalkToNpc";
-    }
-
-    private static double ResolveRatio(
-        IReadOnlyDictionary<string, JsonElement>? facts,
-        string currentKey,
-        string maxKey,
-        string pctKey,
-        double defaultRatio)
-    {
-        if (ReadDoubleFact(facts, currentKey) is { } cur && ReadDoubleFact(facts, maxKey) is > 0 and var max)
-            return Math.Clamp(cur / max, 0.0, 1.0);
-        if (ReadDoubleFact(facts, pctKey) is { } pct)
-            return pct > 1.0 ? Math.Clamp(pct / 100.0, 0.0, 1.0) : Math.Clamp(pct, 0.0, 1.0);
-        return defaultRatio;
+            "TALK" or "SPEAK" or "TALKTONPC" => "TalkToNpc",
+            "ASSAULT" or "ENTER" or "BOSSSIGILINSTANCE" => "BossSigilInstance",
+            "DEFEATANDCOLLECT" => "DefeatAndCollect",
+            "DEFEAT" or "DEFEATCOUNT" or "BATTLE" when instance => "BossSigilInstance",
+            "DEFEAT" or "DEFEATCOUNT" or "BATTLE" => objectiveText.Contains(" and collect ", StringComparison.OrdinalIgnoreCase)
+                ? "DefeatAndCollect" : "DefeatCount",
+            "USEOBJECT" or "USE" or "DUMP" or "COLLECT" or "FIND" or "INTERACTGATHER" => "InteractGather",
+            "DESTINATION" or "GO" or "EXPLORE" or "LOCATE" or "EXPLORELANDMARK" => instance ? "BossSigilInstance" : "ExploreLandmark",
+            _ => "UnresolvedInteraction",
+        };
     }
 
     private static int? ReadIntFact(IReadOnlyDictionary<string, JsonElement>? facts, string key) =>
         ReadDoubleFact(facts, key) is { } v ? (int)Math.Round(v) : null;
 
-    private static double? ReadDoubleFact(IReadOnlyDictionary<string, JsonElement>? facts, string key)
-    {
-        if (facts is null || !facts.TryGetValue(key, out var el))
-            return null;
-        if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out double d) && double.IsFinite(d))
-            return d;
-        if (el.ValueKind == JsonValueKind.String &&
-            double.TryParse(el.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double sd) &&
-            double.IsFinite(sd))
-            return sd;
-        return null;
-    }
+    private static double? ReadDoubleFact(IReadOnlyDictionary<string, JsonElement>? facts, string key) =>
+        MaelstromDataHub.ReadDoubleFact(facts, key, allowNumericText: true);
 
     private static bool? ReadBoolFact(IReadOnlyDictionary<string, JsonElement>? facts, string key)
     {

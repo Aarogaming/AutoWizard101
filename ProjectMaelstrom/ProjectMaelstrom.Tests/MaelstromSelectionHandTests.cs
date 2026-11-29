@@ -57,8 +57,8 @@ public sealed class MaelstromSelectionHandTests
         Assert.Contains("energy ≥ 8", summary);
         Assert.Contains("area = (The Commons or Pet Pavilion)", summary);
         Assert.Contains("area ≠ Bazaar", summary);
-        Assert.Contains("Opening hands", summary);
-        Assert.DoesNotContain("Cast evidence", summary);
+        Assert.Contains("Evidence workspace folder", summary);
+        Assert.DoesNotContain("Turn · cast evidence", summary);
     }
 
     [Fact]

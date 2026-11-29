@@ -8,7 +8,7 @@ namespace ProjectMaelstrom.Utilities;
 internal static class W101CombatShimmerLive
 {
     private const double MaximumAgeMs = 650;
-    private sealed record Placement(double CapturedMs, Rectangle WindowBounds, Rectangle ClientBounds, W101VisibleHand Hand);
+    private sealed record Placement(double CapturedMs, Rectangle WindowBounds, Rectangle ClientBounds, W101VisibleHand Hand, int Slot = 1);
 
     internal static async Task<bool> RunAsync(GameWindow target, int seconds, string output)
     {
@@ -90,6 +90,28 @@ internal static class W101CombatShimmerLive
         return shown > 0 && focusChanged == 0 && error is null;
     }
 
+    internal static void ShowBound(GameWindow target, Rectangle window, Rectangle client, double stamp,
+        W101VisibleHand hand, int slot, string directory, uint instance)
+    {
+        if (!Fresh(stamp) || !Foreground(target)) return;
+        var thread = new Thread(() =>
+        {
+            using var lifetime = new CancellationTokenSource(TimeSpan.FromMilliseconds(MaximumAgeMs));
+            var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var shown = 0;
+            Pump(target, () => new(stamp, window, client, hand, slot), lifetime, finished,
+                () => shown++, lifetime.Cancel);
+            try
+            {
+                GameExperiments.WriteAtomic(Path.Combine(directory, "coach-arrow.json"),
+                    new { instance, slot, hoverSlot = hand.HoverSlotFromRight, shown, inputSent = false });
+            }
+            catch (IOException) { }
+        }) { IsBackground = true, Name = "Maelstrom bound card arrow" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+    }
+
     private static void Pump(GameWindow target, Func<Placement?> read, CancellationTokenSource lifetime,
         TaskCompletionSource finished, Action shown, Action focusChanged)
     {
@@ -110,7 +132,9 @@ internal static class W101CombatShimmerLive
                         !TryBounds(target, out var window, out var client) || window != current.WindowBounds || client != current.ClientBounds)
                     { overlay.Hide(); return; }
                     // Keep testing the same slot if a hovered card's edges lose support.
-                    var card = Array.Find(current.Hand.Cards, candidate => candidate.SlotFromRight == 1);
+                    var card = Array.Find(current.Hand.Cards, candidate => candidate.SlotFromRight == current.Slot);
+                    if (current.Hand.HoverSlotFromRight == current.Slot && current.Hand.HoverPreview is { } preview)
+                        card = new(current.Slot, preview);
                     if (card is null) { overlay.Hide(); return; }
                     var marker = card.Bounds;
                     marker.Offset(window.X - client.X, window.Y - client.Y);

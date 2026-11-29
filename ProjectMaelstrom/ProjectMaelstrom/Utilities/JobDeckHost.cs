@@ -38,6 +38,9 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private bool _travelEnabled;
     private bool _danceEnabled;
     private bool _combatEnabled;
+    private bool _watchCombat;
+    private DateTime _nextCombatRead;
+    private object? _lastAdvisory;
     private bool _fairgroundsEnabled;
     private bool _resourcesEnabled;
     private bool _idleCheckEnabled;
@@ -50,7 +53,12 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private string? _learningRun;
     private bool Learning => _learningUntil > DateTime.UtcNow;
     internal JobDeckService Deck { get; }
-    internal JobDeckHost(string dataRoot, OperationScheduler scheduler, Func<(GameWindow? Window, bool Ready)>? deckbookWindow = null, DesktopInputRuntime? liveInputRuntime = null)
+    private readonly bool _offlinePack;
+    internal ProjectMaelstrom.Routing.MaelstromCapabilityRegistry AdapterCapabilities => _capabilityRouter.Registry;
+    internal JobDeckHost(string dataRoot, OperationScheduler scheduler, Func<(GameWindow? Window, bool Ready)>? deckbookWindow = null,
+        DesktopInputRuntime? liveInputRuntime = null,
+        Func<ProjectMaelstrom.Data.MaelstromDataHub, ProjectMaelstrom.Data.CardFactRefresh>? adapterRefresh = null,
+        FileWorkspaceAdapter? fileAdapter = null)
     {
         _dataRoot = Path.GetFullPath(dataRoot); _scheduler = scheduler;
         _deckbookWindow = deckbookWindow ?? CurrentDeckbookWindow;
@@ -67,14 +75,14 @@ internal sealed class JobDeckHost : IAsyncDisposable
             inspectCurrentWizard: () => _session?.Target, inspectionEvidence: () => Volatile.Read(ref _questReading));
         try
         {
-            _dataServiceBridge = new MaelstromRustBridge();
-            if (_dataServiceBridge.IsCreated)
+            if (fileAdapter is null) _dataServiceBridge = new MaelstromRustBridge();
+            if (_dataServiceBridge?.IsCreated == true)
             {
                 _dataSubscriber = new MaelstromUnifiedHost.MaelstromDataSubscriber(
                     _dataServiceBridge, "wizard101", "w101-client", () => DateTime.UtcNow);
                 _dataSubscriber.Subscribe(f =>
                 {
-                    Volatile.Write(ref _dataServiceFacts, f);
+                    Volatile.Write(ref _dataServiceFacts, f with { Source = "offline-rust-runtime" });
                     if (_session != null) Deck?.RefreshEligibility();
                 });
                 _dataServiceBridge.TickAndIsClean(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
@@ -83,14 +91,21 @@ internal sealed class JobDeckHost : IAsyncDisposable
         }
         catch (DllNotFoundException) { }
         catch (EntryPointNotFoundException) { }
-        _dataHub = new ProjectMaelstrom.Data.MaelstromDataHub(bridge: _dataServiceBridge, subscriber: _dataSubscriber);
+        _offlinePack = fileAdapter != null;
+        _dataHub = new ProjectMaelstrom.Data.MaelstromDataHub(bridge: _dataServiceBridge, subscriber: _dataSubscriber, seedDefaultW101Packs: !_offlinePack);
         _capabilityRouter = new ProjectMaelstrom.Routing.MaelstromCapabilityRouter(_dataHub);
         var w101Lifecycle = new W101LifecycleAdapter(
             planningHandProbe: _ => Volatile.Read(ref _questReading)?.CombatContext?.PlanningVisible == true);
         _lifecycle = new MaelstromHostLifecycle([w101Lifecycle]);
         _lifecycle.SubscribeCard(W101LifecycleAdapter.CombatCoachSubscription);
-        Deck = new(_dataRoot, scheduler, routines, JobDeckRoutines.Initial(routines),
-            () => Volatile.Read(ref _facts) ?? (_session != null ? Volatile.Read(ref _dataServiceFacts) : null));
+        var refresh = adapterRefresh?.Invoke(_dataHub) ?? _capabilityRouter.Registry.CreateCardRefresh(_dataHub, () => DateTime.UtcNow);
+        var initial = fileAdapter == null ? JobDeckRoutines.Initial(routines) :
+            fileAdapter.Start(_dataHub, AdapterCapabilities, out routines);
+        Deck = new(_dataRoot, scheduler, routines, initial,
+            () => _dataHub.Borrow().LatestFacts is { } observed && refresh.Supports(observed.GameId)
+                ? observed
+                : Volatile.Read(ref _facts) ?? (_session != null ? Volatile.Read(ref _dataServiceFacts) : null),
+            factRefresh: refresh);
         // Construct synchronously so a duplicate host fails visibly before being advertised.
         var pipe = NewPipe(); _server = ServeAsync(pipe);
         _refreshLoop = RefreshAsync();
@@ -106,6 +121,16 @@ internal sealed class JobDeckHost : IAsyncDisposable
                 {
                     _lifecycle.Tick();
                     var state = Deck.State;
+                    if (_watchCombat && _session != null && _launch != null && _observer == null &&
+                        state.ActiveOperation == null && _scheduler.Pending == 0 && !_draining &&
+                        !state.RecoveryRequired && DateTime.UtcNow >= _nextCombatRead)
+                    {
+                        _nextCombatRead = DateTime.UtcNow.AddSeconds(6);
+                        try { Observe(); }
+                        catch (Exception ex) when (ex is InvalidOperationException or IOException or InvalidDataException)
+                        { _lastAdvisory = new { state = "waiting-for-reader", reason = ex.Message }; }
+                        continue;
+                    }
                     var plan = CardScanDemand.Build(state, Learning, Deck.Facts, resourcesEnabled: _resourcesEnabled, poseEnabled: _travelEnabled, combatEnabled: _combatEnabled);
                     var interested = plan.Ui;
                     var refreshDeadline = Learning ? _learningUntil :
@@ -137,10 +162,15 @@ internal sealed class JobDeckHost : IAsyncDisposable
                 if ((_stop.IsCancellationRequested || _draining) && request.Command is not ("state" or "catalog" or "snapshot" or "preview" or "validate-routine" or "capabilities" or "deckbook" or "combat-readiness" or "data-service"))
                     throw new InvalidOperationException("The deck owner is draining work. New actions are blocked.");
                 var args = request.Arguments;
+                if (_watchCombat && request.Command is not ("connect" or "disconnect" or "pause" or "stop" or "state" or "snapshot" or "data-service" or "coach-status" or "windows" or "catalog" or "combat-readiness" or "observe" or "history" or "capabilities"))
+                    throw new InvalidOperationException("The combat watch connection is read-only.");
+                if (_offlinePack && request.Command is not ("catalog" or "state" or "step" or "step-card" or "start" or "stop" or "pause" or "preview" or "history" or "deal" or "replace"))
+                    throw new InvalidOperationException("This host serves an offline file workspace.");
                 object? result = request.Command switch
                 {
                     "catalog" => Deck.Catalog,
                     "combat-readiness" => CombatReadiness(),
+                    "coach-status" => new { watching = _watchCombat, castingEnabled = _combatEnabled, lastObservation = _lastAdvisory },
                     "data-service" => QueryDataService(),
                     "tree-snapshot" => ReadSharedTreeSnapshot(),
                     "facts" => new { schemaVersion = 1, facts = W101BackgroundFacts.Snapshot(), note = "Read-only candidate facts from the owned reader. Unknown means absent or expired; no fact here authorizes an action." },
@@ -161,6 +191,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
                     "admit-prototype" => AdmitPrototype(args),
                     "preview" => new { simulation = true, eligibility = Deck.Preview(args.TryGetProperty("facts", out var supplied) && supplied.ValueKind != JsonValueKind.Null
                         ? supplied.Deserialize<JobFacts>(JobDeckRules.Json) : null), note = "Preview does not dispatch or update live observations." },
+                    "step-card" when _offlinePack => StepCard(request.RequestId, args),
                     "step" => Start(request.RequestId ?? "", false),
                     "start" => Start(request.RequestId ?? "", true),
                     "pause" or "stop" => Stop(),
@@ -294,6 +325,16 @@ internal sealed class JobDeckHost : IAsyncDisposable
         }
     }
     private W101QuestIntent CurrentIntent() => W101QuestIntent.Parse(Volatile.Read(ref _questReading)?.StableQuestContext?.ObjectiveText);
+    private JobDeckState StepCard(string? requestId, JsonElement args)
+    {
+        if (!Guid.TryParseExact(requestId, "N", out var id))
+            throw new ArgumentException("A 32-digit invocation ID is required.");
+        var cardId = args.GetProperty("cardId").GetString();
+        if (cardId == null || !Deck.State.Deck.Cards.Any(c => c.Id == cardId && c.InDeck))
+            throw new ArgumentException("The requested card is not in this deck.");
+        return Deck.Start(id.ToString("N"), false, args.GetProperty("revision").GetInt64(), cardId);
+    }
+
     private object Start(string requestId, bool continuous, long? expectedRevision = null)
     {
         if (!Guid.TryParseExact(requestId, "N", out var id)) throw new ArgumentException("A request ID (32 hex digits) is required.");
@@ -334,6 +375,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private object Stop()
     {
         _lifecycle.SetExplicitStop(true);
+        _watchCombat = false;
         _learningUntil = null; _learningRun = null;
         _observationGeneration++; _pendingStart = null; _observer?.Cancel();
         return new { state = Deck.Stop(), observerOperation = _observer?.Request.Id, cleanupPending = _observer != null };
@@ -342,6 +384,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private object Pause()
     {
         _lifecycle.SetExplicitPause(true);
+        _watchCombat = false;
         _learningUntil = null; _learningRun = null;
         // A reserved start must not advance once the operator has paused.
         _observationGeneration++; _pendingStart = null; _observer?.Cancel();
@@ -380,6 +423,9 @@ internal sealed class JobDeckHost : IAsyncDisposable
         var (quest, resources, travel, dance, combat, fairgrounds) = (OptIn("enableQuestActions"), OptIn("enableResourceObservation"),
             OptIn("enableTravelActions"), OptIn("enableDanceActions"), OptIn("enableCombatActions"), OptIn("enableFairgroundsActions"));
         var idleCheck = OptIn("enableIdleCheck");
+        var watch = OptIn("enableCombatObservation");
+        if (watch && (!observation || quest || travel || dance || combat || fairgrounds || idleCheck))
+            throw new InvalidOperationException("The passive coach requires UI observation and a read-only connection.");
         if (!observation && (quest || resources || travel || dance || combat || fairgrounds || idleCheck))
             throw new InvalidOperationException("The selected actions require the optional reader. Clear them for a visual-only connection.");
         var window = GameWindows.List().SingleOrDefault(w => w.Handle.ToInt64() == args.GetProperty("handle").GetInt64() &&
@@ -394,17 +440,19 @@ internal sealed class JobDeckHost : IAsyncDisposable
         }
         _observationGeneration++; _pendingStart = null;
         _session = new(target, observation); _launch = launch;
+        _watchCombat = watch; _lastAdvisory = null; _nextCombatRead = DateTime.MinValue;
         _idleCheckEnabled = idleCheck;
         (_questEnabled, _resourcesEnabled, _travelEnabled, _danceEnabled, _combatEnabled, _fairgroundsEnabled) = (quest, resources, travel, dance, combat, fairgrounds);
         Volatile.Write(ref _facts, null); Volatile.Write(ref _questReading, null);
         return new { connected = true, target = W101QuestStep.TargetBinding(target), observationStarted = false,
             clientObservationEnabled = observation, questActionsEnabled = _questEnabled, travelActionsEnabled = _travelEnabled,
             resourceObservationEnabled = _resourcesEnabled, danceActionsEnabled = _danceEnabled,
-            combatActionsEnabled = _combatEnabled, fairgroundsActionsEnabled = _fairgroundsEnabled };
+            combatActionsEnabled = _combatEnabled, combatObservationEnabled = _watchCombat, fairgroundsActionsEnabled = _fairgroundsEnabled };
     }
     private object Disconnect()
     {
         if (_observer is not null || Deck.State.ActiveOperation is not null) throw new InvalidOperationException("Stop and wait for cleanup before disconnecting.");
+        _watchCombat = false; _lastAdvisory = null;
         _idleCheckEnabled = false;
         _observationGeneration++; _pendingStart = null;
         Deck.Stop(); _learningUntil = null; _learningRun = null; _session = null; _launch = null; _questEnabled = false; _travelEnabled = false; _resourcesEnabled = false; _danceEnabled = false; _combatEnabled = false; _fairgroundsEnabled = false; Volatile.Write(ref _facts, null); Volatile.Write(ref _questReading, null);
@@ -612,8 +660,8 @@ internal sealed class JobDeckHost : IAsyncDisposable
         if (_observer is not null || Deck.State.ActiveOperation is not null) throw new InvalidOperationException("An operation is already active.");
         Volatile.Write(ref _facts, null); Volatile.Write(ref _questReading, null);
         var ticket = W101UiTreeOperation.Submit(_scheduler, _session, _launch, true, 2, includeQuestContext: includeQuest,
-            includeCombatContext: _combatEnabled && (plan?.Combat ?? true), includePoseContext: _travelEnabled && (plan?.Pose ?? false),
-            includeResourceContext: includeResources && _resourcesEnabled);
+            includeCombatContext: (_combatEnabled && (plan?.Combat ?? true)) || _watchCombat, includePoseContext: _travelEnabled && (plan?.Pose ?? false),
+            includeResourceContext: includeResources && (_resourcesEnabled || _watchCombat), capturePlanningFrame: _watchCombat);
         _observer = ticket;
         var state = Deck.State;
         var deadline = _pendingStart != null || state.Status is "Running" or "Waiting" ? state.DeadlineUtc : null;
@@ -640,6 +688,14 @@ internal sealed class JobDeckHost : IAsyncDisposable
             {
                 if (reading != null && DeckObservationRefresh.CanPublish(generation, _observationGeneration,
                     DateTime.UtcNow, deadline, _draining || _stop.IsCancellationRequested)) published = UpdateFacts(reading, new CardTreeSnapshot(receipt.Request.Id, reading.StatesObservedUtcTicks)) is not null;
+            }
+            WizwalkerTarget? watchTarget;
+            lock (_gate) watchTarget = published && generation == _observationGeneration && _watchCombat ? _session?.Target : null;
+            if (watchTarget != null && reading != null)
+            {
+                var report = await W101AdvisoryWatch.ReviewAsync(watchTarget, reading, Path.GetDirectoryName(path)!, _stop.Token).ConfigureAwait(false);
+                lock (_gate)
+                    if (generation == _observationGeneration && _watchCombat) _lastAdvisory = report;
             }
         }
         catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException)
@@ -840,6 +896,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
         W101QuestGuidanceFacts.AddContext(reading, facts);
         var distance = W101QuestGuidanceFacts.Publish(reading, facts);
         _dataHub.PublishLoadingTransition(reading.Loading == true, reading.StatesObservedUtcTicks > 0 ? reading.StatesObservedUtcTicks : reading.ObservedUtcTicks);
+        _capabilityRouter.ObservationPump.IngestUiTree(reading, facts);
         if (_dataServiceBridge is not { IsCreated: true }) return;
         double nowMs = reading.StatesObservedUtcTicks / (double)TimeSpan.TicksPerMillisecond;
         string prompt = facts.GetValueOrDefault("ui.interactionTitle") is { ValueKind: JsonValueKind.String } title
@@ -934,10 +991,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private PreparedDeckJob PrepareTravel(JobCardSpec card, JobFacts? facts)
     {
         if (_session is null || _launch is null || !_travelEnabled) throw new InvalidOperationException("Connect W101 and enable Travel cards first.");
-        var options = W101TravelCard.Options(card);
-        if (options.LocalWalk)
-            return W101NamedNavigation.Prepare(_session, _launch, true, options.Destination, () => Volatile.Read(ref _dataServiceFacts));
-        return W101WorldGateVisit.Prepare(_session, _launch, true, options: options);
+        return W101TravelCard.Prepare(_session, _launch, true, W101TravelCard.Options(card), () => Volatile.Read(ref _dataServiceFacts));
     }
     private PreparedDeckJob PrepareQuest(JobCardSpec card, JobFacts? facts)
     {
@@ -1174,6 +1228,8 @@ internal sealed class JobDeckHost : IAsyncDisposable
             {
                 connected = true,
                 treeSnapshot,
+                source = "offline-rust-runtime",
+                liveFacts = Volatile.Read(ref _facts),
                 sequence = _dataSubscriber.LastSequence,
                 candidateBuildHash = _dataSubscriber.CandidateBuildHash,
                 facts = Volatile.Read(ref _dataServiceFacts),

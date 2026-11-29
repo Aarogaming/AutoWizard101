@@ -114,7 +114,7 @@ internal static class W101CombatTurnOperation
         var dispatches = 0;
         var planningCalls = 0;
         var complete = false;
-        var victoryObserved = false;
+        long? victoryObservedAt = null;
         var roundAdvanced = false;
         W101CombatActionObservation? verifiedAction = null;
         var reason = "combat-turn-budget-exceeded";
@@ -122,11 +122,12 @@ internal static class W101CombatTurnOperation
         string? encounter = null, wizard = null, geometry = null;
         int lastNumberedRound = 0, humanRound = 0;
         bool awaitingHumanResolution = false;
-        (W101CombatSnapshot Read, bool Evaluated, W101CombatTurnPlan? Plan)? reacquire = null;
+        (W101CombatSnapshot Read, bool Evaluated, W101CombatTurnPlan? Plan)? pendingRead = null;
         W101CombatTurnPlan? plan = null;
         RoutineRunner? runner = null;
         RoutineReceipt? lastReceipt = null;
         bool finalActionDispatched = false;
+        bool targetSelectionEnded = false;
 
         bool Owned() => context.Request.WritesGame && !context.Request.DelegatedInput &&
             context.Input is { CanDispatch: true } && ReferenceEquals(context.Input, GameInputLease.Current);
@@ -146,17 +147,17 @@ internal static class W101CombatTurnOperation
             opening = null;
             plan = null;
             runner = null;
-            reacquire = (read, evaluated, replacement);
+            pendingRead = (read, evaluated, replacement);
         }
         async Task<W101CombatTurnPlan?> PlanAsync(W101CombatSnapshot read)
         {
             planningCalls++;
+            runtime.Hub?.PublishCombatObservation(target, read.ObservedUtcTicks, true);
             var proposal = await runtime.Plan(Freeze(read), token).ConfigureAwait(false);
             RequireReady();
             if (proposal is not null) ValidatePlan(proposal, read);
             if (proposal is not null)
             {
-                runtime.Hub?.PublishContext(c => c with { InCombat = true });
                 runtime.Hub?.PublishActions(a => a with
                 {
                     ActiveOperationId = context.Request.Id,
@@ -228,10 +229,10 @@ internal static class W101CombatTurnOperation
         }
         try
         {
-            while (reacquire is not null || reads < limits.MaximumReads)
+            while (pendingRead is not null || reads < limits.MaximumReads)
             {
-                var pending = reacquire;
-                reacquire = null;
+                var pending = pendingRead;
+                pendingRead = null;
                 var read = pending?.Read ?? await ReadAsync().ConfigureAwait(false);
                 if (read.Phase is W101CombatPhase.Loading or W101CombatPhase.Unknown)
                 {
@@ -243,7 +244,7 @@ internal static class W101CombatTurnOperation
                 {
                     if (read.Phase == W101CombatPhase.Victory)
                     {
-                        victoryObserved = true;
+                        victoryObservedAt = read.ObservedUtcTicks;
                         reason = "combat-victory-before-turn";
                         break;
                     }
@@ -275,10 +276,13 @@ internal static class W101CombatTurnOperation
                 bool newRound = read.Phase == W101CombatPhase.Planning && read.Round == opening.Round + 1;
                 bool victory = read.Phase == W101CombatPhase.Victory && (read.Round == opening.Round || read.Round == opening.Round + 1);
                 bool sentFinal = finalActionDispatched && lastReceipt is { Accepted: true, InputReleased: true };
-                if (read.Round != opening.Round && !(sentFinal && (newRound || victory)))
+                bool awaitingTarget = !sentFinal && plan!.TargetSubjectId is not null &&
+                    lastReceipt is { ActionId: SelectCard, Accepted: true, InputReleased: true };
+                if (read.Round != opening.Round && !((sentFinal || awaitingTarget) && (newRound || victory)))
                     throw new InvalidDataException("combat-round-changed-before-verification");
-                roundAdvanced |= sentFinal && newRound;
-                victoryObserved |= victory;
+                roundAdvanced |= (sentFinal || awaitingTarget) && newRound;
+                if (victory) victoryObservedAt = read.ObservedUtcTicks;
+                if (awaitingTarget && victory) { reason = "combat-victory-before-target-selection"; break; }
                 if (sentFinal && read.ActionObserved is { } observedAction &&
                     MatchesAction(observedAction, opening, plan!) &&
                     observedTime - TimeSpan.FromTicks(read.ObservedUtcTicks - observedAction.ObservedUtcTicks).TotalMilliseconds > lastReceipt!.TimeMs)
@@ -300,7 +304,8 @@ internal static class W101CombatTurnOperation
                     !read.Controls.Any(c => c.SubjectId == plan.ControlSubjectId);
                 bool verified = sentFinal && (cardRemovedFromHand || (verifiedAction is not null &&
                     (newRound || victory || (plan.Kind == W101CombatPlanKind.Discard && verifiedAction.Outcome == W101CombatActionOutcome.CardDiscarded))));
-                if (continueOnNextRound && sentFinal && newRound && verifiedAction is null &&
+                if (continueOnNextRound && (sentFinal || awaitingTarget) && newRound && verifiedAction is null &&
+                    read.SelectedCardSubjectId is null &&
                     read.PlayerSubjectId == opening.PlayerSubjectId && read.Controls.Any(control =>
                         control.SubjectId == read.PlayerSubjectId && control.Role == W101CombatControlRole.Self && control.Alive == true))
                 {
@@ -308,6 +313,15 @@ internal static class W101CombatTurnOperation
                     RequireReady();
                     reason = NextRoundWithoutAction;
                     break;
+                }
+                if (awaitingTarget && newRound) { reason = "combat-round-advanced-before-target-selection"; break; }
+                if (awaitingTarget && read.Phase is (W101CombatPhase.Submitted or W101CombatPhase.Resolving))
+                    targetSelectionEnded = true;
+                if (targetSelectionEnded)
+                {
+                    // The client has started resolving this round. A flickering target panel cannot reopen it.
+                    await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);
+                    continue;
                 }
                 var scene = verified ? "TurnVerified" :
                     read.Phase == W101CombatPhase.Targeting && read.SelectedCardSubjectId == plan!.ControlSubjectId ? "CardSelected" :
@@ -336,11 +350,27 @@ internal static class W101CombatTurnOperation
                 }
                 // A fresh observation resolves semantic identities to this snapshot's geometry.
                 // Never reuse the initial hand index or previous target coordinates.
+                var selectingTarget = decision.ActionId == SelectTarget;
                 var fresh = await ReadAsync().ConfigureAwait(false);
-                while (fresh.Phase is W101CombatPhase.Loading or W101CombatPhase.Unknown)
+                while (fresh.Phase is W101CombatPhase.Loading or W101CombatPhase.Unknown ||
+                    (selectingTarget && fresh.Phase == W101CombatPhase.Targeting && fresh.Round == opening.Round &&
+                     fresh.PlayerSubjectId == opening.PlayerSubjectId && fresh.SelectedCardSubjectId == plan!.ControlSubjectId &&
+                     !fresh.Controls.Any(c => c.SubjectId == plan.TargetSubjectId)))
                 {
+                    if (fresh.Phase == W101CombatPhase.Targeting)
+                    {
+                        events.Add(new { kind = "awaiting-target-control", fresh.Id, plan!.TargetSubjectId });
+                        if (reads >= limits.MaximumReads) throw new InvalidDataException("combat-target-still-missing");
+                    }
                     await runtime.Delay(limits.PollMilliseconds, token).ConfigureAwait(false);
                     fresh = await ReadAsync().ConfigureAwait(false);
+                }
+                if (selectingTarget && (fresh.Phase is W101CombatPhase.Victory or W101CombatPhase.Defeat or
+                    W101CombatPhase.Submitted or W101CombatPhase.Resolving ||
+                    fresh.Phase == W101CombatPhase.Planning && fresh.Round != opening.Round))
+                {
+                    pendingRead = (fresh, false, null);
+                    continue;
                 }
                 if (dispatches == 0)
                 {
@@ -355,7 +385,6 @@ internal static class W101CombatTurnOperation
                     throw new InvalidDataException("combat-dispatch-context-is-not-newer-and-matching");
                 if (fresh.PlayerSubjectId != opening.PlayerSubjectId)
                     throw new InvalidDataException("combat-wizard-unverified");
-                var selectingTarget = decision.ActionId == SelectTarget;
                 var applyingEnchant = decision.ActionId == ApplyEnchant;
                 var enchanting = decision.ActionId == EnchantCard;
                 if (selectingTarget ? fresh.Phase != W101CombatPhase.Targeting || fresh.SelectedCardSubjectId != plan!.ControlSubjectId :
@@ -415,15 +444,14 @@ internal static class W101CombatTurnOperation
         }
         catch (OperationCanceledException) { reason = deadline.IsCancellationRequested ? "combat-turn-deadline-exceeded" : "combat-turn-cancelled"; }
         catch (Exception error) { reason = error.Message.Length <= 400 ? error.Message : error.Message[..400]; }
+        bool victoryObserved = victoryObservedAt.HasValue;
         if (!complete && finalActionDispatched && verifiedAction is null && (roundAdvanced || victoryObserved) &&
             reason == "combat-turn-budget-exceeded")
             reason = "combat-action-outcome-unverified";
         var cleanup = context.Input?.RecoveryRequired != true;
         var outcomeUnverified = dispatches > 0 && !complete;
-        runtime.Hub?.PublishContext(c => c with
-        {
-            InCombat = !victoryObserved && c.InCombat,
-        });
+        if (victoryObservedAt is long victoryTicks)
+            runtime.Hub?.PublishCombatObservation(target, victoryTicks, false);
         runtime.Hub?.PublishActions(a => a with
         {
             ActiveOperationId = null,

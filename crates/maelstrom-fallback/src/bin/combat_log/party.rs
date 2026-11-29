@@ -11,7 +11,21 @@ struct Binding {
     state: String,
     frame: Option<Frame>,
     selection_prompt: Option<Prompt>,
+    hand: Option<HandObservation>,
     cards: Vec<BoundCard>,
+}
+
+#[derive(Deserialize)]
+struct HandObservation {
+    context: Option<Context>,
+    #[serde(default)]
+    instances: Vec<HandInstance>,
+}
+
+#[derive(Deserialize)]
+struct HandInstance {
+    subject_id: String,
+    enabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -35,9 +49,11 @@ struct Frame {
 
 #[derive(Deserialize)]
 struct Context {
+    snapshot_id: Option<String>,
+    observed_ms: Option<u64>,
     wizard_id: String,
     encounter_id: String,
-    round: u32,
+    round: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -45,7 +61,7 @@ struct Prompt {
     mode: String,
     wizard: String,
     duel: String,
-    round: u32,
+    round: Option<u32>,
     tree_utc_ticks: u64,
     frame_utc_ticks: u64,
 }
@@ -91,6 +107,68 @@ pub(super) struct Evidence {
 }
 
 impl Evidence {
+    /// Check any supplied hand against its frame. Older bindings can omit the
+    /// hand entirely and rely on the duel round and the ordinary actor checks.
+    pub(super) fn checked_hand_round(&self, ticks: u64) -> Result<Option<u32>> {
+        let Some(hand) = &self.binding.hand else {
+            return Ok(None);
+        };
+        let frame = self
+            .binding
+            .frame
+            .as_ref()
+            .ok_or("Missing numbered party frame")?;
+        let recorded = hand.context.as_ref().ok_or("Missing saved hand context")?;
+        let ctx = &frame.context;
+        let number = ctx
+            .round
+            .filter(|r| *r > 0)
+            .ok_or("Saved party round is unknown")?;
+        let same_snapshot = ctx
+            .snapshot_id
+            .as_deref()
+            .zip(recorded.snapshot_id.as_deref())
+            .is_some_and(|(frame_id, hand_id)| {
+                frame_id.len() == 64
+                    && frame_id.bytes().all(|c| c.is_ascii_hexdigit())
+                    && frame_id.eq_ignore_ascii_case(hand_id)
+            });
+        if !same_snapshot
+            || recorded.wizard_id != ctx.wizard_id
+            || recorded.encounter_id != ctx.encounter_id
+            || recorded.round != ctx.round
+            || recorded.observed_ms != ctx.observed_ms
+            || ctx.observed_ms != Some(ticks / 10_000)
+            || frame.source_utc_ticks != ticks
+        {
+            return Err(
+                "Saved hand and planning frame describe different or incomplete observations"
+                    .into(),
+            );
+        }
+        if !(1..=16).contains(&hand.instances.len())
+            || hand.instances.len() != self.binding.cards.len()
+        {
+            return Err("Saved hand and bound card counts disagree".into());
+        }
+        let instances: BTreeSet<_> = hand
+            .instances
+            .iter()
+            .map(|c| (&c.subject_id, c.enabled))
+            .collect();
+        if !self
+            .binding
+            .cards
+            .iter()
+            .all(|c| instances.contains(&(&c.subject_id, c.enabled)))
+        {
+            return Err(
+                "Saved hand spell instances or enabled states disagree with bound cards".into(),
+            );
+        }
+        Ok(Some(number))
+    }
+
     fn local_health(&self, frame: &Frame) -> Result<u32> {
         let globe = &self.globe;
         if frame.frame_sha256.len() != 64
@@ -141,17 +219,13 @@ impl Evidence {
             .ok_or("Planning selection prompt is unconfirmed")?;
         let fields = &read.combat_context.field_candidates;
         let ticks = read.observed_utc_ticks;
-        let round = input
-            .pointer("/CombatContext/DuelCandidates/Round")
-            .and_then(Value::as_u64);
         if binding.state != "bound"
             || !frame.planning
             || frame.card_selected
             || ctx.wizard_id.is_empty()
             || frame.actor_subject_id != ctx.wizard_id
             || ctx.encounter_id != read.duel().id
-            || ctx.round == 0
-            || round != Some(u64::from(ctx.round))
+            || ctx.round != read.duel().round
             || frame.source_utc_ticks != ticks
             || prompt.mode != "select-discard"
             || prompt.wizard != ctx.wizard_id
@@ -203,6 +277,35 @@ impl Evidence {
         if member_count != Some(read.duel().participant_owner_ids.len()) {
             return Err("Duel member owner IDs must be unique".into());
         }
+        if let Some(identities) = &fields.participant_identities {
+            if roster.len() > 8 || identities.len() > roster.len() {
+                return Err("Participant identity count exceeds the party roster".into());
+            }
+            let mut indices = BTreeSet::new();
+            let mut owners = BTreeSet::new();
+            for id in identities {
+                let mut rows = roster
+                    .iter()
+                    .filter(|p| p.control_index == Some(id.control_index));
+                let mut controls = read
+                    .combat_context
+                    .controls
+                    .iter()
+                    .filter(|c| c.index == id.control_index);
+                if !indices.insert(id.control_index)
+                    || !owners.insert(&id.owner_id)
+                    || id.runtime_type != "ClientCombatParticipant"
+                    || !matches!(rows.next(), Some(p) if p.owner_id == id.owner_id)
+                    || rows.next().is_some()
+                    || !matches!(controls.next(), Some(c) if c.visible == Some(true) && c.kind.as_deref() == Some("combatant-container"))
+                    || controls.next().is_some()
+                {
+                    return Err(
+                        "Participant identity disagrees with the visible roster controls".into(),
+                    );
+                }
+            }
+        }
         let mut matches = roster
             .iter()
             .enumerate()
@@ -231,6 +334,52 @@ impl Evidence {
         }
         Ok(index)
     }
+}
+
+pub(super) fn has_control_identity(read: &Read, p: &super::Participant) -> bool {
+    read.combat_context
+        .field_candidates
+        .participant_identities
+        .iter()
+        .flatten()
+        .any(|id| Some(id.control_index) == p.control_index && id.owner_id == p.owner_id)
+}
+
+/// Conditional single-recipient branches. A control identity corroborates the stat
+/// row for that wizard; the actual target and amount healed remain unobserved.
+pub(super) fn friendly_heal_options(read: &Read, base_heal: u32) -> Value {
+    let actor = read.player();
+    let fields = &read.combat_context.field_candidates;
+    let mut allies: Vec<_> = fields
+        .participants
+        .iter()
+        .filter(|p| p.is_player && p.team_id == actor.team_id)
+        .collect();
+    allies.sort_by(|a, b| a.owner_id.cmp(&b.owner_id));
+    let recipients: Vec<_> = allies
+        .into_iter()
+        .map(|p| {
+            let identified = has_control_identity(read, p);
+            let (status, projection) = match (identified, p.visible_health(), p.max_health) {
+                (false, _, _) => ("participant-control-unconfirmed", None),
+                (true, Some(0), _) => ("revival-unmodeled", None),
+                (true, Some(hp), Some(max)) if hp <= max && max > 0 => {
+                    let gain = base_heal.min(max - hp);
+                    (
+                        "conditional",
+                        Some(json!({
+                            "healthBefore": hp, "maxHealth": max, "baseHpRestored": gain,
+                            "baseHealthAfterHeal": hp + gain
+                        })),
+                    )
+                }
+                _ => ("health-range-unknown", None),
+            };
+            json!({"subjectId":p.owner_id, "isCaster":p.owner_id == actor.owner_id,
+            "status":status, "projection":projection})
+        })
+        .collect();
+    json!({"targetMode":"one-friendly", "baseHeal":base_heal, "recipients":recipients})
 }
 
 fn load<T: DeserializeOwned>(path: &Path, limit: u64) -> Result<T> {
@@ -264,11 +413,15 @@ fn report(input: &Value, evidence: &Evidence) -> Value {
         }
     };
     let mut result = forecast(&read);
+    if read.duel().observed_round.is_none() {
+        result["basis"]["roundSource"] = json!("saved-hand-binding");
+        result["basis"]["observedDuelRound"] = Value::Null;
+    }
     result["partyReview"] = json!({
         "frameSha256": evidence.globe.frame_sha256,
         "localHealth": read.player().visible_health(),
         "actorSubjectId": read.player().owner_id,
-        "unmodeled": ["ally actions", "ally targeting", "enemy next action"]
+        "unmodeled": ["ally actions", "ally healing versus an attack or defensive cast", "enemy next action"]
     });
     result
 }
@@ -310,6 +463,199 @@ mod tests {
             globe: serde_json::from_value(globe.clone())?,
         };
         Ok(forecast(&parse_with_review(raw, Some(&evidence))?))
+    }
+
+    #[test]
+    fn missing_duel_round_can_use_the_same_saved_hand_but_never_overrides_a_conflict() {
+        let (mut raw, mut binding, globe) = fixture();
+        binding["frame"]["context"]["snapshot_id"] = json!("ab".repeat(32));
+        binding["frame"]["context"]["observed_ms"] = json!(0);
+        binding["hand"] = json!({"context":binding["frame"]["context"],
+            "instances":[{"subject_id":"spell:42","enabled":true}]});
+        let evaluate = |raw: &Value, bind: &Value| {
+            report(
+                raw,
+                &Evidence {
+                    binding: serde_json::from_value(bind.clone()).unwrap(),
+                    globe: serde_json::from_value(globe.clone()).unwrap(),
+                },
+            )
+        };
+        let numbered = evaluate(&raw, &binding);
+        assert!(numbered["proposal"].is_object());
+        assert!(numbered["basis"].get("roundSource").is_none());
+        let numbered_read = raw.clone();
+        raw["CombatContext"]["DuelCandidates"]
+            .as_object_mut()
+            .unwrap()
+            .remove("Round");
+        for absent in [true, false] {
+            if !absent {
+                raw["CombatContext"]["DuelCandidates"]["Round"] = Value::Null;
+            }
+            let recovered = evaluate(&raw, &binding);
+            assert_eq!(recovered["proposal"], numbered["proposal"]);
+            assert_eq!(recovered["basis"]["round"], 1);
+            assert_eq!(recovered["basis"]["roundSource"], "saved-hand-binding");
+            assert_eq!(
+                recovered["basis"].get("observedDuelRound"),
+                Some(&Value::Null)
+            );
+            assert_eq!(recovered["dispatchAuthorized"], false);
+            assert!(parse(&raw).is_err());
+        }
+        for (path, value) in [
+            ("/hand", Value::Null),
+            ("/hand/context/round", json!(2)),
+            ("/hand/context/encounter_id", json!("other-duel")),
+            ("/hand/context/snapshot_id", json!("cd".repeat(32))),
+            ("/hand/context/observed_ms", json!(1)),
+            ("/hand/context/wizard_id", json!("ally")),
+            ("/hand/instances/0/enabled", json!(false)),
+            ("/hand/instances/0/subject_id", json!("spell:24")),
+            ("/hand/instances", json!([])),
+            ("/selection_prompt/round", Value::Null),
+            ("/selection_prompt/round", json!(2)),
+            ("/frame/context/round", Value::Null),
+            ("/frame/source_utc_ticks", json!(2)),
+        ] {
+            let mut other = binding.clone();
+            *other.pointer_mut(path).unwrap() = value;
+            let result = evaluate(&raw, &other);
+            assert_eq!(result["support"], "waiting", "{path}");
+            assert!(result["proposal"].is_null());
+            let direct = evaluate(&numbered_read, &other);
+            if path == "/hand" {
+                assert_eq!(direct, numbered, "legacy binding without the optional hand");
+            } else {
+                assert_eq!(direct["support"], "waiting", "numbered duel at {path}");
+                assert!(direct["proposal"].is_null());
+            }
+        }
+        let mut equivalent = binding.clone();
+        equivalent["hand"]["context"]["snapshot_id"] = json!("AB".repeat(32));
+        assert_eq!(evaluate(&numbered_read, &equivalent), numbered);
+        assert_eq!(
+            evaluate(&raw, &equivalent)["proposal"],
+            numbered["proposal"]
+        );
+        for invalid in [json!(0), json!(2), json!(-1), json!("1")] {
+            raw["CombatContext"]["DuelCandidates"]["Round"] = invalid;
+            assert_eq!(evaluate(&raw, &binding)["support"], "waiting");
+        }
+    }
+
+    fn healing_hand() -> (Value, Value, Value) {
+        let (mut raw, mut binding, globe) = fixture();
+        let ctx = &mut raw["CombatContext"];
+        let mut identities = Vec::new();
+        for (row, owner) in ["ally", "wizard", "enemy"].iter().enumerate() {
+            let index = 10 + row;
+            ctx["FieldCandidates"]["Participants"][row]["ControlIndex"] = json!(index);
+            identities.push(json!({"ControlIndex":index, "OwnerId":owner,
+                "RuntimeType":"ClientCombatParticipant"}));
+            ctx["Controls"].as_array_mut().unwrap().push(json!({
+                "Index":index, "Kind":"combatant-container", "Visible":true
+            }));
+        }
+        let fields = &mut ctx["FieldCandidates"];
+        fields["ParticipantIdentities"] = json!(identities);
+        fields["Cards"][0]["TemplateName"] = json!("Mend");
+        fields["Cards"][0]["Effects"] = json!([{
+            "EffectType":3, "Target":9, "SchoolId":2343174, "Parameter":40, "Rounds":0
+        }]);
+        binding["cards"][0]["template_name"] = json!("Mend");
+        (raw, binding, globe)
+    }
+
+    #[test]
+    fn friendly_heal_is_capped_per_identified_wizard_and_survives_roster_reordering() {
+        let (mut raw, binding, globe) = healing_hand();
+        for _ in 0..3 {
+            let result = review(&raw, &binding, &globe).unwrap();
+            let options = &result["candidates"][0]["friendlyHealOptions"];
+            let recipients = options["recipients"].as_array().unwrap();
+            assert_eq!(options["baseHeal"], 40);
+            assert_eq!(recipients.len(), 2);
+            assert_eq!(recipients[0]["subjectId"], "ally");
+            assert_eq!(recipients[0]["projection"]["baseHpRestored"], 27);
+            assert_eq!(recipients[0]["projection"]["baseHealthAfterHeal"], 100);
+            assert_eq!(recipients[1]["subjectId"], "wizard");
+            assert_eq!(recipients[1]["projection"]["baseHpRestored"], 0);
+            assert_eq!(
+                result["proposal"]["target"],
+                json!({"kind":"ally","subject":"ally"})
+            );
+            assert_eq!(result["dispatchAuthorized"], false);
+            raw["CombatContext"]["FieldCandidates"]["Participants"]
+                .as_array_mut()
+                .unwrap()
+                .rotate_left(1);
+        }
+    }
+
+    #[test]
+    fn ally_estimates_require_a_castable_single_friendly_heal() {
+        let (raw, binding, globe) = healing_hand();
+        for unsupported_target in [6, 7, 11, 16] {
+            let mut altered = raw.clone();
+            altered["CombatContext"]["FieldCandidates"]["Cards"][0]["Effects"][0]["Target"] =
+                json!(unsupported_target);
+            let result = review(&altered, &binding, &globe).unwrap();
+            assert!(result["candidates"][0].get("friendlyHealOptions").is_none());
+        }
+        let mut grayed = raw;
+        let card = &mut grayed["CombatContext"]["FieldCandidates"]["Cards"][0];
+        card["GrayedCandidate"] = json!(true);
+        card["CastableCandidate"] = json!(false);
+        let mut disabled = binding;
+        disabled["cards"][0]["enabled"] = json!(false);
+        let result = review(&grayed, &disabled, &globe).unwrap();
+        assert!(result["candidates"][0].get("friendlyHealOptions").is_none());
+    }
+
+    #[test]
+    fn friendly_heal_distinguishes_unknown_recipient_from_contradictory_evidence() {
+        let (raw, binding, globe) = healing_hand();
+        for (field, value, expected) in [
+            ("Health", json!(0), "revival-unmodeled"),
+            ("MaxHealth", Value::Null, "health-range-unknown"),
+            ("MaxHealth", json!(60), "health-range-unknown"),
+        ] {
+            let mut altered = raw.clone();
+            altered["CombatContext"]["FieldCandidates"]["Participants"][0][field] = value;
+            let result = review(&altered, &binding, &globe).unwrap();
+            let ally = &result["candidates"][0]["friendlyHealOptions"]["recipients"][0];
+            assert_eq!(ally["status"], expected);
+            assert!(ally["projection"].is_null());
+        }
+        let mut partial = raw.clone();
+        partial["CombatContext"]["FieldCandidates"]["ParticipantIdentities"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        let result = review(&partial, &binding, &globe).unwrap();
+        let recipients = &result["candidates"][0]["friendlyHealOptions"]["recipients"];
+        assert_eq!(recipients[0]["status"], "participant-control-unconfirmed");
+        assert!(recipients[0]["projection"].is_null());
+        assert_eq!(recipients[1]["status"], "conditional");
+        assert!(result["proposal"].is_null());
+        for (path, value) in [
+            (
+                "/CombatContext/FieldCandidates/ParticipantIdentities/0/OwnerId",
+                json!("wizard"),
+            ),
+            (
+                "/CombatContext/FieldCandidates/ParticipantIdentities/1/ControlIndex",
+                json!(10),
+            ),
+            ("/CombatContext/Controls/1/Visible", json!(false)),
+            ("/CombatContext/Controls/1/Kind", json!("card")),
+        ] {
+            let mut altered = raw.clone();
+            *altered.pointer_mut(path).unwrap() = value;
+            assert!(review(&altered, &binding, &globe).is_err(), "{path}");
+        }
     }
 
     #[test]

@@ -7,6 +7,29 @@ namespace ProjectMaelstrom.Tests;
 public sealed class W101TravelCardTests
 {
     [Theory]
+    [InlineData(-19.294, -1749.558, -227.898, true)]
+    [InlineData(-19.294, -1670, -227.898, false)]
+    [InlineData(-19.294, -1749.558, -190, false)]
+    [InlineData(-502.752, -1980.748, -227.898, false)]
+    public void ShortSigilReturnRequiresTheMeasuredFinalLeg(double x, double y, double z, bool expected) =>
+        Assert.Equal(expected, W101LiveBattleReturn.OnMinigameFinalLeg(new(x, y, z)));
+
+    [Fact]
+    public void SavedSigilCardRequestsALocalWalkWithoutAHomePort()
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, """{"id":"sigil","routineId":"w101.travel","settings":{"destination":"Mini Game Sigil","travelMode":"walk","returnHome":"false"}}""");
+            var options = W101TravelCard.Load(path);
+            Assert.True(options.LocalWalk);
+            Assert.False(options.ReturnHome);
+            Assert.Equal("Mini Game Sigil", options.Destination);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Theory]
     [InlineData("Zafaria", 60, 8, true)]
     [InlineData("Wizard City", 0, 1, true)]
     [InlineData("", 60, 8, false)]

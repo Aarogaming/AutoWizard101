@@ -41,6 +41,11 @@ public sealed class W101WizardFactsTests
         Assert.Equal("Death", subject.School);
         Assert.Equal(Target.StartedUtcTicks, subject.Generation);
         Assert.Equal(1136, values["gold.current"].GetInt32());
+        using var hub = new ProjectMaelstrom.Data.MaelstromDataHub(seedDefaultW101Packs: false);
+        W101LiveProgressionBindings.IngestUiTreeIntoDataHub(reading, hub, 1);
+        Assert.Equal(subject, hub.Borrow().LatestFacts!.WizardSubject);
+        W101LiveProgressionBindings.IngestUiTreeIntoDataHub(reading with { WizardSubject = Subject }, hub, 1);
+        Assert.Null(hub.Borrow().LatestFacts!.WizardSubject);
         Assert.Null(W101WizardFacts.AddObserved(values, reading with { Loading = true }, Stamp));
         Assert.Empty(values);
         Assert.Null(W101WizardFacts.AddObserved(values, reading with { ResourceCandidate = Reading().ResourceCandidate }, Stamp));

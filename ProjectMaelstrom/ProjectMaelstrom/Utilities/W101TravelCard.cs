@@ -34,6 +34,10 @@ internal static class W101TravelCard
         var result = new W101TravelOptions(s.GetValueOrDefault("destination", ""), home, wait, pages, capture, mode == "walk"); result.Validate(); return result;
     }
     internal static W101TravelOptions Load(string path) => Options(JsonSerializer.Deserialize<JobCardSpec>(GameExperiments.BoundedBytes(path, 16384), JobDeckRules.Json) ?? throw new InvalidDataException("Empty travel card."));
+    internal static PreparedDeckJob Prepare(WizwalkerSession session, WizwalkerLaunch launch, bool enabled,
+        W101TravelOptions options, Func<JobFacts?>? dataSnapshot = null) =>
+        options.LocalWalk ? W101NamedNavigation.Prepare(session, launch, enabled, options.Destination, dataSnapshot)
+            : W101WorldGateVisit.Prepare(session, launch, enabled, options: options);
     internal static IReadOnlyList<JsonElement> Trees(string path) => File.ReadLines(path).Select(line => JsonDocument.Parse(line)).Select(doc =>
     { using (doc) return doc.RootElement.Clone(); }).Where(root => root.TryGetProperty("kind", out var kind) && kind.GetString() == "tree").TakeLast(2).ToArray();
     internal static Node[] Nodes(JsonElement tree) => tree.GetProperty("nodes").EnumerateArray().Where(n => n.GetProperty("visible").GetBoolean() &&

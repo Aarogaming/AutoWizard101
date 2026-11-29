@@ -132,7 +132,8 @@ internal sealed class MaelstromDataHubObservationPump
 
     internal bool IngestUiTree(
         W101UiTreeResult reading,
-        IReadOnlyDictionary<string, JsonElement>? extraFacts = null)
+        IReadOnlyDictionary<string, JsonElement>? extraFacts = null,
+        long? receivedUtcTicks = null)
     {
         ArgumentNullException.ThrowIfNull(reading);
         long nowTicks = reading.ObservedUtcTicks > 0 ? reading.ObservedUtcTicks : DateTime.UtcNow.Ticks;
@@ -168,26 +169,7 @@ internal sealed class MaelstromDataHubObservationPump
             epoch = _transitionEpoch;
         }
 
-        _hub.PublishLoadingTransition(false, nowTicks);
-
-        string? zoneName = ExtractZoneName(reading.PoseCandidate);
-        bool inCombat = reading.CombatContext?.PlanningVisible == true || reading.CombatContext?.HandVisible == true;
-        long snapshotTicks = reading.StatesObservedUtcTicks > 0 ? reading.StatesObservedUtcTicks : nowTicks;
-
-        PublishTreeSnapshot(
-            nowTicks,
-            epoch,
-            snapshotTicks,
-            W101QuestStep.TargetBinding(reading.Target),
-            W101FactsMapper.UiProducer,
-            zoneName,
-            inCombat,
-            reading.Resources,
-            reading.StableStates,
-            reading.StableQuestContext?.ObjectiveText,
-            reading.PoseCandidate,
-            extraFacts);
-
+        W101LiveProgressionBindings.IngestUiTreeIntoDataHub(reading, _hub, epoch, extraFacts, receivedUtcTicks);
         return true;
     }
 

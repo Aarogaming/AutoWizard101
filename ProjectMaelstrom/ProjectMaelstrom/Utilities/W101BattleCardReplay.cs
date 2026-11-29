@@ -90,9 +90,13 @@ internal static class W101BattleCardReplay
                             CleanupConfirmed = restored, CombatContext = NativeKeys(ctx) });
                         var forecast = await W101BattlePrediction.ReadAsync(reviewer, input, token).ConfigureAwait(false);
                         string? advisory = forecast is { } prediction ? BindSavedForecast(prediction, ctx, wizard, encounter, number, ticks) : null;
+                        var reason = WithheldReason(forecast, advisory);
+                        var duplicate = reason == "no-supported-observed-castable-play" && forecast is { } abstention
+                            ? ReviewDuplicate(abstention, ctx, wizard, encounter, number, ticks) : null;
                         decisions.Add(new { window = Path.GetFileName(window), lineNumber, ticks, round = number,
                             status = advisory ?? "no-bound-forecast",
-                            reason = WithheldReason(forecast, advisory),
+                            reason, handManagement = duplicate is null ? null : new { action = "discard-duplicate",
+                                instanceId = duplicate.SpellId, name = duplicate.TemplateName, dispatchAuthorized = false },
                             proposal = advisory is null ? null : forecast?.GetProperty("proposal"), basis = forecast?.GetProperty("basis"),
                             preparation = forecast is { } report && report.TryGetProperty("preparation", out var preparation)
                                 ? (JsonElement?)preparation : null });
@@ -103,6 +107,35 @@ internal static class W101BattleCardReplay
                     dispatches = 0, liveQualified = false, battleOutcome = (string?)null });
                 return OperationOutcome.Completed("Finished reviewing saved Battle observations.", path);
             });
+    }
+
+    internal static W101CombatCardCandidate? ReviewDuplicate(JsonElement forecast, JsonElement source, string wizard,
+        string encounter, int? round, long ticks)
+    {
+        static bool TextEquals(JsonElement row, string key, string expected) => row.TryGetProperty(key, out var value) &&
+            value.ValueKind == JsonValueKind.String && value.ValueEquals(expected);
+        if (round is not > 0 || ticks <= 0 || forecast.ValueKind != JsonValueKind.Object ||
+            !TextEquals(forecast, "support", "waiting") ||
+            !forecast.TryGetProperty("proposal", out var proposal) || proposal.ValueKind != JsonValueKind.Null ||
+            !TextEquals(forecast, "reason", "no-supported-observed-castable-play") ||
+            !forecast.TryGetProperty("dispatchAuthorized", out var auth) || auth.ValueKind != JsonValueKind.False ||
+            !forecast.TryGetProperty("basis", out var basis) || basis.ValueKind != JsonValueKind.Object ||
+            !TextEquals(basis, "wizard", wizard) || !TextEquals(basis, "duelId", encounter) ||
+            !basis.TryGetProperty("round", out var turn) || turn.ValueKind != JsonValueKind.Number || !turn.TryGetInt32(out var n) || n != round ||
+            !TextEquals(basis, "observedUtcTicks", FormattableString.Invariant($"{ticks}")) ||
+            source.ValueKind != JsonValueKind.Object || ReadSoloOwner(source).Owner != wizard ||
+            !source.TryGetProperty("fieldCandidates", out var fields) ||
+            fields.ValueKind != JsonValueKind.Object || !fields.TryGetProperty("cards", out var cards) || cards.ValueKind != JsonValueKind.Array ||
+            cards.EnumerateArray().Any(c => c.ValueKind != JsonValueKind.Object ||
+                !c.TryGetProperty("treasure", out var treasure) || treasure.ValueKind is not (JsonValueKind.False or JsonValueKind.True) ||
+                !c.TryGetProperty("enchantmentId", out var enchant) || enchant.ValueKind != JsonValueKind.Number ||
+                !c.TryGetProperty("grayedCandidate", out var gray) || gray.ValueKind is not (JsonValueKind.False or JsonValueKind.True)))
+            return null;
+        W101CombatUiContext? hand;
+        try { hand = source.Deserialize<W101CombatUiContext>(WizwalkerOperation.Json); }
+        catch (JsonException) { return null; }
+        return hand?.DuelCandidates is { } observed && observed.DuelId == encounter && observed.Round == round
+            ? W101LiveBattlePlanning.DuplicateUtility(hand, wizard) : null;
     }
 
     internal static string? WithheldReason(JsonElement? forecast, string? advisory)

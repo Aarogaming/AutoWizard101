@@ -52,6 +52,10 @@ pub struct ProgressionContext {
     pub health_ratio: f64,
     pub mana_ratio: f64,
     pub potions_available: u32,
+    /// A character switch invalidated cached health or mana. Wait for this wizard's readings.
+    pub awaiting_owner_vitals: bool,
+    /// Recovery needs the new wizard's usable bottle count only when a vital is low.
+    pub awaiting_owner_potions: bool,
     pub backpack_used: u32,
     pub backpack_max: u32,
     pub current_gold: u32,
@@ -79,6 +83,8 @@ impl Default for ProgressionContext {
             health_ratio: 1.0,
             mana_ratio: 1.0,
             potions_available: 2,
+            awaiting_owner_vitals: false,
+            awaiting_owner_potions: false,
             backpack_used: 10,
             backpack_max: 80,
             current_gold: 1_000,
@@ -143,6 +149,10 @@ pub enum ProgressionAction {
         target: String,
     },
     IdleAwaitQuest,
+    /// Reobserve a tracked objective without dispatching an interaction.
+    AwaitQuestEvidence,
+    /// Reobserve the active wizard's resources before choosing recovery or resuming travel.
+    AwaitResourceEvidence,
 }
 
 /// Threshold configuration for `ProgressionSupervisor`.
@@ -254,7 +264,7 @@ impl ProgressionSupervisor {
     pub fn evaluate(&self, ctx: &ProgressionContext) -> ProgressionDecision {
         let stage = Self::classify_stage(ctx);
 
-        // 1. Scripted tutorial popups & modal NPC dialogue take top UI priority.
+        // Named tutorials can ask the player to act inside a duel.
         if ctx.tutorial_active {
             if let Some(prompt) = &ctx.tutorial_prompt_id {
                 return ProgressionDecision {
@@ -268,15 +278,7 @@ impl ProgressionSupervisor {
                 };
             }
         }
-        if ctx.dialogue_open {
-            return ProgressionDecision {
-                stage,
-                action: ProgressionAction::AdvanceDialogue,
-                rationale: String::from("Modal NPC dialogue open; advancing conversation"),
-            };
-        }
-
-        // 2. Active turn-based combat owns execution until Victory/Defeat.
+        // Ordinary dialogue can remain visible over an active planning hand.
         if ctx.in_combat {
             return ProgressionDecision {
                 stage,
@@ -287,10 +289,27 @@ impl ProgressionSupervisor {
             };
         }
 
+        if ctx.dialogue_open {
+            return ProgressionDecision {
+                stage,
+                action: ProgressionAction::AdvanceDialogue,
+                rationale: String::from("Modal NPC dialogue open; advancing conversation"),
+            };
+        }
+
         // 3. Out-of-combat vitals check (potions first, Commons refill fallback).
-        if ctx.health_ratio < self.config.min_safe_health_ratio
-            || ctx.mana_ratio < self.config.min_safe_mana_ratio
-        {
+        let vitals_low = ctx.health_ratio < self.config.min_safe_health_ratio
+            || ctx.mana_ratio < self.config.min_safe_mana_ratio;
+        if ctx.awaiting_owner_vitals || (vitals_low && ctx.awaiting_owner_potions) {
+            return ProgressionDecision {
+                stage,
+                action: ProgressionAction::AwaitResourceEvidence,
+                rationale: String::from(
+                    "Waiting for this wizard's recovery readings after an owner change",
+                ),
+            };
+        }
+        if vitals_low {
             if ctx.potions_available > 0 {
                 return ProgressionDecision {
                     stage,
@@ -399,6 +418,20 @@ impl ProgressionSupervisor {
         if let Some(q) = &ctx.active_quest {
             let remaining = q.required_count.saturating_sub(q.current_count);
             return match q.archetype {
+                QuestArchetype::UnresolvedInteraction => ProgressionDecision {
+                    stage,
+                    action: ProgressionAction::AwaitQuestEvidence,
+                    rationale: format!("Awaiting interaction evidence for '{}'", q.quest_title),
+                },
+                QuestArchetype::InteractGather | QuestArchetype::DefeatCount | QuestArchetype::DefeatAndCollect if remaining == 0 => {
+                    ProgressionDecision {
+                        stage,
+                        action: ProgressionAction::IdleAwaitQuest,
+                        rationale: String::from(
+                            "Awaiting an updated tracked objective after the displayed count was met",
+                        ),
+                    }
+                }
                 QuestArchetype::TalkToNpc
                 | QuestArchetype::ExploreLandmark
                 | QuestArchetype::InteractGather => ProgressionDecision {
@@ -414,23 +447,17 @@ impl ProgressionSupervisor {
                     ),
                 },
                 QuestArchetype::DefeatCount | QuestArchetype::DefeatAndCollect => {
-                    if remaining == 0 {
-                        return ProgressionDecision {
-                            stage,
-                            action: ProgressionAction::IdleAwaitQuest,
-                            rationale: String::from("Awaiting an updated tracked objective after the displayed count was met"),
-                        };
-                    }
+                    let target = q.world_target();
                     ProgressionDecision {
                         stage,
                         action: ProgressionAction::EngageQuestMobs {
                             zone: q.target_zone.clone(),
-                            target_mob: q.target_entity_or_landmark.clone(),
+                            target_mob: String::from(target),
                             remaining,
                         },
                         rationale: format!(
                             "Engaging '{}' in '{}' ({remaining} remaining)",
-                            q.target_entity_or_landmark, q.target_zone
+                            target, q.target_zone
                         ),
                     }
                 }
@@ -459,6 +486,160 @@ impl ProgressionSupervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_owner_resources_gate_recovery_and_leave_active_duels_with_battle() {
+        let supervisor = ProgressionSupervisor::default();
+        let mut ctx = ProgressionContext {
+            awaiting_owner_vitals: true,
+            awaiting_owner_potions: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::AwaitResourceEvidence
+        );
+        ctx.in_combat = true;
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::ExecuteCombatTurn
+        );
+        ctx.in_combat = false;
+        ctx.awaiting_owner_vitals = false;
+        let ordinary = ProgressionContext::default();
+        assert_eq!(supervisor.evaluate(&ctx), supervisor.evaluate(&ordinary));
+        ctx.health_ratio = 0.01;
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::AwaitResourceEvidence
+        );
+        ctx.awaiting_owner_potions = false;
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::ConsumePotion
+        );
+    }
+
+    #[test]
+    fn rescue_observation_waits_for_interaction_evidence_and_yields_to_active_combat() {
+        let line = "Rescue Firebrand Orb in Dragonsage Hall";
+        let fact = W101QuestFact::parse_tracker_line(line, line, true, None).unwrap();
+        assert_eq!(
+            Some(&fact),
+            W101QuestFact::parse_from_text(line, line, true, None).as_ref()
+        );
+        assert_eq!(fact.target_entity_or_landmark, "Firebrand Orb");
+        assert_eq!(fact.target_zone, "Dragonsage Hall");
+        let mut ctx = ProgressionContext {
+            active_quest: Some(fact),
+            ..Default::default()
+        };
+        let supervisor = ProgressionSupervisor::default();
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::AwaitQuestEvidence
+        );
+        ctx.in_combat = true;
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::ExecuteCombatTurn
+        );
+        let known_anchor = W101QuestFact::parse_tracker_line(
+            "Rescue",
+            "Rescue Merle Ambrose in The Commons",
+            true,
+            None,
+        )
+        .unwrap();
+        assert!(crate::quest_route_synthesizer::QuestRouteSynthesizer::new()
+            .plan_route(&known_anchor, "COMMONS", None)
+            .unwrap_err()
+            .contains("interaction evidence"));
+    }
+
+    #[test]
+    fn compound_quest_uses_the_opponent_for_engagement_across_saved_target_formats() {
+        use crate::quest_objective_executor::{MobEngagementPolicy, QuestObjectiveExecutor};
+
+        let line = "Defeat Detolli the Destroyer and Collect Scorched Earth Charm in Forlorn Tayg";
+        let mut fact =
+            W101QuestFact::parse_tracker_line("Tracked quest", line, true, None).unwrap();
+        assert_eq!(
+            W101QuestFact::parse_from_text("Tracked quest", line, true, None).as_ref(),
+            Some(&fact)
+        );
+        let enemy = "Detolli the Destroyer";
+        for display in [
+            "Detolli the Destroyer / Scorched Earth Charm",
+            "Detolli the Destroyer and Collect Scorched Earth Charm",
+            enemy,
+        ] {
+            fact.target_entity_or_landmark = String::from(display);
+            let ctx = ProgressionContext {
+                active_quest: Some(fact.clone()),
+                ..Default::default()
+            };
+            assert_eq!(
+                ProgressionSupervisor::default().evaluate(&ctx).action,
+                ProgressionAction::EngageQuestMobs {
+                    target_mob: String::from(enemy),
+                    zone: String::from("Forlorn Tayg"),
+                    remaining: 1,
+                }
+            );
+            let mut objective = QuestObjectiveExecutor::new(fact.clone());
+            assert_eq!(
+                objective.engagement_policy(true),
+                MobEngagementPolicy::EngageTargetMob {
+                    target_mob: String::from(enemy),
+                    engagement_radius: 60.0,
+                }
+            );
+            assert!(!objective.record_combat_victory(2));
+            assert_eq!(objective.current_count(), 0);
+        }
+        let complete = W101QuestFact::parse_tracker_line(
+            "Tracked quest",
+            &format!("{line} (1 of 1)"),
+            true,
+            None,
+        )
+        .unwrap();
+        assert!(QuestObjectiveExecutor::new(complete).is_satisfied());
+    }
+
+    #[test]
+    fn harbor_object_goes_to_navigation_until_its_count_is_met() {
+        let line = "Dump Imported Tuna Crates in Walruskberg Harbor";
+        let fact = W101QuestFact::parse_tracker_line("Poisson Party", line, true, None).unwrap();
+        assert_eq!(
+            Some(&fact),
+            W101QuestFact::parse_from_text("Poisson Party", line, true, None).as_ref()
+        );
+        let mut ctx = ProgressionContext {
+            active_quest: Some(fact),
+            ..Default::default()
+        };
+        let supervisor = ProgressionSupervisor::default();
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::NavigateAndInteract {
+                zone: String::from("Walruskberg Harbor"),
+                target: String::from("Imported Tuna Crates"),
+                archetype: QuestArchetype::InteractGather,
+            }
+        );
+        ctx.active_quest = W101QuestFact::parse_tracker_line(
+            "Poisson Party",
+            &format!("{line} (3 of 3)"),
+            true,
+            None,
+        );
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::IdleAwaitQuest
+        );
+    }
 
     #[test]
     fn counted_battles_request_only_the_displayed_remaining_credit() {
@@ -491,6 +672,33 @@ mod tests {
                 ProgressionAction::IdleAwaitQuest
             );
         }
+    }
+
+    #[test]
+    fn dialogue_over_a_planning_hand_yields_until_combat_ends() {
+        let supervisor = ProgressionSupervisor::default();
+        let mut ctx = ProgressionContext {
+            dialogue_open: true,
+            in_combat: true,
+            tutorial_active: true,
+            health_ratio: 0.12,
+            potions_available: 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::ExecuteCombatTurn
+        );
+        ctx.in_combat = false;
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::AdvanceDialogue
+        );
+        ctx.dialogue_open = false;
+        assert_eq!(
+            supervisor.evaluate(&ctx).action,
+            ProgressionAction::ConsumePotion
+        );
     }
 
     #[test]

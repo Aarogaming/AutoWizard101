@@ -12,8 +12,8 @@ use maelstrom_core::combat_round::{
 };
 use maelstrom_w101::combat_coach::profile::{CombatProfile, ProfileMode};
 use maelstrom_w101::combat_coach::{
-    suggest_observed_card, CombatCoachCard, CombatCoachContext, CombatCoachParticipant,
-    CombatCoachTarget, CombatCoachView,
+    suggest_observed_card, suggest_observed_party_card, CombatCoachCard, CombatCoachContext,
+    CombatCoachParticipant, CombatCoachTarget, CombatCoachView,
 };
 use maelstrom_w101::combat_turn_evaluator::{
     CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState, MagicSchool, PeriodicEffect, SpellCardType,
@@ -67,6 +67,10 @@ struct Duel {
     id: String,
     status: String,
     phase: String,
+    #[serde(rename = "Round")]
+    observed_round: Option<u32>,
+    // Set during parsing from the duel read or a matching saved party hand.
+    #[serde(skip)]
     round: Option<u32>,
     participant_owner_ids: BTreeSet<String>,
 }
@@ -78,6 +82,15 @@ struct Fields {
     participants: Vec<Participant>,
     selected_card: Option<Value>,
     rejected: Option<Vec<Value>>,
+    participant_identities: Option<Vec<ParticipantIdentity>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ParticipantIdentity {
+    control_index: u32,
+    owner_id: String,
+    runtime_type: String,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +135,7 @@ struct Effect {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Participant {
+    control_index: Option<u32>,
     owner_id: String,
     template_id: String,
     team_id: i32,
@@ -140,8 +154,25 @@ fn parse(value: &Value) -> Result<Read> {
 
 fn parse_with_review(value: &Value, evidence: Option<&party::Evidence>) -> Result<Read> {
     let mut read: Read = serde_json::from_value(value.clone())?;
+    let duel = &mut read.combat_context.duel_candidates;
+    duel.round = match duel.observed_round {
+        Some(0) => return Err("Recorded duel round is zero".into()),
+        Some(number) => Some(number),
+        None => match evidence {
+            Some(ev) => Some(
+                ev.checked_hand_round(read.observed_utc_ticks)?
+                    .ok_or("Missing saved hand for round recovery")?,
+            ),
+            None => None,
+        },
+    };
     if let Some(evidence) = evidence {
         read.reviewed_party_actor = Some(evidence.actor(&read, value)?);
+        // A numbered duel already passed the ordinary visual, card and roster checks.
+        // Any attached hand must agree as well, before the coach can see this read.
+        if read.duel().observed_round.is_some() {
+            evidence.checked_hand_round(read.observed_utc_ticks)?;
+        }
     }
     let ctx = &read.combat_context;
     let owners: BTreeSet<_> = ctx
@@ -157,7 +188,7 @@ fn parse_with_review(value: &Value, evidence: Option<&party::Evidence>) -> Resul
         || ctx.duel_candidates.status != "matched"
         || ctx.duel_candidates.phase != "planning"
         || ctx.duel_candidates.id.is_empty()
-        || ctx.duel_candidates.round == Some(0)
+        || ctx.duel_candidates.id.is_empty()
         || read.observed_utc_ticks == 0
         || owners != ctx.duel_candidates.participant_owner_ids
         || owners.len() != ctx.field_candidates.participants.len()
@@ -334,11 +365,28 @@ impl Participant {
 }
 
 impl Card {
+    fn direct_friendly_heal(&self) -> Option<&Effect> {
+        let [effect] = self.effects.as_slice() else {
+            return None;
+        };
+        (effect.effect_type == 3
+            && effect.target == 9
+            && effect.school_id == self.school_id
+            && effect.rounds == 0
+            && effect.parameter > 0)
+            .then_some(effect)
+    }
+
     fn model(&self, slot: usize, player_school_id: u32) -> Option<CombatCardCandidate> {
         let spell_school = school(self.school_id)?;
-        // Costs are unused in evaluate_observed_castable_hand and remain unknown in the report.
+        // The control confirms current eligibility without measuring any of the pip costs.
         let model = |kind| {
-            CombatCardCandidate::new(slot, self.template_name.clone(), spell_school, 0, kind)
+            CombatCardCandidate::from_unpriced_observation(
+                slot,
+                self.template_name.clone(),
+                spell_school,
+                kind,
+            )
         };
         let effects = self.effects.as_slice();
         // The recorded Furnace's +10 Ice vulnerability binds 23 to
@@ -359,6 +407,9 @@ impl Card {
                 }
             }
             return None;
+        }
+        if let Some(heal) = self.direct_friendly_heal() {
+            return Some(model(SpellCardType::HealSelf).with_heal(f64::from(heal.parameter)));
         }
         if effects.iter().any(|e| matches!(e.effect_type, 1 | 3 | 76 | 77)) {
             let mut attack = None;
@@ -513,6 +564,9 @@ fn candidate_receipt(read: &Read, slot: usize, card: &Card) -> Value {
         return entry;
     };
     entry["status"] = json!("conditional-base-effects");
+    if read.reviewed_party_actor.is_some() && card.direct_friendly_heal().is_some() {
+        entry["friendlyHealOptions"] = party::friendly_heal_options(read, model.heal_amount as u32);
+    }
     let effects = match model.card_type {
         SpellCardType::DamageSingle | SpellCardType::DamageOverTime | SpellCardType::DamageAoE => {
             let enemies = ctx.field_candidates.participants.iter().filter(|p| {
@@ -714,7 +768,45 @@ fn choose(
         },
         None => evaluator,
     };
-    let Some(advice) = suggest_observed_card(&evaluator, &view, context.observed_ms) else {
+    let advice = if read.reviewed_party_actor.is_some()
+        && party::has_control_identity(read, read.player())
+    {
+        let mut allies: Vec<_> = fields
+            .participants
+            .iter()
+            .filter(|p| {
+                p.is_player
+                    && p.team_id == read.player().team_id
+                    && p.owner_id != player.subject_id
+                    && party::has_control_identity(read, p)
+            })
+            .collect();
+        // These seats are replay-local ordering keys. Only owner IDs leave the coach.
+        allies.sort_by(|a, b| a.owner_id.cmp(&b.owner_id));
+        let allies: Vec<_> = allies
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, ally)| {
+                Some(CombatCoachParticipant {
+                    subject_id: ally.owner_id.clone(),
+                    model: ally.base_model(5 + i)?,
+                })
+            })
+            .collect();
+        let slots: Vec<_> = hand
+            .iter()
+            .filter(|c| {
+                fields.cards[c.model.slot_index]
+                    .direct_friendly_heal()
+                    .is_some()
+            })
+            .map(|c| c.model.slot_index)
+            .collect();
+        suggest_observed_party_card(&evaluator, &view, context.observed_ms, &allies, &slots)
+    } else {
+        suggest_observed_card(&evaluator, &view, context.observed_ms)
+    };
+    let Some(advice) = advice else {
         return wait("no-supported-observed-castable-play");
     };
     let baseline = advice;
@@ -736,10 +828,22 @@ fn choose(
         view
     };
     let advice = if samples.is_some() {
-        let Some(advice) = suggest_observed_card(&evaluator, &view, context.observed_ms) else {
+        if let Some(advice) = suggest_observed_card(&evaluator, &view, context.observed_ms) {
+            advice
+        } else if view.hand.len() == 1 && view.hand[0].model.card_type == SpellCardType::HealSelf {
+            maelstrom_w101::combat_coach::CombatCoachSuggestion {
+                actor_subject_id: player.subject_id.clone(),
+                card_subject_id: view.hand[0].subject_id.clone(),
+                spell_name: view.hand[0].model.name.clone(),
+                target: CombatCoachTarget::Caster(player.subject_id.clone()),
+                estimated_damage: 0.0,
+                modeled_finisher: false,
+                context: context.clone(),
+                rationale: String::from("Selected lifesaving self-heal from independent survival history"),
+            }
+        } else {
             return wait("no-supported-survival-play");
-        };
-        advice
+        }
     } else {
         baseline
     };
@@ -753,6 +857,7 @@ fn choose(
             .filter(|foe| foe.model.is_alive).map(|foe| &foe.subject_id).collect::<Vec<_>>() })
         }
         CombatCoachTarget::Caster(id) => json!({"kind":"self", "subject":id}),
+        CombatCoachTarget::Ally(id) => json!({"kind":"ally", "subject":id}),
         CombatCoachTarget::Enemy(id) => json!({"kind":"enemy", "subject":id}),
     };
     json!({
@@ -1341,6 +1446,9 @@ mod tests {
         assert_eq!(proposal["coach"]["context"]["round"], 1);
         assert_eq!(proposal["coach"]["actorSubjectId"], "wizard");
         assert_eq!(proposal["coach"]["cardSubjectId"], "spell:42");
+        let card = &read.combat_context.field_candidates.cards[0];
+        let model = card.model(0, read.player().school_id).unwrap();
+        assert!(model.pip_cost_unknown);
         assert!(read.state()["hand"][0]["numericPipCost"].is_null());
         assert!(read.state()["participants"][0]["pips"].is_null());
     }

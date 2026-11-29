@@ -52,8 +52,7 @@ impl QuestObjectiveExecutor {
         let required_count = fact.required_count.max(1);
         let current_count = fact.current_count.min(required_count);
 
-        let target_coordinates =
-            find_spatial_anchor(&fact.target_entity_or_landmark).map(|a| (a.x, a.y, a.z));
+        let target_coordinates = find_spatial_anchor(fact.world_target()).map(|a| (a.x, a.y, a.z));
 
         let status = if current_count >= required_count {
             ObjectiveStatus::Satisfied
@@ -127,7 +126,7 @@ impl QuestObjectiveExecutor {
         match self.fact.archetype {
             QuestArchetype::DefeatCount | QuestArchetype::DefeatAndCollect => {
                 MobEngagementPolicy::EngageTargetMob {
-                    target_mob: self.fact.target_entity_or_landmark.clone(),
+                    target_mob: String::from(self.fact.world_target()),
                     engagement_radius: 60.0,
                 }
             }
@@ -162,7 +161,8 @@ impl QuestObjectiveExecutor {
 
     /// Records mob victory from a completed combat encounter.
     ///
-    /// For `DefeatCount` and `DefeatAndCollect`, increments `current_count` by `defeated_mobs`.
+    /// For `DefeatCount`, increments `current_count` by `defeated_mobs`.
+    /// For a loot objective the observed journal supplies the item count.
     /// Returns `true` if this victory transitioned the objective to `Satisfied`.
     pub fn record_combat_victory(&mut self, defeated_mobs: u32) -> bool {
         if self.is_satisfied() {
@@ -170,8 +170,11 @@ impl QuestObjectiveExecutor {
         }
 
         match self.fact.archetype {
-            QuestArchetype::DefeatCount | QuestArchetype::DefeatAndCollect => {
-                self.current_count = (self.current_count + defeated_mobs).min(self.required_count);
+            QuestArchetype::DefeatCount => {
+                self.current_count = self
+                    .current_count
+                    .saturating_add(defeated_mobs)
+                    .min(self.required_count);
                 if self.current_count >= self.required_count {
                     self.status = ObjectiveStatus::Satisfied;
                     true

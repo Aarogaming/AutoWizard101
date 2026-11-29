@@ -21,10 +21,13 @@ internal sealed record W101PoseCandidate(string LayoutId, string Status, bool Li
 // Raw layout rectangles have no qualified conversion to client pixels yet.
 internal sealed record W101CombatUiControl(int Index, int? Parent, string Name, string Kind,
     int[]? RawRectangle, bool? Visible, bool? Enabled, int? CombatantIndex = null, string? DisplayedHealth = null);
+internal record W101CombatPanels(int SchemaVersion, string Qualification, string GeometrySpace,
+    bool? MetadataQualified, bool? CastabilityKnown, bool? PlanningVisible, bool? HandVisible, W101CombatUiControl[] Controls);
 internal sealed record W101CombatUiContext(int SchemaVersion, string Qualification, string GeometrySpace,
     bool? MetadataQualified, bool? CastabilityKnown, bool? PlanningVisible, bool? HandVisible, W101CombatUiControl[] Controls,
     W101CombatFieldCandidates? FieldCandidates = null, W101CombatDuelCandidates? DuelCandidates = null,
     W101CombatDuelContinuityCandidate? DuelContinuityCandidate = null)
+    : W101CombatPanels(SchemaVersion, Qualification, GeometrySpace, MetadataQualified, CastabilityKnown, PlanningVisible, HandVisible, Controls)
 {
     // Set exclusively by the paired screen reader. Tree deserialization cannot supply this fact.
     internal W101CombatSelectionPrompt? ScreenPrompt { get; init; }
@@ -113,11 +116,21 @@ internal static class W101UiTreeOperation
 
     internal static OperationTicket Submit(OperationScheduler scheduler, WizwalkerSession session, WizwalkerLaunch launch,
         bool uiTreeEnabled, int durationSeconds = 15, W101UiTreeRuntime? runtime = null, bool includeQuestContext = false,
-        bool includeCombatContext = false, bool includePoseContext = false, bool includeResourceContext = false, bool includeDanceEntryContext = false, int movingPoseSeconds = 0)
+        bool includeCombatContext = false, bool includePoseContext = false, bool includeResourceContext = false, bool includeDanceEntryContext = false, int movingPoseSeconds = 0, bool capturePlanningFrame = false)
     {
         var request = PrepareObservation(session, launch, uiTreeEnabled, durationSeconds, runtime, includeQuestContext,
             includeCombatContext, includePoseContext, movingPoseSeconds);
-        return scheduler.Submit(request, (context, token) => RunAsync(context, session.Target, launch, durationSeconds, includeQuestContext, runtime ?? Runtime, token, includeCombatContext, includePoseContext: includePoseContext, includeResourceContext: includeResourceContext, includeDanceEntryContext: includeDanceEntryContext, movingPoseSeconds: movingPoseSeconds));
+        return scheduler.Submit(request, async (context, token) => {
+            var worker = RunAsync(context, session.Target, launch, durationSeconds, includeQuestContext, runtime ?? Runtime, token, includeCombatContext, includePoseContext: includePoseContext, includeResourceContext: includeResourceContext, includeDanceEntryContext: includeDanceEntryContext, movingPoseSeconds: movingPoseSeconds, advisory: capturePlanningFrame);
+            OperationOutcome outcome;
+            try
+            {
+                if (capturePlanningFrame)
+                    await W101AdvisoryWatch.PairWhileReadingAsync(worker, context.Directory, session.Target, token);
+            }
+            finally { outcome = await worker; }
+            return outcome;
+        });
     }
 
     internal static OperationRequest PrepareObservation(WizwalkerSession session, WizwalkerLaunch launch, bool uiTreeEnabled,
@@ -165,7 +178,7 @@ internal static class W101UiTreeOperation
 
     internal static async Task<OperationOutcome> RunAsync(OperationContext context, WizwalkerTarget target, WizwalkerLaunch launch,
         int durationSeconds, bool includeQuestContext, W101UiTreeRuntime runtime, CancellationToken token, bool includeCombatContext = false,
-        bool stopAfterTwoTrees = false, bool includePoseContext = false, bool includeResourceContext = false, bool includeDanceEntryContext = false, int movingPoseSeconds = 0)
+        bool stopAfterTwoTrees = false, bool includePoseContext = false, bool includeResourceContext = false, bool includeDanceEntryContext = false, int movingPoseSeconds = 0, bool advisory = false)
     {
         token.ThrowIfCancellationRequested();
         if (context.Input is not { CanDispatch: true } || !ReferenceEquals(context.Input, GameInputLease.Current) || !runtime.IsCurrent(target))
@@ -244,7 +257,7 @@ internal static class W101UiTreeOperation
             result.StatesObservedUtcTicks > now || result.StatesObservedUtcTicks > result.ObservedUtcTicks ||
             result.States.Values.Any(value => value is not null) && (result.StatesObservedUtcTicks <= 0 || now - result.StatesObservedUtcTicks > TimeSpan.FromSeconds(5).Ticks) ||
             result.StableStates.Any(pair => pair.Value is not null && result.States[pair.Key] != pair.Value) ||
-            !ValidQuestContext(result, includeQuestContext, now) || !ValidCombatContext(result, includeCombatContext, now) ||
+            !ValidQuestContext(result, includeQuestContext, now) || !ValidCombatContext(result, includeCombatContext, now, advisory) ||
             !ValidInteractionTitle(result, now, 5000) || !ValidPose(result.PoseCandidate, includePoseContext, now) ||
             !ValidResources(result, includeResourceContext, now) || !W101DanceEntryContext.Valid(result.DanceEntryContext, includeDanceEntryContext, result, now))
             return new(OperationState.Failed, UnusableStateMessage, artifacts);
@@ -406,16 +419,22 @@ internal static class W101UiTreeOperation
             result.StatesObservedUtcTicks <= result.ObservedUtcTicks && now - result.StatesObservedUtcTicks <= TimeSpan.FromSeconds(5).Ticks;
     }
 
-    internal static bool ValidCombatContext(W101UiTreeResult result, bool included, long now)
+    internal static bool ValidCombatContext(W101UiTreeResult result, bool included, long now, bool advisory = false)
     {
         var combat = result.CombatContext;
         if (combat is null) return true;
-        if (!included || combat.SchemaVersion != 1 || combat.Qualification != "structural-unqualified" ||
+        return included && result.Loading == false &&
+            ValidCombatPanels(combat, result.StatesObservedUtcTicks, result.ObservedUtcTicks, now) &&
+            (advisory && result.Target?.ImageSha256 == "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960" ? W101CombatRuntime.ValidAdvisoryFields(combat) : W101CombatRuntime.ValidCandidates(combat)) && W101CombatRuntime.ValidDuelContinuity(combat, result.StatesObservedUtcTicks);
+    }
+
+    internal static bool ValidCombatPanels(W101CombatPanels combat, long acquired, long emitted, long now)
+    {
+        if (combat.SchemaVersion != 1 || combat.Qualification != "structural-unqualified" ||
             combat.GeometrySpace != "raw-layout-unqualified" || combat.MetadataQualified != false || combat.CastabilityKnown != false ||
             combat.PlanningVisible is null || combat.HandVisible is null || combat.HandVisible == true && combat.PlanningVisible != true ||
-            combat.Controls is null || combat.Controls.Length > 64 || result.Loading != false ||
-            result.StatesObservedUtcTicks <= 0 || result.StatesObservedUtcTicks > now ||
-            result.StatesObservedUtcTicks > result.ObservedUtcTicks || now - result.StatesObservedUtcTicks > TimeSpan.FromSeconds(5).Ticks)
+            combat.Controls is null || combat.Controls.Length > 64 || acquired <= 0 || acquired > now ||
+            acquired > emitted || now - acquired > TimeSpan.FromSeconds(5).Ticks)
             return false;
         var ids = new HashSet<int>();
         foreach (var control in combat.Controls)
@@ -435,9 +454,7 @@ internal static class W101UiTreeOperation
                 !Regex.IsMatch(health, @"\A(?:[0-9]{1,8}|[0-9]{1,3}(?:,[0-9]{3}){1,2})(?: */ *(?:[0-9]{1,8}|[0-9]{1,3}(?:,[0-9]{3}){1,2}))?\z")))
                 return false;
         }
-        return W101CombatRuntime.ValidCandidates(combat) &&
-            W101CombatRuntime.ValidDuelContinuity(combat, result.StatesObservedUtcTicks) &&
-            combat.Controls.Count(c => c.Kind == "planning-container") == (combat.PlanningVisible == true ? 1 : 0) &&
+        return combat.Controls.Count(c => c.Kind == "planning-container") == (combat.PlanningVisible == true ? 1 : 0) &&
             combat.Controls.Count(c => c.Kind == "hand-container") == (combat.HandVisible == true ? 1 : 0);
     }
 }

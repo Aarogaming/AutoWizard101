@@ -1,9 +1,13 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Emgu.CV;
+using Emgu.CV.Structure;
 
 namespace ProjectMaelstrom.Utilities;
 
-internal sealed record W101CoachBoundCard(string SubjectId, int SlotFromRight, string TemplateName, bool Enabled);
+internal sealed record W101CoachBoundCard(string SubjectId, int SlotFromRight, string TemplateName, bool Enabled,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? ArtworkSimilarity = null);
 internal sealed record W101CoachHandInstance(string SubjectId, bool Enabled);
 internal sealed record W101CoachHandObservation(W101CoachContext Context, W101CoachHandInstance[] Instances);
 internal sealed record W101CoachBindingReview(string State, W101CoachFrame? Frame, W101CoachBoundCard[] Cards,
@@ -128,9 +132,11 @@ internal static class W101CombatCoachBinding
             if (scene is not null)
                 scene = scene with { ScreenPrompt = W101CombatSelectionPrompt.Pair(hand.SelectionMode, scene, owner,
                     tree.StatesObservedUtcTicks, imageUtcTicks) };
-            review = Bind(scene, hand, image.Size, owner, snapshot,
-                Convert.ToHexString(imageDigest), tree.ObservedUtcTicks / TimeSpan.TicksPerMillisecond,
-                imageUtcTicks / TimeSpan.TicksPerMillisecond, recordedReview: true);
+            W101CoachBindingReview BindImage(W101VisibleHand measured, bool partial = false) =>
+                Bind(scene, measured, image.Size, owner, snapshot, Convert.ToHexString(imageDigest),
+                    tree.ObservedUtcTicks / TimeSpan.TicksPerMillisecond, imageUtcTicks / TimeSpan.TicksPerMillisecond,
+                    allowPartial: partial, allowHover: partial, recordedReview: true);
+            review = BindImage(hand);
             if (review.State is "full-visual-hand-unconfirmed" or "full-observed-hand-unconfirmed" or "card-row-geometry-disagrees" &&
                 scene is { } context && ReadHandRow(context) is { Length: >= 3 and <= 12 } row)
             {
@@ -138,9 +144,16 @@ internal static class W101CombatCoachBinding
                 // Review can mark a visible subset when the complete backend row and its
                 // spacing agree. Resolve still needs the recommended instance's own pixels.
                 if (expansive.State == "aligned")
-                    review = Bind(context, expansive, image.Size, owner, snapshot, Convert.ToHexString(imageDigest),
-                        tree.ObservedUtcTicks / TimeSpan.TicksPerMillisecond, imageUtcTicks / TimeSpan.TicksPerMillisecond,
-                        allowPartial: true, allowHover: true, recordedReview: true);
+                {
+                    review = BindImage(expansive, partial: true);
+                    if (review.State == "bound" && scene?.ScreenPrompt is { Mode: W101CombatSelectionPrompt.Choose } &&
+                        review.Cards.Length == row.Length - 1 && W101CombatHandPlacement.FindInteriorGap(image, expansive) is { } gap)
+                    {
+                        var complete = BindImage(expansive with { Cards = [.. expansive.Cards, gap] });
+                        if (complete.State == "bound" && complete.Cards.Length == row.Length)
+                            review = ConfirmSlotArtwork(image, gap, complete) ?? review;
+                    }
+                }
             }
             if (review.Frame is { } frame)
                 review = review with { Frame = frame with { SourceUtcTicks = tree.ObservedUtcTicks } };
@@ -154,6 +167,21 @@ internal static class W101CombatCoachBinding
         using var report = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         JsonSerializer.Serialize(report, review, ReportJson);
         return review.Frame is not null;
+    }
+
+    internal static W101CoachBindingReview? ConfirmSlotArtwork(Bitmap image, W101VisibleHandCard slot, W101CoachBindingReview complete)
+    {
+        var pack = Path.Combine(AppContext.BaseDirectory, "Resources", "Templates", "CombatHandArt");
+        if (!Directory.Exists(pack)) return null;
+        using var color = image.ToImage<Bgr, byte>();
+        var matches = MaelstromVision.ReadHandArtwork(color.Mat, pack, slot.Bounds);
+        var card = complete.Cards.Single(c => c.SlotFromRight == slot.SlotFromRight);
+        if (matches is not [var match] || !StringComparer.OrdinalIgnoreCase.Equals(match.VisualName, card.TemplateName))
+            return null;
+        return complete with
+        {
+            Cards = complete.Cards.Select(c => c == card ? c with { ArtworkSimilarity = match.Similarity } : c).ToArray()
+        };
     }
 
     private static W101CombatUiControl[]? ReadHandRow(W101CombatUiContext context)

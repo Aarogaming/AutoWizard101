@@ -343,6 +343,33 @@ public sealed class W101CombatBattleOperationTests : IDisposable
     }
 
     [Fact]
+    public async Task RoundClosesWhileTargetIsMissingAndBattleCanPlayNextHandUnderTheSameLease()
+    {
+        var runtime = Runtime([(W101CombatPhase.Planning, 1), (W101CombatPhase.Planning, 1),
+            (W101CombatPhase.Targeting, 1), (W101CombatPhase.Targeting, 1), (W101CombatPhase.Resolving, 1),
+            (W101CombatPhase.Targeting, 1), (W101CombatPhase.Planning, 2),
+            (W101CombatPhase.Planning, 2), (W101CombatPhase.Planning, 2), (W101CombatPhase.Victory, 2)],
+            plan: read => new(read.Id, W101CombatPlanKind.Card, "spell-round-" + read.Round, read.Round == 1 ? "intended-enemy" : null),
+            alter: (read, index) => read with
+            {
+                SelectedCardSubjectId = read.Phase == W101CombatPhase.Targeting ? "spell-round-1" : null,
+                Controls = [.. read.Controls, new("enemy-seat", index == 3 ? "different-enemy" : "intended-enemy",
+                    W101CombatControlRole.Enemy, new(.7f, .4f, .1f, .1f), true, Alive: true)],
+            });
+        int idleActions = 0;
+        var receipt = await Run(runtime, recovery: Recovery(_ => (false, "wizard-1"), () => idleActions++));
+        var report = Report(receipt);
+        Assert.Equal(OperationState.Unknown, receipt.State);
+        Assert.Equal("combat-battle-victory-observed-action-unverified", receipt.Message);
+        Assert.Equal(new[] { "spell-round-1", "spell-round-2" }, _sent.Select(action => action.Control.SubjectId));
+        Assert.Equal(1, report.GetProperty("unattributedTurns").GetInt32());
+        Assert.Equal(1, report.GetProperty("verifiedActions").GetInt32());
+        Assert.True(report.GetProperty("victoryObserved").GetBoolean());
+        Assert.True(report.GetProperty("nativeIdleVerified").GetBoolean());
+        Assert.Equal(1, idleActions);
+    }
+
+    [Fact]
     public async Task RoundAdvanceWithoutTheLivingWizardCannotContinueAnUnattributedTurn()
     {
         var runtime = Runtime([(W101CombatPhase.Planning, 1), (W101CombatPhase.Planning, 1), (W101CombatPhase.Planning, 2)],

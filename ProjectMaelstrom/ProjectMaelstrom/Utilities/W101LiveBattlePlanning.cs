@@ -165,6 +165,32 @@ internal static class W101LiveBattlePlanning
             (atPipCapacity || hand.Count(candidate => candidate.TemplateId == card.TemplateId) > 1);
     }
 
+    // With a partially decoded hand, a second ordinary copy is positive evidence.
+    // An unseen slot cannot establish that a heal or enchantment target is absent.
+    internal static W101CombatCardCandidate? DuplicateUtility(W101CombatUiContext hand, string wizard,
+        Func<uint, bool>? placed = null)
+    {
+        if (hand is not { PlanningVisible: true, HandVisible: true, Controls.Length: > 0 and <= 64,
+                DuelCandidates: { Status: "matched", Phase: "planning", Round: > 0 },
+                FieldCandidates: { Cards.Length: >= 2, Participants.Length: >= 2 } fields } ||
+            hand.Controls.Any(c => c is null) || !W101CombatRuntime.ValidCandidates(hand) ||
+            !W101CombatSelectionPrompt.CanChoose(hand) || fields.Rejected.Any(r => r.Kind != "card") ||
+            !W101BattleRescue.OwnsSoloHand(hand, wizard) ||
+            fields.Cards.Any(c => c.SpellId == 0) || fields.Cards.Select(c => c.SpellId).Distinct().Count() != fields.Cards.Length)
+            return null;
+        var self = fields.Participants.Single(p => p.IsPlayer);
+        if (self.Health <= self.MaxHealth * .45 || !fields.Participants.Any(p => p.TeamId != self.TeamId && p.Health > 0))
+            return null;
+
+        var eligible = fields.Cards.Where(c => c is { Treasure: false, EnchantmentId: 0, CheckedCandidate: false,
+                CastableCandidate: true, GrayedCandidate: false, SpellType: "Enchantment" or "Aura" } &&
+            hand.Controls.Any(control => control.Index == c.ControlIndex && control.Visible == true && control.Enabled == true) &&
+            (placed?.Invoke(c.SpellId) ?? true) && CanCycle(c, fields.Cards)).ToArray();
+        return eligible.Where(c => eligible.Any(other => other.SpellId != c.SpellId &&
+                other.TemplateId == c.TemplateId && other.Effects.SequenceEqual(c.Effects)))
+            .OrderBy(c => c.SpellId).FirstOrDefault();
+    }
+
     private static (int Direct, int Delayed)? ReviewedImpact(W101CombatCardCandidate card) => card switch
     {
         { TemplateId: FireDragon, TemplateName: "Fire Dragon", SpellType: "Damage", SchoolId: FireSchool,

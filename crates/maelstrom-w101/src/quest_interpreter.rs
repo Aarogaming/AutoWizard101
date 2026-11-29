@@ -1,16 +1,12 @@
-//! `quest_interpreter`: Quest objective text classifier and a dialogue state machine (draft; no caller outside tests).
-//!
-//! Classifies English tracker lines into 6 objective archetypes (`W101QuestFact`) by prefix matching, carries a
-//! caller-supplied compass bearing alongside a parsed fact, and models NPC dialogue/offer cycles as proposal strings.
-//! Nothing executes a quest from these facts and nothing consumes the proposal strings.
-//!
-//! Operates under `Facts ≠ Authority ≠ Actions` with no OS or UI calls (it allocates and currently builds only with std).
+//! Parses Wizard101 tracker text into quest facts for progression and routing.
+//! Facts can carry a caller-supplied compass bearing or an unresolved interaction.
+//! The dialogue state machine emits proposals. This module performs no game input.
 
 use alloc::format;
 use alloc::string::{String, ToString};
 use serde::{Deserialize, Serialize};
 
-/// The six canonical objective archetypes in Wizard101.
+/// Objective kinds used by progression, including observations with no bound interaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QuestArchetype {
     /// "Talk to <NPC> in <Zone>"
@@ -25,6 +21,8 @@ pub enum QuestArchetype {
     InteractGather,
     /// "Go to <Tower>" -> "Defeat <Boss>" (Sigil instance entry & combat)
     BossSigilInstance,
+    /// A tracked objective whose required interaction still needs evidence.
+    UnresolvedInteraction,
 }
 
 /// Structured quest fact parsed from live UI/HUD observations or quest tracker text.
@@ -44,12 +42,26 @@ pub struct W101QuestFact {
 }
 
 impl W101QuestFact {
+    /// Entity to find in the world. Saved defeat-and-collect facts may show the
+    /// opponent and reward together; other archetypes keep the full name.
+    pub fn world_target(&self) -> &str {
+        let target = self.target_entity_or_landmark.as_str();
+        if self.archetype == QuestArchetype::DefeatAndCollect {
+            if let Some((mob, _)) = target.split_once(" / ") {
+                return mob.trim();
+            }
+            if let Some(pos) = find_ignore_case(target, " and collect ") {
+                return target[..pos].trim();
+            }
+        }
+        target
+    }
+
     /// Attempts to parse raw tracker HUD or journal text into a structured `W101QuestFact`.
     ///
-    /// Matches only the case-sensitive English prefixes `Talk to`, `Explore`, `Go to`, `Defeat`, `Collect` and `Use`;
-    /// any other wording returns `None`. The ` in <Zone>` suffix is split off for Talk, Explore/Go to and Defeat
-    /// lines only (not for "Defeat ... and collect ..." or Collect lines), a trailing progress fraction is not
-    /// recognised, and a `Defeat` line becomes `BossSigilInstance` when the quest title contains "tower" or the
+    /// Supports English Talk to, Explore, Go to, Defeat, Collect, Use, Dump and Rescue objectives.
+    /// Rescue and compound defeat-and-collect lines use the case-insensitive tracker parser.
+    /// A simple `Defeat` line becomes `BossSigilInstance` when the quest title contains "tower" or the
     /// target contains "boss" or "kraken".
     pub fn parse_from_text(
         title: &str,
@@ -112,20 +124,8 @@ impl W101QuestFact {
 
         // Pattern 3: Defeat <Mob> and collect <N> <Item>
         if let Some(rest) = trimmed.strip_prefix("Defeat ") {
-            if let Some(collect_idx) = rest.find(" and collect ") {
-                let mob = rest[..collect_idx].trim();
-                let after_collect = rest[collect_idx + 13..].trim();
-                let (count, item) = parse_count_and_name(after_collect);
-                return Some(Self {
-                    quest_title: title.to_string(),
-                    is_mainline,
-                    archetype: QuestArchetype::DefeatAndCollect,
-                    target_entity_or_landmark: format!("{} / {}", mob, item),
-                    target_zone: String::new(),
-                    current_count: 0,
-                    required_count: count,
-                    fallback_bearing_deg: compass_deg,
-                });
+            if find_ignore_case(rest, " and collect ").is_some() {
+                return Self::parse_tracker_line(title, trimmed, is_mainline, compass_deg);
             }
 
             // Pattern 4: Defeat <N> <Mob> in <Zone> or Defeat <Mob>
@@ -171,17 +171,11 @@ impl W101QuestFact {
                 fallback_bearing_deg: compass_deg,
             });
         }
-        if let Some(rest) = trimmed.strip_prefix("Use ") {
-            return Some(Self {
-                quest_title: title.to_string(),
-                is_mainline,
-                archetype: QuestArchetype::InteractGather,
-                target_entity_or_landmark: rest.trim().to_string(),
-                target_zone: String::new(),
-                current_count: 0,
-                required_count: 1,
-                fallback_bearing_deg: compass_deg,
-            });
+        if trimmed.starts_with("Dump ")
+            || trimmed.starts_with("Use ")
+            || strip_prefix_ignore_case(trimmed, "Rescue ").is_some()
+        {
+            return Self::parse_tracker_line(title, trimmed, is_mainline, compass_deg);
         }
 
         None
@@ -218,6 +212,9 @@ impl W101QuestFact {
 
         if let Some(rest) = strip_any_prefix_ignore_case(body_no_zone, &["Talk to ", "Speak to "]) {
             return Some(build_fact(QuestArchetype::TalkToNpc, rest, 1));
+        }
+        if let Some(target) = strip_prefix_ignore_case(body_no_zone, "Rescue ") {
+            return Some(build_fact(QuestArchetype::UnresolvedInteraction, target, 1));
         }
 
         if let Some(rest) = strip_any_prefix_ignore_case(body_no_zone, &["Assault ", "Enter "]) {
@@ -259,9 +256,19 @@ impl W101QuestFact {
         }
 
         if let Some(rest) =
-            strip_any_prefix_ignore_case(body_no_zone, &["Use ", "Examine ", "Destroy "])
+            strip_any_prefix_ignore_case(body_no_zone, &["Use ", "Dump ", "Examine ", "Destroy "])
         {
             let (count, obj) = parse_count_and_name(rest);
+            if !obj.chars().any(char::is_alphabetic)
+                || obj.split_whitespace().any(|word| {
+                    ["and", "then", "or"]
+                        .iter()
+                        .any(|v| word.eq_ignore_ascii_case(v))
+                })
+                || progress.is_some_and(|(current, required)| required == 0 || current > required)
+            {
+                return None;
+            }
             return Some(build_fact(QuestArchetype::InteractGather, obj, count));
         }
 

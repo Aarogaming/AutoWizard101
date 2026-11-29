@@ -265,7 +265,8 @@ internal static class W101WholeGameConductor
             BuildArrivedAnchorJson: bindings.BuildArrivedAnchorJson,
             ExecuteSilverChest: chestRunner,
             ExecuteFishingSession: fishingRunner,
-            ExecuteFairgroundsMiniGame: fairgroundsRunner);
+            ExecuteFairgroundsMiniGame: fairgroundsRunner,
+            UtcTicks: bindings.UtcTicks);
 
         return W101AutopilotOperation.Prepare(bindings.Target, enableActions, autopilotRuntime, options, sourcePins);
     }

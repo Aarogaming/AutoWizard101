@@ -175,6 +175,23 @@ internal static class ProgramHarnessRouter
             catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
             return true;
         }
+        if (args[0] == "--replay-party-hand")
+        {
+            try
+            {
+                if (args.Length != 6) throw new ArgumentException("Expected WORKSPACE HAND BINDING GLOBE NEW_OUTPUT_FOLDER.");
+                var routine = JobDeckRoutines.Create().Single(r => r.Info.Id == "review.combat");
+                var card = JobDeckRoutines.NewCard(routine.Info) with { InDeck = true, AttemptLimit = 1 };
+                card.Settings!["mode"] = "party-hand";
+                card.Settings["workspace"] = Path.GetFullPath(args[1]);
+                card.Settings["handFile"] = args[2];
+                card.Settings["bindingFile"] = args[3];
+                card.Settings["globeFile"] = args[4];
+                Console.WriteLine(RunOfflineCardAsync(routine, card, args[5], "Party hand review", "party-hand.json").GetAwaiter().GetResult());
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+            return true;
+        }
         if (args[0] == "--replay-combat-log")
         {
             try
@@ -865,6 +882,18 @@ internal static class ProgramHarnessRouter
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             return true;
         }
+        if (args[0] == "--review-w101-hand-gap")
+        {
+            try
+            {
+                if (args.Length != 3 || File.Exists(args[2])) throw new ArgumentException("Expected a saved UI result and a new report path.");
+                var read = System.Text.Json.JsonSerializer.Deserialize<W101UiTreeResult>(File.ReadAllText(args[1]), WizwalkerOperation.Json)
+                    ?? throw new InvalidDataException("Missing saved UI result.");
+                GameExperiments.WriteAtomic(args[2], W101AdvisoryWatch.Gap(read, "offline-ui-tree-replay"));
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
+            return true;
+        }
         if (args[0] == "--review-w101-coach-hand")
         {
             try
@@ -1208,7 +1237,8 @@ internal static class ProgramHarnessRouter
             MaelstromTrayApplicationContext.Run(args[1], args[2]);
             return;
         }
-        if (args.Length != 3) throw new ArgumentException("--deck-host <data-root> <stop-file>");
+        if (args.Length != 3 && !(args.Length == 6 && args[3] == "--offline-pack"))
+            throw new ArgumentException("--deck-host <data-root> <stop-file> [--offline-pack <desktop|audio-editor> <pack-directory>]");
         var root = Path.GetFullPath(args[1]); var stopFile = Path.GetFullPath(args[2]);
         if (File.Exists(stopFile)) return;
         using var singleOwner = MaelstromSignInStartup.TryAcquireSingleHostOwnership()
@@ -1216,7 +1246,7 @@ internal static class ProgramHarnessRouter
         try
         {
             await using var owner = new OperationScheduler(root);
-            await using var server = new JobDeckHost(root, owner);
+            await using var server = new JobDeckHost(root, owner, fileAdapter: args.Length == 6 ? new(root, args[4], args[5]) : null);
             using var stop = new CancellationTokenSource();
             ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
             Console.CancelKeyPress += cancel;
@@ -1238,22 +1268,28 @@ internal static class ProgramHarnessRouter
         if (receipt.State != OperationState.Completed) Environment.ExitCode = 2;
     }
 
-    private static async Task<string> RunBattleCardReplayAsync(string recording, string output)
+    private static Task<string> RunBattleCardReplayAsync(string recording, string output)
     {
-        if (Directory.Exists(output) || File.Exists(output)) throw new IOException("Choose a new replay output folder.");
         var routine = JobDeckRoutines.Create(battle: (_, _) => throw new InvalidOperationException("Replay has no input adapter."))
             .Single(r => r.Info.Id == "w101.battle");
         var card = JobDeckRoutines.NewCard(routine.Info) with { InDeck = true };
         card.Settings!["planMode"] = "rust-replay";
         card.Settings["recording"] = Path.GetFullPath(recording);
+        return RunOfflineCardAsync(routine, card, output, "Battle replay", "battle-coach-replay.json");
+    }
+
+    private static async Task<string> RunOfflineCardAsync(JobRoutine routine, JobCardSpec card, string output,
+        string deckName, string reportFile)
+    {
+        if (Directory.Exists(output) || File.Exists(output)) throw new IOException("Choose a new replay output folder.");
         await using var scheduler = new OperationScheduler(output);
-        await using var deck = new JobDeckService(output, scheduler, [routine], new("Battle replay", "wizard101", [card]));
+        await using var deck = new JobDeckService(output, scheduler, [routine], new(deckName, "wizard101", [card]));
         var eligibility = deck.Preview().Single();
         if (!eligibility.Ready) throw new InvalidOperationException(eligibility.Reason);
         deck.Start(Guid.NewGuid().ToString("N"), false);
         await deck.DrainAsync();
         var progress = deck.State.Progress.GetValueOrDefault(card.Id);
-        if (progress?.Completed != 1) throw new InvalidOperationException(progress?.Reason ?? "Battle replay was not completed.");
-        return Path.Combine(Path.GetFullPath(output), "operations", progress.OperationId!, "battle-coach-replay.json");
+        if (progress?.Completed != 1) throw new InvalidOperationException(progress?.Reason ?? $"{deckName} was not completed.");
+        return Path.Combine(Path.GetFullPath(output), "operations", progress.OperationId!, reportFile);
     }
 }

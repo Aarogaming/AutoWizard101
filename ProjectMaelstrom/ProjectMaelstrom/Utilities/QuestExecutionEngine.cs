@@ -101,6 +101,8 @@ internal static class QuestExecutionEngine
 
         if (!intent.IsRecognized)
             return WithoutAction("A recognized quest objective is required before planning a route.");
+        if (intent.Action == W101QuestIntentAction.Rescue)
+            return WithoutAction($"Awaiting interaction evidence for '{intent.Target}' in '{intent.Area}'.", isInArea);
         if (intent.Action == W101QuestIntentAction.Find)
         {
             return WithoutAction(
@@ -164,6 +166,11 @@ internal static class QuestExecutionEngine
                     ImmediateAction: $"SeekAndDefeat:{enemyName}",
                     RecommendedMode: CardExecutionMode.ContainedLoop,
                     Summary: $"In target zone {targetZone}. Seeking mob '{enemyName}' for battle{progress}.");
+
+            case W101QuestIntentAction.UseObject:
+                return new(intent, targetZone, true, [sourceZone], sourceZone,
+                    $"InteractWithObject:{intent.Target}", CardExecutionMode.OneShot,
+                    $"Locate the named object '{intent.Target}' and verify the journal after interaction.");
 
             case W101QuestIntentAction.Collect:
                 return new QuestExecutionResolution(

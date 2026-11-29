@@ -370,7 +370,7 @@ impl DeckProfileManager {
         fact: &W101QuestFact,
         player_school: MagicSchool,
     ) -> DeckProfileTag {
-        let target = &fact.target_entity_or_landmark;
+        let target = fact.world_target();
         let is_boss = is_known_boss(target);
         self.recommend_profile_for_target(target, is_boss, player_school, None)
     }

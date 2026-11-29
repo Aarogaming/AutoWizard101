@@ -21,14 +21,14 @@ use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use maelstrom_core::behavior_tree::{BtNode, BtStatus, Selector};
-use maelstrom_w101::behavior_tree_w101::{build_w101_canonical_tree, W101Blackboard};
-use maelstrom_w101::combat_geometry::CombatGeometry;
 use maelstrom_core::costmap::Vec2D;
 use maelstrom_core::kinematics::{
     sample_target_in_rect, BezierConfig, BezierTrajectoryGenerator, FastPrng, FittsLawModel,
     KinematicPlan, Point2D,
 };
 use maelstrom_core::steering::{Pose2D, PurePursuitController, SteeringCommand};
+use maelstrom_w101::behavior_tree_w101::{build_w101_canonical_tree, W101Blackboard};
+use maelstrom_w101::combat_geometry::CombatGeometry;
 
 pub const MAXIMUM_BYTES: usize = 262_144;
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -316,6 +316,30 @@ pub async fn call_stream<S: AsyncRead + AsyncWrite + Unpin>(
         request_id,
     };
 
+    exchange(stream, req).await
+}
+
+/// Submit one pending rehearsal leaf to an offline file host. The reply acknowledges
+/// admission only; callers must match the terminal operation receipt before settling.
+pub async fn submit_offline_leaf<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    leaf: crate::deck_rehearsal::PendingLeaf<'_>,
+    revision: i64,
+) -> Result<BridgeReply, BridgeError> {
+    let req = BridgeRequest {
+        command: "step-card".into(),
+        arguments: serde_json::json!({"cardId": leaf.card.id.simple().to_string(), "revision": revision}),
+        request_id: Some(leaf.receipt_id.simple().to_string()),
+    };
+    tokio::time::timeout(Duration::from_secs(8), exchange(stream, req))
+        .await
+        .map_err(|_| BridgeError::Timeout)?
+}
+
+async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    req: BridgeRequest,
+) -> Result<BridgeReply, BridgeError> {
     let bytes = serde_json::to_vec(&req)?;
     write_framed_message(stream, &bytes).await?;
 
