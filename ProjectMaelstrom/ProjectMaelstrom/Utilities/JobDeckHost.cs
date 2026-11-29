@@ -45,9 +45,11 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private string? _learningRun;
     private bool Learning => _learningUntil > DateTime.UtcNow;
     internal JobDeckService Deck { get; }
+    private readonly bool _offlinePack;
     internal ProjectMaelstrom.Routing.MaelstromCapabilityRegistry AdapterCapabilities => _capabilityRouter.Registry;
     internal JobDeckHost(string dataRoot, OperationScheduler scheduler, Func<(GameWindow? Window, bool Ready)>? deckbookWindow = null,
-        Func<ProjectMaelstrom.Data.MaelstromDataHub, ProjectMaelstrom.Data.CardFactRefresh>? adapterRefresh = null)
+        Func<ProjectMaelstrom.Data.MaelstromDataHub, ProjectMaelstrom.Data.CardFactRefresh>? adapterRefresh = null,
+        FileWorkspaceAdapter? fileAdapter = null)
     {
         _dataRoot = Path.GetFullPath(dataRoot); _scheduler = scheduler;
         _deckbookWindow = deckbookWindow ?? CurrentDeckbookWindow;
@@ -63,8 +65,8 @@ internal sealed class JobDeckHost : IAsyncDisposable
             inspectCurrentWizard: () => _session?.Target, inspectionEvidence: () => Volatile.Read(ref _questReading));
         try
         {
-            _dataServiceBridge = new MaelstromRustBridge();
-            if (_dataServiceBridge.IsCreated)
+            if (fileAdapter is null) _dataServiceBridge = new MaelstromRustBridge();
+            if (_dataServiceBridge?.IsCreated == true)
             {
                 _dataSubscriber = new MaelstromUnifiedHost.MaelstromDataSubscriber(
                     _dataServiceBridge, "wizard101", "w101-client", () => DateTime.UtcNow);
@@ -79,10 +81,13 @@ internal sealed class JobDeckHost : IAsyncDisposable
         }
         catch (DllNotFoundException) { }
         catch (EntryPointNotFoundException) { }
-        _dataHub = new ProjectMaelstrom.Data.MaelstromDataHub(bridge: _dataServiceBridge, subscriber: _dataSubscriber);
+        _offlinePack = fileAdapter != null;
+        _dataHub = new ProjectMaelstrom.Data.MaelstromDataHub(bridge: _dataServiceBridge, subscriber: _dataSubscriber, seedDefaultW101Packs: !_offlinePack);
         _capabilityRouter = new ProjectMaelstrom.Routing.MaelstromCapabilityRouter(_dataHub);
         var refresh = adapterRefresh?.Invoke(_dataHub) ?? _capabilityRouter.Registry.CreateCardRefresh(_dataHub, () => DateTime.UtcNow);
-        Deck = new(_dataRoot, scheduler, routines, JobDeckRoutines.Initial(routines),
+        var initial = fileAdapter == null ? JobDeckRoutines.Initial(routines) :
+            fileAdapter.Start(_dataHub, AdapterCapabilities, out routines);
+        Deck = new(_dataRoot, scheduler, routines, initial,
             () => _dataHub.Borrow().LatestFacts is { } observed && refresh.Supports(observed.GameId)
                 ? observed : Volatile.Read(ref _facts) ?? (_session != null ? Volatile.Read(ref _dataServiceFacts) : null),
             factRefresh: refresh);
@@ -128,6 +133,8 @@ internal sealed class JobDeckHost : IAsyncDisposable
                 if ((_stop.IsCancellationRequested || _draining) && request.Command is not ("state" or "catalog" or "snapshot" or "preview" or "validate-routine" or "capabilities" or "deckbook" or "combat-readiness" or "data-service"))
                     throw new InvalidOperationException("The deck owner is draining work. New actions are blocked.");
                 var args = request.Arguments;
+                if (_offlinePack && request.Command is not ("catalog" or "state" or "step" or "start" or "stop" or "pause" or "preview" or "history" or "deal" or "replace"))
+                    throw new InvalidOperationException("This host serves an offline file workspace.");
                 object? result = request.Command switch
                 {
                     "catalog" => Deck.Catalog,

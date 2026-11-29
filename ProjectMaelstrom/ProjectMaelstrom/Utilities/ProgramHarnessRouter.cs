@@ -1214,11 +1214,12 @@ internal static class ProgramHarnessRouter
             SynchronizationContext.SetSynchronizationContext(null);
             return;
         }
-        if (args.Length != 3) throw new ArgumentException("--deck-host <data-root> <stop-file>");
+        if (args.Length != 3 && !(args.Length == 6 && args[3] == "--offline-pack"))
+            throw new ArgumentException("--deck-host <data-root> <stop-file> [--offline-pack <desktop|audio-editor> <pack-directory>]");
         var root = Path.GetFullPath(args[1]); var stopFile = Path.GetFullPath(args[2]);
         if (File.Exists(stopFile)) return;
         await using var owner = new OperationScheduler(root);
-        await using var server = new JobDeckHost(root, owner);
+        await using var server = new JobDeckHost(root, owner, fileAdapter: args.Length == 6 ? new(root, args[4], args[5]) : null);
         using var stop = new CancellationTokenSource();
         ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
         Console.CancelKeyPress += cancel;
