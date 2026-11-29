@@ -24,7 +24,7 @@ New production dependencies need owner approval. No proposal here grants permiss
 | Navigation | Canonical `MaelstromNavigation`: `PurePursuit`, `PurePursuitController` with lookahead, ~4.5° heading deadband, ~48.7° turn-in-place threshold, corridor speed clamp | `MaelstromNavigation/src/steering.rs`, `MaelstromNavigation/rust/core_steering.rs` |
 | Global graph | `zone.nav` / `zonemap.nav` parsing, Dijkstra, costmap edges, cross-zone topology | `NavigationMap.cs`, `MaelstromNavigation/bridge/python/w101_nav_graph.py`, `crates/maelstrom-core/src/costmap.rs`, `crates/maelstrom-w101/src/world_topology_pack.rs` |
 | Perception | ROI/template anchors, HUD scale resolution, WASAPI process audio, Goertzel splash detection, frozen-frame watchdog | `ContextAnchorRegistry.cs`, `CaptureFramePublisher.cs`, `ProcessAudioCapture.cs`, `crates/maelstrom-core/src/audio_cue.rs` |
-| Replay evidence | Routine replay, receipts, decision traces, replay scorecard tool on isolated branch | `maelstrom/replay-scorecard` at `fe880478`; `tools/replay_scorecard.py` is not in the shared tree |
+| Replay evidence | Routine replay, receipts, decision traces, replay scorecard tool | `tools/replay_scorecard.py` (cherry-picked in `e047a4e1`), `tools/tests/test_replay_scorecard.py` |
 | Governance | Board valid, response format and encoding checks clean, workstream snapshot fresh | `docs/coordination/claims.json`, `docs/coordination/workstreams.json` |
 
 ## B. Built but re-verify before calling admitted
@@ -76,6 +76,34 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Evidence gate: offline composition replay before any live command.
 - Duplication: must not bypass `PROP-ACTUATION-01`.
 - Status: parked pending contracts.
+
+**PROP-EMULATION-01 — swappable Actuator Profile for player emulation & cursor-capture mode**
+- Layer: actuation. Extends `DesktopInputActuator` / `SafeInputActuator` (`crates/maelstrom-platform/src/safe_input_actuator.rs`) behind `PROP-ACTUATION-01`.
+- Intent: keep core logic deterministic while isolating environment-sensitive player emulation (Fitts's-law cursor paths, bounded cadence/jitter distributions, machine-speed vs human-paced profiles) and explicit `AbsoluteCursor` vs `RelativeMouse` (pointer-lock detection via cursor-clip/center state) at the actuator boundary.
+- Evidence gate: deterministic replay of raw-speed vs human-paced profiles under the same `GameInputLease`; cursor-lock mismatch fails closed instead of spinning 3D camera.
+- Duplication: extends `PROP-ACTUATION-01`; must not create a second input owner or bypass `SchedulerActuationSeam`.
+- Status: proposed.
+
+**PROP-UI-TX-01 — game-neutral modal UI transaction engine**
+- Layer: control-flow / cards. Extends `GameAdapterSkeleton.cs`, `SubDeckOperation.cs`, `MaelstromDesktopSensors.cs`.
+- Intent: unify 2D menu/dialog/inventory traversal (`open -> StateROI/OcrROI confirm -> target click/type -> verify delta -> close`) across desktop apps, W101 menus, and Minecraft inventories instead of per-game modal code.
+- Evidence gate: offline replay across at least two environments (e.g., W101 modal + Minecraft inventory/desktop dialog fixture) verifying post-condition commit and retry bounds.
+- Duplication: consolidates patterns in `W101MenuRecognition.cs` / `W101FairgroundsClose.cs`; reuses `PROP-WATCHDOG-01` retry bounds.
+- Status: proposed.
+
+**PROP-HYSTERESIS-01 — generic threshold & hysteresis monitor for `MeterROI` facts**
+- Layer: perception / rules. Extends `JobDeckRules` / `MaelstromDataHub.cs` and `GameAdapterSkeleton.cs`.
+- Intent: first-class `[0.0, 1.0]` band evaluation (`trigger_below` / `reset_above` + dwell) so health, mana, hunger, and progress-bar routines do not chatter or duplicate threshold logic per game.
+- Evidence gate: unit tests verifying state retention inside the deadband across noisy synthetic meter sequences.
+- Duplication: none; amends existing `JobCondition` / `JobDeckRules` evaluation.
+- Status: proposed.
+
+**PROP-SENSOR-DEFAULT-01 — default OCR and template-match readers in `GameAdapterSkeleton`**
+- Layer: perception / adapter. Extends `GameAdapterSkeleton.cs`, `MaelstromRustBridge.cs` (`TryFindTemplateBgra`), local Windows OCR.
+- Intent: wire local Windows OCR and `MaelstromRustBridge.TryFindTemplateBgra` as default readers for `ocr_region` and `template_match` in `GameAdapterSkeleton.EvaluateFrame` (alongside existing `bar_gauge` and `MaelstromRoiSpec`), so adapters need zero custom C# sensor code.
+- Evidence gate: offline PNG fixture tests for `bar_gauge`, `ocr_region`, and `template_match` across `minecraft-gui` and `height-ratio` scales.
+- Duplication: reuses `MaelstromRustBridge.TryFindTemplateBgra` and `MaelstromDesktopSensors`; do not add a second OCR/template engine.
+- Status: proposed.
 
 ### C2 — Control and perception
 
@@ -165,6 +193,9 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 | `PROP-CAPTURE-01` | `CaptureProvider.cs`, `CaptureFramePublisher.cs` | Compare before replacing; cancellation fix is prerequisite. |
 | `PROP-ADAPTER-01` | `PROP-WATCHDOG-01` schema versioning | Shared version field, separate responsibilities. |
 | `PROP-SCORE-01` | `PROP-WATCHDOG-01` evidence gates | Measurement vs runtime; keep separate. |
+| `PROP-EMULATION-01` | `PROP-ACTUATION-01`, `SafeInputActuator` | Actuator profile & cursor-lock guard only; single owner stays. |
+| `PROP-UI-TX-01` | `W101MenuRecognition.cs`, `PROP-WATCHDOG-01` | Consolidate modal loop; reuse watchdog retry bounds. |
+| `PROP-SENSOR-DEFAULT-01` | `MaelstromRustBridge.TryFindTemplateBgra` | Wire existing FFI/OCR readers as skeleton defaults. |
 
 ## E. Parked or rejected
 
