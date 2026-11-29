@@ -89,3 +89,13 @@ The following pieces are already committed on `maelstrom/rust-architecture-v1` (
 - **Windows 11 Edge Cases (`PROP-WIN-EDGE-01`)**: Detect per-monitor HDR (`FP16` → SDR tonemap), target-process elevation (UIPI check at attach time), and D3D11 device-lost/resize recovery alongside `PerMonitorV2` and `MaelstromRoiSpec`.
 - **Supply Chain & `unsafe` Quarantine (`PROP-SUPPLY-01`, `PROP-ABI-GATE-01`)**: `#![forbid(unsafe_code)]` on pure-logic crates (`maelstrom-core`, `MaelstromNavigation`), `cargo-deny`/`cargo-audit` in CI, `models.lock.json` (SHA-256) outside git, and automated FFI/schema parity checks.
 - **Long-Horizon Reliability & Security (`PROP-SOAK-01`, `PROP-SEC-01`)**: Panic-safe key-release `Drop` guard, 30–60 s flight-recorder ring buffer, 4–8 hr handle/RSS soak tests, `#[serde(deny_unknown_fields)]`, OCR-to-shell/path isolation, and target-window-only default capture with local replay retention.
+
+---
+
+## 6. M2M / H2M Consolidation & Rust Studio UI (Strangler-Fig Path)
+
+- **3-Lane M2M Split (`PROP-M2M-BUS-01`)**:
+  1. *Kinetic Bus*: in-process wait-free/lock-free (`rtrb` + `ArcSwap`) inside `crates/maelstrom-reflex` for 60 Hz frames, steering, and `GameInputLease`.
+  2. *Sidecar & Replay Bus*: versioned binary named-pipe/mmap transport (`interprocess` / `rkyv`) for offline replay scoring, optional Python `wizwalker` sidecar (`w101_ui_tree.py`), and VLM/ONNX workers.
+  3. *Agentic Bus*: native Rust MCP (`rmcp`) replacing the Python-to-named-pipe hop while keeping `tools/local_gate.py` in Python.
+- **H2M Rust Studio IDE & Overlay (`PROP-RUST-UI-01`)**: Promote `crates/maelstrom-ide` (`eframe` + `egui_tiles`) into a 4-zone dockable Studio + transparent HUD overlay—initially wired to `JobDeckHost` over named pipes, then consolidating `OperationScheduler` and `GameAdapterRegistry` into Rust before retiring WinForms.

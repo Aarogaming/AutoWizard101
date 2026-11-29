@@ -210,6 +210,20 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Duplication: complements `PROP-SCORE-01` (advisory scorecard) and `PROP-WATCHDOG-01` (runtime limits).
 - Status: proposed; dev-dependency approval needed if adding `proptest` / `hypothesis`.
 
+**PROP-RUST-UI-01 — strangler-fig Rust Studio IDE & Overlay (`crates/maelstrom-ide`)**
+- Layer: H2M UI / host consolidation. Extends `crates/maelstrom-ide` (`eframe` + `egui` + `egui_tiles`) to replace WinForms (`MaelstromHomeForm`, `AdapterSkeletonForm`, `OverlayHudForm`).
+- Intent: build a 4-zone dockable Studio IDE (Workspace tree over `games/*/`, live 60 FPS capture + `MaelstromRoiSpec` pinning viewport, sensor/telemetry/policy inspector, and `5W1H+BDA` log + `JobDeck` console) plus a transparent click-through HUD overlay. Phase 1 connects to existing `JobDeckHost` over named pipes (`interprocess`); Phase 2–3 consolidate `OperationScheduler`, `GameAdapterRegistry`, and `MaelstromDataHub` into Rust and retire WinForms.
+- Evidence gate: Studio shell parity with `AdapterSkeletonForm` ROI/sensor pinning and `JobDeck` command dispatch; C#/Rust parity tests pass before retiring `ProjectMaelstrom.exe`.
+- Duplication: supersedes WinForms UI iteratively without duplicating `OperationScheduler` or `GameInputLease` while Phase 1 is active.
+- Status: proposed (`eframe`/`egui_tiles` already in `crates/maelstrom-ide/Cargo.toml`).
+
+**PROP-M2M-BUS-01 — 3-lane M2M transport split (kinetic, binary sidecar, native MCP)**
+- Layer: transport / IPC. Extends `crates/maelstrom-reflex/src/frame_ring.rs`, `interprocess` named-pipe transport, and `tools/maelstrom_mcp_server.py`.
+- Intent: keep M2M strictly separated into three lanes: (1) in-process wait-free/lock-free kinetic bus (`rtrb` + `ArcSwap`) for 60 Hz capture/steering/lease state; (2) versioned binary named-pipe/mmap sidecar & replay bus (`rkyv` or framed binary) for offline replay scoring, `wizwalker` (`w101_ui_tree.py`), and Python VLM/ONNX sidecars; (3) native Rust MCP server (`rmcp`) replacing the Python-to-named-pipe hop. Keep `tools/local_gate.py` and optional `wizwalker` workers in Python.
+- Evidence gate: zero-allocation kinetic loop benchmarks; versioned schema round-trip parity tests; `rmcp` tool parity against `tools/maelstrom_mcp_server.py`.
+- Duplication: replaces `tools/maelstrom_mcp_server.py` hop once native `rmcp` reaches parity; keeps `local_gate.py` and `wizwalker` isolated.
+- Status: proposed; new Rust crates (`rtrb`, `arc-swap`, `rkyv`, `rmcp`) require owner approval before adding to `Cargo.toml`.
+
 ### C2 — Control and perception
 
 **PROP-STEER-01 — filtered discrete-time controller behind `SteeringCommand`**
