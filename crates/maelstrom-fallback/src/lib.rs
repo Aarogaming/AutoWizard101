@@ -2,6 +2,7 @@
 
 pub mod autonomy_replay;
 pub mod bazaar_bot;
+pub mod deck_rehearsal;
 pub mod maelstrom_bridge;
 pub mod pet_dance;
 pub mod player_controller;
@@ -23,13 +24,13 @@ pub use routine_replay::{
     RoutineStructuralVerificationReport, SessionEvent, SessionManifest,
 };
 
-use maelstrom_core::{CardPayload, Deck, ExecutionMode, FailPolicy, MacroCard};
+use maelstrom_core::{CardPayload, Deck, ExecutionMode, MacroCard};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::mpsc;
 
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 pub enum RunnerError {
     #[error("Execution was cancelled / panic stopped")]
     Cancelled,
@@ -66,8 +67,6 @@ async fn continuous_aura_watcher(interval_ms: u64, cmd_tx: mpsc::Sender<RunnerCo
         let _ = cmd_tx.send(RunnerCommand::Resume).await;
     }
 }
-
-const MAX_SUBDECK_DEPTH: usize = 8;
 
 /// Dispatcher for programmable MCP-style card execution.
 pub struct McpCardDispatcher;
@@ -200,10 +199,9 @@ impl DeckRunner {
                 );
                 Ok(())
             }
-            CardPayload::SubDeck { deck_id } => {
-                println!("[DeckRunner] Entering SubDeck with ID: {}", deck_id);
-                Ok(())
-            }
+            CardPayload::SubDeck { deck_id } => Err(RunnerError::ExecutionFailed(format!(
+                "Unresolved SubDeck {deck_id}"
+            ))),
             CardPayload::LegacyExternal { timeout_ms, .. } => {
                 Err(RunnerError::Timeout(*timeout_ms))
             }
@@ -223,41 +221,31 @@ impl DeckRunner {
 
     /// Run a full deck synchronously.
     pub fn run_deck(deck: &Deck) -> Result<(), RunnerError> {
-        let subdeck_count = deck
-            .cards
-            .iter()
-            .filter(|c| matches!(c.payload, CardPayload::SubDeck { .. }))
-            .count();
-        if subdeck_count > MAX_SUBDECK_DEPTH {
-            return Err(RunnerError::ExecutionFailed(
-                "SubDeck recursion depth exceeded".into(),
-            ));
-        }
-        let mut idx: usize = 0;
-        while idx < deck.cards.len() {
-            let card = &deck.cards[idx];
-            match Self::execute_card(card) {
-                Ok(_) => idx += 1,
-                Err(e) => match &card.default_enchantment.on_fail {
-                    FailPolicy::SkipCard => idx += 1,
-                    FailPolicy::JumpToRelative(offset) => {
-                        let new_idx = idx as i32 + offset;
-                        if new_idx >= 0 && (new_idx as usize) < deck.cards.len() {
-                            idx = new_idx as usize;
-                        } else {
-                            return Err(e);
-                        }
-                    }
-                    FailPolicy::JumpToSlot(slot) => {
-                        if *slot < deck.cards.len() {
-                            idx = *slot;
-                        } else {
-                            return Err(e);
-                        }
-                    }
-                    FailPolicy::Retry { .. } | FailPolicy::AbortDeck => return Err(e),
-                },
-            }
+        Self::run_with_catalog(deck, &Default::default(), deck.cards.len().max(4096))
+    }
+
+    /// Run one bounded offline pass, resolving subdecks from the caller's catalog.
+    pub fn run_with_catalog(
+        deck: &Deck,
+        catalog: &std::collections::HashMap<uuid::Uuid, Deck>,
+        step_budget: usize,
+    ) -> Result<(), RunnerError> {
+        Self::run_with_executor(deck, catalog, step_budget, |leaf| {
+            Self::execute_card(leaf.card)
+        })
+    }
+
+    /// Rehearse the same call stack against an adapter-supplied synchronous leaf executor.
+    /// The executor returns only after it has observed the outcome of this invocation.
+    pub fn run_with_executor(
+        deck: &Deck,
+        catalog: &std::collections::HashMap<uuid::Uuid, Deck>,
+        step_budget: usize,
+        mut execute: impl FnMut(deck_rehearsal::PendingLeaf<'_>) -> Result<(), RunnerError>,
+    ) -> Result<(), RunnerError> {
+        let mut traversal = deck_rehearsal::DeckRehearsal::new(deck, catalog, step_budget);
+        while let Some(leaf) = traversal.next_leaf()? {
+            traversal.settle(leaf.receipt_id, execute(leaf))?;
         }
         Ok(())
     }
@@ -397,7 +385,7 @@ mod tests {
     }
 
     #[test]
-    fn test_subdeck_recursion_limit() {
+    fn standalone_deck_rejects_unresolved_children() {
         let recursive_subdeck_cards: Vec<MacroCard> = (0..10)
             .map(|i| MacroCard {
                 id: Uuid::new_v4(),
@@ -424,9 +412,9 @@ mod tests {
         let res = DeckRunner::run_deck(&deck);
         match res {
             Err(RunnerError::ExecutionFailed(msg)) => {
-                assert!(msg.contains("recursion depth exceeded"));
+                assert!(msg.contains("Unresolved SubDeck"));
             }
-            _ => panic!("Expected recursion depth exceeded error, got {:?}", res),
+            _ => panic!("Expected unresolved child error, got {:?}", res),
         }
     }
 

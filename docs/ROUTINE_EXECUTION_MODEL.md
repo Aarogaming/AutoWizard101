@@ -345,3 +345,17 @@ no input.
 
 
 
+
+### Borrowed subdecks in offline rehearsal
+
+The Rust fallback runner accepts a deck catalog and a shared step budget through
+`DeckRunner::run_with_catalog`. A calling card resolves its child by deck ID.
+Each leaf settles before traversal returns to the caller. A missing child, a
+cycle, or an exhausted budget produces a failure. The no-catalog entry point
+continues to support standalone decks. This rehearsal executes the fallback
+leaf handlers and provides no live qualification.
+
+Use `run_with_executor` for a synchronous offline adapter. The callback receives
+the leaf card and its invocation ID and returns the observed outcome. For an
+asynchronous scheduler, poll `DeckRehearsal::next_leaf` and settle that ID when
+its receipt arrives. Polls return the same pending invocation until settlement.
