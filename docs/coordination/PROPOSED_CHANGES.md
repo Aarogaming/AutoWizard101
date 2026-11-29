@@ -177,14 +177,14 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-SOAK-01 — multi-hour soak, panic-safe key release & flight recorder**
 - Layer: reliability. Extends `GameInputLease`, `crates/maelstrom-platform/src/safe_input_actuator.rs`, `MaelstromSessionRecorder.cs`.
-- Intent: add a panic hook/`Drop` guard that unconditionally releases all held keys/buttons on crash, keep a 30–60 s in-memory `tracing` ring buffer dumped automatically on watchdog trip/panic, and run 4–8 hr sandbox soak tests tracking RSS and GDI/User handle counts.
+- Intent: add a panic hook/`Drop` guard that unconditionally releases all held keys/buttons on crash, keep a 30–60 s in-memory `tracing` ring buffer dumped automatically on watchdog trip/panic, add a 1-click **"Freeze & Snapshot" repro bundler** (`maelstrom bugreport` / Studio button packaging the last 10 s `MCAP` ring slice, `ContextSnapshot`, `SessionAnchor`, `pack.toml`, `ACH` table, and redacted `5W1H+BDA` log into one offline regression fixture), and run 4–8 hr sandbox soak tests tracking RSS and GDI/User handle counts.
 - Evidence gate: simulated panic releases held keys; 4-hour sandbox soak shows flat RSS and handle counts.
 - Duplication: extends `GameInputLease` cleanup verification and `MaelstromSessionRecorder`.
 - Status: proposed.
 
 **PROP-SEC-01 — indirect prompt-injection & replay PII hygiene**
 - Layer: security / privacy. Extends `tools/maelstrom_mcp_server.py`, `MaelstromSessionRecorder.cs`, `PROP-NEURAL-VLM-01`.
-- Intent: enforce `#[serde(deny_unknown_fields)]` and size bounds on external schemas, never interpolate OCR/screen text into shell commands or paths, default to target-window-only capture, and add a local replay retention/auto-purge policy.
+- Intent: enforce `#[serde(deny_unknown_fields)]` and size bounds on external schemas, never interpolate OCR/screen text into shell commands or paths, default to target-window-only capture, add a local replay retention/auto-purge policy, and enforce a **LAN Trust Boundary** (mTLS or WireGuard + SHA-256 artifact signature verification) between the Windows runtime and any LAN Offline Gym / Tier-4 SLM node so no unauthenticated peer can inject a `CardId` or unsigned `.wasm`/ONNX artifact.
 - Evidence gate: adversarial OCR-injection strings and unknown-field payloads rejected by parser tests.
 - Duplication: reinforces `PROP-WATCHDOG-01` allowlist and existing `PRIVATE_BRANCH` exclusions in `w101_ui_tree.py`.
 - Status: proposed.
@@ -380,7 +380,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-DURABLE-SCHED-01 — Calendar `RRULE`/misfire scheduling, EDF arbitration & Durable Execution**
 - Layer: multi-hour scheduling / crash recovery. Extends `OperationScheduler.cs`, `W101AccountScheduleRunner.cs`, and `crates/maelstrom-core`.
-- Intent: add calendar-grade recurrence (`RRULE`) + quiet windows (UTC resets, server maintenance, overnight distillation), Quartz-style **Misfire Policies** (`Skip | FireNow | Coalesce`), **Earliest Deadline First (EDF)** task arbitration, **Top-Half / Bottom-Half ISR split** (microsecond reflex flags vs deferred ACH/VLM work), and **Temporal-style Durable Execution** (separating deterministic `SubDeck` Workflows replayed from local event history to resume mid-route after a crash from side-effecting OS/OCR/VLM Activities).
+- Intent: add calendar-grade recurrence (`RRULE`) + quiet windows (UTC resets, server maintenance, overnight distillation), per-workspace **Session-Pacing Envelopes** (explicit max continuous runtime + mandatory cool-down/idle bounds so forgotten loops never run unattended indefinitely), Quartz-style **Misfire Policies** (`Skip | FireNow | Coalesce`), **Earliest Deadline First (EDF)** task arbitration, **Top-Half / Bottom-Half ISR split** (microsecond reflex flags vs deferred ACH/VLM work), and **Temporal-style Durable Execution** (separating deterministic `SubDeck` Workflows replayed from local event history to resume mid-route after a crash from side-effecting OS/OCR/VLM Activities).
 - Evidence gate: offline crash-mid-route replay test proving durable resume from last committed milestone, plus misfire policy (`Skip`/`FireNow`/`Coalesce`) and EDF unit tests.
 - Duplication: extends `OperationScheduler` and `W101AccountScheduleRunner`; never uses Windows Task Scheduler (`schtasks`).
 - Status: proposed.
