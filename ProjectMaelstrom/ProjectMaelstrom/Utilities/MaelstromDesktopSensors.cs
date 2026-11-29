@@ -102,3 +102,76 @@ internal static class MaelstromDesktopSensors
         return Rectangle.FromLTRB(x1, y1, x2, y2);
     }
 }
+
+/// <summary>
+/// Resolution- and UI-scale-aware ROI specification. Supports flat [0..1] normalized rects
+/// as well as anchored logical-pixel rects (<c>minecraft-gui</c>, <c>height-ratio</c>, <c>fit-aspect</c>).
+/// </summary>
+internal sealed record MaelstromRoiSpec(
+    RectangleF Normalized,
+    string? Anchor = null,
+    double Dx = 0,
+    double Dy = 0,
+    double Dw = 0,
+    double Dh = 0,
+    string ScaleMode = "proportional",
+    int ReferenceWidth = 1280,
+    int ReferenceHeight = 720,
+    int? UiScale = null)
+{
+    internal bool IsAnchored => !string.IsNullOrWhiteSpace(Anchor);
+
+    internal Rectangle ResolvePixelRect(int width, int height, int? explicitUiScale = null)
+    {
+        if (width <= 0 || height <= 0)
+            return Rectangle.Empty;
+        if (!IsAnchored)
+            return MaelstromDesktopSensors.ToPixelRect(Normalized, width, height);
+
+        double scale = ResolveScale(width, height, explicitUiScale);
+        var (ox, oy) = Anchor!.ToLowerInvariant() switch
+        {
+            "top-left" => (0.0, 0.0),
+            "top-right" => ((double)width, 0.0),
+            "bottom-left" => (0.0, (double)height),
+            "bottom-right" => ((double)width, (double)height),
+            "bottom-center" => (width * 0.5, (double)height),
+            "center" => (width * 0.5, height * 0.5),
+            _ => throw new InvalidDataException($"Unsupported ROI anchor '{Anchor}'."),
+        };
+
+        int x1 = Math.Clamp((int)Math.Floor(ox + Dx * scale), 0, Math.Max(0, width - 1));
+        int y1 = Math.Clamp((int)Math.Floor(oy + Dy * scale), 0, Math.Max(0, height - 1));
+        int x2 = Math.Clamp((int)Math.Ceiling(ox + (Dx + Dw) * scale), x1, width);
+        int y2 = Math.Clamp((int)Math.Ceiling(oy + (Dy + Dh) * scale), y1, height);
+        return Rectangle.FromLTRB(x1, y1, x2, y2);
+    }
+
+    internal RectangleF ToNormalizedRect(int width, int height, int? explicitUiScale = null)
+    {
+        if (!IsAnchored || width <= 0 || height <= 0)
+            return Normalized;
+        var px = ResolvePixelRect(width, height, explicitUiScale);
+        return new RectangleF(
+            px.X / (float)width,
+            px.Y / (float)height,
+            Math.Max(0.0001f, px.Width / (float)width),
+            Math.Max(0.0001f, px.Height / (float)height));
+    }
+
+    private double ResolveScale(int width, int height, int? explicitUiScale)
+    {
+        return ScaleMode.ToLowerInvariant() switch
+        {
+            "minecraft-gui" => Math.Clamp(
+                explicitUiScale ?? UiScale ?? Math.Min(width / 320, height / 240),
+                1,
+                4),
+            "height-ratio" => height / (double)(ReferenceHeight > 0 ? ReferenceHeight : 720),
+            "fit-aspect" => Math.Min(
+                width / (double)(ReferenceWidth > 0 ? ReferenceWidth : 1280),
+                height / (double)(ReferenceHeight > 0 ? ReferenceHeight : 720)),
+            _ => 1.0,
+        };
+    }
+}

@@ -70,9 +70,9 @@ public sealed class GameAdapterSkeletonTests
             // Synthetic 200x100 BGRA frame: fill 70% of hud.hearts (x in [58..92), y in [85..88))
             const int W = 200, H = 100;
             var bgra = new byte[W * H * 4];
-            var hearts = reloaded.Rois["hud.hearts"];
-            int x0 = (int)(hearts.Left * W), x1 = (int)(hearts.Right * W);
-            int y0 = (int)(hearts.Top * H), y1 = (int)(hearts.Bottom * H);
+            var hearts = reloaded.RoiSpecs["hud.hearts"].ResolvePixelRect(W, H);
+            int x0 = hearts.Left, x1 = hearts.Right;
+            int y0 = hearts.Top, y1 = hearts.Bottom;
             int filledUntil = x0 + (int)((x1 - x0) * 0.70);
             for (int y = y0; y < y1; y++)
             {
@@ -124,5 +124,40 @@ public sealed class GameAdapterSkeletonTests
             if (Directory.Exists(tempDir))
                 Directory.Delete(tempDir, true);
         }
+    }
+
+    [Fact]
+    public void AnchoredRoisAdaptAcrossMinecraftGuiScalesW101AspectRatiosAndDodge()
+    {
+        string repo = FindRepoRoot();
+        var mc = GameAdapterSkeleton.LoadFromDirectory(Path.Combine(repo, "games", "minecraft"));
+        var heartsSpec = mc.RoiSpecs["hud.hearts"];
+        Assert.True(heartsSpec.IsAnchored);
+
+        // Minecraft GUI scale: 854x480 -> scale 2; 1280x720 -> scale 3; 1920x1080 -> scale 4
+        var r480 = heartsSpec.ResolvePixelRect(854, 480);
+        Assert.Equal(81 * 2, r480.Width);
+        Assert.Equal(9 * 2, r480.Height);
+
+        var r720 = heartsSpec.ResolvePixelRect(1280, 720);
+        Assert.Equal(81 * 3, r720.Width);
+        Assert.Equal(9 * 3, r720.Height);
+
+        var r1080 = heartsSpec.ResolvePixelRect(1920, 1080);
+        Assert.Equal(81 * 4, r1080.Width);
+        Assert.Equal(9 * 4, r1080.Height);
+
+        // W101 height-ratio corner anchor stays proportional to height across 16:9 and 3:2
+        var w101Corner = new MaelstromRoiSpec(default, "top-right", Dx: -300, Dy: 150, Dw: 260, Dh: 120, ScaleMode: "height-ratio", ReferenceWidth: 1920, ReferenceHeight: 1080);
+        var w101_1080 = w101Corner.ResolvePixelRect(1920, 1080);
+        var w101_2256 = w101Corner.ResolvePixelRect(2256, 1504);
+        Assert.Equal(260, w101_1080.Width);
+        Assert.InRange(w101_2256.Width, 360, 365); // 260 * (1504/1080) ~= 362
+
+        // DodgeTheCreeps fit-aspect scales uniformly by min(w/refW, h/refH)
+        var dodgeArena = new MaelstromRoiSpec(default, "center", Dx: -200, Dy: -150, Dw: 400, Dh: 300, ScaleMode: "fit-aspect", ReferenceWidth: 480, ReferenceHeight: 720);
+        var dodgeScaled = dodgeArena.ResolvePixelRect(960, 1440);
+        Assert.Equal(800, dodgeScaled.Width);
+        Assert.Equal(600, dodgeScaled.Height);
     }
 }

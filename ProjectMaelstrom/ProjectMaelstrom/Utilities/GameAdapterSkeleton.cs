@@ -28,6 +28,7 @@ internal sealed class GameAdapterSkeleton
     };
 
     private readonly Dictionary<string, RectangleF> _rois = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, MaelstromRoiSpec> _roiSpecs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SkeletonSensorSpec> _sensors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SubDeckDefinition> _decks = new(StringComparer.Ordinal);
     private JsonObject _manifestJson;
@@ -38,6 +39,7 @@ internal sealed class GameAdapterSkeleton
     internal string PackRevision { get; }
     internal GameAdapterManifest Manifest { get; }
     internal IReadOnlyDictionary<string, RectangleF> Rois => _rois;
+    internal IReadOnlyDictionary<string, MaelstromRoiSpec> RoiSpecs => _roiSpecs;
     internal IReadOnlyDictionary<string, SkeletonSensorSpec> Sensors => _sensors;
     internal IReadOnlyDictionary<string, SubDeckDefinition> Decks => _decks;
 
@@ -108,6 +110,7 @@ internal sealed class GameAdapterSkeleton
         ArgumentException.ThrowIfNullOrWhiteSpace(roiKey);
         ValidateNormalizedRect(normalizedBounds, roiKey);
         _rois[roiKey] = normalizedBounds;
+        _roiSpecs[roiKey] = new MaelstromRoiSpec(normalizedBounds);
 
         int dot = roiKey.IndexOf('.');
         JsonObject targetSection = _hudCalibJson;
@@ -300,7 +303,10 @@ internal sealed class GameAdapterSkeleton
 
         foreach (var sensor in _sensors.Values)
         {
-            if (!_rois.TryGetValue(sensor.RoiKey, out var roi))
+            RectangleF roi;
+            if (_roiSpecs.TryGetValue(sensor.RoiKey, out var spec))
+                roi = spec.ToNormalizedRect(width, height);
+            else if (!_rois.TryGetValue(sensor.RoiKey, out roi))
                 continue;
             switch (sensor.Kind)
             {
@@ -440,22 +446,56 @@ internal sealed class GameAdapterSkeleton
                 continue;
             if (prop.Value is not JsonObject child)
                 continue;
-            if (TryReadRect(child, out var direct))
+            if (TryReadRoiSpec(child, prop.Key, out var directSpec))
             {
-                ValidateNormalizedRect(direct, prop.Key);
-                _rois[prop.Key] = direct;
+                _roiSpecs[prop.Key] = directSpec;
+                _rois[prop.Key] = directSpec.ToNormalizedRect(directSpec.ReferenceWidth, directSpec.ReferenceHeight);
                 continue;
             }
             foreach (var nested in child)
             {
-                if (nested.Value is JsonObject rectObj && TryReadRect(rectObj, out var nestedRect))
+                if (nested.Value is JsonObject rectObj)
                 {
                     string key = $"{prop.Key}.{nested.Key}";
-                    ValidateNormalizedRect(nestedRect, key);
-                    _rois[key] = nestedRect;
+                    if (TryReadRoiSpec(rectObj, key, out var nestedSpec))
+                    {
+                        _roiSpecs[key] = nestedSpec;
+                        _rois[key] = nestedSpec.ToNormalizedRect(nestedSpec.ReferenceWidth, nestedSpec.ReferenceHeight);
+                    }
                 }
             }
         }
+    }
+
+    private static bool TryReadRoiSpec(JsonObject obj, string key, out MaelstromRoiSpec spec)
+    {
+        if (obj["anchor"] is JsonValue anchorVal && anchorVal.TryGetValue<string>(out var anchor) &&
+            !string.IsNullOrWhiteSpace(anchor) &&
+            obj["dx"] is JsonValue dxv && dxv.TryGetValue<double>(out double dx) &&
+            obj["dy"] is JsonValue dyv && dyv.TryGetValue<double>(out double dy) &&
+            obj["dw"] is JsonValue dwv && dwv.TryGetValue<double>(out double dw) &&
+            obj["dh"] is JsonValue dhv && dhv.TryGetValue<double>(out double dh))
+        {
+            if (dw <= 0 || dh <= 0)
+                throw new InvalidDataException($"Anchored ROI '{key}' must have positive dw and dh.");
+            string scaleMode = obj["scaleMode"]?.GetValue<string>() ?? "proportional";
+            int refW = obj["referenceWidth"] is JsonValue rwv && rwv.TryGetValue<int>(out int rw) ? rw : 1280;
+            int refH = obj["referenceHeight"] is JsonValue rhv && rhv.TryGetValue<int>(out int rh) ? rh : 720;
+            int? uiScale = obj["uiScale"] is JsonValue usv && usv.TryGetValue<int>(out int us) ? us : null;
+            spec = new MaelstromRoiSpec(default, anchor, dx, dy, dw, dh, scaleMode, refW, refH, uiScale);
+            spec = spec with { Normalized = spec.ToNormalizedRect(refW, refH) };
+            return true;
+        }
+
+        if (TryReadRect(obj, out var rect))
+        {
+            ValidateNormalizedRect(rect, key);
+            spec = new MaelstromRoiSpec(rect);
+            return true;
+        }
+
+        spec = default!;
+        return false;
     }
 
     private void ParseSensors(JsonObject root)
