@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "game_id": "minecraft",
-  "pack_revision": "mc-starter-v0.1.0",
+  "pack_revision": "mc-starter-v0.2.0",
   "inherits_skills": [
     "skill.locomotion.wasd3d",
     "skill.hud.ocr_prompts",
@@ -12,6 +12,11 @@
     "vital.health_ratio": {
       "kind": "bar_gauge",
       "roi_key": "hud.hearts",
+      "orientation": "horizontal"
+    },
+    "vital.hunger_ratio": {
+      "kind": "bar_gauge",
+      "roi_key": "hud.hunger",
       "orientation": "horizontal"
     },
     "hud.prompt_text": {
@@ -32,10 +37,26 @@
       "revision": 1,
       "status": "Verified",
       "provenance": "ManualSeed",
-      "dependent_cards": ["deck.harvest_and_store"]
+      "dependent_cards": ["deck.harvest_and_store", "deck.survival_eat"]
     }
   },
   "skeleton_slots": {
+    "Attack": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "MouseButton": 1 },
+      "provenance": "ManualSeed",
+      "dependent_cards": ["deck.harvest_and_store"]
+    },
+    "Jump": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 32 },
+      "provenance": "ManualSeed",
+      "dependent_cards": ["deck.approach"]
+    },
     "Sprint": {
       "slot_kind": "control_binding",
       "status": "Candidate",
@@ -43,6 +64,22 @@
       "active_trigger": { "Key": 162 },
       "provenance": "EmpiricalLiveObservation",
       "dependent_cards": ["deck.approach"]
+    },
+    "Sneak": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 160 },
+      "provenance": "ManualSeed",
+      "dependent_cards": []
+    },
+    "OpenInventory": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 69 },
+      "provenance": "ManualSeed",
+      "dependent_cards": []
     }
   }
 }

@@ -3,6 +3,11 @@
   "gameId": "minecraft",
   "hud": {
     "hearts": { "x": 0.29, "y": 0.85, "width": 0.17, "height": 0.03 },
-    "actionbar": { "x": 0.25, "y": 0.78, "width": 0.50, "height": 0.05 }
+    "hunger": { "x": 0.54, "y": 0.85, "width": 0.17, "height": 0.03 },
+    "armor": { "x": 0.29, "y": 0.81, "width": 0.17, "height": 0.03 },
+    "xpBar": { "x": 0.29, "y": 0.885, "width": 0.42, "height": 0.015 },
+    "hotbar": { "x": 0.29, "y": 0.91, "width": 0.42, "height": 0.07 },
+    "actionbar": { "x": 0.25, "y": 0.78, "width": 0.50, "height": 0.05 },
+    "crosshair": { "x": 0.485, "y": 0.485, "width": 0.03, "height": 0.03 }
   }
 }

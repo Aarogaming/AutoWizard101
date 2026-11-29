@@ -61,6 +61,8 @@ public sealed class GameAdapterRegistryTests
 
             var selectReply = host.Handle(new JobDeckRequest("adapter-select", JsonSerializer.SerializeToElement(new { gameId = "minecraft" })));
             Assert.True(selectReply.Ok);
+            Assert.Contains(host.Deck.Catalog, r => r.Id == "deck.harvest_and_store" && r.Available);
+            Assert.Contains(host.Deck.Catalog, r => r.Id == "deck.survival_eat" && r.Available);
 
             var inspectReply = host.Handle(new JobDeckRequest("adapter-inspect", JsonSerializer.SerializeToElement(new { })));
             Assert.True(inspectReply.Ok);

@@ -221,8 +221,18 @@ internal sealed class JobDeckService : IAsyncDisposable
         }
         catch { _lease.Dispose(); _lifetime.Dispose(); throw; }
     }
-    internal JobRoutineInfo[] Catalog => _registry.Values.Select(r => r.Info).ToArray();
+    internal JobRoutineInfo[] Catalog { get { lock (_gate) return _registry.Values.Select(r => r.Info).ToArray(); } }
     internal IReadOnlyDictionary<string, JobRoutine> Routines => _registry;
+
+    internal void RegisterRoutines(IEnumerable<JobRoutine> routines)
+    {
+        ArgumentNullException.ThrowIfNull(routines);
+        lock (_gate)
+        {
+            foreach (var r in routines)
+                _registry[r.Info.Id] = r;
+        }
+    }
     /// <summary>Snapshots of trusted standard and extension vocabulary, scoped by routine.</summary>
     internal IReadOnlyDictionary<string, IReadOnlyList<JobFactDefinition>> FactDefinitions =>
         new System.Collections.ObjectModel.ReadOnlyDictionary<string, IReadOnlyList<JobFactDefinition>>(

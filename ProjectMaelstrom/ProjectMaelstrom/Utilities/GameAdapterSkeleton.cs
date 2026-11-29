@@ -359,6 +359,79 @@ internal sealed class GameAdapterSkeleton
             });
     }
 
+    internal JobRoutine[] BuildJobRoutines(
+        Func<SubDeckEntry, AdapterControlBinding, CancellationToken, Task<int>>? leafExecutor = null)
+    {
+        if (_decks.Count == 0)
+            return [];
+
+        var routines = new List<JobRoutine>(_decks.Count);
+        foreach (var deck in _decks.Values.OrderBy(d => d.DeckId, StringComparer.Ordinal))
+        {
+            var requiredLeaves = CollectLeafActions(deck.DeckId, new HashSet<string>(StringComparer.Ordinal));
+            bool allVerified = requiredLeaves.All(a => Manifest.ResolveVerifiedBinding(a) is not null);
+            string availability = allVerified
+                ? $"Ready ({GameId} skeleton)"
+                : $"Requires verified bindings: {string.Join(", ", requiredLeaves.Where(a => Manifest.ResolveVerifiedBinding(a) is null))}";
+            var info = new JobRoutineInfo(
+                Id: deck.DeckId,
+                Title: deck.Title,
+                Collection: "Adapter Skeleton",
+                Icon: "subdeck",
+                GameId: GameId,
+                Qualification: availability,
+                Available: allVerified,
+                WritesGame: false,
+                Options: [],
+                Description: deck.Title);
+
+            var capturedDeckId = deck.DeckId;
+            routines.Add(new JobRoutine(
+                Info: info,
+                Validate: _ =>
+                {
+                    foreach (var action in CollectLeafActions(capturedDeckId, new HashSet<string>(StringComparer.Ordinal)))
+                    {
+                        if (Manifest.ResolveVerifiedBinding(action) is null)
+                            throw new InvalidOperationException($"Action '{action}' is not verified in '{GameId}'.");
+                    }
+                },
+                Prepare: (card, _) =>
+                {
+                    string cp = Path.Combine(GameDirectory, ".checkpoints", $"{card.Id}.json");
+                    return SubDeckOperation.Prepare(
+                        capturedDeckId,
+                        _decks,
+                        (entry, _, ct) =>
+                        {
+                            var binding = Manifest.ResolveVerifiedBinding(entry.LeafActionId!)
+                                ?? throw new InvalidOperationException($"Unverified action '{entry.LeafActionId}'.");
+                            return leafExecutor is not null
+                                ? leafExecutor(entry, binding, ct)
+                                : Task.FromResult(entry.CostUnits);
+                        },
+                        cp,
+                        target: GameId);
+                }));
+        }
+        return routines.ToArray();
+    }
+
+    private IReadOnlyList<string> CollectLeafActions(string deckId, HashSet<string> visited)
+    {
+        if (!visited.Add(deckId) || !_decks.TryGetValue(deckId, out var deck))
+            return [];
+        var actions = new List<string>();
+        foreach (var entry in deck.Entries)
+        {
+            if (!string.IsNullOrWhiteSpace(entry.LeafActionId))
+                actions.Add(entry.LeafActionId);
+            if (!string.IsNullOrWhiteSpace(entry.SubDeckId))
+                actions.AddRange(CollectLeafActions(entry.SubDeckId, visited));
+        }
+        return actions;
+    }
+
     private void ParseHudCalib(JsonObject root)
     {
         foreach (var prop in root)

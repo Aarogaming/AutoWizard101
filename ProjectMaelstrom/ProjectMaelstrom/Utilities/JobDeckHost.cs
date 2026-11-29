@@ -226,10 +226,8 @@ internal sealed class JobDeckHost : IAsyncDisposable
                         args.ValueKind == JsonValueKind.Object && args.TryGetProperty("gameId", out var gid) && gid.ValueKind == JsonValueKind.String
                             ? gid.GetString()
                             : null),
-                    "adapter-select" => _adapters.Select(
-                        args.GetProperty("gameId").GetString() ?? throw new ArgumentException("gameId is required."),
-                        _dataHub,
-                        _capabilityRouter.Registry),
+                    "adapter-select" => SelectAdapterForHost(
+                        args.GetProperty("gameId").GetString() ?? throw new ArgumentException("gameId is required.")),
                     "adapter-pin-roi" => _adapters.PinRoi(
                         OptionalString(args, "gameId"),
                         args.GetProperty("roiKey").GetString() ?? throw new ArgumentException("roiKey is required."),
@@ -677,6 +675,13 @@ internal sealed class JobDeckHost : IAsyncDisposable
             bindingCount = _activeManifest.Bindings.Count,
             dataKeys = _activeManifest.ProvidesData.Keys.ToArray(),
         };
+    }
+
+    private AdapterSummary SelectAdapterForHost(string gameId)
+    {
+        var summary = _adapters.Select(gameId, _dataHub, _capabilityRouter.Registry);
+        Deck.RegisterRoutines(_adapters.BuildRoutinesForActive());
+        return summary;
     }
 
     private static string? OptionalString(JsonElement args, string property) =>

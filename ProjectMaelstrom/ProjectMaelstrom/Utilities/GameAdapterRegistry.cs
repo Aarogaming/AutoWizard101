@@ -116,6 +116,11 @@ internal sealed class GameAdapterRegistry
         return ToSummary(skeleton);
     }
 
+    internal JobRoutine[] BuildRoutinesForActive() =>
+        ActiveGameId is not null && _adapters.TryGetValue(ActiveGameId, out var skeleton)
+            ? skeleton.BuildJobRoutines()
+            : [];
+
     internal object Inspect(string? gameId = null)
     {
         var skeleton = GetOrThrow(gameId);

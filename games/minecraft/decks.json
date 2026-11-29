@@ -31,5 +31,18 @@
         "CostUnits": 1
       }
     ]
+  },
+  {
+    "DeckId": "deck.survival_eat",
+    "Title": "Survival Eat",
+    "Entries": [
+      {
+        "EntryId": "mc.eat",
+        "Label": "Consume Food",
+        "SubDeckId": null,
+        "LeafActionId": "Interact",
+        "CostUnits": 1
+      }
+    ]
   }
 ]
