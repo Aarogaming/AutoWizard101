@@ -152,3 +152,10 @@ Treating Maelstrom as a real-time, partially observable cyber-physical system yi
 - **Atomic Scan Cycle & Windowed Safety (`PROP-PLC-01`, `PROP-WATCHDOG-01`)**: Strict `IEC 61131-3` 3-Phase Scan (`Input Image Table → Logic → Atomic Output Image`), SFC Action Qualifiers (`N`, `P`, `L`, `D`, `S`/`R`), hardware-style **Windowed Watchdogs** (`min_ms` + `max_ms`), and 3-strike Circuit Breakers (`Closed`/`Open`/`Half-Open`).
 - **Calendar & Durable Execution (`PROP-DURABLE-SCHED-01`)**: `RRULE` + quiet windows, Quartz Misfire Policies (`Skip | FireNow | Coalesce`), Earliest Deadline First (EDF), Top-Half/Bottom-Half ISR separation, and Temporal-style deterministic Workflow replay separated from side-effecting Activities (never `schtasks`).
 - **Unifying Cross-Domain Lens**: Separate the fast, event-driven, zero-allocation physical layer (OS syscall boundary, TCP AIMD input backpressure in `PROP-EMULATION-01`, HFT pre-actuation risk gate, EQS point scoring) from the slow semantic layer—and continuously "myelinate" verified slow discoveries down into fast deterministic `decks.json` IR or `.wasm` plugins, exposed in Studio via Command Palette (`Ctrl+Shift+P`) and non-destructive calibration layers (`PROP-RUST-UI-01`).
+
+---
+
+## 12. Storage Distillation Funnel & Dual-Axis Pack Versioning
+
+- **Bytes Flow Up in Intelligence & Down in Size (`PROP-REPLAY-IDX-01`)**: 30–60 s RAM ring buffer (zero disk) → event-triggered `MCAP` + hardware `NVENC`/MFT flush (with Adaptive VFR / pHash-delta / ROI-only soak modes) → offline enrichment into `store/index.sqlite` + curated `LeRobot v3.0` (Parquet + MP4 shards) → 3-second pinned golden regression slices + hard per-workspace LRU quota (e.g., 5 GB).
+- **Layered Game Packs & Dual-Axis Versioning (`PROP-ADAPTER-01`)**: Split shareable `skeleton/` (`hud-calib.json`, `decks.json`, `nav/`, optional `adapter.wasm`) from git-ignored `local-override.toml` (DPI, HDR, custom keybinds) and `store/`. Track `engine_compat` (SemVer) + read-only `game_build_fingerprint` so game patches automatically downgrade `Verified` cards to `NeedsRecheck` and trigger an SPC drift check.

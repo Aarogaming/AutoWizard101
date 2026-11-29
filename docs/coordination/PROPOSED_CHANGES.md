@@ -44,7 +44,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-ADAPTER-01 — one canonical manifest contract**
 - Layer: adapter / schema. Extends `GameAdapterManifest.cs`, `adapter_manifest.rs`, `tools/adapter_manifest.py`, `GameAdapterSkeleton.cs`.
-- Intent: one JSON schema is authoritative; Rust validates, Python validates offline, C# projects into runtime. Resolve rollback parity between C# and Rust.
+- Intent: one JSON schema is authoritative; Rust validates, Python validates offline, C# projects into runtime. Resolve rollback parity between C# and Rust. Separate shareable immutable `skeleton/` packs from git-ignored machine overrides (`local-override.toml`: monitor DPI, HDR, custom keybinds) and managed `store/`; version packs on two axes (`engine_compat` SemVer + read-only `game_build_fingerprint`) so a game patch automatically downgrades affected `Verified` cards to `NeedsRecheck` and triggers a fast dry-run/SPC drift check.
 - Evidence gate: same JSON produces identical verified binding, last-known-good and dependent-card result across all three implementations.
 - Duplication: overlaps `PROP-WATCHDOG-01` only in schema-version handling; do not merge.
 - Status: audited; partially built.
@@ -329,9 +329,9 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Duplication: protects `PROP-M2M-BUS-01` Lane 1 and `PROP-SOAK-01`; optional crates require approval.
 - Status: proposed (defer until multi-game/Studio phase).
 
-**PROP-REPLAY-IDX-01 — event-only GPU encoding & searchable SQLite replay index**
+**PROP-REPLAY-IDX-01 — 3-tier storage distillation funnel (`MCAP` + `LeRobot v3` + SQLite WAL)**
 - Layer: telemetry / storage. Extends `MaelstromSessionRecorder`, `PROP-SHADOW-01`, `PROP-RUST-UI-01`, and `tools/replay_scorecard.py`.
-- Intent: keep full-rate frames in RAM ring buffers only, flushing GPU-encoded clips (`windows-capture` / Media Foundation MFT NVENC/AMF/QSV, zero FFmpeg) + `InputRoll` + `ContextSnapshot` to disk *only* around bookmarked events (watchdog trips, Shadow Mode disagreements, AARs) with an automatic disk-quota pruner; index metadata in embedded SQLite WAL (`rusqlite`) for instant Studio queries (`workspace`, `failure_hypothesis`, `card_id`, `date_range`), with optional offline DuckDB analytics over the same SQLite/Parquet files.
+- Intent: eliminate 60 FPS disk bloat via a 3-tier funnel: (1) Hot RAM ring buffer (30–60 s, zero disk I/O); (2) event-triggered flush (watchdog trips, Shadow Mode overrides, AARs) into crash-safe `MCAP` (`zstd` 1 MiB chunks + footer index) + hardware `NVENC`/MFT video (`windows-capture`, zero FFmpeg); (3) Adaptive VFR (60 FPS only during kinetic/combat, 2–5 FPS or pHash-delta in menus/idle, ROI-only soak mode). Tag every episode with a Provenance Header (`pack_version`, `game_build`, `lighting_regime`, `p99_latency_ms`, `outcome`), enrich offline into `store/index.sqlite` (SQLite WAL via `rusqlite`, optional offline DuckDB) and curated `LeRobot v3.0` (Parquet + MP4 shards), trim fixed bugs to 3-second pinned golden regression slices, and LRU-prune unbookmarked clips under a hard per-workspace quota (e.g., 5 GB).
 - Evidence gate: quota-pruner and SQLite WAL query tests across synthetic multi-session event indexes.
 - Duplication: replaces raw disk-bloat capture while feeding `PROP-SCORE-01` and `PROP-RUST-UI-01`; `rusqlite` / `windows-capture` require approval.
 - Status: proposed (defer until multi-game/Studio phase).
