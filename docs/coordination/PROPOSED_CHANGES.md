@@ -398,6 +398,19 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Duplication: complements `PROP-CV-PATCH-01` (Tsetlin clauses) and minimizes Tier-3 VLM (`PROP-NEURAL-VLM-01`) invocations.
 - Status: proposed.
 
+**PROP-ORGANELLE-01 — 5-Tier "Compiled Intelligence" ladder & pure-Rust `Burn` micro-organelles**
+- Layer: ML architecture / offline gym. Unifies `PROP-NEURAL-PERCEPT-01`, `PROP-NEURAL-POLICY-01`, `PROP-NEURAL-VLM-01`, and `PROP-FOUNDRY-01`.
+- Intent: allocate intelligence strictly by economic tier so discoveries compile *downward* over time (Tier 4 → Tier 2/3 → Tier 0/1):
+  - **Tier 0 (`<0.1 ms`):** Deterministic & Formal (PID, PackML, Simplex, pure-Rust `OxiZ` SMT solver verifying `decks.json` keep-out invariants).
+  - **Tier 1 (`0.5–5 ms`):** Symbolic & Search (`polyanya`, Causal DAG, seeded MCTS, $L^*$ automata).
+  - **Tier 2 (`0.1–2 ms`):** Statistical & Evolutionary (Bandits, EnKF, `CMA-ES`, Tsetlin, SPC).
+  - **Tier 3 (`2–15 ms`):** Compact Neural Organelles (1–10 MB `Burn`/`ort` Policy-Value + MCTS for *Wizard101* combat/boss cheats, Apache-2.0 NMS-free `RF-DETR` over AGPL `YOLO26`, GNN edge scorers, Tabular `TabPFN`/GBDT, JEPA latent checks; offline `SAM 3` auto-labeling).
+  - **Tier 4 (`1–3 s`):** Local Multimodal Operator SLM (3B–9B, e.g. `Qwen3.5-9B` / `Gemma 4 E4B` fine-tuned on `rmcp` tool schemas + `OS-Atlas`/`AgentNet`) strictly for cold-start onboarding, unseen modal recovery, and offline Foundry `.wasm` generation.
+  - **3-Wave Rollout:** Wave 1 locks Tiers 0/1/3-OCR; Wave 2 adds CPU-only Tier 2 adaptation; Wave 3 wires the Ubuntu/RTX Offline Gym (`Burn` nightly training on `LeRobot v3` Parquet shards) + Tier 4 escalation. Pair with Studio Workload Presets (`60 Hz Kinetic Loop`, `Wizard101 Combat`, `Unseen Game Onboarding`) in `PROP-RUST-UI-01`.
+- Evidence gate: offline W101 combat simulator MCTS+Policy-Value win-rate benchmark; `OxiZ` invariant proof test; license audit excluding AGPL weights from runtime bundles.
+- Duplication: organizes existing `PROP-NEURAL-*` entries into one cohesive 5-tier economic ladder; `burn`/`oxiz`/`rf-detr` require owner approval.
+- Status: proposed.
+
 ### C2 — Control and perception
 
 **PROP-STEER-01 — filtered discrete-time controller behind `SteeringCommand`**

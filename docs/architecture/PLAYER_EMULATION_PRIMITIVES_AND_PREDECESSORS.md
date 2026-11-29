@@ -169,3 +169,15 @@ Keep credit assignment, uncertainty (`Yes/No/Maybe`), structural discovery, and 
 - **10k-Trial Offline Tuning**: `CMA-ES` + `MAP-Elites` specialist grids for PID gains, MJT durations, and ROI thresholds.
 - **Structure & Skill Discovery**: Active Automata Learning ($L^*$) for minimal UI FSMs, `Sequitur`/`BPE` grammar compression over `InputRoll` to mine hierarchical `SubDeck`s, and Hoeffding Trees exporting readable `if/else` thresholds.
 - **Combinatorial Planning**: Seeded MCTS (UCT) rollouts over the Causal DAG (`PROP-DAG-RAG-01`) for *Wizard101* combat and *Tropico* build orders.
+
+---
+
+## 14. The 5-Tier "Compiled Intelligence" Ladder (`PROP-ORGANELLE-01`)
+
+Intelligence is allocated as a strict economic hierarchy where novel discoveries compile **downward** from slow generalists into fast reflexes:
+- **Tier 0 (`<0.1 ms`):** Deterministic & Formal (PID, PackML, Simplex, `OxiZ` SMT invariant proofs).
+- **Tier 1 (`0.5–5 ms`):** Symbolic & Search (`polyanya`, Causal DAG, MCTS, $L^*$).
+- **Tier 2 (`0.1–2 ms`):** Statistical & Evolutionary (Bandits, EnKF, `CMA-ES`, Tsetlin, SPC).
+- **Tier 3 (`2–15 ms`):** Compact Neural Organelles (1–10 MB `Burn`/`ort` Policy-Value nets for *W101* combat, Apache-2.0 `RF-DETR`, GNN nav scorers, Tabular GBDT/`TabPFN`, JEPA).
+- **Tier 4 (`1–3 s`):** Local Multimodal Operator SLM (`3B–9B` fine-tuned on `rmcp` tool schemas) strictly for cold-start onboarding, unseen modal recovery, and offline Foundry synthesis.
+- **3-Wave Execution:** Wave 1 (Tiers 0/1/3-OCR) → Wave 2 (Tier 2 CPU adaptation) → Wave 3 (Ubuntu/RTX `Burn` Offline Gym + Tier 4 Operator SLM).
