@@ -20,7 +20,7 @@ fn snapshot() -> CombatCoachSnapshot {
             snapshot_id: "observation-19".into(),
             wizard_id: "wizard-a".into(),
             encounter_id: "encounter-a".into(),
-            round: 2,
+            round: Some(2),
             observed_ms: 4_000,
         },
         planning: true,
@@ -69,11 +69,32 @@ fn hides_the_suggestion_when_the_observation_or_turn_changes() {
     assert!(suggestion.is_current(&snapshot, 5_500));
     assert!(!suggestion.is_current(&snapshot, 5_501));
     assert!(suggest_card(&evaluator, &snapshot, 3_999).is_none());
-    snapshot.context.round += 1;
+    snapshot.context.round = Some(3);
     assert!(!suggestion.is_current(&snapshot, 4_100));
-    snapshot.context.round -= 1;
+    snapshot.context.round = Some(2);
     snapshot.card_selected = true;
     assert!(!suggestion.is_current(&snapshot, 4_100));
+    assert!(suggest_card(&evaluator, &snapshot, 4_100).is_none());
+}
+
+#[test]
+fn only_saved_hand_advice_can_omit_the_round() {
+    use maelstrom_w101::combat_coach::{suggest_observed_card, CombatCoachView};
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let mut snapshot = snapshot();
+    snapshot.context.round = None;
+    let view = CombatCoachView {
+        context: &snapshot.context,
+        planning: true,
+        card_selected: false,
+        player: &snapshot.player,
+        enemies: &snapshot.enemies,
+        hand: &snapshot.hand,
+    };
+    let suggestion = suggest_observed_card(&evaluator, &view, 4_100).unwrap();
+    assert_eq!(suggestion.context.round, None);
+    assert!(!suggestion.is_current(&snapshot, 4_100));
+    assert!(suggest_observed_card(&evaluator, &view, 5_501).is_none());
     assert!(suggest_card(&evaluator, &snapshot, 4_100).is_none());
 }
 
@@ -126,21 +147,34 @@ fn profile_uses_the_spell_school_and_replaces_aggregate_gear_stats() {
             "Fire": {"damage_percent":80, "armor_piercing_percent":15},
             "Life": {"damage_percent":10, "armor_piercing_percent":10, "critical_rating":106}
         }
-    })).unwrap();
-    let first = profile.evaluator_for(&eval, &hand, Some(&digest), ProfileMode::Bound).unwrap();
+    }))
+    .unwrap();
+    let first = profile
+        .evaluator_for(&eval, &hand, Some(&digest), ProfileMode::Bound)
+        .unwrap();
     let advice = suggest_card(&first, &hand, 4000).unwrap();
     assert_eq!(advice.card_subject_id, "spell-copy-7");
     assert!((advice.estimated_damage - 153.0).abs() < 1e-9);
-    assert!(profile.evaluator_for(&eval, &hand, None, ProfileMode::Bound).is_err());
-    assert!(profile.evaluator_for(&eval, &hand, Some(&"b".repeat(64)), ProfileMode::Bound).is_err());
+    assert!(profile
+        .evaluator_for(&eval, &hand, None, ProfileMode::Bound)
+        .is_err());
+    assert!(profile
+        .evaluator_for(&eval, &hand, Some(&"b".repeat(64)), ProfileMode::Bound)
+        .is_err());
     profile.wizard_id = Some("other wizard".into());
-    assert!(profile.evaluator_for(&eval, &hand, Some(&digest), ProfileMode::Bound).is_err());
+    assert!(profile
+        .evaluator_for(&eval, &hand, Some(&digest), ProfileMode::Bound)
+        .is_err());
     let row = profile.schools.get_mut(&MagicSchool::Life).unwrap();
     row.damage_percent = Some(100);
-    let alternate = profile.evaluator_for(&eval, &hand, None, ProfileMode::WhatIf).unwrap();
+    let alternate = profile
+        .evaluator_for(&eval, &hand, None, ProfileMode::WhatIf)
+        .unwrap();
     let advice = suggest_card(&alternate, &hand, 4000).unwrap();
     assert_eq!(advice.card_subject_id, "spell-copy-8");
     assert!((advice.estimated_damage - 160.0).abs() < 1e-9);
     profile.schools.remove(&MagicSchool::Life);
-    assert!(profile.evaluator_for(&eval, &hand, None, ProfileMode::WhatIf).is_err());
+    assert!(profile
+        .evaluator_for(&eval, &hand, None, ProfileMode::WhatIf)
+        .is_err());
 }

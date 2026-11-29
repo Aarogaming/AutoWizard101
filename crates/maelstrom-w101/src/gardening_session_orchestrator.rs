@@ -612,7 +612,10 @@ impl GardeningSessionOrchestrator {
                 let matching_spells: Vec<&GardeningSpell> = self
                     .known_spells
                     .iter()
-                    .filter(|s| s.pest_rank_cleared.map_or(false, |clr| clr >= highest_pest_rank))
+                    .filter(|s| {
+                        s.pest_rank_cleared
+                            .map_or(false, |clr| clr >= highest_pest_rank)
+                    })
                     .collect();
 
                 // Prefer AoE if cluster threshold met
@@ -668,20 +671,19 @@ impl GardeningSessionOrchestrator {
                     let aoe_spell = matching_spells.iter().find(|s| s.is_aoe());
                     let single_spell = matching_spells.iter().find(|s| !s.is_aoe());
 
-                    let (chosen_spell, center, affected_ids) = if needy_plants.len()
-                        >= policy.prefer_aoe_threshold
-                        && aoe_spell.is_some()
-                    {
-                        let spell = aoe_spell.unwrap();
-                        let (cx, cy, cz) = compute_centroid(&needy_plants);
-                        let ids: Vec<u64> = needy_plants.iter().map(|p| p.plant_id).collect();
-                        (spell, (cx, cy, cz), ids)
-                    } else if let Some(spell) = single_spell.or(aoe_spell) {
-                        let p = needy_plants[0];
-                        (spell, p.position, vec![p.plant_id])
-                    } else {
-                        continue;
-                    };
+                    let (chosen_spell, center, affected_ids) =
+                        if needy_plants.len() >= policy.prefer_aoe_threshold && aoe_spell.is_some()
+                        {
+                            let spell = aoe_spell.unwrap();
+                            let (cx, cy, cz) = compute_centroid(&needy_plants);
+                            let ids: Vec<u64> = needy_plants.iter().map(|p| p.plant_id).collect();
+                            (spell, (cx, cy, cz), ids)
+                        } else if let Some(spell) = single_spell.or(aoe_spell) {
+                            let p = needy_plants[0];
+                            (spell, p.position, vec![p.plant_id])
+                        } else {
+                            continue;
+                        };
 
                     if usable_energy >= chosen_spell.energy_cost {
                         return GardeningActionProposal::CastNeedSpell {
@@ -763,7 +765,9 @@ impl GardeningSessionOrchestrator {
         let proposal = self.plan_next_action(current_energy);
 
         match &proposal {
-            GardeningActionProposal::HarvestPlant { plant_id, is_elder, .. } => {
+            GardeningActionProposal::HarvestPlant {
+                plant_id, is_elder, ..
+            } => {
                 self.last_action_time_ms = now_ms;
                 self.phase = GardeningSessionPhase::HarvestingCrops;
 
@@ -795,7 +799,12 @@ impl GardeningSessionOrchestrator {
                     crown_blocked: false,
                 }
             }
-            GardeningActionProposal::CastNeedSpell { need, energy_cost, plants_affected, .. } => {
+            GardeningActionProposal::CastNeedSpell {
+                need,
+                energy_cost,
+                plants_affected,
+                ..
+            } => {
                 self.last_action_time_ms = now_ms;
                 self.phase = GardeningSessionPhase::SatisfyingNeeds;
                 self.stats.total_energy_spent += energy_cost;
@@ -823,7 +832,12 @@ impl GardeningSessionOrchestrator {
                     crown_blocked: false,
                 }
             }
-            GardeningActionProposal::CastPestSpell { max_pest_rank, energy_cost, plants_affected, .. } => {
+            GardeningActionProposal::CastPestSpell {
+                max_pest_rank,
+                energy_cost,
+                plants_affected,
+                ..
+            } => {
                 self.last_action_time_ms = now_ms;
                 self.phase = GardeningSessionPhase::CuringPests;
                 self.stats.total_energy_spent += energy_cost;
@@ -853,7 +867,11 @@ impl GardeningSessionOrchestrator {
                     crown_blocked: false,
                 }
             }
-            GardeningActionProposal::RevivePlant { plant_id, energy_cost, .. } => {
+            GardeningActionProposal::RevivePlant {
+                plant_id,
+                energy_cost,
+                ..
+            } => {
                 self.last_action_time_ms = now_ms;
                 self.phase = GardeningSessionPhase::SatisfyingNeeds;
                 self.stats.total_energy_spent += energy_cost;
@@ -1010,7 +1028,10 @@ mod tests {
         assert_eq!(r.phase, GardeningSessionPhase::EnergyDepleted);
         assert!(matches!(
             r.action,
-            Some(GardeningActionProposal::EnergyExhaustedGated { energy_available: 1, energy_needed: 2 })
+            Some(GardeningActionProposal::EnergyExhaustedGated {
+                energy_available: 1,
+                energy_needed: 2
+            })
         ));
         assert!(r.events.is_empty());
     }

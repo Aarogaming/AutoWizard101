@@ -2943,6 +2943,11 @@ pub struct UiTreeTelemetrySnapshot {
     pub turn_in_quest_ready: bool,
     #[serde(default)]
     pub quest_guide_arrow_heading: Option<f64>,
+    /// Displayed HUD count, which can include zone transitions.
+    #[serde(default)]
+    pub quest_guide_arrow_distance: Option<u32>,
+    #[serde(default)]
+    pub quest_guide_arrow_screen_rad: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -3187,17 +3192,28 @@ impl TriggerBus {
                     metadata: BTreeMap::new(),
                 });
             }
-            if let Some(arrow_rad) = tree.quest_guide_arrow_heading {
-                if arrow_rad.is_finite() {
+            if !tree.is_loading {
+                let heading = tree.quest_guide_arrow_heading.filter(|v| v.is_finite());
+                let screen = tree.quest_guide_arrow_screen_rad.filter(|v| v.is_finite() && v.abs() <= std::f64::consts::PI);
+                let distance = tree.quest_guide_arrow_distance.filter(|v| *v <= 999_999);
+                if heading.is_some() || screen.is_some() || distance.is_some() {
                     let mut meta = BTreeMap::new();
-                    meta.insert("heading_rad".to_string(), format!("{:.4}", arrow_rad));
+                    if let Some(v) = heading {
+                        meta.insert("heading_rad".to_string(), format!("{v:.4}"));
+                    }
+                    if let Some(v) = screen {
+                        meta.insert("screen_rad".to_string(), format!("{v:.4}"));
+                    }
+                    if let Some(v) = distance {
+                        meta.insert("display_distance".to_string(), v.to_string());
+                    }
                     self.push(TriggeredOutput {
                         sequence: 0,
                         timestamp_ms: now_ms,
                         kind: TriggerKind::QuestGuideArrowUpdated,
                         severity: "info".to_string(),
                         message: "Quest guide arrow updated".to_string(),
-                        recommended_action: "FollowQuestGuideArrow".to_string(),
+                        recommended_action: if heading.is_some() { "FollowQuestGuideArrow" } else { "ObserveQuestGuide" }.to_string(),
                         metadata: meta,
                     });
                 }
@@ -4380,6 +4396,18 @@ mod tests {
         assert!(kinds.contains(&TriggerKind::NewQuestAvailable));
         assert!(kinds.contains(&TriggerKind::TurnInQuestReady));
         assert!(kinds.contains(&TriggerKind::QuestGuideArrowUpdated));
+        let mut observations = TriggerBus::new();
+        let hud = UiTreeTelemetrySnapshot {
+            quest_guide_arrow_distance: Some(208),
+            quest_guide_arrow_screen_rad: Some(1.42),
+            ..Default::default()
+        };
+        observations.evaluate(50.0, "Harbor", false, true, true, None, Some(&hud), None);
+        let arrow = observations.recent().into_iter().find(|e| e.kind == TriggerKind::QuestGuideArrowUpdated).unwrap();
+        assert_eq!(arrow.metadata["display_distance"], "208");
+        assert_eq!(arrow.metadata["screen_rad"], "1.4200");
+        assert!(!arrow.metadata.contains_key("heading_rad"));
+        assert_eq!(arrow.recommended_action, "ObserveQuestGuide");
 
         // 7. Front-end allowed by default vs per-game gated back-end interaction layer
         let generic = BackendInteractionPolicy::default();

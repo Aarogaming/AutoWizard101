@@ -220,7 +220,9 @@ impl FishingSessionOrchestrator {
             if !self.held_keys.is_empty() || !self.held_buttons.is_empty() {
                 events.extend(self.release_all_latches());
             }
-            if self.phase != FishingSessionPhase::Inactive && self.phase != FishingSessionPhase::EnergyExhausted {
+            if self.phase != FishingSessionPhase::Inactive
+                && self.phase != FishingSessionPhase::EnergyExhausted
+            {
                 self.phase = FishingSessionPhase::Paused;
             }
             return FishingOrchestratorStep {
@@ -270,12 +272,21 @@ impl FishingSessionOrchestrator {
                 if let Ok(p) = prop {
                     proposal = Some(p);
                     let target_world = match &self.state_machine.state {
-                        FishingState::Casting { target_world_pos, .. } => *target_world_pos,
-                        _ => Vector3D::new(self.config.pond.center.x, self.config.pond.center.y, self.config.pond.water_z),
+                        FishingState::Casting {
+                            target_world_pos, ..
+                        } => *target_world_pos,
+                        _ => Vector3D::new(
+                            self.config.pond.center.x,
+                            self.config.pond.center.y,
+                            self.config.pond.water_z,
+                        ),
                     };
 
                     let (screen_x, screen_y) = self.project_target_to_screen(&target_world);
-                    events.push(InputEvent::MouseMove { x: screen_x, y: screen_y });
+                    events.push(InputEvent::MouseMove {
+                        x: screen_x,
+                        y: screen_y,
+                    });
                     events.push(InputEvent::MouseDown { button: 1 });
                     events.push(InputEvent::MouseUp { button: 1 });
                     action_submitted = true;
@@ -397,9 +408,15 @@ impl FishingSessionOrchestrator {
     }
 
     /// Ingests a raw audio buffer and runs the Goertzel acoustic filter to detect splash cues.
-    pub fn process_audio_buffer(&mut self, samples: &[f32], timestamp_s: f64) -> Option<AudioCueEvent> {
+    pub fn process_audio_buffer(
+        &mut self,
+        samples: &[f32],
+        timestamp_s: f64,
+    ) -> Option<AudioCueEvent> {
         let detected = self.audio_detector.process_buffer(samples, timestamp_s);
-        detected.into_iter().find(|c| c.cue_type == AudioCueType::FishingBobberSplash)
+        detected
+            .into_iter()
+            .find(|c| c.cue_type == AudioCueType::FishingBobberSplash)
     }
 
     /// Projects pond 3D surface coordinates to canvas screen pixel space.
@@ -494,10 +511,13 @@ mod tests {
         // Step 1: Arm lure via hotbar keypress ('1' = 0x31)
         let step1 = orch.step(50.0, 50, None, None, false, &sup, true);
         assert_eq!(step1.phase, FishingSessionPhase::AimingAndCasting);
-        assert_eq!(step1.events, vec![
-            InputEvent::KeyDown { key_code: 0x31 },
-            InputEvent::KeyUp { key_code: 0x31 },
-        ]);
+        assert_eq!(
+            step1.events,
+            vec![
+                InputEvent::KeyDown { key_code: 0x31 },
+                InputEvent::KeyUp { key_code: 0x31 },
+            ]
+        );
         assert!(step1.action_submitted);
     }
 
@@ -549,10 +569,13 @@ mod tests {
 
         let s5 = orch.step(2000.0, 47, Some(&splash_cue), None, false, &sup, true);
         assert_eq!(s5.phase, FishingSessionPhase::ReelingIn);
-        assert_eq!(s5.events, vec![
-            InputEvent::KeyDown { key_code: 0x20 }, // Spacebar
-            InputEvent::KeyUp { key_code: 0x20 },
-        ]);
+        assert_eq!(
+            s5.events,
+            vec![
+                InputEvent::KeyDown { key_code: 0x20 }, // Spacebar
+                InputEvent::KeyUp { key_code: 0x20 },
+            ]
+        );
         assert!(s5.is_sub_150ms);
         assert!((s5.reflex_latency_ms.unwrap() - 45.0).abs() < 1e-3);
 
@@ -563,10 +586,13 @@ mod tests {
 
         // Tick 7 (5700ms): Dismiss delay completes (1.1s > 1.0s) -> pulses 'X' and loops back to next cast
         let s7 = orch.step(5700.0, 47, None, None, false, &sup, true);
-        assert_eq!(s7.events, vec![
-            InputEvent::KeyDown { key_code: 0x58 }, // 'X'
-            InputEvent::KeyUp { key_code: 0x58 },
-        ]);
+        assert_eq!(
+            s7.events,
+            vec![
+                InputEvent::KeyDown { key_code: 0x58 }, // 'X'
+                InputEvent::KeyUp { key_code: 0x58 },
+            ]
+        );
         assert_eq!(s7.phase, FishingSessionPhase::SelectingLure);
         assert_eq!(orch.stats().fish_caught, 1);
     }
@@ -600,7 +626,10 @@ mod tests {
         orch.step(800.0, 47, None, None, false, &sup, true);
 
         // Simulate supervisor pause (e.g. loading screen or focus lost)
-        sup.implicit_pause(maelstrom_core::dispatch_supervisor::PauseTrigger::Loading, 1000.0);
+        sup.implicit_pause(
+            maelstrom_core::dispatch_supervisor::PauseTrigger::Loading,
+            1000.0,
+        );
 
         let step_paused = orch.step(1000.0, 47, None, None, false, &sup, true);
         assert_eq!(step_paused.phase, FishingSessionPhase::Paused);

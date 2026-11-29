@@ -37,8 +37,22 @@ pub struct RawCaptureFrame {
 }
 
 impl RawCaptureFrame {
-    pub fn new(sequence: u64, timestamp_us: u64, width: u32, height: u32, format: PixelFormat, buffer: Vec<u8>) -> Self {
-        Self { sequence, timestamp_us, width, height, format, buffer }
+    pub fn new(
+        sequence: u64,
+        timestamp_us: u64,
+        width: u32,
+        height: u32,
+        format: PixelFormat,
+        buffer: Vec<u8>,
+    ) -> Self {
+        Self {
+            sequence,
+            timestamp_us,
+            width,
+            height,
+            format,
+            buffer,
+        }
     }
 }
 
@@ -104,7 +118,12 @@ pub struct PaneSubscription {
 }
 
 impl PaneSubscription {
-    pub fn new(name: impl Into<String>, target_panes: Vec<GridPane3x3>, target_hz: f32, fidelity: ViewFidelity) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        target_panes: Vec<GridPane3x3>,
+        target_hz: f32,
+        fidelity: ViewFidelity,
+    ) -> Self {
         Self {
             id: Uuid::new_v4(),
             name: name.into(),
@@ -288,7 +307,10 @@ mod tests {
             "SlowOCR",
             vec![GridPane3x3::TopRight],
             2.0,
-            ViewFidelity::Real { width: 300, height: 300 },
+            ViewFidelity::Real {
+                width: 300,
+                height: 300,
+            },
         );
         let sub_id = broker.subscribe(sub);
 
@@ -306,7 +328,11 @@ mod tests {
         }
 
         // At 2 Hz over 1 second, should have delivered exactly 2 or 3 frames, not 60!
-        assert!(total_deliveries == 2 || total_deliveries == 3, "Actual deliveries: {}", total_deliveries);
+        assert!(
+            total_deliveries == 2 || total_deliveries == 3,
+            "Actual deliveries: {}",
+            total_deliveries
+        );
         assert_eq!(broker.metrics().frames_published, 60);
     }
 

@@ -32,9 +32,9 @@ use crate::minigame_domain::{
 
 /// 4-bit port masks for circuit connections (North=1, East=2, South=4, West=8).
 pub const PORT_NORTH: u8 = 1 << 0; // 1
-pub const PORT_EAST: u8 = 1 << 1;  // 2
+pub const PORT_EAST: u8 = 1 << 1; // 2
 pub const PORT_SOUTH: u8 = 1 << 2; // 4
-pub const PORT_WEST: u8 = 1 << 3;  // 8
+pub const PORT_WEST: u8 = 1 << 3; // 8
 
 /// Rotates a 4-bit port connection mask clockwise by `rotations` (0..4).
 #[inline]
@@ -63,12 +63,12 @@ pub const fn opposite_port(port: u8) -> u8 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ShockALockTileType {
     Empty,
-    Straight, // Base: North | South (5)
-    Corner,   // Base: North | East (3)
-    TJunction,// Base: North | East | South (7)
-    Cross,    // Base: North | East | South | West (15)
-    Source,   // Fixed power terminal
-    Sink,     // Fixed target terminal
+    Straight,  // Base: North | South (5)
+    Corner,    // Base: North | East (3)
+    TJunction, // Base: North | East | South (7)
+    Cross,     // Base: North | East | South | West (15)
+    Source,    // Fixed power terminal
+    Sink,      // Fixed target terminal
 }
 
 impl ShockALockTileType {
@@ -216,7 +216,9 @@ impl ShockALockState {
                 let nc = c as isize + dc;
                 if nr >= 0 && nr < self.rows as isize && nc >= 0 && nc < self.cols as isize {
                     let (unr, unc) = (nr as usize, nc as usize);
-                    if !visited[unr][unc] && self.grid[unr][unc].tile_type != ShockALockTileType::Empty {
+                    if !visited[unr][unc]
+                        && self.grid[unr][unc].tile_type != ShockALockTileType::Empty
+                    {
                         visited[unr][unc] = true;
                         let mut next_path = path.clone();
                         next_path.push((unr, unc));
@@ -421,7 +423,11 @@ impl SilverChestOrchestrator {
     }
 
     /// Initiates a silver chest interaction session.
-    pub fn start(&mut self, puzzle_hint: Option<SilverChestPuzzleType>, now_ms: f64) -> Result<(), &'static str> {
+    pub fn start(
+        &mut self,
+        puzzle_hint: Option<SilverChestPuzzleType>,
+        now_ms: f64,
+    ) -> Result<(), &'static str> {
         if !self.can_attempt_chest(now_ms) {
             let remaining = (self.cooldown_expiry_time_ms - now_ms).max(0.0);
             self.phase = SilverChestPhase::CooldownLockout {
@@ -506,7 +512,9 @@ impl SilverChestOrchestrator {
             if let Some(key) = self.held_steer_key.take() {
                 events.push(InputEvent::KeyUp { key_code: key });
             }
-            if self.phase != SilverChestPhase::Inactive && !matches!(self.phase, SilverChestPhase::CooldownLockout { .. }) {
+            if self.phase != SilverChestPhase::Inactive
+                && !matches!(self.phase, SilverChestPhase::CooldownLockout { .. })
+            {
                 self.phase = SilverChestPhase::Paused;
             }
             return SilverChestStepReceipt {
@@ -515,7 +523,9 @@ impl SilverChestOrchestrator {
                 action_submitted: false,
                 puzzle_type: self.active_puzzle,
                 score: self.current_score,
-                time_remaining_ms: (self.config.puzzle_timeout_ms - (now_ms - self.session_start_time_ms)).max(0.0),
+                time_remaining_ms: (self.config.puzzle_timeout_ms
+                    - (now_ms - self.session_start_time_ms))
+                    .max(0.0),
             };
         }
 
@@ -552,7 +562,8 @@ impl SilverChestOrchestrator {
             self.total_chests_failed += 1;
             let locked_out = self.config.policy.record_failure();
             if locked_out {
-                self.cooldown_expiry_time_ms = now_ms + (self.config.policy.cooldown_ttl_seconds as f64 * 1000.0);
+                self.cooldown_expiry_time_ms =
+                    now_ms + (self.config.policy.cooldown_ttl_seconds as f64 * 1000.0);
                 self.phase = SilverChestPhase::CooldownLockout {
                     remaining_cooldown_ms: self.config.policy.cooldown_ttl_seconds as f64 * 1000.0,
                 };
@@ -571,7 +582,9 @@ impl SilverChestOrchestrator {
 
         // 2. Lifecycle Phase Execution
         match self.phase.clone() {
-            SilverChestPhase::Inactive | SilverChestPhase::ChestCompleted | SilverChestPhase::ChestFailed => {
+            SilverChestPhase::Inactive
+            | SilverChestPhase::ChestCompleted
+            | SilverChestPhase::ChestFailed => {
                 // Standby
             }
             SilverChestPhase::CooldownLockout { .. } => {
@@ -589,7 +602,9 @@ impl SilverChestOrchestrator {
                 if puzzle_screen_visible {
                     if let Some(puzzle) = self.active_puzzle {
                         self.phase = match puzzle {
-                            SilverChestPuzzleType::ShockALock => SilverChestPhase::SolvingShockALock,
+                            SilverChestPuzzleType::ShockALock => {
+                                SilverChestPhase::SolvingShockALock
+                            }
                             SilverChestPuzzleType::CatchAKey => SilverChestPhase::SolvingCatchAKey,
                             SilverChestPuzzleType::LavaLock => SilverChestPhase::SolvingLavaLock,
                             _ => SilverChestPhase::AwaitingPuzzleOpen,
@@ -611,7 +626,9 @@ impl SilverChestOrchestrator {
                 } else if puzzle_screen_visible {
                     if let Some(puzzle) = self.active_puzzle {
                         self.phase = match puzzle {
-                            SilverChestPuzzleType::ShockALock => SilverChestPhase::SolvingShockALock,
+                            SilverChestPuzzleType::ShockALock => {
+                                SilverChestPhase::SolvingShockALock
+                            }
                             SilverChestPuzzleType::CatchAKey => SilverChestPhase::SolvingCatchAKey,
                             SilverChestPuzzleType::LavaLock => SilverChestPhase::SolvingLavaLock,
                             _ => SilverChestPhase::AwaitingPuzzleOpen,
@@ -646,13 +663,16 @@ impl SilverChestOrchestrator {
                 }
             }
             SilverChestPhase::SolvingCatchAKey => {
-                if reward_screen_visible || self.current_score >= self.config.catch_a_key_target_score {
+                if reward_screen_visible
+                    || self.current_score >= self.config.catch_a_key_target_score
+                {
                     if let Some(key) = self.held_steer_key.take() {
                         events.push(InputEvent::KeyUp { key_code: key });
                     }
                     self.phase = SilverChestPhase::AwaitingRewardDismissal;
                 } else {
-                    let action = solve_catch_a_key_step(self.basket_x, &self.active_falling_items, 0.08);
+                    let action =
+                        solve_catch_a_key_step(self.basket_x, &self.active_falling_items, 0.08);
                     match action {
                         CatchAKeyAction::MoveLeft => {
                             if self.held_steer_key != Some(self.config.steer_left_key) {
@@ -716,7 +736,8 @@ impl SilverChestOrchestrator {
             SilverChestPhase::Paused => {}
         }
 
-        let time_remaining = (self.config.puzzle_timeout_ms - (now_ms - self.session_start_time_ms)).max(0.0);
+        let time_remaining =
+            (self.config.puzzle_timeout_ms - (now_ms - self.session_start_time_ms)).max(0.0);
 
         SilverChestStepReceipt {
             phase: self.phase.clone(),
@@ -752,8 +773,8 @@ impl SilverChestOrchestrator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use maelstrom_core::dispatch_supervisor::OperatingMode;
     use crate::minigame_domain::CatchAKeyItemKind;
+    use maelstrom_core::dispatch_supervisor::OperatingMode;
 
     #[test]
     fn test_rotate_ports_cw() {
@@ -765,7 +786,10 @@ mod tests {
         assert_eq!(rotate_ports_cw(PORT_NORTH, 4), PORT_NORTH);
 
         // Corner (North | East = 3) -> (East | South = 6)
-        assert_eq!(rotate_ports_cw(PORT_NORTH | PORT_EAST, 1), PORT_EAST | PORT_SOUTH);
+        assert_eq!(
+            rotate_ports_cw(PORT_NORTH | PORT_EAST, 1),
+            PORT_EAST | PORT_SOUTH
+        );
     }
 
     #[test]
@@ -775,7 +799,7 @@ mod tests {
         let grid = vec![
             vec![ShockALockTile::new(ShockALockTileType::Source, 0, true)], // South
             vec![ShockALockTile::new(ShockALockTileType::Straight, 1, false)], // East | West
-            vec![ShockALockTile::new(ShockALockTileType::Sink, 0, true)], // North
+            vec![ShockALockTile::new(ShockALockTileType::Sink, 0, true)],   // North
         ];
 
         let mut state = ShockALockState::new(3, 1, grid, (0, 0), (2, 0));
@@ -808,7 +832,9 @@ mod tests {
         // Step 1: Interacting sends 'X' key pulse
         let rec1 = orch.step(150.0, false, false, &supervisor, true);
         assert_eq!(rec1.phase, SilverChestPhase::InteractingWithChest);
-        assert!(rec1.events.contains(&InputEvent::KeyDown { key_code: 0x58 }));
+        assert!(rec1
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x58 }));
 
         // Step 2: Puzzle screen opens
         let rec2 = orch.step(200.0, true, false, &supervisor, true);
@@ -819,7 +845,8 @@ mod tests {
     fn test_silver_chest_orchestrator_catch_a_key_solving_and_dodge() {
         let config = SilverChestConfig::default();
         let mut orch = SilverChestOrchestrator::new(config);
-        orch.start(Some(SilverChestPuzzleType::CatchAKey), 0.0).unwrap();
+        orch.start(Some(SilverChestPuzzleType::CatchAKey), 0.0)
+            .unwrap();
 
         let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
         supervisor.start(0.0);
@@ -846,7 +873,8 @@ mod tests {
     fn test_silver_chest_supervisory_pause_releases_held_keys() {
         let config = SilverChestConfig::default();
         let mut orch = SilverChestOrchestrator::new(config);
-        orch.start(Some(SilverChestPuzzleType::CatchAKey), 0.0).unwrap();
+        orch.start(Some(SilverChestPuzzleType::CatchAKey), 0.0)
+            .unwrap();
 
         let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
         supervisor.start(0.0);
@@ -864,7 +892,9 @@ mod tests {
         // Supervisor loses verification -> pause
         let pause_rec = orch.step(100.0, true, false, &supervisor, false);
         assert_eq!(pause_rec.phase, SilverChestPhase::Paused);
-        assert!(pause_rec.events.contains(&InputEvent::KeyUp { key_code: 0x44 }));
+        assert!(pause_rec
+            .events
+            .contains(&InputEvent::KeyUp { key_code: 0x44 }));
     }
 
     #[test]
@@ -882,7 +912,10 @@ mod tests {
 
         // Exceed timeout (150ms > 100ms)
         let rec = orch.step(150.0, false, false, &supervisor, true);
-        assert!(matches!(rec.phase, SilverChestPhase::CooldownLockout { .. }));
+        assert!(matches!(
+            rec.phase,
+            SilverChestPhase::CooldownLockout { .. }
+        ));
         assert_eq!(orch.total_chests_failed(), 1);
 
         // Starting another chest while in lockout is rejected

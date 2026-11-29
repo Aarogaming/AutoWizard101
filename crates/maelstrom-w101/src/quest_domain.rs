@@ -565,8 +565,12 @@ pub fn find_spatial_anchor(name: &str) -> Option<&'static SpatialAnchor> {
         "headmaster ambrose" | "merle ambrose" | "ambrose" => "Merle Ambrose",
         "bartleby" | "grandfather tree" => "Bartleby",
         "falmea" | "professor falmea" | "professor dalia falmea" => "Professor Dalia Falmea",
-        "greyrose" | "professor greyrose" | "professor lydia greyrose" => "Professor Lydia Greyrose",
-        "balestrom" | "professor balestrom" | "professor halston balestrom" => "Professor Halston Balestrom",
+        "greyrose" | "professor greyrose" | "professor lydia greyrose" => {
+            "Professor Lydia Greyrose"
+        }
+        "balestrom" | "professor balestrom" | "professor halston balestrom" => {
+            "Professor Halston Balestrom"
+        }
         "drake" | "professor drake" | "professor cyrus drake" => "Professor Cyrus Drake",
         "wu" | "professor wu" | "professor moolinda wu" => "Professor Moolinda Wu",
         "ashthorn" | "malorn" | "malorn ashthorn" => "Malorn Ashthorn",
@@ -613,7 +617,10 @@ pub fn find_zone_portal_anchor(transition_action: &str) -> Option<&'static Spati
 /// Resolves user-facing or HUD zone aliases to the canonical GOAP zone identifier constant.
 pub fn resolve_canonical_zone(name: &str) -> &'static str {
     match name.trim().to_ascii_lowercase().as_str() {
-        "headmasteroffice" | "headmaster office" | "office" | "headmaster's office"
+        "headmasteroffice"
+        | "headmaster office"
+        | "office"
+        | "headmaster's office"
         | "wizardcity_headmastersoffice" => ZONE_HEADMASTER_OFFICE,
         "wizardcity_commons" | "commons" | "the commons" => ZONE_COMMONS,
         "wizardcity_ravenwood" | "ravenwood" => ZONE_RAVENWOOD,

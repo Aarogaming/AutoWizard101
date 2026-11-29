@@ -13,9 +13,9 @@ use maelstrom_core::maelstrom_vm::{
     evaluate_threshold_goal, ActiveKernelControl, ActivityKernelKind, ActivitySpec,
     ActivityWrapper, CooldownPolicyState, CueSequenceKernel, CueStepOutcome, GamePack,
     InterceptDirective, InterceptLaneKernel, LaneEntity, LaneInterceptConfig, MaelstromLease,
-    MapEdge, MapRouter, MotionPrimitive, RecoveryMonitor, SharedUiLayout,
-    ThresholdOutcome, WrapperAction, WrapperConfig, WrapperCycleOutcome, WrapperCyclePhase,
-    WrapperCycleSignals, WrapperPhase, WrapperSignals, WrapperStepResult,
+    MapEdge, MapRouter, MotionPrimitive, RecoveryMonitor, SharedUiLayout, ThresholdOutcome,
+    WrapperAction, WrapperConfig, WrapperCycleOutcome, WrapperCyclePhase, WrapperCycleSignals,
+    WrapperPhase, WrapperSignals, WrapperStepResult,
 };
 use maelstrom_core::viewport_grid::{GridPane3x3, NormalizedPoint};
 use maelstrom_core::InputEvent;
@@ -391,13 +391,23 @@ impl W101GamePack {
 
         let mut add_bi = |a: &str, b: &str, ms: f64, deg: f64, dist: f64, prompt: Option<&str>| {
             let prim_ab = match prompt {
-                Some(p) => MotionPrimitive::InteractPortal { prompt: p.to_string() },
-                None => MotionPrimitive::WalkForward { heading_deg: deg, duration_ms: ms },
+                Some(p) => MotionPrimitive::InteractPortal {
+                    prompt: p.to_string(),
+                },
+                None => MotionPrimitive::WalkForward {
+                    heading_deg: deg,
+                    duration_ms: ms,
+                },
             };
             let rev_deg = (deg + 180.0) % 360.0;
             let prim_ba = match prompt {
-                Some(p) => MotionPrimitive::InteractPortal { prompt: p.to_string() },
-                None => MotionPrimitive::WalkForward { heading_deg: rev_deg, duration_ms: ms },
+                Some(p) => MotionPrimitive::InteractPortal {
+                    prompt: p.to_string(),
+                },
+                None => MotionPrimitive::WalkForward {
+                    heading_deg: rev_deg,
+                    duration_ms: ms,
+                },
             };
             router.add_edge(MapEdge {
                 from: a.to_string(),
@@ -417,12 +427,47 @@ impl W101GamePack {
             });
         };
 
-        add_bi("TheCommons", "Ravenwood", 4500.0, 0.0, 140.0, Some("Enter Ravenwood"));
-        add_bi("TheCommons", "PetPavilion", 5200.0, 90.0, 160.0, Some("Enter Pet Pavilion"));
+        add_bi(
+            "TheCommons",
+            "Ravenwood",
+            4500.0,
+            0.0,
+            140.0,
+            Some("Enter Ravenwood"),
+        );
+        add_bi(
+            "TheCommons",
+            "PetPavilion",
+            5200.0,
+            90.0,
+            160.0,
+            Some("Enter Pet Pavilion"),
+        );
         add_bi("TheCommons", "Fairegrounds", 3800.0, 315.0, 110.0, None);
-        add_bi("TheCommons", "UnicornWay", 4200.0, 225.0, 130.0, Some("Enter Unicorn Way"));
-        add_bi("TheCommons", "OldeTown", 4800.0, 45.0, 150.0, Some("Enter Olde Town"));
-        add_bi("OldeTown", "OldeTown.Bazaar", 2600.0, 90.0, 80.0, Some("Enter Bazaar"));
+        add_bi(
+            "TheCommons",
+            "UnicornWay",
+            4200.0,
+            225.0,
+            130.0,
+            Some("Enter Unicorn Way"),
+        );
+        add_bi(
+            "TheCommons",
+            "OldeTown",
+            4800.0,
+            45.0,
+            150.0,
+            Some("Enter Olde Town"),
+        );
+        add_bi(
+            "OldeTown",
+            "OldeTown.Bazaar",
+            2600.0,
+            90.0,
+            80.0,
+            Some("Enter Bazaar"),
+        );
         router
     }
 }
@@ -441,8 +486,14 @@ impl GamePack for W101GamePack {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum W101PackMode {
     Idle,
-    CueActivity { activity_id: &'static str, target_score: u32 },
-    InterceptActivity { activity_id: &'static str, target_score: u32 },
+    CueActivity {
+        activity_id: &'static str,
+        target_score: u32,
+    },
+    InterceptActivity {
+        activity_id: &'static str,
+        target_score: u32,
+    },
 }
 
 /// Unified, configuration-driven W101 runner backed by ONE shared `ActivityWrapper`,
@@ -633,8 +684,16 @@ impl W101PackRunner {
     }
 
     /// Starts any cue-based W101 mini-game (`w101.pet_dance`, `w101.dueling_diego`) via shared wrapper.
-    pub fn start_cue_activity(&mut self, activity_id: &'static str, target_score: u32) -> Result<(), &'static str> {
-        let spec = self.pack.find_activity(activity_id).ok_or("Unknown W101 cue activity")?.clone();
+    pub fn start_cue_activity(
+        &mut self,
+        activity_id: &'static str,
+        target_score: u32,
+    ) -> Result<(), &'static str> {
+        let spec = self
+            .pack
+            .find_activity(activity_id)
+            .ok_or("Unknown W101 cue activity")?
+            .clone();
         self.configure_wrapper_for(&spec, true);
         self.cue_kernel = CueSequenceKernel::new(spec.wrapper.action_interval_ms);
         self.progress_score = 0;
@@ -653,7 +712,11 @@ impl W101PackRunner {
         left_vk: u32,
         right_vk: u32,
     ) -> Result<(), &'static str> {
-        let spec = self.pack.find_activity(activity_id).ok_or("Unknown W101 intercept activity")?.clone();
+        let spec = self
+            .pack
+            .find_activity(activity_id)
+            .ok_or("Unknown W101 intercept activity")?
+            .clone();
         self.configure_wrapper_for(&spec, true);
         let mut cfg = LaneInterceptConfig::default();
         cfg.left_vk = left_vk;
@@ -675,7 +738,11 @@ impl W101PackRunner {
         now_ms: f64,
         available_resource: u32,
     ) -> Result<(), &'static str> {
-        let spec = self.pack.find_activity(activity_id).ok_or("Unknown W101 activity")?.clone();
+        let spec = self
+            .pack
+            .find_activity(activity_id)
+            .ok_or("Unknown W101 activity")?
+            .clone();
         self.configure_wrapper_for(&spec, false);
         self.progress_score = 0;
         self.wrapper.start(now_ms, available_resource)?;
@@ -705,11 +772,13 @@ impl W101PackRunner {
     }
 
     pub fn load_dance_arrows(&mut self, arrows: &[DanceArrow]) {
-        self.cue_kernel.load(arrows.iter().map(|a| a.key_code()).collect());
+        self.cue_kernel
+            .load(arrows.iter().map(|a| a.key_code()).collect());
     }
 
     pub fn load_diego_cues(&mut self, cues: &[DiegoCue]) {
-        self.cue_kernel.load(cues.iter().map(|c| c.key_code()).collect());
+        self.cue_kernel
+            .load(cues.iter().map(|c| c.key_code()).collect());
     }
 
     /// Executes the full unified wrapper + active kernel step (`Enter -> Select -> Kernel -> Exit -> Dismiss`).
@@ -726,47 +795,52 @@ impl W101PackRunner {
         let mode = &mut self.mode;
         let prog = &mut self.progress_score;
 
-        let res = self.wrapper.step_with(signals, supervisor, verified, |permit, latches, events| {
-            match *mode {
-                W101PackMode::Idle => ActiveKernelControl::Completed,
-                W101PackMode::CueActivity { target_score, .. } => {
-                    match cue.step(permit, signals.now_ms, events) {
-                        CueStepOutcome::Dispatched {
-                            sequence_completed: true,
-                            ..
-                        } => {
-                            *prog += 1;
+        let res =
+            self.wrapper
+                .step_with(
+                    signals,
+                    supervisor,
+                    verified,
+                    |permit, latches, events| match *mode {
+                        W101PackMode::Idle => ActiveKernelControl::Completed,
+                        W101PackMode::CueActivity { target_score, .. } => {
+                            match cue.step(permit, signals.now_ms, events) {
+                                CueStepOutcome::Dispatched {
+                                    sequence_completed: true,
+                                    ..
+                                } => {
+                                    *prog += 1;
+                                    if matches!(
+                                        evaluate_threshold_goal(*prog, target_score),
+                                        ThresholdOutcome::Reached { .. }
+                                    ) {
+                                        ActiveKernelControl::ExitEarly
+                                    } else {
+                                        ActiveKernelControl::Continue { submitted: true }
+                                    }
+                                }
+                                CueStepOutcome::Dispatched { .. } => {
+                                    ActiveKernelControl::Continue { submitted: true }
+                                }
+                                CueStepOutcome::WaitingInterval | CueStepOutcome::EmptyQueue => {
+                                    ActiveKernelControl::Continue { submitted: false }
+                                }
+                            }
+                        }
+                        W101PackMode::InterceptActivity { target_score, .. } => {
+                            *prog = current_score;
                             if matches!(
-                                evaluate_threshold_goal(*prog, target_score),
+                                evaluate_threshold_goal(current_score, target_score),
                                 ThresholdOutcome::Reached { .. }
                             ) {
                                 ActiveKernelControl::ExitEarly
                             } else {
-                                ActiveKernelControl::Continue { submitted: true }
+                                let (_, changed) = lane.step(permit, entities, latches, events);
+                                ActiveKernelControl::Continue { submitted: changed }
                             }
                         }
-                        CueStepOutcome::Dispatched { .. } => {
-                            ActiveKernelControl::Continue { submitted: true }
-                        }
-                        CueStepOutcome::WaitingInterval | CueStepOutcome::EmptyQueue => {
-                            ActiveKernelControl::Continue { submitted: false }
-                        }
-                    }
-                }
-                W101PackMode::InterceptActivity { target_score, .. } => {
-                    *prog = current_score;
-                    if matches!(
-                        evaluate_threshold_goal(current_score, target_score),
-                        ThresholdOutcome::Reached { .. }
-                    ) {
-                        ActiveKernelControl::ExitEarly
-                    } else {
-                        let (_, changed) = lane.step(permit, entities, latches, events);
-                        ActiveKernelControl::Continue { submitted: changed }
-                    }
-                }
-            }
-        });
+                    },
+                );
 
         if matches!(
             res.phase,
@@ -885,10 +959,18 @@ impl DomainSubsystem for W101PackRunner {
         let events = match self.mode {
             W101PackMode::Idle => Vec::new(),
             W101PackMode::CueActivity { .. } => {
-                self.step_cue(ctx.now_ms, ctx.prompt_text, supervisor, ctx.verified).0
+                self.step_cue(ctx.now_ms, ctx.prompt_text, supervisor, ctx.verified)
+                    .0
             }
             W101PackMode::InterceptActivity { .. } => {
-                self.step_intercept(self.progress_score, &[], ctx.prompt_text, supervisor, ctx.verified).0
+                self.step_intercept(
+                    self.progress_score,
+                    &[],
+                    ctx.prompt_text,
+                    supervisor,
+                    ctx.verified,
+                )
+                .0
             }
         };
         SubsystemStepResult {
@@ -1004,7 +1086,9 @@ mod tests {
         let mut runner = W101PackRunner::default();
 
         // Enter -> Select -> Play CueSequence -> EarlyExit -> Dismiss using ONLY W101GamePack config
-        runner.begin_wrapped_activity("w101.pet_dance", 1, 0.0, 20).unwrap();
+        runner
+            .begin_wrapped_activity("w101.pet_dance", 1, 0.0, 20)
+            .unwrap();
         assert_eq!(runner.wrapper().phase, WrapperPhase::Entering);
 
         let s_enter = runner.step_wrapped(
@@ -1021,7 +1105,9 @@ mod tests {
             &sup,
             true,
         );
-        assert!(s_enter.events.contains(&InputEvent::KeyDown { key_code: 0x58 }));
+        assert!(s_enter
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x58 }));
 
         let _ = runner.step_wrapped(
             &WrapperSignals {
@@ -1051,7 +1137,9 @@ mod tests {
             &sup,
             true,
         );
-        assert!(s_sel.events.contains(&InputEvent::MouseMove { x: 400, y: 480 }));
+        assert!(s_sel
+            .events
+            .contains(&InputEvent::MouseMove { x: 400, y: 480 }));
 
         runner.load_dance_arrows(&[DanceArrow::Up]);
         let s_play = runner.step_wrapped(
@@ -1069,7 +1157,9 @@ mod tests {
             true,
         );
         assert_eq!(s_play.phase, WrapperPhase::Exiting);
-        assert!(s_play.events.contains(&InputEvent::KeyDown { key_code: 0x26 }));
+        assert!(s_play
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x26 }));
     }
 
     #[test]

@@ -3,6 +3,9 @@
 #[path = "combat_log/party.rs"]
 mod party;
 
+#[path = "combat_log/scenarios.rs"]
+mod scenarios;
+
 use maelstrom_core::combat_round::{
     resolve_round, Combatant, PlayerAction, RoundEffect, RoundRemainder, RoundState,
     ScheduledDamage,
@@ -13,7 +16,7 @@ use maelstrom_w101::combat_coach::{
     CombatCoachTarget, CombatCoachView,
 };
 use maelstrom_w101::combat_turn_evaluator::{
-    CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState, MagicSchool, SpellCardType,
+    CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState, MagicSchool, PeriodicEffect, SpellCardType,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -64,22 +67,25 @@ struct Duel {
     id: String,
     status: String,
     phase: String,
-    round: u32,
+    round: Option<u32>,
     participant_owner_ids: BTreeSet<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Fields {
-    selected_card: Option<Value>,
     cards: Vec<Card>,
     participants: Vec<Participant>,
+    selected_card: Option<Value>,
+    rejected: Option<Vec<Value>>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Control {
     index: u32,
+    name: Option<String>,
+    kind: Option<String>,
     visible: Option<bool>,
     enabled: Option<bool>,
 }
@@ -91,7 +97,10 @@ struct Card {
     spell_id: u32,
     template_id: u32,
     template_name: String,
+    spell_type: Option<String>,
     school_id: u32,
+    enchantment_id: Option<u32>,
+    treasure: Option<bool>,
     checked_candidate: Option<bool>,
     castable_candidate: Option<bool>,
     grayed_candidate: Option<bool>,
@@ -106,6 +115,8 @@ struct Effect {
     school_id: u32,
     parameter: i32,
     rounds: u32,
+    parameter_per_round: Option<i32>,
+    cloaked: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -146,7 +157,7 @@ fn parse_with_review(value: &Value, evidence: Option<&party::Evidence>) -> Resul
         || ctx.duel_candidates.status != "matched"
         || ctx.duel_candidates.phase != "planning"
         || ctx.duel_candidates.id.is_empty()
-        || ctx.duel_candidates.round == 0
+        || ctx.duel_candidates.round == Some(0)
         || read.observed_utc_ticks == 0
         || owners != ctx.duel_candidates.participant_owner_ids
         || owners.len() != ctx.field_candidates.participants.len()
@@ -167,7 +178,7 @@ fn parse_with_review(value: &Value, evidence: Option<&party::Evidence>) -> Resul
         read.combat_context.screen_allows_choice = Some(
             prompt.mode == "select-discard"
                 && prompt.duel == read.duel().id
-                && prompt.round == read.duel().round
+                && Some(prompt.round) == read.duel().round
                 && prompt.wizard == read.player().owner_id
                 && prompt.tree_utc_ticks == read.observed_utc_ticks
                 && prompt.frame_utc_ticks > 0
@@ -180,6 +191,10 @@ fn parse_with_review(value: &Value, evidence: Option<&party::Evidence>) -> Resul
 impl Read {
     fn duel(&self) -> &Duel {
         &self.combat_context.duel_candidates
+    }
+
+    fn numbered_round(&self) -> Result<u32> {
+        self.duel().round.ok_or_else(|| "Round number required for chronological replay".into())
     }
 
     fn player(&self) -> &Participant {
@@ -224,6 +239,26 @@ impl Context {
             })
     }
 
+    // A missing round cannot relax the requirement to identify the entire displayed hand.
+    fn complete_hand(&self) -> bool {
+        let fields = &self.field_candidates;
+        if fields.cards.is_empty() || fields.rejected.as_ref().is_none_or(|rows| !rows.is_empty()) {
+            return false;
+        }
+        let mut displayed = BTreeSet::new();
+        for control in &self.controls {
+            let card_control = control.kind.as_deref() == Some("hand-descendant")
+                && control.name.as_deref().and_then(|name| name.strip_prefix("Card"))
+                    .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
+            if card_control && control.visible != Some(false)
+                && (control.visible.is_none() || !displayed.insert(control.index)) {
+                return false;
+            }
+        }
+        let decoded: BTreeSet<_> = fields.cards.iter().map(|card| card.control_index).collect();
+        decoded.len() == fields.cards.len() && decoded == displayed
+            && fields.cards.iter().all(|card| card.spell_id > 0 && card.template_id > 0)
+    }
 }
 
 fn school(id: u32) -> Option<MagicSchool> {
@@ -306,42 +341,57 @@ impl Card {
             CombatCardCandidate::new(slot, self.template_name.clone(), spell_school, 0, kind)
         };
         let effects = self.effects.as_slice();
-        if let [effect] = effects {
-            if effect.effect_type == 3
-                && effect.target == 9
-                && effect.school_id == self.school_id
-                && effect.rounds == 0
-                && effect.parameter > 0
-            {
-                return Some(model(SpellCardType::HealSelf).with_heal(f64::from(effect.parameter)));
+        // The recorded Furnace's +10 Ice vulnerability binds 23 to
+        // kModifyIncomingDamage. Restrict ward advice to one visible universal
+        // reduction, since the opponent's next attack school is unknown.
+        if self.spell_type.as_deref() == Some("Ward") {
+            if let [effect] = effects {
+                if effect.effect_type == 23
+                    && effect.school_id == 80289
+                    && matches!(effect.target, 9 | 11)
+                    && (-100..0).contains(&effect.parameter)
+                    && effect.rounds == 0
+                    && effect.parameter_per_round == Some(0)
+                    && effect.cloaked == Some(false)
+                {
+                    return Some(model(SpellCardType::ShieldSelf)
+                        .with_buff(f64::from(-effect.parameter) / 100.0));
+                }
             }
-            if effect.effect_type == 1
-                && effect.target == 8
-                && effect.school_id == self.school_id
-                && effect.rounds == 0
-                && effect.parameter > 0
-            {
-                return Some(
-                    model(SpellCardType::DamageSingle).with_damage(f64::from(effect.parameter)),
-                );
-            }
+            return None;
         }
-        if let [direct, dot] = effects {
-            if direct.effect_type == 1
-                && direct.target == 5
-                && direct.school_id == self.school_id
-                && direct.rounds == 0
-                && direct.parameter > 0
-                && dot.effect_type == 76
-                && dot.target == 5
-                && dot.school_id == self.school_id
-                && dot.parameter > 0
-                && dot.rounds > 0
-            {
-                return Some(
-                    model(SpellCardType::DamageAoE).with_damage(f64::from(direct.parameter)),
-                );
+        if effects.iter().any(|e| matches!(e.effect_type, 1 | 3 | 76 | 77)) {
+            let mut attack = None;
+            let mut card = model(SpellCardType::HealSelf);
+            for e in effects {
+                let total = u32::try_from(e.parameter).ok().filter(|x| *x > 0)?;
+                if e.parameter_per_round.unwrap_or(0) != 0 { return None; }
+                match (e.effect_type, e.target, e.rounds) {
+                    (1 | 76, target @ (5 | 8), rounds) if e.school_id == self.school_id
+                        && attack.is_none_or(|previous| previous == target) => {
+                        attack = Some(target);
+                        if e.effect_type == 1 && rounds == 0 && card.base_damage == 0.0 {
+                            card.base_damage = f64::from(total);
+                        } else if e.effect_type == 76 && rounds > 0 && card.periodic_damage.is_none() {
+                            card.periodic_damage = Some(PeriodicEffect { total, rounds });
+                        } else { return None; }
+                    }
+                    (3, 9 | 11, 0) if (e.target == 11 || effects.len() == 1) && card.heal_amount == 0.0 => {
+                        card.heal_amount = f64::from(total);
+                    }
+                    (77, 11, rounds) if rounds > 0 && card.periodic_self_heal.is_none() => {
+                        card.periodic_self_heal = Some(PeriodicEffect { total, rounds });
+                    }
+                    _ => return None,
+                }
             }
+            card.card_type = match attack {
+                Some(5) => SpellCardType::DamageAoE,
+                Some(8) if card.periodic_damage.is_some() => SpellCardType::DamageOverTime,
+                Some(8) => SpellCardType::DamageSingle,
+                _ => SpellCardType::HealSelf,
+            };
+            return Some(card);
         }
         if !effects.is_empty()
             && effects
@@ -362,7 +412,26 @@ fn forecast(read: &Read) -> Value {
 }
 
 fn forecast_with_profile(read: &Read, profile: Option<(&CombatProfile, ProfileMode)>) -> Value {
-    let mut receipt = choose(read, profile);
+    forecast_with_survival(read, profile, None)
+}
+
+fn forecast_with_survival(
+    read: &Read,
+    profile: Option<(&CombatProfile, ProfileMode)>,
+    samples: Option<&[scenarios::Sample]>,
+) -> Value {
+    let ctx = &read.combat_context;
+    let hand_issue = if !ctx.hand_unselected() {
+        Some("hand-selection-unconfirmed")
+    } else if read.duel().round.is_none() && !ctx.complete_hand() {
+        Some("planning-hand-incomplete")
+    } else {
+        None
+    };
+    let mut receipt = match hand_issue {
+        Some(reason) => json!({"support": "waiting", "reason": reason, "proposal": null}),
+        None => choose(read, profile, samples),
+    };
     if let Some((_, mode)) = profile {
         receipt["profileMode"] = json!(mode);
     }
@@ -372,6 +441,20 @@ fn forecast_with_profile(read: &Read, profile: Option<(&CombatProfile, ProfileMo
     });
     receipt["dispatchAuthorized"] = json!(false);
     receipt["healPipReserve"] = json!("unknown: numeric card costs and the post-cast pip pool are unverified");
+    if hand_issue.is_some() {
+        receipt["candidates"] = json!([]);
+        return receipt;
+    }
+    receipt["preparation"] = json!({
+        "source": "recorded-planning-hand",
+        "participants": read.combat_context.field_candidates.participants.iter().map(|p| json!({
+            "subjectId": p.owner_id, "teamId": p.team_id, "schoolId": p.school_id,
+            "health": p.visible_health(), "maxHealth": p.max_health.filter(|_| !p.health_hidden),
+            "ownSchoolPipCapacity": p.own_school_capacity()
+        })).collect::<Vec<_>>(),
+        "damageEnchantmentPlan": receipt.as_object_mut().and_then(|r| r.remove("damageEnchantmentPlan")),
+        "incomingDamageBeforeNextAction": null
+    });
     receipt["candidates"] = json!(read
         .combat_context
         .field_candidates
@@ -419,37 +502,143 @@ fn candidate_receipt(read: &Read, slot: usize, card: &Card) -> Value {
         return entry;
     }
     let Some(model) = card.model(slot, actor.school_id) else {
+        if let [e] = card.effects.as_slice() {
+            if e.effect_type == 52 && e.target == 1 && e.parameter > 0 && e.rounds == 0 {
+                entry["status"] = json!("enchantment-requires-compatible-card");
+                entry["enchantment"] = json!({"targetMode":"spell","baseDamageBonus":e.parameter});
+                return entry;
+            }
+        }
         entry["status"] = json!("effects-unmodeled");
         return entry;
     };
     entry["status"] = json!("conditional-base-effects");
     let effects = match model.card_type {
-        SpellCardType::DamageSingle | SpellCardType::DamageAoE => {
+        SpellCardType::DamageSingle | SpellCardType::DamageOverTime | SpellCardType::DamageAoE => {
             let enemies = ctx.field_candidates.participants.iter().filter(|p| {
                 p.team_id != actor.team_id && p.visible_health().is_some_and(|hp| hp > 0)
             });
-            let impact = card.effects[0].parameter as u32;
+            let impact = model.base_damage as u32;
             let targets = enemies.map(|p| json!({
                 "subjectId": p.owner_id, "baseImmediateHpLoss": impact.min(p.health.unwrap()),
                 "baseHealthAfterHit": p.health.unwrap().saturating_sub(impact)
             })).collect::<Vec<_>>();
-            let delayed = card.effects.get(1).map(|e|json!({"baseTotalPerTarget": e.parameter, "rounds": e.rounds, "observedTicks": null}));
+            let delayed = model.periodic_damage.as_ref().map(|e|json!({"baseTotalPerTarget": e.total, "rounds": e.rounds, "observedTicks": null}));
             json!({"targetMode": if model.card_type == SpellCardType::DamageAoE {"all-enemies"} else {"one-enemy"},
                 "targets": targets, "delayedDamage": delayed})
         }
         SpellCardType::BladeSelf => json!({"targetMode":"self","subjectId":actor.owner_id,
             "baseBladePercentForCasterSchool":(model.buff_percentage*100.0).round() as i32,
             "retainedAtNextHand":null}),
+        SpellCardType::ShieldSelf => json!({"targetMode":"self","subjectId":actor.owner_id,
+            "universalWardPercent": -card.effects[0].parameter,
+            "eligibleIncomingHit":null, "preventedDamage":null, "retainedAtNextHand":null}),
         SpellCardType::HealSelf => json!({"targetMode":"self","subjectId":actor.owner_id,
             "baseHeal": model.heal_amount as u32, "baseHealthAfterHeal":actor.visible_health().zip(actor.max_health)
                 .filter(|(hp,max)|hp<=max).map(|(hp,max)|hp.saturating_add(model.heal_amount as u32).min(max))}),
         _ => Value::Null,
     };
     entry["baseEffectsOnResolution"] = effects;
+    if model.heal_amount > 0.0 || model.periodic_self_heal.is_some() {
+        entry["casterHealing"] = json!({"subjectId":actor.owner_id,"baseImmediate":model.heal_amount as u32,
+            "overTime":model.periodic_self_heal,"observedTicks":null});
+    }
     entry
 }
 
-fn choose(read: &Read, profile: Option<(&CombatProfile, ProfileMode)>) -> Value {
+/// Compare each one-enchant branch against the best immediately available play.
+fn damage_enchantment_plan(
+    read: &Read,
+    evaluator: &CombatTurnEvaluator,
+    view: &CombatCoachView<'_>,
+) -> Option<Value> {
+    use maelstrom_w101::combat_turn_evaluator::CombatDecision;
+    let ctx = &read.combat_context;
+    let cards = &ctx.field_candidates.cards;
+    let foes: Vec<_> = view.enemies.iter().map(|foe| foe.model.clone()).collect();
+    let mut hand: Vec<_> = view.hand.iter().map(|card| card.model.clone()).collect();
+    let options = |hand: &[CombatCardCandidate]| {
+        evaluator.evaluate_observed_options(hand, &view.player.model, &foes)
+    };
+    let mut best_option = options(&hand).into_iter().next()?;
+    let mut choices = Vec::new();
+    let mut best = None;
+    for modifier in cards.iter().filter(|card| observed_control(ctx, card)) {
+        let [effect] = modifier.effects.as_slice() else {
+            continue;
+        };
+        if (
+            effect.effect_type,
+            effect.target,
+            effect.rounds,
+            effect.school_id,
+        ) != (52, 1, 0, 80289)
+            || effect.parameter_per_round.unwrap_or(0) != 0
+        {
+            continue;
+        }
+        let Ok(bonus) = u32::try_from(effect.parameter) else {
+            continue;
+        };
+        if cards
+            .iter()
+            .filter(|c| c.spell_id == modifier.spell_id)
+            .count()
+            != 1
+        {
+            continue;
+        }
+        for index in 0..hand.len() {
+            let original = &hand[index];
+            let slot = original.slot_index;
+            let card = &cards[slot];
+            if cards.iter().filter(|c| c.spell_id == card.spell_id).count() != 1
+                || card.treasure != Some(false)
+                || card.enchantment_id != Some(0)
+                || card.template_name.starts_with("Wand-")
+            {
+                continue;
+            }
+            let Some(projected) = original.with_flat_damage_enchant(bonus) else {
+                continue;
+            };
+            let branch = json!({
+                "modifierInstance": modifier.spell_id, "targetInstance": card.spell_id,
+                "targetName": card.template_name, "modifierTemplate": modifier.template_id,
+                "targetTemplate": card.template_id, "hitBefore": original.base_damage,
+                "hitAfter": projected.base_damage, "dotBefore": original.periodic_damage,
+                "dotAfter": projected.periodic_damage, "selfHeal": projected.heal_amount,
+                "selfHot": projected.periodic_self_heal, "basis": "projection-from-recorded-damage-split"
+            });
+            let saved = std::mem::replace(&mut hand[index], projected);
+            let ranked = options(&hand);
+            hand[index] = saved;
+            let Some(option) = ranked.iter().find(|option| {
+                matches!(option.decision,
+                CombatDecision::PlayCard { slot_index, .. } if slot_index == slot)
+            }) else {
+                continue;
+            };
+            if option.compare_rank(&best_option).is_gt() {
+                best_option = option.clone();
+                best = Some(branch.clone());
+            }
+            choices.push(branch);
+        }
+    }
+    if choices.is_empty() {
+        return None;
+    }
+    Some(json!({"branches": choices, "recommendedPair": best,
+        "nextStep": if best.is_some() { "enchant-then-reobserve" } else { "keep-base-play" },
+        "requiresObservedReplacementBeforeCast": true, "dispatchAuthorized": false}))
+}
+
+fn choose(
+    read: &Read,
+    profile: Option<(&CombatProfile, ProfileMode)>,
+    samples: Option<&[scenarios::Sample]>,
+) -> Value {
     let ctx = &read.combat_context;
     let fields = &ctx.field_candidates;
     let wait = |reason| json!({"support": "waiting", "reason": reason, "proposal": null});
@@ -512,10 +701,7 @@ fn choose(read: &Read, profile: Option<(&CombatProfile, ProfileMode)>) -> Value 
     let view = CombatCoachView {
         context: &context,
         planning: ctx.planning_visible && ctx.hand_visible,
-        card_selected: fields
-            .cards
-            .iter()
-            .any(|card| card.checked_candidate == Some(true)),
+        card_selected: !ctx.hand_unselected(),
         player: &player,
         enemies: &enemies,
         hand: &hand,
@@ -530,6 +716,32 @@ fn choose(read: &Read, profile: Option<(&CombatProfile, ProfileMode)>) -> Value 
     };
     let Some(advice) = suggest_observed_card(&evaluator, &view, context.observed_ms) else {
         return wait("no-supported-observed-castable-play");
+    };
+    let baseline = advice;
+    let eligible_hand;
+    let mut survival = Value::Null;
+    let view = if let Some(samples) = samples {
+        let (slots, mut evidence) = match scenarios::survival_candidates(read, &hand, samples) {
+            Ok(decision) => decision,
+            Err(error) => return wait(&error.to_string()),
+        };
+        evidence["baselineCard"] = json!(baseline.card_subject_id);
+        survival = evidence;
+        eligible_hand = hand.iter()
+            .filter(|c| slots.contains(&c.model.slot_index))
+            .cloned()
+            .collect::<Vec<_>>();
+        CombatCoachView { hand: &eligible_hand, ..view }
+    } else {
+        view
+    };
+    let advice = if samples.is_some() {
+        let Some(advice) = suggest_observed_card(&evaluator, &view, context.observed_ms) else {
+            return wait("no-supported-survival-play");
+        };
+        advice
+    } else {
+        baseline
     };
     let chosen = hand
         .iter()
@@ -548,6 +760,8 @@ fn choose(read: &Read, profile: Option<(&CombatProfile, ProfileMode)>) -> Value 
         "castability": "recorded-candidate",
         "coach": {"context": advice.context, "rationale": advice.rationale, "actorSubjectId": advice.actor_subject_id,
             "cardSubjectId": advice.card_subject_id},
+        "survival":survival,
+        "damageEnchantmentPlan": damage_enchantment_plan(read, &evaluator, &view),
         "estimatedDamage": advice.estimated_damage,
         "unknownModifiers": ["wards", "charms", "resistance", "critical", "gear", "cheats", "numericPipCost"],
         "proposal": {"instanceId": fields.cards[chosen.model.slot_index].spell_id, "name": advice.spell_name, "target": target}
@@ -559,6 +773,8 @@ fn project(bundle: &Value) -> Result<Value> {
     let turn = &bundle["turn"];
     let before = parse(&bundle["before"])?;
     let after = parse(&bundle["after"])?;
+    let before_round = before.numbered_round()?;
+    let after_round = after.numbered_round()?;
     let later = (!bundle["later"].is_null())
         .then(|| parse(&bundle["later"]))
         .transpose()?;
@@ -572,16 +788,17 @@ fn project(bundle: &Value) -> Result<Value> {
     };
     if cast["schemaVersion"] != 1
         || cast["duelId"] != before.duel().id
-        || cast["round"] != before.duel().round
+        || cast["round"] != before_round
         || cast["clientBuild"] != before.target["ImageSha256"]
         || opening.is_empty()
         || opening.len() > 16
         || !same_duel(&after)
-        || before.duel().round.checked_add(1) != Some(after.duel().round)
+        || before_round.checked_add(1) != Some(after_round)
         || before.observed_utc_ticks >= after.observed_utc_ticks
         || later.as_ref().is_some_and(|read| {
             !same_duel(read)
-                || after.duel().round.checked_add(1) != Some(read.duel().round)
+                || read.duel().round.is_none()
+                || after_round.checked_add(1) != read.duel().round
                 || after.observed_utc_ticks >= read.observed_utc_ticks
         })
     {
@@ -591,7 +808,7 @@ fn project(bundle: &Value) -> Result<Value> {
     let mut duels = BTreeSet::new();
     let openings: Vec<_> = opening.iter().map(|entry| -> Result<Value> {
         let read = parse(&entry["read"])?;
-        if read.duel().round != 1 || read.duel().id != entry["duelId"]
+        if read.numbered_round()? != 1 || read.duel().id != entry["duelId"]
             || read.target["ImageSha256"] != before.target["ImageSha256"]
             || read.player().owner_id != before.player().owner_id
             || !duels.insert(read.duel().id.clone())
@@ -624,7 +841,7 @@ fn compare_round(
 ) -> Result<Value> {
     let actor = &before.player().owner_id;
     let initial = RoundState {
-        round: before.duel().round,
+        round: before.numbered_round()?,
         combatants: before
             .combat_context
             .field_candidates
@@ -746,7 +963,7 @@ fn observed_pass(turn: &Value, before: &Read, snapshot: &Value) -> bool {
         && snapshot["Target"] == before.target
         && snapshot["EncounterId"] == before.duel().id
         && snapshot["PlayerSubjectId"] == before.player().owner_id
-        && snapshot["Round"] == before.duel().round
+        && before.duel().round.is_some_and(|round| snapshot["Round"] == round)
         && snapshot["Phase"] == 2
         && snapshot["CleanupConfirmed"] == true
         && snapshot["SelectedCardSubjectId"].is_null()
@@ -845,7 +1062,17 @@ fn main() -> Result<()> {
             return party::run(read.as_ref(), binding.as_ref(), globe.as_ref());
         }
     }
-    let (single, path, profile) = match args.as_slice() {
+    if let [mode, hand, stress] = args.as_slice() {
+        if mode == "--scenario-hand" {
+            return scenarios::run(hand.as_ref(), stress.as_ref());
+        }
+    }
+    let (args, samples) = match args.as_slice() {
+        [args @ .., flag, file] if args.first().is_some_and(|mode| mode == "--predict-hand") && flag == "--survival-samples" =>
+            (args, Some(scenarios::load_samples(file.as_ref())?)),
+        args => (args,None),
+    };
+    let (single, path, profile) = match args {
         [bundle] => (false, bundle, None),
         [mode, path] if mode == "--predict-hand" => (true, path, None),
         [mode, path, flag, file] if mode == "--predict-hand" => {
@@ -863,7 +1090,7 @@ fn main() -> Result<()> {
             let profile = document.get_mut("combat_profile").map(Value::take).unwrap_or(document);
             (true, path, Some((serde_json::from_value::<CombatProfile>(profile)?, mode)))
         }
-        _ => return Err("Expected <bundle> or --predict-hand <planning-read> [--bound-profile|--what-if-profile <profile>]".into()),
+        _ => return Err("Expected <bundle> or --predict-hand <planning-read> [--bound-profile|--what-if-profile <profile>] [--survival-samples <historical-losses>]".into()),
     };
     let mut data = Vec::new();
     const LIMIT: u64 = 8 * 1024 * 1024;
@@ -873,7 +1100,7 @@ fn main() -> Result<()> {
     }
     let input = serde_json::from_slice(&data)?;
     let report = if single {
-        forecast_with_profile(&parse(&input)?, profile.as_ref().map(|(p, mode)| (p, *mode)))
+        forecast_with_survival(&parse(&input)?, profile.as_ref().map(|(p, mode)| (p, *mode)), samples.as_deref())
     } else {
         project(&input)?
     };
@@ -885,28 +1112,6 @@ fn main() -> Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn live_and_replayed_pip_keys_give_the_same_enemy_pressure() {
-        // Ice opponent in the third recorded party duel. Its shadow pip is separate.
-        let raw = json!({
-            "OwnerId":"1","TemplateId":"2","TeamId":1,"IsPlayer":false,"SchoolId":72777,
-            "Health":400,"MaxHealth":400,"HealthHidden":false,"SchoolPipsKnown":true,
-            "Pips":{"generic":2,"power":1,"balance":0,"death":0,"fire":0,"ice":0,
-                    "life":0,"myth":0,"storm":0,"shadow":1}
-        });
-        let mut enemy: Participant = serde_json::from_value(raw).unwrap();
-        assert_eq!(enemy.own_school_capacity(), Some(4));
-        assert_eq!(enemy.base_model(0).unwrap().enemy_effective_pips, 4);
-        enemy.pips = json!({"Generic":2,"Power":1,"Balance":0,"Death":0,"Fire":0,
-            "Ice":0,"Life":0,"Myth":0,"Storm":0,"Shadow":1});
-        assert_eq!(enemy.own_school_capacity(), Some(4));
-        enemy.pips["power"] = json!(0);
-        assert_eq!(enemy.own_school_capacity(), None);
-        enemy.pips.as_object_mut().unwrap().remove("Power");
-        enemy.pips.as_object_mut().unwrap().remove("Ice");
-        assert_eq!(enemy.own_school_capacity(), None);
-    }
-
     pub(super) fn planning_read(castable: Value) -> Value {
         json!({
             "Target": {}, "ObservedUtcTicks": 1, "CleanupConfirmed": true,
@@ -915,6 +1120,7 @@ mod tests {
                 "DuelCandidates": {"DuelId": "duel", "Status": "matched", "Phase": "planning",
                     "Round": 1, "ParticipantOwnerIds": ["wizard", "enemy"]},
                 "FieldCandidates": {
+                    "Rejected": [],
                     "Participants": [
                         {"OwnerId": "wizard", "IsPlayer": true, "TemplateId": "a", "TeamId": 0,
                             "SchoolId": 2343174, "Health": 100, "MaxHealth": 100, "HealthHidden": false, "Pips": null},
@@ -925,7 +1131,7 @@ mod tests {
                         "CheckedCandidate": false, "CastableCandidate": castable, "GrayedCandidate": false,
                         "Effects": [{"EffectType": 1, "Target": 8, "SchoolId": 2343174, "Parameter": 100, "Rounds": 0}]}]
                 },
-                "Controls": [{"Index": 1, "Visible": true, "Enabled": true}]
+                "Controls": [{"Index": 1, "Name": "Card1", "Kind": "hand-descendant", "Visible": true, "Enabled": true}]
             }
         })
     }
@@ -953,6 +1159,112 @@ mod tests {
     }
 
     #[test]
+    fn colossal_projects_recorded_dragon_split_and_requires_a_fresh_target() {
+        let mut raw = planning_read(json!(true));
+        let ctx = &mut raw["CombatContext"];
+        let cards = ctx["FieldCandidates"]["Cards"].as_array_mut().unwrap();
+        cards[0]["Treasure"] = json!(false);
+        cards[0]["EnchantmentId"] = json!(0);
+        let effect = |kind, target, amount, rounds, school| {
+            json!({
+                "EffectType":kind,"Target":target,"SchoolId":school,"Parameter":amount,"Rounds":rounds
+            })
+        };
+        cards[0]["Effects"] = json!([
+            effect(1, 5, 540, 0, 2343174),
+            effect(76, 5, 435, 3, 2343174)
+        ]);
+        let mut modifier = cards[0].clone();
+        modifier["ControlIndex"] = json!(2);
+        modifier["SpellId"] = json!(43);
+        modifier["TemplateName"] = json!("Colossal");
+        modifier["Effects"] = json!([effect(52, 1, 275, 0, 80289)]);
+        cards.push(modifier);
+        ctx["Controls"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"Index":2,"Visible":true,"Enabled":true}));
+        let forecast_plan = |raw: &Value| {
+            forecast(&parse(raw).unwrap())["preparation"]["damageEnchantmentPlan"].clone()
+        };
+        let plan = forecast_plan(&raw);
+        let branch = &plan["branches"][0];
+        assert_eq!(branch["hitAfter"], 677.0);
+        assert_eq!(branch["dotAfter"]["total"], 572);
+        assert_eq!(branch["dotAfter"]["rounds"], 3);
+        assert_eq!(branch["targetInstance"], 42);
+        for (field, value) in [
+            ("Treasure", json!(true)),
+            ("EnchantmentId", json!(485049421)),
+            ("GrayedCandidate", json!(true)),
+        ] {
+            let mut changed = raw.clone();
+            changed["CombatContext"]["FieldCandidates"]["Cards"][0][field] = value;
+            assert!(forecast_plan(&changed).is_null());
+        }
+    }
+
+    #[test]
+    fn preparation_uses_only_complete_school_pip_evidence() {
+        let mut raw = planning_read(json!(true));
+        let enemy = &mut raw["CombatContext"]["FieldCandidates"]["Participants"][1];
+        enemy["SchoolPipsKnown"] = json!(true);
+        enemy["Pips"] = json!({"Generic":1,"Power":2,"Fire":1,"Ice":0,"Storm":0,
+            "Myth":0,"Life":0,"Death":0,"Balance":0,"Shadow":1});
+        let read = parse(&raw).unwrap();
+        let recorded = &read.combat_context.field_candidates.participants[1];
+        assert_eq!(recorded.base_model(1).unwrap().enemy_effective_pips, 7);
+        assert_eq!(forecast(&read)["preparation"]["participants"][1]["ownSchoolPipCapacity"], 7);
+        for (field, value) in [("Fire", Value::Null), ("Fire", json!(6))] {
+            raw["CombatContext"]["FieldCandidates"]["Participants"][1]["Pips"][field] = value;
+            assert!(parse(&raw).unwrap().combat_context.field_candidates.participants[1]
+                .own_school_capacity().is_none());
+        }
+    }
+
+    #[test]
+    fn live_and_replayed_pip_keys_give_the_same_enemy_pressure() {
+        // Ice opponent in the third recorded party duel. Its shadow pip is separate.
+        let raw = json!({
+            "OwnerId":"1","TemplateId":"2","TeamId":1,"IsPlayer":false,"SchoolId":72777,
+            "Health":400,"MaxHealth":400,"HealthHidden":false,"SchoolPipsKnown":true,
+            "Pips":{"generic":2,"power":1,"balance":0,"death":0,"fire":0,"ice":0,
+                    "life":0,"myth":0,"storm":0,"shadow":1}
+        });
+        let mut enemy: Participant = serde_json::from_value(raw).unwrap();
+        assert_eq!(enemy.own_school_capacity(), Some(4));
+        assert_eq!(enemy.base_model(0).unwrap().enemy_effective_pips, 4);
+        enemy.pips = json!({"Generic":2,"Power":1,"Balance":0,"Death":0,"Fire":0,
+            "Ice":0,"Life":0,"Myth":0,"Storm":0,"Shadow":1});
+        assert_eq!(enemy.own_school_capacity(), Some(4));
+        enemy.pips["power"] = json!(0);
+        assert_eq!(enemy.own_school_capacity(), None);
+        enemy.pips.as_object_mut().unwrap().remove("Power");
+        enemy.pips.as_object_mut().unwrap().remove("Ice");
+        assert_eq!(enemy.own_school_capacity(), None);
+    }
+
+    #[test]
+    fn periodic_branches_preserve_time_targets_and_unknown_riders() {
+        let mut raw = planning_read(json!(true));
+        let effect = |kind, target, amount, rounds| json!({
+            "EffectType":kind,"Target":target,"SchoolId":2343174,"Parameter":amount,"Rounds":rounds
+        });
+        let effects = &mut raw["CombatContext"]["FieldCandidates"]["Cards"][0]["Effects"];
+        *effects = json!([effect(77,11,240,3),effect(1,5,55,0),effect(3,11,40,0),effect(76,5,345,3)]);
+        let read = parse(&raw).unwrap();
+        let branch = candidate_receipt(&read, 0, &read.combat_context.field_candidates.cards[0]);
+        assert_eq!(branch["baseEffectsOnResolution"]["targetMode"], "all-enemies");
+        assert_eq!(branch["baseEffectsOnResolution"]["targets"][0]["baseHealthAfterHit"],145);
+        assert_eq!(branch["baseEffectsOnResolution"]["delayedDamage"]["baseTotalPerTarget"],345);
+        assert_eq!(branch["casterHealing"]["subjectId"],"wizard");
+        assert_eq!(branch["casterHealing"]["overTime"]["total"],240);
+        assert!(branch["healthAtNextHand"].is_null());
+        raw["CombatContext"]["FieldCandidates"]["Cards"][0]["Effects"][0]["Target"] = json!(17);
+        assert!(forecast(&parse(&raw).unwrap())["proposal"].is_null());
+    }
+
+    #[test]
     fn incomplete_castability_waits_without_losing_the_observed_card() {
         for value in [json!(false), Value::Null] {
             let read = parse(&planning_read(value.clone())).unwrap();
@@ -961,6 +1273,62 @@ mod tests {
             assert_eq!(forecast(&read)["support"], "waiting");
             assert!(forecast(&read)["proposal"].is_null());
         }
+    }
+
+    #[test]
+    fn missing_round_forecasts_only_a_complete_and_bound_hand() {
+        let mut raw = planning_read(json!(true));
+        raw["CombatContext"]["DuelCandidates"].as_object_mut().unwrap().remove("Round");
+        for missing in [raw.clone(), {
+            let mut null_round = raw.clone();
+            null_round["CombatContext"]["DuelCandidates"]["Round"] = Value::Null;
+            null_round
+        }] {
+            let advice = forecast(&parse(&missing).unwrap());
+            assert_eq!(advice["proposal"]["instanceId"], 42);
+            assert_eq!(advice["basis"].get("round"), Some(&Value::Null));
+            assert_eq!(advice["coach"]["context"].get("round"), Some(&Value::Null));
+            assert_eq!(advice["dispatchAuthorized"], false);
+        }
+        let mut partial = raw.clone();
+        partial["CombatContext"]["Controls"].as_array_mut().unwrap().push(
+            json!({"Index": 2, "Name": "Card2", "Kind": "hand-descendant", "Visible": true, "Enabled": true})
+        );
+        assert_eq!(forecast(&parse(&partial).unwrap())["reason"], "planning-hand-incomplete");
+        partial["CombatContext"]["Controls"].as_array_mut().unwrap().pop();
+        partial["CombatContext"]["FieldCandidates"]["Rejected"] = json!([{"Kind":"participant"}]);
+        assert!(forecast(&parse(&partial).unwrap())["proposal"].is_null());
+        raw["CombatContext"]["DuelCandidates"]["ParticipantOwnerIds"] = json!(["wizard"]);
+        assert!(parse(&raw).is_err());
+        raw["CombatContext"]["DuelCandidates"]["ParticipantOwnerIds"] = json!(["wizard", "enemy"]);
+        raw["CombatContext"]["DuelCandidates"]["Round"] = json!(0);
+        assert!(parse(&raw).is_err());
+    }
+
+    #[test]
+    fn any_checked_or_unknown_selection_withholds_the_entire_forecast() {
+        let mut raw = planning_read(json!(true));
+        let ctx = &mut raw["CombatContext"];
+        let mut other = ctx["FieldCandidates"]["Cards"][0].clone();
+        other["SpellId"] = json!(43);
+        other["ControlIndex"] = json!(2);
+        ctx["FieldCandidates"]["Cards"].as_array_mut().unwrap().push(other);
+        ctx["Controls"].as_array_mut().unwrap().push(
+            json!({"Index": 2, "Name": "Card2", "Kind": "hand-descendant", "Visible": true, "Enabled": true})
+        );
+        for round in [json!(1), Value::Null] {
+            raw["CombatContext"]["DuelCandidates"]["Round"] = round;
+            for checked in [json!(true), Value::Null] {
+                raw["CombatContext"]["FieldCandidates"]["Cards"][1]["CheckedCandidate"] = checked;
+                let report = forecast(&parse(&raw).unwrap());
+                assert_eq!(report["reason"], "hand-selection-unconfirmed");
+                assert!(report["proposal"].is_null());
+                assert_eq!(report["candidates"], json!([]));
+            }
+        }
+        raw["CombatContext"]["FieldCandidates"]["Cards"][1]["CheckedCandidate"] = json!(false);
+        raw["CombatContext"]["FieldCandidates"]["SelectedCard"] = json!(43);
+        assert_eq!(forecast(&parse(&raw).unwrap())["reason"], "hand-selection-unconfirmed");
     }
 
     #[test]
@@ -1038,6 +1406,22 @@ mod tests {
         assert!(replay["past"]["cast"].is_null());
         assert!(replay["future"]["damageOverTime"].is_null());
         assert!(replay["holdout"].is_null());
+        for slot in ["before", "after"] {
+            let mut missing = bundle.clone();
+            missing[slot]["CombatContext"]["DuelCandidates"]["Round"] = Value::Null;
+            assert!(project(&missing).is_err());
+        }
+        let mut missing_opening = bundle.clone();
+        missing_opening["openings"][0]["read"]["CombatContext"]["DuelCandidates"]["Round"] = Value::Null;
+        assert!(project(&missing_opening).is_err());
+        let mut invalid_later = bundle.clone();
+        invalid_later["later"] = bundle["after"].clone();
+        invalid_later["later"]["ObservedUtcTicks"] = json!(3);
+        invalid_later["later"]["CombatContext"]["DuelCandidates"]["Round"] = Value::Null;
+        assert!(project(&invalid_later).is_err());
+        let mut stale = bundle.clone();
+        stale["after"]["ObservedUtcTicks"] = stale["before"]["ObservedUtcTicks"].clone();
+        assert!(project(&stale).is_err());
         bundle["after"]["CombatContext"]["DuelCandidates"]["DuelId"] = json!("another-duel");
         assert!(project(&bundle).is_err());
     }

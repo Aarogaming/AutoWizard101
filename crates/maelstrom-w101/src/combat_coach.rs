@@ -22,7 +22,8 @@ pub struct CombatCoachContext {
     pub snapshot_id: String,
     pub wizard_id: String,
     pub encounter_id: String,
-    pub round: u32,
+    /// The observed duel round. A saved hand can be forecast without a numbered round.
+    pub round: Option<u32>,
     pub observed_ms: u64,
 }
 
@@ -86,7 +87,8 @@ pub struct CombatCoachSuggestion {
 impl CombatCoachSuggestion {
     /// A consumer refreshes when the observation, wizard, encounter or turn changes.
     pub fn is_current(&self, current: &CombatCoachSnapshot, now_ms: u64) -> bool {
-        self.context == current.context
+        self.context.round.is_some_and(|round| round > 0)
+            && self.context == current.context
             && current.planning
             && !current.card_selected
             && fresh(&current.context, now_ms)
@@ -171,6 +173,7 @@ pub fn suggest_card(
     snapshot: &CombatCoachSnapshot,
     now_ms: u64,
 ) -> Option<CombatCoachSuggestion> {
+    snapshot.context.round?;
     let view = CombatCoachView {
         context: &snapshot.context,
         planning: snapshot.planning,
@@ -203,7 +206,7 @@ fn suggest(
     if !snapshot.planning
         || snapshot.card_selected
         || !fresh(context, now_ms)
-        || context.round == 0
+        || context.round == Some(0)
         || ![
             &context.snapshot_id,
             &context.wizard_id,

@@ -35,40 +35,28 @@ impl NormalizedCombatLayout {
     );
 
     /// Pass turn button click coordinate.
-    pub const PASS_BUTTON: NormalizedPoint = NormalizedPoint::new_clamped(
-        254.0 / Self::BASE_WIDTH,
-        398.0 / Self::BASE_HEIGHT,
-    );
+    pub const PASS_BUTTON: NormalizedPoint =
+        NormalizedPoint::new_clamped(254.0 / Self::BASE_WIDTH, 398.0 / Self::BASE_HEIGHT);
 
     /// Draw Treasure Card button click coordinate (centered below spell cards).
-    pub const DRAW_BUTTON: NormalizedPoint = NormalizedPoint::new_clamped(
-        400.0 / Self::BASE_WIDTH,
-        398.0 / Self::BASE_HEIGHT,
-    );
+    pub const DRAW_BUTTON: NormalizedPoint =
+        NormalizedPoint::new_clamped(400.0 / Self::BASE_WIDTH, 398.0 / Self::BASE_HEIGHT);
 
     /// Pet Will-Cast ability button click coordinate (to the left of hand cards).
-    pub const PET_WILL_CAST_BUTTON: NormalizedPoint = NormalizedPoint::new_clamped(
-        195.0 / Self::BASE_WIDTH,
-        325.0 / Self::BASE_HEIGHT,
-    );
+    pub const PET_WILL_CAST_BUTTON: NormalizedPoint =
+        NormalizedPoint::new_clamped(195.0 / Self::BASE_WIDTH, 325.0 / Self::BASE_HEIGHT);
 
     /// Flee combat button click coordinate.
-    pub const FLEE_BUTTON: NormalizedPoint = NormalizedPoint::new_clamped(
-        546.0 / Self::BASE_WIDTH,
-        398.0 / Self::BASE_HEIGHT,
-    );
+    pub const FLEE_BUTTON: NormalizedPoint =
+        NormalizedPoint::new_clamped(546.0 / Self::BASE_WIDTH, 398.0 / Self::BASE_HEIGHT);
 
     /// Player health globe center.
-    pub const HEALTH_GLOBE: NormalizedPoint = NormalizedPoint::new_clamped(
-        23.0 / Self::BASE_WIDTH,
-        563.0 / Self::BASE_HEIGHT,
-    );
+    pub const HEALTH_GLOBE: NormalizedPoint =
+        NormalizedPoint::new_clamped(23.0 / Self::BASE_WIDTH, 563.0 / Self::BASE_HEIGHT);
 
     /// Player mana globe center.
-    pub const MANA_GLOBE: NormalizedPoint = NormalizedPoint::new_clamped(
-        79.0 / Self::BASE_WIDTH,
-        591.0 / Self::BASE_HEIGHT,
-    );
+    pub const MANA_GLOBE: NormalizedPoint =
+        NormalizedPoint::new_clamped(79.0 / Self::BASE_WIDTH, 591.0 / Self::BASE_HEIGHT);
 
     /// Normalized width of a single combat card in hand.
     pub const CARD_WIDTH_NORM: f32 = 52.0 / Self::BASE_WIDTH;
@@ -260,12 +248,7 @@ impl CombatActuator {
     ) -> Result<KinematicPlan, InteractionError> {
         let card_center = NormalizedCombatLayout::card_center(hand_index, total_cards)
             .map_err(InteractionError::KinematicsFailure)?;
-        scaler.plan_motion(
-            current_pos,
-            card_center,
-            MotionProfile::Bezier,
-            rng,
-        )
+        scaler.plan_motion(current_pos, card_center, MotionProfile::Bezier, rng)
     }
 
     /// Plans a humanized cursor movement from current position to the Draw Treasure Card button (Left Click).
@@ -347,14 +330,32 @@ mod tests {
 
     #[test]
     fn test_canonical_ui_elements_normalized_bounds() {
-        assert!(NormalizedCombatLayout::PASS_BUTTON.u > 0.3 && NormalizedCombatLayout::PASS_BUTTON.u < 0.4);
-        assert!(NormalizedCombatLayout::PASS_BUTTON.v > 0.6 && NormalizedCombatLayout::PASS_BUTTON.v < 0.7);
+        assert!(
+            NormalizedCombatLayout::PASS_BUTTON.u > 0.3
+                && NormalizedCombatLayout::PASS_BUTTON.u < 0.4
+        );
+        assert!(
+            NormalizedCombatLayout::PASS_BUTTON.v > 0.6
+                && NormalizedCombatLayout::PASS_BUTTON.v < 0.7
+        );
 
-        assert!(NormalizedCombatLayout::FLEE_BUTTON.u > 0.65 && NormalizedCombatLayout::FLEE_BUTTON.u < 0.75);
-        assert!(NormalizedCombatLayout::FLEE_BUTTON.v > 0.6 && NormalizedCombatLayout::FLEE_BUTTON.v < 0.7);
+        assert!(
+            NormalizedCombatLayout::FLEE_BUTTON.u > 0.65
+                && NormalizedCombatLayout::FLEE_BUTTON.u < 0.75
+        );
+        assert!(
+            NormalizedCombatLayout::FLEE_BUTTON.v > 0.6
+                && NormalizedCombatLayout::FLEE_BUTTON.v < 0.7
+        );
 
-        assert!(NormalizedCombatLayout::SPELL_AREA.u_min >= 0.0 && NormalizedCombatLayout::SPELL_AREA.u_max <= 1.0);
-        assert!(NormalizedCombatLayout::SPELL_AREA.v_min >= 0.0 && NormalizedCombatLayout::SPELL_AREA.v_max <= 1.0);
+        assert!(
+            NormalizedCombatLayout::SPELL_AREA.u_min >= 0.0
+                && NormalizedCombatLayout::SPELL_AREA.u_max <= 1.0
+        );
+        assert!(
+            NormalizedCombatLayout::SPELL_AREA.v_min >= 0.0
+                && NormalizedCombatLayout::SPELL_AREA.v_max <= 1.0
+        );
     }
 
     #[test]
@@ -374,7 +375,10 @@ mod tests {
                 assert!(bounds.v_min < bounds.v_max);
 
                 if i > 0 {
-                    assert!(center.u > last_u, "Card coordinates must increase monotonically");
+                    assert!(
+                        center.u > last_u,
+                        "Card coordinates must increase monotonically"
+                    );
                 }
                 last_u = center.u;
             }
@@ -427,7 +431,8 @@ mod tests {
         let vp = InteractionViewport::new(1920, 1080);
         let scaler = NormalizedInteractionScaler::new(vp);
 
-        let mut streamer = CombatActuator::create_cast_streamer(&scaler, 0, 3, 0, &mut rng).unwrap();
+        let mut streamer =
+            CombatActuator::create_cast_streamer(&scaler, 0, 3, 0, &mut rng).unwrap();
 
         let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
         supervisor.start(0.0);
@@ -475,12 +480,9 @@ mod tests {
         assert_eq!(discard_streamer.intent(), MotionIntent::Click { button: 2 });
 
         // Draw streamer creates left-click intent at DRAW_BUTTON
-        let draw_streamer = CombatActuator::create_draw_streamer(
-            &scaler,
-            Point2D::new(500.0, 500.0),
-            &mut rng,
-        )
-        .expect("Valid draw streamer");
+        let draw_streamer =
+            CombatActuator::create_draw_streamer(&scaler, Point2D::new(500.0, 500.0), &mut rng)
+                .expect("Valid draw streamer");
         assert_eq!(draw_streamer.intent(), MotionIntent::Click { button: 1 });
 
         // Pet will-cast streamer creates left-click intent at PET_WILL_CAST_BUTTON

@@ -162,8 +162,20 @@ mod tests {
         let mut trace = DemonstrationTrace::new("UnicornHarvest");
         let v = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
 
-        trace.record(1000.0, InputEvent::KeyDown { key_code: 0x57 }, v, None, "Unicorn Way");
-        trace.record(1450.0, InputEvent::KeyUp { key_code: 0x57 }, v, None, "Unicorn Way");
+        trace.record(
+            1000.0,
+            InputEvent::KeyDown { key_code: 0x57 },
+            v,
+            None,
+            "Unicorn Way",
+        );
+        trace.record(
+            1450.0,
+            InputEvent::KeyUp { key_code: 0x57 },
+            v,
+            None,
+            "Unicorn Way",
+        );
 
         let sched = trace.replay_schedule(5000.0);
         assert_eq!(sched.len(), 2);
@@ -181,28 +193,45 @@ mod tests {
             100.0,
             InputEvent::KeyDown { key_code: 0x57 },
             v_walk,
-            Some(Pose2D { x: 0.0, y: 0.0, yaw_rad: 0.0 }),
+            Some(Pose2D {
+                x: 0.0,
+                y: 0.0,
+                yaw_rad: 0.0,
+            }),
             "Unicorn Way",
         );
         trace.record(
             600.0,
             InputEvent::KeyUp { key_code: 0x57 },
             v_walk,
-            Some(Pose2D { x: 15.0, y: 8.0, yaw_rad: 0.0 }),
+            Some(Pose2D {
+                x: 15.0,
+                y: 8.0,
+                yaw_rad: 0.0,
+            }),
             "Unicorn Way",
         );
         trace.record(
             700.0,
             InputEvent::KeyDown { key_code: 0x58 },
             v_prompt,
-            Some(Pose2D { x: 15.0, y: 8.0, yaw_rad: 0.0 }),
+            Some(Pose2D {
+                x: 15.0,
+                y: 8.0,
+                yaw_rad: 0.0,
+            }),
             "Unicorn Way",
         );
 
         let prims = AutoCardSynthesizer::decompose_to_primitives(&trace);
         assert_eq!(prims.len(), 2);
-        assert!(matches!(prims[0], PrimitiveCommand::SoftPath(PathTarget::Coord { x, y, .. }) if x == 15.0 && y == 8.0));
-        assert!(matches!(prims[1], PrimitiveCommand::Interact(InteractFilter::Contains(_))));
+        assert!(
+            matches!(prims[0], PrimitiveCommand::SoftPath(PathTarget::Coord { x, y, .. }) if x == 15.0 && y == 8.0)
+        );
+        assert!(matches!(
+            prims[1],
+            PrimitiveCommand::Interact(InteractFilter::Contains(_))
+        ));
 
         let cards = AutoCardSynthesizer::synthesize_cards(&trace);
         assert_eq!(cards.len(), 2);

@@ -117,7 +117,8 @@ impl W101TimerAndRegenMonitor {
                 if let (Some(prev_h), Some(curr_h)) = (self.last_health_ratio, health_ratio) {
                     if curr_h.is_finite() && curr_h > prev_h && curr_h <= 1.0 {
                         let inst = (curr_h - prev_h) / dt_sec;
-                        self.health_regen_ratio_per_sec = if self.health_regen_ratio_per_sec <= 0.0 {
+                        self.health_regen_ratio_per_sec = if self.health_regen_ratio_per_sec <= 0.0
+                        {
                             inst
                         } else {
                             0.35 * inst + 0.65 * self.health_regen_ratio_per_sec
@@ -147,7 +148,12 @@ impl W101TimerAndRegenMonitor {
 
     /// Updates observed current/max Energy and calibrates observed energy/minute regen rate.
     pub fn record_energy(&mut self, now_ms: f64, current: f64, max: f64) {
-        if !now_ms.is_finite() || now_ms < 0.0 || !current.is_finite() || !max.is_finite() || max <= 0.0 {
+        if !now_ms.is_finite()
+            || now_ms < 0.0
+            || !current.is_finite()
+            || !max.is_finite()
+            || max <= 0.0
+        {
             return;
         }
         let clamped_curr = current.clamp(0.0, max);
@@ -157,7 +163,8 @@ impl W101TimerAndRegenMonitor {
                 let inst_per_min = (clamped_curr - prev_e) / (dt_ms / 60_000.0);
                 // Guard against instant potion/elixir refills (< 2s huge jump) distorting passive regen
                 if inst_per_min <= 20.0 {
-                    self.energy_regen_per_min = 0.4 * inst_per_min + 0.6 * self.energy_regen_per_min;
+                    self.energy_regen_per_min =
+                        0.4 * inst_per_min + 0.6 * self.energy_regen_per_min;
                 }
             }
         }

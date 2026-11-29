@@ -11,26 +11,22 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
+use crate::combat_turn_evaluator::{CombatCardCandidate, CombatPips, CombatantState};
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::safety_veto::{SafetyVetoFilter, SafetyVetoOutcome};
 use maelstrom_core::steering::Pose2D;
 use maelstrom_core::InputEvent;
-use crate::combat_turn_evaluator::{CombatCardCandidate, CombatPips, CombatantState};
 
 use crate::bazaar_and_crafting_orchestrator::{
     BazaarAndCraftingOrchestrator, BazaarAndCraftingPhase,
 };
-use crate::castle_housing_and_plot_engine::{
-    CastleHousingAndPlotEngine, HousingSessionPhase,
-};
+use crate::castle_housing_and_plot_engine::{CastleHousingAndPlotEngine, HousingSessionPhase};
 use crate::castle_magic_and_estate_orchestrator::{
     CastleMagicAndEstateOrchestrator, CastleMagicPhase,
 };
 use crate::combat_session_orchestrator::{CombatSessionOrchestrator, CombatSessionPhase};
 use crate::fishing_session_orchestrator::{FishingSessionOrchestrator, FishingSessionPhase};
-use crate::gardening_session_orchestrator::{
-    GardeningSessionOrchestrator, GardeningSessionPhase,
-};
+use crate::gardening_session_orchestrator::{GardeningSessionOrchestrator, GardeningSessionPhase};
 use crate::pet_pavilion_orchestrator::{PetPavilionOrchestrator, PetTrainingPhase};
 use crate::silver_chest_orchestrator::{SilverChestOrchestrator, SilverChestPhase};
 
@@ -273,7 +269,11 @@ impl DomainSubsystem for CompositeDomainSubsystem {
         let actions: u32 = child_telemetry.iter().map(|t| t.actions_completed).sum();
         SubsystemTelemetry {
             subsystem_name: self.name,
-            phase_label: if active { "ActiveComposite" } else { "Inactive" },
+            phase_label: if active {
+                "ActiveComposite"
+            } else {
+                "Inactive"
+            },
             actions_completed: actions,
             is_active: active,
         }
@@ -400,9 +400,25 @@ impl DomainSubsystem for FishingSessionOrchestrator {
             SubsystemPriority::ActiveSession
         }
     }
-    fn step(&mut self, ctx: &PerceptionContext<'_>, supervisor: &DispatchSupervisor) -> SubsystemStepResult {
-        let s = self.step(ctx.now_ms, ctx.current_energy, None, None, false, supervisor, ctx.verified);
-        SubsystemStepResult { events: s.events, consumed_tick: true, telemetry: self.telemetry() }
+    fn step(
+        &mut self,
+        ctx: &PerceptionContext<'_>,
+        supervisor: &DispatchSupervisor,
+    ) -> SubsystemStepResult {
+        let s = self.step(
+            ctx.now_ms,
+            ctx.current_energy,
+            None,
+            None,
+            false,
+            supervisor,
+            ctx.verified,
+        );
+        SubsystemStepResult {
+            events: s.events,
+            consumed_tick: true,
+            telemetry: self.telemetry(),
+        }
     }
     fn stop(&mut self) -> Vec<InputEvent> {
         self.stop()
@@ -410,7 +426,11 @@ impl DomainSubsystem for FishingSessionOrchestrator {
     fn telemetry(&self) -> SubsystemTelemetry {
         SubsystemTelemetry {
             subsystem_name: self.name(),
-            phase_label: if self.phase() == FishingSessionPhase::Inactive { "Inactive" } else { "Active" },
+            phase_label: if self.phase() == FishingSessionPhase::Inactive {
+                "Inactive"
+            } else {
+                "Active"
+            },
             actions_completed: self.stats().fish_caught,
             is_active: self.phase() != FishingSessionPhase::Inactive,
         }
@@ -428,9 +448,25 @@ impl DomainSubsystem for PetPavilionOrchestrator {
             SubsystemPriority::ActiveSession
         }
     }
-    fn step(&mut self, ctx: &PerceptionContext<'_>, supervisor: &DispatchSupervisor) -> SubsystemStepResult {
-        let s = self.step(ctx.now_ms, ctx.current_energy, false, false, false, supervisor, ctx.verified);
-        SubsystemStepResult { events: s.events, consumed_tick: true, telemetry: self.telemetry() }
+    fn step(
+        &mut self,
+        ctx: &PerceptionContext<'_>,
+        supervisor: &DispatchSupervisor,
+    ) -> SubsystemStepResult {
+        let s = self.step(
+            ctx.now_ms,
+            ctx.current_energy,
+            false,
+            false,
+            false,
+            supervisor,
+            ctx.verified,
+        );
+        SubsystemStepResult {
+            events: s.events,
+            consumed_tick: true,
+            telemetry: self.telemetry(),
+        }
     }
     fn stop(&mut self) -> Vec<InputEvent> {
         self.stop()
@@ -438,7 +474,11 @@ impl DomainSubsystem for PetPavilionOrchestrator {
     fn telemetry(&self) -> SubsystemTelemetry {
         SubsystemTelemetry {
             subsystem_name: self.name(),
-            phase_label: if self.phase() == PetTrainingPhase::Inactive { "Inactive" } else { "Active" },
+            phase_label: if self.phase() == PetTrainingPhase::Inactive {
+                "Inactive"
+            } else {
+                "Active"
+            },
             actions_completed: self.total_runs_completed(),
             is_active: self.phase() != PetTrainingPhase::Inactive,
         }
@@ -456,9 +496,17 @@ impl DomainSubsystem for SilverChestOrchestrator {
             SubsystemPriority::ActiveSession
         }
     }
-    fn step(&mut self, ctx: &PerceptionContext<'_>, supervisor: &DispatchSupervisor) -> SubsystemStepResult {
+    fn step(
+        &mut self,
+        ctx: &PerceptionContext<'_>,
+        supervisor: &DispatchSupervisor,
+    ) -> SubsystemStepResult {
         let s = self.step(ctx.now_ms, false, false, supervisor, ctx.verified);
-        SubsystemStepResult { events: s.events, consumed_tick: true, telemetry: self.telemetry() }
+        SubsystemStepResult {
+            events: s.events,
+            consumed_tick: true,
+            telemetry: self.telemetry(),
+        }
     }
     fn stop(&mut self) -> Vec<InputEvent> {
         self.stop()
@@ -466,7 +514,11 @@ impl DomainSubsystem for SilverChestOrchestrator {
     fn telemetry(&self) -> SubsystemTelemetry {
         SubsystemTelemetry {
             subsystem_name: self.name(),
-            phase_label: if *self.phase() == SilverChestPhase::Inactive { "Inactive" } else { "Active" },
+            phase_label: if *self.phase() == SilverChestPhase::Inactive {
+                "Inactive"
+            } else {
+                "Active"
+            },
             actions_completed: self.total_chests_opened(),
             is_active: *self.phase() != SilverChestPhase::Inactive,
         }
@@ -484,9 +536,24 @@ impl DomainSubsystem for BazaarAndCraftingOrchestrator {
             SubsystemPriority::ActiveSession
         }
     }
-    fn step(&mut self, ctx: &PerceptionContext<'_>, supervisor: &DispatchSupervisor) -> SubsystemStepResult {
-        let s = self.step(ctx.now_ms, ctx.prompt_text, None, None, supervisor, ctx.verified);
-        SubsystemStepResult { events: s.events, consumed_tick: true, telemetry: self.telemetry() }
+    fn step(
+        &mut self,
+        ctx: &PerceptionContext<'_>,
+        supervisor: &DispatchSupervisor,
+    ) -> SubsystemStepResult {
+        let s = self.step(
+            ctx.now_ms,
+            ctx.prompt_text,
+            None,
+            None,
+            supervisor,
+            ctx.verified,
+        );
+        SubsystemStepResult {
+            events: s.events,
+            consumed_tick: true,
+            telemetry: self.telemetry(),
+        }
     }
     fn stop(&mut self) -> Vec<InputEvent> {
         Vec::new()
@@ -494,7 +561,11 @@ impl DomainSubsystem for BazaarAndCraftingOrchestrator {
     fn telemetry(&self) -> SubsystemTelemetry {
         SubsystemTelemetry {
             subsystem_name: self.name(),
-            phase_label: if self.phase() == BazaarAndCraftingPhase::Inactive { "Inactive" } else { "Active" },
+            phase_label: if self.phase() == BazaarAndCraftingPhase::Inactive {
+                "Inactive"
+            } else {
+                "Active"
+            },
             actions_completed: self.stats().total_items_crafted,
             is_active: self.phase() != BazaarAndCraftingPhase::Inactive,
         }
@@ -512,9 +583,24 @@ impl DomainSubsystem for CastleHousingAndPlotEngine {
             SubsystemPriority::ActiveSession
         }
     }
-    fn step(&mut self, ctx: &PerceptionContext<'_>, supervisor: &DispatchSupervisor) -> SubsystemStepResult {
-        let s = self.step(ctx.now_ms, ctx.current_energy, ctx.prompt_text, None, supervisor, ctx.verified);
-        SubsystemStepResult { events: s.events, consumed_tick: true, telemetry: self.telemetry() }
+    fn step(
+        &mut self,
+        ctx: &PerceptionContext<'_>,
+        supervisor: &DispatchSupervisor,
+    ) -> SubsystemStepResult {
+        let s = self.step(
+            ctx.now_ms,
+            ctx.current_energy,
+            ctx.prompt_text,
+            None,
+            supervisor,
+            ctx.verified,
+        );
+        SubsystemStepResult {
+            events: s.events,
+            consumed_tick: true,
+            telemetry: self.telemetry(),
+        }
     }
     fn stop(&mut self) -> Vec<InputEvent> {
         Vec::new()
@@ -522,7 +608,11 @@ impl DomainSubsystem for CastleHousingAndPlotEngine {
     fn telemetry(&self) -> SubsystemTelemetry {
         SubsystemTelemetry {
             subsystem_name: self.name(),
-            phase_label: if self.phase() == HousingSessionPhase::Inactive { "Inactive" } else { "Active" },
+            phase_label: if self.phase() == HousingSessionPhase::Inactive {
+                "Inactive"
+            } else {
+                "Active"
+            },
             actions_completed: self.stats().total_plots_tilled + self.stats().total_seeds_planted,
             is_active: self.phase() != HousingSessionPhase::Inactive,
         }
@@ -540,7 +630,11 @@ impl DomainSubsystem for CombatSessionOrchestrator {
             SubsystemPriority::Disabled
         }
     }
-    fn step(&mut self, ctx: &PerceptionContext<'_>, supervisor: &DispatchSupervisor) -> SubsystemStepResult {
+    fn step(
+        &mut self,
+        ctx: &PerceptionContext<'_>,
+        supervisor: &DispatchSupervisor,
+    ) -> SubsystemStepResult {
         let s = self.step(
             ctx.now_ms,
             ctx.in_combat,
@@ -552,7 +646,11 @@ impl DomainSubsystem for CombatSessionOrchestrator {
             supervisor,
             ctx.verified,
         );
-        SubsystemStepResult { events: s.events, consumed_tick: true, telemetry: self.telemetry() }
+        SubsystemStepResult {
+            events: s.events,
+            consumed_tick: true,
+            telemetry: self.telemetry(),
+        }
     }
     fn stop(&mut self) -> Vec<InputEvent> {
         Vec::new()
@@ -560,7 +658,11 @@ impl DomainSubsystem for CombatSessionOrchestrator {
     fn telemetry(&self) -> SubsystemTelemetry {
         SubsystemTelemetry {
             subsystem_name: self.name(),
-            phase_label: if self.phase() == CombatSessionPhase::Inactive { "Inactive" } else { "InCombat" },
+            phase_label: if self.phase() == CombatSessionPhase::Inactive {
+                "Inactive"
+            } else {
+                "InCombat"
+            },
             actions_completed: self.current_round(),
             is_active: self.phase() != CombatSessionPhase::Inactive,
         }
@@ -631,7 +733,9 @@ mod tests {
             .step_highest_priority(&normal_ctx, &supervisor, &mut veto)
             .unwrap();
         assert_eq!(res2.telemetry.subsystem_name, "castle_magic_estate");
-        assert!(res2.events.contains(&InputEvent::KeyDown { key_code: 0x58 }));
+        assert!(res2
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x58 }));
     }
 
     #[test]

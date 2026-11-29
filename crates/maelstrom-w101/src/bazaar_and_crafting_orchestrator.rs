@@ -130,22 +130,13 @@ impl CraftingSlot {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum CraftingSynthesisDecision {
     /// All reagents, cards, station, rank, and slot prerequisites are satisfied.
-    ReadyToSynthesize {
-        recipe_id: String,
-        slot_id: u8,
-    },
+    ReadyToSynthesize { recipe_id: String, slot_id: u8 },
     /// One or more required crafting reagents are deficient.
-    MissingReagents {
-        missing: Vec<RecipeIngredient>,
-    },
+    MissingReagents { missing: Vec<RecipeIngredient> },
     /// One or more required treasure cards are deficient.
-    MissingTreasureCards {
-        missing: Vec<RecipeIngredient>,
-    },
+    MissingTreasureCards { missing: Vec<RecipeIngredient> },
     /// All crafting slots are currently undergoing cooldown.
-    NoSlotsAvailable {
-        next_slot_free_in_ms: f64,
-    },
+    NoSlotsAvailable { next_slot_free_in_ms: f64 },
     /// Current station does not match the required station type.
     WrongStation {
         required: CraftingStationKind,
@@ -320,7 +311,10 @@ impl BazaarAndCraftingOrchestrator {
     }
 
     pub fn reagent_count(&self, reagent_name: &str) -> u32 {
-        self.reagent_inventory.get(reagent_name).copied().unwrap_or(0)
+        self.reagent_inventory
+            .get(reagent_name)
+            .copied()
+            .unwrap_or(0)
     }
 
     pub fn tc_count(&self, tc_name: &str) -> u32 {
@@ -332,13 +326,17 @@ impl BazaarAndCraftingOrchestrator {
         if count == 0 {
             self.reagent_inventory.remove(reagent_name);
         } else {
-            self.reagent_inventory.insert(reagent_name.to_string(), count);
+            self.reagent_inventory
+                .insert(reagent_name.to_string(), count);
         }
     }
 
     /// Adds harvested or purchased reagents to inventory.
     pub fn add_reagents(&mut self, reagent_name: &str, count: u32) {
-        let entry = self.reagent_inventory.entry(reagent_name.to_string()).or_insert(0);
+        let entry = self
+            .reagent_inventory
+            .entry(reagent_name.to_string())
+            .or_insert(0);
         *entry = entry.saturating_add(count);
     }
 
@@ -353,7 +351,8 @@ impl BazaarAndCraftingOrchestrator {
 
     /// Registers a known crafting or transmutation recipe.
     pub fn register_recipe(&mut self, recipe: CraftingRecipe) {
-        self.known_recipes.retain(|r| r.recipe_id != recipe.recipe_id);
+        self.known_recipes
+            .retain(|r| r.recipe_id != recipe.recipe_id);
         self.known_recipes.push(recipe);
     }
 
@@ -538,14 +537,13 @@ impl BazaarAndCraftingOrchestrator {
     }
 
     /// Evaluates if missing reagents can be resolved via an available Card Station transmutation.
-    pub fn find_transmute_solution(
-        &self,
-        missing_reagent: &str,
-    ) -> Option<&CraftingRecipe> {
+    pub fn find_transmute_solution(&self, missing_reagent: &str) -> Option<&CraftingRecipe> {
         self.known_recipes.iter().find(|r| {
             r.is_transmute
                 && r.output_item.eq_ignore_ascii_case(missing_reagent)
-                && r.reagents.iter().all(|req| self.reagent_count(&req.name) >= req.quantity)
+                && r.reagents
+                    .iter()
+                    .all(|req| self.reagent_count(&req.name) >= req.quantity)
         })
     }
 
@@ -563,7 +561,10 @@ impl BazaarAndCraftingOrchestrator {
         // Dismiss pulse must dispatch unconditionally to protect player account even when supervisor is idle
         if let Some(text) = prompt_text {
             let lower = text.to_ascii_lowercase();
-            if lower.contains("crown") || lower.contains("buy with crowns") || lower.contains("speed up") {
+            if lower.contains("crown")
+                || lower.contains("buy with crowns")
+                || lower.contains("speed up")
+            {
                 self.stats.total_crown_speedups_blocked += 1;
                 return BazaarCraftingStepReceipt {
                     phase: self.phase,
@@ -609,7 +610,10 @@ impl BazaarAndCraftingOrchestrator {
             let decision = self.evaluate_synthesis(recipe, station, now_ms);
 
             match decision {
-                CraftingSynthesisDecision::ReadyToSynthesize { ref recipe_id, slot_id } => {
+                CraftingSynthesisDecision::ReadyToSynthesize {
+                    ref recipe_id,
+                    slot_id,
+                } => {
                     self.last_action_time_ms = now_ms;
                     self.phase = BazaarAndCraftingPhase::AtCraftingStation;
 
@@ -816,7 +820,10 @@ mod tests {
 
         // 1. Missing reagents evaluation
         let dec1 = orch.evaluate_synthesis(&ring_recipe, CraftingStationKind::Basic, 100.0);
-        assert!(matches!(dec1, CraftingSynthesisDecision::MissingReagents { .. }));
+        assert!(matches!(
+            dec1,
+            CraftingSynthesisDecision::MissingReagents { .. }
+        ));
 
         // 2. Add Cat Tail, still missing Stone Block
         orch.add_reagents("Cat Tail", 2);
@@ -846,12 +853,18 @@ mod tests {
 
         let mut listings = BTreeMap::new();
         listings.insert("Mist Wood".to_string(), (20, 50)); // 20 in stock @ 50 gold
-        listings.insert("Ore".to_string(), (15, 80));       // 15 in stock @ 80 gold
+        listings.insert("Ore".to_string(), (15, 80)); // 15 in stock @ 80 gold
 
         // 1. Gold below reserve (e.g. 5,000 reserve, player has 5,050): can only buy 1 Mist Wood
         let plans1 = orch.plan_bazaar_trades(5_050, Some(&dagger), &listings);
         assert_eq!(plans1.len(), 1);
-        if let BazaarTransaction::BuyReagent { ref reagent_name, quantity, total_cost, .. } = plans1[0] {
+        if let BazaarTransaction::BuyReagent {
+            ref reagent_name,
+            quantity,
+            total_cost,
+            ..
+        } = plans1[0]
+        {
             assert_eq!(reagent_name, "Mist Wood");
             assert_eq!(quantity, 1);
             assert_eq!(total_cost, 50);
@@ -878,7 +891,13 @@ mod tests {
         // Expect clamped to 1,000 / 40 = 25 units.
         let plans = orch.plan_bazaar_trades(499_000, None, &listings);
         assert_eq!(plans.len(), 1);
-        if let BazaarTransaction::SellSurplusReagent { ref reagent_name, quantity, total_revenue, .. } = plans[0] {
+        if let BazaarTransaction::SellSurplusReagent {
+            ref reagent_name,
+            quantity,
+            total_revenue,
+            ..
+        } = plans[0]
+        {
             assert_eq!(reagent_name, "Deep Mushroom");
             assert_eq!(quantity, 25);
             assert_eq!(total_revenue, 1_000);
@@ -899,22 +918,46 @@ mod tests {
         let supervisor = setup_supervisor();
 
         // Step 1: Craft first ring on slot 0 (cooldown: 600,000 ms)
-        let r1 = orch.step(100.0, None, Some(&ring), Some(CraftingStationKind::Basic), &supervisor, true);
+        let r1 = orch.step(
+            100.0,
+            None,
+            Some(&ring),
+            Some(CraftingStationKind::Basic),
+            &supervisor,
+            true,
+        );
         assert_eq!(r1.events.len(), 2); // KeyDown + KeyUp Enter
         assert_eq!(orch.stats().total_items_crafted, 1);
         assert!(!orch.slots()[0].is_free(100.0));
         assert!(orch.slots()[1].is_free(100.0));
 
         // Step 2: Craft second ring on slot 1
-        let r2 = orch.step(500.0, None, Some(&ring), Some(CraftingStationKind::Basic), &supervisor, true);
+        let r2 = orch.step(
+            500.0,
+            None,
+            Some(&ring),
+            Some(CraftingStationKind::Basic),
+            &supervisor,
+            true,
+        );
         assert_eq!(r2.events.len(), 2);
         assert_eq!(orch.stats().total_items_crafted, 2);
         assert!(!orch.slots()[1].is_free(500.0));
 
         // Step 3: Attempt third ring - both slots busy, returns NoSlotsAvailable
-        let r3 = orch.step(1_000.0, None, Some(&ring), Some(CraftingStationKind::Basic), &supervisor, true);
+        let r3 = orch.step(
+            1_000.0,
+            None,
+            Some(&ring),
+            Some(CraftingStationKind::Basic),
+            &supervisor,
+            true,
+        );
         assert!(r3.events.is_empty());
-        assert!(matches!(r3.decision, Some(CraftingSynthesisDecision::NoSlotsAvailable { .. })));
+        assert!(matches!(
+            r3.decision,
+            Some(CraftingSynthesisDecision::NoSlotsAvailable { .. })
+        ));
         assert_eq!(r3.phase, BazaarAndCraftingPhase::WaitingOnCooldown);
     }
 

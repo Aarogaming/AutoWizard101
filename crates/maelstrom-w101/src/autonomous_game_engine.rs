@@ -22,66 +22,11 @@ use maelstrom_core::safety_veto::SafetyVetoFilter;
 use maelstrom_core::steering::Pose2D;
 use maelstrom_core::InputEvent;
 
-pub use crate::combat_session_orchestrator::{
-    CombatOrchestratorConfig, CombatSessionOrchestrator, CombatSessionPhase, RoundActionReceipt,
-};
-pub use crate::combat_turn_evaluator::{
-    CombatCardCandidate, CombatDecision, CombatPips, CombatTurnEvaluator, CombatantState,
-};
-use crate::ladder_interlock_engine::{InterlockDecision, LadderInterlockEngine};
-use crate::navigation_session_orchestrator::{
-    MobHazard, NavigationOrchestratorConfig, NavigationSessionOrchestrator,
-};
-use crate::quest_domain::ZONE_HEADMASTER_OFFICE;
-pub use crate::quest_interpreter::{
-    DialogueState, DialogueStateMachine, W101QuestFact,
-};
-pub use crate::quest_objective_executor::{
-    MobEngagementPolicy, ObjectiveStatus, QuestObjectiveExecutor,
-};
-pub use crate::deck_profile_manager::{
-    starter_boss_feint_profile, starter_mob_aoe_profile, starter_school_prism_profile,
-    DeckCardEntry, DeckProfile, DeckProfileConfig, DeckProfileManager, DeckSwapDecision,
-};
-pub use maelstrom_core::goap::DeckProfileTag;
-pub use crate::quest_route_synthesizer::{
-    enrollment_chain, good_impression_chain, lore_of_magic_chain, unicorn_way_chain,
-    QuestChain, QuestRoute, QuestRouteSynthesizer,
-};
-use crate::spellbook_controller_schema::SpellbookFolio;
-pub use crate::teleport_gatekeeper::{
-    MarkedLocation, TeleportConfig, TeleportDecision, TeleportGatekeeper, TeleportRejectionReason,
-    TeleportType,
-};
-pub use crate::pet_and_cantrip_arbiter::{
-    CantripArbiterConfig, CantripCategory, CantripDispatchDecision, CantripEnergyPool, CantripSpell,
-    PetAndCantripArbiter, PetCombatState, PetWillCastDecision, PetWillCastTalent,
-};
-pub use crate::fishing_session_orchestrator::{
-    FishingOrchestratorConfig, FishingOrchestratorStep, FishingSessionOrchestrator,
-    FishingSessionPhase,
-};
-pub use crate::fishing_domain::FishingSessionStats;
-pub use crate::pet_pavilion_orchestrator::{
-    DanceArrow, PetPavilionConfig, PetPavilionOrchestrator, PetSnack, PetStatType,
-    PetTrainingOrchestratorStep, PetTrainingPhase, PetTrainingStepReceipt, SnackAffinity,
-    SnackFeedingPolicy,
-};
-pub use crate::minigame_domain::SilverChestPuzzleType;
-pub use crate::reagent_and_loot_collector::{
-    classify_reagent, parse_interact_prompt, PurchaseGuardDecision, ReagentAndLootCollector,
-    ReagentCollectorConfig, ReagentCollectorStats, ReagentRarity, WorldInteractKind,
-};
 pub use crate::bazaar_and_crafting_orchestrator::{
     starter_novice_dagger, starter_novice_ring, transmute_black_pearl, transmute_diamond,
     BazaarAndCraftingConfig, BazaarAndCraftingOrchestrator, BazaarAndCraftingPhase,
     BazaarCraftingStats, BazaarCraftingStepReceipt, BazaarPolicy, BazaarTransaction, CrafterRank,
     CraftingRecipe, CraftingSlot, CraftingStationKind, CraftingSynthesisDecision, RecipeIngredient,
-};
-pub use crate::gardening_session_orchestrator::{
-    GardenPlant, GardeningActionProposal, GardeningConfig, GardeningPolicy,
-    GardeningSessionOrchestrator, GardeningSessionPhase, GardeningSpell, GardeningStats,
-    GardeningStepReceipt, PestRank, PlantGrowthStage, PlantNeed,
 };
 pub use crate::castle_housing_and_plot_engine::{
     seed_couch_potatoes, seed_evil_magma_peas, seed_king_parsley, CastleHousingAndPlotEngine,
@@ -93,12 +38,64 @@ pub use crate::castle_magic_and_estate_orchestrator::{
     CastleMagicStepReceipt, EstateZone, MagicActionKind, MagicItemEntity, MagicTriggerType,
     TapestryTeleport,
 };
+pub use crate::combat_session_orchestrator::{
+    CombatOrchestratorConfig, CombatSessionOrchestrator, CombatSessionPhase, RoundActionReceipt,
+};
+pub use crate::combat_turn_evaluator::{
+    CombatCardCandidate, CombatDecision, CombatPips, CombatTurnEvaluator, CombatantState,
+};
+pub use crate::deck_profile_manager::{
+    starter_boss_feint_profile, starter_mob_aoe_profile, starter_school_prism_profile,
+    DeckCardEntry, DeckProfile, DeckProfileConfig, DeckProfileManager, DeckSwapDecision,
+};
 pub use crate::domain_subsystem::{
     DomainSubsystem, PerceptionContext, SubsystemRegistry, SubsystemTelemetry,
+};
+pub use crate::fishing_domain::FishingSessionStats;
+pub use crate::fishing_session_orchestrator::{
+    FishingOrchestratorConfig, FishingOrchestratorStep, FishingSessionOrchestrator,
+    FishingSessionPhase,
+};
+pub use crate::gardening_session_orchestrator::{
+    GardenPlant, GardeningActionProposal, GardeningConfig, GardeningPolicy,
+    GardeningSessionOrchestrator, GardeningSessionPhase, GardeningSpell, GardeningStats,
+    GardeningStepReceipt, PestRank, PlantGrowthStage, PlantNeed,
+};
+use crate::ladder_interlock_engine::{InterlockDecision, LadderInterlockEngine};
+pub use crate::minigame_domain::SilverChestPuzzleType;
+use crate::navigation_session_orchestrator::{
+    MobHazard, NavigationOrchestratorConfig, NavigationSessionOrchestrator,
+};
+pub use crate::pet_and_cantrip_arbiter::{
+    CantripArbiterConfig, CantripCategory, CantripDispatchDecision, CantripEnergyPool,
+    CantripSpell, PetAndCantripArbiter, PetCombatState, PetWillCastDecision, PetWillCastTalent,
+};
+pub use crate::pet_pavilion_orchestrator::{
+    DanceArrow, PetPavilionConfig, PetPavilionOrchestrator, PetSnack, PetStatType,
+    PetTrainingOrchestratorStep, PetTrainingPhase, PetTrainingStepReceipt, SnackAffinity,
+    SnackFeedingPolicy,
+};
+use crate::quest_domain::ZONE_HEADMASTER_OFFICE;
+pub use crate::quest_interpreter::{DialogueState, DialogueStateMachine, W101QuestFact};
+pub use crate::quest_objective_executor::{
+    MobEngagementPolicy, ObjectiveStatus, QuestObjectiveExecutor,
+};
+pub use crate::quest_route_synthesizer::{
+    enrollment_chain, good_impression_chain, lore_of_magic_chain, unicorn_way_chain, QuestChain,
+    QuestRoute, QuestRouteSynthesizer,
+};
+pub use crate::reagent_and_loot_collector::{
+    classify_reagent, parse_interact_prompt, PurchaseGuardDecision, ReagentAndLootCollector,
+    ReagentCollectorConfig, ReagentCollectorStats, ReagentRarity, WorldInteractKind,
 };
 pub use crate::silver_chest_orchestrator::{
     ShockALockState, ShockALockTile, ShockALockTileType, SilverChestConfig,
     SilverChestOrchestrator, SilverChestPhase, SilverChestStepReceipt,
+};
+use crate::spellbook_controller_schema::SpellbookFolio;
+pub use crate::teleport_gatekeeper::{
+    MarkedLocation, TeleportConfig, TeleportDecision, TeleportGatekeeper, TeleportRejectionReason,
+    TeleportType,
 };
 pub use crate::treasure_card_quiver::{
     DiscardSelector, SideboardQuiver, TcCategory, TcDemandReason, TcDrawDemand, TcDrawEvaluator,
@@ -107,6 +104,7 @@ pub use crate::treasure_card_quiver::{
 pub use crate::vitals_recovery_manager::{
     RecoveryCycleAction, RecoveryState, VitalsRecoveryConfig, VitalsRecoveryManager,
 };
+pub use maelstrom_core::goap::DeckProfileTag;
 
 /// High-level executive operational state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,11 +246,7 @@ impl VisualReflexInput {
         }
     }
 
-    pub const fn with_dialogue(
-        mut self,
-        interact_prompt: bool,
-        in_dialogue: bool,
-    ) -> Self {
+    pub const fn with_dialogue(mut self, interact_prompt: bool, in_dialogue: bool) -> Self {
         self.interact_prompt = interact_prompt;
         self.in_dialogue = in_dialogue;
         self
@@ -411,14 +405,9 @@ impl AutonomousGameEngine {
         seed: u64,
     ) -> Self {
         let player_school = evaluator.player_school;
-        let combat_orchestrator = CombatSessionOrchestrator::new(
-            config.combat_config.clone(),
-            evaluator,
-            scaler,
-            seed,
-        );
-        let nav_orchestrator =
-            NavigationSessionOrchestrator::new(config.navigation_config.clone());
+        let combat_orchestrator =
+            CombatSessionOrchestrator::new(config.combat_config.clone(), evaluator, scaler, seed);
+        let nav_orchestrator = NavigationSessionOrchestrator::new(config.navigation_config.clone());
         let supervisor = DispatchSupervisor::new(operating_mode);
         let vitals_recovery = VitalsRecoveryManager::new(config.vitals_config.clone());
         let teleport_gatekeeper = TeleportGatekeeper::new(config.teleport_config.clone());
@@ -429,25 +418,18 @@ impl AutonomousGameEngine {
             CantripEnergyPool::default(),
             config.cantrip_config.clone(),
         );
-        let fishing_orchestrator = FishingSessionOrchestrator::new(
-            config.fishing_config.clone(),
-            50,
-            100,
-        );
-        let pet_pavilion_orchestrator = PetPavilionOrchestrator::new(
-            config.pet_pavilion_config.clone(),
-            Vec::new(),
-        );
+        let fishing_orchestrator =
+            FishingSessionOrchestrator::new(config.fishing_config.clone(), 50, 100);
+        let pet_pavilion_orchestrator =
+            PetPavilionOrchestrator::new(config.pet_pavilion_config.clone(), Vec::new());
         let silver_chest_orchestrator =
             SilverChestOrchestrator::new(config.silver_chest_config.clone());
-        let reagent_collector =
-            ReagentAndLootCollector::new(config.reagent_config.clone());
+        let reagent_collector = ReagentAndLootCollector::new(config.reagent_config.clone());
         let bazaar_crafting_orchestrator =
             BazaarAndCraftingOrchestrator::new(config.bazaar_crafting_config.clone());
         let gardening_orchestrator =
             GardeningSessionOrchestrator::new(config.gardening_config.clone());
-        let housing_engine =
-            CastleHousingAndPlotEngine::new(config.housing_config.clone());
+        let housing_engine = CastleHousingAndPlotEngine::new(config.housing_config.clone());
         let castle_magic_orchestrator =
             CastleMagicAndEstateOrchestrator::new(config.castle_magic_config.clone());
 
@@ -581,13 +563,17 @@ impl AutonomousGameEngine {
 
         // 1. Supervisory pause evaluation
         if !is_focused {
-            self.supervisor.implicit_pause(PauseTrigger::FocusLost, now_ms);
+            self.supervisor
+                .implicit_pause(PauseTrigger::FocusLost, now_ms);
         } else if visual.is_loading {
-            self.supervisor.implicit_pause(PauseTrigger::Loading, now_ms);
+            self.supervisor
+                .implicit_pause(PauseTrigger::Loading, now_ms);
         } else if human_mouse_moved {
-            self.supervisor.implicit_pause(PauseTrigger::MouseActivity, now_ms);
+            self.supervisor
+                .implicit_pause(PauseTrigger::MouseActivity, now_ms);
         } else if !verified {
-            self.supervisor.implicit_pause(PauseTrigger::VerificationLost, now_ms);
+            self.supervisor
+                .implicit_pause(PauseTrigger::VerificationLost, now_ms);
         }
 
         self.supervisor.observe(now_ms, verified, false);
@@ -617,9 +603,9 @@ impl AutonomousGameEngine {
         let mut crown_purchase_blocked = false;
 
         // 1b. Unconditional global safety veto (Crown Shop & volume exclusions)
-        if let maelstrom_core::safety_veto::SafetyVetoOutcome::Vetoed { dismiss_events, .. } =
-            self.safety_veto
-                .evaluate_prompt(visual.prompt_text.as_ref().map(|b| b.as_str()))
+        if let maelstrom_core::safety_veto::SafetyVetoOutcome::Vetoed { dismiss_events, .. } = self
+            .safety_veto
+            .evaluate_prompt(visual.prompt_text.as_ref().map(|b| b.as_str()))
         {
             crown_purchase_blocked = true;
             events.extend(dismiss_events);
@@ -663,37 +649,49 @@ impl AutonomousGameEngine {
                 available_potions: self.vitals_recovery.available_potions(),
                 is_vitals_recovering: self.vitals_recovery.is_recovering(),
                 teleport_action: None,
-                active_mark_zone: self.teleport_gatekeeper.active_mark().map(|m| m.zone.clone()),
+                active_mark_zone: self
+                    .teleport_gatekeeper
+                    .active_mark()
+                    .map(|m| m.zone.clone()),
                 active_deck_profile: self.deck_manager.active_profile_tag(),
                 sideboard_tc_count: self.quiver.total_cards(),
                 tc_demand: None,
                 pet_decision: None,
                 cantrip_decision: None,
-                fishing_phase: if self.fishing_orchestrator.phase() != FishingSessionPhase::Inactive {
+                fishing_phase: if self.fishing_orchestrator.phase() != FishingSessionPhase::Inactive
+                {
                     Some(self.fishing_orchestrator.phase())
                 } else {
                     None
                 },
                 fishing_step: None,
-                pet_training_phase: if self.pet_pavilion_orchestrator.phase() != PetTrainingPhase::Inactive {
+                pet_training_phase: if self.pet_pavilion_orchestrator.phase()
+                    != PetTrainingPhase::Inactive
+                {
                     Some(self.pet_pavilion_orchestrator.phase())
                 } else {
                     None
                 },
                 pet_training_step: None,
-                silver_chest_phase: if *self.silver_chest_orchestrator.phase() != SilverChestPhase::Inactive {
+                silver_chest_phase: if *self.silver_chest_orchestrator.phase()
+                    != SilverChestPhase::Inactive
+                {
                     Some(self.silver_chest_orchestrator.phase().clone())
                 } else {
                     None
                 },
                 silver_chest_step: None,
-                bazaar_crafting_phase: if self.bazaar_crafting_orchestrator.phase() != BazaarAndCraftingPhase::Inactive {
+                bazaar_crafting_phase: if self.bazaar_crafting_orchestrator.phase()
+                    != BazaarAndCraftingPhase::Inactive
+                {
                     Some(self.bazaar_crafting_orchestrator.phase())
                 } else {
                     None
                 },
                 bazaar_crafting_step: None,
-                gardening_phase: if self.gardening_orchestrator.phase() != GardeningSessionPhase::Inactive {
+                gardening_phase: if self.gardening_orchestrator.phase()
+                    != GardeningSessionPhase::Inactive
+                {
                     Some(self.gardening_orchestrator.phase())
                 } else {
                     None
@@ -705,7 +703,9 @@ impl AutonomousGameEngine {
                     None
                 },
                 housing_step: None,
-                castle_magic_phase: if self.castle_magic_orchestrator.phase() != CastleMagicPhase::Inactive {
+                castle_magic_phase: if self.castle_magic_orchestrator.phase()
+                    != CastleMagicPhase::Inactive
+                {
                     Some(self.castle_magic_orchestrator.phase())
                 } else {
                     None
@@ -751,7 +751,9 @@ impl AutonomousGameEngine {
             self.state = EngineState::TurnBasedCombat;
 
             let fallback_cards = if hand.is_none() {
-                self.deck_manager.active_profile().map(|p| p.to_candidate_cards())
+                self.deck_manager
+                    .active_profile()
+                    .map(|p| p.to_candidate_cards())
             } else {
                 None
             };
@@ -790,7 +792,11 @@ impl AutonomousGameEngine {
 
                 let planned_card_type = match &combat_decision {
                     Some(CombatDecision::PlayCard { spell_name, .. }) => {
-                        effective_hand.and_then(|h| h.iter().find(|c| c.name == *spell_name).map(|c| c.card_type))
+                        effective_hand.and_then(|h| {
+                            h.iter()
+                                .find(|c| c.name == *spell_name)
+                                .map(|c| c.card_type)
+                        })
                     }
                     _ => None,
                 };
@@ -813,7 +819,15 @@ impl AutonomousGameEngine {
                 self.was_in_combat = false;
                 self.encounters_completed += 1;
                 let _ = self.combat_orchestrator.step(
-                    now_ms, false, visual.health_ratio, None, None, None, None, &self.supervisor, verified,
+                    now_ms,
+                    false,
+                    visual.health_ratio,
+                    None,
+                    None,
+                    None,
+                    None,
+                    &self.supervisor,
+                    verified,
                 );
             }
             if self.dialogue_sm.state != DialogueState::Idle {
@@ -841,7 +855,15 @@ impl AutonomousGameEngine {
                 self.was_in_combat = false;
                 self.encounters_completed += 1;
                 let _ = self.combat_orchestrator.step(
-                    now_ms, false, visual.health_ratio, None, None, None, None, &self.supervisor, verified,
+                    now_ms,
+                    false,
+                    visual.health_ratio,
+                    None,
+                    None,
+                    None,
+                    None,
+                    &self.supervisor,
+                    verified,
                 );
             }
             if self.dialogue_sm.state != DialogueState::Idle {
@@ -849,7 +871,11 @@ impl AutonomousGameEngine {
             }
             events.extend(self.nav_orchestrator.cancel());
             self.state = EngineState::PetPavilionTraining;
-            let current_energy = self.pet_pavilion_orchestrator.config().pet_age.energy_cost();
+            let current_energy = self
+                .pet_pavilion_orchestrator
+                .config()
+                .pet_age
+                .energy_cost();
             let train_step = self.pet_pavilion_orchestrator.step(
                 now_ms,
                 current_energy,
@@ -869,7 +895,15 @@ impl AutonomousGameEngine {
                 self.was_in_combat = false;
                 self.encounters_completed += 1;
                 let _ = self.combat_orchestrator.step(
-                    now_ms, false, visual.health_ratio, None, None, None, None, &self.supervisor, verified,
+                    now_ms,
+                    false,
+                    visual.health_ratio,
+                    None,
+                    None,
+                    None,
+                    None,
+                    &self.supervisor,
+                    verified,
                 );
             }
             if self.dialogue_sm.state != DialogueState::Idle {
@@ -894,7 +928,15 @@ impl AutonomousGameEngine {
                 self.was_in_combat = false;
                 self.encounters_completed += 1;
                 let _ = self.combat_orchestrator.step(
-                    now_ms, false, visual.health_ratio, None, None, None, None, &self.supervisor, verified,
+                    now_ms,
+                    false,
+                    visual.health_ratio,
+                    None,
+                    None,
+                    None,
+                    None,
+                    &self.supervisor,
+                    verified,
                 );
             }
             if self.dialogue_sm.state != DialogueState::Idle {
@@ -902,10 +944,7 @@ impl AutonomousGameEngine {
             }
             events.extend(self.nav_orchestrator.cancel());
             self.state = EngineState::BazaarAndCrafting;
-            let prompt_text = visual
-                .prompt_text
-                .as_ref()
-                .map(|b| b.as_str());
+            let prompt_text = visual.prompt_text.as_ref().map(|b| b.as_str());
             let craft_step = self.bazaar_crafting_orchestrator.step(
                 now_ms,
                 prompt_text,
@@ -927,7 +966,15 @@ impl AutonomousGameEngine {
                 self.was_in_combat = false;
                 self.encounters_completed += 1;
                 let _ = self.combat_orchestrator.step(
-                    now_ms, false, visual.health_ratio, None, None, None, None, &self.supervisor, verified,
+                    now_ms,
+                    false,
+                    visual.health_ratio,
+                    None,
+                    None,
+                    None,
+                    None,
+                    &self.supervisor,
+                    verified,
                 );
             }
             if self.dialogue_sm.state != DialogueState::Idle {
@@ -935,10 +982,7 @@ impl AutonomousGameEngine {
             }
             events.extend(self.nav_orchestrator.cancel());
             self.state = EngineState::GardeningMaintenance;
-            let prompt_text = visual
-                .prompt_text
-                .as_ref()
-                .map(|b| b.as_str());
+            let prompt_text = visual.prompt_text.as_ref().map(|b| b.as_str());
             let current_energy = self.cantrip_energy().0;
             let garden_step = self.gardening_orchestrator.step(
                 now_ms,
@@ -960,7 +1004,15 @@ impl AutonomousGameEngine {
                 self.was_in_combat = false;
                 self.encounters_completed += 1;
                 let _ = self.combat_orchestrator.step(
-                    now_ms, false, visual.health_ratio, None, None, None, None, &self.supervisor, verified,
+                    now_ms,
+                    false,
+                    visual.health_ratio,
+                    None,
+                    None,
+                    None,
+                    None,
+                    &self.supervisor,
+                    verified,
                 );
             }
             if self.dialogue_sm.state != DialogueState::Idle {
@@ -968,10 +1020,7 @@ impl AutonomousGameEngine {
             }
             events.extend(self.nav_orchestrator.cancel());
             self.state = EngineState::CastleHousingPlot;
-            let prompt_text = visual
-                .prompt_text
-                .as_ref()
-                .map(|b| b.as_str());
+            let prompt_text = visual.prompt_text.as_ref().map(|b| b.as_str());
             let current_energy = self.cantrip_energy().0;
             let house_step = self.housing_engine.step(
                 now_ms,
@@ -994,7 +1043,15 @@ impl AutonomousGameEngine {
                 self.was_in_combat = false;
                 self.encounters_completed += 1;
                 let _ = self.combat_orchestrator.step(
-                    now_ms, false, visual.health_ratio, None, None, None, None, &self.supervisor, verified,
+                    now_ms,
+                    false,
+                    visual.health_ratio,
+                    None,
+                    None,
+                    None,
+                    None,
+                    &self.supervisor,
+                    verified,
                 );
             }
             if self.dialogue_sm.state != DialogueState::Idle {
@@ -1002,10 +1059,7 @@ impl AutonomousGameEngine {
             }
             events.extend(self.nav_orchestrator.cancel());
             self.state = EngineState::CastleMagicEstate;
-            let prompt_text = visual
-                .prompt_text
-                .as_ref()
-                .map(|b| b.as_str());
+            let prompt_text = visual.prompt_text.as_ref().map(|b| b.as_str());
             let player_pos = current_pose.map(|p| (p.x, p.y, 0.0));
             let magic_step = self.castle_magic_orchestrator.step(
                 now_ms,
@@ -1020,32 +1074,34 @@ impl AutonomousGameEngine {
                 crown_purchase_blocked = true;
             }
             castle_magic_step_output = Some(magic_step);
-        } else if let Some(sub_res) = if !crown_purchase_blocked && !self.subsystem_registry.is_empty() {
-            let ctx = PerceptionContext {
-                now_ms,
-                player_pose: current_pose,
-                prompt_text: visual.prompt_text.as_ref().map(|b| b.as_str()),
-                in_combat: visual.in_combat,
-                is_loading: visual.is_loading,
-                health_ratio: visual.health_ratio,
-                mana_ratio: visual.mana_ratio,
-                current_energy: self.cantrip_energy().0,
-                // VisualReflexInput has no qualified combat-fact source yet; adapters must not
-                // fabricate pips, hand, player or enemies from visual-only observations.
-                combat_pips: None,
-                combat_hand: None,
-                combat_player: None,
-                combat_enemies: None,
-                verified,
-            };
-            self.subsystem_registry.step_highest_priority(
-                &ctx,
-                &self.supervisor,
-                &mut self.safety_veto,
-            )
-        } else {
-            None
-        } {
+        } else if let Some(sub_res) =
+            if !crown_purchase_blocked && !self.subsystem_registry.is_empty() {
+                let ctx = PerceptionContext {
+                    now_ms,
+                    player_pose: current_pose,
+                    prompt_text: visual.prompt_text.as_ref().map(|b| b.as_str()),
+                    in_combat: visual.in_combat,
+                    is_loading: visual.is_loading,
+                    health_ratio: visual.health_ratio,
+                    mana_ratio: visual.mana_ratio,
+                    current_energy: self.cantrip_energy().0,
+                    // VisualReflexInput has no qualified combat-fact source yet; adapters must not
+                    // fabricate pips, hand, player or enemies from visual-only observations.
+                    combat_pips: None,
+                    combat_hand: None,
+                    combat_player: None,
+                    combat_enemies: None,
+                    verified,
+                };
+                self.subsystem_registry.step_highest_priority(
+                    &ctx,
+                    &self.supervisor,
+                    &mut self.safety_veto,
+                )
+            } else {
+                None
+            }
+        {
             if sub_res.telemetry.subsystem_name == "safety_veto" {
                 crown_purchase_blocked = true;
             }
@@ -1056,7 +1112,15 @@ impl AutonomousGameEngine {
                 self.was_in_combat = false;
                 self.encounters_completed += 1;
                 let _ = self.combat_orchestrator.step(
-                    now_ms, false, visual.health_ratio, None, None, None, None, &self.supervisor, verified,
+                    now_ms,
+                    false,
+                    visual.health_ratio,
+                    None,
+                    None,
+                    None,
+                    None,
+                    &self.supervisor,
+                    verified,
                 );
             }
 
@@ -1081,7 +1145,10 @@ impl AutonomousGameEngine {
                 if let Some(WorldInteractKind::CrownShopPurchase { .. }) = kind {
                     crown_purchase_blocked = true;
                     events.extend(prompt_events);
-                } else if let Some(WorldInteractKind::ReagentHarvest { .. } | WorldInteractKind::WoodenChestLoot) = kind {
+                } else if let Some(
+                    WorldInteractKind::ReagentHarvest { .. } | WorldInteractKind::WoodenChestLoot,
+                ) = kind
+                {
                     events.extend(prompt_events);
                     let gather_satisfied = if let Some(ref mut oe) = self.objective_executor {
                         oe.record_interact_gathered(1)
@@ -1125,7 +1192,15 @@ impl AutonomousGameEngine {
                 self.was_in_combat = false;
                 self.encounters_completed += 1;
                 let _ = self.combat_orchestrator.step(
-                    now_ms, false, visual.health_ratio, None, None, None, None, &self.supervisor, verified,
+                    now_ms,
+                    false,
+                    visual.health_ratio,
+                    None,
+                    None,
+                    None,
+                    None,
+                    &self.supervisor,
+                    verified,
                 );
 
                 // Record mob defeat on objective executor
@@ -1169,13 +1244,17 @@ impl AutonomousGameEngine {
                 );
 
                 match recovery_action {
-                    RecoveryCycleAction::DrinkPotion { events: potion_events, .. } => {
+                    RecoveryCycleAction::DrinkPotion {
+                        events: potion_events,
+                        ..
+                    } => {
                         events.extend(self.nav_orchestrator.cancel());
                         events.extend(potion_events);
                         self.state = EngineState::VitalRecoveryGated;
                     }
                     RecoveryCycleAction::DivertToRefill { refill_route } => {
-                        self.nav_orchestrator.set_path(refill_route.waypoints.clone(), now_ms);
+                        self.nav_orchestrator
+                            .set_path(refill_route.waypoints.clone(), now_ms);
                         self.active_route = Some(refill_route);
                         self.state = EngineState::VitalRecoveryGated;
                         if let Some(pose) = current_pose {
@@ -1190,13 +1269,16 @@ impl AutonomousGameEngine {
                             events.extend(nav_step.events);
                         }
                     }
-                    RecoveryCycleAction::ExecuteRefill { events: refill_events } => {
+                    RecoveryCycleAction::ExecuteRefill {
+                        events: refill_events,
+                    } => {
                         events.extend(self.nav_orchestrator.cancel());
                         events.extend(refill_events);
                         self.state = EngineState::VitalRecoveryGated;
                     }
                     RecoveryCycleAction::ResumeQuest { restored_route } => {
-                        self.nav_orchestrator.set_path(restored_route.waypoints.clone(), now_ms);
+                        self.nav_orchestrator
+                            .set_path(restored_route.waypoints.clone(), now_ms);
                         self.active_route = Some(restored_route);
                         self.state = EngineState::FreeRoamNavigation;
                         if let Some(pose) = current_pose {
@@ -1314,17 +1396,23 @@ impl AutonomousGameEngine {
             }
         }
 
-        let dialogue_state = if self.state == EngineState::NpcDialogueInteraction || self.dialogue_sm.state != DialogueState::Idle {
+        let dialogue_state = if self.state == EngineState::NpcDialogueInteraction
+            || self.dialogue_sm.state != DialogueState::Idle
+        {
             Some(self.dialogue_sm.state.clone())
         } else {
             None
         };
 
-        let (objective_progress, objective_satisfied) = if let Some(ref oe) = self.objective_executor {
-            (Some((oe.current_count(), oe.required_count())), oe.is_satisfied())
-        } else {
-            (None, false)
-        };
+        let (objective_progress, objective_satisfied) =
+            if let Some(ref oe) = self.objective_executor {
+                (
+                    Some((oe.current_count(), oe.required_count())),
+                    oe.is_satisfied(),
+                )
+            } else {
+                (None, false)
+            };
 
         EngineCycleOutput {
             state: self.state,
@@ -1347,7 +1435,10 @@ impl AutonomousGameEngine {
             available_potions: self.vitals_recovery.available_potions(),
             is_vitals_recovering: self.vitals_recovery.is_recovering(),
             teleport_action: teleport_dispatched,
-            active_mark_zone: self.teleport_gatekeeper.active_mark().map(|m| m.zone.clone()),
+            active_mark_zone: self
+                .teleport_gatekeeper
+                .active_mark()
+                .map(|m| m.zone.clone()),
             active_deck_profile: self.deck_manager.active_profile_tag(),
             sideboard_tc_count: self.quiver.total_cards(),
             tc_demand,
@@ -1543,7 +1634,9 @@ impl AutonomousGameEngine {
         if let Some(next_step) = chain.advance().cloned() {
             if self.config.deck_profile_config.auto_switch_on_quest {
                 let player_school = self.combat_orchestrator.evaluator().player_school;
-                let rec = self.deck_manager.recommend_for_quest(&next_step, player_school);
+                let rec = self
+                    .deck_manager
+                    .recommend_for_quest(&next_step, player_school);
                 let _ = self.deck_manager.evaluate_and_switch(rec, false, true);
             }
             self.active_quest = Some(next_step.clone());
@@ -1597,7 +1690,9 @@ impl AutonomousGameEngine {
         is_reward: bool,
         quest_title: &str,
     ) -> (Option<&'static str>, Vec<InputEvent>) {
-        let proposal = self.dialogue_sm.on_dialogue_page(text, is_final, is_reward, quest_title);
+        let proposal = self
+            .dialogue_sm
+            .on_dialogue_page(text, is_final, is_reward, quest_title);
         let mut events = Vec::new();
         if let Some(prop) = proposal {
             match prop {
@@ -1672,7 +1767,9 @@ impl AutonomousGameEngine {
 
     #[inline]
     pub fn active_mark_zone(&self) -> Option<&str> {
-        self.teleport_gatekeeper.active_mark().map(|m| m.zone.as_str())
+        self.teleport_gatekeeper
+            .active_mark()
+            .map(|m| m.zone.as_str())
     }
 
     #[inline]
@@ -1717,12 +1814,18 @@ impl AutonomousGameEngine {
 
     #[inline]
     pub fn pet_morale(&self) -> (u32, u32) {
-        (self.pet_arbiter.pet_state.current_morale, self.pet_arbiter.pet_state.max_morale)
+        (
+            self.pet_arbiter.pet_state.current_morale,
+            self.pet_arbiter.pet_state.max_morale,
+        )
     }
 
     #[inline]
     pub fn cantrip_energy(&self) -> (u32, u32) {
-        (self.pet_arbiter.cantrip_pool.current_energy, self.pet_arbiter.cantrip_pool.max_energy)
+        (
+            self.pet_arbiter.cantrip_pool.current_energy,
+            self.pet_arbiter.cantrip_pool.max_energy,
+        )
     }
 
     pub fn start_fishing(&mut self, now_ms: f64) {
@@ -1760,7 +1863,8 @@ impl AutonomousGameEngine {
 
     pub fn start_pet_training(&mut self, current_energy: u32, now_ms: f64) {
         self.state = EngineState::PetPavilionTraining;
-        self.pet_pavilion_orchestrator.start_training(current_energy, now_ms);
+        self.pet_pavilion_orchestrator
+            .start_training(current_energy, now_ms);
     }
 
     pub fn stop_pet_training(&mut self) -> Vec<InputEvent> {
@@ -1786,7 +1890,11 @@ impl AutonomousGameEngine {
         self.pet_pavilion_orchestrator.phase()
     }
 
-    pub fn start_silver_chest(&mut self, puzzle_hint: Option<SilverChestPuzzleType>, now_ms: f64) -> Result<(), &'static str> {
+    pub fn start_silver_chest(
+        &mut self,
+        puzzle_hint: Option<SilverChestPuzzleType>,
+        now_ms: f64,
+    ) -> Result<(), &'static str> {
         self.state = EngineState::SilverChestPuzzle;
         self.silver_chest_orchestrator.start(puzzle_hint, now_ms)
     }
@@ -1870,12 +1978,16 @@ impl AutonomousGameEngine {
 
     #[inline]
     pub fn total_items_crafted(&self) -> u32 {
-        self.bazaar_crafting_orchestrator.stats().total_items_crafted
+        self.bazaar_crafting_orchestrator
+            .stats()
+            .total_items_crafted
     }
 
     #[inline]
     pub fn total_crown_speedups_blocked(&self) -> u32 {
-        self.bazaar_crafting_orchestrator.stats().total_crown_speedups_blocked
+        self.bazaar_crafting_orchestrator
+            .stats()
+            .total_crown_speedups_blocked
     }
 
     pub fn start_gardening(&mut self) {
@@ -1990,12 +2102,16 @@ impl AutonomousGameEngine {
 
     #[inline]
     pub fn total_triggers_actuated(&self) -> u32 {
-        self.castle_magic_orchestrator.stats().total_triggers_actuated
+        self.castle_magic_orchestrator
+            .stats()
+            .total_triggers_actuated
     }
 
     #[inline]
     pub fn total_tapestry_teleports(&self) -> u32 {
-        self.castle_magic_orchestrator.stats().total_tapestry_teleports
+        self.castle_magic_orchestrator
+            .stats()
+            .total_tapestry_teleports
     }
 
     /// Registers a composable `DomainSubsystem` into the engine's priority registry.
@@ -2026,22 +2142,21 @@ mod tests {
         let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 1.2);
         let viewport = InteractionViewport::new(1920, 1080);
         let scaler = NormalizedInteractionScaler::new(viewport);
-        let mut engine = AutonomousGameEngine::new(config, evaluator, scaler, OperatingMode::Normal, 12345);
+        let mut engine =
+            AutonomousGameEngine::new(config, evaluator, scaler, OperatingMode::Normal, 12345);
         engine.supervisor_mut().start(0.0);
         engine
     }
 
     fn sample_cards() -> Vec<CombatCardCandidate> {
-        vec![
-            CombatCardCandidate::new(
-                0,
-                "Firecat",
-                MagicSchool::Fire,
-                1,
-                SpellCardType::DamageSingle,
-            )
-            .with_damage(100.0),
-        ]
+        vec![CombatCardCandidate::new(
+            0,
+            "Firecat",
+            MagicSchool::Fire,
+            1,
+            SpellCardType::DamageSingle,
+        )
+        .with_damage(100.0)]
     }
 
     fn sample_player() -> CombatantState {
@@ -2049,7 +2164,12 @@ mod tests {
     }
 
     fn sample_enemies() -> Vec<CombatantState> {
-        vec![CombatantState::new(0, "Gobbler Scout", MagicSchool::Ice, 150.0)]
+        vec![CombatantState::new(
+            0,
+            "Gobbler Scout",
+            MagicSchool::Ice,
+            150.0,
+        )]
     }
 
     #[test]
@@ -2072,7 +2192,17 @@ mod tests {
         let visual = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
 
         let out = engine.step(
-            0.0, visual, Some(&pose), &[], None, None, None, None, true, false, true,
+            0.0,
+            visual,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
         );
 
         assert_eq!(out.state, EngineState::FreeRoamNavigation);
@@ -2092,24 +2222,57 @@ mod tests {
         // Tick 1: Free roam
         let visual_roam = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
         let out1 = engine.step(
-            0.0, visual_roam, Some(&pose), &[], None, None, None, None, true, false, true,
+            0.0,
+            visual_roam,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
         );
         assert_eq!(out1.state, EngineState::FreeRoamNavigation);
 
         // Tick 2: Duel circle joined! (in_combat = true)
         let visual_combat = VisualReflexInput::new(true, false, true, Some(1.0), Some(1.0));
         let out2 = engine.step(
-            50.0, visual_combat, Some(&pose), &[], None, None, None, None, true, false, true,
+            50.0,
+            visual_combat,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
         );
         assert_eq!(out2.state, EngineState::TurnBasedCombat);
         assert!(out2.in_combat);
         // Navigation keys should have been cancelled/released
-        assert!(out2.events.iter().any(|e| matches!(e, InputEvent::KeyUp { .. })));
+        assert!(out2
+            .events
+            .iter()
+            .any(|e| matches!(e, InputEvent::KeyUp { .. })));
 
         // Tick 3: Combat completes -> returns to roam
         let visual_after = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
         let out3 = engine.step(
-            5000.0, visual_after, Some(&pose), &[], None, None, None, None, true, false, true,
+            5000.0,
+            visual_after,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
         );
         assert_eq!(out3.state, EngineState::FreeRoamNavigation);
         assert_eq!(engine.encounters_completed(), 1);
@@ -2123,7 +2286,17 @@ mod tests {
         let visual_loading = VisualReflexInput::new(false, true, true, Some(1.0), Some(1.0));
 
         let out = engine.step(
-            0.0, visual_loading, Some(&pose), &[], None, None, None, None, true, false, true,
+            0.0,
+            visual_loading,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
         );
         assert_eq!(out.state, EngineState::SupervisorPaused);
         assert!(out.is_loading);
@@ -2142,7 +2315,17 @@ mod tests {
         let visual_low = VisualReflexInput::new(false, false, true, Some(0.15), Some(1.0));
 
         let out = engine.step(
-            0.0, visual_low, Some(&pose), &[], None, None, None, None, true, false, true,
+            0.0,
+            visual_low,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
         );
         assert_eq!(out.state, EngineState::VitalRecoveryGated);
     }
@@ -2159,26 +2342,66 @@ mod tests {
 
         // Step 1: Enters combat -> WaitingForTurn
         let out1 = engine.step(
-            0.0, visual_combat, None, &[], Some(&pips), Some(&cards), Some(&player), Some(&enemies), true, false, true,
+            0.0,
+            visual_combat,
+            None,
+            &[],
+            Some(&pips),
+            Some(&cards),
+            Some(&player),
+            Some(&enemies),
+            true,
+            false,
+            true,
         );
         assert_eq!(out1.state, EngineState::TurnBasedCombat);
         assert_eq!(out1.combat_round, 1);
 
         // Step 2: Advances past turn stabilization delay (500ms) -> transitions to TurnReady
         let out2 = engine.step(
-            600.0, visual_combat, None, &[], Some(&pips), Some(&cards), Some(&player), Some(&enemies), true, false, true,
+            600.0,
+            visual_combat,
+            None,
+            &[],
+            Some(&pips),
+            Some(&cards),
+            Some(&player),
+            Some(&enemies),
+            true,
+            false,
+            true,
         );
         assert_eq!(out2.state, EngineState::TurnBasedCombat);
 
         // Step 3: Turn ready -> Evaluates hand and prepares cast actuation
         let out3 = engine.step(
-            650.0, visual_combat, None, &[], Some(&pips), Some(&cards), Some(&player), Some(&enemies), true, false, true,
+            650.0,
+            visual_combat,
+            None,
+            &[],
+            Some(&pips),
+            Some(&cards),
+            Some(&player),
+            Some(&enemies),
+            true,
+            false,
+            true,
         );
         assert_eq!(out3.state, EngineState::TurnBasedCombat);
 
         // Step 4: Actuation step -> TrajectoryStreamer emits mouse drag events
         let out4 = engine.step(
-            700.0, visual_combat, None, &[], Some(&pips), Some(&cards), Some(&player), Some(&enemies), true, false, true,
+            700.0,
+            visual_combat,
+            None,
+            &[],
+            Some(&pips),
+            Some(&cards),
+            Some(&player),
+            Some(&enemies),
+            true,
+            false,
+            true,
         );
         assert_eq!(out4.state, EngineState::TurnBasedCombat);
         assert!(!out4.events.is_empty());
@@ -2194,7 +2417,8 @@ mod tests {
         let mut engine = setup_test_engine();
 
         // Attach Spellbook folio with an interlock card that pauses when combat starts
-        let mut card = SpellbookCard::new("c_pause", "Combat Safety Pause", 0, 100, CardSchool::Myth);
+        let mut card =
+            SpellbookCard::new("c_pause", "Combat Safety Pause", 0, 100, CardSchool::Myth);
         let rung = LadderRung::new(0, "Pause on Combat")
             .with_contact(LadderContact::Xic {
                 tag: TAG_SYS_IN_COMBAT.into(),
@@ -2211,16 +2435,42 @@ mod tests {
         let visual_safe = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
         let pose = Pose2D::new(0.0, 0.0, 0.0);
         let out1 = engine.step(
-            100.0, visual_safe, Some(&pose), &[], None, None, None, None, true, false, true,
+            100.0,
+            visual_safe,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
         );
-        assert_eq!(out1.interlock_decision.as_ref().map(|d| d.force_pause), Some(false));
+        assert_eq!(
+            out1.interlock_decision.as_ref().map(|d| d.force_pause),
+            Some(false)
+        );
 
         // When combat begins, ladder interlock fires CMD_PAUSE -> supervisor enters paused state
         let visual_combat = VisualReflexInput::new(true, false, true, Some(1.0), Some(1.0));
         let out2 = engine.step(
-            200.0, visual_combat, None, &[], None, None, None, None, true, false, true,
+            200.0,
+            visual_combat,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
         );
-        assert_eq!(out2.interlock_decision.as_ref().map(|d| d.force_pause), Some(true));
+        assert_eq!(
+            out2.interlock_decision.as_ref().map(|d| d.force_pause),
+            Some(true)
+        );
         assert_eq!(out2.state, EngineState::SupervisorPaused);
     }
 
@@ -2248,22 +2498,48 @@ mod tests {
             .with_dialogue(true, false);
 
         let out1 = engine.step(
-            50.0, visual_prompt, Some(&pose), &[], None, None, None, None, true, false, true,
+            50.0,
+            visual_prompt,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
         );
         assert_eq!(out1.state, EngineState::NpcDialogueInteraction);
         // Emitted 'X' interact key pulse (0x58)
-        assert!(out1.events.iter().any(|e| matches!(e, InputEvent::KeyDown { key_code: 0x58 })));
+        assert!(out1
+            .events
+            .iter()
+            .any(|e| matches!(e, InputEvent::KeyDown { key_code: 0x58 })));
 
         // 3. Dialogue opens (in_dialogue = true)
         let visual_dialogue = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0))
             .with_dialogue(false, true);
 
         let out2 = engine.step(
-            150.0, visual_dialogue, Some(&pose), &[], None, None, None, None, true, false, true,
+            150.0,
+            visual_dialogue,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
         );
         assert_eq!(out2.state, EngineState::NpcDialogueInteraction);
         // Spacebar pulse emitted to advance dialogue (0x20)
-        assert!(out2.events.iter().any(|e| matches!(e, InputEvent::KeyDown { key_code: 0x20 })));
+        assert!(out2
+            .events
+            .iter()
+            .any(|e| matches!(e, InputEvent::KeyDown { key_code: 0x20 })));
 
         // 4. Step dialogue page using helper
         let (proposal, evs) = engine.on_dialogue_page(
@@ -2278,7 +2554,17 @@ mod tests {
         // 5. Dialogue closes: return to free-roam navigation
         let visual_roam = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
         let out3 = engine.step(
-            300.0, visual_roam, Some(&pose), &[], None, None, None, None, true, false, true,
+            300.0,
+            visual_roam,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
         );
         assert_eq!(out3.state, EngineState::FreeRoamNavigation);
         assert_eq!(engine.dialogue_state(), &DialogueState::Idle);
@@ -2302,7 +2588,9 @@ mod tests {
         assert_eq!(engine.nav_orchestrator().waypoints().len(), 1);
 
         // 2. Simulate NPC dialogue interaction with Ambrose and finish dialogue
-        engine.dialogue_machine_mut().on_prompt_detected("Press X to Talk");
+        engine
+            .dialogue_machine_mut()
+            .on_prompt_detected("Press X to Talk");
         let _ = engine.dialogue_machine_mut().dispatch_interact();
         let _ = engine.on_dialogue_page(
             "Greetings! Go speak with Bartleby the Grandfather Tree in Ravenwood.",
@@ -2313,10 +2601,14 @@ mod tests {
         engine.finish_dialogue();
 
         // 3. Dialogue finish should automatically advance chain to step 2: Bartleby in Ravenwood
-        let active_quest = engine.active_quest().expect("Active quest should be present");
+        let active_quest = engine
+            .active_quest()
+            .expect("Active quest should be present");
         assert_eq!(active_quest.target_entity_or_landmark, "Bartleby");
 
-        let route = engine.active_route().expect("Active route should be synthesized");
+        let route = engine
+            .active_route()
+            .expect("Active route should be synthesized");
         assert_eq!(route.destination_zone, crate::quest_domain::ZONE_RAVENWOOD);
         assert_eq!(
             route.zone_hops,
@@ -2331,10 +2623,17 @@ mod tests {
         engine.finish_dialogue();
 
         // 5. Chain advances to step 3: return to Ambrose in HeadmasterOffice
-        let final_step = engine.active_quest().expect("Turn-in step should be present");
+        let final_step = engine
+            .active_quest()
+            .expect("Turn-in step should be present");
         assert_eq!(final_step.target_entity_or_landmark, "Merle Ambrose");
-        let return_route = engine.active_route().expect("Return route should be synthesized");
-        assert_eq!(return_route.destination_zone, crate::quest_domain::ZONE_HEADMASTER_OFFICE);
+        let return_route = engine
+            .active_route()
+            .expect("Return route should be synthesized");
+        assert_eq!(
+            return_route.destination_zone,
+            crate::quest_domain::ZONE_HEADMASTER_OFFICE
+        );
         assert_eq!(
             return_route.zone_hops,
             vec!["travel_ravenwood_to_commons", "travel_commons_to_office"]
@@ -2379,21 +2678,96 @@ mod tests {
         let pose = Pose2D::new(120.0, 150.0, 0.0);
 
         // Encounter 1: Defeat 1 Lost Soul
-        let _ = engine.step(10.0, visual_combat, Some(&pose), &[], None, None, None, None, true, false, true);
-        let out1 = engine.step(50.0, visual_roam, Some(&pose), &[], None, None, None, None, true, false, true);
+        let _ = engine.step(
+            10.0,
+            visual_combat,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
+        let out1 = engine.step(
+            50.0,
+            visual_roam,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(out1.objective_progress, Some((1, 3)));
         assert!(!out1.objective_satisfied);
-        assert_eq!(engine.active_quest().unwrap().target_entity_or_landmark, "Lost Souls");
+        assert_eq!(
+            engine.active_quest().unwrap().target_entity_or_landmark,
+            "Lost Souls"
+        );
 
         // Encounter 2: Defeat second Lost Soul
-        let _ = engine.step(100.0, visual_combat, Some(&pose), &[], None, None, None, None, true, false, true);
-        let out2 = engine.step(150.0, visual_roam, Some(&pose), &[], None, None, None, None, true, false, true);
+        let _ = engine.step(
+            100.0,
+            visual_combat,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
+        let out2 = engine.step(
+            150.0,
+            visual_roam,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(out2.objective_progress, Some((2, 3)));
         assert!(!out2.objective_satisfied);
 
         // Encounter 3: Defeat third Lost Soul -> Satisfies objective and advances chain!
-        let _ = engine.step(200.0, visual_combat, Some(&pose), &[], None, None, None, None, true, false, true);
-        let out3 = engine.step(250.0, visual_roam, Some(&pose), &[], None, None, None, None, true, false, true);
+        let _ = engine.step(
+            200.0,
+            visual_combat,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
+        let out3 = engine.step(
+            250.0,
+            visual_roam,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(out3.state, EngineState::FreeRoamNavigation);
 
         // Automatically advanced to Step 3: Talk to Private Stillson
@@ -2401,7 +2775,9 @@ mod tests {
             engine.active_quest().unwrap().target_entity_or_landmark,
             "Private Stillson"
         );
-        let route = engine.active_route().expect("Route to Stillson should be planned");
+        let route = engine
+            .active_route()
+            .expect("Route to Stillson should be planned");
         assert_eq!(route.target_anchor_name, "Private Stillson");
 
         // 2. Test Landmark Exploration Proximity Advancement
@@ -2421,12 +2797,36 @@ mod tests {
 
         // Pose far from theatre
         let far_pose = Pose2D::new(0.0, 0.0, 0.0);
-        let out_far = engine.step(350.0, visual_roam, Some(&far_pose), &[], None, None, None, None, true, false, true);
+        let out_far = engine.step(
+            350.0,
+            visual_roam,
+            Some(&far_pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert!(!out_far.objective_satisfied);
 
         // Pose near theatre (arrival within 50 units)
         let near_pose = Pose2D::new(640.0, -118.0, 10.0);
-        let out_near = engine.step(400.0, visual_roam, Some(&near_pose), &[], None, None, None, None, true, false, true);
+        let out_near = engine.step(
+            400.0,
+            visual_roam,
+            Some(&near_pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert!(out_near.objective_satisfied);
     }
 
@@ -2444,14 +2844,28 @@ mod tests {
         .expect("Valid quest fact");
 
         let pose = Pose2D::new(0.0, 0.0, 0.0);
-        let _ = engine.load_quest_route(&quest, Some(&pose), 0.0).expect("Route loaded");
+        let _ = engine
+            .load_quest_route(&quest, Some(&pose), 0.0)
+            .expect("Route loaded");
 
         assert_eq!(engine.available_potions(), 2);
         assert!(!engine.vitals_recovery().is_recovering());
 
         // Step 1: Character suffers heavy damage (health_ratio: 0.15 < min_safe: 0.25)
         let low_health = VisualReflexInput::new(false, false, true, Some(0.15), Some(1.0));
-        let out1 = engine.step(10.0, low_health, Some(&pose), &[], None, None, None, None, true, false, true);
+        let out1 = engine.step(
+            10.0,
+            low_health,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
 
         // Gated, drank potion, 1 potion remaining
         assert_eq!(out1.state, EngineState::VitalRecoveryGated);
@@ -2461,7 +2875,19 @@ mod tests {
 
         // Step 2: Health restores above threshold (health_ratio: 0.85)
         let healthy = VisualReflexInput::new(false, false, true, Some(0.85), Some(1.0));
-        let out2 = engine.step(1500.0, healthy, Some(&pose), &[], None, None, None, None, true, false, true);
+        let out2 = engine.step(
+            1500.0,
+            healthy,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(out2.state, EngineState::FreeRoamNavigation);
         assert!(!out2.is_vitals_recovering);
 
@@ -2469,32 +2895,80 @@ mod tests {
         engine.set_available_potions(0);
         assert_eq!(engine.available_potions(), 0);
 
-        let out3 = engine.step(2000.0, low_health, Some(&pose), &[], None, None, None, None, true, false, true);
+        let out3 = engine.step(
+            2000.0,
+            low_health,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(out3.state, EngineState::VitalRecoveryGated);
         assert!(out3.is_vitals_recovering);
         // Engine should have diverted to Commons Potion Vendor
-        let current_target = engine.active_route().expect("Refill route active").target_anchor_name.clone();
+        let current_target = engine
+            .active_route()
+            .expect("Refill route active")
+            .target_anchor_name
+            .clone();
         assert!(
-            current_target.contains("Vendor") || current_target.contains("Fountain") || current_target.contains("Potion"),
+            current_target.contains("Vendor")
+                || current_target.contains("Fountain")
+                || current_target.contains("Potion"),
             "Expected vendor/fountain target, got: {}",
             current_target
         );
 
         // Step 4: Arrive at vendor coordinates (Commons Potion Vendor is at 120.0, -80.0)
         let vendor_pose = Pose2D::new(120.0, -80.0, 0.0);
-        let out4 = engine.step(3000.0, low_health, Some(&vendor_pose), &[], None, None, None, None, true, false, true);
+        let out4 = engine.step(
+            3000.0,
+            low_health,
+            Some(&vendor_pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(out4.state, EngineState::VitalRecoveryGated);
         // Step 4.1: Interact key ('X') emitted for refill
-        assert!(out4.events.iter().any(|e| matches!(e, InputEvent::KeyDown { key_code: 0x58 })));
+        assert!(out4
+            .events
+            .iter()
+            .any(|e| matches!(e, InputEvent::KeyDown { key_code: 0x58 })));
 
         // Step 5: Vitals restore after purchase, engine resumes original Artur Wethersfield quest route
-        let out5 = engine.step(4000.0, healthy, Some(&vendor_pose), &[], None, None, None, None, true, false, true);
+        let out5 = engine.step(
+            4000.0,
+            healthy,
+            Some(&vendor_pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(out5.state, EngineState::FreeRoamNavigation);
         assert!(!out5.is_vitals_recovering);
         assert_eq!(engine.available_potions(), 2);
         assert_eq!(engine.vitals_recovery().refills_completed(), 1);
         assert_eq!(
-            engine.active_route().expect("Restored route").target_anchor_name,
+            engine
+                .active_route()
+                .expect("Restored route")
+                .target_anchor_name,
             "Artur Wethersfield"
         );
     }
@@ -2518,14 +2992,32 @@ mod tests {
             .expect("Fast travel route planned");
 
         assert_eq!(route.zone_hops[0], "fast_travel_recall_to_commons");
-        assert_eq!(engine.current_zone(), crate::quest_domain::ZONE_TRITON_AVENUE);
+        assert_eq!(
+            engine.current_zone(),
+            crate::quest_domain::ZONE_TRITON_AVENUE
+        );
 
         // Step 1: Execute step -> detects pending fast travel and dispatches 'C' keypress
         let visual = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
-        let out = engine.step(50.0, visual, Some(&pose), &[], None, None, None, None, true, false, true);
+        let out = engine.step(
+            50.0,
+            visual,
+            Some(&pose),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
 
         assert_eq!(out.teleport_action, Some(TeleportType::RecallToCommons));
-        assert!(out.events.iter().any(|e| matches!(e, InputEvent::KeyDown { key_code: 0x43 })));
+        assert!(out
+            .events
+            .iter()
+            .any(|e| matches!(e, InputEvent::KeyDown { key_code: 0x43 })));
         assert_eq!(engine.current_zone(), crate::quest_domain::ZONE_COMMONS);
         assert_eq!(
             engine.active_route().unwrap().zone_hops,
@@ -2572,11 +3064,20 @@ mod tests {
         assert_eq!(engine.active_deck_profile(), DeckProfileTag::BossFeint);
 
         // Verify active profile candidate cards contain single-target damage spells
-        let cards = engine.deck_manager().active_profile().unwrap().to_candidate_cards();
-        assert!(cards.iter().any(|c| c.name.contains("Sunbird") || c.name.contains("Trap")));
+        let cards = engine
+            .deck_manager()
+            .active_profile()
+            .unwrap()
+            .to_candidate_cards();
+        assert!(cards
+            .iter()
+            .any(|c| c.name.contains("Sunbird") || c.name.contains("Trap")));
 
         // Block switching during combat
-        let blocked = engine.deck_manager_mut().evaluate_and_switch(DeckProfileTag::MobAoE, true, true);
+        let blocked =
+            engine
+                .deck_manager_mut()
+                .evaluate_and_switch(DeckProfileTag::MobAoE, true, true);
         assert_eq!(blocked, DeckSwapDecision::BlockedInCombat);
         assert_eq!(engine.active_deck_profile(), DeckProfileTag::BossFeint);
 
@@ -2625,7 +3126,9 @@ mod tests {
         assert_eq!(out.tc_demand, Some(TcCategory::EmergencyHeal));
 
         // Draw the emergency heal TC
-        let drawn = engine.quiver_mut().draw_card_for_demand(TcCategory::EmergencyHeal, 2);
+        let drawn = engine
+            .quiver_mut()
+            .draw_card_for_demand(TcCategory::EmergencyHeal, 2);
         assert!(drawn.is_some());
         assert_eq!(drawn.unwrap().name, "Pixie");
         assert_eq!(engine.sideboard_tc_count(), 10);
@@ -2692,7 +3195,10 @@ mod tests {
         assert_eq!(out.state, EngineState::TurnBasedCombat);
         assert!(out.pet_decision.is_some());
         match out.pet_decision.unwrap() {
-            PetWillCastDecision::CastBuff { talent_name, buff_multiplier } => {
+            PetWillCastDecision::CastBuff {
+                talent_name,
+                buff_multiplier,
+            } => {
                 assert!(talent_name.contains("Blade"));
                 assert!((buff_multiplier - 0.35).abs() < 1e-4);
             }
@@ -2710,7 +3216,10 @@ mod tests {
             1,
             200.0,
         );
-        assert!(matches!(cantrip_dec, CantripDispatchDecision::UnlockChest { .. }));
+        assert!(matches!(
+            cantrip_dec,
+            CantripDispatchDecision::UnlockChest { .. }
+        ));
         assert_eq!(engine.cantrip_energy(), (45, 50)); // 5 energy consumed
     }
 
@@ -2726,10 +3235,27 @@ mod tests {
 
         // Step 1: Arm lure (cancels navigation keys, sends hotbar '1')
         let visual = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
-        let out1 = engine.step(50.0, visual, None, &[], None, None, None, None, true, false, true);
+        let out1 = engine.step(
+            50.0,
+            visual,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(out1.state, EngineState::AcousticFishing);
-        assert_eq!(out1.fishing_phase, Some(FishingSessionPhase::AimingAndCasting));
-        assert!(out1.events.contains(&InputEvent::KeyDown { key_code: 0x31 }));
+        assert_eq!(
+            out1.fishing_phase,
+            Some(FishingSessionPhase::AimingAndCasting)
+        );
+        assert!(out1
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x31 }));
         assert!(out1.events.contains(&InputEvent::KeyUp { key_code: 0x31 }));
 
         // Stop fishing safely
@@ -2751,10 +3277,27 @@ mod tests {
 
         // Step 1: Entering kiosk sends 'X' key press
         let visual = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
-        let out1 = engine.step(50.0, visual, None, &[], None, None, None, None, true, false, true);
+        let out1 = engine.step(
+            50.0,
+            visual,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(out1.state, EngineState::PetPavilionTraining);
-        assert_eq!(out1.pet_training_phase, Some(PetTrainingPhase::EnteringKiosk));
-        assert!(out1.events.contains(&InputEvent::KeyDown { key_code: 0x58 }));
+        assert_eq!(
+            out1.pet_training_phase,
+            Some(PetTrainingPhase::EnteringKiosk)
+        );
+        assert!(out1
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x58 }));
 
         // Stop pet training safely
         let stop_events = engine.stop_pet_training();
@@ -2772,15 +3315,35 @@ mod tests {
         engine
             .start_silver_chest(Some(SilverChestPuzzleType::ShockALock), 0.0)
             .expect("Silver chest start should succeed");
-        assert_eq!(*engine.silver_chest_phase(), SilverChestPhase::InteractingWithChest);
+        assert_eq!(
+            *engine.silver_chest_phase(),
+            SilverChestPhase::InteractingWithChest
+        );
         assert_eq!(engine.state(), EngineState::SilverChestPuzzle);
 
         // Step 1: Emits interact key 'X' (0x58)
         let visual = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
-        let out1 = engine.step(150.0, visual, None, &[], None, None, None, None, true, false, true);
+        let out1 = engine.step(
+            150.0,
+            visual,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(out1.state, EngineState::SilverChestPuzzle);
-        assert_eq!(out1.silver_chest_phase, Some(SilverChestPhase::InteractingWithChest));
-        assert!(out1.events.contains(&InputEvent::KeyDown { key_code: 0x58 }));
+        assert_eq!(
+            out1.silver_chest_phase,
+            Some(SilverChestPhase::InteractingWithChest)
+        );
+        assert!(out1
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x58 }));
 
         // Stop silver chest safely
         let stop_events = engine.stop_silver_chest();
@@ -2796,19 +3359,52 @@ mod tests {
         // 1. Reagent harvest prompt
         let visual_reagent = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0))
             .with_prompt_text("Press X to Collect Red Mandrake");
-        let out1 = engine.step(100.0, visual_reagent, None, &[], None, None, None, None, true, false, true);
+        let out1 = engine.step(
+            100.0,
+            visual_reagent,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(engine.total_reagents_harvested(), 1);
-        assert!(matches!(out1.world_interact, Some(WorldInteractKind::ReagentHarvest { .. })));
-        assert!(out1.events.contains(&InputEvent::KeyDown { key_code: 0x58 }));
+        assert!(matches!(
+            out1.world_interact,
+            Some(WorldInteractKind::ReagentHarvest { .. })
+        ));
+        assert!(out1
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x58 }));
 
         // 2. Crown Shop purchase prompt: MUST BE HARD BLOCKED and dispatch VK_ESCAPE
         let visual_crowns = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0))
             .with_prompt_text("Buy with Crowns (500 Crowns)");
-        let out2 = engine.step(500.0, visual_crowns, None, &[], None, None, None, None, true, false, true);
+        let out2 = engine.step(
+            500.0,
+            visual_crowns,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert!(out2.crown_purchase_blocked);
         assert_eq!(engine.total_crown_purchases_blocked(), 1);
-        assert!(out2.events.contains(&InputEvent::KeyDown { key_code: 0x1B })); // VK_ESCAPE
-        assert!(!out2.events.contains(&InputEvent::KeyDown { key_code: 0x58 }));
+        assert!(out2
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x1B })); // VK_ESCAPE
+        assert!(!out2
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x58 }));
     }
 
     #[test]
@@ -2817,8 +3413,12 @@ mod tests {
         let ring = starter_novice_ring();
 
         // 1. Add reagents to orchestrator
-        engine.bazaar_crafting_orchestrator_mut().add_reagents("Cat Tail", 4);
-        engine.bazaar_crafting_orchestrator_mut().add_reagents("Stone Block", 8);
+        engine
+            .bazaar_crafting_orchestrator_mut()
+            .add_reagents("Cat Tail", 4);
+        engine
+            .bazaar_crafting_orchestrator_mut()
+            .add_reagents("Stone Block", 8);
 
         // 2. Start crafting session
         engine.start_crafting(ring.clone(), CraftingStationKind::Basic);
@@ -2826,19 +3426,50 @@ mod tests {
 
         // 3. Step execution: synthesize item
         let visual = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
-        let out1 = engine.step(100.0, visual, None, &[], None, None, None, None, true, false, true);
+        let out1 = engine.step(
+            100.0,
+            visual,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(out1.state, EngineState::BazaarAndCrafting);
-        assert_eq!(out1.bazaar_crafting_phase, Some(BazaarAndCraftingPhase::AtCraftingStation));
+        assert_eq!(
+            out1.bazaar_crafting_phase,
+            Some(BazaarAndCraftingPhase::AtCraftingStation)
+        );
         assert_eq!(engine.total_items_crafted(), 1);
-        assert!(out1.events.contains(&InputEvent::KeyDown { key_code: 0x0D }));
+        assert!(out1
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x0D }));
 
         // 4. Crown speedup prompt encountered: MUST BE HARD BLOCKED
         let visual_speedup = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0))
             .with_prompt_text("Speed up cooldown with 50 Crowns");
-        let out2 = engine.step(500.0, visual_speedup, None, &[], None, None, None, None, true, false, true);
+        let out2 = engine.step(
+            500.0,
+            visual_speedup,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert!(out2.crown_purchase_blocked);
         assert_eq!(engine.total_crown_speedups_blocked(), 1);
-        assert!(out2.events.contains(&InputEvent::KeyDown { key_code: 0x1B })); // VK_ESCAPE
+        assert!(out2
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x1B })); // VK_ESCAPE
 
         // 5. Stop crafting
         engine.stop_crafting();
@@ -2864,24 +3495,72 @@ mod tests {
 
         // 3. Step 1: Elder harvest should execute first (0 energy)
         let visual = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
-        let out1 = engine.step(100.0, visual, None, &[], None, None, None, None, true, false, true);
+        let out1 = engine.step(
+            100.0,
+            visual,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(out1.state, EngineState::GardeningMaintenance);
-        assert_eq!(out1.gardening_phase, Some(GardeningSessionPhase::HarvestingCrops));
+        assert_eq!(
+            out1.gardening_phase,
+            Some(GardeningSessionPhase::HarvestingCrops)
+        );
         assert_eq!(engine.total_elder_harvests(), 1);
-        assert!(out1.events.contains(&InputEvent::KeyDown { key_code: 0x58 })); // VK_X
+        assert!(out1
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x58 })); // VK_X
 
         // 4. Step 2: Satisfy water need (at 500ms > debounce)
-        let out2 = engine.step(500.0, visual, None, &[], None, None, None, None, true, false, true);
-        assert_eq!(out2.gardening_phase, Some(GardeningSessionPhase::SatisfyingNeeds));
+        let out2 = engine.step(
+            500.0,
+            visual,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
+        assert_eq!(
+            out2.gardening_phase,
+            Some(GardeningSessionPhase::SatisfyingNeeds)
+        );
         assert_eq!(engine.total_needs_satisfied(), 1);
-        assert!(out2.events.contains(&InputEvent::KeyDown { key_code: 0x20 })); // VK_SPACE
+        assert!(out2
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x20 })); // VK_SPACE
 
         // 5. Crown Energy Elixir prompt encountered: MUST BE HARD BLOCKED
         let visual_elixir = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0))
             .with_prompt_text("Buy Energy Elixir (250 Crowns)");
-        let out3 = engine.step(900.0, visual_elixir, None, &[], None, None, None, None, true, false, true);
+        let out3 = engine.step(
+            900.0,
+            visual_elixir,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert!(out3.crown_purchase_blocked);
-        assert!(out3.events.contains(&InputEvent::KeyDown { key_code: 0x1B })); // VK_ESCAPE
+        assert!(out3
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x1B })); // VK_ESCAPE
 
         // 6. Stop gardening
         engine.stop_gardening();
@@ -2894,7 +3573,12 @@ mod tests {
         let cp_spec = seed_couch_potatoes();
 
         // 1. Create 1 tilled plot so centroid exists and likes can be placed
-        engine.housing_engine_mut().upsert_plot(GardenPlot::new(1, PlotSize::Medium, false, (0.0, 0.0, 0.0)));
+        engine.housing_engine_mut().upsert_plot(GardenPlot::new(
+            1,
+            PlotSize::Medium,
+            false,
+            (0.0, 0.0, 0.0),
+        ));
 
         // 2. Start housing plot session with Couch Potatoes
         engine.start_housing_plot(Some(cp_spec));
@@ -2902,27 +3586,71 @@ mod tests {
 
         // 3. Step 1: Missing "Like" placement (Tropical Garden Gnome, etc.)
         let visual = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
-        let out1 = engine.step(100.0, visual, None, &[], None, None, None, None, true, false, true);
+        let out1 = engine.step(
+            100.0,
+            visual,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(out1.state, EngineState::CastleHousingPlot);
         assert_eq!(out1.housing_phase, Some(HousingSessionPhase::PlacingLikes));
         assert_eq!(engine.total_likes_placed(), 1);
-        assert!(out1.events.contains(&InputEvent::KeyDown { key_code: 0x20 })); // VK_SPACE
+        assert!(out1
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x20 })); // VK_SPACE
 
         // 4. Now add a pending grid position to till
-        engine.housing_engine_mut().add_pending_position((5.0, 5.0, 0.0));
+        engine
+            .housing_engine_mut()
+            .add_pending_position((5.0, 5.0, 0.0));
 
         // 5. Step 2: Till un-tilled plot (at 600ms > debounce)
-        let out2 = engine.step(600.0, visual, None, &[], None, None, None, None, true, false, true);
+        let out2 = engine.step(
+            600.0,
+            visual,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(out2.housing_phase, Some(HousingSessionPhase::TillingPlots));
         assert_eq!(engine.total_plots_tilled(), 1);
-        assert!(out2.events.contains(&InputEvent::KeyDown { key_code: 0x20 })); // VK_SPACE
+        assert!(out2
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x20 })); // VK_SPACE
 
         // 6. Crown housing purchase prompt encountered: MUST BE HARD BLOCKED
         let visual_crown = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0))
             .with_prompt_text("Unlock Additional Housing Slots for 500 Crowns");
-        let out3 = engine.step(1200.0, visual_crown, None, &[], None, None, None, None, true, false, true);
+        let out3 = engine.step(
+            1200.0,
+            visual_crown,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert!(out3.crown_purchase_blocked);
-        assert!(out3.events.contains(&InputEvent::KeyDown { key_code: 0x1B })); // VK_ESCAPE
+        assert!(out3
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x1B })); // VK_ESCAPE
 
         // 7. Stop housing plot session
         engine.stop_housing_plot();
@@ -2941,12 +3669,17 @@ mod tests {
             "Avalon",
             (0.0, 0.0, 0.0),
         );
-        engine.castle_magic_orchestrator_mut().add_tapestry(tapestry);
+        engine
+            .castle_magic_orchestrator_mut()
+            .add_tapestry(tapestry);
 
         // 2. Start Castle Magic session
         engine.start_castle_magic();
         assert_eq!(engine.state(), EngineState::CastleMagicEstate);
-        assert_eq!(engine.castle_magic_phase(), CastleMagicPhase::IdleMonitoring);
+        assert_eq!(
+            engine.castle_magic_phase(),
+            CastleMagicPhase::IdleMonitoring
+        );
 
         // 3. Initiate tapestry teleport
         assert!(engine
@@ -2956,21 +3689,49 @@ mod tests {
 
         // 4. Step 1: Tapestry interact pulse ('X')
         let visual = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
-        let out1 = engine.step(100.0, visual, None, &[], None, None, None, None, true, false, true);
+        let out1 = engine.step(
+            100.0,
+            visual,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert_eq!(out1.state, EngineState::CastleMagicEstate);
         assert_eq!(
             out1.castle_magic_phase,
             Some(CastleMagicPhase::AwaitingEstateZoneTransition)
         );
         assert_eq!(engine.total_tapestry_teleports(), 1);
-        assert!(out1.events.contains(&InputEvent::KeyDown { key_code: 0x58 })); // VK_X
+        assert!(out1
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x58 })); // VK_X
 
         // 5. Crown Castle Magic purchase prompt encountered: MUST BE HARD BLOCKED
         let visual_crown = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0))
             .with_prompt_text("Buy Castle Magic Spells for 500 Crowns");
-        let out2 = engine.step(500.0, visual_crown, None, &[], None, None, None, None, true, false, true);
+        let out2 = engine.step(
+            500.0,
+            visual_crown,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert!(out2.crown_purchase_blocked);
-        assert!(out2.events.contains(&InputEvent::KeyDown { key_code: 0x1B })); // VK_ESCAPE
+        assert!(out2
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x1B })); // VK_ESCAPE
 
         // 6. Confirm estate transition
         engine
@@ -3008,15 +3769,43 @@ mod tests {
         // 1. Crown prompt is globally intercepted by SafetyVetoFilter BEFORE subsystem executes
         let visual_crown = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0))
             .with_prompt_text("Buy Housing Elixir (250 Crowns)");
-        let out1 = engine.step(100.0, visual_crown, None, &[], None, None, None, None, true, false, true);
+        let out1 = engine.step(
+            100.0,
+            visual_crown,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
         assert!(out1.crown_purchase_blocked);
         assert_eq!(engine.safety_veto().stats().total_crown_vetoes, 1);
-        assert!(out1.events.contains(&InputEvent::KeyDown { key_code: 0x1B }));
+        assert!(out1
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x1B }));
 
         // 2. Normal tick dispatches through the registered DomainSubsystem
         let visual_normal = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
-        let out2 = engine.step(200.0, visual_normal, None, &[], None, None, None, None, true, false, true);
-        assert!(out2.events.contains(&InputEvent::KeyDown { key_code: 0x58 })); // VK_X
+        let out2 = engine.step(
+            200.0,
+            visual_normal,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            true,
+        );
+        assert!(out2
+            .events
+            .contains(&InputEvent::KeyDown { key_code: 0x58 })); // VK_X
         assert_eq!(engine.subsystem_telemetry()[0].actions_completed, 1);
     }
 }

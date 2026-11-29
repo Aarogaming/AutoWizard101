@@ -237,10 +237,19 @@ impl VitalsRecoveryManager {
                     self.consume_potion(now_ms)
                 } else {
                     // Potions exhausted after drinking; divert to vendor
-                    self.divert_to_vendor(now_ms, current_zone, current_pose, active_route, route_synthesizer)
+                    self.divert_to_vendor(
+                        now_ms,
+                        current_zone,
+                        current_pose,
+                        active_route,
+                        route_synthesizer,
+                    )
                 }
             }
-            RecoveryState::DivertingToRefill { previous_route, refill_route } => {
+            RecoveryState::DivertingToRefill {
+                previous_route,
+                refill_route,
+            } => {
                 // Check if character has reached Potion Vendor arrival tolerance
                 let (target_x, target_y, _) = refill_route.target_coordinates;
                 let reached_vendor = current_pose.map_or(false, |pose| {
@@ -285,7 +294,13 @@ impl VitalsRecoveryManager {
                 if self.available_potions > 0 {
                     self.consume_potion(now_ms)
                 } else {
-                    self.divert_to_vendor(now_ms, current_zone, current_pose, active_route, route_synthesizer)
+                    self.divert_to_vendor(
+                        now_ms,
+                        current_zone,
+                        current_pose,
+                        active_route,
+                        route_synthesizer,
+                    )
                 }
             }
         }
@@ -295,7 +310,9 @@ impl VitalsRecoveryManager {
         self.available_potions = self.available_potions.saturating_sub(1);
         self.potions_drunk += 1;
         self.last_potion_time_ms = now_ms;
-        self.state = RecoveryState::DrinkingPotion { start_time_ms: now_ms };
+        self.state = RecoveryState::DrinkingPotion {
+            start_time_ms: now_ms,
+        };
 
         let events = vec![
             InputEvent::KeyDown {

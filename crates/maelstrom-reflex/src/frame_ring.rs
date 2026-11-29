@@ -51,12 +51,27 @@ impl FrameRingConfig {
 /// Errors that can occur during ring buffer operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrameRingError {
-    CapacityExceeded { required: usize, capacity: usize },
-    SourceTooSmall { provided: usize, expected: usize },
-    InvalidDimensions { width: u32, height: u32 },
+    CapacityExceeded {
+        required: usize,
+        capacity: usize,
+    },
+    SourceTooSmall {
+        provided: usize,
+        expected: usize,
+    },
+    InvalidDimensions {
+        width: u32,
+        height: u32,
+    },
     RingEmpty,
-    SequenceEvicted { requested: u64, oldest_available: u64 },
-    FutureSequence { requested: u64, latest_available: u64 },
+    SequenceEvicted {
+        requested: u64,
+        oldest_available: u64,
+    },
+    FutureSequence {
+        requested: u64,
+        latest_available: u64,
+    },
     LockPoisoned,
 }
 
@@ -64,20 +79,46 @@ impl std::fmt::Display for FrameRingError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::CapacityExceeded { required, capacity } => {
-                write!(f, "Frame requires {} bytes, exceeding slot capacity of {}", required, capacity)
+                write!(
+                    f,
+                    "Frame requires {} bytes, exceeding slot capacity of {}",
+                    required, capacity
+                )
             }
             Self::SourceTooSmall { provided, expected } => {
-                write!(f, "Source buffer has {} bytes, expected at least {}", provided, expected)
+                write!(
+                    f,
+                    "Source buffer has {} bytes, expected at least {}",
+                    provided, expected
+                )
             }
             Self::InvalidDimensions { width, height } => {
-                write!(f, "Invalid frame dimensions: {}x{} (must be > 0)", width, height)
+                write!(
+                    f,
+                    "Invalid frame dimensions: {}x{} (must be > 0)",
+                    width, height
+                )
             }
             Self::RingEmpty => write!(f, "Frame ring buffer is empty"),
-            Self::SequenceEvicted { requested, oldest_available } => {
-                write!(f, "Sequence {} has been evicted (oldest available: {})", requested, oldest_available)
+            Self::SequenceEvicted {
+                requested,
+                oldest_available,
+            } => {
+                write!(
+                    f,
+                    "Sequence {} has been evicted (oldest available: {})",
+                    requested, oldest_available
+                )
             }
-            Self::FutureSequence { requested, latest_available } => {
-                write!(f, "Sequence {} has not been written yet (latest available: {})", requested, latest_available)
+            Self::FutureSequence {
+                requested,
+                latest_available,
+            } => {
+                write!(
+                    f,
+                    "Sequence {} has not been written yet (latest available: {})",
+                    requested, latest_available
+                )
             }
             Self::LockPoisoned => write!(f, "Frame slot lock poisoned"),
         }
@@ -430,8 +471,8 @@ impl SpatialFrameRing {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use maelstrom_core::{GridPane3x3, ViewFidelity};
     use crate::pane_subscription::PaneSubscription;
+    use maelstrom_core::{GridPane3x3, ViewFidelity};
 
     fn create_test_frame_data(width: u32, height: u32, seed: u8) -> Vec<u8> {
         let len = (width * height * 4) as usize;
@@ -464,7 +505,9 @@ mod tests {
         let ring = SpatialFrameRing::new(config);
 
         let data1 = create_test_frame_data(100, 100, 1);
-        let seq1 = ring.push_frame(1000, 100, 100, PixelFormat::Bgra8, &data1).unwrap();
+        let seq1 = ring
+            .push_frame(1000, 100, 100, PixelFormat::Bgra8, &data1)
+            .unwrap();
         assert_eq!(seq1, 0);
         assert_eq!(ring.total_written(), 1);
         assert!(!ring.is_empty());
@@ -488,7 +531,9 @@ mod tests {
         // Push 6 frames (0, 1, 2, 3, 4, 5) into a 3-slot ring
         for i in 0..6 {
             let data = create_test_frame_data(10, 10, i as u8);
-            let seq = ring.push_frame(i * 100, 10, 10, PixelFormat::Bgra8, &data).unwrap();
+            let seq = ring
+                .push_frame(i * 100, 10, 10, PixelFormat::Bgra8, &data)
+                .unwrap();
             assert_eq!(seq, i);
         }
 
@@ -559,11 +604,15 @@ mod tests {
             "CenterRadar",
             vec![GridPane3x3::Center, GridPane3x3::BottomCenter],
             30.0,
-            ViewFidelity::Real { width: 90, height: 90 },
+            ViewFidelity::Real {
+                width: 90,
+                height: 90,
+            },
         ));
 
         let data = create_test_frame_data(90, 90, 42);
-        ring.push_frame(100_000, 90, 90, PixelFormat::Bgra8, &data).unwrap();
+        ring.push_frame(100_000, 90, 90, PixelFormat::Bgra8, &data)
+            .unwrap();
 
         let deliveries = ring.dispatch_latest_to_broker(&mut broker).unwrap();
         assert_eq!(deliveries.len(), 2);
@@ -607,7 +656,10 @@ mod tests {
         // Invalid zero dimensions
         assert_eq!(
             ring.push_frame(0, 0, 50, PixelFormat::Bgra8, &too_short),
-            Err(FrameRingError::InvalidDimensions { width: 0, height: 50 })
+            Err(FrameRingError::InvalidDimensions {
+                width: 0,
+                height: 50
+            })
         );
     }
 }

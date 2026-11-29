@@ -429,7 +429,12 @@ mod tests {
     }
 
     fn sample_enemies() -> Vec<CombatantState> {
-        vec![CombatantState::new(0, "Gobbler Scout", MagicSchool::Ice, 150.0)]
+        vec![CombatantState::new(
+            0,
+            "Gobbler Scout",
+            MagicSchool::Ice,
+            150.0,
+        )]
     }
 
     #[test]
@@ -484,20 +489,44 @@ mod tests {
 
         // Step 1: Detect combat visual -> transitions to WaitingForTurn (round 1)
         let step1 = orchestrator.step(
-            0.0, true, Some(1.0), None, None, None, None, &supervisor, true,
+            0.0,
+            true,
+            Some(1.0),
+            None,
+            None,
+            None,
+            None,
+            &supervisor,
+            true,
         );
         assert_eq!(step1.phase, CombatSessionPhase::WaitingForTurn);
         assert_eq!(step1.round, 1);
 
         // Step 2: Elapsed time 100ms < 200ms -> still WaitingForTurn
         let step2 = orchestrator.step(
-            100.0, true, Some(1.0), None, None, None, None, &supervisor, true,
+            100.0,
+            true,
+            Some(1.0),
+            None,
+            None,
+            None,
+            None,
+            &supervisor,
+            true,
         );
         assert_eq!(step2.phase, CombatSessionPhase::WaitingForTurn);
 
         // Step 3: Elapsed time 250ms >= 200ms -> transitions to TurnReady
         let step3 = orchestrator.step(
-            250.0, true, Some(1.0), None, None, None, None, &supervisor, true,
+            250.0,
+            true,
+            Some(1.0),
+            None,
+            None,
+            None,
+            None,
+            &supervisor,
+            true,
         );
         assert_eq!(step3.phase, CombatSessionPhase::TurnReady);
     }
@@ -511,8 +540,28 @@ mod tests {
         let pips = CombatPips::new(2, 0, 0);
 
         // Advance to TurnReady
-        let _ = orchestrator.step(0.0, true, Some(1.0), None, None, None, None, &supervisor, true);
-        let _ = orchestrator.step(250.0, true, Some(1.0), None, None, None, None, &supervisor, true);
+        let _ = orchestrator.step(
+            0.0,
+            true,
+            Some(1.0),
+            None,
+            None,
+            None,
+            None,
+            &supervisor,
+            true,
+        );
+        let _ = orchestrator.step(
+            250.0,
+            true,
+            Some(1.0),
+            None,
+            None,
+            None,
+            None,
+            &supervisor,
+            true,
+        );
         assert_eq!(orchestrator.phase(), CombatSessionPhase::TurnReady);
 
         // Provide cards & pips -> Evaluator decides to cast Firecat and starts actuation
@@ -583,7 +632,17 @@ mod tests {
         let (mut orchestrator, supervisor) = setup_test_orchestrator();
 
         // Advance to WaitingForTurn
-        let _ = orchestrator.step(0.0, true, Some(1.0), None, None, None, None, &supervisor, true);
+        let _ = orchestrator.step(
+            0.0,
+            true,
+            Some(1.0),
+            None,
+            None,
+            None,
+            None,
+            &supervisor,
+            true,
+        );
 
         // Health drops to 10% (below 20% threshold)
         let step_flee = orchestrator.step(

@@ -463,7 +463,10 @@ mod tests {
     #[test]
     fn counted_battles_request_only_the_displayed_remaining_credit() {
         let supervisor = ProgressionSupervisor::default();
-        for archetype in [QuestArchetype::DefeatCount, QuestArchetype::DefeatAndCollect] {
+        for archetype in [
+            QuestArchetype::DefeatCount,
+            QuestArchetype::DefeatAndCollect,
+        ] {
             let mut ctx = ProgressionContext {
                 is_safe_from_mobs: false,
                 active_quest: Some(W101QuestFact {
@@ -483,7 +486,10 @@ mod tests {
                 ProgressionAction::EngageQuestMobs { remaining: 2, .. }
             ));
             ctx.active_quest.as_mut().unwrap().current_count = 3;
-            assert_eq!(supervisor.evaluate(&ctx).action, ProgressionAction::IdleAwaitQuest);
+            assert_eq!(
+                supervisor.evaluate(&ctx).action,
+                ProgressionAction::IdleAwaitQuest
+            );
         }
     }
 

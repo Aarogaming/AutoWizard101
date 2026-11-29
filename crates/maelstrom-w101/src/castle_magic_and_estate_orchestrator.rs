@@ -296,7 +296,11 @@ impl CastleMagicAndEstateOrchestrator {
     }
 
     /// Initiates fast-travel teleport via a registered wall tapestry.
-    pub fn start_tapestry_teleport(&mut self, tapestry_id: u64, now_ms: f64) -> Result<(), &'static str> {
+    pub fn start_tapestry_teleport(
+        &mut self,
+        tapestry_id: u64,
+        now_ms: f64,
+    ) -> Result<(), &'static str> {
         if !self.tapestries.contains_key(&tapestry_id) {
             return Err("Tapestry not registered on estate");
         }
@@ -467,7 +471,9 @@ impl CastleMagicAndEstateOrchestrator {
                     }
                 }
 
-                if should_fire && (debounce_ready || matches!(trigger, MagicTriggerType::TimerBox { .. })) {
+                if should_fire
+                    && (debounce_ready || matches!(trigger, MagicTriggerType::TimerBox { .. }))
+                {
                     item.is_active = true;
                     item.last_trigger_time_ms = now_ms;
                     self.last_action_time_ms = now_ms;
@@ -500,8 +506,7 @@ mod tests {
 
     #[test]
     fn test_proximity_trigger_evaluation_and_action_dispatch() {
-        let mut orchestrator =
-            CastleMagicAndEstateOrchestrator::new(CastleMagicConfig::default());
+        let mut orchestrator = CastleMagicAndEstateOrchestrator::new(CastleMagicConfig::default());
         orchestrator.start();
         let supervisor = setup_supervisor();
 
@@ -537,8 +542,7 @@ mod tests {
 
     #[test]
     fn test_tapestry_fast_travel_lifecycle_and_zone_transition() {
-        let mut orchestrator =
-            CastleMagicAndEstateOrchestrator::new(CastleMagicConfig::default());
+        let mut orchestrator = CastleMagicAndEstateOrchestrator::new(CastleMagicConfig::default());
         orchestrator.start();
         let supervisor = setup_supervisor();
 
@@ -577,8 +581,7 @@ mod tests {
 
     #[test]
     fn test_crown_magic_purchase_hard_exclusion() {
-        let mut orchestrator =
-            CastleMagicAndEstateOrchestrator::new(CastleMagicConfig::default());
+        let mut orchestrator = CastleMagicAndEstateOrchestrator::new(CastleMagicConfig::default());
         orchestrator.start();
         let supervisor = setup_supervisor();
 
@@ -593,8 +596,7 @@ mod tests {
 
     #[test]
     fn test_timer_box_signal_generation() {
-        let mut orchestrator =
-            CastleMagicAndEstateOrchestrator::new(CastleMagicConfig::default());
+        let mut orchestrator = CastleMagicAndEstateOrchestrator::new(CastleMagicConfig::default());
         orchestrator.start();
         let supervisor = setup_supervisor();
 
@@ -626,8 +628,7 @@ mod tests {
 
     #[test]
     fn test_supervisory_pause_releases_held_inputs() {
-        let mut orchestrator =
-            CastleMagicAndEstateOrchestrator::new(CastleMagicConfig::default());
+        let mut orchestrator = CastleMagicAndEstateOrchestrator::new(CastleMagicConfig::default());
         orchestrator.start();
         let mut supervisor = setup_supervisor();
         supervisor.stop(0.0);

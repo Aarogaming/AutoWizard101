@@ -2,8 +2,8 @@
 //! Tests end-to-end integration between CombatGeometry, Fitts's Law duration modeling,
 //! Bézier minimum-jerk trajectory generation, and WindMouse physics simulation.
 
-use maelstrom_w101::combat_geometry::CombatGeometry;
 use maelstrom_core::kinematics::*;
+use maelstrom_w101::combat_geometry::CombatGeometry;
 
 #[test]
 fn test_integration_combat_card_selection_pipeline() {

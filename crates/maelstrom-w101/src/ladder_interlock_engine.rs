@@ -155,10 +155,7 @@ impl TagDatabase {
             TAG_SYS_MANA_PCT,
             visual.mana_ratio.unwrap_or(1.0).clamp(0.0, 1.0),
         );
-        self.set_tag(
-            TAG_SYS_IN_COMBAT,
-            if visual.in_combat { 1.0 } else { 0.0 },
-        );
+        self.set_tag(TAG_SYS_IN_COMBAT, if visual.in_combat { 1.0 } else { 0.0 });
         self.set_tag(
             TAG_SYS_IS_LOADING,
             if visual.is_loading { 1.0 } else { 0.0 },
@@ -326,7 +323,8 @@ mod tests {
         let mut engine = LadderInterlockEngine::new();
 
         // Create card with emergency flee ladder logic on reverse face
-        let mut card = SpellbookCard::new("c_flee", "Emergency Flee Card", 0, 100, CardSchool::Fire);
+        let mut card =
+            SpellbookCard::new("c_flee", "Emergency Flee Card", 0, 100, CardSchool::Fire);
         let rung = LadderRung::new(0, "Combat Low Health Emergency Flee")
             .with_contact(LadderContact::Xic {
                 tag: TAG_SYS_IN_COMBAT.into(),

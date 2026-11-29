@@ -26,8 +26,8 @@ impl Default for EventBuffer {
     fn default() -> Self {
         Self {
             events: [
-                None, None, None, None, None, None, None, None,
-                None, None, None, None, None, None, None, None,
+                None, None, None, None, None, None, None, None, None, None, None, None, None, None,
+                None, None,
             ],
             len: 0,
         }
@@ -134,6 +134,8 @@ impl ObservePredicate {
 pub enum InteractFilter {
     AnyPrompt,
     Contains(String),
+    /// A full, nonempty prompt title from the card.
+    Exact(String),
 }
 
 impl InteractFilter {
@@ -143,6 +145,7 @@ impl InteractFilter {
         };
         match self {
             Self::AnyPrompt => !text.is_empty(),
+            Self::Exact(title) => !title.trim().is_empty() && text.eq_ignore_ascii_case(title),
             Self::Contains(needle) => text
                 .to_ascii_lowercase()
                 .contains(&needle.to_ascii_lowercase()),
@@ -319,7 +322,12 @@ mod tests {
         let mut veto = SafetyVetoFilter::default();
         let sup = active_supervisor();
 
-        let ev = interact.step(Some("Press X to Collect Black Lotus"), &sup, &mut veto, true);
+        let ev = interact.step(
+            Some("Press X to Collect Black Lotus"),
+            &sup,
+            &mut veto,
+            true,
+        );
         assert_eq!(interact.phase, InteractPhase::Dispatched);
         assert!(ev.contains(&InputEvent::KeyDown { key_code: 0x58 }));
     }

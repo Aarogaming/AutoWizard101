@@ -126,7 +126,11 @@ impl PetSnack {
     }
 
     /// Evaluates affinity against a pet's school and favorite snack class.
-    pub fn evaluate_affinity(&self, pet_school: MagicSchool, favorite_class: &str) -> SnackAffinity {
+    pub fn evaluate_affinity(
+        &self,
+        pet_school: MagicSchool,
+        favorite_class: &str,
+    ) -> SnackAffinity {
         let school_match = self.school == pet_school;
         let class_match = self.snack_class.eq_ignore_ascii_case(favorite_class);
 
@@ -141,7 +145,10 @@ impl PetSnack {
 
     /// Total XP gained including affinity bonus.
     pub fn total_xp(&self, pet_school: MagicSchool, favorite_class: &str) -> u32 {
-        self.base_xp + self.evaluate_affinity(pet_school, favorite_class).bonus_xp()
+        self.base_xp
+            + self
+                .evaluate_affinity(pet_school, favorite_class)
+                .bonus_xp()
     }
 }
 
@@ -362,7 +369,9 @@ impl PetPavilionOrchestrator {
 
         // 1. Supervisory Safety Interlock
         if !supervisor.may_dispatch(verified, false) {
-            if self.phase != PetTrainingPhase::Inactive && self.phase != PetTrainingPhase::EnergyExhausted {
+            if self.phase != PetTrainingPhase::Inactive
+                && self.phase != PetTrainingPhase::EnergyExhausted
+            {
                 self.phase = PetTrainingPhase::Paused;
             }
             return PetTrainingOrchestratorStep {
@@ -403,10 +412,13 @@ impl PetPavilionOrchestrator {
             }
             PetTrainingPhase::SelectingGame => {
                 if game_playing {
-                    self.transition_to(PetTrainingPhase::PlayingDanceGame {
-                        round: 1,
-                        sequence_index: 0,
-                    }, now_ms);
+                    self.transition_to(
+                        PetTrainingPhase::PlayingDanceGame {
+                            round: 1,
+                            sequence_index: 0,
+                        },
+                        now_ms,
+                    );
                 } else {
                     // Click the game select button
                     let (x, y) = self.config.game_select_button;
@@ -417,10 +429,15 @@ impl PetPavilionOrchestrator {
                     self.last_action_time_ms = now_ms;
                 }
             }
-            PetTrainingPhase::PlayingDanceGame { round, sequence_index } => {
+            PetTrainingPhase::PlayingDanceGame {
+                round,
+                sequence_index,
+            } => {
                 if snack_screen_visible {
                     self.transition_to(PetTrainingPhase::AwaitingSnackScreen, now_ms);
-                } else if !self.active_arrow_sequence.is_empty() && sequence_index < self.active_arrow_sequence.len() {
+                } else if !self.active_arrow_sequence.is_empty()
+                    && sequence_index < self.active_arrow_sequence.len()
+                {
                     let elapsed = now_ms - self.last_action_time_ms;
                     if elapsed >= self.config.arrow_playback_interval_ms {
                         let arrow = self.active_arrow_sequence[sequence_index];
@@ -455,10 +472,13 @@ impl PetPavilionOrchestrator {
                         // Advance to next round
                         let next_round = self.current_rounds_won + 1;
                         self.active_arrow_sequence.clear();
-                        self.transition_to(PetTrainingPhase::PlayingDanceGame {
-                            round: next_round,
-                            sequence_index: 0,
-                        }, now_ms);
+                        self.transition_to(
+                            PetTrainingPhase::PlayingDanceGame {
+                                round: next_round,
+                                sequence_index: 0,
+                            },
+                            now_ms,
+                        );
                     }
                     PetGameExitDecision::AvoidPickups { .. } => {
                         self.transition_to(PetTrainingPhase::AwaitingSnackScreen, now_ms);
@@ -498,7 +518,8 @@ impl PetPavilionOrchestrator {
                 // Select optimal snack conforming to policy
                 if let Some(snack_idx) = self.select_optimal_snack_index() {
                     let snack = self.snack_inventory[snack_idx].clone();
-                    let total_xp = snack.total_xp(self.config.pet_school, &self.config.favorite_snack_class);
+                    let total_xp =
+                        snack.total_xp(self.config.pet_school, &self.config.favorite_snack_class);
                     self.snack_xp_awarded = total_xp;
                     self.selected_snack = Some(snack);
 
@@ -583,7 +604,11 @@ impl PetPavilionOrchestrator {
                 continue;
             }
             // Check rank limit (mega snacks can be up to Rank 9 if allow_mega_snacks is true)
-            let effective_max_rank = if policy.allow_mega_snacks { 9 } else { policy.max_snack_rank };
+            let effective_max_rank = if policy.allow_mega_snacks {
+                9
+            } else {
+                policy.max_snack_rank
+            };
             if snack.rank > effective_max_rank {
                 continue;
             }
@@ -592,7 +617,8 @@ impl PetPavilionOrchestrator {
                 continue;
             }
 
-            let affinity = snack.evaluate_affinity(self.config.pet_school, &self.config.favorite_snack_class);
+            let affinity =
+                snack.evaluate_affinity(self.config.pet_school, &self.config.favorite_snack_class);
             let mut score = (snack.base_xp + affinity.bonus_xp()) as f64;
 
             // Priority stat bonus
@@ -671,7 +697,9 @@ mod tests {
         ]
     }
 
-    fn build_test_orchestrator(authorized_snack: bool) -> (PetPavilionOrchestrator, DispatchSupervisor) {
+    fn build_test_orchestrator(
+        authorized_snack: bool,
+    ) -> (PetPavilionOrchestrator, DispatchSupervisor) {
         let mut config = PetPavilionConfig::default();
         config.snack_policy.authorized = authorized_snack;
         let orchestrator = PetPavilionOrchestrator::new(config, starter_snacks());
@@ -716,10 +744,13 @@ mod tests {
         // Step 1: Pulses 'X' to open kiosk
         let s1 = orch.step(50.0, 50, false, false, false, &sup, true);
         assert_eq!(s1.phase, PetTrainingPhase::EnteringKiosk);
-        assert_eq!(s1.events, vec![
-            InputEvent::KeyDown { key_code: 0x58 },
-            InputEvent::KeyUp { key_code: 0x58 },
-        ]);
+        assert_eq!(
+            s1.events,
+            vec![
+                InputEvent::KeyDown { key_code: 0x58 },
+                InputEvent::KeyUp { key_code: 0x58 },
+            ]
+        );
 
         // Step 2: Kiosk open -> SelectingGame
         let s2 = orch.step(100.0, 50, true, false, false, &sup, true);
@@ -740,24 +771,33 @@ mod tests {
 
         // Arrow 1: Up (0x26)
         let s1 = orch.step(500.0, 50, true, true, false, &sup, true);
-        assert_eq!(s1.events, vec![
-            InputEvent::KeyDown { key_code: 0x26 },
-            InputEvent::KeyUp { key_code: 0x26 },
-        ]);
+        assert_eq!(
+            s1.events,
+            vec![
+                InputEvent::KeyDown { key_code: 0x26 },
+                InputEvent::KeyUp { key_code: 0x26 },
+            ]
+        );
 
         // Arrow 2: Left (0x25) after 400ms interval
         let s2 = orch.step(950.0, 50, true, true, false, &sup, true);
-        assert_eq!(s2.events, vec![
-            InputEvent::KeyDown { key_code: 0x25 },
-            InputEvent::KeyUp { key_code: 0x25 },
-        ]);
+        assert_eq!(
+            s2.events,
+            vec![
+                InputEvent::KeyDown { key_code: 0x25 },
+                InputEvent::KeyUp { key_code: 0x25 },
+            ]
+        );
 
         // Arrow 3: Right (0x27)
         let s3 = orch.step(1400.0, 50, true, true, false, &sup, true);
-        assert_eq!(s3.events, vec![
-            InputEvent::KeyDown { key_code: 0x27 },
-            InputEvent::KeyUp { key_code: 0x27 },
-        ]);
+        assert_eq!(
+            s3.events,
+            vec![
+                InputEvent::KeyDown { key_code: 0x27 },
+                InputEvent::KeyUp { key_code: 0x27 },
+            ]
+        );
 
         // Step past completion: 5 rounds reached -> ZeroWasteExit triggered (4 XP awarded)
         let s4 = orch.step(1500.0, 50, true, true, false, &sup, true);

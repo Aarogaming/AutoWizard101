@@ -11,7 +11,9 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
-use maelstrom_core::primitives::{InteractFilter, InteractPrimitive, PathTarget, SoftPathTo};
+use maelstrom_core::primitives::{
+    InteractFilter, InteractPhase, InteractPrimitive, PathTarget, SoftPathTo,
+};
 use maelstrom_core::safety_veto::{SafetyVetoFilter, SafetyVetoOutcome};
 use maelstrom_core::steering::Pose2D;
 use maelstrom_core::InputEvent;
@@ -39,7 +41,21 @@ pub enum FarmingTargetMode {
     DungeonSigil {
         sigil_zone: String,
         sigil_coord: (f64, f64),
+        #[serde(default)]
+        sigil_name: String,
+        #[serde(default)]
+        interior_zone: String,
+        #[serde(default)]
+        wizard_id: u64,
     },
+}
+
+/// Facts verified for the current farming tick. The duel belongs to the observed local wizard.
+#[derive(Debug, Clone, Copy)]
+pub struct DungeonObservation<'a> {
+    pub zone: &'a str,
+    pub wizard_id: u64,
+    pub owned_duel_id: Option<u64>,
 }
 
 /// Outer lifecycle phase of `CombatFarmingLoop`.
@@ -100,7 +116,8 @@ pub struct CombatFarmingLoop {
     max_battles: Option<u32>,
     phase: CombatFarmingPhase,
     soft_path: SoftPathTo,
-    sigil_interact: InteractPrimitive,
+    sigil_interact: Option<InteractPrimitive>,
+    bound_duel: Option<u64>,
     combat: CombatSessionOrchestrator,
     vitals: VitalsRecoveryManager,
     route_synthesizer: QuestRouteSynthesizer,
@@ -132,12 +149,19 @@ impl CombatFarmingLoop {
                 tolerance: 2.5,
             },
         };
+        let sigil_interact = match &target_mode {
+            FarmingTargetMode::DungeonSigil { sigil_name, .. } => Some(InteractPrimitive::new(
+                InteractFilter::Exact(sigil_name.clone()),
+            )),
+            FarmingTargetMode::StreetMobPatrol { .. } => None,
+        };
         Self {
             target_mode,
             max_battles,
             phase: CombatFarmingPhase::Inactive,
             soft_path: SoftPathTo::new(initial_target),
-            sigil_interact: InteractPrimitive::new(InteractFilter::AnyPrompt),
+            sigil_interact,
+            bound_duel: None,
             combat,
             vitals,
             route_synthesizer: QuestRouteSynthesizer::new(),
@@ -161,6 +185,7 @@ impl CombatFarmingLoop {
 
     pub fn stop(&mut self) -> Vec<InputEvent> {
         self.phase = CombatFarmingPhase::Inactive;
+        self.reset_entry();
         self.was_in_combat = false;
         self.first_exit_sample_ms = None;
         self.soft_path.release()
@@ -212,6 +237,45 @@ impl CombatFarmingLoop {
         supervisor: &DispatchSupervisor,
         verified: bool,
     ) -> CombatFarmingStepReceipt {
+        let context = PerceptionContext {
+            now_ms,
+            player_pose: pose,
+            in_combat,
+            health_ratio,
+            mana_ratio,
+            prompt_text,
+            combat_pips: pips,
+            combat_hand: hand,
+            combat_player: player,
+            combat_enemies: enemies,
+            verified,
+            is_loading: false,
+            current_energy: 0,
+        };
+        self.step_with_dungeon_observation(&context, supervisor, None)
+    }
+
+    /// Dungeon visits require current zone and owner evidence. A visual combat flag alone cannot acquire a duel.
+    pub fn step_with_dungeon_observation(
+        &mut self,
+        context: &PerceptionContext<'_>,
+        supervisor: &DispatchSupervisor,
+        dungeon: Option<DungeonObservation<'_>>,
+    ) -> CombatFarmingStepReceipt {
+        let PerceptionContext {
+            now_ms,
+            player_pose: pose,
+            in_combat,
+            health_ratio,
+            mana_ratio,
+            prompt_text,
+            combat_pips: pips,
+            combat_hand: hand,
+            combat_player: player,
+            combat_enemies: enemies,
+            ..
+        } = *context;
+        let verified = context.verified && !context.is_loading;
         let mut events = Vec::new();
 
         if !verified || !now_ms.is_finite() {
@@ -245,6 +309,54 @@ impl CombatFarmingLoop {
             };
         }
 
+        if let FarmingTargetMode::DungeonSigil {
+            sigil_zone,
+            sigil_name,
+            interior_zone,
+            wizard_id,
+            ..
+        } = &self.target_mode
+        {
+            let Some(observed) = dungeon else {
+                return self.wait_for_observation();
+            };
+            if *wizard_id == 0
+                || observed.wizard_id != *wizard_id
+                || sigil_name.trim().is_empty()
+                || sigil_zone.is_empty()
+                || interior_zone.is_empty()
+                || sigil_zone == interior_zone
+            {
+                return self.wait_for_observation();
+            }
+            if in_combat {
+                let Some(duel) = observed.owned_duel_id.filter(|id| *id != 0) else {
+                    return self.wait_for_observation();
+                };
+                if observed.zone != interior_zone
+                    || self.bound_duel.is_some_and(|prior| prior != duel)
+                {
+                    return self.wait_for_observation();
+                }
+                self.bound_duel = Some(duel);
+            } else {
+                let waiting_at_entrance =
+                    !self.was_in_combat && self.phase == CombatFarmingPhase::ApproachingTarget;
+                let entrance_ready = observed.zone == sigil_zone
+                    && pose.is_some_and(|p| p.x.is_finite() && p.y.is_finite())
+                    && self
+                        .sigil_interact
+                        .as_ref()
+                        .is_some_and(|p| p.phase != InteractPhase::Dispatched);
+                if observed.owned_duel_id.is_some()
+                    || (observed.zone != sigil_zone && observed.zone != interior_zone)
+                    || (waiting_at_entrance && !entrance_ready)
+                {
+                    return self.wait_for_observation();
+                }
+            }
+        }
+
         // Budget a disappearance only when the flag stays clear on two increasing
         // observation ticks. The visual feed cannot identify a winner or prove a kill.
         if in_combat {
@@ -260,6 +372,7 @@ impl CombatFarmingLoop {
                 }
             }
             self.was_in_combat = false;
+            self.reset_entry();
             self.first_exit_sample_ms = None;
             self.stats.battles_exited += 1;
             let _ = self.combat.step(
@@ -415,16 +528,22 @@ impl CombatFarmingLoop {
 
         // 5. Approach Mob Patrol or Dungeon Sigil
         if self.phase == CombatFarmingPhase::ApproachingTarget {
+            if let FarmingTargetMode::DungeonSigil { sigil_zone, .. } = &self.target_mode {
+                if dungeon.is_none_or(|obs| obs.zone != sigil_zone) {
+                    return self.wait_for_observation();
+                }
+            }
+            self.soft_path.arrived = false;
             events.extend(self.soft_path.step(pose, supervisor, verified));
-            if matches!(self.target_mode, FarmingTargetMode::DungeonSigil { .. })
-                && self.soft_path.arrived
-            {
-                events.extend(self.sigil_interact.step(
-                    prompt_text,
-                    supervisor,
-                    &mut self.safety_veto,
-                    verified,
-                ));
+            if let Some(interact) = &mut self.sigil_interact {
+                if self.soft_path.arrived {
+                    events.extend(interact.step(
+                        prompt_text,
+                        supervisor,
+                        &mut self.safety_veto,
+                        verified,
+                    ));
+                }
             }
         }
 
@@ -434,6 +553,13 @@ impl CombatFarmingLoop {
             enchant_pair: None,
             combat_step: None,
             recovery_action: None,
+        }
+    }
+
+    fn reset_entry(&mut self) {
+        self.bound_duel = None;
+        if let Some(interact) = &mut self.sigil_interact {
+            interact.phase = InteractPhase::AwaitingPrompt;
         }
     }
 
@@ -470,20 +596,7 @@ impl DomainSubsystem for CombatFarmingLoop {
         ctx: &PerceptionContext<'_>,
         supervisor: &DispatchSupervisor,
     ) -> SubsystemStepResult {
-        let r = self.step(
-            ctx.now_ms,
-            ctx.player_pose,
-            ctx.in_combat,
-            ctx.health_ratio,
-            ctx.mana_ratio,
-            ctx.prompt_text,
-            ctx.combat_pips,
-            ctx.combat_hand,
-            ctx.combat_player,
-            ctx.combat_enemies,
-            supervisor,
-            ctx.verified && !ctx.is_loading,
-        );
+        let r = self.step_with_dungeon_observation(ctx, supervisor, None);
         SubsystemStepResult {
             events: r.events,
             consumed_tick: true,
@@ -553,6 +666,106 @@ mod tests {
             vitals,
         );
         (loop_eng, sup)
+    }
+
+    #[test]
+    fn named_sigil_requires_the_exterior_then_the_wizards_own_interior_duel() {
+        let (street, supervisor) = make_loop(Some(1), 1);
+        let card: serde_json::Value =
+            serde_json::from_str(include_str!("../../../games/w101/cards/twofaces-lair.json"))
+                .unwrap();
+        let settings = &card["settings"];
+        let mode = FarmingTargetMode::DungeonSigil {
+            sigil_zone: "Bastion".into(),
+            sigil_coord: (10.0, 0.0),
+            sigil_name: settings["destination"].as_str().unwrap().into(),
+            interior_zone: settings["interiorZone"].as_str().unwrap().into(),
+            wizard_id: 42,
+        };
+        let mut farm = CombatFarmingLoop::new(mode, Some(1), street.combat, street.vitals);
+        farm.start();
+        let pose = Pose2D {
+            x: 10.0,
+            y: 0.0,
+            yaw_rad: 0.0,
+        };
+        let exterior = DungeonObservation {
+            zone: "Bastion",
+            wizard_id: 42,
+            owned_duel_id: None,
+        };
+        let inside = DungeonObservation {
+            zone: "Khrysalis/Interiors/KR_Z00_TwoFaced",
+            ..exterior
+        };
+        let duel = DungeonObservation {
+            owned_duel_id: Some(7),
+            ..inside
+        };
+        let mut tick = |in_combat, prompt, facts| {
+            let context = PerceptionContext {
+                now_ms: 100.0,
+                player_pose: Some(&pose),
+                prompt_text: Some(prompt),
+                in_combat,
+                is_loading: false,
+                health_ratio: Some(1.0),
+                mana_ratio: Some(1.0),
+                current_energy: 0,
+                combat_pips: None,
+                combat_hand: None,
+                combat_player: None,
+                combat_enemies: None,
+                verified: true,
+            };
+            farm.step_with_dungeon_observation(&context, &supervisor, facts)
+        };
+        for name in ["Mini Game Sigil", "Twoface's Lair Annex"] {
+            assert!(tick(false, name, Some(exterior)).events.is_empty());
+        }
+        assert!(tick(false, "Twoface's Lair", None).events.is_empty());
+        assert_eq!(
+            tick(false, "Twoface's Lair", Some(exterior)).events,
+            [
+                InputEvent::KeyDown { key_code: 0x58 },
+                InputEvent::KeyUp { key_code: 0x58 }
+            ]
+        );
+        assert!(tick(false, "Twoface's Lair", Some(exterior))
+            .events
+            .is_empty());
+        assert!(tick(true, "", Some(inside)).combat_step.is_none());
+        assert!(tick(
+            true,
+            "",
+            Some(DungeonObservation {
+                wizard_id: 43,
+                ..duel
+            })
+        )
+        .combat_step
+        .is_none());
+        assert!(tick(
+            true,
+            "",
+            Some(DungeonObservation {
+                zone: "Bastion",
+                ..duel
+            })
+        )
+        .combat_step
+        .is_none());
+        assert!(tick(true, "", Some(duel)).combat_step.is_some());
+        assert!(tick(
+            true,
+            "",
+            Some(DungeonObservation {
+                owned_duel_id: Some(8),
+                ..duel
+            })
+        )
+        .combat_step
+        .is_none());
     }
 
     #[test]

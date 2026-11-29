@@ -158,14 +158,10 @@ impl PetCombatState {
 
     /// Pre-configured starter pet with emergency sprite heal will-cast talent.
     pub fn starter_sprite_pet() -> Self {
-        let talent = PetWillCastTalent::new(
-            "Sprite",
-            MagicSchool::Life,
-            SpellCardType::HealSelf,
-        )
-        .with_heal(240.0)
-        .with_cooldown(2)
-        .with_morale_cost(10);
+        let talent = PetWillCastTalent::new("Sprite", MagicSchool::Life, SpellCardType::HealSelf)
+            .with_heal(240.0)
+            .with_cooldown(2)
+            .with_morale_cost(10);
 
         Self::new("Daisy", 100).with_talent(talent)
     }
@@ -235,9 +231,7 @@ pub enum PetWillCastDecision {
         target_index: usize,
     },
     /// No will-cast action triggered this round.
-    Hold {
-        reason: String,
-    },
+    Hold { reason: String },
 }
 
 /// Category of out-of-combat field magic cantrip.
@@ -263,7 +257,12 @@ pub struct CantripSpell {
 }
 
 impl CantripSpell {
-    pub fn new(name: impl Into<String>, energy_cost: u32, tier: u8, category: CantripCategory) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        energy_cost: u32,
+        tier: u8,
+        category: CantripCategory,
+    ) -> Self {
         Self {
             name: name.into(),
             energy_cost,
@@ -374,20 +373,11 @@ pub enum CantripDispatchDecision {
         events: Vec<InputEvent>,
     },
     /// Cantrip rejected due to depleted cantrip energy.
-    BlockedInsufficientEnergy {
-        required: u32,
-        available: u32,
-    },
+    BlockedInsufficientEnergy { required: u32, available: u32 },
     /// Cantrip rejected because chest is outside interaction radius.
-    BlockedDistance {
-        distance: f64,
-        max_allowed: f64,
-    },
+    BlockedDistance { distance: f64, max_allowed: f64 },
     /// Cantrip rejected because multi-lock chest requires more players.
-    BlockedMultiLockMissingWizards {
-        required: u32,
-        present: u32,
-    },
+    BlockedMultiLockMissingWizards { required: u32, present: u32 },
     /// Policy configured not to interact or no chest present.
     None,
 }
@@ -476,7 +466,9 @@ impl PetAndCantripArbiter {
 
         // 3. Direct Damage Finisher: If enemy has low health and pet damage is significant
         if talent.card_type == SpellCardType::DamageSingle && talent.base_damage > 0.0 {
-            if let Some(enemy) = enemies.iter().find(|e| e.is_alive && e.current_health > 0.0 && e.current_health <= talent.base_damage * 1.5) {
+            if let Some(enemy) = enemies.iter().find(|e| {
+                e.is_alive && e.current_health > 0.0 && e.current_health <= talent.base_damage * 1.5
+            }) {
                 let _ = self.pet_state.record_will_cast(current_round);
                 return PetWillCastDecision::CastDamage {
                     talent_name: talent.name.clone(),
@@ -545,7 +537,9 @@ impl PetAndCantripArbiter {
         }
 
         // 4. Consume Energy and Emit Keypress Actuation Sequence
-        let _ = self.cantrip_pool.consume_energy(cantrip.energy_cost, now_ms);
+        let _ = self
+            .cantrip_pool
+            .consume_energy(cantrip.energy_cost, now_ms);
         let key = self.config.cantrip_menu_key_code;
 
         let events = vec![
@@ -615,7 +609,10 @@ mod tests {
         );
 
         match decision {
-            PetWillCastDecision::CastBuff { talent_name, buff_multiplier } => {
+            PetWillCastDecision::CastBuff {
+                talent_name,
+                buff_multiplier,
+            } => {
                 assert!(talent_name.contains("Blade"));
                 assert!((buff_multiplier - 0.35).abs() < 1e-4);
             }
@@ -636,7 +633,10 @@ mod tests {
         let decision = arbiter.evaluate_pet_combat_turn(1, &player, &enemies, None);
 
         match decision {
-            PetWillCastDecision::CastHeal { talent_name, heal_amount } => {
+            PetWillCastDecision::CastHeal {
+                talent_name,
+                heal_amount,
+            } => {
                 assert_eq!(talent_name, "Sprite");
                 assert_eq!(heal_amount, 240.0);
             }
@@ -659,7 +659,9 @@ mod tests {
         );
 
         match decision {
-            CantripDispatchDecision::UnlockChest { cantrip, events, .. } => {
+            CantripDispatchDecision::UnlockChest {
+                cantrip, events, ..
+            } => {
                 assert_eq!(cantrip.name, "Magic Touch");
                 assert_eq!(cantrip.energy_cost, 5);
                 assert_eq!(arbiter.cantrip_pool.current_energy, 45); // 50 - 5
@@ -684,7 +686,10 @@ mod tests {
             1,
             1000.0,
         );
-        assert!(matches!(d1, CantripDispatchDecision::BlockedDistance { .. }));
+        assert!(matches!(
+            d1,
+            CantripDispatchDecision::BlockedDistance { .. }
+        ));
 
         // Energy check failure
         let close_chest_pos = (50.0, 0.0, 0.0);
@@ -696,7 +701,10 @@ mod tests {
             1,
             2000.0,
         );
-        assert!(matches!(d2, CantripDispatchDecision::BlockedInsufficientEnergy { .. }));
+        assert!(matches!(
+            d2,
+            CantripDispatchDecision::BlockedInsufficientEnergy { .. }
+        ));
     }
 
     #[test]
@@ -710,17 +718,27 @@ mod tests {
         let d1 = arbiter.evaluate_chest_cantrip(
             player_pos,
             chest_pos,
-            &CantripChestType::ThreeLock { required_wizards: 3 },
+            &CantripChestType::ThreeLock {
+                required_wizards: 3,
+            },
             1,
             1000.0,
         );
-        assert!(matches!(d1, CantripDispatchDecision::BlockedMultiLockMissingWizards { required: 3, present: 1 }));
+        assert!(matches!(
+            d1,
+            CantripDispatchDecision::BlockedMultiLockMissingWizards {
+                required: 3,
+                present: 1
+            }
+        ));
 
         // With 3 wizards present, unlocks with Second Chance (cost 10)
         let d2 = arbiter.evaluate_chest_cantrip(
             player_pos,
             chest_pos,
-            &CantripChestType::ThreeLock { required_wizards: 3 },
+            &CantripChestType::ThreeLock {
+                required_wizards: 3,
+            },
             3,
             2000.0,
         );

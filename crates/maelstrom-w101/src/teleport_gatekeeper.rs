@@ -18,9 +18,7 @@ use serde::{Deserialize, Serialize};
 use maelstrom_core::steering::Pose2D;
 use maelstrom_core::InputEvent;
 
-use crate::quest_domain::{
-    resolve_canonical_zone, ZONE_COMMONS, ZONE_RAVENWOOD,
-};
+use crate::quest_domain::{resolve_canonical_zone, ZONE_COMMONS, ZONE_RAVENWOOD};
 
 /// Configuration settings for automated fast travel and location recall.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -412,7 +410,13 @@ mod tests {
 
         // Mark Headmaster's Office at Merle Ambrose
         let _ = gatekeeper
-            .mark_location(0.0, "WizardCity_HeadmastersOffice", pose, Some("Merle Ambrose".to_string()), Some(1.0))
+            .mark_location(
+                0.0,
+                "WizardCity_HeadmastersOffice",
+                pose,
+                Some("Merle Ambrose".to_string()),
+                Some(1.0),
+            )
             .unwrap();
 
         // While in Triton Avenue (3 hops away from Office), evaluate fast travel to Office
@@ -466,7 +470,10 @@ mod tests {
                 assert_eq!(teleport_type, TeleportType::RecallToCommons);
                 assert_eq!(target_zone, ZONE_COMMONS);
             }
-            _ => panic!("Expected ExecuteTeleport(RecallToCommons), got {:?}", decision),
+            _ => panic!(
+                "Expected ExecuteTeleport(RecallToCommons), got {:?}",
+                decision
+            ),
         }
 
         // In combat, teleport is strictly suppressed

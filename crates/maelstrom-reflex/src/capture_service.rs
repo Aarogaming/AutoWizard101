@@ -245,7 +245,9 @@ impl CaptureService {
         }
 
         self.sequence += 1;
-        let _ = self.ring.push_frame(timestamp_us, width, height, format, &buffer[..expected_len]);
+        let _ = self
+            .ring
+            .push_frame(timestamp_us, width, height, format, &buffer[..expected_len]);
         self.stats.frames_ingested += 1;
 
         let real_buffer = match request.view_selection {
@@ -259,7 +261,12 @@ impl CaptureService {
         let reduced_frame = match request.view_selection {
             CaptureViewSelection::ReducedOnly | CaptureViewSelection::RealAndReduced => {
                 self.stats.reduced_appropriations += 1;
-                Some(Self::downsample_full_2x(&buffer[..expected_len], width, height, format))
+                Some(Self::downsample_full_2x(
+                    &buffer[..expected_len],
+                    width,
+                    height,
+                    format,
+                ))
             }
             CaptureViewSelection::RealOnly | CaptureViewSelection::PanesOnly => None,
         };
@@ -285,10 +292,8 @@ impl CaptureService {
                 PaneFidelity::Reduced => slice.downsample_2x(),
             };
             let digest = Self::fnv1a_hash(&data);
-            let dirty = if let Some((_, prev)) = self
-                .last_pane_digests
-                .iter_mut()
-                .find(|(p, _)| *p == pane)
+            let dirty = if let Some((_, prev)) =
+                self.last_pane_digests.iter_mut().find(|(p, _)| *p == pane)
             {
                 let changed = *prev != digest;
                 *prev = digest;

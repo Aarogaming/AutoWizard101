@@ -52,8 +52,8 @@ impl QuestObjectiveExecutor {
         let required_count = fact.required_count.max(1);
         let current_count = fact.current_count.min(required_count);
 
-        let target_coordinates = find_spatial_anchor(&fact.target_entity_or_landmark)
-            .map(|a| (a.x, a.y, a.z));
+        let target_coordinates =
+            find_spatial_anchor(&fact.target_entity_or_landmark).map(|a| (a.x, a.y, a.z));
 
         let status = if current_count >= required_count {
             ObjectiveStatus::Satisfied
@@ -85,7 +85,10 @@ impl QuestObjectiveExecutor {
 
     #[inline]
     pub fn is_satisfied(&self) -> bool {
-        matches!(self.status, ObjectiveStatus::Satisfied | ObjectiveStatus::Completed)
+        matches!(
+            self.status,
+            ObjectiveStatus::Satisfied | ObjectiveStatus::Completed
+        )
     }
 
     #[inline]

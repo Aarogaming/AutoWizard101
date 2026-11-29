@@ -299,11 +299,7 @@ impl GlobeGaugeEstimator {
     /// Evaluates the fill ratio of a globe within a sub-pane region.
     ///
     /// Probes vertically from bottom (`v_max`) to top (`v_min`) along multiple columns.
-    pub fn estimate_fill(
-        &self,
-        slice: &PaneSlice,
-        bounds_norm: NormalizedRect,
-    ) -> GaugeReading {
+    pub fn estimate_fill(&self, slice: &PaneSlice, bounds_norm: NormalizedRect) -> GaugeReading {
         let x_start = (bounds_norm.u_min * slice.width as f32) as u32;
         let x_end = (bounds_norm.u_max * slice.width as f32).min(slice.width as f32) as u32;
         let y_start = (bounds_norm.v_min * slice.height as f32) as u32;
@@ -569,9 +565,11 @@ impl InteractPromptDetector {
         }
 
         let x_start = (self.candidate_region.u_min * slice.width as f32) as u32;
-        let x_end = (self.candidate_region.u_max * slice.width as f32).min(slice.width as f32) as u32;
+        let x_end =
+            (self.candidate_region.u_max * slice.width as f32).min(slice.width as f32) as u32;
         let y_start = (self.candidate_region.v_min * slice.height as f32) as u32;
-        let y_end = (self.candidate_region.v_max * slice.height as f32).min(slice.height as f32) as u32;
+        let y_end =
+            (self.candidate_region.v_max * slice.height as f32).min(slice.height as f32) as u32;
 
         if x_start >= x_end || y_start >= y_end {
             return InteractPromptVisualState {
@@ -867,17 +865,17 @@ impl VisualReflexEngine {
         let vitals_reading = match slice.pane {
             maelstrom_core::GridPane3x3::BottomLeft => {
                 // Health globe in BottomLeft
-                Some(self.health_gauge.estimate_fill(
-                    slice,
-                    NormalizedRect::new(0.1, 0.1, 0.9, 0.9),
-                ))
+                Some(
+                    self.health_gauge
+                        .estimate_fill(slice, NormalizedRect::new(0.1, 0.1, 0.9, 0.9)),
+                )
             }
             maelstrom_core::GridPane3x3::BottomRight => {
                 // Mana globe in BottomRight
-                Some(self.mana_gauge.estimate_fill(
-                    slice,
-                    NormalizedRect::new(0.1, 0.1, 0.9, 0.9),
-                ))
+                Some(
+                    self.mana_gauge
+                        .estimate_fill(slice, NormalizedRect::new(0.1, 0.1, 0.9, 0.9)),
+                )
             }
             _ => None,
         };
@@ -1084,12 +1082,18 @@ mod tests {
             parent_buffer: &health_buf,
         };
 
-        let reading = health_estimator.estimate_fill(&slice, NormalizedRect::new(0.0, 0.0, 1.0, 1.0));
-        assert!(reading.fill_ratio >= 0.55 && reading.fill_ratio <= 0.65, "Expected ~60% fill, got {}", reading.fill_ratio);
+        let reading =
+            health_estimator.estimate_fill(&slice, NormalizedRect::new(0.0, 0.0, 1.0, 1.0));
+        assert!(
+            reading.fill_ratio >= 0.55 && reading.fill_ratio <= 0.65,
+            "Expected ~60% fill, got {}",
+            reading.fill_ratio
+        );
         assert!(reading.confidence >= 0.8);
 
         // Mana estimator on health globe should detect near 0% fill
-        let mana_reading = mana_estimator.estimate_fill(&slice, NormalizedRect::new(0.0, 0.0, 1.0, 1.0));
+        let mana_reading =
+            mana_estimator.estimate_fill(&slice, NormalizedRect::new(0.0, 0.0, 1.0, 1.0));
         assert_eq!(mana_reading.fill_ratio, 0.0);
     }
 
@@ -1177,7 +1181,7 @@ mod tests {
             for x in 30..70 {
                 let offset = (y * 100 + x) * 4;
                 // Parchment ribbon background
-                prompt_buf[offset] = 100;     // B
+                prompt_buf[offset] = 100; // B
                 prompt_buf[offset + 1] = 160; // G
                 prompt_buf[offset + 2] = 200; // R
                 prompt_buf[offset + 3] = 255;
@@ -1187,7 +1191,7 @@ mod tests {
             for x in 35..50 {
                 let offset = (y * 100 + x) * 4;
                 // Vibrant gold badge: R=230, G=180, B=40
-                prompt_buf[offset] = 40;      // B
+                prompt_buf[offset] = 40; // B
                 prompt_buf[offset + 1] = 180; // G
                 prompt_buf[offset + 2] = 230; // R
                 prompt_buf[offset + 3] = 255;
@@ -1245,7 +1249,7 @@ mod tests {
             for x in 15..85 {
                 let offset = (y * 100 + x) * 4;
                 // Dialogue parchment: R=210, G=175, B=120
-                dlg_buf[offset] = 120;     // B
+                dlg_buf[offset] = 120; // B
                 dlg_buf[offset + 1] = 175; // G
                 dlg_buf[offset + 2] = 210; // R
                 dlg_buf[offset + 3] = 255;
@@ -1266,7 +1270,7 @@ mod tests {
         for y in 68..80 {
             for x in 72..84 {
                 let offset = (y * 100 + x) * 4;
-                dlg_buf[offset] = 50;      // B
+                dlg_buf[offset] = 50; // B
                 dlg_buf[offset + 1] = 180; // G
                 dlg_buf[offset + 2] = 220; // R
             }

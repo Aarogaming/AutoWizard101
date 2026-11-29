@@ -71,7 +71,12 @@ pub struct GardenPlot {
 }
 
 impl GardenPlot {
-    pub fn new(plot_id: u64, size: PlotSize, is_enchanted: bool, position: (f64, f64, f64)) -> Self {
+    pub fn new(
+        plot_id: u64,
+        size: PlotSize,
+        is_enchanted: bool,
+        position: (f64, f64, f64),
+    ) -> Self {
         Self {
             plot_id,
             size,
@@ -365,7 +370,10 @@ impl CastleHousingAndPlotEngine {
 
     /// Adds seeds to inventory.
     pub fn add_seeds(&mut self, seed_name: &str, count: u32) {
-        let entry = self.seed_inventory.entry(seed_name.to_string()).or_insert(0);
+        let entry = self
+            .seed_inventory
+            .entry(seed_name.to_string())
+            .or_insert(0);
         *entry = entry.saturating_add(count);
     }
 
@@ -449,10 +457,9 @@ impl CastleHousingAndPlotEngine {
                     let y = center.1 + ring_radius * angle.sin();
 
                     // Spherical Euclidean distance to AoE center
-                    let dist_3d = ((x - center.0).powi(2)
-                        + (y - center.1).powi(2)
-                        + (z - center.2).powi(2))
-                    .sqrt();
+                    let dist_3d =
+                        ((x - center.0).powi(2) + (y - center.1).powi(2) + (z - center.2).powi(2))
+                            .sqrt();
 
                     if dist_3d <= max_radius {
                         // Check spacing against all previously accepted positions on this layer
@@ -488,8 +495,7 @@ impl CastleHousingAndPlotEngine {
         let mut missing = Vec::new();
         for like_name in &seed_spec.known_likes {
             let is_present = self.housing_items.values().any(|item| {
-                item.name.eq_ignore_ascii_case(like_name)
-                    && item.is_within_aura_range((cx, cy, cz))
+                item.name.eq_ignore_ascii_case(like_name) && item.is_within_aura_range((cx, cy, cz))
             });
 
             if !is_present {
@@ -524,9 +530,7 @@ impl CastleHousingAndPlotEngine {
                 let plot_size = target_seed
                     .map(|s| s.required_plot_size)
                     .unwrap_or(PlotSize::Medium);
-                let is_enchanted = target_seed
-                    .map(|s| s.requires_enchanted)
-                    .unwrap_or(false);
+                let is_enchanted = target_seed.map(|s| s.requires_enchanted).unwrap_or(false);
 
                 return HousingActionProposal::TillPlot {
                     plot_size,
@@ -642,7 +646,12 @@ impl CastleHousingAndPlotEngine {
         let proposal = self.plan_next_action(current_energy, target_seed);
 
         match &proposal {
-            HousingActionProposal::TillPlot { plot_size, is_enchanted, position, energy_cost } => {
+            HousingActionProposal::TillPlot {
+                plot_size,
+                is_enchanted,
+                position,
+                energy_cost,
+            } => {
                 self.last_action_time_ms = now_ms;
                 self.phase = HousingSessionPhase::TillingPlots;
                 self.stats.total_energy_spent += energy_cost;
@@ -672,7 +681,12 @@ impl CastleHousingAndPlotEngine {
                     crown_blocked: false,
                 }
             }
-            HousingActionProposal::PlantSeed { seed_name, plot_id, energy_cost, .. } => {
+            HousingActionProposal::PlantSeed {
+                seed_name,
+                plot_id,
+                energy_cost,
+                ..
+            } => {
                 self.last_action_time_ms = now_ms;
                 self.phase = HousingSessionPhase::PlantingSeeds;
                 self.stats.total_energy_spent += energy_cost;
@@ -706,7 +720,10 @@ impl CastleHousingAndPlotEngine {
                     crown_blocked: false,
                 }
             }
-            HousingActionProposal::PlaceLikeItem { item_name, recommended_position } => {
+            HousingActionProposal::PlaceLikeItem {
+                item_name,
+                recommended_position,
+            } => {
                 self.last_action_time_ms = now_ms;
                 self.phase = HousingSessionPhase::PlacingLikes;
                 self.stats.total_likes_placed += 1;

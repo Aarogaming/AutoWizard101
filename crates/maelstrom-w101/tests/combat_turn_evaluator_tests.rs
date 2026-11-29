@@ -1915,6 +1915,47 @@ fn up_to_sixty_percent_setup_preserves_the_best_direct_heal_when_pip_costs_are_k
 }
 
 #[test]
+fn reserve_conflicts_use_only_shared_resources_across_spell_schools() {
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let player = CombatantState::new(4, "Wizard", MagicSchool::Fire, 500.0).with_max_health(1000.0);
+    let foes = [CombatantState::new(0, "Boss", MagicSchool::Ice, 5000.0)];
+    let setup = CombatCardCandidate::new(
+        0,
+        "Blade",
+        MagicSchool::Balance,
+        2,
+        SpellCardType::BladeSelf,
+    )
+    .with_buff(0.60);
+    let heal = CombatCardCandidate::new(1, "Heal", MagicSchool::Life, 2, SpellCardType::HealSelf)
+        .with_heal(100.0);
+    let pool = CombatPips::new(0, 0, 1)
+        .with_school_pip(MagicSchool::Balance, 1)
+        .with_school_pip(MagicSchool::Life, 1);
+    let deferred = |a, b| {
+        evaluator
+            .evaluate_all_options(&pool, &[a, b], &player, &foes)
+            .iter()
+            .any(|o| o.survival_priority == SurvivalPriority::DeferredSetup)
+    };
+    assert!(!deferred(setup.clone(), heal.clone()));
+    let mut shadow_setup = setup.clone();
+    let mut shadow_heal = heal.clone();
+    shadow_setup.shadow_pip_cost = 1;
+    shadow_heal.shadow_pip_cost = 1;
+    assert!(deferred(shadow_setup, shadow_heal));
+    let mut dedicated_setup = setup;
+    dedicated_setup.school = MagicSchool::Life;
+    dedicated_setup.pip_cost = 0;
+    let mut dedicated_heal = heal;
+    dedicated_heal.pip_cost = 0;
+    assert!(deferred(
+        dedicated_setup.with_school_pip_cost(1),
+        dedicated_heal.with_school_pip_cost(1)
+    ));
+}
+
+#[test]
 fn test_death_drain_lifesteal_beats_pure_heal_when_lethal_at_critical_hp() {
     use maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack;
 
@@ -1977,6 +2018,10 @@ fn twenty_percent_prioritizes_immediate_rescue_until_the_whole_board_can_be_fini
     let mut dragon =
         CombatCardCandidate::new(1, "Dragon", MagicSchool::Fire, 0, SpellCardType::DamageAoE)
             .with_damage(100.0);
+    dragon.periodic_damage = Some(PeriodicEffect {
+        total: 300,
+        rounds: 3,
+    });
     let foes = [
         CombatantState::new(0, "A", MagicSchool::Ice, 100.0),
         CombatantState::new(1, "B", MagicSchool::Ice, 150.0),
@@ -2022,6 +2067,37 @@ fn twenty_percent_prioritizes_immediate_rescue_until_the_whole_board_can_be_fini
     assert_eq!(
         chosen(&evaluator, 1.0, &dragon, &foes).1,
         SurvivalPriority::ImmediateHeal(40)
+    );
+}
+
+#[test]
+fn a_delayed_heal_and_periodic_damage_cannot_buy_immediate_survival() {
+    let evaluator = CombatTurnEvaluator::new(MagicSchool::Fire, 0.0);
+    let player = CombatantState::new(4, "Wizard", MagicSchool::Fire, 100.0).with_max_health(1000.0);
+    let pure = CombatCardCandidate::new(
+        0,
+        "Direct heal",
+        MagicSchool::Life,
+        0,
+        SpellCardType::HealSelf,
+    )
+    .with_heal(100.0);
+    let mut delayed = pure.clone();
+    delayed.slot_index = 1;
+    delayed.heal_amount = 1.0;
+    delayed.periodic_self_heal = Some(PeriodicEffect {
+        total: 30_000,
+        rounds: 3,
+    });
+    let enemy = CombatantState::new(1, "Enemy", MagicSchool::Ice, 100.0);
+    let ranked = evaluator.evaluate_observed_options(&[delayed, pure], &player, &[enemy]);
+    assert_eq!(
+        ranked[0].survival_priority,
+        SurvivalPriority::ImmediateHeal(100)
+    );
+    assert_eq!(
+        ranked[1].survival_priority,
+        SurvivalPriority::ImmediateHeal(1)
     );
 }
 

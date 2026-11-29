@@ -145,7 +145,10 @@ impl CardRuneToken {
                     "[Fountain Heal]".into()
                 }
             }
-            Self::CastCombatCard { card_name, pip_cost } => {
+            Self::CastCombatCard {
+                card_name,
+                pip_cost,
+            } => {
                 format!("[Cast: {card_name} ({pip_cost}p)]")
             }
             Self::SubDeckCall { deck_id } => format!("[SubDeck: {deck_id}]"),
@@ -262,7 +265,11 @@ impl LadderRung {
     }
 
     /// Evaluates rung continuity from the left power rail and computes output coil updates.
-    pub fn evaluate(&self, tags: &BTreeMap<String, f64>, delta_time_ms: f64) -> RungEvaluationResult {
+    pub fn evaluate(
+        &self,
+        tags: &BTreeMap<String, f64>,
+        delta_time_ms: f64,
+    ) -> RungEvaluationResult {
         // Series contact continuity: all contacts must evaluate to true
         let energized = self.contacts.iter().all(|c| c.evaluate(tags));
         let mut updated_tags = BTreeMap::new();
@@ -742,7 +749,11 @@ impl SpellbookFolio {
 
     /// Converts a core Maelstrom `Deck` into a multi-page `SpellbookFolio`.
     pub fn from_deck(deck: &maelstrom_core::Deck) -> Self {
-        let cards = deck.cards.iter().map(SpellbookCard::from_macro_card).collect();
+        let cards = deck
+            .cards
+            .iter()
+            .map(SpellbookCard::from_macro_card)
+            .collect();
         Self::new(cards)
     }
 
@@ -998,7 +1009,10 @@ mod tests {
         );
         assert_eq!(card.description_tokens.len(), 2);
         assert_eq!(card.ladder_rungs.len(), 1);
-        assert_eq!(card.ladder_rungs[0].comment, "Supervisory Safety & Latch Verification");
+        assert_eq!(
+            card.ladder_rungs[0].comment,
+            "Supervisory Safety & Latch Verification"
+        );
     }
 
     #[test]

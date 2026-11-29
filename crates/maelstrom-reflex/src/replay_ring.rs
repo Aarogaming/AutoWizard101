@@ -60,8 +60,14 @@ pub struct PolicyTransition {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplayError {
     BufferEmpty,
-    SequenceEvicted { requested: u64, oldest_available: u64 },
-    FutureSequence { requested: u64, latest_available: u64 },
+    SequenceEvicted {
+        requested: u64,
+        oldest_available: u64,
+    },
+    FutureSequence {
+        requested: u64,
+        latest_available: u64,
+    },
     LockPoisoned,
 }
 
@@ -305,11 +311,7 @@ impl TakeoverReplayRing {
         let available = (total - oldest) as usize;
         let sample_n = batch_size.min(available);
 
-        let mut rng_state = if seed == 0 {
-            0x853c49e6748fea9b
-        } else {
-            seed
-        };
+        let mut rng_state = if seed == 0 { 0x853c49e6748fea9b } else { seed };
         let mut out = Vec::with_capacity(sample_n);
 
         for _ in 0..sample_n {
@@ -366,7 +368,9 @@ mod tests {
                 intent.clone(),
                 obs.clone(),
                 Some(ControlAction::NoOp),
-                ControlAction::CastCard { card_id: intent.card_id },
+                ControlAction::CastCard {
+                    card_id: intent.card_id,
+                },
                 0.95,
                 InterventionReason::Autonomous,
             )
@@ -446,11 +450,56 @@ mod tests {
         let obs = ObservationFrame::default();
 
         // Record sequence: 0: Auto, 1: Auto, 2: HumanTakeover, 3: Auto, 4: SafetyHalt
-        ring.record(100, intent.clone(), obs.clone(), None, ControlAction::NoOp, 1.0, InterventionReason::Autonomous).unwrap();
-        ring.record(200, intent.clone(), obs.clone(), None, ControlAction::NoOp, 1.0, InterventionReason::Autonomous).unwrap();
-        ring.record(300, intent.clone(), obs.clone(), None, ControlAction::PassTurn, 0.4, InterventionReason::HumanTakeover).unwrap();
-        ring.record(400, intent.clone(), obs.clone(), None, ControlAction::NoOp, 1.0, InterventionReason::Autonomous).unwrap();
-        ring.record(500, intent.clone(), obs.clone(), None, ControlAction::FleeCombat, 0.2, InterventionReason::SafetyHalt).unwrap();
+        ring.record(
+            100,
+            intent.clone(),
+            obs.clone(),
+            None,
+            ControlAction::NoOp,
+            1.0,
+            InterventionReason::Autonomous,
+        )
+        .unwrap();
+        ring.record(
+            200,
+            intent.clone(),
+            obs.clone(),
+            None,
+            ControlAction::NoOp,
+            1.0,
+            InterventionReason::Autonomous,
+        )
+        .unwrap();
+        ring.record(
+            300,
+            intent.clone(),
+            obs.clone(),
+            None,
+            ControlAction::PassTurn,
+            0.4,
+            InterventionReason::HumanTakeover,
+        )
+        .unwrap();
+        ring.record(
+            400,
+            intent.clone(),
+            obs.clone(),
+            None,
+            ControlAction::NoOp,
+            1.0,
+            InterventionReason::Autonomous,
+        )
+        .unwrap();
+        ring.record(
+            500,
+            intent.clone(),
+            obs.clone(),
+            None,
+            ControlAction::FleeCombat,
+            0.2,
+            InterventionReason::SafetyHalt,
+        )
+        .unwrap();
 
         let interventions = ring.get_interventions_only();
         assert_eq!(interventions.len(), 2);
@@ -474,7 +523,16 @@ mod tests {
         let obs = ObservationFrame::default();
 
         for i in 0..15 {
-            ring.record(i * 10, intent.clone(), obs.clone(), None, ControlAction::NoOp, 1.0, InterventionReason::Autonomous).unwrap();
+            ring.record(
+                i * 10,
+                intent.clone(),
+                obs.clone(),
+                None,
+                ControlAction::NoOp,
+                1.0,
+                InterventionReason::Autonomous,
+            )
+            .unwrap();
         }
 
         let batch = ring.sample_minibatch(5, 42);

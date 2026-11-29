@@ -25,6 +25,11 @@ pub struct RoundState {
 }
 
 pub enum RoundEffect<'a> {
+    Heal {
+        target: &'a str,
+        amount: u32,
+        maximum: u32,
+    },
     Damage {
         target: &'a str,
         amount: u32,
@@ -121,9 +126,68 @@ pub fn resolve_round(
     Ok(RoundResult { state, progress })
 }
 
+/// Evaluate both possible initiative orders for one action and a hypothetical incoming
+/// loss. Losses are unattributed stress budgets; they are never canceled by defeating
+/// a particular opponent. No periodic ticks are assumed before the next observation.
+pub fn stress_action(
+    initial: &RoundState,
+    actor: &str,
+    effects: &[RoundEffect<'_>],
+    loss: u32,
+) -> Result<[RoundState; 2], RoundError> {
+    let stress = [RoundEffect::Damage {
+        target: actor,
+        amount: loss,
+    }];
+    let first = resolve_round(
+        initial,
+        actor,
+        PlayerAction::Effects(effects),
+        RoundRemainder::Supplied(&stress),
+    )?
+    .state;
+    let mut late = resolve_round(
+        initial,
+        actor,
+        PlayerAction::Effects(&stress),
+        RoundRemainder::Unknown,
+    )?
+    .state;
+    if late
+        .combatants
+        .iter()
+        .any(|p| p.id == actor && p.health.is_some_and(|hp| hp > 0))
+    {
+        apply(&mut late, effects)?;
+    }
+    late.round = late.round.checked_add(1).ok_or(RoundError::RoundOverflow)?;
+    Ok([first, late])
+}
+
 fn apply(state: &mut RoundState, effects: &[RoundEffect<'_>]) -> Result<(), RoundError> {
     for effect in effects {
         match effect {
+            RoundEffect::Heal {
+                target,
+                amount,
+                maximum,
+            } => {
+                let subject = state
+                    .combatants
+                    .iter_mut()
+                    .find(|subject| subject.id == *target)
+                    .ok_or(RoundError::UnknownTarget)?;
+                if subject.health.is_some_and(|hp| hp > *maximum) {
+                    return Err(RoundError::InvalidState);
+                }
+                subject.health = subject.health.map(|hp| {
+                    if hp == 0 {
+                        0
+                    } else {
+                        hp.saturating_add(*amount).min(*maximum)
+                    }
+                });
+            }
             RoundEffect::Damage { target, amount } => {
                 damage(&mut state.combatants, target, *amount)?
             }

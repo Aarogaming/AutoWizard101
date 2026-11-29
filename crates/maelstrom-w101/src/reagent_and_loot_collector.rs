@@ -55,7 +55,10 @@ pub fn classify_reagent(name: &str) -> (ReagentRarity, u32) {
     let lower = name.to_ascii_lowercase();
 
     if lower.contains("wooden chest") || lower == "chest" {
-        return (ReagentRarity::WoodenChest, ReagentRarity::WoodenChest.base_priority());
+        return (
+            ReagentRarity::WoodenChest,
+            ReagentRarity::WoodenChest.base_priority(),
+        );
     }
 
     // Exotic reagents
@@ -337,8 +340,12 @@ impl ReagentAndLootCollector {
         if let PurchaseGuardDecision::Blocked { .. } = self.evaluate_purchase_guard(&kind) {
             // Immediately dismiss Crown Shop dialog with VK_ESCAPE
             let dismiss_key = self.config.dismiss_key_code;
-            events.push(InputEvent::KeyDown { key_code: dismiss_key });
-            events.push(InputEvent::KeyUp { key_code: dismiss_key });
+            events.push(InputEvent::KeyDown {
+                key_code: dismiss_key,
+            });
+            events.push(InputEvent::KeyUp {
+                key_code: dismiss_key,
+            });
             return (Some(kind), events);
         }
 
@@ -361,7 +368,11 @@ impl ReagentAndLootCollector {
                 self.stats.total_reagents_harvested += 1;
 
                 let rarity_str = alloc::format!("{:?}", rarity);
-                *self.stats.harvested_by_rarity.entry(rarity_str).or_insert(0) += 1;
+                *self
+                    .stats
+                    .harvested_by_rarity
+                    .entry(rarity_str)
+                    .or_insert(0) += 1;
                 let _ = name; // Audited in telemetry
             }
             WorldInteractKind::WoodenChestLoot => {
@@ -381,12 +392,14 @@ impl ReagentAndLootCollector {
 
     /// Marks an entity ID as depleted and sets its respawn cooldown timestamp.
     pub fn mark_entity_depleted(&mut self, entity_id: u64, cooldown_ms: f64, now_ms: f64) {
-        self.depleted_entities.insert(entity_id, now_ms + cooldown_ms);
+        self.depleted_entities
+            .insert(entity_id, now_ms + cooldown_ms);
     }
 
     /// Prunes expired depleted entities.
     pub fn prune_expired_depletions(&mut self, now_ms: f64) {
-        self.depleted_entities.retain(|_, &mut expiry| now_ms < expiry);
+        self.depleted_entities
+            .retain(|_, &mut expiry| now_ms < expiry);
     }
 
     #[inline]
@@ -432,7 +445,10 @@ mod tests {
         assert_eq!(classify_reagent("Red Mandrake").0, ReagentRarity::Common);
         assert_eq!(classify_reagent("Blood Moss").0, ReagentRarity::Rare);
         assert_eq!(classify_reagent("Amber").0, ReagentRarity::Exotic);
-        assert_eq!(classify_reagent("Wooden Chest").0, ReagentRarity::WoodenChest);
+        assert_eq!(
+            classify_reagent("Wooden Chest").0,
+            ReagentRarity::WoodenChest
+        );
     }
 
     #[test]
@@ -447,7 +463,10 @@ mod tests {
         let prompt = "Buy with Crowns (150 Crowns)";
         let (kind, events) = collector.handle_interact_prompt(prompt, 100.0, &supervisor, true);
 
-        assert!(matches!(kind, Some(WorldInteractKind::CrownShopPurchase { .. })));
+        assert!(matches!(
+            kind,
+            Some(WorldInteractKind::CrownShopPurchase { .. })
+        ));
         assert_eq!(collector.total_crown_purchases_blocked(), 1);
 
         // Must dispatch VK_ESCAPE (0x1B) to close/dismiss the Crown Shop prompt
@@ -467,15 +486,23 @@ mod tests {
 
         // 1. Reagent harvest
         let prompt_reagent = "Press X to Collect Deep Mushroom";
-        let (kind, events) = collector.handle_interact_prompt(prompt_reagent, 100.0, &supervisor, true);
-        assert!(matches!(kind, Some(WorldInteractKind::ReagentHarvest { .. })));
+        let (kind, events) =
+            collector.handle_interact_prompt(prompt_reagent, 100.0, &supervisor, true);
+        assert!(matches!(
+            kind,
+            Some(WorldInteractKind::ReagentHarvest { .. })
+        ));
         assert_eq!(collector.total_reagents_harvested(), 1);
         assert!(events.contains(&InputEvent::KeyDown { key_code: 0x58 }));
 
         // 2. Wooden Chest loot (at 500ms > debounce)
         let prompt_chest = "Press X to Open Chest";
-        let (kind_chest, events_chest) = collector.handle_interact_prompt(prompt_chest, 500.0, &supervisor, true);
-        assert!(matches!(kind_chest, Some(WorldInteractKind::WoodenChestLoot)));
+        let (kind_chest, events_chest) =
+            collector.handle_interact_prompt(prompt_chest, 500.0, &supervisor, true);
+        assert!(matches!(
+            kind_chest,
+            Some(WorldInteractKind::WoodenChestLoot)
+        ));
         assert_eq!(collector.total_wooden_chests_opened(), 1);
         assert!(events_chest.contains(&InputEvent::KeyDown { key_code: 0x58 }));
     }
@@ -495,8 +522,18 @@ mod tests {
             radius: 5.0,
         }];
 
-        let safe = collector.evaluate_detour(player_pos, reagent_pos, 101, ReagentRarity::Common, &hazards, 0.0);
-        assert!(!safe, "Reagent detour must be rejected due to camping mob hazard");
+        let safe = collector.evaluate_detour(
+            player_pos,
+            reagent_pos,
+            101,
+            ReagentRarity::Common,
+            &hazards,
+            0.0,
+        );
+        assert!(
+            !safe,
+            "Reagent detour must be rejected due to camping mob hazard"
+        );
 
         // Safe mob distant from reagent
         let distant_hazards = vec![MobHazard {
@@ -504,8 +541,18 @@ mod tests {
             y: 50.0,
             radius: 5.0,
         }];
-        let safe_distant = collector.evaluate_detour(player_pos, reagent_pos, 101, ReagentRarity::Common, &distant_hazards, 0.0);
-        assert!(safe_distant, "Reagent detour should be approved when mobs are far");
+        let safe_distant = collector.evaluate_detour(
+            player_pos,
+            reagent_pos,
+            101,
+            ReagentRarity::Common,
+            &distant_hazards,
+            0.0,
+        );
+        assert!(
+            safe_distant,
+            "Reagent detour should be approved when mobs are far"
+        );
     }
 
     #[test]
@@ -517,13 +564,34 @@ mod tests {
         let reagent_pos = (10.0, 0.0, 0.0);
         let entity_id = 42;
 
-        assert!(collector.evaluate_detour(player_pos, reagent_pos, entity_id, ReagentRarity::Common, &[], 0.0));
+        assert!(collector.evaluate_detour(
+            player_pos,
+            reagent_pos,
+            entity_id,
+            ReagentRarity::Common,
+            &[],
+            0.0
+        ));
 
         // Mark depleted for 60s (until 60,000ms)
         collector.mark_entity_depleted(entity_id, 60_000.0, 0.0);
-        assert!(!collector.evaluate_detour(player_pos, reagent_pos, entity_id, ReagentRarity::Common, &[], 30_000.0));
+        assert!(!collector.evaluate_detour(
+            player_pos,
+            reagent_pos,
+            entity_id,
+            ReagentRarity::Common,
+            &[],
+            30_000.0
+        ));
 
         // After cooldown expires
-        assert!(collector.evaluate_detour(player_pos, reagent_pos, entity_id, ReagentRarity::Common, &[], 65_000.0));
+        assert!(collector.evaluate_detour(
+            player_pos,
+            reagent_pos,
+            entity_id,
+            ReagentRarity::Common,
+            &[],
+            65_000.0
+        ));
     }
 }

@@ -97,6 +97,12 @@ pub struct NavigationLegRequest {
     pub home_teleport_ready: bool,
     pub quest_arrow_active: bool,
     pub quest_arrow_heading_rad: Option<f64>,
+    /// Displayed quest counter. Arrival requires a separate observation.
+    #[serde(default)]
+    pub quest_arrow_distance: Option<u32>,
+    /// Vision candidate, clockwise from screen up, not a world heading.
+    #[serde(default)]
+    pub quest_arrow_screen_rad: Option<f64>,
     pub allow_opportunistic_collectibles: bool,
     pub nearby_collectibles: Vec<ObservedCollectibleNode>,
     pub nearby_mobs: Vec<ObservedStreetMob>,
@@ -126,6 +132,8 @@ impl Default for NavigationLegRequest {
             home_teleport_ready: true,
             quest_arrow_active: false,
             quest_arrow_heading_rad: None,
+            quest_arrow_distance: None,
+            quest_arrow_screen_rad: None,
             allow_opportunistic_collectibles: true,
             nearby_collectibles: Vec::new(),
             nearby_mobs: Vec::new(),

@@ -69,8 +69,8 @@ impl Default for DungeonInstanceContext {
             potions_available: 2,
             red_wisp_nearby: None,
             blue_wisp_nearby: None,
-            quest_arrow_active: true,
-            quest_arrow_heading_rad: Some(0.0),
+            quest_arrow_active: false,
+            quest_arrow_heading_rad: None,
         }
     }
 }

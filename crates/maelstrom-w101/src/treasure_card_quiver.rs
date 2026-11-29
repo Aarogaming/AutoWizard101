@@ -361,7 +361,10 @@ impl SideboardQuiver {
 
     /// Returns all available cards belonging to the given functional category.
     pub fn cards_by_category(&self, category: TcCategory) -> Vec<&TreasureCard> {
-        self.cards.iter().filter(|c| c.category == category).collect()
+        self.cards
+            .iter()
+            .filter(|c| c.category == category)
+            .collect()
     }
 
     /// Counts available cards in a specific category.
@@ -385,9 +388,7 @@ impl SideboardQuiver {
                 .into_iter()
                 .filter(|c| c.pip_cost <= available_pips)
                 .max_by(|a, b| a.base_damage.total_cmp(&b.base_damage)),
-            _ => matching
-                .into_iter()
-                .find(|c| c.pip_cost <= available_pips),
+            _ => matching.into_iter().find(|c| c.pip_cost <= available_pips),
         }
     }
 
@@ -414,13 +415,9 @@ pub enum TcDemandReason {
         health_ratio: f64,
     },
     /// Primary enemy has heavy defensive ward blocking lethal progress.
-    ShieldPierceNeeded {
-        enemy_seat: usize,
-    },
+    ShieldPierceNeeded { enemy_seat: usize },
     /// Primary enemy is same school as player and no prism is in hand.
-    PrismNeeded {
-        enemy_school: MagicSchool,
-    },
+    PrismNeeded { enemy_school: MagicSchool },
     /// Primary enemy is within lethal range of a finishing TC strike.
     FinishingLethalStrike {
         enemy_health: f64,
@@ -502,7 +499,8 @@ impl DiscardSelector {
 
         // Criterion 2: Redundant duplicate buff cards
         for (i, c1) in hand.iter().enumerate() {
-            if c1.card_type == SpellCardType::BladeSelf || c1.card_type == SpellCardType::TrapEnemy {
+            if c1.card_type == SpellCardType::BladeSelf || c1.card_type == SpellCardType::TrapEnemy
+            {
                 for c2 in hand.iter().skip(i + 1) {
                     if c1.name == c2.name {
                         return Some(c2.slot_index);
@@ -524,8 +522,16 @@ impl DiscardSelector {
             .collect();
 
         if let Some(card) = non_heals.into_iter().min_by(|a, b| {
-            let dpp_a = if a.pip_cost > 0 { a.base_damage / a.pip_cost as f64 } else { a.base_damage };
-            let dpp_b = if b.pip_cost > 0 { b.base_damage / b.pip_cost as f64 } else { b.base_damage };
+            let dpp_a = if a.pip_cost > 0 {
+                a.base_damage / a.pip_cost as f64
+            } else {
+                a.base_damage
+            };
+            let dpp_b = if b.pip_cost > 0 {
+                b.base_damage / b.pip_cost as f64
+            } else {
+                b.base_damage
+            };
             dpp_a.total_cmp(&dpp_b)
         }) {
             return Some(card.slot_index);
@@ -550,7 +556,9 @@ impl TcDrawEvaluator {
         enemies: &[CombatantState],
         gear_multiplier: f64,
     ) -> Option<TcDrawDemand> {
-        let total_pips = pips.regular_pips.saturating_add(pips.power_pips.saturating_mul(2));
+        let total_pips = pips
+            .regular_pips
+            .saturating_add(pips.power_pips.saturating_mul(2));
         let health_ratio = if player.max_health > 0.0 {
             player.current_health / player.max_health
         } else {
@@ -559,12 +567,15 @@ impl TcDrawEvaluator {
 
         // 1. Priority 1: Emergency Healing Check
         if health_ratio <= config.emergency_heal_threshold {
-            let has_castable_heal = hand.iter().any(|c| {
-                c.card_type == SpellCardType::HealSelf && c.pip_cost <= total_pips
-            });
+            let has_castable_heal = hand
+                .iter()
+                .any(|c| c.card_type == SpellCardType::HealSelf && c.pip_cost <= total_pips);
 
             if !has_castable_heal {
-                if quiver.find_best_for_demand(TcCategory::EmergencyHeal, total_pips).is_some() {
+                if quiver
+                    .find_best_for_demand(TcCategory::EmergencyHeal, total_pips)
+                    .is_some()
+                {
                     return Some(TcDrawDemand {
                         category: TcCategory::EmergencyHeal,
                         reason: TcDemandReason::EmergencyHealNeeded {
@@ -579,18 +590,24 @@ impl TcDrawEvaluator {
         }
 
         // Find primary live enemy
-        let primary_enemy = enemies.iter().find(|e| e.is_alive && e.current_health > 0.0);
+        let primary_enemy = enemies
+            .iter()
+            .find(|e| e.is_alive && e.current_health > 0.0);
 
         if let Some(enemy) = primary_enemy {
             // 2. Priority 2: School Prism Check
             if enemy.school == player.school {
                 let has_prism_in_hand = hand.iter().any(|c| {
-                    c.card_type == SpellCardType::TrapEnemy && c.name.to_lowercase().contains("prism")
+                    c.card_type == SpellCardType::TrapEnemy
+                        && c.name.to_lowercase().contains("prism")
                 });
                 let enemy_has_prism = enemy.traps.iter().any(|&t| t < 0.0); // Prisms modeled as negative trap modifier
 
                 if !has_prism_in_hand && !enemy_has_prism {
-                    if quiver.find_best_for_demand(TcCategory::SchoolPrism, total_pips).is_some() {
+                    if quiver
+                        .find_best_for_demand(TcCategory::SchoolPrism, total_pips)
+                        .is_some()
+                    {
                         return Some(TcDrawDemand {
                             category: TcCategory::SchoolPrism,
                             reason: TcDemandReason::PrismNeeded {
@@ -605,10 +622,15 @@ impl TcDrawEvaluator {
             // 3. Priority 3: Shield Pierce Check
             if config.enable_shield_pierce {
                 let has_heavy_ward = enemy.wards.iter().any(|&w| w <= -0.50);
-                let has_pierce_in_hand = hand.iter().any(|c| c.name.to_lowercase().contains("pierce"));
+                let has_pierce_in_hand = hand
+                    .iter()
+                    .any(|c| c.name.to_lowercase().contains("pierce"));
 
                 if has_heavy_ward && !has_pierce_in_hand {
-                    if quiver.find_best_for_demand(TcCategory::PierceWard, total_pips).is_some() {
+                    if quiver
+                        .find_best_for_demand(TcCategory::PierceWard, total_pips)
+                        .is_some()
+                    {
                         return Some(TcDrawDemand {
                             category: TcCategory::PierceWard,
                             reason: TcDemandReason::ShieldPierceNeeded {
@@ -624,7 +646,8 @@ impl TcDrawEvaluator {
             if config.enable_finishing_strikes {
                 // Check if main hand already has a lethal hit
                 let hand_has_lethal = hand.iter().any(|c| {
-                    if (c.card_type == SpellCardType::DamageSingle || c.card_type == SpellCardType::DamageAoE)
+                    if (c.card_type == SpellCardType::DamageSingle
+                        || c.card_type == SpellCardType::DamageAoE)
                         && c.pip_cost <= total_pips
                     {
                         c.base_damage * gear_multiplier >= enemy.current_health
@@ -634,7 +657,9 @@ impl TcDrawEvaluator {
                 });
 
                 if !hand_has_lethal {
-                    if let Some(tc) = quiver.find_best_for_demand(TcCategory::FinishingDamage, total_pips) {
+                    if let Some(tc) =
+                        quiver.find_best_for_demand(TcCategory::FinishingDamage, total_pips)
+                    {
                         let estimated_tc_dmg = tc.base_damage * gear_multiplier;
                         if estimated_tc_dmg >= enemy.current_health {
                             return Some(TcDrawDemand {
@@ -676,11 +701,15 @@ impl TcDrawPlan {
         current_pos: Point2D,
         rng: &mut FastPrng,
     ) -> Result<Self, InteractionError> {
-        let total_pips = pips.regular_pips.saturating_add(pips.power_pips.saturating_mul(2));
+        let total_pips = pips
+            .regular_pips
+            .saturating_add(pips.power_pips.saturating_mul(2));
         let target_tc = quiver
             .draw_card_for_demand(demand.category, total_pips)
             .ok_or_else(|| {
-                InteractionError::KinematicsFailure("Demanded TC is no longer available in quiver".to_string())
+                InteractionError::KinematicsFailure(
+                    "Demanded TC is no longer available in quiver".to_string(),
+                )
             })?;
 
         // Determine if discard is required (hand is full or at max capacity)
@@ -774,19 +803,25 @@ mod tests {
         assert_eq!(quiver.total_cards(), 2);
 
         // With 3 pips, cannot draw 4-pip Satyr; draws 2-pip Pixie
-        let drawn = quiver.draw_card_for_demand(TcCategory::EmergencyHeal, 3).unwrap();
+        let drawn = quiver
+            .draw_card_for_demand(TcCategory::EmergencyHeal, 3)
+            .unwrap();
         assert_eq!(drawn.name, "Pixie");
         assert_eq!(quiver.total_cards(), 1);
         assert_eq!(quiver.draw_count(), 1);
 
         // With 4 pips, draws remaining Satyr
-        let drawn2 = quiver.draw_card_for_demand(TcCategory::EmergencyHeal, 4).unwrap();
+        let drawn2 = quiver
+            .draw_card_for_demand(TcCategory::EmergencyHeal, 4)
+            .unwrap();
         assert_eq!(drawn2.name, "Satyr");
         assert_eq!(quiver.total_cards(), 0);
         assert_eq!(quiver.draw_count(), 2);
 
         // Third attempt returns None (exhausted)
-        assert!(quiver.draw_card_for_demand(TcCategory::EmergencyHeal, 4).is_none());
+        assert!(quiver
+            .draw_card_for_demand(TcCategory::EmergencyHeal, 4)
+            .is_none());
     }
 
     #[test]
@@ -799,25 +834,26 @@ mod tests {
         let enemies = vec![CombatantState::new(0, "Mob", MagicSchool::Ice, 300.0)];
 
         // Hand has only damage cards, no healing
-        let hand = vec![
-            CombatCardCandidate::new(0, "Firecat", MagicSchool::Fire, 1, SpellCardType::DamageSingle)
-                .with_damage(100.0),
-        ];
+        let hand = vec![CombatCardCandidate::new(
+            0,
+            "Firecat",
+            MagicSchool::Fire,
+            1,
+            SpellCardType::DamageSingle,
+        )
+        .with_damage(100.0)];
 
         let demand = TcDrawEvaluator::evaluate_demand(
-            &config,
-            &quiver,
-            &pips,
-            &hand,
-            &player,
-            &enemies,
-            1.2,
+            &config, &quiver, &pips, &hand, &player, &enemies, 1.2,
         );
 
         assert!(demand.is_some());
         let d = demand.unwrap();
         assert_eq!(d.category, TcCategory::EmergencyHeal);
-        assert!(matches!(d.reason, TcDemandReason::EmergencyHealNeeded { .. }));
+        assert!(matches!(
+            d.reason,
+            TcDemandReason::EmergencyHealNeeded { .. }
+        ));
     }
 
     #[test]
@@ -827,22 +863,20 @@ mod tests {
         let pips = CombatPips::new(3, 0, 0); // 3 regular pips
         let mut player = CombatantState::new(7, "Hero", MagicSchool::Fire, 500.0);
         player.current_health = 450.0; // 90% health
-        // Enemy has 350 health: Firecat (100 * 1.2 = 120) cannot kill, but TC Sunbird (345 * 1.2 = 414) is lethal!
+                                       // Enemy has 350 health: Firecat (100 * 1.2 = 120) cannot kill, but TC Sunbird (345 * 1.2 = 414) is lethal!
         let enemies = vec![CombatantState::new(0, "Boss", MagicSchool::Ice, 350.0)];
 
-        let hand = vec![
-            CombatCardCandidate::new(0, "Firecat", MagicSchool::Fire, 1, SpellCardType::DamageSingle)
-                .with_damage(100.0),
-        ];
+        let hand = vec![CombatCardCandidate::new(
+            0,
+            "Firecat",
+            MagicSchool::Fire,
+            1,
+            SpellCardType::DamageSingle,
+        )
+        .with_damage(100.0)];
 
         let demand = TcDrawEvaluator::evaluate_demand(
-            &config,
-            &quiver,
-            &pips,
-            &hand,
-            &player,
-            &enemies,
-            1.2,
+            &config, &quiver, &pips, &hand, &player, &enemies, 1.2,
         );
 
         assert!(demand.is_some());
@@ -854,11 +888,35 @@ mod tests {
     #[test]
     fn test_discard_selector_chooses_dead_card() {
         let hand = vec![
-            CombatCardCandidate::new(0, "Firecat", MagicSchool::Fire, 1, SpellCardType::DamageSingle)
-                .with_damage(100.0),
-            CombatCardCandidate::new(1, "Fire Blade", MagicSchool::Fire, 0, SpellCardType::BladeSelf),
-            CombatCardCandidate::new(2, "Fire Blade", MagicSchool::Fire, 0, SpellCardType::BladeSelf), // duplicate
-            CombatCardCandidate::new(3, "Heck Hound", MagicSchool::Fire, 7, SpellCardType::DamageOverTime), // 7 pips with 2 pips
+            CombatCardCandidate::new(
+                0,
+                "Firecat",
+                MagicSchool::Fire,
+                1,
+                SpellCardType::DamageSingle,
+            )
+            .with_damage(100.0),
+            CombatCardCandidate::new(
+                1,
+                "Fire Blade",
+                MagicSchool::Fire,
+                0,
+                SpellCardType::BladeSelf,
+            ),
+            CombatCardCandidate::new(
+                2,
+                "Fire Blade",
+                MagicSchool::Fire,
+                0,
+                SpellCardType::BladeSelf,
+            ), // duplicate
+            CombatCardCandidate::new(
+                3,
+                "Heck Hound",
+                MagicSchool::Fire,
+                7,
+                SpellCardType::DamageOverTime,
+            ), // 7 pips with 2 pips
         ];
 
         // Should discard dead 7-pip Heck Hound when player has 2 pips
@@ -867,9 +925,27 @@ mod tests {
 
         // When all cards have low pips, should discard duplicate blade (slot 2)
         let hand_low_pips = vec![
-            CombatCardCandidate::new(0, "Firecat", MagicSchool::Fire, 1, SpellCardType::DamageSingle),
-            CombatCardCandidate::new(1, "Fire Blade", MagicSchool::Fire, 0, SpellCardType::BladeSelf),
-            CombatCardCandidate::new(2, "Fire Blade", MagicSchool::Fire, 0, SpellCardType::BladeSelf),
+            CombatCardCandidate::new(
+                0,
+                "Firecat",
+                MagicSchool::Fire,
+                1,
+                SpellCardType::DamageSingle,
+            ),
+            CombatCardCandidate::new(
+                1,
+                "Fire Blade",
+                MagicSchool::Fire,
+                0,
+                SpellCardType::BladeSelf,
+            ),
+            CombatCardCandidate::new(
+                2,
+                "Fire Blade",
+                MagicSchool::Fire,
+                0,
+                SpellCardType::BladeSelf,
+            ),
         ];
         let discard_dup = DiscardSelector::select_discard_slot(&hand_low_pips, 2, 0.80);
         assert_eq!(discard_dup, Some(2));

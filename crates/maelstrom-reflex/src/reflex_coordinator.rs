@@ -170,7 +170,12 @@ impl ReflexCoordinator {
 
         let plan = self
             .scaler
-            .plan_motion(start_pt, target_norm, MotionProfile::WindMouse, &mut self.rng)
+            .plan_motion(
+                start_pt,
+                target_norm,
+                MotionProfile::WindMouse,
+                &mut self.rng,
+            )
             .map_err(|_| "Kinematic motion planning failed")?;
 
         self.active_streamer = Some(TrajectoryStreamer::new(
@@ -196,10 +201,7 @@ impl ReflexCoordinator {
             .plan_drag(start_norm, end_norm, &mut self.rng)
             .map_err(|_| "Kinematic drag planning failed")?;
 
-        self.active_streamer = Some(TrajectoryStreamer::new(
-            plan,
-            MotionIntent::Drag { button },
-        ));
+        self.active_streamer = Some(TrajectoryStreamer::new(plan, MotionIntent::Drag { button }));
         Ok(())
     }
 
@@ -295,13 +297,17 @@ impl ReflexCoordinator {
 
         // 2. Feed visual and environmental observations into the DispatchSupervisor
         if !is_focused {
-            self.supervisor.implicit_pause(PauseTrigger::FocusLost, now_ms);
+            self.supervisor
+                .implicit_pause(PauseTrigger::FocusLost, now_ms);
         } else if self.last_loading {
-            self.supervisor.implicit_pause(PauseTrigger::Loading, now_ms);
+            self.supervisor
+                .implicit_pause(PauseTrigger::Loading, now_ms);
         } else if human_mouse_moved {
-            self.supervisor.implicit_pause(PauseTrigger::MouseActivity, now_ms);
+            self.supervisor
+                .implicit_pause(PauseTrigger::MouseActivity, now_ms);
         } else if !verified {
-            self.supervisor.implicit_pause(PauseTrigger::VerificationLost, now_ms);
+            self.supervisor
+                .implicit_pause(PauseTrigger::VerificationLost, now_ms);
         }
 
         self.supervisor.observe(now_ms, verified, false);
@@ -565,6 +571,9 @@ mod tests {
         assert!(out.human_takeover);
         assert!(!out.streamer_active);
         assert_eq!(coordinator.replay_ring().len(), 1);
-        assert_eq!(coordinator.replay_ring().metrics().interventions_recorded, 1);
+        assert_eq!(
+            coordinator.replay_ring().metrics().interventions_recorded,
+            1
+        );
     }
 }
