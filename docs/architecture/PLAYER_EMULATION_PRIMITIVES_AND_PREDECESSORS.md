@@ -182,3 +182,11 @@ Intelligence is allocated as a strict economic hierarchy where novel discoveries
 - **Tier 4 (`1–3 s`):** Local Multimodal Operator SLM (`3B–9B` fine-tuned on `rmcp` tool schemas) strictly for cold-start onboarding, unseen modal recovery, and offline Foundry synthesis.
 - **3-Wave Execution:** Wave 1 (Tiers 0/1/3-OCR) → Wave 2 (Tier 2 CPU adaptation) → Wave 3 (Ubuntu/RTX `Burn` Offline Gym + Tier 4 Operator SLM).
 - **Force Multipliers Folded In:** **Differential "Ghost Racing" Replay** (`PROP-SCORE-01`), **Active Foveated Capture / Attention Saccades** (`PROP-SENSOR-DEFAULT-01`), **Headless Synthetic UI Fuzzing** (`PROP-INVARIANT-01`), and a ~25-verb **Universal Player Vocabulary** (`PROP-CONTROL-PATTERN-01`).
+
+---
+
+## 15. Lazy-Grounding Skeleton, Reference Runbook & Opt-In Read-Only Telemetry
+
+- **5-Block `Unbound` Skeleton (`PROP-ADAPTER-01`, `PROP-UX-ONBOARD-01`)**: Canonical JSON (`manifest.json`, optional TOML authoring frontend) organized into `identity`, `kinematics`, `safety_envelope` (fuzzy/fail-closed `keep_out_semantics`), phase-scoped `semantic_slots` (`Unbound → Provisional → Candidate → Crystallized`), and `extensions`.
+- **Minecraft Reference Runbook**: Isolated workspace → Phase A Shadow Mode grounding (UIA/OCR + 1-shot VLM + monotonic bar-fill check + `Sequitur`) → Phase B sandbox $L^*$ probing → `Draft → Candidate → Verified` card promotion → Verified-only Deck composition behind 5 isolation walls.
+- **Opt-In Read-Only Telemetry (`PROP-MEM-AUTO-01`)**: Default `allow_memory_telemetry = false` (UI-only). Strictly for authorized zero-anti-cheat single-player/local sandboxes (`PROCESS_VM_READ` only, zero writes/injection): Passive Pipes → Unity/Unreal Reflection → Shadow-Mode Differential AOB (2-launch verified) → graceful fallback to Vision.

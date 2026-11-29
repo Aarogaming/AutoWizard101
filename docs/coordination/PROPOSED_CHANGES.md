@@ -44,7 +44,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-ADAPTER-01 — one canonical manifest contract**
 - Layer: adapter / schema. Extends `GameAdapterManifest.cs`, `adapter_manifest.rs`, `tools/adapter_manifest.py`, `GameAdapterSkeleton.cs`.
-- Intent: one JSON schema is authoritative; Rust validates, Python validates offline, C# projects into runtime. Resolve rollback parity between C# and Rust. Separate shareable immutable `skeleton/` packs from git-ignored machine overrides (`local-override.toml`: monitor DPI, HDR, custom keybinds) and managed `store/`; version packs on two axes (`engine_compat` SemVer + read-only `game_build_fingerprint`) so a game patch automatically downgrades affected `Verified` cards to `NeedsRecheck` and triggers a fast dry-run/SPC drift check.
+- Intent: one JSON schema is authoritative (`manifest.json`, with optional human-friendly `skeleton.toml` compiled 1:1 to JSON); Rust validates, Python validates offline, C# projects into runtime. Resolve rollback parity between C# and Rust. Structure every workspace around 5 orthogonal blocks (`identity`, `kinematics`, `safety_envelope` with fuzzy/fail-closed `keep_out_semantics`, phase-scoped `semantic_slots` starting `Unbound` → `Provisional` → `Candidate` → `Crystallized`, and `extensions`). Separate shareable immutable `skeleton/` packs from git-ignored machine overrides (`local-override.toml`: monitor DPI, HDR, custom keybinds) and managed `store/`; version packs on two axes (`engine_compat` SemVer + read-only `game_build_fingerprint`) so a game patch automatically downgrades affected `Verified` cards to `NeedsRecheck` and triggers a fast dry-run/SPC drift check.
 - Evidence gate: same JSON produces identical verified binding, last-known-good and dependent-card result across all three implementations.
 - Duplication: overlaps `PROP-WATCHDOG-01` only in schema-version handling; do not merge.
 - Status: audited; partially built.
@@ -338,7 +338,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-UX-ONBOARD-01 — "5-Minute First-Win" guided onboarding contract**
 - Layer: H2M UX / workspace setup. Extends `crates/maelstrom-ide` (`PROP-RUST-UI-01`), `GameAdapterSkeleton`, `PROP-SHADOW-01`, `PROP-DISTILL-01`, and `PROP-INPUT-HYGIENE-01`.
-- Intent: ship 4 starter Genre Presets (`3D-Action`, `Macro-UI`, `Desktop`, `Turn-Based`) pre-populating capture/input fallback matrices, `PhysicsConstants`, and `DriveSupervisor` bounds, plus a 4-step Studio wizard (*Attach Window → Auto-detect DPI/HDR/Keybinds → Pick Preset → 2-min Shadow Mode → 1-click dry-run & Verify*).
+- Intent: ship 4 starter Genre Presets (`3D-Action`, `Macro-UI`, `Desktop`, `Turn-Based`) pre-populating capture/input fallback matrices, `PhysicsConstants`, and `DriveSupervisor` bounds, plus a 4-step Studio wizard (*Attach Window → Auto-detect DPI/HDR/Keybinds → Pick Preset → 2-min Shadow Mode → 1-click dry-run & Verify*). Follow the 3-stage lazy-grounding & discovery lifecycle (*Minecraft* reference runbook): Stage 0 Cold Start → Stage 1 Shadow Mode grounding (UIA/OCR + 1-shot VLM hint + `Provisional` monotonic bar-fill check + `Sequitur` skill mining) + sandbox $L^*$ probing → Stage 2 Crystallization into `hud-calib.json`, with strict `Draft → Candidate → Verified` card promotion and Verified-only Deck composition.
 - Evidence gate: end-to-end offline smoke test onboarding a blank workspace fixture to its first `Verified` micro-card via wizard commands.
 - Duplication: orchestrates `PROP-SHADOW-01`, `PROP-DISTILL-01`, and `PROP-INPUT-HYGIENE-01` in `crates/maelstrom-ide`; zero new crates.
 - Status: proposed (defer until Studio phase).
@@ -410,6 +410,13 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Evidence gate: offline W101 combat simulator MCTS+Policy-Value win-rate benchmark; `OxiZ` invariant proof test; license audit excluding AGPL weights from runtime bundles.
 - Duplication: organizes existing `PROP-NEURAL-*` entries into one cohesive 5-tier economic ladder; `burn`/`oxiz`/`rf-detr` require owner approval.
 - Status: proposed.
+
+**PROP-MEM-AUTO-01 — opt-in read-only engine reflection & cross-modal differential telemetry**
+- Layer: perception / optional telemetry oracle. Quarantined in `crates/maelstrom-platform` (`allow_memory_telemetry = false` by default).
+- Intent: for explicitly authorized, zero-anti-cheat single-player/local-sandbox workspaces only (strictly `PROCESS_VM_READ | PROCESS_QUERY_INFORMATION`, zero writes, zero injection, zero file modification), add a 4-tier read-only telemetry ladder that binds `Unbound` semantic slots automatically and falls back gracefully to Vision (`OcrROI`/`MeterROI`) whenever disabled or after a patch: (1) passive pipes (`MumbleLink`, local BDS oracle, logs); (2) Unity IL2CPP/Mono & Unreal `GNames`/`GObjects` reflection mapping; (3) Shadow-Mode cross-modal differential scanning (`OcrROI`/`MeterROI` deltas correlated against `i32`/`f32` addresses + SIMD AOB signature); (4) read-only community AOB tables.
+- Evidence gate: strictly rejects any write handle or anti-cheat-flagged target; requires 2+ fresh-launch stability verification before promoting a discovered AOB binding from `Candidate` to `Verified`, and proves seamless fallback to Vision on signature miss.
+- Duplication: complements `PROP-ORACLE-01` and `PROP-ADAPTER-01` without coupling core decks to memory offsets.
+- Status: proposed (strictly opt-in; never active by default or on anti-cheat titles).
 
 ### C2 — Control and perception
 
