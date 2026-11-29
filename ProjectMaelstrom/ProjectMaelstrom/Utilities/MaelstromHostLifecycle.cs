@@ -43,6 +43,11 @@ internal sealed record PublishedSessionFact(
     double FreshnessSeconds,
     string ValueJson);
 
+internal sealed record CardFactSubscription(
+    string SubscriberId,
+    IReadOnlyList<string> RequiredFactIds,
+    bool CombatCoachOnly = false);
+
 internal sealed record HostLifecycleSnapshot(
     HostLifecycleStatus Status,
     string StatusMessage,
@@ -84,6 +89,7 @@ internal sealed class MaelstromHostLifecycle
     private readonly List<ILifecycleGameAdapter> _adapters = [];
     private readonly ConcurrentDictionary<string, PublishedSessionFact> _activeFacts = new(StringComparer.Ordinal);
     private readonly List<PublishedSessionFact> _retiredFacts = [];
+    private readonly Dictionary<string, CardFactSubscription> _subscriptions = new(StringComparer.Ordinal);
 
     private ClientSessionIdentity? _activeClient;
     private IReadOnlyList<DiscoveredClientCandidate> _pickerCandidates = [];
@@ -104,6 +110,33 @@ internal sealed class MaelstromHostLifecycle
         ArgumentNullException.ThrowIfNull(adapter);
         lock (_gate)
             _adapters.Add(adapter);
+    }
+
+    internal void SubscribeCard(CardFactSubscription subscription)
+    {
+        ArgumentNullException.ThrowIfNull(subscription);
+        ArgumentException.ThrowIfNullOrWhiteSpace(subscription.SubscriberId);
+        lock (_gate)
+            _subscriptions[subscription.SubscriberId] = subscription;
+    }
+
+    internal IReadOnlyList<CardFactSubscription> GetActiveSubscriptions()
+    {
+        lock (_gate)
+        {
+            bool planningHand = false;
+            if (_activeClient is { } active)
+            {
+                var adapter = _adapters.FirstOrDefault(a =>
+                    string.Equals(a.GameId, active.GameId, StringComparison.OrdinalIgnoreCase));
+                planningHand = adapter is not null && adapter.IsPlanningHandOpen(active);
+            }
+
+            return _subscriptions.Values
+                .Where(s => !s.CombatCoachOnly || planningHand)
+                .OrderBy(s => s.SubscriberId, StringComparer.Ordinal)
+                .ToArray();
+        }
     }
 
     internal void SetExplicitPause(bool paused)
@@ -300,6 +333,83 @@ internal sealed class MaelstromHostLifecycle
 
             _inputLeaseHeld = true;
             reason = $"Action lease acquired for session '{_activeClient.SessionId}'.";
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Resolves a subscribed card's required facts, refreshing only missing or stale entries
+    /// via <paramref name="refreshMissingOrStale"/>. Keeps advice strictly read-only and
+    /// acquires the input lease only when <paramref name="actionRequested"/> is true.
+    /// </summary>
+    internal bool RequestHelpWithRefresh(
+        string subscriberId,
+        bool actionRequested,
+        Func<IReadOnlyList<string>, ClientSessionIdentity, IReadOnlyList<PublishedSessionFact>>? refreshMissingOrStale,
+        DateTimeOffset? nowUtc,
+        out IReadOnlyDictionary<string, PublishedSessionFact> resolvedFacts,
+        out string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(subscriberId);
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+
+        lock (_gate)
+        {
+            var result = new Dictionary<string, PublishedSessionFact>(StringComparer.Ordinal);
+            if (_activeClient is null)
+            {
+                _inputLeaseHeld = false;
+                resolvedFacts = result;
+                reason = "No active client attached.";
+                return false;
+            }
+
+            IReadOnlyList<string> required = _subscriptions.TryGetValue(subscriberId, out var sub)
+                ? sub.RequiredFactIds
+                : [];
+
+            var staleOrMissing = new List<string>();
+            foreach (var factId in required)
+            {
+                if (_activeFacts.TryGetValue(factId, out var existing) &&
+                    (now - existing.ObservedUtc).TotalSeconds <= existing.FreshnessSeconds)
+                {
+                    result[factId] = existing;
+                }
+                else
+                {
+                    staleOrMissing.Add(factId);
+                }
+            }
+
+            if (staleOrMissing.Count > 0 && refreshMissingOrStale is not null)
+            {
+                foreach (var refreshed in refreshMissingOrStale(staleOrMissing, _activeClient))
+                {
+                    if (string.Equals(refreshed.ClientSessionId, _activeClient.SessionId, StringComparison.Ordinal))
+                    {
+                        _activeFacts[refreshed.FactId] = refreshed;
+                        result[refreshed.FactId] = refreshed;
+                    }
+                }
+            }
+
+            resolvedFacts = result;
+            if (!actionRequested)
+            {
+                reason = $"Read-only advice served for '{subscriberId}' ({result.Count}/{required.Count} facts fresh).";
+                return true;
+            }
+
+            if (_explicitStop || _explicitPause)
+            {
+                _inputLeaseHeld = false;
+                reason = "Action blocked: explicit Pause or Stop latch is active.";
+                return false;
+            }
+
+            _inputLeaseHeld = true;
+            reason = $"Action lease acquired for '{subscriberId}' on session '{_activeClient.SessionId}'.";
             return true;
         }
     }
