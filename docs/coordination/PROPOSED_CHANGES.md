@@ -79,7 +79,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-EMULATION-01 — swappable Actuator Profile for player emulation & cursor-capture mode**
 - Layer: actuation. Extends `DesktopInputActuator` / `SafeInputActuator` (`crates/maelstrom-platform/src/safe_input_actuator.rs`) behind `PROP-ACTUATION-01`.
-- Intent: keep core logic deterministic while isolating environment-sensitive player emulation—specifically **Minimum-Jerk Trajectories (MJT)** (`x(t) = x0 + (xf - x0)(10s^3 - 15s^4 + 6s^5)` with Fitts's-law corrective sub-movements instead of raw Bezier/Perlin curves), bounded cadence/jitter distributions, machine-speed vs human-paced profiles—and explicit `AbsoluteCursor` vs `RelativeMouse` (pointer-lock detection via cursor-clip/center state) at the actuator boundary.
+- Intent: keep core logic deterministic while isolating environment-sensitive player emulation—specifically **Minimum-Jerk Trajectories (MJT)** (`x(t) = x0 + (xf - x0)(10s^3 - 15s^4 + 6s^5)` with Fitts's-law corrective sub-movements instead of raw Bezier/Perlin curves), **TCP-style AIMD input backpressure** (dynamically backing off input cadence when FPS dips or UI transitions lag instead of flooding the OS queue), bounded cadence/jitter distributions, machine-speed vs human-paced profiles—and explicit `AbsoluteCursor` vs `RelativeMouse` (pointer-lock detection via cursor-clip/center state) at the actuator boundary.
 - Evidence gate: deterministic replay of raw-speed vs human-paced profiles under the same `GameInputLease`; cursor-lock mismatch fails closed instead of spinning 3D camera.
 - Duplication: extends `PROP-ACTUATION-01`; must not create a second input owner or bypass `SchedulerActuationSeam`.
 - Status: proposed.
@@ -149,7 +149,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-PLC-01 — Glass-Box PLC Card & Steward Contract**
 - Layer: cards / UI / scheduler. Extends `JobDeck.cs`, `JobDeckForm.cs`, `AdapterSkeletonForm.cs`, `OperationScheduler.cs`, `games/*/decks.json`.
-- Intent: guarantee every Job Card is composed strictly of 5 user-inspectable, user-editable PLC primitives (Contacts/Preconditions, Coils/Verified Actions or SubDecks, Timers/Watchdogs, Interlocks/Lease, Post-Condition Verify), with Steward 5W1H+BDA receipts explaining the exact blocked contact or committed delta. Supports two-stage verification for macro/city-builder games (*Tropico*): immediate action post-condition (UI closed / resource deducted) before releasing `GameInputLease`, plus delayed-horizon KPI tracking (`MeterROI`/`OcrROI` trend over N minutes).
+- Intent: guarantee every Job Card is composed strictly of 5 user-inspectable, user-editable PLC primitives (Contacts/Preconditions, Coils/Verified Actions or SubDecks, Timers/Watchdogs, Interlocks/Lease, Post-Condition Verify), with Steward 5W1H+BDA receipts explaining the exact blocked contact or committed delta. Enforce the strict `IEC 61131-3` **3-Phase Scan Cycle** (`Read Input Image Table → Execute Logic → Atomic Output Image Flush`) for atomic, replay-deterministic ticks, **SFC Action Qualifiers** (`N` non-stored, `P` rising-edge pulse, `L` time-limited hold cap, `D` debounce delay, `S`/`R` latch/reset), and **two-stage verification** for macro/city-builder games (*Tropico*): immediate action post-condition before releasing `GameInputLease` plus delayed-horizon KPI tracking (`MeterROI`/`OcrROI` trend over N minutes).
 - Evidence gate: UI rung editor dry-runs any user-edited card against a recorded frame/trace and surfaces exact blocked-contact diagnostics.
 - Duplication: extends `JobDeckForm` and `SubDeckOperation`; must not introduce opaque hardcoded routines.
 - Status: proposed.
@@ -212,7 +212,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-RUST-UI-01 — strangler-fig Rust Studio IDE & Overlay (`crates/maelstrom-ide`)**
 - Layer: H2M UI / host consolidation. Extends `crates/maelstrom-ide` (`eframe` + `egui` + `egui_tiles`) to replace WinForms (`MaelstromHomeForm`, `AdapterSkeletonForm`, `OverlayHudForm`).
-- Intent: build a 4-zone dockable Studio IDE (Workspace tree over `games/*/`, live 60 FPS capture + `MaelstromRoiSpec` pinning viewport, sensor/telemetry/policy inspector, and `BizHawk TAStudio`-style `InputRoll` frame-indexed replay scrubber + `5W1H+BDA` log / `JobDeck` console) plus a `Blish HUD`-inspired transparent click-through Debug/Telemetry HUD overlay and `MaaFramework`-style priority-ordered capture/input fallback matrix per workspace. Phase 1 connects to existing `JobDeckHost` over named pipes (`interprocess`); Phase 2–3 consolidate `OperationScheduler`, `GameAdapterRegistry`, and `MaelstromDataHub` into Rust and retire WinForms.
+- Intent: build a 4-zone dockable Studio IDE (Workspace tree over `games/*/`, live 60 FPS capture + `MaelstromRoiSpec` pinning viewport, sensor/telemetry/policy inspector, and `BizHawk TAStudio`-style `InputRoll` frame-indexed replay scrubber + `5W1H+BDA` log / `JobDeck` console), a VS Code-style **Command Palette (`Ctrl+Shift+P`)**, DAW/Photoshop-style **non-destructive calibration layers** (toggle ROI/lighting/MJT layers over raw traces for A/B replay), a `Blish HUD`-inspired transparent click-through Debug/Telemetry HUD overlay, and a `MaaFramework`-style priority-ordered capture/input fallback matrix per workspace. Phase 1 connects to existing `JobDeckHost` over named pipes (`interprocess`); Phase 2–3 consolidate `OperationScheduler`, `GameAdapterRegistry`, and `MaelstromDataHub` into Rust and retire WinForms.
 - Evidence gate: Studio shell parity with `AdapterSkeletonForm` ROI/sensor pinning and `JobDeck` command dispatch; C#/Rust parity tests pass before retiring `ProjectMaelstrom.exe`.
 - Duplication: supersedes WinForms UI iteratively without duplicating `OperationScheduler` or `GameInputLease` while Phase 1 is active.
 - Status: proposed (`eframe`/`egui_tiles` already in `crates/maelstrom-ide/Cargo.toml`).
@@ -378,6 +378,13 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Duplication: unifies `PROP-UIA-DESKTOP-01` and `PROP-UI-TX-01` under one interface.
 - Status: proposed.
 
+**PROP-DURABLE-SCHED-01 — Calendar `RRULE`/misfire scheduling, EDF arbitration & Durable Execution**
+- Layer: multi-hour scheduling / crash recovery. Extends `OperationScheduler.cs`, `W101AccountScheduleRunner.cs`, and `crates/maelstrom-core`.
+- Intent: add calendar-grade recurrence (`RRULE`) + quiet windows (UTC resets, server maintenance, overnight distillation), Quartz-style **Misfire Policies** (`Skip | FireNow | Coalesce`), **Earliest Deadline First (EDF)** task arbitration, **Top-Half / Bottom-Half ISR split** (microsecond reflex flags vs deferred ACH/VLM work), and **Temporal-style Durable Execution** (separating deterministic `SubDeck` Workflows replayed from local event history to resume mid-route after a crash from side-effecting OS/OCR/VLM Activities).
+- Evidence gate: offline crash-mid-route replay test proving durable resume from last committed milestone, plus misfire policy (`Skip`/`FireNow`/`Coalesce`) and EDF unit tests.
+- Duplication: extends `OperationScheduler` and `W101AccountScheduleRunner`; never uses Windows Task Scheduler (`schtasks`).
+- Status: proposed.
+
 ### C2 — Control and perception
 
 **PROP-STEER-01 — filtered discrete-time controller behind `SteeringCommand`**
@@ -397,7 +404,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-WATCHDOG-01 — first-class card watchdogs and typed escalation**
 - Layer: cards / scheduler. Extends `JobCardSpec`, `SubDeckOperation`, scheduler receipts.
-- Intent: `CardWatchdog` with duration, recovery count and progress timeout; `EscalationPolicy` allowing fallback card or VLM escalation; VLM returns only a validated card ID.
+- Intent: upgrade `CardWatchdog` to a hardware-style **Windowed Watchdog** (both `min_duration_ms` to catch suspiciously fast skipped screens/dropped clicks and `max_duration_ms` for hangs), recovery count, progress timeout, and DevOps **Circuit Breakers** (`Closed` / `Open` / `Half-Open` after 3 consecutive sensor/VLM/card failures); `EscalationPolicy` allows fallback card or VLM escalation where VLM returns only a validated card ID.
 - Evidence gate: watchdog trip and recovery reset replay deterministically; unknown card ID or timeout falls back to a deterministic safe card.
 - Duplication: `JobCardSpec` already has `AttemptLimit`, `CooldownSeconds`, `Runs`; amend it rather than adding a parallel timer. Overlaps `PROP-NEURAL-VLM-01` at the escalation boundary.
 - Status: proposed; schema revision needs C#/Python parity.

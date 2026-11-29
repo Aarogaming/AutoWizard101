@@ -144,3 +144,11 @@ Treating Maelstrom as a real-time, partially observable cyber-physical system yi
 - **Sandboxed Foundry (`PROP-PLUGIN-WASM-01`, `PROP-FOUNDRY-01`)**: 80% declarative workspace JSON + 20% `.wit`/`Extism` hot-loadable `.wasm` plugins quenched offline through `cargo component build` → `proptest` → `replay_scorecard.py` → explicit `Promote Verified`.
 - **Signal Patching & Glass-Box ML (`PROP-CV-PATCH-01`)**: Eurorack `CV`/`Gate` pure-Rust DSP primitives (`SlewLimiter`, `Differentiator`, `Comparator`, `SampleAndHold`) + offline CPU Tsetlin Machine Boolean clause distillation into `decks.json` Contacts.
 - **Industrial Automation & 5 Base UI Principles (`PROP-PACKML-01`, `PROP-CONTROL-PATTERN-01`, `PROP-SCORE-01`, `PROP-BELIEF-01`)**: 7-state PackML lifecycle separating `Suspending` (external stall) from `Holding` (internal fault); 6 unified UIA/OPC-UA Control Patterns (`Invoke`, `Toggle`, `Value`, `RangeValue`, `Selection`, `Scroll`) with `ISA-88` Recipe-vs-Equipment separation; Soft Sensors; and >3σ SPC Calibration Drift Warnings.
+
+---
+
+## 11. PLC Scan Cycle, Durable Execution & Cross-Domain Engineering Lenses
+
+- **Atomic Scan Cycle & Windowed Safety (`PROP-PLC-01`, `PROP-WATCHDOG-01`)**: Strict `IEC 61131-3` 3-Phase Scan (`Input Image Table → Logic → Atomic Output Image`), SFC Action Qualifiers (`N`, `P`, `L`, `D`, `S`/`R`), hardware-style **Windowed Watchdogs** (`min_ms` + `max_ms`), and 3-strike Circuit Breakers (`Closed`/`Open`/`Half-Open`).
+- **Calendar & Durable Execution (`PROP-DURABLE-SCHED-01`)**: `RRULE` + quiet windows, Quartz Misfire Policies (`Skip | FireNow | Coalesce`), Earliest Deadline First (EDF), Top-Half/Bottom-Half ISR separation, and Temporal-style deterministic Workflow replay separated from side-effecting Activities (never `schtasks`).
+- **Unifying Cross-Domain Lens**: Separate the fast, event-driven, zero-allocation physical layer (OS syscall boundary, TCP AIMD input backpressure in `PROP-EMULATION-01`, HFT pre-actuation risk gate, EQS point scoring) from the slow semantic layer—and continuously "myelinate" verified slow discoveries down into fast deterministic `decks.json` IR or `.wasm` plugins, exposed in Studio via Command Palette (`Ctrl+Shift+P`) and non-destructive calibration layers (`PROP-RUST-UI-01`).
