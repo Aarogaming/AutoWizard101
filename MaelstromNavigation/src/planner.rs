@@ -73,7 +73,7 @@ pub fn choose_connector(candidates: &[ConnectorCandidate]) -> Result<Option<Stri
     }
     Ok(candidates
         .iter()
-        .min_by(|a, b| a.grade.cmp(&b.grade).then(a.cost.total_cmp(&b.cost)))
+        .min_by(|a, b| b.grade.cmp(&a.grade).then(a.cost.total_cmp(&b.cost)))
         .map(|candidate| candidate.id.clone()))
 }
 

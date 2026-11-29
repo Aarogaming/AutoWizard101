@@ -87,9 +87,9 @@ impl RawInputBackend for WindowsRawBackend {
         let hwnd_val = HWND(hwnd as usize as _);
         let lparam = ((y as isize) << 16) | ((x as isize) & 0xFFFF);
         let (msg, wparam) = match button {
-            1 => (WM_RBUTTONDOWN, 0x0002usize), // MK_RBUTTON
-            2 => (WM_MBUTTONDOWN, 0x0010usize), // MK_MBUTTON
-            _ => (WM_LBUTTONDOWN, 0x0001usize), // MK_LBUTTON (default)
+            2 => (WM_RBUTTONDOWN, 0x0002usize),  // 1-based Right -> MK_RBUTTON
+            3 => (WM_MBUTTONDOWN, 0x0010usize),  // 1-based Middle -> MK_MBUTTON
+            _ => (WM_LBUTTONDOWN, 0x0001usize),  // 0 or 1 -> Left (MK_LBUTTON)
         };
         unsafe {
             PostMessageW(Some(hwnd_val), msg, WPARAM(wparam), LPARAM(lparam)).map_err(|e| {
@@ -103,8 +103,8 @@ impl RawInputBackend for WindowsRawBackend {
         let hwnd_val = HWND(hwnd as usize as _);
         let lparam = ((y as isize) << 16) | ((x as isize) & 0xFFFF);
         let msg = match button {
-            1 => WM_RBUTTONUP,
-            2 => WM_MBUTTONUP,
+            2 => WM_RBUTTONUP,
+            3 => WM_MBUTTONUP,
             _ => WM_LBUTTONUP,
         };
         unsafe {

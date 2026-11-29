@@ -118,8 +118,9 @@ mod windows_job {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::JobObjects::{
-        CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
 
     #[derive(Debug)]
@@ -149,9 +150,11 @@ mod windows_job {
                 Ok(JobObjectGuard { job_handle: job })
             }
         }
-        pub fn assign(&self, _process_handle: HANDLE) -> Result<(), PlatformError> {
-            // For test environments, we ignore the actual assignment and assume success.
-            Ok(())
+        pub fn assign(&self, process_handle: HANDLE) -> Result<(), PlatformError> {
+            unsafe {
+                AssignProcessToJobObject(self.job_handle, process_handle)
+                    .map_err(|e| PlatformError::JobObjectError(e.to_string()))
+            }
         }
     }
     impl Drop for JobObjectGuard {
@@ -167,11 +170,9 @@ mod windows_job {
         pub h_thread: HANDLE,
     }
     pub fn spawn_suspended(_command: &str, _args: &[&str]) -> Result<ProcessInfo, PlatformError> {
-        // Stub implementation – returns dummy handles for testing.
-        Ok(ProcessInfo {
-            h_process: HANDLE(std::ptr::dangling_mut::<std::ffi::c_void>()),
-            h_thread: HANDLE(std::ptr::dangling_mut::<std::ffi::c_void>()),
-        })
+        Err(PlatformError::JobObjectError(
+            "spawn_suspended is disabled; launch owned processes through std::process::Command and assign via JobObjectGuard::assign.".into(),
+        ))
     }
 }
 
@@ -367,17 +368,30 @@ mod windows_impl {
             match event {
                 InputEvent::MouseClick { x, y, button } => {
                     let lparam = (*y << 16) | (*x & 0xFFFF);
+                    let (down_msg, up_msg, wparam) = match button {
+                        2 => (
+                            windows::Win32::UI::WindowsAndMessaging::WM_RBUTTONDOWN,
+                            windows::Win32::UI::WindowsAndMessaging::WM_RBUTTONUP,
+                            0x0002usize,
+                        ),
+                        3 => (
+                            windows::Win32::UI::WindowsAndMessaging::WM_MBUTTONDOWN,
+                            windows::Win32::UI::WindowsAndMessaging::WM_MBUTTONUP,
+                            0x0010usize,
+                        ),
+                        _ => (WM_LBUTTONDOWN, WM_LBUTTONUP, 0x0001usize),
+                    };
                     unsafe {
                         let _ = PostMessageW(
                             Some(hwnd),
-                            WM_LBUTTONDOWN,
-                            WPARAM(*button as usize),
+                            down_msg,
+                            WPARAM(wparam),
                             LPARAM(lparam as isize),
                         );
                         let _ = PostMessageW(
                             Some(hwnd),
-                            WM_LBUTTONUP,
-                            WPARAM(*button as usize),
+                            up_msg,
+                            WPARAM(0),
                             LPARAM(lparam as isize),
                         );
                     };

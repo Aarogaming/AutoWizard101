@@ -568,6 +568,10 @@ namespace ProjectMaelstrom.Utilities
             match = default;
             if (frameBgra is null || tplBgra is null || frameW < 4 || frameH < 4 || tplW < 4 || tplH < 4)
                 return false;
+            long expectedFrame = (long)frameW * frameH * 4L;
+            long expectedTpl = (long)tplW * tplH * 4L;
+            if (frameBgra.Length < expectedFrame || tplBgra.Length < expectedTpl)
+                return false;
             try
             {
                 return maelstrom_find_template_bgra(
@@ -589,6 +593,8 @@ namespace ProjectMaelstrom.Utilities
         {
             if (frameBgra is null || slotRectsXywh is null || frameW <= 0 || frameH <= 0 ||
                 slotRectsXywh.Length < 4 || slotRectsXywh.Length % 4 != 0)
+                return [];
+            if (frameBgra.Length < (long)frameW * frameH * 4L)
                 return [];
             int count = Math.Min(16, slotRectsXywh.Length / 4);
             var output = new MaelstromHandSlotObservation[count];
@@ -1153,6 +1159,8 @@ namespace ProjectMaelstrom.Utilities
             if (frameBgra is null || slotRectsXywh is null || frameW <= 0 || frameH <= 0 ||
                 slotRectsXywh.Length < 4 || slotRectsXywh.Length % 4 != 0)
                 return [];
+            if (frameBgra.Length < (long)frameW * frameH * 4L)
+                return [];
             int count = Math.Min(32, slotRectsXywh.Length / 4);
             var output = new MaelstromInventoryLockObservation[count];
             try
@@ -1168,12 +1176,24 @@ namespace ProjectMaelstrom.Utilities
             }
         }
 
+        ~MaelstromRustBridge()
+        {
+            Dispose(disposing: false);
+        }
+
         public void Dispose()
         {
-            if (_handle != IntPtr.Zero)
+            Dispose(disposing: true);
+            GC.SuppressFinalize(this);
+        }
+
+        private void Dispose(bool disposing)
+        {
+            IntPtr h = Interlocked.Exchange(ref _handle, IntPtr.Zero);
+            if (h != IntPtr.Zero)
             {
-                maelstrom_destroy(_handle);
-                _handle = IntPtr.Zero;
+                try { maelstrom_destroy(h); }
+                catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
             }
         }
     }

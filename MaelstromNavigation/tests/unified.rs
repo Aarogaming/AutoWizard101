@@ -156,7 +156,16 @@ fn planner_and_connectors_fail_closed() {
         grade: EvidenceGrade::Candidate,
         cost: 3.0,
     };
-    assert_eq!(choose_connector(&[candidate]).unwrap(), Some("c1".into()));
+    assert_eq!(choose_connector(&[candidate.clone()]).unwrap(), Some("c1".into()));
+    let repeatable = ConnectorCandidate {
+        id: "r1".into(),
+        grade: EvidenceGrade::Repeatable,
+        cost: 10.0,
+    };
+    assert_eq!(
+        choose_connector(&[candidate, repeatable]).unwrap(),
+        Some("r1".into())
+    );
     let unknown = ConnectorCandidate {
         id: "x".into(),
         grade: EvidenceGrade::Unknown,

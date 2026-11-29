@@ -105,13 +105,22 @@ def build_scorecard_report(
         outcome_label = outcome_obj.get("label")
         succeeded = outcome_obj.get("succeeded")
 
-        is_counterfactual = candidate_weights is not None and recommended != actual
+        has_verified_truth = (
+            outcome_label == "observed_verified"
+            and succeeded is True
+            and actual is not None
+        )
+        # Only predictions on unverified plays that diverge from observed action are counterfactual.
+        # Verified-truth cases are scored directly so wrong weight predictions reduce accuracy.
+        is_counterfactual = (
+            candidate_weights is not None
+            and not has_verified_truth
+            and recommended != actual
+        )
         if is_counterfactual:
             outcome = "unknown"
         elif outcome_label == "observed_verified" and actual is not None:
             outcome = "verified" if succeeded is not False else "failed"
-        elif outcome_label == "observed_uncertain":
-            outcome = "unknown"
         else:
             outcome = "unknown"
 
@@ -124,14 +133,7 @@ def build_scorecard_report(
             "outcome": outcome,
             "counterfactual": is_counterfactual,
         }
-        # Only verified observed outcomes establish a ground-truth expectedAction.
-        # Unlabeled/predicted-only decisions omit expectedAction so they stay unscored.
-        if (
-            not is_counterfactual
-            and outcome_label == "observed_verified"
-            and succeeded is True
-            and actual is not None
-        ):
+        if has_verified_truth:
             case["expectedAction"] = actual
 
         cases.append(case)

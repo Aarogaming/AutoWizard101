@@ -43,14 +43,11 @@ impl Default for PurePursuit {
 }
 
 fn wrap(angle: f64) -> f64 {
-    let mut value = angle;
-    while value > std::f64::consts::PI {
-        value -= 2.0 * std::f64::consts::PI;
+    if !angle.is_finite() {
+        return 0.0;
     }
-    while value < -std::f64::consts::PI {
-        value += 2.0 * std::f64::consts::PI;
-    }
-    value
+    let tau = 2.0 * std::f64::consts::PI;
+    (angle + std::f64::consts::PI).rem_euclid(tau) - std::f64::consts::PI
 }
 
 impl PurePursuit {
@@ -77,7 +74,14 @@ impl PurePursuit {
             .waypoints
             .iter()
             .skip(index)
-            .find(|waypoint| waypoint.distance_2d(&here) >= self.arrival_radius)
+            .find(|waypoint| waypoint.distance_2d(&here) >= self.lookahead)
+            .or_else(|| {
+                route
+                    .waypoints
+                    .iter()
+                    .skip(index)
+                    .rfind(|waypoint| waypoint.distance_2d(&here) >= self.arrival_radius)
+            })
             .copied();
         let Some(target) = target else {
             return Ok(SteeringCommand {

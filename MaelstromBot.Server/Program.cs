@@ -140,6 +140,7 @@ CREATE TABLE IF NOT EXISTS state (
     EnsureColumn(conn, "jobs", "openai_completed_at_utc", "TEXT");
     EnsureColumn(conn, "jobs", "openai_raw_json", "TEXT");
     EnsureColumn(conn, "jobs", "result_text", "TEXT");
+    EnsureColumn(conn, "jobs", "error", "TEXT");
 
     conn.Execute("""
 CREATE TABLE IF NOT EXISTS automations (
@@ -598,8 +599,12 @@ async function refresh(){
   t.innerHTML="<tr><th>Id</th><th>Status</th><th>OpenAI</th><th>SHA</th><th>Updated</th><th>Summary</th></tr>";
   jobs.forEach(x=>{
     const tr=document.createElement("tr");
-    const summary = x.resultSnippet ?? "";
-    tr.innerHTML=`<td>${x.jobId}</td><td>${x.status}</td><td>${x.openaiStatus ?? ""}</td><td>${x.sha ?? ""}</td><td>${x.updatedAtUtc}</td><td>${summary}</td>`;
+    const cells=[x.jobId, x.status, x.openaiStatus ?? "", x.sha ?? "", x.updatedAtUtc, x.resultSnippet ?? ""];
+    cells.forEach(val=>{
+      const td=document.createElement("td");
+      td.textContent=val == null ? "" : String(val);
+      tr.appendChild(td);
+    });
     t.appendChild(tr);
   });
 }

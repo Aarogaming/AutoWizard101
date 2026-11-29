@@ -27,17 +27,17 @@ fn test_job_object_guard_cleanup() {
 #[cfg(windows)]
 #[test]
 fn test_job_object_guard_assign_and_cleanup() {
+    use std::os::windows::io::AsRawHandle;
     let guard = JobObjectGuard::new().expect("Failed to create JobObjectGuard");
-    let pi =
-        spawn_suspended("cmd", &["/C", "timeout", "/t", "5"]).expect("Failed to spawn process");
-    // Assign the process handle to the job object
+    assert!(spawn_suspended("cmd", &["/C", "exit"]).is_err());
+    let mut child = std::process::Command::new("cmd")
+        .args(["/C", "exit", "0"])
+        .spawn()
+        .expect("Failed to spawn real cmd child");
     guard
-        .assign(pi.h_process)
-        .expect("Failed to assign process to job");
-    unsafe {
-        let _ = CloseHandle(pi.h_thread);
-        let _ = CloseHandle(pi.h_process);
-    }
+        .assign(windows::Win32::Foundation::HANDLE(child.as_raw_handle()))
+        .expect("Failed to assign real process to job");
+    let _ = child.wait();
 }
 
 #[test]

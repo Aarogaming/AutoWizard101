@@ -46,14 +46,11 @@ pub struct DirectionResolution {
 }
 
 fn wrap(angle: f64) -> f64 {
-    let mut value = angle;
-    while value > std::f64::consts::PI {
-        value -= 2.0 * std::f64::consts::PI;
+    if !angle.is_finite() {
+        return 0.0;
     }
-    while value < -std::f64::consts::PI {
-        value += 2.0 * std::f64::consts::PI;
-    }
-    value
+    let tau = 2.0 * std::f64::consts::PI;
+    (angle + std::f64::consts::PI).rem_euclid(tau) - std::f64::consts::PI
 }
 
 pub struct DirectionField;

@@ -136,11 +136,13 @@ class ReplayDecisionTunerTests(unittest.TestCase):
             },
         )
         self.assertEqual(evals["conservative_pips"]["verifiedAgreement"], 0)
+        self.assertEqual(evals["conservative_pips"]["scorecard"]["accuracyOnLabeledCases"], 0.0)
         self.assertEqual(evals["damage_priority"]["verifiedAgreement"], 1)
         self.assertEqual(evals["damage_priority"]["verifiedAgreementRate"], 1.0)
-        # Both dec-1 (diverged from actual) and dec-2 (unobserved actual) are counterfactual
+        self.assertEqual(evals["damage_priority"]["scorecard"]["accuracyOnLabeledCases"], 1.0)
+        # dec-2 is unlabeled and diverges -> marked counterfactual; dec-1 is scored against verified truth
         self.assertEqual(
-            evals["conservative_pips"]["scorecard"]["counterfactualCases"], 2
+            evals["conservative_pips"]["scorecard"]["counterfactualCases"], 1
         )
 
 
