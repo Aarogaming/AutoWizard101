@@ -1,7 +1,7 @@
 # Codex Live Testing Handoff — 2026-11-28
 
 ## 1. Current State & Why This Handoff Exists
-- **Offline phases complete & gate-verified**: All offline Phase 1A, 1B–1D, 2, 3, 4-prep, and 5 deliverables passed `python tools/local_gate.py --staged --auto --affected` across a 46-file staged snapshot (`PASS rust 89.9s`, `PASS dotnet 154.5s`, `PASS python 1.2s`, `PASS encoding 0.3s`), with the staging index reset afterward (`git diff --cached --name-only` empty).
+- **Offline phases complete & gate-verified**: All offline Phase 1A, 1B–1D, 2, 3, 4-prep, and 5 deliverables (`727f9762`), wired `IGameAdapter`/`OnboardingRegistry`/FFI/policy seams (`6821d0cd`), and `MaelstromHostLifecycle` + `W101LifecycleAdapter` + `DisposableWindowLifecycleAdapter` (`babb42bc`, `f501b9d4`) passed `local_gate.py --staged --auto --affected` cleanly.
 - **Offline live-qualification pre-flight passes**: `python tools/prepare_live_qualification.py` reports `"readyForLiveQualification": true` (`calib.json`, `hud-calib.json`, `target/release/maelstrom_ffi.dll`, `ProjectMaelstrom.dll`).
 - **Why live execution is handed off to Codex**: The Gemini agent shell runs on isolated sandbox desktop `WinSta0\exebox-EXLMCS5IZUAAMT354TNIK7K2JA` (`EnumWindows` returns `0` windows, and `--deck-api` fails with `PipeOptions.CurrentUserOnly`: `"Could not connect to the pipe because it was not owned by the current user."`). Codex runs in the signed-in interactive desktop session (`Session 1`) where both `WizardGraphicalClient` and `--deck-host` are directly reachable.
 
@@ -17,6 +17,11 @@
   - `StopFile`: `C:\Users\aarog\.codex\worktrees\quest-potion-integration\AutoWizard101\.local\windows-environment-host\stop-host`
 
 ## 3. Recommended Live Testing Sequence for Codex
+
+### Step 0 — Disposable App Lifecycle Qualification (`DisposableWindowLifecycleAdapter`)
+Before touching W101 live inputs, qualify `MaelstromHostLifecycle` (`start → discover → attach read-only → lose client → reattach`) against a disposable desktop app (e.g. `notepad.exe`) in `WinSta0\Default`:
+1. Confirm zero-input read-only attach (`InputLeaseHeld == false`), 2-window target picker (`TargetPickerRequired`), and `Pause` preservation across client restart with zero stale facts crossing sessions.
+2. Only after qualifying this lifecycle cleanly, wire `MaelstromSignInStartup` (non-WTS per-user Startup folder shortcut) against a stable installed build.
 
 ### Step A — Verify Live Host & Character-Select State (Zero Gameplay Input)
 Run from the interactive desktop session (`WinSta0\Default`):
