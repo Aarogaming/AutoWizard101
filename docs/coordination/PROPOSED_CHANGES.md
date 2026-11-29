@@ -1,0 +1,190 @@
+# Proposed Maelstrom changes — running register
+
+This is a living document, not a plan, a claim, an approval or a build order. Snapshot: shared checkout `F:/Modlists/AutoWizard101`, HEAD `3d143e5f`, 2026-11-29. Maintained under `CORE-PROPOSAL-REGISTER-01`.
+
+New production dependencies need owner approval. No proposal here grants permission to install, build, dispatch input, touch a game process or promote a learned output to authority.
+
+## How to maintain this file
+
+1. **Repository audit** — for every change, name the exact committed file it extends or state that no such file exists. Re-run the audit when HEAD moves substantially.
+2. **Self-audit** — check the duplication column against every other `PROP-*` entry. If two proposals overlap, mark `MERGE CANDIDATE`, name the surviving ID and park the other.
+3. **Lifecycle** — `idea` → `audited` → `proposed` → `approved` → `implementing` → `admitted` → `released`, or `parked` / `rejected`. Only the coordinator advances state.
+4. **Stable IDs** — never renumber. Superseded entries stay with a `superseded_by` note.
+5. **Evidence gate** — every entry states what observation proves it works. A synthetic or offline pass is not a live qualification.
+
+## A. Built baseline — committed and gated as of the snapshot
+
+| Area | What exists | Evidence / paths |
+| --- | --- | --- |
+| Adapter skeleton | Declarative pin-to-skeleton manifest and starter decks | `ProjectMaelstrom/ProjectMaelstrom/Utilities/GameAdapterSkeleton.cs`, `games/minecraft/decks.json`, `tools/adapter_manifest.py`, `tools/tests/test_adapter_manifest.py` (commit `0b20d75d`, `Local-Gate:` stamped) |
+| Adapter commands | Pin/promote/test-sensor commands exposed on host and MCP; skeleton workbench UI | commits `144c0234`, `0b4008b6` |
+| Manifest providers | C# `GameAdapterManifest`, Rust `adapter_manifest.rs` / `mimicry.rs`, Python validator, `OnboardingRegistry.ImportAdapterManifest` | paths under `ProjectMaelstrom/`, `crates/maelstrom-core/src/`, `tools/` |
+| Actuation contract | `SchedulerActuationSeam.SubmitProposalAsync` in `JobDeckHost.Actuate`; fake `(k, up) => false` transport removed; fails closed when no runtime bound | `ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckHost.cs` |
+| Input ownership | C# `GameInputLease`, `OperationScheduler`, single owner, cancellation, hard stop, cleanup verification | `ProjectMaelstrom/ProjectMaelstrom/Utilities/` |
+| Navigation | Canonical `MaelstromNavigation`: `PurePursuit`, `PurePursuitController` with lookahead, ~4.5° heading deadband, ~48.7° turn-in-place threshold, corridor speed clamp | `MaelstromNavigation/src/steering.rs`, `MaelstromNavigation/rust/core_steering.rs` |
+| Global graph | `zone.nav` / `zonemap.nav` parsing, Dijkstra, costmap edges, cross-zone topology | `NavigationMap.cs`, `MaelstromNavigation/bridge/python/w101_nav_graph.py`, `crates/maelstrom-core/src/costmap.rs`, `crates/maelstrom-w101/src/world_topology_pack.rs` |
+| Perception | ROI/template anchors, HUD scale resolution, WASAPI process audio, Goertzel splash detection, frozen-frame watchdog | `ContextAnchorRegistry.cs`, `CaptureFramePublisher.cs`, `ProcessAudioCapture.cs`, `crates/maelstrom-core/src/audio_cue.rs` |
+| Replay evidence | Routine replay, receipts, decision traces, replay scorecard tool on isolated branch | `maelstrom/replay-scorecard` at `fe880478`; `tools/replay_scorecard.py` is not in the shared tree |
+| Governance | Board valid, response format and encoding checks clean, workstream snapshot fresh | `docs/coordination/claims.json`, `docs/coordination/workstreams.json` |
+
+## B. Built but re-verify before calling admitted
+
+These were observed in earlier snapshots; their state may have moved with recent coordinator commits.
+
+- `GameAdapterRegistry` and host adapter commands appear committed around `144c0234`; confirm claim/release note before treating as admitted.
+- No production call site was found passing `liveInputRuntime:` into `JobDeckHost` at the last check (`MaelstromCli.cs`, `MaelstromTrayHost.cs`, `ProgramHarnessRouter.cs`). Re-check at current HEAD.
+- Four commits lacked `Local-Gate:` stamps at the last audit: `b75d020a`, `32ca640f`, `ba2324a6`, `e8f18cd3`.
+- `.github/workflows/ci.yml` did not run `local_gate.py --audit` at the last check.
+- Replay scorecard has no CI, CLI or gate hook.
+- C# and Rust rollback models (`GameAdapterManifest` vs `VersionedBindingRegistry`) have not been checked for parity output.
+
+## C. Proposal register
+
+### C1 — Runtime and integration
+
+**PROP-ADAPTER-01 — one canonical manifest contract**
+- Layer: adapter / schema. Extends `GameAdapterManifest.cs`, `adapter_manifest.rs`, `tools/adapter_manifest.py`, `GameAdapterSkeleton.cs`.
+- Intent: one JSON schema is authoritative; Rust validates, Python validates offline, C# projects into runtime. Resolve rollback parity between C# and Rust.
+- Evidence gate: same JSON produces identical verified binding, last-known-good and dependent-card result across all three implementations.
+- Duplication: overlaps `PROP-WATCHDOG-01` only in schema-version handling; do not merge.
+- Status: audited; partially built.
+
+**PROP-ACTUATION-01 — bind a real DesktopInputRuntime in production**
+- Layer: actuation. Extends `JobDeckHost.cs` and CLI/tray harness entry points.
+- Intent: remove the remaining fail-closed gap by binding an explicit verified transport at production call sites, while preserving lease, focus, countdown, cleanup and takeover.
+- Evidence gate: offline receipt distinguishes simulated / rejected / dispatched / verified; no live claim without fresh owner scope.
+- Duplication: none; do not reimplement the scheduler or lease.
+- Status: proposed.
+
+**PROP-GOV-01 — gate stamps and CI audit**
+- Layer: governance. Extends `.github/workflows/ci.yml`, `tools/local_gate.py`, `docs/coordination/claims.json`.
+- Intent: add `local_gate.py --audit` to CI and clear the four unstamped commits.
+- Evidence gate: `--audit` passes at HEAD; CI covers `maelstrom/*` with the same stamp rule.
+- Duplication: none.
+- Status: proposed.
+
+**PROP-SCORE-01 — replay scorecard as advisory gate**
+- Layer: evidence. Extends `tools/replay_scorecard.py` on its isolated branch.
+- Intent: attach as an advisory checker first, with unlabeled cases unscored; no CI/live authority.
+- Evidence gate: labeled coverage rules; no unlabeled report passes as scored.
+- Duplication: overlaps `PROP-WATCHDOG-01` evidence gates; keep scorecard as measurement, watchdog as runtime.
+- Status: proposed.
+
+**PROP-WHOLEGAME-01 — whole-game orchestration wiring**
+- Layer: host. Extends `W101WholeGameHostAdapter.cs`, `W101WholeGameConductor.cs`, `W101AccountScheduleRunner.cs`.
+- Intent: bind existing composers into host/CLI only after actuation and adapter contracts are settled.
+- Evidence gate: offline composition replay before any live command.
+- Duplication: must not bypass `PROP-ACTUATION-01`.
+- Status: parked pending contracts.
+
+### C2 — Control and perception
+
+**PROP-STEER-01 — filtered discrete-time controller behind `SteeringCommand`**
+- Layer: steering. Extends `MaelstromNavigation/src/steering.rs` pure-pursuit geometry; keeps `{ forward, turn, speed }` contract.
+- Intent: add a stateless filtered controller for the geometric error. Candidate dependency `discrete_pid` 0.3.0 (approval required).
+- Topology: D-term low-pass via `filter_tc`, output clamping via `output_min`/`output_max`, strict causal integrator. Derivative-on-measurement is correct for discrete waypoint hops but wrong for a continuously sliding pure-pursuit target; choose per setpoint continuity.
+- Evidence gate: synthetic step/jitter replay plus paired-trace comparison against committed pure pursuit; no claim of bit-for-bit determinism until a replay harness proves it.
+- Duplication: existing `PurePursuit` already has lookahead and ~4.5° deadband; extend, do not replace.
+- Status: proposed; dependency unapproved.
+
+**PROP-DRIVE-01 — supervisory drive modes and stagnation proxy**
+- Layer: drive. New module; consumes `Pose2D`/`SteeringCommand`, frame ROI and scheduler lease.
+- Intent: `Go` / `Slow` / `Recover` / `Escape` gating with bounded dwell; forward-progress score from sparse lower-center ROI optical flow. Candidate dependency `optical-flow-lk` 0.6.0 with `TrackerContext::with_capacity` (approval required).
+- Evidence gate: tune threshold and dwell against labeled "stuck" vs "low-texture floor" replay segments before any live recovery.
+- Duplication: overlaps `FrozenFrameWatchdog` (detection only) and `ManualCaptureController` (pause/resume, different axis); reuse both, do not reimplement.
+- Status: proposed; dependency unapproved.
+
+**PROP-WATCHDOG-01 — first-class card watchdogs and typed escalation**
+- Layer: cards / scheduler. Extends `JobCardSpec`, `SubDeckOperation`, scheduler receipts.
+- Intent: `CardWatchdog` with duration, recovery count and progress timeout; `EscalationPolicy` allowing fallback card or VLM escalation; VLM returns only a validated card ID.
+- Evidence gate: watchdog trip and recovery reset replay deterministically; unknown card ID or timeout falls back to a deterministic safe card.
+- Duplication: `JobCardSpec` already has `AttemptLimit`, `CooldownSeconds`, `Runs`; amend it rather than adding a parallel timer. Overlaps `PROP-NEURAL-VLM-01` at the escalation boundary.
+- Status: proposed; schema revision needs C#/Python parity.
+
+**PROP-ORACLE-01 — Bedrock telemetry calibration sidecar**
+- Layer: calibration only. New dev/sidecar crate; no runtime `PoseObserver` dependency.
+- Intent: record blind runtime stream alongside `@minecraft/server-net` ground truth; score steering overshoot, stagnation-proxy correlation and watchdog duration distribution offline.
+- Evidence gate: sidecar injects nothing, modifies no traffic, sends no data anywhere; output is a derived artifact with source hashes.
+- Duplication: `games/minecraft/calib.json` has static `pose_gain`, `pose_deadband`, `yaw_deg` seeds; this extends them, not replaces the runtime observer.
+- Status: proposed; no Bedrock integration exists today.
+
+**PROP-CAPTURE-01 — low-latency capture path**
+- Layer: capture. Extends `CaptureProvider.cs`, `CaptureFramePublisher.cs`, `WindowObserver`.
+- Intent: evaluate DXGI / Windows Graphics Capture and a measured capture-to-input budget.
+- Evidence gate: measured p50/p95 latency on the actual machine; documented cancellation and cleanup behavior.
+- Duplication: existing GDI `CopyFromScreen` plus lease-based frame sharing must be compared first; the known uncancellable GPU-copy issue is a prerequisite.
+- Status: parked.
+
+**PROP-GAMEPAD-01 — gamepad provider**
+- Layer: action. Extends `DesktopInputActuator` / adapter action provider.
+- Intent: add a gamepad input provider behind the same single-owner lease.
+- Evidence gate: parity tests for press/hold/release and focus loss; no new game-specific authority.
+- Duplication: no existing gamepad code; do not confuse with mouse steering.
+- Status: parked.
+
+**PROP-KILLSWITCH-01 — hardware kill switch**
+- Layer: safety. Extends existing hard-stop key, pause/stop latches and lease release.
+- Intent: evaluate a true hardware-level cutoff.
+- Evidence gate: must not evade user takeover; must work when the host stalls on capture readback.
+- Duplication: software hard stop exists; this is an addition, not a replacement.
+- Status: parked.
+
+### C3 — Neural and learned components
+
+All neural entries are advisory-only. Learned output is a candidate fact under trust bounds, never executive authority. No model is installed, fine-tuned or benchmarked in this repo.
+
+**PROP-NEURAL-PERCEPT-01 — local perception assist**
+- Layer: perception. Extends OCR/template ROI pipeline.
+- Intent: small ONNX detector or segmenter for messy UI states and HUD regions where deterministic readers fail.
+- Evidence gate: replay corpus comparison against existing OCR/template baseline; confidence, provenance and unknown-state treatment preserved.
+- Duplication: overlaps `PROP-DRIVE-01` optical flow only in feature extraction; keep separate consumers.
+- Status: proposed; dependency unapproved.
+
+**PROP-NEURAL-POLICY-01 — bounded behavior cloning**
+- Layer: decision. Extends recorded `(frame, input, observation)` traces and replay harness.
+- Intent: one small policy for a high-variance gap such as a single minigame or combat choice, trained on our own synchronized recordings.
+- Evidence gate: offline replay accuracy against labeled traces before any candidate fact publication; no live dispatch.
+- Duplication: reuses `mimicry.rs` recorder and replay; must not create a second recorder.
+- Status: proposed; no training pipeline exists.
+
+**PROP-NEURAL-VLM-01 — event-triggered VLM supervisor**
+- Layer: reasoning. Extends `PROP-WATCHDOG-01` escalation boundary.
+- Intent: VLM receives keyframe, active card ID, failure reason and valid next card IDs; returns `{ selected_card, reason }` validated against a scheduler allowlist.
+- Evidence gate: unknown ID or timeout falls back to a deterministic safe card; VLM never emits raw keys or coordinates.
+- Duplication: **MERGE CANDIDATE** with the escalation half of `PROP-WATCHDOG-01`. Keep `PROP-WATCHDOG-01` as the runtime contract and this ID as the provider implementation.
+- Status: proposed; no VLM endpoint qualified.
+
+## D. Duplication watch
+
+| Primary | Overlaps | Decision |
+| --- | --- | --- |
+| `PROP-STEER-01` | existing `PurePursuit` | Extend geometry with controller; do not fork steering. |
+| `PROP-DRIVE-01` | `FrozenFrameWatchdog`, `ManualCaptureController` | Reuse detection and pause latches; add only mode gating. |
+| `PROP-WATCHDOG-01` | `JobCardSpec` timers, `PROP-NEURAL-VLM-01` | Amend card schema; VLM entry is provider only. |
+| `PROP-ORACLE-01` | `games/minecraft/calib.json` | Static seeds stay; sidecar adds measured ground truth. |
+| `PROP-CAPTURE-01` | `CaptureProvider.cs`, `CaptureFramePublisher.cs` | Compare before replacing; cancellation fix is prerequisite. |
+| `PROP-ADAPTER-01` | `PROP-WATCHDOG-01` schema versioning | Shared version field, separate responsibilities. |
+| `PROP-SCORE-01` | `PROP-WATCHDOG-01` evidence gates | Measurement vs runtime; keep separate. |
+
+## E. Parked or rejected
+
+- **Strict black-box-only rule.** Rejected as a universal claim: the owner's reviewed W101 client-side exception permits scoped reads under the single scheduler. Portable screen/audio baseline stays the default; structured state is optional and must not be reported as screen-only proof.
+- **One VLM at 30–60 Hz driving actuation.** Rejected: latency, token cost and authority violation.
+- **Gamepad-first control.** Parked: no provider exists; keyboard/mouse is the baseline.
+- **Hardware kill switch as a near-term feature.** Parked: software hard stop and lease release exist; capture readback can still stall.
+- **"Drop-in universal port" claims.** Parked until adapter contracts are admitted across games.
+
+## F. Open decisions for owner / coordinator
+
+1. Approve or reject `discrete_pid` 0.3.0 and `optical-flow-lk` 0.6.0 as dependencies. Both are MIT and compatible with the pinned Rust 1.100.0 toolchain, but neither is in the workspace today.
+2. Decide whether `PROP-WATCHDOG-01` amends `JobCardSpec` in place or introduces a versioned companion schema with C#/Python parity.
+3. Name the workstream owner and evidence gate for the replay scorecard hook.
+4. Decide whether the VLM provider runs locally, on the LAN box, or stays research-only.
+5. Confirm which of the section B items have moved since HEAD `3d143e5f`.
+
+## G. Next audit
+
+Re-run both audits when any `PROP-*` entry is approved or implemented:
+
+1. Repository audit: name the exact path changed or created and the commit that carries it.
+2. Self-audit: update the duplication table, expire superseded IDs and move completed entries to `released` with evidence, preserving this file as history.

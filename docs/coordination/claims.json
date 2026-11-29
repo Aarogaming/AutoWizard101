@@ -8201,6 +8201,19 @@
       "release_note": "`python tools/check_project_board.py --allow-missing-local --strict-claims` returned exit code 0 in the reporting worktree. Source hashes and all 25 report links checked. Shared integration has five overlap findings and 35 registry violations. Dated report only.",
       "owned_paths": ["docs/INDEX.md", "docs/MAELSTROM_UNIFIED_REPORT_20261128.md"],
       "notes": "Consolidate the three owner-supplied audits with the measured performance and card composition evidence. Compare the shared and isolated checkouts, preserve open decisions and verify report references. Offline documentation."
+    },
+    {
+      "task_id": "CORE-PROPOSAL-REGISTER-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "local-agent",
+      "state": "released",
+      "release_note": "Documentation-only register at HEAD snapshot 3d143e5f. Local gate staged snapshot exit code 0 for board, response-format and encoding checks; claim-evidence exit code 0 after commit. See docs/coordination/results/CORE-PROPOSAL-REGISTER-01.md. No builds, dependencies or live actions.",
+      "owned_paths": [
+        "docs/coordination/tasks/CORE-PROPOSAL-REGISTER-01.md",
+        "docs/coordination/PROPOSED_CHANGES.md",
+        "docs/coordination/results/CORE-PROPOSAL-REGISTER-01.md"
+      ],
+      "notes": "Owner-directed local support lane. Maintain a running register of proposed Maelstrom improvements, audit each against committed implementation, and flag duplication between proposals. Documentation only: no builds, dependencies, live input or shared runtime edits."
     }
   ]
 }
