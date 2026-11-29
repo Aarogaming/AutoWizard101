@@ -104,3 +104,14 @@ The following pieces are already committed on `maelstrom/rust-architecture-v1` (
   2. *Sidecar & Replay Bus*: versioned binary named-pipe/mmap transport (`interprocess` / `rkyv`) for offline replay scoring, optional Python `wizwalker` sidecar (`w101_ui_tree.py`), and VLM/ONNX workers.
   3. *Agentic Bus*: native Rust MCP (`rmcp`) replacing the Python-to-named-pipe hop while keeping `tools/local_gate.py` in Python.
 - **H2M Rust Studio IDE & Overlay (`PROP-RUST-UI-01`)**: Promote `crates/maelstrom-ide` (`eframe` + `egui_tiles`) into a 4-zone dockable Studio + transparent HUD overlay—initially wired to `JobDeckHost` over named pipes, then consolidating `OperationScheduler` and `GameAdapterRegistry` into Rust before retiring WinForms.
+
+---
+
+## 7. Cyber-Physical Control, Belief & Causal Memory Stack
+
+Treating Maelstrom as a real-time, partially observable cyber-physical system yields a clean 5-layer stack:
+- **State Estimation (`PROP-BELIEF-01`)**: EnKF-style Belief State (`estimate + covariance/entropy`) fusing sparse `OcrROI`/`MeterROI`/`FlowROI`/`AudioCue` reads with dead-reckoning variance.
+- **Post-Condition & Anomaly (`PROP-STATEHASH-01`, `PROP-JEPA-01`)**: <1 ms structural edge-grid hashing now; language-less JEPA latent prediction ($\hat{s}_{t+1} = f_\theta(s_t, a_t)$) long-term on recorded replays.
+- **Failure Diagnosis (`PROP-ACH-01`)**: <1 ms Analysis of Competing Hypotheses matrix ($H_1$–$H_4$) eliminating wrong causes before recovery or VLM escalation.
+- **Safety / Preemption (`PROP-SIMPLEX-01`)**: NASA Simplex Decision Module keeping untrusted neural/VLM proposals inside a verified recovery envelope.
+- **Planning & Epistemic Actions (`PROP-DAG-RAG-01`, `PROP-ACTIVE-INF-01`)**: Deterministic backward solve over a typed Causal DAG (`Precondition -> Card -> Postcondition`) + POMDP Value-of-Information probes before irreversible actions.

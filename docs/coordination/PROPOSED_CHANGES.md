@@ -233,7 +233,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-ACTIVE-INF-01 — Active Inference surprise-driven context acquisition**
 - Layer: watchdog / recovery. Extends `PROP-WATCHDOG-01` and `PROP-PLC-01`.
-- Intent: treat each Card's expected post-condition as a sensory prediction; when reality violates it (prediction error spikes), execute one bounded, low-cost context-acquisition action (e.g., 15° camera nudge, tooltip hover, scroll) to gather missing evidence before failing or waking Tier-3 VLM (`PROP-NEURAL-VLM-01`).
+- Intent: treat each Card's expected post-condition as a sensory prediction and compute POMDP-style **Value of Information (VoI)** on belief uncertainty (`PROP-BELIEF-01`); when prediction error or entropy spikes, execute one bounded, low-cost epistemic context-acquisition action (e.g., 15°–30° camera pan, tooltip hover, minimap peek, scroll) to collapse uncertainty before committing an irreversible action or waking Tier-3 VLM (`PROP-NEURAL-VLM-01`).
 - Evidence gate: replay tests showing recovery after missing-tooltip/occluded-target perturbations without unnecessary VLM escalation.
 - Duplication: runs as a bounded pre-escalation probe inside `PROP-WATCHDOG-01`; obeys `GameInputLease` and retry caps.
 - Status: proposed.
@@ -244,6 +244,41 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Evidence gate: <1 ms hash benchmark on 1080p BGRA frames plus replay test freezing actuation immediately on an injected unexpected modal popup.
 - Duplication: fast pre-check feeding `PROP-UI-TX-01` and `PROP-WATCHDOG-01`; does not replace `OcrROI`/`StateROI`.
 - Status: proposed.
+
+**PROP-SIMPLEX-01 — NASA Simplex Safety Gate & FDIR recovery envelope**
+- Layer: safety / preemption. Elevates `PROP-DRIVE-01`, `GameInputLease`, and `PROP-WATCHDOG-01`.
+- Intent: run untrusted high-performance Complex Controllers (ONNX policy, Tier-3 VLM, experimental deck) behind a deterministic Rust **Simplex Decision Module** that checks whether proposed actions stay inside a verified recovery envelope (hazard costmap, dwell budget, protected UI keep-outs) and seamlessly hands control to the verified Safety Controller before crossing a point of no return.
+- Evidence gate: synthetic replay injecting out-of-envelope VLM/policy commands proves immediate deterministic preemption without crashing or leaking `GameInputLease`.
+- Duplication: wraps `PROP-DRIVE-01` and `PROP-NEURAL-*` outputs; does not create a second input owner.
+- Status: proposed.
+
+**PROP-BELIEF-01 — EnKF-style Belief State & uncertainty-driven escalation**
+- Layer: state estimation. Extends `MaelstromDataHub`, `crates/maelstrom-core`, `OcrROI`, `MeterROI`, `FlowROI`, `AudioCue`.
+- Intent: maintain a lightweight live Belief State (`estimate + covariance/entropy`) fusing sparse noisy sensors with dead-reckoning pose variance; trigger `SLOW`, `PROP-ACTIVE-INF-01` epistemic probes, `RECOVER`, or VLM escalation when state entropy crosses a threshold rather than relying on arbitrary fixed timeouts.
+- Evidence gate: offline replay comparing fixed-timeout escalation vs entropy-threshold escalation across noisy/occluded frames.
+- Duplication: feeds `PROP-WATCHDOG-01` and `PROP-ACTIVE-INF-01`; replaces ad-hoc per-card timeout tuning.
+- Status: proposed.
+
+**PROP-ACH-01 — Analysis of Competing Hypotheses (ACH) failure diagnostic matrix**
+- Layer: watchdog / diagnosis. Pure-Rust module in `crates/maelstrom-core` under `PROP-WATCHDOG-01`.
+- Intent: when `CardWatchdog` trips, score mutually exclusive failure hypotheses ($H_1$ geometry snag, $H_2$ network lag/rubber-banding, $H_3$ unexpected modal popup/focus theft, $H_4$ target despawned/already done) strictly by diagnosticity against cheap sensors (`FlowROI`, `WindowFocus`, `PROP-STATEHASH-01`, `AudioCue`) in <1 ms to pick the exact recovery card without blind retries or VLM dumps.
+- Evidence gate: unit & replay tests covering each failure mode ($H_1$–$H_4$) routing to the matching recovery card deterministically.
+- Duplication: runs inside `PROP-WATCHDOG-01` before `PROP-NEURAL-VLM-01` escalation; zero ML dependencies.
+- Status: proposed (ready for immediate pure-Rust prototyping).
+
+**PROP-DAG-RAG-01 — Causal DAG-RAG procedural memory**
+- Layer: planning / memory. Extends `SubDeckOperation`, `WorldTopologyPack`, `PROP-KNOWLEDGE-INGEST-01`, and `PROP-NEURAL-VLM-01`.
+- Intent: unify `SubDeck`s, `zone.nav` connectors, crafting trees, and UI menus into one typed **Causal DAG** (`Precondition -> Card -> Postcondition`); solve goals via deterministic backward graph traversal first, invoking Tier-3 VLM only to bridge missing edges and welding newly post-condition-verified edges into the DAG permanently.
+- Evidence gate: deterministic graph-solve tests plus offline test welding a synthesized bridge edge only after post-condition verification passes.
+- Duplication: structures `PROP-KNOWLEDGE-INGEST-01` packs and gates `PROP-NEURAL-VLM-01`; avoids flat-chunk RAG.
+- Status: proposed (ready for pure-Rust prototyping in `maelstrom-core`).
+
+**PROP-JEPA-01 — language-less JEPA latent post-condition & anomaly predictor**
+- Layer: perception / research. Extends `PROP-NEURAL-PERCEPT-01` and offline `.rrd`/replay pipeline.
+- Intent: train a compact offline JEPA encoder + latent dynamics predictor ($\hat{s}_{t+1} = f_\theta(s_t, a_t)$) on recorded replays to forecast expected post-action latent embeddings 500 ms ahead, providing a game-agnostic, OCR-free post-condition verifier and anomaly detector for minimal-HUD games (*The Isle*, *The Long Dark*, unfamiliar desktop apps).
+- Evidence gate: offline precision/recall benchmark on held-out replay trajectories showing latent divergence detects failed/unexpected transitions before live use.
+- Duplication: complements `PROP-STATEHASH-01` (fast structural hash) and `PROP-NEURAL-PERCEPT-01`; strictly research-gated on replay corpus size.
+- Status: proposed (long-horizon research; model/weights require approval).
 
 ### C2 — Control and perception
 
