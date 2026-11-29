@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 
 namespace ProjectMaelstrom.Utilities;
@@ -27,6 +28,7 @@ internal sealed class W101LifecycleAdapter : ILifecycleGameAdapter
     private readonly Func<GameWindow, string> _buildHashResolver;
     private readonly Func<ClientSessionIdentity, bool> _planningHandProbe;
     private readonly HashSet<string>? _supportedBuildHashes;
+    private static readonly ConcurrentDictionary<(int ProcessId, long StartedUtcTicks), string> BuildHashCache = new();
 
     internal W101LifecycleAdapter(
         Func<IReadOnlyList<GameWindow>>? windowSource = null,
@@ -80,6 +82,10 @@ internal sealed class W101LifecycleAdapter : ILifecycleGameAdapter
 
     private static string DefaultBuildHashResolver(GameWindow window)
     {
+        var key = (window.ProcessId, window.StartedUtcTicks);
+        if (BuildHashCache.TryGetValue(key, out var cached))
+            return cached;
+
         try
         {
             using var proc = System.Diagnostics.Process.GetProcessById(window.ProcessId);
@@ -87,7 +93,11 @@ internal sealed class W101LifecycleAdapter : ILifecycleGameAdapter
             if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
                 return string.Empty;
             using var stream = File.OpenRead(exe);
-            return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+            string hash = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+            if (BuildHashCache.Count > 32)
+                BuildHashCache.Clear();
+            BuildHashCache[key] = hash;
+            return hash;
         }
         catch
         {

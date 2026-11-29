@@ -190,8 +190,8 @@ internal sealed class JobDeckForm : Form
         using var dialog = new Form { Text = "Routine Deck limits", Size = new Size(440, 280), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog };
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, Padding = new Padding(18), WrapContents = false };
         var name = new TextBox { Text = state.Deck.Name, Width = 360 };
-        var attempts = new NumericUpDown { Minimum = 1, Maximum = 1000, Value = state.Deck.AttemptLimit };
-        var seconds = new NumericUpDown { Minimum = 1, Maximum = 3600, Value = state.Deck.DurationSeconds };
+        var attempts = new NumericUpDown { Minimum = 0, Maximum = 100000, Value = Math.Clamp(state.Deck.AttemptLimit, 0, 100000) };
+        var seconds = new NumericUpDown { Minimum = 0, Maximum = 86400, Value = Math.Clamp(state.Deck.DurationSeconds, 0, 86400) };
         flow.Controls.Add(new Label { Text = "Deck name", AutoSize = true }); flow.Controls.Add(name);
         flow.Controls.Add(new Label { Text = "Total attempts / time limit in seconds", AutoSize = true }); flow.Controls.Add(attempts); flow.Controls.Add(seconds);
         var save = new Button { Text = "Save", DialogResult = DialogResult.OK }; flow.Controls.Add(save); dialog.Controls.Add(flow); WorkspaceTheme.Apply(dialog);

@@ -26,10 +26,12 @@ internal sealed class MaelstromHomeForm : Form
     private readonly Button _recordToggle = new() { Text = "Start Analysis Recording", AutoSize = true, Padding = new Padding(8) };
     private readonly Button _lifecycleBtn = new() { Text = "Check Host Lifecycle", AutoSize = true, Padding = new Padding(8) };
     private readonly MaelstromHostLifecycle _lifecycle = new([new W101LifecycleAdapter()]);
+    private readonly JobDeckHost? _attachedHost;
     private MaelstromSessionRecorder? _activeRecorder;
 
-    public MaelstromHomeForm()
+    public MaelstromHomeForm(JobDeckHost? attachedHost = null)
     {
+        _attachedHost = attachedHost;
         _observationPump = new MaelstromDataHubObservationPump(_dataHub);
         _capabilityRouter = new MaelstromCapabilityRouter(_dataHub, _observationPump);
         Text = "Maelstrom";
@@ -153,6 +155,11 @@ internal sealed class MaelstromHomeForm : Form
         };
         FormClosed += (_, _) =>
         {
+            if (_activeRecorder is not null)
+            {
+                _activeRecorder = null;
+                TryForwardHostCommand(ResolveDataRoot(), "record-session", new { path = (string?)null });
+            }
             _hudPollTimer.Stop();
             _hudPollTimer.Dispose();
             if (_dataHubHud is { IsDisposed: false })
@@ -208,10 +215,18 @@ internal sealed class MaelstromHomeForm : Form
     internal HostLifecycleSnapshot RefreshLifecycleStatus()
     {
         string dataRoot = ResolveDataRoot();
-        var hostReply = TryForwardHostCommand(dataRoot, "lifecycle", new { });
-        var snap = hostReply is { Ok: true, Result: HostLifecycleSnapshot hostSnap }
-            ? hostSnap
-            : _lifecycle.Tick();
+        HostLifecycleSnapshot? hostSnap = null;
+        if (_attachedHost is not null)
+        {
+            var reply = _attachedHost.Handle(new JobDeckRequest("lifecycle", EmptyJsonObject()));
+            if (reply.Ok && reply.Result is HostLifecycleSnapshot s)
+                hostSnap = s;
+        }
+        else
+        {
+            hostSnap = TryPipeLifecycle(dataRoot);
+        }
+        var snap = hostSnap ?? _lifecycle.Tick();
         _status.Text = MaelstromTrayController.FormatStatus(snap);
         return snap;
     }
@@ -243,18 +258,61 @@ internal sealed class MaelstromHomeForm : Form
             ? Path.GetFullPath(envRoot)
             : WorkshopHost.DataRoot(AppContext.BaseDirectory);
 
-    private static JobDeckReply? TryForwardHostCommand(string dataRoot, string command, object arguments)
+    private JobDeckReply? TryForwardHostCommand(string dataRoot, string command, object arguments)
     {
-        try
+        if (_attachedHost is not null)
         {
             using var doc = System.Text.Json.JsonDocument.Parse(
                 System.Text.Json.JsonSerializer.Serialize(arguments, JobDeckRules.Json));
-            return ApplicationJobDeck.For(dataRoot).Handle(new JobDeckRequest(command, doc.RootElement.Clone()));
+            return _attachedHost.Handle(new JobDeckRequest(command, doc.RootElement.Clone()));
+        }
+
+        // Talk to an already-running --deck-tray / --deck-host via the named pipe instead of
+        // calling ApplicationJobDeck.For(dataRoot) (which would collide on scheduler.lock).
+        try
+        {
+            byte[] reqBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+                new { command, arguments }, JobDeckRules.Json);
+            var json = Task.Run(() => Maelstrom.DeckApi.JobDeckWire.CallAsync(dataRoot, reqBytes))
+                .GetAwaiter().GetResult();
+            bool ok = json.TryGetProperty("ok", out var okEl) && okEl.GetBoolean();
+            string? err = json.TryGetProperty("error", out var errEl) && errEl.ValueKind == System.Text.Json.JsonValueKind.String
+                ? errEl.GetString()
+                : null;
+            return new JobDeckReply(ok, null, err);
         }
         catch
         {
             return null;
         }
+    }
+
+    private static HostLifecycleSnapshot? TryPipeLifecycle(string dataRoot)
+    {
+        try
+        {
+            byte[] reqBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+                new { command = "lifecycle", arguments = new { } }, JobDeckRules.Json);
+            var json = Task.Run(() => Maelstrom.DeckApi.JobDeckWire.CallAsync(dataRoot, reqBytes))
+                .GetAwaiter().GetResult();
+            if (json.TryGetProperty("ok", out var okEl) && okEl.GetBoolean() &&
+                json.TryGetProperty("result", out var resEl))
+            {
+                return System.Text.Json.JsonSerializer.Deserialize<HostLifecycleSnapshot>(
+                    resEl.GetRawText(), JobDeckRules.Json);
+            }
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static System.Text.Json.JsonElement EmptyJsonObject()
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse("{}");
+        return doc.RootElement.Clone();
     }
 
     internal bool PollTelemetryForHud()

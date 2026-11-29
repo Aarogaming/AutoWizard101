@@ -129,6 +129,9 @@ internal sealed class JobDeckHost : IAsyncDisposable
     {
         try
         {
+            if (request.Command == "actuate")
+                return new(true, Actuate(request.Arguments));
+
             lock (_gate)
             {
                 if ((_stop.IsCancellationRequested || _draining) && request.Command is not ("state" or "catalog" or "snapshot" or "preview" or "validate-routine" or "capabilities" or "deckbook" or "combat-readiness" or "data-service"))
@@ -294,6 +297,8 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private object Start(string requestId, bool continuous, long? expectedRevision = null)
     {
         if (!Guid.TryParseExact(requestId, "N", out var id)) throw new ArgumentException("A request ID (32 hex digits) is required.");
+        _lifecycle.SetExplicitStop(false);
+        _lifecycle.SetExplicitPause(false);
         requestId = id.ToString("N");
         var state = Deck.State;
         if ((state.RunRequests ?? []).Contains(requestId, StringComparer.OrdinalIgnoreCase)) return state;
@@ -478,9 +483,12 @@ internal sealed class JobDeckHost : IAsyncDisposable
         }
         else
         {
-            if (_session == null || (!_travelEnabled && !_questEnabled))
+            lock (_gate)
             {
-                throw new InvalidOperationException("Connect W101 and enable travel/quest actions before live actuation.");
+                if (_stop.IsCancellationRequested || _draining)
+                    throw new InvalidOperationException("The deck owner is draining work. New actions are blocked.");
+                if (_session == null || (!_travelEnabled && !_questEnabled))
+                    throw new InvalidOperationException("Connect W101 and enable travel/quest actions before live actuation.");
             }
 
             var proposal = new MaelstromActuationProposal(
@@ -493,8 +501,9 @@ internal sealed class JobDeckHost : IAsyncDisposable
                 ExpectedScenes: ["NativeIdle", "UiTree"],
                 Rationale: "Submitted via JobDeckHost.Actuate through OperationScheduler.");
 
-            // Route strictly through OperationScheduler so execution uses its own scheduler-issued
-            // OperationContext, GameInputLease, and cooperative CancellationToken (never CancellationToken.None).
+            // Submit strictly outside lock (_gate) so Stop(), Pause(), ServeAsync(), and DisposeAsync()
+            // never block on a queued scheduler operation.
+            bool inputReleased = true;
             var receipt = Task.Run(() => SchedulerActuationSeam.SubmitProposalAsync(
                 _scheduler,
                 proposal,
@@ -511,8 +520,9 @@ internal sealed class JobDeckHost : IAsyncDisposable
                     }
                     var actuator = new DesktopInputActuator(_liveInputRuntime);
                     RoutineReceipt r = steering != null
-                        ? await actuator.DispatchSteeringAsync(steering, ctx, target, () => _session != null && !ct.IsCancellationRequested, ct).ConfigureAwait(false)
-                        : await actuator.DispatchKinematicClickAsync(kinematic!, ctx, target, () => _session != null && !ct.IsCancellationRequested, ct).ConfigureAwait(false);
+                        ? await actuator.DispatchSteeringAsync(steering, ctx, target, () => Volatile.Read(ref _session) != null && !ct.IsCancellationRequested, ct).ConfigureAwait(false)
+                        : await actuator.DispatchKinematicClickAsync(kinematic!, ctx, target, () => Volatile.Read(ref _session) != null && !ct.IsCancellationRequested, ct).ConfigureAwait(false);
+                    inputReleased = r.InputReleased;
                     return new OperationOutcome(
                         r.Accepted ? OperationState.Completed : OperationState.Failed,
                         r.Accepted ? $"Dispatched {prop.ActionId}" : $"Rejected {prop.ActionId}",
@@ -525,7 +535,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
             return new
             {
                 accepted,
-                released = true,
+                released = inputReleased,
                 proposalId = proposal.ProposalId,
                 actionId = proposal.ActionId,
                 operationId = receipt.Request.Id,
@@ -1176,10 +1186,13 @@ internal sealed class JobDeckHost : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        lock (_gate) { _observationGeneration++; _pendingStart = null; _stop.Cancel(); _observer?.Cancel(); }
+        _stop.Cancel();
+        lock (_gate) { _observationGeneration++; _pendingStart = null; _observer?.Cancel(); }
         try { await _server.ConfigureAwait(false); await _refreshLoop.ConfigureAwait(false); await _observation.ConfigureAwait(false); }
         finally
         {
+            _capabilityRouter.Inspector.Dispose();
+            _dataHub.Dispose();
             _dataSubscriber?.Dispose();
             _dataServiceBridge?.Dispose();
             try { await Deck.DisposeAsync().ConfigureAwait(false); } finally { _stop.Dispose(); }

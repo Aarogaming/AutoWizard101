@@ -1211,13 +1211,22 @@ internal static class ProgramHarnessRouter
         if (args.Length != 3) throw new ArgumentException("--deck-host <data-root> <stop-file>");
         var root = Path.GetFullPath(args[1]); var stopFile = Path.GetFullPath(args[2]);
         if (File.Exists(stopFile)) return;
-        await using var owner = new OperationScheduler(root);
-        await using var server = new JobDeckHost(root, owner);
-        using var stop = new CancellationTokenSource();
-        ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
-        Console.CancelKeyPress += cancel;
-        try { while (!File.Exists(stopFile) && !stop.IsCancellationRequested) await Task.Delay(250); }
-        finally { Console.CancelKeyPress -= cancel; }
+        using var singleOwner = MaelstromSignInStartup.TryAcquireSingleHostOwnership()
+            ?? throw new InvalidOperationException("Another Maelstrom deck host already owns this desktop session.");
+        try
+        {
+            await using var owner = new OperationScheduler(root);
+            await using var server = new JobDeckHost(root, owner);
+            using var stop = new CancellationTokenSource();
+            ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
+            Console.CancelKeyPress += cancel;
+            try { while (!File.Exists(stopFile) && !stop.IsCancellationRequested) await Task.Delay(250); }
+            finally { Console.CancelKeyPress -= cancel; }
+        }
+        finally
+        {
+            try { singleOwner.ReleaseMutex(); } catch (ApplicationException) { }
+        }
     }
 
     private static async Task RunScheduledScreenReview(ModuleScreenReviewSnapshot snapshot, string output)

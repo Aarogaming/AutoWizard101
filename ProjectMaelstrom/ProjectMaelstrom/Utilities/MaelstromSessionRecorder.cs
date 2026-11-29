@@ -100,13 +100,14 @@ internal sealed class MaelstromSessionRecorder
         if (requireFfiValidation && !ffiValid)
             return false;
 
+        using var parsedRecord = JsonDocument.Parse(recordJson);
         var envelope = new
         {
             kind = "decision_record",
             schema_version = 1,
             recorded_utc = DateTimeOffset.UtcNow,
             ffi_validated = ffiValid,
-            record = JsonDocument.Parse(recordJson).RootElement,
+            record = parsedRecord.RootElement,
         };
         AppendSanitizedLine(JsonSerializer.Serialize(envelope, CompactJson));
         Interlocked.Increment(ref _decisionsWritten);

@@ -38,9 +38,10 @@ internal sealed class MaelstromTrayController
         return reply.Ok && reply.Result is HostLifecycleSnapshot snap ? snap : null;
     }
 
-    internal TrayMenuState GetMenuState()
+    internal TrayMenuState GetMenuState() => BuildMenuState(PollLifecycle());
+
+    internal TrayMenuState BuildMenuState(HostLifecycleSnapshot? snap)
     {
-        var snap = PollLifecycle();
         string statusText = FormatStatus(snap);
         string tooltip = statusText.Length <= 63 ? statusText : statusText[..63];
         bool pausedOrStopped = snap is { ExplicitPausePreserved: true } or { ExplicitStopPreserved: true };
@@ -129,6 +130,7 @@ internal sealed class MaelstromTrayApplicationContext : ApplicationContext
     private readonly System.Windows.Forms.Timer _pollTimer;
     private JobDeckForm? _deckForm;
     private MaelstromHomeForm? _homeForm;
+    private int _exiting;
 
     internal MaelstromTrayApplicationContext(
         string dataRoot,
@@ -190,7 +192,7 @@ internal sealed class MaelstromTrayApplicationContext : ApplicationContext
     private void RefreshUi()
     {
         var snap = _controller.PollLifecycle();
-        var state = _controller.GetMenuState();
+        var state = _controller.BuildMenuState(snap);
         _trayIcon.Text = state.TooltipText;
         _statusItem.Text = state.StatusLabel;
         _recordItem.Text = state.IsRecording ? "Stop Analysis Recording" : "Start Analysis Recording";
@@ -243,21 +245,34 @@ internal sealed class MaelstromTrayApplicationContext : ApplicationContext
     private void OpenHomeForm()
     {
         if (_homeForm is null || _homeForm.IsDisposed)
-            _homeForm = new MaelstromHomeForm();
+            _homeForm = new MaelstromHomeForm(_host);
         _homeForm.Show();
         _homeForm.Activate();
     }
 
     private void ExitTrayHost()
     {
+        if (Interlocked.Exchange(ref _exiting, 1) != 0)
+            return;
+
         _pollTimer.Stop();
-        _trayIcon.Visible = false;
-        _trayIcon.Dispose();
-        _host.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        _scheduler.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        _singleOwnerMutex.ReleaseMutex();
-        _singleOwnerMutex.Dispose();
-        ExitThread();
+        _pollTimer.Dispose();
+        try
+        {
+            if (_deckForm is { IsDisposed: false }) { _deckForm.Close(); _deckForm.Dispose(); }
+            if (_homeForm is { IsDisposed: false }) { _homeForm.Close(); _homeForm.Dispose(); }
+            _trayIcon.Visible = false;
+            _trayIcon.ContextMenuStrip?.Dispose();
+            _trayIcon.Dispose();
+            _host.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            _scheduler.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+        finally
+        {
+            try { _singleOwnerMutex.ReleaseMutex(); } catch (ApplicationException) { }
+            _singleOwnerMutex.Dispose();
+            ExitThread();
+        }
     }
 
     internal static void Run(string dataRoot, string stopFile)
