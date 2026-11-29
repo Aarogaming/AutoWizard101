@@ -58,6 +58,19 @@ internal sealed class MaelstromCapabilityRegistry
         Func<CapabilityRequest, DataBorrow, long, CancellationToken, Task<CapabilityOutcome>> Handler);
 
     private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<(string Game, string Producer), Func<string, string[], CancellationToken, Task>> _factReaders = new();
+
+    /// <summary>Bind an adapter's declared producer to a read of the requested facts for one target.</summary>
+    internal void RegisterFactReader(string game, string producer, Func<string, string[], CancellationToken, Task> read)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(game);
+        ArgumentException.ThrowIfNullOrWhiteSpace(producer);
+        ArgumentNullException.ThrowIfNull(read);
+        _factReaders[(game, producer)] = read;
+    }
+
+    internal CardFactRefresh CreateCardRefresh(MaelstromDataHub hub, Func<DateTime> now) =>
+        new(hub, _factReaders, now);
 
     internal void Register(
         CapabilityDescriptor descriptor,

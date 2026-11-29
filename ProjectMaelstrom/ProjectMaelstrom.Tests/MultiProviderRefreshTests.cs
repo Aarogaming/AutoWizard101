@@ -36,12 +36,13 @@ public sealed class MultiProviderRefreshTests
                     return Task.FromResult(OperationOutcome.Completed("Saved", output));
                 }), Facts: [new("document.changes", "number", "count", "document", true, "Save"),
                     new("disk.space", "number", "count", "disk", true, "Save")]);
-            var providers = new Dictionary<(string, string), Func<string, string[], CancellationToken, Task>>();
+            var registry = new ProjectMaelstrom.Routing.MaelstromCapabilityRegistry();
+            var refresh = registry.CreateCardRefresh(hub, () => now);
             var requests = System.Threading.Channels.Channel.CreateUnbounded<(string Key, Action Reply, Task Published)>();
             foreach (var name in new[] { "document", "disk" })
             {
                 var calls = 0;
-                providers[("desktop", name)] = async (target, keys, _) =>
+                registry.RegisterFactReader("desktop", name, async (target, keys, _) =>
                 {
                     var generation = Interlocked.Increment(ref calls);
                     var key = Assert.Single(keys);
@@ -51,10 +52,10 @@ public sealed class MultiProviderRefreshTests
                     await release.Task;
                     hub.PublishFacts(new("desktop", target, now, new() { [key] = JsonSerializer.SerializeToElement(generation) }, name));
                     published.SetResult();
-                };
+                });
             }
             await using var deck = new JobDeckService(root, scheduler, [routine], new("Tools", "desktop", [other, save]),
-                () => hub.Borrow().LatestFacts, () => now, new(hub, providers, () => now));
+                () => hub.Borrow().LatestFacts, () => now, refresh);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             async Task<(Action Reply, Task Published)> Start()
             {
