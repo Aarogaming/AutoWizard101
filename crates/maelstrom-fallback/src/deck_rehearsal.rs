@@ -20,6 +20,16 @@ struct Frame<'a> {
     slot: usize,
 }
 
+/// Trusted offline caller state captured before submitting a pending leaf.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct PendingCheckpoint {
+    version: u8,
+    frames: Vec<(Deck, usize)>,
+    remaining: usize,
+    invocation: Uuid,
+    card_id: Uuid,
+}
+
 pub struct DeckRehearsal<'a> {
     catalog: &'a HashMap<Uuid, Deck>,
     stack: Vec<Frame<'a>>,
@@ -41,6 +51,72 @@ impl<'a> DeckRehearsal<'a> {
             pending: None,
             failure: None,
         }
+    }
+
+    pub fn checkpoint(&self) -> Option<PendingCheckpoint> {
+        let leaf = self.pending?;
+        Some(PendingCheckpoint {
+            version: 1,
+            frames: self
+                .stack
+                .iter()
+                .map(|f| (f.deck.clone(), f.slot))
+                .collect(),
+            remaining: self.remaining,
+            invocation: leaf.receipt_id,
+            card_id: leaf.card.id,
+        })
+    }
+
+    /// Restore only the identical active decks and call edges. Preserve the invocation
+    /// ID so an already completed host operation can settle without resubmission.
+    pub fn restore_pending(
+        root: &'a Deck,
+        catalog: &'a HashMap<Uuid, Deck>,
+        checkpoint: PendingCheckpoint,
+    ) -> Result<Self, RunnerError> {
+        let invalid =
+            || RunnerError::ExecutionFailed("Invalid or changed pending deck checkpoint".into());
+        if checkpoint.version != 1
+            || checkpoint.frames.is_empty()
+            || checkpoint.frames.len() > MAX_SUBDECK_DEPTH + 1
+            || checkpoint.invocation.is_nil()
+        {
+            return Err(invalid());
+        }
+        let mut deck = root;
+        let mut stack = Vec::new();
+        let mut frames = checkpoint.frames.into_iter().peekable();
+        while let Some((saved, slot)) = frames.next() {
+            if &saved != deck || stack.iter().any(|f: &Frame| f.deck.id == deck.id) {
+                return Err(invalid());
+            }
+            let card = deck.cards.get(slot).ok_or_else(invalid)?;
+            stack.push(Frame { deck, slot });
+            if frames.peek().is_some() {
+                let CardPayload::SubDeck { deck_id } = &card.payload else {
+                    return Err(invalid());
+                };
+                deck = catalog
+                    .get(deck_id)
+                    .filter(|d| d.id == *deck_id)
+                    .ok_or_else(invalid)?;
+            } else if card.id == checkpoint.card_id
+                && !matches!(card.payload, CardPayload::SubDeck { .. })
+            {
+                return Ok(Self {
+                    catalog,
+                    stack,
+                    remaining: checkpoint.remaining,
+                    pending: Some(PendingLeaf {
+                        receipt_id: checkpoint.invocation,
+                        card,
+                    }),
+                    failure: None,
+                });
+            }
+        }
+        Err(invalid())
     }
 
     /// Deck IDs from the root to the currently executing deck, for review and attribution.

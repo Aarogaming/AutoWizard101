@@ -417,28 +417,52 @@ async fn file_host_settles_real_nested_leaf() {
     use std::sync::{atomic::AtomicBool, Arc};
     let dir = std::path::PathBuf::from(std::env::var_os("MAELSTROM_TEST_FILE_ROOT").unwrap());
     assert!(dir.join("offline-test-marker").is_file());
-    let name = compute_pipe_name(&dir).unwrap();
-    let connect = || connect_pipe(&name, Arc::new(AtomicBool::new(false)));
-    let state = call_stream(&mut connect().await.unwrap(), "state", None, None)
-        .await
-        .unwrap()
-        .result
-        .unwrap();
-    let state = &state["state"];
-    let id = Uuid::parse_str(state["deck"]["cards"][0]["id"].as_str().unwrap()).unwrap();
-    let (root, mut catalog) = nested_fixture();
-    catalog.values_mut().next().unwrap().cards[0].id = id;
-    let mut replay = DeckRehearsal::new(&root, &catalog, 2);
-    let leaf = replay.next_leaf().unwrap().unwrap();
-    for _ in 0..2 {
-        submit_offline_leaf(
-            &mut connect().await.unwrap(),
-            leaf,
-            state["revision"].as_i64().unwrap(),
-        )
-        .await
-        .unwrap();
+    let phase = std::env::var("MAELSTROM_TEST_RESTART_PHASE").unwrap_or_default();
+    if phase != "recover" {
+        let name = compute_pipe_name(&dir).unwrap();
+        let connect = || connect_pipe(&name, Arc::new(AtomicBool::new(false)));
+        let state = call_stream(&mut connect().await.unwrap(), "state", None, None)
+            .await
+            .unwrap()
+            .result
+            .unwrap();
+        let state = &state["state"];
+        let id = Uuid::parse_str(state["deck"]["cards"][0]["id"].as_str().unwrap()).unwrap();
+        let (root, mut catalog) = nested_fixture();
+        catalog.values_mut().next().unwrap().cards[0].id = id;
+        let mut replay = DeckRehearsal::new(&root, &catalog, 2);
+        let leaf = replay.next_leaf().unwrap().unwrap();
+        if phase == "submit" {
+            let mut file = std::fs::File::create_new(dir.join("pending.json")).unwrap();
+            serde_json::to_writer(&mut file, &(&root, &catalog, replay.checkpoint().unwrap()))
+                .unwrap();
+            file.sync_all().unwrap();
+        }
+        for _ in 0..2 {
+            submit_offline_leaf(
+                &mut connect().await.unwrap(),
+                leaf,
+                state["revision"].as_i64().unwrap(),
+            )
+            .await
+            .unwrap();
+        }
+        if phase == "submit" {
+            return;
+        }
+        return verify_terminal(&dir, &mut replay).await;
     }
+    let (root, catalog, checkpoint) =
+        serde_json::from_reader(std::fs::File::open(dir.join("pending.json")).unwrap()).unwrap();
+    let mut replay = DeckRehearsal::restore_pending(&root, &catalog, checkpoint).unwrap();
+    verify_terminal(&dir, &mut replay).await;
+}
+
+#[cfg(windows)]
+async fn verify_terminal(
+    dir: &std::path::Path,
+    replay: &mut maelstrom_fallback::deck_rehearsal::DeckRehearsal<'_>,
+) {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             for operation in std::fs::read_dir(dir.join("operations")).unwrap().flatten() {
@@ -467,4 +491,22 @@ async fn file_host_settles_real_nested_leaf() {
             .count(),
         1
     );
+}
+
+#[test]
+fn restoring_pending_child_preserves_invocation_and_budget() {
+    use maelstrom_fallback::deck_rehearsal::DeckRehearsal;
+    let (root, catalog) = nested_fixture();
+    let mut replay = DeckRehearsal::new(&root, &catalog, 2);
+    let id = replay.next_leaf().unwrap().unwrap().receipt_id;
+    let bytes = serde_json::to_vec(&replay.checkpoint().unwrap()).unwrap();
+    drop(replay);
+    let load = || serde_json::from_slice(&bytes).unwrap();
+    let mut changed = catalog.clone();
+    changed.values_mut().next().unwrap().cards[0].name.push('!');
+    assert!(DeckRehearsal::restore_pending(&root, &changed, load()).is_err());
+    let mut restored = DeckRehearsal::restore_pending(&root, &catalog, load()).unwrap();
+    assert_eq!(restored.next_leaf().unwrap().unwrap().receipt_id, id);
+    restored.settle(id, Ok(())).unwrap();
+    assert!(restored.next_leaf().unwrap().is_none());
 }
