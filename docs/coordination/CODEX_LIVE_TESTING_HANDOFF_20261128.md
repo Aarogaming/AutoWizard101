@@ -1,7 +1,7 @@
 # Codex Live Testing Handoff — 2026-11-28
 
 ## 1. Current State & Why This Handoff Exists
-- **Offline phases complete & gate-verified**: All offline Phase 1A, 1B–1D, 2, 3, 4-prep, and 5 deliverables (`727f9762`), wired `IGameAdapter`/`OnboardingRegistry`/FFI/policy seams (`6821d0cd`), and `MaelstromHostLifecycle` + `W101LifecycleAdapter` + `DisposableWindowLifecycleAdapter` (`babb42bc`, `f501b9d4`) passed `local_gate.py --staged --auto --affected` cleanly.
+- **Offline stages 1–5 complete & gate-verified**: Clean working tree with all 172 previously dirty/untracked files reconciled and committed (`5b5af286`, `0390f37f`, `a5c093e7`, `e047a4e1`), `PoseReaderSha256` & `WorkerSha256` pins synchronized, `MaelstromSessionRecorder` + `DecisionRecord` FFI bindings wired (`34a13e82`), `JobDeckHost` wired to `MaelstromHostLifecycle` / `W101LifecycleAdapter` / `SchedulerActuationSeam` / `OnboardingRegistry.ImportAdapterManifest` / `W101LiveQualificationHarness` (`ac692646`), CI parity & security hygiene landed (`8794678b`), and offline counterfactual weight tuning wired into `tools/replay_decision_tuner.py` + `tools/replay_scorecard.py`.
 - **Offline live-qualification pre-flight passes**: `python tools/prepare_live_qualification.py` reports `"readyForLiveQualification": true` (`calib.json`, `hud-calib.json`, `target/release/maelstrom_ffi.dll`, `ProjectMaelstrom.dll`).
 - **Why live execution is handed off to Codex**: The Gemini agent shell runs on isolated sandbox desktop `WinSta0\exebox-EXLMCS5IZUAAMT354TNIK7K2JA` (`EnumWindows` returns `0` windows, and `--deck-api` fails with `PipeOptions.CurrentUserOnly`: `"Could not connect to the pipe because it was not owned by the current user."`). Codex runs in the signed-in interactive desktop session (`Session 1`) where both `WizardGraphicalClient` and `--deck-host` are directly reachable.
 
@@ -23,19 +23,23 @@ Before touching W101 live inputs, qualify `MaelstromHostLifecycle` (`start → d
 1. Confirm zero-input read-only attach (`InputLeaseHeld == false`), 2-window target picker (`TargetPickerRequired`), and `Pause` preservation across client restart with zero stale facts crossing sessions.
 2. Only after qualifying this lifecycle cleanly, wire `MaelstromSignInStartup` (non-WTS per-user Startup folder shortcut) against a stable installed build.
 
-### Step A — Verify Live Host & Character-Select State (Zero Gameplay Input)
+### Step A — Verify Live Host, Lifecycle & Start Read-Only Analysis Recording (Zero Gameplay Input)
 Run from the interactive desktop session (`WinSta0\Default`):
 ```powershell
 $exe = "ProjectMaelstrom\ProjectMaelstrom\bin\Release\net9.0-windows10.0.22621.0\ProjectMaelstrom.exe"
 $dataRoot = "C:\Users\aarog\AppData\Local\Maelstrom"
 
-# 1. Confirm window identity via --deck-api
-Set-Content -Path ".local\codex_win_req.json" -Value '{"command":"windows","arguments":{}}' -Encoding Ascii
-& $exe --deck-api $dataRoot ".local\codex_win_req.json" ".local\codex_win_res.json"
+# 1. Confirm window identity & lifecycle state via --deck-api
+Set-Content -Path ".local\codex_life_req.json" -Value '{"command":"lifecycle","arguments":{}}' -Encoding Ascii
+& $exe --deck-api $dataRoot ".local\codex_life_req.json" ".local\codex_life_res.json"
 
-# 2. Confirm host snapshot / state
-Set-Content -Path ".local\codex_snap_req.json" -Value '{"command":"snapshot","arguments":{}}' -Encoding Ascii
-& $exe --deck-api $dataRoot ".local\codex_snap_req.json" ".local\codex_snap_res.json"
+# 2. Enable bounded, sanitized JSONL session & DecisionRecord logging
+Set-Content -Path ".local\codex_rec_req.json" -Value '{"command":"record-session","arguments":{"path":".local/live-analysis-session.jsonl"}}' -Encoding Ascii
+& $exe --deck-api $dataRoot ".local\codex_rec_req.json" ".local\codex_rec_res.json"
+
+# 3. After playing normally, score & tune offline (zero live input):
+python tools/replay_decision_tuner.py .local/live-analysis-session.jsonl --output .local/live-scorecard.json
+python tools/replay_scorecard.py .local/live-scorecard.json
 ```
 
 ### Step B — Character Selection (`character-roster` / `character-enter` / `character-verify`)
