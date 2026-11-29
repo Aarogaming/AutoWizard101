@@ -123,3 +123,11 @@ Treating Maelstrom as a real-time, partially observable cyber-physical system yi
 - **Harness > Model (`PROP-INTENT-01`, `PROP-DISTILL-01`)**: Keep `ContextSnapshot` quiet on success and rich on watchdog trips; hold `GoalIntent` across `Instant`-speed LIFO interrupts and `StateBasedAction` lease/kill-switch revocations; continually distill human demos, `PROP-SHADOW-01` disagreements, and VLM rescues into `decks.json` cards or offline student weights.
 - **Physical & Biological Invariants (`PROP-PHYSICS-01`, `PROP-HYSTERESIS-01`, `PROP-COSTING-01`)**: Enforce typed spatial frames (`ScreenPx` → `WorldFrame`), separate Host Time from Simulation Proper Time across loading screens, clamp to per-workspace `PhysicsConstants` (p99 latency horizon, `px_per_deg`), use allostatic ($\Delta/\Delta t$) meter triggers, and shape routing via stigmergic impedance + Artificial Potential Fields.
 - **Abuse-Resistant Verification (`PROP-SCORE-01`, `PROP-PLC-01`)**: Poka-Yoke typestate/schema checks (`watchdog_ms` + `postcondition` required), `--ablate` single-feature testing, and automated markdown AARs on watchdog trips.
+
+---
+
+## 9. Operational Readiness & Daily-Driver Gaps
+
+- **Bundle Early (`PROP-INPUT-HYGIENE-01`, `PROP-SAFETY-REV-01`)**: Dual-dispatch hardware scan codes (`KEYEVENTF_SCANCODE` + `EXTENDEDKEY`) vs virtual keys, pre-lease modifier/IME sanitization, read-only keybind importers (`options.txt`, `ControlMap_Custom.txt`), `ReversibilityTier` (`Reversible | Costly | Irreversible`) confirmation gates, and hash-gated single-player `SaveSnapshotGuard`.
+- **Pair with Default Sensors (`PROP-SENSOR-INVARIANT-01`)**: CIE Lab / HSV chroma ratios (`palette`) + normalized edge templates (`imageproc`) + multi-condition calibration fixtures (`normal`, `night_fog`, `low_hp_vignette`, `modded_ui`).
+- **Defer to Multi-Game / Studio Phase (`PROP-LIFECYCLE-01`, `PROP-QOS-GOV-01`, `PROP-REPLAY-IDX-01`, `PROP-UX-ONBOARD-01`)**: `SessionAnchor` launcher/HWND/crash supervision, vendor-agnostic DXGI/PDH (+ optional NVML) GPU QoS governor with LAN offload, event-only GPU-encoded clips + SQLite WAL index (+ offline DuckDB), and the 4-step "5-Minute First-Win" onboarding wizard.

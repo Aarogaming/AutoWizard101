@@ -294,6 +294,55 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Duplication: unifies `MaelstromRoiSpec` coordinate boundaries and `PROP-DRIVE-01` arbitration.
 - Status: proposed.
 
+**PROP-INPUT-HYGIENE-01 — Dual-Dispatch scan codes, pre-lease modifier hygiene & keybind import**
+- Layer: actuation / workspace attach. Quarantined in `crates/maelstrom-platform` (`SafeInputActuator`) using existing `windows` crate (`SendInput`, `KEYEVENTF_SCANCODE`, `KEYEVENTF_EXTENDEDKEY`, `MapVirtualKeyExW`, `GetKeyState`, `ImmGetContext`).
+- Intent: emit hardware scan codes for `Locomotion`/`RawGame` slots and virtual keys/Unicode for `Desktop`/`TextEntry` slots; snapshot and neutralize stuck modifiers (`CapsLock`, `NumLock`, `Alt`, `Shift`, active IME) before acquiring `GameInputLease` and restore on release; add read-only workspace keybind importers (Minecraft `options.txt`, Skyrim `ControlMap_Custom.txt`, W101 user settings) feeding `skeleton_slots`.
+- Evidence gate: unit tests verifying dual-dispatch scancode/extended-key flags, modifier snapshot/restore symmetry, and offline keybind parser fixtures.
+- Duplication: extends `PROP-ACTUATION-01` and `PROP-EMULATION-01`; zero new production crates.
+- Status: proposed (bundle early).
+
+**PROP-LIFECYCLE-01 — out-of-game process, launcher handoff & HWND resilience**
+- Layer: host / process supervision. Extends `JobObjectGuard`, `GameInputLease`, and `crates/maelstrom-platform` using Win32 `SetWinEventHook`, `CreateToolhelp32Snapshot`, `QueryFullProcessImageNameW`, and `IsHungAppWindow`.
+- Intent: replace raw process-name matching with `SessionAnchor { pid, hwnd, exe_hash, profile_tag }` to disambiguate multi-instance clients; follow launcher → child PID handoffs; rebind WGC capture cleanly across fullscreen/borderless HWND recreations; detect `WerFault.exe` crashes and hung windows to emit typed `ClientFault` events instead of generic `CardWatchdog` timeouts.
+- Evidence gate: offline mock-HWND lifecycle tests proving clean rebind on HWND swap and typed `ClientFault` on simulated hang/crash.
+- Duplication: generalizes `W101AccountScheduleRunner` target checks for all games; zero new production crates required.
+- Status: proposed (defer until multi-game/Studio phase).
+
+**PROP-SAFETY-REV-01 — Reversibility tiers & automatic save-state snapshots**
+- Layer: safety / card schema. Extends `JobCardSpec`, `skeleton_slots`, and `PROP-PLC-01`.
+- Intent: add mandatory `reversibility: Reversible | Costly | Irreversible` to every card/slot, hard-blocking `Irreversible` actions unless an explicit human confirmation token is present in `CoPilot`/`Play`; add a `SaveSnapshotGuard` for single-player training workspaces (*Minecraft*, *Skyrim*, *FNV*, *Tropico*) using directory-hash change detection (`blake3`/`sha2`) and optional `zstd` snapshots before running any unverified `Candidate` deck.
+- Evidence gate: schema/load test rejecting unconfirmed `Irreversible` execution; temp-dir test verifying snapshot skip on unchanged hash and rollback on mutated save.
+- Duplication: complements `PROP-PLC-01` Poka-Yoke checks and UI keep-outs; `blake3`/`zstd` optional with approval.
+- Status: proposed (bundle early).
+
+**PROP-SENSOR-INVARIANT-01 — illumination-invariant ROIs & multi-condition calibration fixtures**
+- Layer: perception / sensors. Pairs with `PROP-SENSOR-DEFAULT-01` (`GameAdapterSkeleton`, `MeterROI`, `template_match`, `tools/replay_scorecard.py`).
+- Intent: evaluate `MeterROI` via CIE Lab / HSV chroma ratios (`palette`, SIMD/`bytemuck`) and normalized edge templates (`imageproc`) rather than brittle raw RGB thresholds so day/night cycles, rain/fog, low-HP red vignettes, and UI mods do not break reads; add multi-condition fixture slots (`normal`, `night_fog`, `low_hp_vignette`, `modded_ui`) to `replay_scorecard.py`.
+- Evidence gate: synthetic brightness/tint/vignette perturbation fixture tests pass across all 4 condition classes.
+- Duplication: directly upgrades `PROP-SENSOR-DEFAULT-01`; `palette` + `imageproc` require approval before adding to `Cargo.toml`.
+- Status: proposed (pair with `PROP-SENSOR-DEFAULT-01`).
+
+**PROP-QOS-GOV-01 — hardware contention & GPU/VRAM QoS governor**
+- Layer: platform / resource governance. Extends `crates/maelstrom-platform` using Win32 `IDXGIAdapter3::QueryVideoMemoryInfo` + PDH GPU engine counters + `BELOW_NORMAL_PRIORITY_CLASS` (vendor-agnostic baseline), with optional `nvml-wrapper`, `sysinfo`, and `core_affinity`.
+- Intent: poll GPU utilization and VRAM headroom every 500 ms; pin background replay encoding/indexing to efficiency cores at `BELOW_NORMAL` priority; automatically throttle non-essential perception ticks and offload Tier-3 VLM / offline distillation to a LAN worker when local GPU load exceeds 80–85% or VRAM headroom drops below ceiling.
+- Evidence gate: mocked GPU-pressure unit tests verifying shedding/offload hysteresis without starving the 60 Hz kinetic loop.
+- Duplication: protects `PROP-M2M-BUS-01` Lane 1 and `PROP-SOAK-01`; optional crates require approval.
+- Status: proposed (defer until multi-game/Studio phase).
+
+**PROP-REPLAY-IDX-01 — event-only GPU encoding & searchable SQLite replay index**
+- Layer: telemetry / storage. Extends `MaelstromSessionRecorder`, `PROP-SHADOW-01`, `PROP-RUST-UI-01`, and `tools/replay_scorecard.py`.
+- Intent: keep full-rate frames in RAM ring buffers only, flushing GPU-encoded clips (`windows-capture` / Media Foundation MFT NVENC/AMF/QSV, zero FFmpeg) + `InputRoll` + `ContextSnapshot` to disk *only* around bookmarked events (watchdog trips, Shadow Mode disagreements, AARs) with an automatic disk-quota pruner; index metadata in embedded SQLite WAL (`rusqlite`) for instant Studio queries (`workspace`, `failure_hypothesis`, `card_id`, `date_range`), with optional offline DuckDB analytics over the same SQLite/Parquet files.
+- Evidence gate: quota-pruner and SQLite WAL query tests across synthetic multi-session event indexes.
+- Duplication: replaces raw disk-bloat capture while feeding `PROP-SCORE-01` and `PROP-RUST-UI-01`; `rusqlite` / `windows-capture` require approval.
+- Status: proposed (defer until multi-game/Studio phase).
+
+**PROP-UX-ONBOARD-01 — "5-Minute First-Win" guided onboarding contract**
+- Layer: H2M UX / workspace setup. Extends `crates/maelstrom-ide` (`PROP-RUST-UI-01`), `GameAdapterSkeleton`, `PROP-SHADOW-01`, `PROP-DISTILL-01`, and `PROP-INPUT-HYGIENE-01`.
+- Intent: ship 4 starter Genre Presets (`3D-Action`, `Macro-UI`, `Desktop`, `Turn-Based`) pre-populating capture/input fallback matrices, `PhysicsConstants`, and `DriveSupervisor` bounds, plus a 4-step Studio wizard (*Attach Window → Auto-detect DPI/HDR/Keybinds → Pick Preset → 2-min Shadow Mode → 1-click dry-run & Verify*).
+- Evidence gate: end-to-end offline smoke test onboarding a blank workspace fixture to its first `Verified` micro-card via wizard commands.
+- Duplication: orchestrates `PROP-SHADOW-01`, `PROP-DISTILL-01`, and `PROP-INPUT-HYGIENE-01` in `crates/maelstrom-ide`; zero new crates.
+- Status: proposed (defer until Studio phase).
+
 ### C2 — Control and perception
 
 **PROP-STEER-01 — filtered discrete-time controller behind `SteeringCommand`**
