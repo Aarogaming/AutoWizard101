@@ -645,7 +645,11 @@ internal static class MaelstromUnifiedHost
             if (TryNum(df, "timers.sigil_remaining_sec", out var srs)) values["sigil.remaining_sec"] = JsonSerializer.SerializeToElement(srs);
 
             if (df.TryGetProperty("ui_tree_prompt", out var promptEl) && promptEl.ValueKind == JsonValueKind.String)
-                values["interactionPrompt"] = JsonSerializer.SerializeToElement(!string.IsNullOrWhiteSpace(promptEl.GetString()));
+            {
+                bool visible = !string.IsNullOrWhiteSpace(promptEl.GetString());
+                values["interactionPrompt"] = JsonSerializer.SerializeToElement(visible);
+                if (visible) values["ui.interactionTitle"] = promptEl.Clone();
+            }
         }
 
         return new JobFacts(gameId, targetId, observedUtc, values, "maelstrom.data-service");

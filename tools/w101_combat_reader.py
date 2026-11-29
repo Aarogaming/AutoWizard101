@@ -54,7 +54,32 @@ _LAYOUTS = {
     "deimos-development-df2283f": _Layout(
         1104, 1208, 1028, 1888, 204, 197, 352, 244, True
     ),
+    # DRAFT for client 12fe6958 (owner-accepted, NOT reviewed). Static decompile evidence only:
+    # CombatantDataControl and the shared control base grew by 8 bytes, so the participant pointer
+    # moved 0x760 -> 0x768 (seen directly in CombatantDataControl::UpdateHealth). The SpellCheckBox
+    # spell pointer 0x450 -> 0x458 and grayed 0x4B8 -> 0x4C0 are inferred from that shared base;
+    # checked (0x404) lies where the insertion point is unknown, so it is not read (None).
+    # GraphicalSpell / SpellTemplate offsets (spell_id, treasure, template_type) were not in the
+    # diff and are carried over unverified; CombatParticipant (health) methods are unchanged.
+    # Not live-qualified. Selecting it is a separate, reviewed change to the owning tree.
+    "deimos-12fe6958-draft": _Layout(
+        0x458, 0x4C0, None, 0x768, 204, 197, 352, 244, True
+    ),
 }
+
+# Which layouts a known client build may use. A known build with a layout outside its set is
+# refused before any read, so old offsets cannot run against a moved layout. Unknown builds keep
+# the previous behaviour (the owning tree gates them separately).
+_OWNER_ACCEPTED_IMAGE_12FE6958 = (
+    "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960"
+)
+_IMAGE_LAYOUTS = {
+    "818dbe66037bcb6913a87ab4c2b5f77b0c4fad8d2d10bed921c9fe36ef7d1114": frozenset(
+        {"deimos-development-df2283f"}
+    ),
+    _OWNER_ACCEPTED_IMAGE_12FE6958: frozenset({"deimos-12fe6958-draft"}),
+}
+_DRAFT_LAYOUT_IMAGES = {"deimos-12fe6958-draft": _OWNER_ACCEPTED_IMAGE_12FE6958}
 
 # Alternate class names independently observed in a paired run on this image.
 # The base-layout field validations still apply, and output stays candidate-only.
@@ -534,6 +559,13 @@ async def read_combat_fields(read_bytes, controls, *, layout_id, client_image=No
     """
     if type(layout_id) is not str or layout_id not in _LAYOUTS:
         raise ValueError("Unsupported combat source layout")
+    if client_image in _IMAGE_LAYOUTS and layout_id not in _IMAGE_LAYOUTS[client_image]:
+        raise ValueError("Combat source layout does not match the client build")
+    if (
+        layout_id in _DRAFT_LAYOUT_IMAGES
+        and client_image != _DRAFT_LAYOUT_IMAGES[layout_id]
+    ):
+        raise ValueError("Draft combat layout is limited to its client build")
     if (
         type(controls) not in (list, tuple)
         or len(controls) > MAX_CARDS + MAX_PARTICIPANTS
@@ -565,6 +597,9 @@ async def read_combat_fields(read_bytes, controls, *, layout_id, client_image=No
     reviewed_variants = (
         client_image == _TYPED_VARIANT_IMAGE
         and layout_id == "deimos-development-df2283f"
+    ) or (
+        client_image == _OWNER_ACCEPTED_IMAGE_12FE6958
+        and layout_id == "deimos-12fe6958-draft"
     )
     reader = _Reader(read_bytes, _LAYOUTS[layout_id], reviewed_variants)
     result = {

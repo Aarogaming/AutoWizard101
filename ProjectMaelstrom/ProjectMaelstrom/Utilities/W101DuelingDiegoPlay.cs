@@ -756,6 +756,36 @@ internal static class W101DuelingDiegoPlay
     internal static bool PauseBetweenBarrels(bool jumping, bool clearedFirst, int? nextBarrelX) =>
         jumping && clearedFirst && nextBarrelX is <= 218;
 
+    internal sealed class DeckArcherRange
+    {
+        private const double HoldMs = 160;
+        private double? _heldSinceMs;
+
+        internal bool Observe(W101DuelingDiegoSprites.Detection? observed, bool confirmed, double stampMs)
+        {
+            if (observed is not null && observed.Label != "DeckArcher")
+            {
+                Clear();
+                return false;
+            }
+
+            if (confirmed && observed is { Label: "DeckArcher" } &&
+                observed.Bounds.Left is >= PlayerFront + 10 and <= 185)
+            {
+                _heldSinceMs = stampMs;
+                return true;
+            }
+
+            if (_heldSinceMs is { } since && stampMs - since <= HoldMs)
+                return true;
+
+            Clear();
+            return false;
+        }
+
+        internal void Clear() => _heldSinceMs = null;
+    }
+
     internal static bool ShouldHoldForSpacedBarrel(Rectangle first, Rectangle next) =>
         first.Right is >= PlayerFront - 20 and <= PlayerFront + 5 &&
         next.Left <= PlayerFront + 125 && next.Left - first.Left >= 80;

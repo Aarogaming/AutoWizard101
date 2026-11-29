@@ -28,10 +28,10 @@ VERSION = "w101-ui-tree-v1"
 COMMON_HELPER = "w101_ui_common.py"
 COMMON_SHA256 = "9918da2f39835f9ede436aacd2fdfd488c203aa379b03e41a5c7a7fcc53c50cb"
 COMBAT_READER_SHA256 = (
-    "2c4047bc9bc1c4591a3b74ab718e08d34791a454c444def8c69658a8527dd361"
+    "998a66cfad9fe359987712f1a6e3f07d49d41dcef7249d2918ced249f167385d"
 )
-DUEL_READER_SHA256 = "6d3122d2d01399e9c3515ce91fcaf6d3bdf9846b16d0927928e71218238971b9"
-POSE_READER_SHA256 = "f6b141a0dd695a2c20f66c7e37996bd78a28b863f19c85a1b1f9b3a67d609f52"
+DUEL_READER_SHA256 = "af389f74fa832b3356a1a4ee9c21abdea503e988c2926e06fb97ecc2eb79f301"
+POSE_READER_SHA256 = "ee1dce9722c525c867bbee8d7701a349f0c223bbf5b22a9271ea7c3778503e63"
 NAVIGATION_READERS = {
     "w101_zone_reader": "2c50619b1f004af7acc2e6c159efe4a787cb75b02ea042db38ecf61bbfb4ff13",
     "w101_moving_pose": "59c279dde2a8e97d03e0fc1823d7fbb85528c85803a9bffc73abec4dd45eb4b6",
@@ -70,6 +70,8 @@ QUEST_OBJECTIVE = (
 QUEST_DIALOGUE = ("Root", "WorldView", "wndDialogMain", "txtArea", "txtMessage")
 QUEST_ADVANCE = ("Root", "WorldView", "wndDialogMain", "btnRight")
 QUEST_PATHS = (QUEST_OBJECTIVE, QUEST_DIALOGUE, QUEST_ADVANCE)
+QUEST_ARROW = QUEST_OBJECTIVE[:5] + ("ArrowWindow",)
+QUEST_DISTANCE = QUEST_ARROW + ("txtDistance",)
 INTERACTION_TITLE = (
     "Root",
     "WorldView",
@@ -261,6 +263,9 @@ async def current_duel_manager(
 ):
     """Read the pinned manager slot, with no process scan or additional hook."""
     bindings = {
+        OWNER_ACCEPTED_BUILD_20261124_SHA256: (
+            0x37BB000, 0x7AD553, 0x33C5990, "48 8b 0d 36 84 c1 02 e8 b1 75 92 01"
+        ),
         CURRENT_IMAGE_SHA256: (57729024, 14476370, 53626784, "48 8b 0d 47 63 55 02"),
         REVIEWED_BUILD_20261118_SHA256: (
             0x37B4000,
@@ -1254,6 +1259,7 @@ async def snapshot(
     combat_bindings = []
     dance_entry_count = 0
     quest_spline = None
+    quest_spline_status = "hud-not-observed" if include_quest_context else None
     pending = [(pointer(root), None, 0, True, ())]
     total_bytes = 0
 
@@ -1432,14 +1438,22 @@ async def snapshot(
             and path == ("Root", "WorldView", "windowHUD", "QuestHelperHud")
         ):
             try:
+                quest_spline_status = "type-check-unavailable"
                 if await control_type(address) == b"QuestHelperHud":
+                    quest_spline_status = "field-read-unavailable"
                     raw_goal = await bounded(address + 0x330, 12)
                     gx, gy, gz = struct.unpack("<fff", raw_goal)
                     raw_waypoint = await bounded(address + 0x300, 12)
                     wx, wy, wz = struct.unpack("<fff", raw_waypoint)
                     has_goal_byte = await bounded(address + 0x340, 1)
                     has_goal = bool(has_goal_byte[0])
-                    if all(math.isfinite(v) for v in (gx, gy, gz, wx, wy, wz)):
+                    quest_spline_status = "invalid-fields"
+                    if has_goal_byte[0] in (0, 1) and all(
+                        math.isfinite(v) for v in (gx, gy, gz, wx, wy, wz)
+                    ):
+                        quest_spline_status = (
+                            "goal-candidate" if has_goal else "no-goal"
+                        )
                         quest_spline = {
                             "hasGoal": has_goal,
                             "goal": {"x": gx, "y": gy, "z": gz} if has_goal else None,
@@ -1447,11 +1461,15 @@ async def snapshot(
                                 {"x": wx, "y": wy, "z": wz} if has_goal else None
                             ),
                         }
+                else:
+                    quest_spline_status = "control-type-mismatch"
             except (ValueError, OSError, KeyError):
                 pass
         quest_branch = include_quest_context and any(
             p[: len(path)] == path for p in QUEST_PATHS
         )
+        if include_quest_context and path in (QUEST_ARROW, QUEST_DISTANCE):
+            quest_branch = True
         inside_quest_branch = ancestors[:3] in (QUEST_OBJECTIVE[:3], QUEST_DIALOGUE[:3])
         hud_root = (current_layout or archived_profile) and path == (
             "Root",
@@ -1499,7 +1517,7 @@ async def snapshot(
             and current_layout
             and path in DANCE_ENTRY_TEXT
             or include_quest_context
-            and path in (QUEST_OBJECTIVE, QUEST_DIALOGUE)
+            and path in (QUEST_OBJECTIVE, QUEST_DIALOGUE, QUEST_DISTANCE)
         ):
             try:
                 string = await bounded(
@@ -1537,6 +1555,9 @@ async def snapshot(
                 # Text is optional evidence: an unsupported control layout cannot
                 # establish Idle, but need not discard otherwise valid node names.
                 node["text"] = None
+        if path == QUEST_DISTANCE:
+            node["childrenSkipped"] = True
+            continue
         start, end = struct.unpack_from("<QQ", header, 32)
         size = end - start
         if size < 0 or size % 16 or size > 4096:
@@ -1581,7 +1602,11 @@ async def snapshot(
                 )
                 for binding in combat_bindings
             ],
-            layout_id="deimos-development-df2283f",
+            layout_id=(
+                "deimos-12fe6958-draft"
+                if client_image == OWNER_ACCEPTED_BUILD_20261124_SHA256
+                else "deimos-development-df2283f"
+            ),
             client_image=client_image,
         )
         for card in fields.get("cards", []):
@@ -1613,6 +1638,7 @@ async def snapshot(
         resourceGlobes=resource_globes,
         resourcePotions=resource_potions,
         questSpline=quest_spline,
+        questSplineStatus=quest_spline_status,
     )
 
 
@@ -1891,6 +1917,29 @@ def quest_context(tree):
     if tree.get("questSpline") is not None:
         result["spline"] = tree.get("questSpline")
     return result
+
+
+def quest_distance(tree):
+    """Read the displayed counter from one visible, exact quest HUD label."""
+    if not tree.get("complete") or not tree.get("questContextIncluded"):
+        return None
+    nodes = {n["index"]: n for n in tree["nodes"]}
+    labels = []
+    for node in nodes.values():
+        if node["name"] != QUEST_DISTANCE[-1]:
+            continue
+        current = node
+        for part in reversed(QUEST_DISTANCE):
+            if not current or not current["visible"] or current["name"] != part:
+                break
+            current = nodes.get(current["parent"])
+        else:
+            if current is None:
+                labels.append(node.get("text") or "")
+    if len(labels) != 1:
+        return None
+    match = re.fullmatch(r"(?:<center>([0-9]{1,6})</center>|([0-9]{1,6}))", labels[0])
+    return int(match[1] or match[2]) if match else None
 
 
 def quest_spline(tree):
@@ -2204,6 +2253,8 @@ async def observe(request, factory, identity, stop, emit, prepare=lambda: None):
                     observedUtcTicks=common.utc_ticks(),
                     statesObservedUtcTicks=stamp,
                     loading=False,
+                    questGuideDistance=quest_distance(tree),
+                    questGuideObservedUtcTicks=stamp,
                     questContext=quest,
                     stableQuestContext=stable_quest,
                     interactionTitle=title,

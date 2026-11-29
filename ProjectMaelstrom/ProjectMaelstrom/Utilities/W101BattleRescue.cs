@@ -9,6 +9,10 @@ internal static class W101BattleRescue
 
     internal sealed record Encounter(string Duel, string Wizard)
     {
+        internal PreparedDeckJob PrepareBattle(WizwalkerTarget target, W101CombatTurnRuntime runtime,
+            W101CombatBattleLimits limits, IReadOnlyDictionary<string, string>? pins = null) =>
+            W101CombatBattleOperation.Prepare(target, true, runtime, limits, pins, Contains);
+
         internal bool Contains(W101CombatSnapshot read) =>
             read.EncounterId == Duel && (read.PlayerSubjectId == Wizard ||
                 read.PlayerSubjectId is null && read.Phase is W101CombatPhase.Resolving or W101CombatPhase.Submitted);
@@ -96,9 +100,9 @@ internal static class W101BattleRescue
             int resumes = 0;
             var runtime = CreateRuntime(reader, input, scope, token => scope.ResumeWithCountdownAsync(
                 Path.Combine(owner.Directory, $"battle-resume-{++resumes:D2}"), token), allowEncounterRecovery: false);
-            var battle = W101CombatBattleOperation.Prepare(target, true, runtime,
+            var battle = encounter.PrepareBattle(target, runtime,
                 new(MaximumTurns: turns, TimeoutSeconds: seconds, TurnLimits: new(TimeoutSeconds: Math.Min(90, seconds),
-                    MaximumAgeMilliseconds: 2000)), request.Pins, encounter.Contains);
+                    MaximumAgeMilliseconds: 2000)), request.Pins);
             GameExperiments.WriteAtomic(Path.Combine(owner.Directory, "rescue-binding.json"),
                 new { encounter.Duel, encounter.Wizard, initialRoundRequired = false });
             return await battle.Execute(owner, token).ConfigureAwait(false);

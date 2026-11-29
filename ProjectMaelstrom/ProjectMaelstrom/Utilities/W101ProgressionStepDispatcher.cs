@@ -523,6 +523,10 @@ internal static class W101ProgressionStepDispatcher
 
         var redWisp = ReadWispCoords(facts, "dungeon.red_wisp");
         var blueWisp = ReadWispCoords(facts, "dungeon.blue_wisp");
+        var arrowHeading = W101QuestGuidanceFacts.Fresh(borrow, DateTime.UtcNow.Ticks)
+            ? ReadFactDouble(facts, "quest.guide_arrow_heading") : null;
+        var arrowActive = arrowHeading is { } heading && double.IsFinite(heading) &&
+            ReadFactBool(borrow, "quest.guide_arrow_active") == true;
 
         var dungeonCtx = new
         {
@@ -544,8 +548,8 @@ internal static class W101ProgressionStepDispatcher
             potions_available = potions,
             red_wisp_nearby = redWisp,
             blue_wisp_nearby = blueWisp,
-            quest_arrow_active = ReadFactBool(borrow, "quest.guide_arrow_active") ?? true,
-            quest_arrow_heading_rad = ReadFactDouble(facts, "quest.guide_arrow_heading") ?? 0.0,
+            quest_arrow_active = arrowActive,
+            quest_arrow_heading_rad = arrowActive ? arrowHeading : null,
         };
 
         string reqJson = JsonSerializer.Serialize(new { context = dungeonCtx });

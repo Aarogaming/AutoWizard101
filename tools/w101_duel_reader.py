@@ -28,11 +28,26 @@ PHASES = {
 }
 
 
+_MANAGER_PROFILES = {
+    _TYPED_VARIANT_IMAGE: (
+        0x213269D,
+        "48 89 35 5c c2 28 01 48 8d 05 a5 cc cf 00 48 89 06",
+        0x2E2F350,
+    ),
+    "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960": (
+        0x21388ED,
+        "48 89 35 9c d0 28 01 48 8d 05 dd d0 cf 00 48 89 06",
+        0x2E359D8,
+    ),
+}
+
+
 class _DuelReader(_Reader):
-    def __init__(self, read, reviewed_variants, image_base):
-        super().__init__(read, None, reviewed_variants)
+    def __init__(self, read, profile, image_base):
+        super().__init__(read, None, profile is not None)
+        self.profile = profile
         self.stable_reads = []
-        self.manager_image_base = image_base if reviewed_variants else None
+        self.manager_image_base = image_base if profile else None
 
     async def get(self, address, count):
         if self.bytes + count > MAX_BYTES or self.calls >= MAX_READS:
@@ -55,16 +70,15 @@ class _DuelReader(_Reader):
         else:
             # The current constructor stores this object in the pinned manager
             # slot and assigns a class vtable. It has no generic type-name stub.
-            constructor = bytes.fromhex(
-                "48 89 35 5c c2 28 01 48 8d 05 a5 cc cf 00 48 89 06"
-            )
+            site, signature, vtable_rva = self.profile
+            constructor = bytes.fromhex(signature)
             if (
-                await self.get(self.manager_image_base + 0x213269D, len(constructor))
+                await self.get(self.manager_image_base + site, len(constructor))
                 != constructor
             ):
                 raise _Rejected("duel-manager-constructor-mismatch")
             vtable = struct.unpack("<Q", await self.stable(manager, 8))[0]
-            if vtable != self.manager_image_base + 0x2E2F350:
+            if vtable != self.manager_image_base + vtable_rva:
                 raise _Rejected("duel-manager-vtable-mismatch")
         root = _address(struct.unpack("<Q", await self.stable(manager + 8, 8))[0], 8)
         header = await self.stable(root, 32)
@@ -183,7 +197,7 @@ async def read_duel_context(
         ):
             raise ValueError("Invalid observed owner IDs")
         owners.add(int(owner))
-    reader = _DuelReader(read_bytes, client_image == _TYPED_VARIANT_IMAGE, image_base)
+    reader = _DuelReader(read_bytes, _MANAGER_PROFILES.get(client_image), image_base)
     result = {
         "schemaVersion": 1,
         "layoutId": layout_id,
@@ -214,7 +228,7 @@ async def read_duel_context(
     except _Rejected as error:
         result["reason"] = (
             f"{error.expected_type}:{error}"
-            if client_image == _TYPED_VARIANT_IMAGE and error.expected_type
+            if client_image in _MANAGER_PROFILES and error.expected_type
             else str(error)
         )
     result["bytesRead"] = reader.bytes

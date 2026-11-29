@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "id": "farm-amber",
+  "game_id": "wizard101",
+  "start_node": "navigate",
+  "timeout_ms": 300000,
+  "max_actions": 3,
+  "pause_scenes": [
+    "Loading",
+    "OutcomeUnknown"
+  ],
+  "nodes": [
+    {
+      "id": "navigate",
+      "edges": [
+        {
+          "id": "navigate",
+          "scene": "VisitOpened",
+          "action_id": "navigation.arrive",
+          "expected_scenes": [
+            "BossEntranceVerified"
+          ],
+          "next_node": "battle",
+          "timeout_ms": 300000,
+          "requires_outcome_binding": true
+        }
+      ]
+    },
+    {
+      "id": "battle",
+      "edges": [
+        {
+          "id": "battle",
+          "scene": "BossEntranceVerified",
+          "action_id": "combat.battle",
+          "expected_scenes": [
+            "BossVictoryVerified"
+          ],
+          "next_node": "loot",
+          "timeout_ms": 300000,
+          "requires_outcome_binding": true
+        }
+      ]
+    },
+    {
+      "id": "loot",
+      "edges": [
+        {
+          "id": "loot",
+          "scene": "BossVictoryVerified",
+          "action_id": "inventory.inspect-loot",
+          "expected_scenes": [
+            "LootInspected"
+          ],
+          "next_node": "closed",
+          "timeout_ms": 300000,
+          "requires_outcome_binding": true
+        }
+      ]
+    },
+    {
+      "id": "closed",
+      "edges": [],
+      "complete_scene": "LootInspected"
+    }
+  ]
+}

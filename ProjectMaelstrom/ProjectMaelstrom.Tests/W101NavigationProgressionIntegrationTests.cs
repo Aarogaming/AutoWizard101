@@ -81,8 +81,8 @@ public sealed class W101NavigationProgressionIntegrationTests : IDisposable
             ["quest.guide_arrow_active"] = JsonSerializer.SerializeToElement(true),
             ["quest.guide_arrow_heading"] = JsonSerializer.SerializeToElement(0.0),
         };
-        hub.PublishFacts(new JobFacts("wizard101", W101QuestStep.TargetBinding(_target), DateTime.UtcNow, facts, "test"));
         hub.PublishGrounding(MakeGrounding("FIRECAT_ALLEY", 4));
+        hub.PublishFacts(new JobFacts("wizard101", W101QuestStep.TargetBinding(_target), DateTime.UtcNow, facts, "test"));
 
         var session = new W101ProgressionSessionState();
         var sentKeys = new List<string>();

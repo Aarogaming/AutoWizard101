@@ -579,9 +579,16 @@ class QuestTreeTests(unittest.IsolatedAsyncioTestCase):
         m.put(vtable, struct.pack("<Q", function))
         m.put(goal, struct.pack("<Q", vtable))
 
+        distance = m.node("txtDistance", text="12", text_offset=712)
+        m.put(distance, struct.pack("<Q", vtable))
         hud = m.node(
             "QuestHelperHud",
-            [m.node("ElementWindow", [m.node("", [goal])])],
+            [
+                m.node(
+                    "ElementWindow",
+                    [m.node("", [goal]), m.node("ArrowWindow", [distance])],
+                )
+            ],
         )
         h_func, h_vtable, h_ctype = m.allocate(), m.allocate(), m.allocate()
         m.put(h_ctype, b"QuestHelperHud\0")
@@ -608,6 +615,7 @@ class QuestTreeTests(unittest.IsolatedAsyncioTestCase):
         )
         default_tree = await ui.snapshot(m.read, root, current_layout=True)
         self.assertIsNone(ui.quest_spline(default_tree))
+        self.assertNotIn("txtDistance", [n["name"] for n in default_tree["nodes"]])
 
         tree = await ui.snapshot(
             m.read, root, current_layout=True, include_quest_context=True
@@ -618,6 +626,12 @@ class QuestTreeTests(unittest.IsolatedAsyncioTestCase):
             "nextWaypoint": {"x": 123.5, "y": 456.75, "z": 89.0},
         }
         self.assertEqual(expected_spline, tree.get("questSpline"))
+        self.assertEqual(12, ui.quest_distance(tree))
+        self.assertIsNone(ui.quest_distance(default_tree))
+        self.assertEqual(
+            ["12"], [n["text"] for n in tree["nodes"] if n["name"] == "txtDistance"]
+        )
+        self.assertEqual("goal-candidate", tree["questSplineStatus"])
         self.assertEqual(expected_spline, ui.quest_spline(tree))
         q_ctx = ui.quest_context(tree)
         self.assertEqual(expected_spline, q_ctx.get("spline"))

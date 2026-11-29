@@ -36,7 +36,8 @@ internal sealed record W101UiTreeResult(int SchemaVersion, string RunId, string 
     W101QuestContext? QuestContext = null, W101QuestContext? StableQuestContext = null, W101CombatUiContext? CombatContext = null,
     string? InteractionTitle = null, string? StableInteractionTitle = null, W101PoseCandidate? PoseCandidate = null, W101ResourceReading? Resources = null, JsonElement? ResourceCandidate = null,
     W101WizardSubject? WizardSubject = null, W101WizardReference? WizardReference = null, W101DanceEntryContext? DanceEntryContext = null,
-    JsonElement? PoseFailure = null);
+    JsonElement? PoseFailure = null, int? QuestGuideDistance = null, long? QuestGuideObservedUtcTicks = null,
+    W101QuestArrowVisual? QuestArrowVisual = null, string? QuestArrowVisualStatus = null);
 internal sealed record W101UiTreeRuntime(Func<WizwalkerTarget, bool> IsCurrent,
     Func<WizwalkerLaunch, W101UiTreeRequest, OperationContext, CancellationToken, Task<W101UiTreeResult>> Execute);
 
@@ -61,10 +62,10 @@ internal static class W101UiTreeOperation
     internal const int StartupAllowanceSeconds = 30;
     internal const int CooperativeStopSeconds = 8;
     internal const int TimeoutAllowanceSeconds = 45;
-    internal const string WorkerSha256 = "d2c05aec87058c1b397ddf8d1b1d637821a441f4c792294ab58decaa7591aca2";
+    internal const string WorkerSha256 = "c957d42998bd0d8d7de97503fe2b7cc0d7f7cc66a009185864c1be686145a8fb";
     internal const string CommonHelperFileName = "w101_ui_common.py";
     internal const string CommonHelperSha256 = "9918da2f39835f9ede436aacd2fdfd488c203aa379b03e41a5c7a7fcc53c50cb";
-    internal const string PoseReaderSha256 = "f6b141a0dd695a2c20f66c7e37996bd78a28b863f19c85a1b1f9b3a67d609f52";
+    internal const string PoseReaderSha256 = "ee1dce9722c525c867bbee8d7701a349f0c223bbf5b22a9271ea7c3778503e63";
     private static readonly string[] StateNames = ["interactionPrompt", "dialogue", "menu", "nativeIdle"];
     private static readonly W101UiTreeRuntime Runtime = new(target => target.IsCurrent(), (launch, request, context, token) => ExecuteObservedAsync(launch, request, context, token));
 
@@ -187,6 +188,38 @@ internal static class W101UiTreeOperation
         {
             context.Input.RequireRecovery("UI observation restoration or result identity is unconfirmed.");
             return new(OperationState.CleanupFailed, "UI hook restoration or disconnect needs review; gameplay remains blocked.", [requestPath]);
+        }
+        if (runtime == Runtime && !stopAfterTwoTrees && includeQuestContext && result.Loading == false &&
+            result.Status == "observed" && result.StableQuestContext?.ObjectiveText is not null &&
+            !includePoseContext && result.CombatContext?.HandVisible != true &&
+            result.CombatContext?.PlanningVisible != true && result.QuestGuideObservedUtcTicks == result.StatesObservedUtcTicks)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(2));
+            bool Ready() => !deadline.IsCancellationRequested && context.Input is { CanDispatch: true } &&
+                ReferenceEquals(context.Input, GameInputLease.Current) && runtime.IsCurrent(target);
+            try
+            {
+                var visual = await W101ModuleObserver.ReadCapturedFrameAsync(target, WindowObserver.GetCaptureSize(target.Window), Ready,
+                    (frame, stamp, ct) =>
+                    {
+                        var age = FrameTimeline.TimestampMs() - stamp;
+                        long ticks = DateTime.UtcNow.Ticks - (long)(age * TimeSpan.TicksPerMillisecond);
+                        return ticks < result.StatesObservedUtcTicks || ticks - result.StatesObservedUtcTicks > 2 * TimeSpan.TicksPerSecond
+                            ? Task.FromResult<W101QuestArrowVisual?>(null)
+                            : W101QuestArrowVisual.ReadAsync(frame, ticks, result.QuestGuideDistance is null, ct);
+                    }, deadline.Token).ConfigureAwait(false);
+                if (Ready()) result = result with
+                {
+                    QuestArrowVisual = visual,
+                    QuestArrowVisualStatus = visual is null ? "no-fresh-unique-arrow" : "screen-angle-candidate"
+                };
+            }
+            catch (Exception e) when (!token.IsCancellationRequested && e is not OutOfMemoryException)
+            {
+                result = result with { QuestArrowVisualStatus = e.GetType().Name };
+            }
+            token.ThrowIfCancellationRequested();
         }
         var resultPath = Path.Combine(context.Directory, "ui-result.json");
         GameExperiments.WriteAtomic(resultPath, result);

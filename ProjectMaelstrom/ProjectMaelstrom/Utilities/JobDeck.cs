@@ -14,7 +14,8 @@ internal sealed record JobCardSpec(string Id, string RoutineId, string Title, bo
 internal sealed record JobDeckDocument(string Name, string GameId, JobCardSpec[] Cards,
     int AttemptLimit = 50, int DurationSeconds = 600, int SchemaVersion = 1);
 internal sealed record JobFacts(string GameId, string TargetId, DateTime ObservedUtc,
-    Dictionary<string, JsonElement> Values, string Source, W101WizardSubject? WizardSubject = null);
+    Dictionary<string, JsonElement> Values, string Source, W101WizardSubject? WizardSubject = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CardTreeSnapshot? TreeSnapshot = null);
 internal sealed record JobCardProgress(int Attempts = 0, int Completed = 0, DateTime? LastAttemptUtc = null,
     string Status = "Waiting", string? OperationId = null, string? Reason = null, int? TotalResolved = null)
 {

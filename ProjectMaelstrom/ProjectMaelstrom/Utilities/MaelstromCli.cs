@@ -67,14 +67,15 @@ internal static class MaelstromCli
         int sorcerySwapCount = 0;
         W101FairgroundsGame? inspectGame = null;
         bool autoAttach = false;
+        bool desktopObserver = command is "wizwalker-check" or "wizwalker-watch" or "ui-tree-watch" or "facts-watch";
 
         for (int i = 2; i < args.Length; i++)
         {
             var name = args[i];
             if (name == "--auto-attach-w101")
             {
-                if (autoAttach || command is not ("module-observe" or "idle-cycle" or "primitive"))
-                    throw new ArgumentException("Only module-observe, idle-cycle and primitive accept one --auto-attach-w101 option.");
+                if (autoAttach || (!desktopObserver && command is not ("module-observe" or "idle-cycle" or "primitive")))
+                    throw new ArgumentException("This command does not accept automatic attachment or received the option twice.");
                 autoAttach = true;
                 continue;
             }
@@ -397,6 +398,8 @@ internal static class MaelstromCli
         static long Positive(string value) => long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) && parsed > 0
             ? parsed : throw new ArgumentException("Use the exact positive identity values from the windows report.");
 
+        if (desktopObserver && !values.ContainsKey("--window") && !values.ContainsKey("--process-id") &&
+            !values.ContainsKey("--started-utc-ticks")) autoAttach = true;
         if (autoAttach && (values.ContainsKey("--window") || values.ContainsKey("--process-id") ||
                            values.ContainsKey("--started-utc-ticks") || values.GetValueOrDefault("--activate-when-quiet") == "true"))
             throw new ArgumentException("Automatic attachment requires a fresh window search and does not request foreground.");
@@ -516,7 +519,7 @@ internal static class MaelstromCli
                     sorceryRecovery = "--recover-sorcery-stones <calibrated HUD reference> verifies and closes the current Sorcery Stones panel or returns from the sigil to native Idle.",
                     sorcerySwap = "Add --sorcery-stones-swaps <1–36> to a Bastion capture visit to verify consecutive board clears before exiting. Score changes are reported separately. The one-swap and two-swaps options remain available.",
                     moduleObserve = "module-observe requires selected identity, --enable-client-observation and --enable-ui-tree. One UI-tree reading followed by current game-only capture and local OCR; no input or navigation. Records candidate prompt, menu controls and cleanup evidence without qualifying gameplay.",
-                    autoAttach = "module-observe and idle-cycle accept --auto-attach-w101 in place of the identity flags. Each invocation selects one visible Wizard101 window and pins its exact process identity. Missing or ambiguous windows return exit 2 before client access.",
+                    autoAttach = "Read-only wizwalker-check, wizwalker-watch, ui-tree-watch and facts-watch refresh the desktop window list by default when no identity is supplied. Run these from the interactive desktop. An empty desktop inventory leaves availability unknown. module-observe, primitive and idle-cycle accept --auto-attach-w101. Each invocation selects one visible Wizard101 window and pins its exact process identity. Missing or ambiguous windows return exit 2 before client access.",
                     idleCycle = "idle-cycle additionally requires --enable-module-actions and W101 foreground. --cycle-mode round-trip (default) wakes from verified Idle, returns to Idle and checks again under the same owner. A fresh Options view can admit one additional Idle click. wake leaves Idle and closes Options; idle enters or verifies Idle and checks again. Loading pauses and takeover stops. No movement, purchases or quest progression.",
                     navigationProbe = "For one measured W use --key W-background or W-foreground, with --pulse-ms 1..150. navigation-probe requires the same observation/action opt-ins, --key W|A|D and --pulse-ms 1..300. One explicitly selected teaching pulse with before/after evidence; no automatic pathfinding or arrival claim. W101 must be foreground, awake and outside menus/dialogue/loading.",
                     navigationVisit = "navigation-visit owns wake, one teaching pulse and return to Idle within 85 seconds. W101 must already be foreground in native Idle. No route arrival is inferred.",
@@ -526,7 +529,13 @@ internal static class MaelstromCli
                     manualCapture = "manual-capture requires exact window identity and --output; starts a persistent nonactivating overlay with Play/Pause/Stop hotkeys (Ctrl+Alt+P/S/R/Q). NORMAL is default; --safe-mode disables automatic resume. Bounded by --duration-seconds 1..60 or a fresh --stop-file. The host never dispatches game input; the pure gate requires quiet+countdown+verification and explicit pause/stop is never auto-cleared.",
                     note = "No window activation. Observation commands send no input; the separately enabled quest-conversation can advance the selected quest. Existing scheduler/control lease. Exit 0 completed, 2 run not completed, 3 cancelled, 1 command/setup error." };
             else if (options.Command == "windows")
-                result = new { schemaVersion = 1, command = "windows", windows = GameWindows.DescribeAll(runtime.Windows, runtime.ForegroundHandle) };
+                {
+                    var windows = GameWindows.DescribeAll(runtime.Windows, runtime.ForegroundHandle);
+                    if (windows.Length == 0)
+                        windows = GameWindows.DescribeAll(runtime.Windows, runtime.ForegroundHandle);
+                    result = new { schemaVersion = 1, command = "windows", windows,
+                        desktopStatus = windows.Length == 0 ? "interactive-desktop-unverified" : "windows-enumerated" };
+                }
             else if (options.Command == "status")
                 result = new { schemaVersion = 1, command = "status", dataRoot = options.DataRoot, runs = OperationScheduler.History(options.DataRoot),
                     note = "Saved receipts only; status does not acquire control or clear recovery." };
@@ -655,13 +664,18 @@ internal static class MaelstromCli
             {
                 token.ThrowIfCancellationRequested();
                 if (options.StopFile != null && File.Exists(options.StopFile)) throw new OperationCanceledException();
-                var matches = options.AutoAttachW101 ? FindWindows(runtime.Windows()) : [];
+                var inventory = options.AutoAttachW101 ? runtime.Windows() : [];
+                var matches = FindWindows(inventory);
                 if (options.AutoAttachW101 && matches.Length == 0)
-                    matches = FindWindows(runtime.Windows());
+                {
+                    inventory = runtime.Windows();
+                    matches = FindWindows(inventory);
+                }
                 if (options.AutoAttachW101 && matches.Length != 1)
                 {
                     exit = 2;
-                    result = new { schemaVersion = 1, command = options.Command, status = matches.Length == 0 ? "waiting-for-window" : "ambiguous-window" };
+                    result = new { schemaVersion = 1, command = options.Command, status = matches.Length == 0 ? "waiting-for-window" : "ambiguous-window",
+                        desktopStatus = inventory.Count == 0 ? "interactive-desktop-unverified" : "windows-enumerated" };
                 }
                 else
                 {

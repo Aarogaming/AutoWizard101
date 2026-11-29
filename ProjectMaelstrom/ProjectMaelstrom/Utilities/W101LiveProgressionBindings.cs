@@ -95,6 +95,7 @@ internal static class W101LiveProgressionBindings
 
         var facts = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
         W101ResourceFacts.Add(facts, reading.Resources, nowTicks);
+        W101QuestGuidanceFacts.Publish(reading, facts);
 
         foreach (var (name, key) in new[]
                  {
@@ -108,8 +109,7 @@ internal static class W101LiveProgressionBindings
                 facts[name] = JsonSerializer.SerializeToElement(val.Value);
         }
 
-        if (!string.IsNullOrWhiteSpace(reading.StableQuestContext?.ObjectiveText))
-            facts["quest.objective"] = JsonSerializer.SerializeToElement(reading.StableQuestContext.ObjectiveText);
+        W101QuestGuidanceFacts.AddContext(reading, facts);
 
         if (reading.PoseCandidate?.Position is { } pos)
         {
@@ -129,7 +129,7 @@ internal static class W101LiveProgressionBindings
         var updatedBorrow = hub.PublishFacts(new JobFacts(
             "wizard101",
             W101QuestStep.TargetBinding(reading.Target),
-            new DateTime(nowTicks, DateTimeKind.Utc),
+            new DateTime(reading.StatesObservedUtcTicks, DateTimeKind.Utc),
             facts,
             W101FactsMapper.UiProducer));
 
@@ -481,7 +481,7 @@ internal static class W101LiveProgressionBindings
         return (accepted, released);
     }
 
-    private static string? ExtractZoneName(W101UiTreeResult? reading)
+    internal static string? ExtractZoneName(W101UiTreeResult? reading)
     {
         if (reading?.PoseCandidate?.ZoneCandidate is { ValueKind: JsonValueKind.Object } zObj)
         {

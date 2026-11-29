@@ -31,8 +31,8 @@ internal sealed record W101CombatDuelContinuityCandidate(string WizardOwnerId, l
 /// The pinned source decoder is deliberately unable to assert its own live qualification.</summary>
 internal static class W101CombatRuntime
 {
-    internal const string FieldReaderSha256 = "2c4047bc9bc1c4591a3b74ab718e08d34791a454c444def8c69658a8527dd361";
-    internal const string DuelReaderSha256 = "6d3122d2d01399e9c3515ce91fcaf6d3bdf9846b16d0927928e71218238971b9";
+    internal const string FieldReaderSha256 = "998a66cfad9fe359987712f1a6e3f07d49d41dcef7249d2918ced249f167385d";
+    internal const string DuelReaderSha256 = "af389f74fa832b3356a1a4ee9c21abdea503e988c2926e06fb97ecc2eb79f301";
     private static readonly string[] PipNames = ["generic", "power", "balance", "death", "fire", "ice", "life", "myth", "storm", "shadow"];
 
     internal static bool ValidCandidates(W101CombatUiContext context) => ValidateFields(context, false);

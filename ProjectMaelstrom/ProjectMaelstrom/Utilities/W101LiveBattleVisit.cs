@@ -14,7 +14,6 @@ internal sealed record W101LiveBattleVisitRuntime(
 internal static class W101LiveBattleVisit
 {
     internal const string Id = "w101.twofaces-battle-visit";
-    internal const string Prompt = "Twoface's Lair";
     internal const string BattleEndedAtGate = "battle-ended-at-world-gate";
     private const string RecoveryNeeded = "battle-recovery-needed";
     private const string RecoveryReplan = "battle-recovery-replan";
@@ -31,6 +30,7 @@ internal static class W101LiveBattleVisit
             throw new ArgumentException(captureLoadout ? "Supply the verified wizard character key for loadout capture." :
                 "Supply the reviewed wizard owner ID.");
         if (Directory.Exists(output) || File.Exists(output)) throw new IOException("Choose a new battle visit directory.");
+        var card = seaChicken || fleeActive || captureLoadout || returnFromGate ? null : W101DungeonEntryCard.Load(workspace);
         var target = WizwalkerTarget.FromWindow(window);
         if (!W101UiTreeOperation.SupportsClientImage(target.ImageSha256))
             throw new InvalidOperationException("The combat reader does not support this build.");
@@ -72,21 +72,23 @@ internal static class W101LiveBattleVisit
                 return await W101LiveBattleReturn.RunAsync(owner, target, launch, scope, token, fromWorldGate: true).ConfigureAwait(false);
             var geometry = $"{client.Width}x{client.Height}.client";
             var input = W101CombatInput.ForForegroundVisit(target, geometry, client, scope.Tag, FrameTimeline.TimestampMs);
-            var reader = new W101LiveBattleReading(target, launch, wizard, geometry, client, scope.Ready, reviewer);
-            if (fleeActive) return await FleeOwnedAsync(owner, target, launch, scope, reader, input, token).ConfigureAwait(false);
+            if (fleeActive) return await FleeOwnedAsync(owner, target, launch, scope,
+                new(target, launch, wizard, geometry, client, scope.Ready, reviewer), input, token).ConfigureAwait(false);
+            W101BattleRescue.Encounter? encounter = null;
+            async Task<OperationOutcome> ApproachInterior(OperationContext stage, CancellationToken ct)
+            {
+                var approach = await W101LiveBattleInterior.ApproachAsync(stage, target, launch, scope, card!, wizard, ct).ConfigureAwait(false);
+                encounter = approach.Duel;
+                return approach.Outcome;
+            }
             int focusResumes = 0;
             async Task<bool> Resume(CancellationToken ct) => scope.Ready() ||
                 await scope.ResumeWithCountdownAsync(Path.Combine(owner.Directory, $"battle-resume-{++focusResumes:D2}"), ct).ConfigureAwait(false);
-            var turn = W101BattleRescue.CreateRuntime(reader, input, scope, Resume, allowEncounterRecovery: true);
-            var battle = W101CombatBattleOperation.Prepare(target, true, turn,
-                new(MaximumTurns: 12, TimeoutSeconds: 540, MaximumReads: 256,
-                    TurnLimits: new(TimeoutSeconds: 80, MaximumReads: 40, MaximumAgeMilliseconds: 2000)), pins,
-                snapshot => snapshot.PlayerSubjectId is null || snapshot.PlayerSubjectId == wizard);
             return await RunOwnedAsync(owner, new(
                 async (stage, ct) =>
                 {
                     if (seaChicken) return await W101SeaChickenInterior.ApproachAsync(stage, target, launch, scope, wizard, ct, planningEvidence).ConfigureAwait(false);
-                    if (resumeInterior) return await W101LiveBattleInterior.ApproachAsync(stage, target, launch, scope, ct).ConfigureAwait(false);
+                    if (resumeInterior) return await ApproachInterior(stage, ct).ConfigureAwait(false);
                     if (fromMinigame)
                     {
                         var recovery = await RecoverOutboundOptionsAsync(stage, target, launch, scope, ct).ConfigureAwait(false);
@@ -97,13 +99,22 @@ internal static class W101LiveBattleVisit
                         if (recovery is not null) outbound = outbound with { Artifacts = [.. recovery.Artifacts, .. outbound.Artifacts] };
                         if (outbound.State != OperationState.Completed) return outbound;
                     }
-                    var entry = await EnterAsync(stage, target, launch, scope, ct).ConfigureAwait(false);
+                    var entry = await EnterAsync(stage, target, launch, scope, card!, ct).ConfigureAwait(false);
                     if (entry.State is not (OperationState.Completed or OperationState.Unknown)) return entry;
-                    var approach = await W101LiveBattleInterior.ApproachAsync(stage, target, launch, scope, ct).ConfigureAwait(false);
+                    var approach = await ApproachInterior(stage, ct).ConfigureAwait(false);
                     return approach with { Artifacts = [.. entry.Artifacts, .. approach.Artifacts] };
                 },
                 async (stage, ct) =>
                 {
+                    if (!seaChicken && encounter is null)
+                        return new(OperationState.Interrupted, "named-interior-owned-duel-unverified", []);
+                    var reader = new W101LiveBattleReading(target, launch, wizard, geometry, client, scope.Ready, reviewer, rescue: encounter);
+                    var turn = W101BattleRescue.CreateRuntime(reader, input, scope, Resume, allowEncounterRecovery: true);
+                    var limits = new W101CombatBattleLimits(MaximumTurns: 12, TimeoutSeconds: 540, MaximumReads: 256,
+                        TurnLimits: new(TimeoutSeconds: 80, MaximumReads: 40, MaximumAgeMilliseconds: 2000));
+                    var battle = encounter?.PrepareBattle(target, turn, limits, pins) ??
+                        W101CombatBattleOperation.Prepare(target, true, turn, limits, pins,
+                            snapshot => snapshot.PlayerSubjectId is null || snapshot.PlayerSubjectId == wizard);
                     var evidence = new List<string>();
                     for (var attempt = 0; ; attempt++)
                     {
@@ -242,11 +253,11 @@ internal static class W101LiveBattleVisit
     }
 
     private static async Task<OperationOutcome> EnterAsync(OperationContext owner, WizwalkerTarget target, WizwalkerLaunch launch,
-        W101ControlScope scope, CancellationToken token)
+        W101ControlScope scope, W101DungeonEntryCard card, CancellationToken token)
     {
         W101UiTreeResult? prompt = null;
         bool Ready() => scope.Ready() && prompt is not null &&
-            W101InteractOnce.PromptMatches(target, owner.Request.Id, prompt, Prompt, DateTime.UtcNow.Ticks) &&
+            card.AtEntrance(target, owner.Request.Id, prompt, DateTime.UtcNow.Ticks) &&
             prompt.CombatContext is { PlanningVisible: false, HandVisible: false, DuelCandidates: null, DuelContinuityCandidate: null };
         var started = System.Diagnostics.Stopwatch.StartNew();
         for (var index = 0; index < 8 && started.Elapsed < TimeSpan.FromSeconds(15); index++)

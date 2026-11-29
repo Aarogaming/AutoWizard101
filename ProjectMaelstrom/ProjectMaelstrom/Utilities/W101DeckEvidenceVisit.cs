@@ -31,17 +31,20 @@ internal static class W101DeckEvidenceVisit
             return new(state, reason, [.. artifacts]);
         }
 
+        string? startingZone = null;
         bool Fresh(W101UiTreeResult read) => scope.Ready() && read is
         {
             Status: "observed", Loading: false, HookRestored: true, CleanupConfirmed: true,
-            PoseCandidate: { Position: { } position },
+            PoseCandidate: { Position: not null },
             CombatContext: { PlanningVisible: false, HandVisible: false, Controls.Length: 0, DuelCandidates: null, DuelContinuityCandidate: null }
         } && read.StableStates.GetValueOrDefault("dialogue") == false &&
             read.StableStates.GetValueOrDefault("menu") == false &&
             DateTime.UtcNow.Ticks - read.StatesObservedUtcTicks is >= 0 and <= 3 * TimeSpan.TicksPerSecond &&
             W101UiTreeOperation.ValidPose(read.PoseCandidate, true, DateTime.UtcNow.Ticks) &&
-            W101LiveBattleInterior.CharacterInZone(read.PoseCandidate, "Khrysalis/KR_Z00_Hub") == characterKey &&
-            W101LiveBattleReturn.IsNearMinigameApproach(position);
+            read.PoseCandidate.ZoneCandidate is { ValueKind: JsonValueKind.Object } zone &&
+            zone.TryGetProperty("zoneName", out var name) && name.ValueKind == JsonValueKind.String &&
+            name.GetString() is { Length: > 0 } currentZone && (startingZone == null || currentZone == startingZone) &&
+            W101LiveBattleInterior.CharacterInZone(read.PoseCandidate, currentZone) == characterKey;
 
         var index = 0;
         async Task<(W101UiTreeResult Read, BookState Book)?> ObserveAsync(BookState expected)
@@ -77,8 +80,7 @@ internal static class W101DeckEvidenceVisit
             Request = owner.Request with { Id = Guid.NewGuid().ToString("N") } };
         async Task<OperationOutcome> RestoreIdleAsync()
         {
-            bookClosed = await ObserveAsync(BookState.Closed).ConfigureAwait(false) is { } after &&
-                after.Read.StableInteractionTitle == "Mini Game Sigil";
+            bookClosed = await ObserveAsync(BookState.Closed).ConfigureAwait(false) is not null;
             if (!bookClosed) return Result(OperationState.Interrupted, "spellbook-close-unverified-idle-pending");
             var outcome = await W101IdleCycleOperation.RunConfirmedIdleAsync(Phase("idle"), target, idleRuntime, token).ConfigureAwait(false);
             artifacts.AddRange(outcome.Artifacts);
@@ -88,8 +90,9 @@ internal static class W101DeckEvidenceVisit
         }
 
         if (await ObserveAsync(BookState.Closed).ConfigureAwait(false) is not { } before ||
-            before.Read.StableInteractionTitle != "Mini Game Sigil")
-            return Result(OperationState.Interrupted, "verified-current-wizard-sigil-and-closed-spellbook-required");
+            !(before.Read.StableStates.GetValueOrDefault("nativeIdle") == true || before.Read.StableInteractionTitle == "Mini Game Sigil"))
+            return Result(OperationState.Interrupted, "verified-current-wizard-idle-or-sigil-and-closed-spellbook-required");
+        startingZone = before.Read.PoseCandidate!.ZoneCandidate!.Value.GetProperty("zoneName").GetString();
         opened = await PressAsync(before.Read, "open-deck").ConfigureAwait(false);
         if (!opened.InputReleased) return Result(OperationState.CleanupFailed, "deck-open-release-unverified");
 
@@ -118,9 +121,19 @@ internal static class W101DeckEvidenceVisit
                 var words = await ocr.ReadAsync(bitmap, token).ConfigureAwait(false);
                 var source = "foreground-window-region";
                 var sha = Convert.ToHexString(SHA256.HashData(png)).ToLowerInvariant();
-                var deckCaption = HasDeckPageCaption(words);
+                var deckCaption = HasOpenDeckCaption(words);
                 var evidence = Path.Combine(owner.Directory, "deck-frame-ocr.json");
-                GameExperiments.WriteAtomic(evidence, new { source, imageSha256 = sha, deckCaption, words, candidateOnly = true });
+                GameExperiments.WriteAtomic(evidence, new
+                {
+                    source,
+                    imageSha256 = sha,
+                    deckCaption,
+                    words,
+                    characterKey,
+                    clientBuild = target.ImageSha256,
+                    observationRunId = book.Read.RunId,
+                    candidateOnly = true
+                });
                 artifacts.Add(evidence);
                 if (deckCaption) imageSha256 = sha;
                 else frameIssue = "no-deck-caption-observed";
@@ -141,9 +154,23 @@ internal static class W101DeckEvidenceVisit
     internal static bool HasDeckPageCaption(PetDanceMenuText text)
     {
         var frame = text.ImageSize;
-        var header = new RectangleF(frame.Width * .32f, frame.Height * .13f, frame.Width * .36f, frame.Height * .22f);
+        // A deck that fills the viewport puts its title against the top edge.
+        var header = new RectangleF(frame.Width * .32f, 0, frame.Width * .36f, frame.Height * .35f);
         var words = text.Words.Select(word => word with { Text = word.Text.ToUpperInvariant() }).ToArray();
         return PetDancePostGameClassifier.UniquePhrase(words, ["SPELL", "DECK"], header) is not null;
+    }
+
+    // Called only for a deck page independently observed open in the UI tree.
+    // Native Idle can cover the book title while the preset name remains visible.
+    internal static bool HasOpenDeckCaption(PetDanceMenuText text)
+    {
+        if (HasDeckPageCaption(text)) return true;
+        var size = text.ImageSize;
+        var words = text.Words.Select(word => word with { Text = word.Text.TrimEnd('.', '…').ToUpperInvariant() }).ToArray();
+        return PetDancePostGameClassifier.UniquePhrase(words, ["YOU", "ARE", "IDLE"],
+            new(0, 0, size.Width, size.Height * .2f)) is not null &&
+            PetDancePostGameClassifier.UniquePhrase(words, ["BOSS", "DECK"],
+                new(0, 0, size.Width * .5f, size.Height * .4f)) is not null;
     }
 
     internal static BookState ObserveBook(TextReader lines)

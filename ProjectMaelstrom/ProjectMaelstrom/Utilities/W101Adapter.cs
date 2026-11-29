@@ -47,6 +47,91 @@ internal sealed class W101Adapter : IGameAdapter
     /// false when unattached or stale. Hosts re-verify this before resume/dispatch.</summary>
     internal bool IsTargetCurrent => _target is { } target && Identity.IsCurrent(target);
 
+    internal sealed record QuestTravelFrame(
+        double TimeMs,
+        string Wizard,
+        string Area,
+        string? Prompt,
+        string Journal,
+        bool DialogueOpen = false);
+
+    internal sealed record QuestTravelReplayResult(
+        JobCardSpec Card,
+        bool Arrived,
+        bool Complete);
+
+    /// <summary>
+    /// Offline replay helper for verb-specific quest travel completion (<c>Go To</c> vs. <c>Talk To</c>)
+    /// using the shared <see cref="W101TravelCard"/> card definition without attaching a live target.
+    /// </summary>
+    internal QuestTravelReplayResult ReplayQuestTravel(
+        string objective,
+        string wizard,
+        string? successorObjective,
+        IReadOnlyList<QuestTravelFrame> frames)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(objective);
+        ArgumentException.ThrowIfNullOrWhiteSpace(wizard);
+        ArgumentNullException.ThrowIfNull(frames);
+
+        bool isTalk = objective.StartsWith("Talk To ", StringComparison.OrdinalIgnoreCase);
+        bool isGo = objective.StartsWith("Go To ", StringComparison.OrdinalIgnoreCase);
+        string body = isTalk ? objective[8..] : isGo ? objective[6..] : objective;
+        int inIdx = body.LastIndexOf(" in ", StringComparison.OrdinalIgnoreCase);
+        string targetName = (inIdx > 0 ? body[..inIdx] : body).Trim();
+        string destination = (inIdx > 0 ? body[(inIdx + 4)..] : "Wizard City").Trim();
+
+        var card = new JobCardSpec(
+            Id: "quest-travel-replay",
+            RoutineId: W101TravelCard.Id,
+            Title: objective,
+            Settings: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["destination"] = destination,
+                ["travelMode"] = "walk",
+                ["returnHome"] = "false",
+            });
+
+        bool arrived = false;
+        bool dialogueSeen = false;
+        bool complete = false;
+        string normalizedTarget = W101TravelCard.Normalize(targetName);
+
+        foreach (var frame in frames)
+        {
+            if (!string.Equals(frame.Wizard, wizard, StringComparison.Ordinal))
+                continue;
+
+            if (!arrived && !string.IsNullOrWhiteSpace(frame.Prompt) &&
+                string.Equals(W101TravelCard.Normalize(frame.Prompt), normalizedTarget, StringComparison.Ordinal))
+            {
+                arrived = true;
+                if (isGo)
+                {
+                    complete = true;
+                    break;
+                }
+            }
+
+            if (isTalk && arrived)
+            {
+                if (frame.DialogueOpen)
+                {
+                    dialogueSeen = true;
+                }
+                else if (dialogueSeen &&
+                    !string.IsNullOrWhiteSpace(successorObjective) &&
+                    string.Equals(frame.Journal, successorObjective, StringComparison.Ordinal))
+                {
+                    complete = true;
+                    break;
+                }
+            }
+        }
+
+        return new QuestTravelReplayResult(card, arrived, complete);
+    }
+
     private GameTargetIdentity RequireTarget()
     {
         var identity = _target ?? throw new InvalidOperationException(

@@ -24,10 +24,10 @@ internal static class W101InspectCurrentWizard
         JobFacts? ReadWindow() => selected?.Invoke() is { } target && target.IsCurrent()
             ? new("wizard101", W101QuestStep.TargetBinding(target), DateTime.UtcNow, [], "selected-window-identity") : null;
         return new(new(Id, "Inspect Current Wizard", "W101 Operations", "cards", "wizard101",
-            "Visual inspection at the Mini Game Sigil", selected is not null, true,
+            "Visual character-sheet inspection", selected is not null, true,
             [new(ExpectedSetting, "Expected wizard (optional)", "text"),
                 new("inspection", "Character sheet", "choice:identity,full", false, "identity")],
-            "Start in native Idle at the Mini Game Sigil. Read the character sheet, close it, and verify Idle again."),
+            "Full inspection starts in native Idle. Identity mode starts at the Mini Game Sigil. Read the character sheet, close it, and verify Idle again."),
             card => { ValidateName(card.Settings?.GetValueOrDefault(ExpectedSetting)); Full(card); },
             (card, _) => Prepare(selected?.Invoke() ?? throw new InvalidOperationException("Connect the current Wizard101 window first."),
                 card.Settings?.GetValueOrDefault(ExpectedSetting), false, Full(card), evidence), (_, _) => Block(), WindowEvidence: ReadWindow);
@@ -54,7 +54,19 @@ internal static class W101InspectCurrentWizard
         var request = new OperationRequest(Guid.NewGuid().ToString("N"), Id, "w101-inspect-current-wizard-v1",
             full ? 180 : 60, true, FormattableString.Invariant($"pid-{target.ProcessId}-start-{target.StartedUtcTicks}"),
             new Dictionary<string, string> { [target.ImagePath] = target.ImageSha256 }, PersistentFocusWait: true);
-        return new(request, (owner, token) => InspectAsync(owner, target, expectedName, restoreIdle, full, evidence, token));
+        WizwalkerLaunch? reader = null;
+        if (full)
+        {
+            var workspace = Directory.GetCurrentDirectory();
+            var worker = Path.Combine(workspace, "tools", "w101_ui_tree.py");
+            if (File.Exists(worker))
+            {
+                reader = WizwalkerLaunch.FromWorkspace(workspace) with { Worker = worker };
+                request = request with { Pins = W101UiTreeOperation.PrepareObservation(new(target, true), reader, true,
+                    2, includePoseContext: true).Pins };
+            }
+        }
+        return new(request, (owner, token) => InspectAsync(owner, target, expectedName, restoreIdle, full, evidence, reader, token));
     }
 
     internal static async Task<bool> RunShortcutAsync(string[] args)
@@ -68,7 +80,7 @@ internal static class W101InspectCurrentWizard
             return true;
         }
         if (full) args = [args[0], .. args.Skip(2)];
-        var restoreIdle = !full && args.Length == 7 && args[5] == "--restore-idle";
+        var restoreIdle = args.Length == 7 && args[5] == "--restore-idle";
         if (args.Length < 5 || args.Length > 6 && !restoreIdle || !long.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var handle) ||
             !int.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out var pid) ||
             !long.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out var started))
@@ -139,7 +151,7 @@ internal static class W101InspectCurrentWizard
         Math.Abs((double)size.Width / size.Height - (double)ReviewedGeometry.Width / ReviewedGeometry.Height) <= .12;
 
     private static async Task<OperationOutcome> InspectAsync(OperationContext owner, WizwalkerTarget target,
-        string? expectedName, bool restoreIdle, bool full, Func<W101UiTreeResult?>? evidence, CancellationToken token)
+        string? expectedName, bool restoreIdle, bool full, Func<W101UiTreeResult?>? evidence, WizwalkerLaunch? readerLaunch, CancellationToken token)
     {
         var geometry = WindowObserver.GetCaptureSize(target.Window);
         if (!(full ? geometry.Width is >= 960 and <= 3840 && geometry.Height is >= 540 and <= 2160 && geometry.Width > geometry.Height : SupportsCapture(geometry))) return new(OperationState.Failed, "The character-sheet capture is outside the supported aspect ratio or size.", []);
@@ -158,8 +170,22 @@ internal static class W101InspectCurrentWizard
         long mainTicks = 0, advancedTicks = 0;
         W101UiTreeResult? mainEvidence = null, advancedEvidence = null;
         bool idleConfirmed = false;
+        bool sheetClosed = false;
+        Bitmap? idleReference = null;
         var after = double.NegativeInfinity;
         var resumeCount = 0;
+        var readIndex = 0;
+        async Task<W101UiTreeResult?> BackendAsync(bool profile)
+        {
+            if (readerLaunch is null) return evidence?.Invoke();
+            var read = await W101UiTreeOperation.ReadOwnedAsync(owner, target, readerLaunch, readIndex++, token, profile, profile).ConfigureAwait(false);
+            return read.Target == target && read.Status == "observed" && read.CleanupConfirmed && read.HookRestored &&
+                read.Loading == false && scope.Ready() ? read : null;
+        }
+        bool Stable(W101UiTreeResult? read, string state, bool expected) =>
+            read is not null && read.States.GetValueOrDefault(state) == expected && read.StableStates.GetValueOrDefault(state) == expected &&
+            DateTime.UtcNow.Ticks - read.StatesObservedUtcTicks is >= 0 and <= 20000000;
+
 
         OperationOutcome End(OperationState state, string message)
         {
@@ -175,6 +201,8 @@ internal static class W101InspectCurrentWizard
             do
             {
                 token.ThrowIfCancellationRequested();
+                var live = full && (wanted is "NativeIdle" or "CharacterSheet" or "AdvancedSheet" || wanted == "Cleanup")
+                    ? await BackendAsync(wanted is "CharacterSheet" or "AdvancedSheet").ConfigureAwait(false) : null;
                 Observation observation;
                 try
                 {
@@ -186,7 +214,9 @@ internal static class W101InspectCurrentWizard
                         bitmap.Save(data, ImageFormat.Png);
                         var frame = new ModuleVisualFrame(Convert.ToHexString(SHA256.HashData(data.GetBuffer().AsSpan(0, (int)data.Length))),
                             stamp, geometry, binding, "local-windows-ocr");
-                        if (full && wanted is ("CharacterSheet" or "AdvancedSheet" or "Cleanup"))
+                        if (full && wanted == "Cleanup" && await W101FullStatSheet.FindBookCloseAsync(bitmap, ct).ConfigureAwait(false) is { } close)
+                            return new Observation(frame, "CharacterSheet", AdvancedTab: close);
+                        if (full && wanted is ("CharacterSheet" or "AdvancedSheet"))
                         {
                             var advanced = wanted == "AdvancedSheet" || wanted == "Cleanup" &&
                                 await W101FullStatSheet.LocateAsync(bitmap, true, ct).ConfigureAwait(false) is not null;
@@ -195,8 +225,8 @@ internal static class W101InspectCurrentWizard
                                 if (wanted != "Cleanup")
                                 {
                                     await File.WriteAllBytesAsync(advanced ? advancedPath : imagePath, data.ToArray(), ct).ConfigureAwait(false);
-                                    if (advanced) { advancedTicks = time; advancedEvidence = evidence?.Invoke(); }
-                                    else { mainTicks = time; mainEvidence = evidence?.Invoke(); }
+                                    if (advanced) { advancedTicks = time; advancedEvidence = live; }
+                                    else { mainTicks = time; mainEvidence = live; }
                                 }
                                 return new Observation(frame, advanced ? "AdvancedSheet" : "CharacterSheet", AdvancedTab: tab);
                             }
@@ -206,18 +236,45 @@ internal static class W101InspectCurrentWizard
                             if (wanted == "CharacterSheet") await File.WriteAllBytesAsync(imagePath, data.ToArray(), ct).ConfigureAwait(false);
                             return new Observation(frame, "CharacterSheet", sheet);
                         }
-                        if (wanted is "NativeIdle" or "Cleanup" &&
-                            await W101MenuRecognition.ReadFairgroundsIdleAsync(bitmap, frame, ct).ConfigureAwait(false) is not null)
-                            return new Observation(frame, "NativeIdle");
+                        if (wanted is "NativeIdle" or "Cleanup")
+                        {
+                            var idle = full ? (await W101MenuRecognition.ReadNativeIdleBannerAsync(bitmap, frame, ct).ConfigureAwait(false)).Scene == "NativeIdle" :
+                                await W101MenuRecognition.ReadFairgroundsIdleAsync(bitmap, frame, ct).ConfigureAwait(false) is not null;
+                            if (idle || full && Stable(live, "nativeIdle", true))
+                            {
+                                if (full && idleReference is null) idleReference = new Bitmap(bitmap, 64, 36);
+                                return new Observation(frame, "NativeIdle");
+                            }
+                        }
                         if (wanted == "Cleanup")
                         {
                             var menu = await W101MenuRecognition.ReadOptionsIdleAsync(bitmap, frame, ct).ConfigureAwait(false);
                             if (menu.Scene == "MenuObserved") return new Observation(frame, "Options",
                                 Idle: menu.Controls.SingleOrDefault(control => control.ControlId == "game-menu.idle")?.Bounds);
                         }
-                        if (wanted != "Cleanup") return new Observation(frame, "Unknown");
+                        if (wanted != "Cleanup")
+                        {
+                            var diagnostic = Path.Combine(owner.Directory, $"unrecognized-{wanted}.png");
+                            if (!File.Exists(diagnostic)) await File.WriteAllBytesAsync(diagnostic, data.ToArray(), ct).ConfigureAwait(false);
+                            return new Observation(frame, "Unknown");
+                        }
+                        if (full && sheetClosed && (idleReference is not null || restoreIdle))
+                        {
+                            // Only restore from the same visible world after an acknowledged sheet close.
+                            using var small = new Bitmap(bitmap, new Size(64, 36));
+                            int matches = 0, samples = 0;
+                            for (int y = 9; y < 34; y++)
+                                for (int x = 2; x < 62; x++)
+                                {
+                                    var a = small.GetPixel(x, y);
+                                    var b = idleReference?.GetPixel(x, y) ?? Color.Empty;
+                                    if (Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B) <= 54) matches++;
+                                    samples++;
+                                }
+                            if ((matches >= samples * .80 || restoreIdle && live?.StableInteractionTitle is { Length: > 0 }) && Stable(live, "nativeIdle", false) && Stable(live, "menu", false) && Stable(live, "dialogue", false)) return new Observation(frame, "OutsideCandidate");
+                        }
                         var scene = await W101MenuRecognition.ReadCapturedBitmapAsync(bitmap, frame, ct).ConfigureAwait(false);
-                        return new Observation(frame, scene.VisualFacts.Contains(W101MenuRecognition.FairgroundsPromptFact) ? scene.Scene : "Unknown");
+                        return new Observation(frame, (full && sheetClosed || scene.VisualFacts.Contains(W101MenuRecognition.FairgroundsPromptFact)) ? scene.Scene : "Unknown");
                     }, token, after).ConfigureAwait(false);
                 }
                 catch (W101FrameUnavailableException) { continue; }
@@ -255,7 +312,7 @@ internal static class W101InspectCurrentWizard
             if (!restoreIdle)
             {
                 var start = await ObserveAsync("NativeIdle").ConfigureAwait(false);
-                if (start is null) return End(OperationState.Failed, "Start at the Mini Game Sigil in native Idle.");
+                if (start is null) return End(OperationState.Failed, full ? "Native Idle banner was not verified." : "Start at the Mini Game Sigil in native Idle.");
                 await PressAsync(W101CharacterOperation.CharacterInfo, start).ConfigureAwait(false);
                 if (!receipts[^1].InputReleased) return End(OperationState.CleanupFailed, "Character sheet key release was not verified.");
                 var first = await ObserveAsync("CharacterSheet").ConfigureAwait(false);
@@ -281,13 +338,24 @@ internal static class W101InspectCurrentWizard
                     idleConfirmed = await ObserveAsync("NativeIdle", 15000).ConfigureAwait(false) is not null;
                     if (idleConfirmed) break;
                 }
-                else if (current?.Scene is ("CharacterSheet" or "AdvancedSheet") && !restoreIdle)
+                else if (full && current?.Scene == "CharacterSheet" && current.AdvancedTab is { } closeBounds)
                 {
-                    transitionFrom = await PressAsync(W101CharacterOperation.CharacterInfo, current).ConfigureAwait(false) ? current.Scene : null;
+                    var closeClick = await new PetDanceMenuInput(scope.Tag).DispatchAsync(new(PetDanceLifecycleAction.InspectCloseBook, true, "verified-book-close", closeBounds), target.Window, geometry, () => Ready(current), token, scope.Ready).ConfigureAwait(false);
+                    if (!closeClick.InputReleased) return End(OperationState.CleanupFailed, "Book close release unverified.");
+                    after = FrameTimeline.TimestampMs();
+                    sheetClosed = closeClick.Accepted;
+                    transitionFrom = sheetClosed ? current.Scene : null;
+                    continue;
+                }
+                else if (!full && current?.Scene is ("CharacterSheet" or "AdvancedSheet") && !restoreIdle)
+                {
+                    sheetClosed = await PressAsync(W101CharacterOperation.CharacterInfo, current).ConfigureAwait(false);
+                    transitionFrom = sheetClosed ? current.Scene : null;
                     continue;
                 }
                 else if (current?.Scene == "OutsideCandidate")
                 {
+                    sheetClosed = false;
                     transitionFrom = await PressAsync(OpenOptions, current).ConfigureAwait(false) ? current.Scene : null;
                     continue;
                 }
@@ -326,5 +394,6 @@ internal static class W101InspectCurrentWizard
         {
             return End(receipts.Count == 0 ? OperationState.Failed : OperationState.CleanupFailed, error.Message);
         }
+        finally { idleReference?.Dispose(); }
     }
 }

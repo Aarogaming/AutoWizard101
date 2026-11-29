@@ -27,6 +27,8 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private MaelstromRustBridge? _dataServiceBridge;
     private MaelstromUnifiedHost.MaelstromDataSubscriber? _dataSubscriber;
     private W101UiTreeResult? _questReading;
+    private CardTreeSnapshot? _cachedTree;
+    private JsonElement? _cachedNodes;
     private WizwalkerSession? _session;
     private WizwalkerLaunch? _launch;
     private bool _questEnabled;
@@ -95,7 +97,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
                 lock (_gate)
                 {
                     var state = Deck.State;
-                    var plan = CardScanDemand.Build(state, Learning, Deck.Facts, resourcesEnabled: _resourcesEnabled);
+                    var plan = CardScanDemand.Build(state, Learning, Deck.Facts, resourcesEnabled: _resourcesEnabled, poseEnabled: _travelEnabled, combatEnabled: _combatEnabled);
                     var interested = plan.Ui;
                     var refreshDeadline = Learning ? _learningUntil :
                         state.StartedUtc.HasValue ? state.DeadlineUtc ?? DateTime.MaxValue : (DateTime?)null;
@@ -104,7 +106,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
                         Learning || state.Status == "Waiting", interested && _session != null && _launch != null,
                         _observer != null || state.ActiveOperation != null || _scheduler.Pending > 0,
                         _draining || _stop.IsCancellationRequested || state.RecoveryRequired)) continue;
-                    try { Observe(plan.Quest, plan.Resources); }
+                    try { Observe(plan.Quest, plan.Resources, plan); }
                     catch (Exception error) when (error is InvalidOperationException or IOException or InvalidDataException)
                     { Volatile.Write(ref _facts, null); }
                 }
@@ -128,6 +130,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
                     "catalog" => Deck.Catalog,
                     "combat-readiness" => CombatReadiness(),
                     "data-service" => QueryDataService(),
+                    "tree-snapshot" => ReadSharedTreeSnapshot(),
                     "facts" => new { schemaVersion = 1, facts = W101BackgroundFacts.Snapshot(), note = "Read-only candidate facts from the owned reader. Unknown means absent or expired; no fact here authorizes an action." },
                     "capabilities" => new { schemaVersion = 1, facts = JobFactCatalog.All, routineFacts = Deck.FactDefinitions.ToDictionary(p => p.Key, p => p.Value.Where(f => !JobFactCatalog.All.Any(shared => shared.Id == f.Id)).ToArray()), aliases = JobAliasRegister.Snapshot(null, DateTime.UtcNow), routines = Deck.Catalog, liveQualified = false, note = "Catalog availability is not session readiness or permission." },
                     "validate-routine" => ValidateRoutine(args),
@@ -138,7 +141,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
                     "idle-check" => IdleCheck(args),
                     "request-focus" => RequestAttachedForeground(args),
                     "potions-observation" => ReadPotionsObservation(),
-                    "snapshot" => new { scan = CardScanDemand.Build(Deck.State, Learning, Deck.Facts, resourcesEnabled: _resourcesEnabled), resourcesEnabled = _resourcesEnabled, resourceCandidates = Volatile.Read(ref _questReading)?.ResourceCandidate, learningUntil = _learningUntil, connected = _session != null, facts = Deck.Facts, aliases = JobAliasRegister.Snapshot(Deck.Facts, DateTime.UtcNow), questIntent = CurrentIntent(), freshnessSeconds = 2, refresh = new { attempts = _refresh.Attempts, reason = _refresh.Reason, maximumAttempts = 30, cooldownSeconds = 5 },
+                    "snapshot" => new { scan = CardScanDemand.Build(Deck.State, Learning, Deck.Facts, resourcesEnabled: _resourcesEnabled, poseEnabled: _travelEnabled, combatEnabled: _combatEnabled), resourcesEnabled = _resourcesEnabled, resourceCandidates = Volatile.Read(ref _questReading)?.ResourceCandidate, learningUntil = _learningUntil, connected = _session != null, facts = Deck.Facts, aliases = JobAliasRegister.Snapshot(Deck.Facts, DateTime.UtcNow), questIntent = CurrentIntent(), freshnessSeconds = 2, refresh = new { attempts = _refresh.Attempts, reason = _refresh.Reason, maximumAttempts = 30, cooldownSeconds = 5 },
                         unavailable = JobFactCatalog.All.Where(f => Deck.Facts?.Values.ContainsKey(f.Id) != true).Select(f => f.Id).ToArray(),
                         note = "Absent readings are unknown. No vitals are inferred from defaults." },
                     "replace" => Deck.Replace(args.GetProperty("deck").Deserialize<JobDeckDocument>(JobDeckRules.Json)!, args.GetProperty("revision").GetInt64()),
@@ -284,7 +287,12 @@ internal sealed class JobDeckHost : IAsyncDisposable
             var reserved = Deck.ReserveStart(requestId, expectedRevision);
             if (reserved.PendingRunRequest != requestId) return reserved;
             _pendingStart = (requestId, continuous, reserved.Revision);
-            try { return Observe(); }
+            try
+            {
+                var demand = CardScanDemand.Build(state, Learning, Deck.Facts, resourcesEnabled: _resourcesEnabled,
+                    poseEnabled: _travelEnabled, combatEnabled: _combatEnabled);
+                return Observe(includeQuest: true, includeResources: true, plan: demand);
+            }
             catch { _pendingStart = null; Deck.Stop(); throw; }
         }
         return Deck.Start(requestId, continuous, expectedRevision);
@@ -497,13 +505,26 @@ internal sealed class JobDeckHost : IAsyncDisposable
             };
         }
     }
-    private object Observe(bool includeQuest = true, bool includeResources = true)
+    private object ReadSharedTreeSnapshot()
+    {
+        var facts = Volatile.Read(ref _facts);
+        var reference = facts?.TreeSnapshot;
+        if (reference != _cachedTree)
+        {
+            _cachedTree = reference;
+            _cachedNodes = reference?.ReadNodes(_dataRoot);
+        }
+        return new { reference, targetId = facts?.TargetId, observedUtc = facts?.ObservedUtc, nodes = _cachedNodes };
+    }
+
+    private object Observe(bool includeQuest = true, bool includeResources = true, CardScanPlan? plan = null)
     {
         if (_session is null || _launch is null) throw new InvalidOperationException("Connect an exact W101 window with observation opt-ins first.");
         if (_observer is not null || Deck.State.ActiveOperation is not null) throw new InvalidOperationException("An operation is already active.");
         Volatile.Write(ref _facts, null); Volatile.Write(ref _questReading, null);
         var ticket = W101UiTreeOperation.Submit(_scheduler, _session, _launch, true, 2, includeQuestContext: includeQuest,
-            includeCombatContext: _combatEnabled, includeResourceContext: includeResources && _resourcesEnabled);
+            includeCombatContext: _combatEnabled && (plan?.Combat ?? true), includePoseContext: _travelEnabled && (plan?.Pose ?? false),
+            includeResourceContext: includeResources && _resourcesEnabled);
         _observer = ticket;
         var state = Deck.State;
         var deadline = _pendingStart != null || state.Status is "Running" or "Waiting" ? state.DeadlineUtc : null;
@@ -529,7 +550,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
             lock (_gate)
             {
                 if (reading != null && DeckObservationRefresh.CanPublish(generation, _observationGeneration,
-                    DateTime.UtcNow, deadline, _draining || _stop.IsCancellationRequested)) published = UpdateFacts(reading) is not null;
+                    DateTime.UtcNow, deadline, _draining || _stop.IsCancellationRequested)) published = UpdateFacts(reading, new CardTreeSnapshot(receipt.Request.Id, reading.StatesObservedUtcTicks)) is not null;
             }
         }
         catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException)
@@ -550,27 +571,20 @@ internal sealed class JobDeckHost : IAsyncDisposable
             }
         }
     }
-    private JobFacts? UpdateFacts(W101UiTreeResult reading)
+    private JobFacts? UpdateFacts(W101UiTreeResult reading, CardTreeSnapshot? snapshot = null)
     {
         if (_session is null || !ObservationReady(_session.Target, reading, DateTime.UtcNow.Ticks))
         { Volatile.Write(ref _facts, null); Volatile.Write(ref _questReading, null); return null; }
         var facts = new Dictionary<string, JsonElement>();
         foreach (var (name, value) in reading.StableStates)
             if (value.HasValue && reading.States.GetValueOrDefault(name) == value) facts[name] = JsonSerializer.SerializeToElement(value.Value);
-        if (reading.StableQuestContext?.ObjectiveText is { } objective) facts["quest.objective"] = JsonSerializer.SerializeToElement(objective);
-        var intent = W101QuestIntent.Parse(reading.StableQuestContext?.ObjectiveText);
-        if (intent.IsRecognized)
-        {
-            facts["quest.action"] = JsonSerializer.SerializeToElement(intent.Action.ToString());
-            facts["quest.area"] = JsonSerializer.SerializeToElement(intent.Area);
-            facts["quest.target"] = JsonSerializer.SerializeToElement(intent.Target);
-        }
         W101ResourceFacts.Add(facts, reading.Resources, reading.StatesObservedUtcTicks);
         W101WizardSubject? subject = W101WizardFacts.AddObserved(facts, reading, DateTime.UtcNow.Ticks);
         if (reading.WizardReference is { } reference && W101WizardFacts.Add(facts, reading, reading.WizardSubject, reference, DateTime.UtcNow.Ticks))
             subject = reading.WizardSubject;
-        StreamUiTreeToDataService(reading, facts, intent);
-        var result = new JobFacts("wizard101", W101QuestStep.TargetBinding(_session.Target), new DateTime(reading.StatesObservedUtcTicks, DateTimeKind.Utc), facts, "reviewed-w101-ui-tree", subject);
+        StreamUiTreeToDataService(reading, facts);
+        var result = new JobFacts("wizard101", W101QuestStep.TargetBinding(_session.Target), new DateTime(reading.StatesObservedUtcTicks, DateTimeKind.Utc), facts, "reviewed-w101-ui-tree", subject, snapshot);
+        _dataHub.PublishFacts(result);
         Volatile.Write(ref _questReading, reading); Volatile.Write(ref _facts, result);
         if (_session != null) Deck.RefreshEligibility();
         return result;
@@ -582,17 +596,10 @@ internal sealed class JobDeckHost : IAsyncDisposable
         var facts = new Dictionary<string, JsonElement>();
         foreach (var (name, value) in reading.StableStates)
             if (value.HasValue && reading.States.GetValueOrDefault(name) == value) facts[name] = JsonSerializer.SerializeToElement(value.Value);
-        if (reading.StableQuestContext?.ObjectiveText is { } objective) facts["quest.objective"] = JsonSerializer.SerializeToElement(objective);
-        var intent = W101QuestIntent.Parse(reading.StableQuestContext?.ObjectiveText);
-        if (intent.IsRecognized)
-        {
-            facts["quest.action"] = JsonSerializer.SerializeToElement(intent.Action.ToString());
-            facts["quest.area"] = JsonSerializer.SerializeToElement(intent.Area);
-            facts["quest.target"] = JsonSerializer.SerializeToElement(intent.Target);
-        }
         W101ResourceFacts.Add(facts, reading.Resources, reading.StatesObservedUtcTicks);
-        StreamUiTreeToDataService(reading, facts, intent);
+        StreamUiTreeToDataService(reading, facts);
         var result = new JobFacts("wizard101", targetId, new DateTime(reading.StatesObservedUtcTicks, DateTimeKind.Utc), facts, "reviewed-w101-ui-tree");
+        _dataHub.PublishFacts(result);
         Volatile.Write(ref _questReading, reading);
         Volatile.Write(ref _facts, result);
         return result;
@@ -739,18 +746,18 @@ internal sealed class JobDeckHost : IAsyncDisposable
         return _observationSubscriber.PollStructured(this, _structuredLogPath, targetId);
     }
 
-    private void StreamUiTreeToDataService(W101UiTreeResult reading, Dictionary<string, JsonElement> facts, W101QuestIntent intent)
+    private void StreamUiTreeToDataService(W101UiTreeResult reading, Dictionary<string, JsonElement> facts)
     {
+        W101QuestGuidanceFacts.AddContext(reading, facts);
+        var distance = W101QuestGuidanceFacts.Publish(reading, facts);
         _dataHub.PublishLoadingTransition(reading.Loading == true, reading.StatesObservedUtcTicks > 0 ? reading.StatesObservedUtcTicks : reading.ObservedUtcTicks);
         if (_dataServiceBridge is not { IsCreated: true }) return;
         double nowMs = reading.StatesObservedUtcTicks / (double)TimeSpan.TicksPerMillisecond;
-        string prompt = reading.StableInteractionTitle ?? reading.InteractionTitle ?? string.Empty;
+        string prompt = facts.GetValueOrDefault("ui.interactionTitle") is { ValueKind: JsonValueKind.String } title
+            ? title.GetString()!
+            : (reading.StableInteractionTitle ?? reading.InteractionTitle ?? string.Empty);
         bool woodenChest = prompt.Contains("Wooden Chest", StringComparison.OrdinalIgnoreCase);
-        bool reagent = reading.ResourceCandidate is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined } ||
-                       prompt.Contains("Reagent", StringComparison.OrdinalIgnoreCase);
-        bool turnIn = (reading.StableQuestContext?.ObjectiveText ?? string.Empty).Contains("Talk to", StringComparison.OrdinalIgnoreCase);
-        bool newQuest = !turnIn && reading.StableStates.GetValueOrDefault("dialogue") == false &&
-                        prompt.Contains("Talk", StringComparison.OrdinalIgnoreCase);
+        bool reagent = prompt.Contains("Reagent", StringComparison.OrdinalIgnoreCase);
         bool nativeIdle = reading.StableStates.GetValueOrDefault("nativeIdle") == true;
         bool inDialogue = reading.StableStates.GetValueOrDefault("dialogue") == true;
         bool inMenu = reading.StableStates.GetValueOrDefault("menu") == true;
@@ -759,7 +766,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
         string snapJson = JsonSerializer.Serialize(new
         {
             timestamp_ms = nowMs,
-            zone = intent.IsRecognized ? intent.Area : string.Empty,
+            zone = facts.GetValueOrDefault("area") is { ValueKind: JsonValueKind.String } area ? area.GetString() : string.Empty,
             scene = inCombat ? "Combat" : nativeIdle ? "NativeIdle" : "UiTree",
             interaction_title = string.IsNullOrWhiteSpace(prompt) ? null : prompt,
             is_loading = reading.Loading == true,
@@ -767,12 +774,17 @@ internal sealed class JobDeckHost : IAsyncDisposable
             in_menu = inMenu,
             in_combat = inCombat,
             native_idle = nativeIdle,
-            visible_controls = Array.Empty<string>(),
+            visible_controls = reading.CombatContext?.Controls.Where(c => c.Visible == true && !string.IsNullOrWhiteSpace(c.Name))
+                .Select(c => c.Name).Distinct(StringComparer.Ordinal).Take(128).ToArray() ?? [],
             passive_hook_kv = new Dictionary<string, string>(),
             reagent_observed = reagent,
             wooden_chest_observed = woodenChest,
-            new_quest_available = newQuest,
-            turn_in_quest_ready = turnIn
+            // The current reader has no explicit quest offer or turn-in signal.
+            new_quest_available = false,
+            turn_in_quest_ready = false,
+            quest_guide_arrow_distance = distance,
+            quest_guide_arrow_screen_rad = facts.GetValueOrDefault(W101QuestGuidanceFacts.ScreenAngle).ValueKind == JsonValueKind.Number
+                ? (double?)facts[W101QuestGuidanceFacts.ScreenAngle].GetDouble() : null
         });
         _dataServiceBridge.IngestUiTree(snapJson);
 
@@ -793,8 +805,6 @@ internal sealed class JobDeckHost : IAsyncDisposable
                 facts["quest.new_available"] = JsonSerializer.SerializeToElement(true);
             if (triggersJson.Contains("TurnInQuestReady", StringComparison.Ordinal))
                 facts["quest.turn_in_ready"] = JsonSerializer.SerializeToElement(true);
-            if (triggersJson.Contains("QuestGuideArrowUpdated", StringComparison.Ordinal))
-                facts["quest.guide_arrow_active"] = JsonSerializer.SerializeToElement(true);
         }
 
         if (_dataServiceBridge.ReadHotTelemetry(out var hot))
@@ -1066,6 +1076,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
     }
     private object QueryDataService()
     {
+        var treeSnapshot = Volatile.Read(ref _facts)?.TreeSnapshot;
         if (_dataServiceBridge is { IsCreated: true } && _dataSubscriber is not null)
         {
             _dataServiceBridge.TickAndIsClean(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
@@ -1073,6 +1084,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
             return new
             {
                 connected = true,
+                treeSnapshot,
                 sequence = _dataSubscriber.LastSequence,
                 candidateBuildHash = _dataSubscriber.CandidateBuildHash,
                 facts = Volatile.Read(ref _dataServiceFacts),
@@ -1080,7 +1092,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
                 triggers = _dataServiceBridge.PollTriggeredOutputs()
             };
         }
-        return new { connected = false, sequence = 0L };
+        return new { connected = false, sequence = 0L, treeSnapshot };
     }
 
     public async ValueTask DisposeAsync()

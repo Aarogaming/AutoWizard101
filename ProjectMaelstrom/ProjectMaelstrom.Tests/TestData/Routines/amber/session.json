@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "game_id": "wizard101",
+  "session_id": "amber-synthetic",
+  "clock_origin": "synthetic-monotonic-ms",
+  "events_file": "events.jsonl",
+  "routine_binding": {
+    "target_id": "synthetic-fire",
+    "geometry_id": "1280x720",
+    "context_id": "orlov-fixture"
+  }
+}

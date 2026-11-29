@@ -472,6 +472,21 @@ public sealed class MaelstromCliTests : IDisposable
         "--auto-attach-w101", "--enable-client-observation", "--enable-ui-tree", "--enable-module-actions"];
 
     [Fact]
+    public async Task PlanningObserverDefaultsToDesktopRefreshAndReportsAnUnverifiedDesktop()
+    {
+        var searches = 0;
+        var runtime = Never() with { Windows = () => { searches++; return []; } };
+        string[] args = [.. Args("ui-tree-watch"), "--workspace", _root,
+            "--enable-client-observation", "--enable-ui-tree", "--include-combat-context"];
+        Assert.True(MaelstromCli.Parse(args, _root).AutoAttachW101);
+        Assert.Throws<ArgumentException>(() => MaelstromCli.Parse([.. args, "--process-id", "123"], _root));
+        Assert.Equal(2, await MaelstromCli.RunAsync(args, TextWriter.Null, runtime: runtime, defaultDataRoot: _root));
+        Assert.Equal(2, searches);
+        using var report = JsonDocument.Parse(File.ReadAllText(Report));
+        Assert.Equal("interactive-desktop-unverified", report.RootElement.GetProperty("desktopStatus").GetString());
+    }
+
+    [Fact]
     public async Task AutoAttachRefreshesEmptySearchAndPinsExactIdentityBeforeScheduler()
     {
         const long ticks = 639308716421194151;

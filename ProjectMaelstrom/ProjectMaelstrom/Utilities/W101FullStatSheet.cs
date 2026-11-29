@@ -62,6 +62,16 @@ internal static class W101FullStatSheet
         return button is null ? null : Rectangle.Round(button.Pixels);
     }
 
+    internal static async Task<Rectangle?> FindBookCloseAsync(Bitmap image, CancellationToken token)
+    {
+        var area = Rectangle.FromLTRB(image.Width / 3, 0, image.Width * 3 / 4, image.Height / 3);
+        var tab = await MatchAsync(image, "TabAnchor", area, Scales, token).ConfigureAwait(false);
+        if (tab?.Scale is not double scale) return null;
+        var layout = new Placement(tab.Pixels, scale, new(694, 108, 34, 34));
+        var close = await MatchAsync(image, "CloseBook", layout.Map(new(1032, 668, 73, 63)), [scale], token).ConfigureAwait(false);
+        return close is null ? null : Rectangle.Round(close.Pixels);
+    }
+
     internal static async Task<Profile> ReadAsync(Bitmap main, Bitmap advanced, PetDanceMenuOcr ocr, CancellationToken token)
     {
         var a = await PageAsync(main, false, token).ConfigureAwait(false) ?? throw new InvalidDataException("Main stats heading unavailable.");
@@ -86,17 +96,19 @@ internal static class W101FullStatSheet
                     placement.Map(Rectangle.Inflate(reference, 10, 8)), [placement.Scale], token).ConfigureAwait(false);
                 if (match is null) throw new InvalidDataException("School icons missing or out of order.");
                 var row = new Placement(match.Pixels, placement.Scale, reference);
-                numbers.Add(xs.Select(x =>
+                var values = new List<int>();
+                foreach (var x in xs)
                 {
                     var box = row.Map(new Rectangle(x - 19, y + (isAdvanced ? 44 : 43) - 11, 39, 22));
-                    var text = Digits(image, box, glyphs);
-                    return Regex.IsMatch(text, @"^\d{1,3}$") ? int.Parse(text, CultureInfo.InvariantCulture)
-                        : throw new InvalidDataException($"School stat unavailable at {box}.");
-                }).ToArray());
+                    var text = ReadNumber(image, box, glyphs, @"^[0-9]{1,3}$");
+                    if (!Regex.IsMatch(text, @"^[0-9]{1,3}$")) throw new InvalidDataException($"School stat unavailable at {box}.");
+                    values.Add(int.Parse(text, CultureInfo.InvariantCulture));
+                }
+                numbers.Add(values.ToArray());
             }
         }
-        var stun = Regex.Match(Digits(advanced, b.Map(new(694, 633, 88, 25)), glyphs), @"^(\d{1,3})%$");
-        var healing = Regex.Match(Digits(advanced, b.Map(new(846, 633, 126, 25)), glyphs), @"^(\d{1,3})%/(\d{1,3})%$");
+        var stun = Regex.Match(ReadNumber(advanced, b.Map(new(694, 633, 88, 25)), glyphs, @"^\d{1,3}%$"), @"^(\d{1,3})%$");
+        var healing = Regex.Match(ReadNumber(advanced, b.Map(new(846, 633, 126, 25)), glyphs, @"^\d{1,3}%/\d{1,3}%$"), @"^(\d{1,3})%/(\d{1,3})%$");
         if (!stun.Success || !healing.Success) throw new InvalidDataException("Stun resistance or healing fields unavailable.");
         var stats = Schools.Select((name, i) => new KeyValuePair<string, SchoolStats>(name, new(
             numbers[0][i], numbers[1][i], numbers[2][i], numbers[3][i], numbers[4][i], numbers[5][i]))).ToDictionary();
@@ -122,7 +134,7 @@ internal static class W101FullStatSheet
     }
 
     private sealed record Glyph(double Aspect, bool[] Ink);
-    private static IEnumerable<Glyph> InkParts(Bitmap image, Rectangle area)
+    private static IEnumerable<Glyph> InkParts(Bitmap image, Rectangle area, int cutoff = 85)
     {
         if (!new Rectangle(Point.Empty, image.Size).Contains(area)) yield break;
         var mask = new bool[area.Width, area.Height];
@@ -130,7 +142,7 @@ internal static class W101FullStatSheet
             for (var x = 0; x < area.Width; x++)
             {
                 var c = image.GetPixel(area.X + x, area.Y + y);
-                mask[x, y] = (299 * c.R + 587 * c.G + 114 * c.B) < 84500;
+                mask[x, y] = (299 * c.R + 587 * c.G + 114 * c.B) < cutoff * 1000 - 500;
             }
         var components = new List<(int X, Glyph Glyph)>();
         for (var x = 0; x < area.Width; x++)
@@ -162,11 +174,22 @@ internal static class W101FullStatSheet
         foreach (var component in components.OrderBy(c => c.X)) yield return component.Glyph;
     }
 
-    private static string Digits(Bitmap image, Rectangle area, Glyph[] alphabet)
+    private static string ReadNumber(Bitmap image, Rectangle box, Glyph[] glyphs, string pattern)
+    {
+        var standard = Digits(image, box, glyphs);
+        if (Regex.IsMatch(standard, pattern)) return standard;
+        // Resampling softens the edges of small characters. Agreement across ink thresholds
+        // can recover the original digits without relaxing the per-glyph confidence margin.
+        var alternatives = new[] { 60, 70, 95, 105 }.Select(cutoff => Digits(image, box, glyphs, cutoff))
+            .Where(value => Regex.IsMatch(value, pattern)).ToArray();
+        return alternatives.Length >= 2 && alternatives.All(value => value == alternatives[0]) ? alternatives[0] : "";
+    }
+
+    private static string Digits(Bitmap image, Rectangle area, Glyph[] alphabet, int cutoff = 85)
     {
         const string symbols = "0123456789%/";
         var text = new System.Text.StringBuilder();
-        foreach (var glyph in InkParts(image, area))
+        foreach (var glyph in InkParts(image, area, cutoff))
         {
             var scores = alphabet.Select((g, i) => (i, distance: .25 * Math.Abs(g.Aspect - glyph.Aspect) +
                 (double)g.Ink.Where((v, k) => v != glyph.Ink[k]).Count() / glyph.Ink.Length)).OrderBy(pair => pair.distance).ToArray();

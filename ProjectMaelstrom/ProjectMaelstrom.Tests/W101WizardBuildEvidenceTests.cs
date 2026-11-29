@@ -48,6 +48,20 @@ public sealed class W101WizardBuildEvidenceTests
         Assert.Null(W101WizardBuildEvidence.Read(reading with { WizardSubject = Subject with { Generation = 17 } }, Target, Stamp, 108));
     }
 
+    [Fact]
+    public void ACharacterSwapCannotCombinePageEvidenceOrRetainThePreviousProfile()
+    {
+        var luke = W101WizardBuildEvidence.Read(Reading(), Target, Stamp, 108)!;
+        var otherKey = new string('e', 64);
+        var other = luke with { Subject = Subject with { VerifiedCharacterId = otherKey, ProfileId = otherKey[..32] } };
+        Assert.Same(luke, W101FullWizardProfile.JoinPages(luke, luke));
+        Assert.Throws<InvalidDataException>(() => W101FullWizardProfile.JoinPages(luke, other));
+        Assert.Null(W101FullWizardProfile.JoinPages(luke, null));
+        Assert.Same(other, W101FullWizardProfile.JoinPages(other, other));
+        Assert.Throws<InvalidDataException>(() => W101FullWizardProfile.JoinPages(other, luke));
+        Assert.Same(luke, W101FullWizardProfile.JoinPages(luke, luke));
+    }
+
     private static W101GearObservation Gear(long tick)
     {
         string[] slots = ["wand", "hat", "robe", "pet", "mount", "deck", "boots", "amulet", "athame", "ring"];

@@ -291,7 +291,8 @@ internal sealed class W101LiveBattleReading(WizwalkerTarget target, WizwalkerLau
         var context = sample.CombatContext;
         var stamp = sample.StatesObservedUtcTicks;
         var duel = context?.DuelCandidates ?? context?.DuelContinuityCandidate?.Duel;
-        if (duel is { Status: "matched" } && _anchor is { } anchor && duel.DuelId != anchor.EncounterId)
+        var expectedDuel = rescue?.Duel ?? _anchor?.EncounterId;
+        if (duel is { Status: "matched" } && expectedDuel is not null && duel.DuelId != expectedDuel)
             throw new InvalidDataException("The combat observer identified a different duel.");
         if (DateTime.UtcNow.Ticks - stamp is < 0 or > PairAgeTicks || !ready() ||
             !W101CombatShimmerLive.TryBounds(target.Window, out var window, out var client) || client.Size != clientSize)

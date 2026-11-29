@@ -5,10 +5,11 @@ Archived layout compatibility is not current-client qualification. Coordinates
 are candidates, not navigation authority or evidence that a road is clear.
 """
 
+from __future__ import annotations
+
 import math
 import struct
 
-from perception_calibrator import CalibError, ReaderCalib, load_calib
 from w101_combat_reader import _Reader, _Rejected, _address
 
 LAYOUT_ID = "archived-wizwalker-actor-body"
@@ -115,8 +116,10 @@ async def read_pose(read_bytes, body_address, *, layout_id):
     return result
 
 
-def load_w101_calib(game_id: str = "w101") -> ReaderCalib | None:
+def load_w101_calib(game_id: str = "w101") -> "ReaderCalib | None":
     """Strictly load per-game pose calibration from games/<id>/calib.json when present."""
+    from perception_calibrator import load_calib
+
     return load_calib(game_id)
 
 
@@ -128,7 +131,9 @@ async def read_pose_calibrated(
     game_id: str = "w101",
 ):
     """Read pose with strict perception_calibrator validation and yaw/gain bounds."""
-    calib: ReaderCalib | None
+    from perception_calibrator import CalibError
+
+    calib = None
     try:
         calib = load_w101_calib(game_id)
     except CalibError as error:

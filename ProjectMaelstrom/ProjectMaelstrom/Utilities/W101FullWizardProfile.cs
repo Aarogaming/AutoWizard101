@@ -9,6 +9,14 @@ internal static class W101FullWizardProfile
         long MainUtcTicks, long AdvancedUtcTicks, W101UiTreeResult? MainObservation, W101UiTreeResult? AdvancedObservation,
         W101GearObservation? GearBefore, W101GearObservation? GearAfter);
 
+    internal static W101WizardBuildBackend? JoinPages(W101WizardBuildBackend? first, W101WizardBuildBackend? second)
+    {
+        if (first is null || second is null) return null;
+        if (!W101WizardFacts.SameSubject(first.Subject, second.Subject))
+            throw new InvalidDataException("The wizard changed between the two pages. Capture both pages again.");
+        return second;
+    }
+
     internal static async Task<W101FullStatSheet.Profile> FromFilesAsync(string mainPath, string advancedPath,
         string output, CancellationToken token, WizwalkerTarget? target = null, long mainTicks = 0, long advancedTicks = 0,
         W101UiTreeResult? mainEvidence = null, W101UiTreeResult? advancedEvidence = null, string? expectedName = null,
@@ -39,9 +47,11 @@ internal static class W101FullWizardProfile
             throw new InvalidDataException($"The pages show {sheet.Name}. Expected {expectedName}.");
         var a = target is null ? null : W101WizardBuildEvidence.Read(mainEvidence, target, mainTicks, sheet.Level);
         var b = target is null ? null : W101WizardBuildEvidence.Read(advancedEvidence, target, advancedTicks, sheet.Level);
-        var backend = a is not null && b is not null && W101WizardFacts.SameSubject(a.Subject, b.Subject) ? b : null;
+        var backend = JoinPages(a, b);
         var gear = backend is null || target is null ? null : W101WizardBuildEvidence.BindGear(target, backend.Subject,
             mainTicks, advancedTicks, capture?.GearBefore, capture?.GearAfter);
+        if (capture is { GearBefore: not null, GearAfter: not null } && gear is null)
+            throw new InvalidDataException("Equipment observations do not verify the same wizard and loadout across both pages.");
         var schools = sheet.Schools.ToDictionary(pair => pair.Key, pair => new
         {
             damage_percent = pair.Value.DamagePercent, resistance_percent = pair.Value.ResistancePercent,

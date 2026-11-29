@@ -37,7 +37,7 @@ class CatalogParityMapTests(unittest.TestCase):
         mapping = build_map()
         self.assertEqual(
             mapping["native_unavailable_producers"],
-            ["area", "inventory", "navigation.arrived", "quest.id", "quest.type"],
+            ["inventory", "navigation.arrived", "quest.id", "quest.type"],
         )
 
     def test_unwired_circuit_tools_detected(self):

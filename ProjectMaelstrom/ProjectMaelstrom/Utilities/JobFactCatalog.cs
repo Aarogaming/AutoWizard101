@@ -11,6 +11,8 @@ internal static class JobFactCatalog
     internal static IReadOnlyList<JobFactDefinition> All { get; } = Array.AsReadOnly(new[]
     {
         new JobFactDefinition("interactionPrompt", "boolean", "", "w101.ui-tree", true, "Stable interaction prompt."),
+        new JobFactDefinition("combat.hand_visible", "boolean", "", "w101.combat-ui", true, "Hand visibility from the combat observation."),
+        new JobFactDefinition("combat.planning_visible", "boolean", "", "w101.combat-ui", true, "Planning controls visible in the combat observation."),
         new JobFactDefinition("dialogue", "boolean", "", "w101.ui-tree", true, "Stable spoken dialogue."),
         new JobFactDefinition("menu", "boolean", "", "w101.ui-tree", true, "Stable menu."),
         new JobFactDefinition("nativeIdle", "boolean", "", "w101.ui-tree", true, "Stable native Idle."),
@@ -22,6 +24,9 @@ internal static class JobFactCatalog
         new JobFactDefinition("world.wooden_chest_observed", "boolean", "", "w101.ui-tree", true, "Wooden Chest interaction candidate observed in active frame."),
         new JobFactDefinition("quest.new_available", "boolean", "", "w101.ui-tree", true, "New quest indicator available from nearby NPC."),
         new JobFactDefinition("quest.turn_in_ready", "boolean", "", "w101.ui-tree", true, "Active quest turn-in ready at NPC."),
+        new JobFactDefinition(W101QuestGuidanceFacts.Distance, "number", "HUD count", "w101.ui-tree", true, "Displayed distance to the tracked quest, including zone transitions."),
+        new JobFactDefinition(W101QuestGuidanceFacts.ScreenAngle, "number", "radians", "w101.vision", true, "Arrow silhouette angle clockwise from screen up; a visual candidate."),
+        new JobFactDefinition("quest.guide_arrow_distance_source", "string", "", "w101.quest", true, "Source of the displayed distance: ui-tree or ocr."),
         new JobFactDefinition("quest.guide_arrow_active", "boolean", "", "w101.ui-tree", true, "Quest guide compass arrow is active and pointing toward objective."),
         new JobFactDefinition("quest.guide_arrow_heading", "number", "radians", "w101.ui-tree", true, "Observed quest guide arrow heading in canonical radians."),
         new JobFactDefinition("energy.regen_per_min", "number", "energy/min", "w101.timers", true, "Observed/baseline Energy regeneration rate per minute."),
@@ -50,7 +55,8 @@ internal static class JobFactCatalog
         new JobFactDefinition("inventory", "number", "items", "unavailable", false, "Inventory count; not capacity."),
         new JobFactDefinition("inventory.capacity", "number", "items", "w101.inventory", true, "Backpack max capacity.", DataType: "DINT", Aliases: ["Inventory.Capacity"]),
         new JobFactDefinition("inventory.full", "boolean", "", "w101.inventory", true, "Backpack full status.", Aliases: ["Inventory.Full"]),
-        new JobFactDefinition("area", "string", "", "unavailable", false, "Current area; not objective destination."),
+        new JobFactDefinition("area", "string", "", "w101.navigation", true, "Observed current zone."),
+        new JobFactDefinition("ui.interactionTitle", "string", "", "w101.ui-tree", true, "Exact visible interaction title."),
         new JobFactDefinition("quest.type", "string", "", "unavailable", false, "Qualified quest classification."),
         new JobFactDefinition("quest.id", "string", "", "unavailable", false, "Stable quest identity."),
         new JobFactDefinition("navigation.arrived", "string", "", "unavailable", false, "Destination ID whose arrival a qualified navigation observer verified; absent otherwise. Never inferred from coordinates, the quest arrow or a completed move card.")

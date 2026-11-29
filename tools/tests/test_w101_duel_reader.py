@@ -69,6 +69,34 @@ class DuelReaderTests(unittest.IsolatedAsyncioTestCase):
             (current["status"], current["duelId"], current["round"]),
         )
 
+    async def test_patched_manager_reads_advancing_round_in_same_owned_duel(self):
+        memory = DuelMemory()
+        duel, _ = memory.duel(200, [10, 20])
+        manager, _, _ = memory.manager([(200, duel)])
+        base = 0x10000000
+        memory.put(
+            base + 0x21388ED,
+            bytes.fromhex("48 89 35 9c d0 28 01 48 8d 05 dd d0 cf 00 48 89 06"),
+        )
+        memory.pack(manager, "<Q", base + 0x2E359D8)
+        kwargs = dict(
+            layout_id=reader.LAYOUT_ID,
+            client_image="12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960",
+            image_base=base,
+        )
+        for number in (3, 4):
+            memory.pack(duel + 192, "<ii", number, 2)
+            result = await reader.read_duel_context(
+                memory.read, manager, ["10"], **kwargs
+            )
+            self.assertEqual(
+                ("200", number, "planning"),
+                (result["duelId"], result["round"], result["phase"]),
+            )
+        memory.pack(manager, "<Q", base + 0x2E2F350)
+        result = await reader.read_duel_context(memory.read, manager, ["10"], **kwargs)
+        self.assertEqual("duel-manager-vtable-mismatch", result["reason"])
+
     async def test_unique_duel_matches_all_rooted_owners_not_first_duel(self):
         memory = DuelMemory()
         other, _ = memory.duel(100, [30, 40])

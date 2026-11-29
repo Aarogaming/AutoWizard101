@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "adapter": "w101-ui-tree-v1",
-  "workerSha256": "d2c05aec87058c1b397ddf8d1b1d637821a441f4c792294ab58decaa7591aca2",
+  "workerSha256": "c957d42998bd0d8d7de97503fe2b7cc0d7f7cc66a009185864c1be686145a8fb",
   "commonHelper": "w101_ui_common.py",
   "commonHelperSha256": "9918da2f39835f9ede436aacd2fdfd488c203aa379b03e41a5c7a7fcc53c50cb",
   "sourceSha256": "99f0eec7e15da862893bcf6aa3d89c3d1538c0a022c04f198d490cf383cdb2d1",
@@ -17,9 +17,9 @@
   "currentHandlerSource": "https://github.com/Deimos-Wizard101/wizwalker/blob/development/wizwalker/memory/handler.py",
   "currentHooksSha256": "354f0a84522103f08f894ae6e5c0631e8ce62b25892da532f5967cf6d33e554c",
   "currentHandlerSha256": "df010aab8d536110ea1c8ad8bb5ab4d2e6199b04ccf09a082b8dc3f40bca76be",
-  "combatFieldReaderSha256": "2c4047bc9bc1c4591a3b74ab718e08d34791a454c444def8c69658a8527dd361",
-  "duelReaderSha256": "6d3122d2d01399e9c3515ce91fcaf6d3bdf9846b16d0927928e71218238971b9",
-  "poseReaderSha256": "d6463168ad2342747655d06d265a12c67cf2d3bbe9bbf960e75b9e833463e9af",
+  "combatFieldReaderSha256": "998a66cfad9fe359987712f1a6e3f07d49d41dcef7249d2918ced249f167385d",
+  "duelReaderSha256": "af389f74fa832b3356a1a4ee9c21abdea503e988c2926e06fb97ecc2eb79f301",
+  "poseReaderSha256": "ee1dce9722c525c867bbee8d7701a349f0c223bbf5b22a9271ea7c3778503e63",
   "archivedProfileImageSha256": "d410a2463e7ff0e221d6d11ca10fa53de265abd17cacfba211f9eeca8ec8511a",
   "archivedProfileScope": "R15 entry/3900-byte scratch; RTTI-checked offset712 for exact Idle text only. Quest/combat unqualified."
 }

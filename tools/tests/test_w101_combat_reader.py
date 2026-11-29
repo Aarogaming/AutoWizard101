@@ -124,6 +124,52 @@ class Memory:
 
 
 class CombatReaderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_current_layout_seven_cards_preserve_repeated_templates(self):
+        # Synthetic memory in the visible hand order. All instance IDs are test values.
+        layout = "deimos-12fe6958-draft"
+        image = reader._OWNER_ACCEPTED_IMAGE_12FE6958
+        memory = Memory()
+        bindings = []
+        titles = [
+            "Fireblade",
+            "Fire Dragon",
+            "Meteor Strike",
+            "Satyr",
+            "Sharpened Blade",
+            "Colossal",
+            "Colossal",
+        ]
+        for slot, name in enumerate(titles):
+            binding, addresses = memory.card(layout, index=slot + 1)
+            memory.string(addresses["template"] + 96, name)
+            memory.pack(
+                addresses["spell"] + reader._LAYOUTS[layout].spell_id, "<I", 100 + slot
+            )
+            if name == "Fire Dragon":
+                tiered = memory.typed("TieredSpellTemplate")
+                memory.put(addresses["template"], await memory.read(tiered, 8))
+            bindings.append(binding)
+        participant, fields = memory.participant(layout, index=10)
+        client = memory.typed("ClientCombatParticipant")
+        memory.put(fields["participant"], await memory.read(client, 8))
+        memory.pack(fields["participant"] + 0xFC, "<ii", 3035, 5154)
+        memory.pack(fields["participant"] + 0x1A4, "<i", 5154)
+        bindings.append(replace(participant, displayed_health="3,035/5,154"))
+        memory.calls.clear()
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            await reader.read_combat_fields(
+                memory.read, bindings, layout_id=DEV, client_image=image
+            )
+        self.assertFalse(memory.calls)
+        result = await reader.read_combat_fields(
+            memory.read, bindings, layout_id=layout, client_image=image
+        )
+        self.assertEqual([], result["rejected"])
+        self.assertEqual(3035, result["participants"][0]["health"])
+        self.assertEqual(titles, [c["templateName"] for c in result["cards"]])
+        self.assertEqual(list(range(100, 107)), [c["spellId"] for c in result["cards"]])
+        self.assertTrue(all(c["checkedCandidate"] is None for c in result["cards"]))
+
     async def test_reports_reviewed_runtime_class_without_admitting_its_layout(self):
         memory = Memory()
         binding, addresses = memory.participant()

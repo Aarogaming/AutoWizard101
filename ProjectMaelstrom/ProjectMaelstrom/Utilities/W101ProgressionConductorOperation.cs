@@ -1026,8 +1026,11 @@ internal static partial class W101ProgressionConductorOperation
 
         bool commonsReady = ReadBoolFact(facts, "teleport.commons_ready") ?? true;
         bool homeReady = ReadBoolFact(facts, "teleport.home_ready") ?? true;
-        bool arrowActive = ReadBoolFact(facts, "quest.guide_arrow_active") ?? false;
-        double? arrowHeading = ReadDoubleFact(facts, "quest.guide_arrow_heading");
+        bool freshGuide = W101QuestGuidanceFacts.Fresh(borrow, DateTime.UtcNow.Ticks);
+        double? arrowHeading = freshGuide && ReadBoolFact(facts, "quest.guide_arrow_active") == true
+            ? ReadDoubleFact(facts, "quest.guide_arrow_heading")
+            : null;
+        bool arrowActive = arrowHeading.HasValue && double.IsFinite(arrowHeading.Value);
 
         object? bookmarkObj = session.ActiveDetourBookmark is { } bm
             ? new
@@ -1066,7 +1069,9 @@ internal static partial class W101ProgressionConductorOperation
             commons_teleport_ready = commonsReady,
             home_teleport_ready = homeReady,
             quest_arrow_active = arrowActive,
-            quest_arrow_heading_rad = arrowHeading,
+            quest_arrow_heading_rad = arrowActive ? arrowHeading : null,
+            quest_arrow_distance = freshGuide ? ReadDoubleFact(facts, W101QuestGuidanceFacts.Distance) : null,
+            quest_arrow_screen_rad = freshGuide ? ReadDoubleFact(facts, W101QuestGuidanceFacts.ScreenAngle) : null,
             allow_opportunistic_collectibles = !isMaintenanceDetour,
             nearby_collectibles = collectibles,
             nearby_mobs = nearbyMobs,

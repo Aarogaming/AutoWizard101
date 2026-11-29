@@ -399,14 +399,25 @@ internal static class W101CharacterOperation
                 var runtime = W101IdleCycleOperation.CreateRuntime(target, launch, scope, geometry);
                 var directory = Path.Combine(context.Directory, "wake"); Directory.CreateDirectory(directory);
                 var wake = context with { Directory = directory, Request = context.Request with { Id = Guid.NewGuid().ToString("N") } };
-                var awake = await W101IdleCycleOperation.RunOwnedAsync(wake, target, runtime, token, "wake").ConfigureAwait(false);
-                if (awake.State != OperationState.Completed) return awake;
                 var input = new PetDanceMenuInput(scope.Tag);
-                var opened = await input.DispatchAsync(new(PetDanceLifecycleAction.OpenMenu, true, "awake-options", null),
-                    target.Window, geometry, scope.Ready, token, scope.Ready).ConfigureAwait(false);
-                if (!opened.Accepted || !opened.InputReleased) return new(OperationState.Failed, "menu-input-rejected", []);
                 var reader = new PetDanceMenuOcr();
                 await reader.PrepareAsync(token).ConfigureAwait(false);
+                var initial = await W101ModuleObserver.CaptureAsync(target, geometry, scope.Ready, token).ConfigureAwait(false);
+                using var initialStream = new MemoryStream(initial.Png);
+                using var initialBitmap = new Bitmap(initialStream);
+                var initialText = await reader.ReadAsync(initialBitmap, token).ConfigureAwait(false);
+                if (PetDancePostGameClassifier.Classify(initialText).Scene != PetDanceScene.MenuObserved)
+                {
+                    var awake = await W101IdleCycleOperation.RunOwnedAsync(wake, target, runtime, token, "wake").ConfigureAwait(false);
+                    if (awake.State == OperationState.Completed)
+                    {
+                        var opened = await input.DispatchAsync(new(PetDanceLifecycleAction.OpenMenu, true, "awake-options", null),
+                            target.Window, geometry, scope.Ready, token, scope.Ready).ConfigureAwait(false);
+                        if (!opened.Accepted || !opened.InputReleased) return new(OperationState.Failed, "menu-input-rejected", []);
+                    }
+                    else if (awake.Message != "transition-deadline-exceeded" || !scope.Ready() || context.Input?.CanDispatch != true)
+                        return awake;
+                }
                 await Task.Delay(250, token).ConfigureAwait(false);
                 var image = await W101ModuleObserver.CaptureAsync(target, geometry, scope.Ready, token).ConfigureAwait(false);
                 await File.WriteAllBytesAsync(Path.Combine(context.Directory, "options.png"), image.Png, token).ConfigureAwait(false);
@@ -414,6 +425,13 @@ internal static class W101CharacterOperation
                 var text = await reader.ReadAsync(bitmap, token).ConfigureAwait(false);
                 GameExperiments.WriteAtomic(Path.Combine(context.Directory, "options-text.json"), text);
                 var quit = QuitControl(text);
+                if (quit is null && PetDancePostGameClassifier.Classify(text).Scene == PetDanceScene.MenuObserved)
+                {
+                    var quitArea = Rectangle.FromLTRB(geometry.Width / 6, geometry.Height / 2,
+                        geometry.Width * 38 / 100, geometry.Height * 95 / 100);
+                    var labels = await reader.ReadRegionAsync(bitmap, quitArea, 2, token, PetDanceTextContrast.YellowText, 8).ConfigureAwait(false);
+                    quit = QuitControl(new(geometry, [.. text.Words, .. labels]));
+                }
                 if (quit is null || !scope.Ready() || FrameTimeline.TimestampMs() - image.CapturedMs > 2500)
                     return new(OperationState.Failed, "quit-control-not-qualified", [context.Directory]);
                 var clicked = await input.DispatchAsync(new(PetDanceLifecycleAction.QuitToCharacterSelection, true, "verified-options-quit", quit),

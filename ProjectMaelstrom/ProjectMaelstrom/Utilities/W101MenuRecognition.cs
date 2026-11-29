@@ -236,6 +236,12 @@ internal static class W101MenuRecognition
         try
         {
             var reader = _reader ??= new PetDanceMenuOcr();
+            if (!bordered1440p)
+            {
+                var fullText = await reader.ReadAsync(image, deadline.Token).ConfigureAwait(false);
+                var menu = Classify(frame with { TextOrigin = "local-windows-ocr" }, fullText);
+                if (menu.Scene == "MenuObserved") return menu;
+            }
             var title = await reader.ReadRegionAsync(image, header, 2, deadline.Token,
                 PetDanceTextContrast.Color, bordered1440p ? 8 : 0).ConfigureAwait(false);
             var idleSlot = bordered1440p ? new Rectangle(1138, 981, 65, 33) : Slot(438, 477);

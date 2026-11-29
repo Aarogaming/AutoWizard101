@@ -73,7 +73,8 @@ internal static class PetDancePostGameClassifier
             petHeader.Value.Left - feedHeader.Value.Right <= Math.Max(feedHeader.Value.Height, petHeader.Value.Height) * 8)
             return new(PetDanceScene.SnackOffer, finish, "snack-offer-and-finish");
 
-        var optionsHeader = new[] { "GRAPHICS", "SOUND", "GAMEPLAY", "PRIVACY" }.Any(label => Phrase(label, header) is not null);
+        var optionsTitleRegion = Region(.25f, .025f, .5f, .495f);
+        var optionsHeader = new[] { "GRAPHICS", "SOUND", "GAMEPLAY", "PRIVACY" }.Any(label => Phrase(label, optionsTitleRegion) is not null);
         var idle = Phrase("IDLE", controls);
         var help = Phrase("HELP", controls);
         var ok = Phrase("OK", controls);
