@@ -36,7 +36,8 @@ internal sealed record OnboardedPackManifest(
     IReadOnlyList<string> CapabilityNames,
     string? CombatKnowledgeFile = null,
     string? WorldTopologyFile = null,
-    string? SynthesizedCardsFile = null);
+    string? SynthesizedCardsFile = null,
+    IReadOnlyList<string>? FactReaders = null);
 
 /// <summary>
 /// Flexible onboarding registry for importing routes, anchors, template directories,
@@ -230,7 +231,8 @@ internal sealed class OnboardingRegistry
             CapabilityNames: capabilities?.List().Select(c => c.Name).ToList() ?? [],
             CombatKnowledgeFile: knowledgeFile,
             WorldTopologyFile: topologyFile,
-            SynthesizedCardsFile: synthesizedCardsFile);
+            SynthesizedCardsFile: synthesizedCardsFile,
+            FactReaders: capabilities?.FactReaderNames(gameId));
 
         File.WriteAllText(
             Path.Combine(dir, "pack.json"),
@@ -276,7 +278,8 @@ internal sealed class OnboardingRegistry
     internal static OnboardedPackManifest? LoadPack(
         string packDirectory,
         ContextAnchorRegistry anchors,
-        MaelstromDataHub? hub = null)
+        MaelstromDataHub? hub = null,
+        MaelstromCapabilityRegistry? capabilities = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(packDirectory);
         ArgumentNullException.ThrowIfNull(anchors);
@@ -288,6 +291,12 @@ internal sealed class OnboardingRegistry
             File.ReadAllText(path),
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
         if (manifest is null) return null;
+        if (manifest.FactReaders is { Count: > 0 } required)
+        {
+            var missing = required.Except(capabilities?.FactReaderNames(manifest.GameId) ?? [], StringComparer.Ordinal).ToArray();
+            if (missing.Length > 0)
+                throw new InvalidDataException($"Missing fact readers for {manifest.GameId}: {string.Join(", ", missing)}.");
+        }
 
         string tplDir = Path.Combine(fullDir, "templates");
         foreach (var anchor in manifest.Anchors)

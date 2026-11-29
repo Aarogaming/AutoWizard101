@@ -72,6 +72,9 @@ internal sealed class MaelstromCapabilityRegistry
     internal CardFactRefresh CreateCardRefresh(MaelstromDataHub hub, Func<DateTime> now) =>
         new(hub, _factReaders, now);
 
+    internal string[] FactReaderNames(string game) => _factReaders.Keys
+        .Where(key => key.Game == game).Select(key => key.Producer).Order(StringComparer.Ordinal).ToArray();
+
     internal void Register(
         CapabilityDescriptor descriptor,
         Func<CapabilityRequest, DataBorrow, long, CancellationToken, Task<CapabilityOutcome>> handler)
@@ -939,7 +942,7 @@ internal sealed class MaelstromCapabilityRouter
     {
         if (string.IsNullOrWhiteSpace(req.AssetDirectory))
             return new(false, req.Capability, "missing-pack-directory", borrow);
-        var manifest = OnboardingRegistry.LoadPack(req.AssetDirectory, _hub.Vision.Anchors, _hub);
+        var manifest = OnboardingRegistry.LoadPack(req.AssetDirectory, _hub.Vision.Anchors, _hub, Registry);
         return manifest is null
             ? new(false, req.Capability, "pack-not-found", borrow)
             : new(true, req.Capability, $"loaded-pack:{manifest.Anchors.Count}-anchors", _hub.Borrow(), manifest);
