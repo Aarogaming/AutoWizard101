@@ -112,7 +112,7 @@ public sealed class SetupForm : Form
                 {
                     using var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("Maelstrom.Payload.zip")
                         ?? throw new IOException("This setup build has no application package. Use the published MaelstromSetup.exe.");
-                    return _engine.Install(payload, Environment.ProcessPath!, "0.2.0-preview", desktop, text => ((IProgress<string>)progress).Report(text));
+                    return _engine.Install(payload, Environment.ProcessPath!, Program.ResolveAppVersion(), desktop, text => ((IProgress<string>)progress).Report(text));
                 });
                 _status.Text = "Maelstrom is ready. Your existing packs and reports remain in place.";
                 _action.Text = "Open Maelstrom";

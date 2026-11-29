@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$PythonHome,
     [string]$FFmpegHome,
     [switch]$Zip,
@@ -16,14 +16,24 @@ if ($IncludeRustPreview) {
         if ($LASTEXITCODE -ne 0) { throw 'Optional Rust tools build failed.' }
     } finally { Pop-Location }
 }
+if (-not $PythonHome -and $env:MAELSTROM_PYTHON_HOME) {
+    $PythonHome = $env:MAELSTROM_PYTHON_HOME
+}
 if (-not $PythonHome) {
     $devPython = Join-Path $repo '.local/envs/dance/Scripts/python.exe'
+    if (-not (Test-Path -LiteralPath $devPython -PathType Leaf)) {
+        $cmd = Get-Command python -ErrorAction SilentlyContinue
+        if ($cmd) { $devPython = $cmd.Source }
+    }
     $PythonHome = & $devPython -c 'import sys; print(sys.base_prefix)'
     if ($LASTEXITCODE -ne 0) { throw 'Cannot locate the existing Python runtime.' }
 }
 $PythonHome = [IO.Path]::GetFullPath($PythonHome)
 foreach ($required in @('python.exe', 'pythonw.exe', 'python312.dll', 'Lib/tkinter', 'tcl', 'LICENSE.txt')) {
     if (-not (Test-Path -LiteralPath (Join-Path $PythonHome $required))) { throw "Python 3.12 with Tk is required: missing $required" }
+}
+if (-not $FFmpegHome -and $env:FFMPEG_HOME) {
+    $FFmpegHome = $env:FFMPEG_HOME
 }
 if (-not $FFmpegHome) { $FFmpegHome = Join-Path $env:ProgramData 'chocolatey/lib/ffmpeg/tools/ffmpeg' }
 $FFmpegHome = [IO.Path]::GetFullPath($FFmpegHome)
@@ -36,6 +46,11 @@ $ffmpegVersion = $ffmpegOutput[0]
 $ffprobeOutput = @(& (Join-Path $FFmpegHome 'bin/ffprobe.exe') -version)
 if ($LASTEXITCODE -ne 0 -or $ffprobeOutput.Count -eq 0) { throw 'ffprobe did not report its version.' }
 $ffprobeVersion = $ffprobeOutput[0]
+Push-Location $repo
+try {
+    & cargo build --offline --release -j 2 -p maelstrom-ffi
+    if ($LASTEXITCODE -ne 0) { throw 'maelstrom_ffi.dll release build failed.' }
+} finally { Pop-Location }
 # Each build gets a fresh output. Never clean a folder that could contain user data.
 $release = Join-Path $repo ('.local/releases/Maelstrom-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 6))
 New-Item -ItemType Directory -Path $release | Out-Null
@@ -69,8 +84,11 @@ Get-ChildItem -LiteralPath $librarySource -Recurse -File | ForEach-Object {
 @('.', 'Lib', 'DLLs', '../../tools') | Set-Content -LiteralPath (Join-Path $runtime 'python312._pth') -Encoding ascii
 $tools = Join-Path $release 'tools'
 New-Item -ItemType Directory -Path $tools | Out-Null
-foreach ($name in @('game_pack_workshop.py', 'game_packs.py', 'game_data.py', 'game_session.py', 'evaluate_game_pack.py', 'compare_pack_versions.py', 'compare_wsl_dodge_runs.py', 'replay_session.py', 'create_game_pack.py', 'maelstrom_mcp_server.py', 'maelstrom_deck_client.py', 'w101_interaction_policy.py', 'combat_turn_planner.py')) {
+foreach ($name in @('game_pack_workshop.py', 'game_packs.py', 'game_data.py', 'game_session.py', 'evaluate_game_pack.py', 'compare_pack_versions.py', 'compare_wsl_dodge_runs.py', 'replay_session.py', 'create_game_pack.py', 'maelstrom_mcp_server.py', 'maelstrom_deck_client.py', 'w101_interaction_policy.py', 'combat_turn_planner.py', 'potion_motion_board.py', 'macro_pipeline.py', 'check_catalog_parity.py', 'catalog_parity_map.py', 'check_core_pack_contract_gates.py', 'pack_authoring_flow.py', 'post_patch_gate.py', 'check_project_board.py')) {
     Copy-Item -LiteralPath (Join-Path $repo "tools/$name") -Destination $tools
+}
+if (Test-Path -LiteralPath (Join-Path $repo 'games') -PathType Container) {
+    Copy-Item -LiteralPath (Join-Path $repo 'games') -Destination $release -Recurse
 }
 New-Item -ItemType Directory -Path (Join-Path $tools 'fixtures') | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'tools/fixtures/game_packs') -Destination (Join-Path $tools 'fixtures') -Recurse

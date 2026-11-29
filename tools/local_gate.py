@@ -275,7 +275,8 @@ def affected_python(changed, cwd):
     every = sorted(tests.glob("test_*.py"))
     if modules:
         patterns = [
-            re.compile(rf"\b(?:import|from)\s+{re.escape(m)}\b") for m in modules
+            re.compile(rf"\b(?:import|from)\s+{re.escape(m)}\b|\b{re.escape(m)}\.py\b")
+            for m in modules
         ]
         for test in every:
             text = test.read_text(encoding="utf-8", errors="replace")

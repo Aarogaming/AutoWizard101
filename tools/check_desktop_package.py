@@ -75,7 +75,7 @@ def main() -> int:
         return 2
     # ASCII-safe output: the Windows console may be cp1252.
     print(json.dumps(result, indent=2, ensure_ascii=True))
-    return 0 if not result["missing_files"] else 1
+    return 0 if (not result["missing_files"] and not result["absent_required"]) else 1
 
 
 if __name__ == "__main__":

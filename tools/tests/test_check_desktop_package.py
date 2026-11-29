@@ -44,12 +44,7 @@ class DesktopPackageTests(unittest.TestCase):
         result = check(script)
         self.assertIn("game_pack_workshop.py", result["packaged_tools"])
         self.assertEqual(result["missing_files"], [])
-        self.assertTrue(
-            any(
-                item["tool"] == "check_core_pack_contract_gates.py"
-                for item in result["absent_required"]
-            )
-        )
+        self.assertEqual(result["absent_required"], [])
 
 
 if __name__ == "__main__":

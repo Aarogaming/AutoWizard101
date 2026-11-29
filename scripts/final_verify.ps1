@@ -62,12 +62,12 @@ Add-Step "Functional Tests" {
 }
 
 Add-Step "Secret Scan" {
-    powershell -ExecutionPolicy Bypass -File "./scripts/scan_for_secrets.ps1" -Path "." -Extensions ".cs,.ps1,.md,.json,.txt,.yml,.yaml,.config,.htm,.html,.js"
+    powershell -ExecutionPolicy Bypass -File "./scripts/scan_for_secrets.ps1" -Path "." -Extensions @(".cs",".ps1",".md",".json",".txt",".yml",".yaml",".config",".htm",".html",".js")
 }
 
 if ($Portable.IsPresent) {
     Add-Step "Portable Build" {
-        powershell -ExecutionPolicy Bypass -File "./scripts/build_portable.ps1"
+        powershell -ExecutionPolicy Bypass -File "./scripts/build_desktop.ps1" -NoRestore
     }
 }
 

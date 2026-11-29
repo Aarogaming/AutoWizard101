@@ -15,8 +15,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Remove="InstallerForm.cs;InstallerForm.Designer.cs" />
-    <EmbeddedResource Remove="InstallerForm.resx" />
     <EmbeddedResource Include="$(InstallerPayload)" LogicalName="Maelstrom.Payload.zip" Condition="'$(InstallerPayload)' != ''" />
   </ItemGroup>
 </Project>

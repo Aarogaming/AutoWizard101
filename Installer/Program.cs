@@ -8,6 +8,18 @@ using Installer;
 
 internal static class Program
 {
+    internal static string ResolveAppVersion()
+    {
+        var raw = typeof(Program).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(raw))
+        {
+            return raw.Split('+')[0];
+        }
+        return typeof(Program).Assembly.GetName().Version?.ToString() ?? "0.2.0-preview";
+    }
+
     [STAThread]
     private static void Main(string[] args)
     {
@@ -29,7 +41,7 @@ internal static class Program
                     var prior = engine.ReadInstalled();
                     using var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("Maelstrom.Payload.zip")
                         ?? throw new IOException("Installer payload is missing.");
-                    var installed = engine.Install(payload, Environment.ProcessPath!, "0.2.0-preview", prior?.DesktopShortcut ?? false);
+                    var installed = engine.Install(payload, Environment.ProcessPath!, ResolveAppVersion(), prior?.DesktopShortcut ?? false);
                     JsonSerializer.Serialize(report, new { installed = true, directory = Path.Combine(engine.Root, installed.CurrentDirectory), dataRoot = engine.DataRoot });
                 }
                 catch (Exception ex)
