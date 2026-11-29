@@ -15,6 +15,7 @@ internal sealed class MaelstromHomeForm : Form
     private HomeMovementForm? _homeMovement;
     private DodgeWorkspaceForm? _dodgeWorkspace;
     private JobDeckForm? _deck;
+    private AdapterSkeletonForm? _adapterSkeleton;
     private OverlayHudForm? _dataHubHud;
     private readonly MaelstromDataHub _dataHub = new();
     private readonly MaelstromCapabilityRouter _capabilityRouter;
@@ -99,6 +100,15 @@ internal sealed class MaelstromHomeForm : Form
             catch (Exception ex) { ShowError(ex.Message); }
         };
         body.Controls.Add(deck);
+        var adapterSkeleton = new Button { Text = "Adapter Skeleton · pin ROIs & actions", AutoSize = true, Padding = new Padding(8) };
+        adapterSkeleton.Click += (_, _) =>
+        {
+            if (_adapterSkeleton == null || _adapterSkeleton.IsDisposed)
+                _adapterSkeleton = new AdapterSkeletonForm((cmd, args) => TryForwardHostCommand(ResolveDataRoot(), cmd, args));
+            _adapterSkeleton.Show(this);
+            _adapterSkeleton.Activate();
+        };
+        body.Controls.Add(adapterSkeleton);
         var data = new Button { Text = "Open packs and reports folder", AutoSize = true, Padding = new Padding(8) };
         data.Click += (_, _) =>
         {

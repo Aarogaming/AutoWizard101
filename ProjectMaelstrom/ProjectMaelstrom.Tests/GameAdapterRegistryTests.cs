@@ -159,4 +159,53 @@ public sealed class GameAdapterRegistryTests
                 Directory.Delete(tempRoot, true);
         }
     }
+
+    [Fact]
+    public void AdapterSkeletonFormSmokeRunsStandalonePinAndSensorTest()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "maelstrom-ui-skel-" + Guid.NewGuid().ToString("N"));
+        string tempGames = Path.Combine(tempRoot, "games");
+        string mcDir = Path.Combine(tempGames, "minecraft");
+        Directory.CreateDirectory(mcDir);
+        try
+        {
+            foreach (var file in Directory.GetFiles(Path.Combine(FindGamesDirectory(), "minecraft")))
+                File.Copy(file, Path.Combine(mcDir, Path.GetFileName(file)));
+
+            string imgPath = Path.Combine(tempRoot, "frame.png");
+            using (var bmp = new System.Drawing.Bitmap(200, 100))
+            {
+                using var g = System.Drawing.Graphics.FromImage(bmp);
+                g.Clear(System.Drawing.Color.Black);
+                using var red = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 225, 10, 10));
+                g.FillRectangle(red, 58, 85, 34, 4);
+                bmp.Save(imgPath, System.Drawing.Imaging.ImageFormat.Png);
+            }
+
+            Exception? uiError = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    using var form = new AdapterSkeletonForm(gamesDirectory: tempGames);
+                    Assert.Equal("minecraft", form.SelectedGameId);
+                    form.LoadFrameFromFile(imgPath);
+                    Assert.True(form.TestSensorsOnLoadedFrame());
+                }
+                catch (Exception ex)
+                {
+                    uiError = ex;
+                }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join(TimeSpan.FromSeconds(15));
+            Assert.Null(uiError);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, true);
+        }
+    }
 }
