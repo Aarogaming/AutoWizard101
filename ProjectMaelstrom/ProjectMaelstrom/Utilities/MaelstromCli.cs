@@ -523,7 +523,12 @@ internal static class MaelstromCli
         FileStream? output = null;
         try
         {
-            var options = Parse(args, defaultDataRoot ?? WorkshopHost.DataRoot(AppContext.BaseDirectory));
+            string? envRoot = Environment.GetEnvironmentVariable("MAELSTROM_DATA_ROOT");
+            string resolvedDefaultRoot = defaultDataRoot
+                ?? (!string.IsNullOrWhiteSpace(envRoot)
+                    ? Path.GetFullPath(envRoot)
+                    : WorkshopHost.DataRoot(AppContext.BaseDirectory));
+            var options = Parse(args, resolvedDefaultRoot);
             var patchInstall = options.Command == "patch-history" ? W101PatchHistory.FindInstall() : null;
             if (patchInstall is not null) W101PatchHistory.RequireExternalOutput(patchInstall, options.Output);
             // Reserve the result before doing anything when --output is given. Never overwrite user data or a prior report.
@@ -540,7 +545,11 @@ internal static class MaelstromCli
             }
             if (options.Command == "preflight")
             {
-                var report = W101LiveQualificationHarness.RunPreflight(options.Workspace ?? AppContext.BaseDirectory);
+                string preflightRoot = options.Workspace
+                    ?? ToolIntegrationService.FindWorkspace(Environment.CurrentDirectory)
+                    ?? ToolIntegrationService.FindWorkspace(AppContext.BaseDirectory)
+                    ?? AppContext.BaseDirectory;
+                var report = W101LiveQualificationHarness.RunPreflight(preflightRoot);
                 result = new { schemaVersion = 1, command = options.Command, report };
                 exit = report.ReadyForLiveQualification ? 0 : 2;
             }

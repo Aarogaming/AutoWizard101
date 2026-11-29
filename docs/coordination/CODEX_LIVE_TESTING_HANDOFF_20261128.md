@@ -27,7 +27,7 @@ Before touching W101 live inputs, qualify `MaelstromHostLifecycle` (`start → d
 Run from the interactive desktop session (`WinSta0\Default`):
 ```powershell
 $exe = "ProjectMaelstrom\ProjectMaelstrom\bin\Release\net9.0-windows10.0.22621.0\ProjectMaelstrom.exe"
-$dataRoot = "C:\Users\aarog\AppData\Local\Maelstrom"
+$dataRoot = if ($env:MAELSTROM_DATA_ROOT) { $env:MAELSTROM_DATA_ROOT } else { Join-Path $env:LOCALAPPDATA "Maelstrom" }
 
 # 1. Confirm window identity & lifecycle state via --deck-api
 Set-Content -Path ".local\codex_life_req.json" -Value '{"command":"lifecycle","arguments":{}}' -Encoding Ascii

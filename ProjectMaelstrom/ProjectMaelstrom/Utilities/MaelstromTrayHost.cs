@@ -72,6 +72,12 @@ internal sealed class MaelstromTrayController
         _host.Handle(new JobDeckRequest("stop", EmptyJsonObject()));
     }
 
+    internal bool SelectTarget(long handle, int processId)
+    {
+        var reply = _host.Handle(new JobDeckRequest("lifecycle-pick", SerializeArgs(new { handle, processId })));
+        return reply.Ok;
+    }
+
     internal static string FormatStatus(HostLifecycleSnapshot? snap)
     {
         if (snap is null)
@@ -118,6 +124,7 @@ internal sealed class MaelstromTrayApplicationContext : ApplicationContext
     private readonly MaelstromTrayController _controller;
     private readonly NotifyIcon _trayIcon;
     private readonly ToolStripMenuItem _statusItem;
+    private readonly ToolStripMenuItem _pickerMenu;
     private readonly ToolStripMenuItem _recordItem;
     private readonly System.Windows.Forms.Timer _pollTimer;
     private JobDeckForm? _deckForm;
@@ -138,6 +145,7 @@ internal sealed class MaelstromTrayApplicationContext : ApplicationContext
         _controller = new MaelstromTrayController(host);
 
         _statusItem = new ToolStripMenuItem("Maelstrom: Starting...") { Enabled = false };
+        _pickerMenu = new ToolStripMenuItem("Select Target Window") { Visible = false };
         _recordItem = new ToolStripMenuItem("Start Analysis Recording");
         _recordItem.Click += (_, _) => OnToggleRecording();
 
@@ -154,7 +162,7 @@ internal sealed class MaelstromTrayApplicationContext : ApplicationContext
         exitItem.Click += (_, _) => ExitTrayHost();
 
         var menu = new ContextMenuStrip();
-        menu.Items.AddRange([_statusItem, new ToolStripSeparator(), _recordItem, openDeckItem, openHomeItem, stopWorkItem, new ToolStripSeparator(), exitItem]);
+        menu.Items.AddRange([_statusItem, _pickerMenu, new ToolStripSeparator(), _recordItem, openDeckItem, openHomeItem, stopWorkItem, new ToolStripSeparator(), exitItem]);
 
         _trayIcon = new NotifyIcon
         {
@@ -181,10 +189,29 @@ internal sealed class MaelstromTrayApplicationContext : ApplicationContext
 
     private void RefreshUi()
     {
+        var snap = _controller.PollLifecycle();
         var state = _controller.GetMenuState();
         _trayIcon.Text = state.TooltipText;
         _statusItem.Text = state.StatusLabel;
         _recordItem.Text = state.IsRecording ? "Stop Analysis Recording" : "Start Analysis Recording";
+
+        _pickerMenu.DropDownItems.Clear();
+        if (snap is { Status: HostLifecycleStatus.TargetPickerRequired, PickerCandidates.Count: > 1 })
+        {
+            foreach (var c in snap.PickerCandidates)
+            {
+                long h = c.Handle;
+                int pid = c.ProcessId;
+                var item = new ToolStripMenuItem($"{c.GameId}: {c.WindowTitle} (PID {pid})");
+                item.Click += (_, _) => { _controller.SelectTarget(h, pid); RefreshUi(); };
+                _pickerMenu.DropDownItems.Add(item);
+            }
+            _pickerMenu.Visible = true;
+        }
+        else
+        {
+            _pickerMenu.Visible = false;
+        }
     }
 
     private void OnToggleRecording()

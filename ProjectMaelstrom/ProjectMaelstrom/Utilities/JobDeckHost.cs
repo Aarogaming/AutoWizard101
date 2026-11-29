@@ -579,7 +579,9 @@ internal sealed class JobDeckHost : IAsyncDisposable
     {
         string repoRoot = args.TryGetProperty("repoRoot", out var rEl) && rEl.ValueKind == JsonValueKind.String
             ? Path.GetFullPath(rEl.GetString()!)
-            : AppContext.BaseDirectory;
+            : ToolIntegrationService.FindWorkspace(Environment.CurrentDirectory)
+              ?? ToolIntegrationService.FindWorkspace(AppContext.BaseDirectory)
+              ?? AppContext.BaseDirectory;
         return W101LiveQualificationHarness.RunPreflight(repoRoot, _session?.Target);
     }
     private object ReadSharedTreeSnapshot()

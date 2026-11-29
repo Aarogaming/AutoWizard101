@@ -120,6 +120,9 @@ internal sealed class MaelstromHomeForm : Form
         body.Controls.Add(_recordToggle);
         _lifecycleBtn.Click += (_, _) => RefreshLifecycleStatus();
         body.Controls.Add(_lifecycleBtn);
+        var trayBtn = new Button { Text = "Launch Taskbar Tray Host", AutoSize = true, Padding = new Padding(8) };
+        trayBtn.Click += (_, _) => LaunchTrayHost();
+        body.Controls.Add(trayBtn);
         if (ToolIntegrationService.FindWorkspace(AppContext.BaseDirectory) != null)
         {
             var tools = new Button { Text = "Development tools", AutoSize = true, Padding = new Padding(8) };
@@ -175,9 +178,11 @@ internal sealed class MaelstromHomeForm : Form
 
     internal string? ToggleAnalysisRecording(string? customPath = null)
     {
+        string dataRoot = ResolveDataRoot();
         if (_activeRecorder is not null)
         {
             _dataHub.AttachSessionRecorder(null);
+            TryForwardHostCommand(dataRoot, "record-session", new { path = (string?)null });
             _activeRecorder = null;
             _recordToggle.Text = "Start Analysis Recording";
             _status.Text = "Analysis recording stopped.";
@@ -186,13 +191,14 @@ internal sealed class MaelstromHomeForm : Form
 
         string path = string.IsNullOrWhiteSpace(customPath)
             ? Path.Combine(
-                WorkshopHost.DataRoot(AppContext.BaseDirectory),
+                dataRoot,
                 "recordings",
                 $"live-analysis-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.jsonl")
             : Path.GetFullPath(customPath);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var recorder = new MaelstromSessionRecorder(path);
         _dataHub.AttachSessionRecorder(recorder);
+        TryForwardHostCommand(dataRoot, "record-session", new { path });
         _activeRecorder = recorder;
         _recordToggle.Text = "Stop Analysis Recording";
         _status.Text = $"Recording read-only analysis to {Path.GetFileName(path)}";
@@ -201,9 +207,54 @@ internal sealed class MaelstromHomeForm : Form
 
     internal HostLifecycleSnapshot RefreshLifecycleStatus()
     {
-        var snap = _lifecycle.Tick();
+        string dataRoot = ResolveDataRoot();
+        var hostReply = TryForwardHostCommand(dataRoot, "lifecycle", new { });
+        var snap = hostReply is { Ok: true, Result: HostLifecycleSnapshot hostSnap }
+            ? hostSnap
+            : _lifecycle.Tick();
         _status.Text = MaelstromTrayController.FormatStatus(snap);
         return snap;
+    }
+
+    private void LaunchTrayHost()
+    {
+        try
+        {
+            string dataRoot = ResolveDataRoot();
+            string stopFile = Path.Combine(dataRoot, "stop-host");
+            if (File.Exists(stopFile))
+                File.Delete(stopFile);
+            Process.Start(new ProcessStartInfo(Application.ExecutablePath)
+            {
+                Arguments = $"--deck-tray \"{dataRoot}\" \"{stopFile}\"",
+                WorkingDirectory = Path.GetDirectoryName(Application.ExecutablePath) ?? AppContext.BaseDirectory,
+                UseShellExecute = false,
+            });
+            _status.Text = "Launched taskbar tray host.";
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message);
+        }
+    }
+
+    private static string ResolveDataRoot() =>
+        Environment.GetEnvironmentVariable("MAELSTROM_DATA_ROOT") is { Length: > 0 } envRoot
+            ? Path.GetFullPath(envRoot)
+            : WorkshopHost.DataRoot(AppContext.BaseDirectory);
+
+    private static JobDeckReply? TryForwardHostCommand(string dataRoot, string command, object arguments)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(
+                System.Text.Json.JsonSerializer.Serialize(arguments, JobDeckRules.Json));
+            return ApplicationJobDeck.For(dataRoot).Handle(new JobDeckRequest(command, doc.RootElement.Clone()));
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     internal bool PollTelemetryForHud()

@@ -59,8 +59,22 @@ public sealed class TrayAndCliTests
         Assert.Equal("record-start", recParsed.Command);
         Assert.EndsWith("r.jsonl", recParsed.RecordPath!, StringComparison.OrdinalIgnoreCase);
 
-        int preflightExit = await MaelstromCli.RunAsync(["--cli", "preflight", "--workspace", Path.GetTempPath()], err);
+        int preflightExit = await MaelstromCli.RunAsync(["--cli", "preflight"], err);
         Assert.True(preflightExit is 0 or 2);
+
+        // Softcoded MAELSTROM_DATA_ROOT resolution when --data-root is omitted
+        string? prevEnv = Environment.GetEnvironmentVariable("MAELSTROM_DATA_ROOT");
+        string customRoot = Path.Combine(Path.GetTempPath(), "maelstrom-env-root-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Environment.SetEnvironmentVariable("MAELSTROM_DATA_ROOT", customRoot);
+            int helpEnvExit = await MaelstromCli.RunAsync(["--cli", "help"], err);
+            Assert.Equal(0, helpEnvExit);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("MAELSTROM_DATA_ROOT", prevEnv);
+        }
     }
 
     [Fact]
