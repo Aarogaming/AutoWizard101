@@ -48,13 +48,19 @@ The following pieces are already committed on `maelstrom/rust-architecture-v1` (
 
 | Domain | Predecessor / Pattern | Maelstrom Integration / Proposal |
 | --- | --- | --- |
-| **Desktop & GUI Grounding** | `OmniParser`, `UI-TARS`, `Agent S3`, `OpenAdapt` | `GameAdapterSkeleton` + `PROP-SENSOR-DEFAULT-01` (default OCR + `TryFindTemplateBgra`) + `PROP-UI-TX-01` (unified modal UI transaction loop) |
+| **Desktop & GUI Grounding** | `OmniParser`, `UI-TARS`, `UFO²` (Hybrid UIA + Vision), `OpenAdapt` | `GameAdapterSkeleton` + `PROP-SENSOR-DEFAULT-01` (Windows OCR + `PP-OCRv5` via Rust `ort` + `TryFindTemplateBgra`) + `PROP-UIA-DESKTOP-01` + `PROP-UI-TX-01` + `PROP-DISTILL-01` |
 | **Gaming & Skill Distillation** | `Voyager` (curriculum + skill library), `MineDojo`, `Baritone`, `Recast Navigation` | `Candidate -> Verified` promotion in `GameAdapterSkeleton`; future 3D navmesh / voxel cost-aware routing |
 | **Robotics & UAVs** | `BehaviorTree.CPP`, `ROS 2 Nav2`, `PX4` failsafe/offboard, `dVRK` virtual fixtures | `SubDeckOperation` + `MaelstromDataHub`, `GameInputLease`, `SAFE`/`NORMAL` takeover, `PROP-EMULATION-01` (Fitts's-law actuator profiles + keep-out envelopes) |
 | **Auto-Targeting & Tracking** | `ByteTrack` + Constant-Velocity Kalman Filter | `PROP-TRACK-01`: smooths detections & compensates 1–2 frames of capture-to-input latency |
 | **Large-Scale Map Routing** | `Valhalla` dynamic edge costing, `OSRM` Contraction Hierarchies | `PROP-COSTING-01`: soft runtime edge penalties (mob density, snag count) over `WorldTopologyPack` & `costmap.rs` |
 | **Verification & Invariants** | `proptest` (Rust), `Hypothesis` (Python), golden-trace perturbation replay | `PROP-INVARIANT-01`: property-based invariant fuzzing & synthetic frame/latency perturbation replay |
 | **VLM Splitting & Distillation** | `SmolVLA`, `Octo`, `InternVLA-M1` (grounding -> action), `MolmoAct 2`, Action Chunking | `PROP-WATCHDOG-01` + `PROP-NEURAL-VLM-01` (event-triggered card selection only) + `PROP-NEURAL-POLICY-01` (chunked student policies) |
+| **Offline Knowledge Prep** | `Local Deep Research`, `GPT Researcher` (MCP) | `PROP-KNOWLEDGE-INGEST-01`: strictly offline wiki/guide compilation into `games/<id>/` JSON packs (never live) |
+| **Shared-Autonomy & Audio** | `PX4` Offboard/Override, WASAPI spectral cues | `PROP-COPILOT-01` (`Observe` < `CoPilot` < `Play`) + `PROP-AUDIO-REFLEX-01` (100–300 ms pre-visual cues) |
+
+### Open-Source Triage Rule
+- **Runtime Hot Path**: Keep strictly deterministic (`MaelstromNavigation`, `MaelstromRoiSpec`, classic `PP-OCRv5` via `ort`, Windows OCR/UIA, Kalman/`ByteTrack`, `audio_cue.rs`).
+- **Skip for Live Runtime**: Heavy document-VLM OCR (`GLM-OCR`, `DeepSeek-OCR 2`, `olmOCR 2`, `Docling`, `Marker`) and external super-agent harnesses (`Agent S3`, `CUA`, `DeerFlow 2.0`, `deepagents`, `STORM`).
 
 ### Why Deterministic Core + Event-Triggered VLM Beats Pure-VLM Loops
 - On **OSWorld 2.0** (long-horizon ~1.6-hour workflows), binary completion remains ~44% even for frontier models due to compounding step errors.

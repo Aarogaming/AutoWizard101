@@ -99,10 +99,52 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Status: proposed.
 
 **PROP-SENSOR-DEFAULT-01 — default OCR and template-match readers in `GameAdapterSkeleton`**
-- Layer: perception / adapter. Extends `GameAdapterSkeleton.cs`, `MaelstromRustBridge.cs` (`TryFindTemplateBgra`), local Windows OCR.
-- Intent: wire local Windows OCR and `MaelstromRustBridge.TryFindTemplateBgra` as default readers for `ocr_region` and `template_match` in `GameAdapterSkeleton.EvaluateFrame` (alongside existing `bar_gauge` and `MaelstromRoiSpec`), so adapters need zero custom C# sensor code.
+- Layer: perception / adapter. Extends `GameAdapterSkeleton.cs`, `MaelstromRustBridge.cs` (`TryFindTemplateBgra`), local Windows OCR, and `ort` (ONNX Runtime already in Cargo workspace).
+- Intent: wire local Windows OCR, optional classic PaddleOCR (`PP-OCRv5` via Rust `ort` on cropped `MaelstromRoiSpec` regions), and `MaelstromRustBridge.TryFindTemplateBgra` as default readers for `ocr_region` and `template_match` in `GameAdapterSkeleton.EvaluateFrame`, so adapters need zero custom C# sensor code.
 - Evidence gate: offline PNG fixture tests for `bar_gauge`, `ocr_region`, and `template_match` across `minecraft-gui` and `height-ratio` scales.
 - Duplication: reuses `MaelstromRustBridge.TryFindTemplateBgra` and `MaelstromDesktopSensors`; do not add a second OCR/template engine.
+- Status: proposed; `PP-OCRv5` model weights require separate approval.
+
+**PROP-DISTILL-01 — Demonstration-to-Skeleton distiller**
+- Layer: onboarding / learning. Extends `MaelstromSessionRecorder.cs`, `AdapterSkeletonForm.cs`, `GameAdapterSkeleton.cs`, `crates/maelstrom-core/src/mimicry.rs`.
+- Intent: distill 30-second human `(frame, input, audio)` demonstrations into `Candidate` `MaelstromRoiSpec` crops (around clicks), `skeleton_slots` key/mouse bindings, and starter `SubDeck`s in `AdapterSkeletonForm` for offline review and explicit `Promote Verified` (inspired by `OpenAdapt` / `Voyager`).
+- Evidence gate: offline replay of distilled `Candidate` pack matches recorded post-conditions before promotion; never auto-promotes to `Verified`.
+- Duplication: reuses `MaelstromSessionRecorder` and `mimicry.rs`; must not create a second recorder.
+- Status: proposed.
+
+**PROP-COPILOT-01 — Shared-Autonomy Co-Pilot tier**
+- Layer: scheduler / HMI. Extends `OperationScheduler.cs`, `MaelstromHostLifecycle.cs`, `OverlayHudForm.cs`, `GameInputLease`.
+- Intent: add an explicit `CoPilot` assist tier between `Observe` and `Play` (inspired by PX4 / medical shared autonomy): operator steers `WASD`/aim while Maelstrom runs background `MeterROI` + `PROP-HYSTERESIS-01` / `AudioCue` reflexes and renders `OverlayHudForm` guidance, yielding immediately on any user override.
+- Evidence gate: offline arbitration tests proving instant user-override precedence and zero conflict with `SAFE`/`NORMAL` resume rules.
+- Duplication: extends existing `GameInputLease` and `MaelstromHostLifecycle`; no parallel scheduler.
+- Status: proposed.
+
+**PROP-AUDIO-REFLEX-01 — audio-first anticipatory reflexes**
+- Layer: perception / reflex. Extends `ProcessAudioCapture.cs` and `crates/maelstrom-core/src/audio_cue.rs`.
+- Intent: detect pre-visual acoustic cues (Minecraft creeper fuse, bow draw, incoming hit, fishing splash) 100–300 ms before visual state changes, feeding `MaelstromDataHub` and `PROP-COPILOT-01` / `PROP-WATCHDOG-01`.
+- Evidence gate: offline WAV fixture precision/recall tests matching existing `GAME_AUDIO_CUES.md` bounds.
+- Duplication: extends `audio_cue.rs`; no microphone or desktop-mix fallback.
+- Status: proposed.
+
+**PROP-SPATIAL-01 — pluggable spatial providers under `NavigationConductor`**
+- Layer: navigation. Extends `crates/maelstrom-w101/src/navigation_conductor.rs`, `MaelstromNavigation/src/planner.rs`, `GameAdapterSkeleton.cs`.
+- Intent: keep one `PlannedNavigationLeg` + `SteeringCommand` contract while letting each game adapter plug in its own spatial provider (`zone.nav` 2D corridors for W101, 3D voxel/costmap for Minecraft, cell/navmesh graph for Skyrim/FNV).
+- Evidence gate: multi-environment offline routing tests across W101 and synthetic 3D/cell graphs.
+- Duplication: wraps `MaelstromNavigation`; does not fork `PurePursuit`.
+- Status: proposed.
+
+**PROP-UIA-DESKTOP-01 — hybrid UIA + vision for Windows desktop adapters**
+- Layer: desktop perception. Extends `GameAdapterSkeleton.cs` and desktop adapter hooks (inspired by Microsoft `UFO²`).
+- Intent: query Windows UI Automation (UIA) element trees first for native Windows apps (faster and more reliable than pixel OCR), falling back to `MaelstromRoiSpec` + OCR/template matching for custom-rendered apps and games.
+- Evidence gate: offline/synthetic Windows UIA tree + fallback ROI fixture tests.
+- Duplication: extends `GameAdapterSkeleton` `adapter_hook` sensor kind; keeps `MaelstromRoiSpec` fallback.
+- Status: proposed.
+
+**PROP-KNOWLEDGE-INGEST-01 — offline wiki & guide knowledge compiler**
+- Layer: offline tooling only. Extends `tools/` (inspired by `Local Deep Research` / `GPT Researcher` via MCP).
+- Intent: compile game wikis, crafting trees, quest prerequisites, and boss tables into static local JSON knowledge packs under `games/<id>/` strictly as an offline build/prep step—never invoked during live gameplay.
+- Evidence gate: schema-validated JSON pack output with source provenance; zero live network calls from runtime host.
+- Duplication: feeds existing `GameAdapterSkeleton` / `combat_knowledge.json` / `world_topology.json`.
 - Status: proposed.
 
 **PROP-COSTING-01 — Valhalla-style dynamic runtime edge costing**
@@ -198,7 +240,7 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 
 **PROP-NEURAL-VLM-01 — event-triggered VLM supervisor**
 - Layer: reasoning. Extends `PROP-WATCHDOG-01` escalation boundary.
-- Intent: VLM receives keyframe, active card ID, failure reason and valid next card IDs; returns `{ selected_card, reason }` validated against a scheduler allowlist.
+- Intent: VLM (e.g., self-hosted `UI-TARS` local weights) receives keyframe, active card ID, failure reason and valid next card IDs; returns `{ selected_card, reason }` validated against a scheduler allowlist.
 - Evidence gate: unknown ID or timeout falls back to a deterministic safe card; VLM never emits raw keys or coordinates.
 - Duplication: **MERGE CANDIDATE** with the escalation half of `PROP-WATCHDOG-01`. Keep `PROP-WATCHDOG-01` as the runtime contract and this ID as the provider implementation.
 - Status: proposed; no VLM endpoint qualified.
@@ -220,6 +262,12 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 | `PROP-COSTING-01` | `WorldTopologyPack.blocked_edges`, `costmap.rs` | Extend with soft dynamic penalties; one graph engine. |
 | `PROP-TRACK-01` | `PurePursuit` target input | Smooth & predict targets ahead of steering; one actuator. |
 | `PROP-INVARIANT-01` | `PROP-SCORE-01` | Fuzzing & perturbation replay vs scorecard measurement. |
+| `PROP-DISTILL-01` | `MaelstromSessionRecorder`, `mimicry.rs` | Reuse existing recorders to stage `Candidate` skeleton items. |
+| `PROP-COPILOT-01` | `GameInputLease`, `MaelstromHostLifecycle` | Assist tier on existing scheduler; never a second owner. |
+| `PROP-AUDIO-REFLEX-01` | `audio_cue.rs`, `ProcessAudioCapture` | Extend existing audio cue pipeline; no mic fallback. |
+| `PROP-SPATIAL-01` | `NavigationConductor`, `MaelstromNavigation` | Pluggable spatial providers under one steering contract. |
+| `PROP-UIA-DESKTOP-01` | `GameAdapterSkeleton` `adapter_hook` | UIA-first for native Windows apps, ROI fallback for games. |
+| `PROP-KNOWLEDGE-INGEST-01` | `combat_knowledge.json`, `world_topology.json` | Offline wiki/guide compiler only; zero runtime network. |
 
 ## E. Parked or rejected
 
@@ -229,6 +277,8 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 - **Hardware kill switch as a near-term feature.** Parked: software hard stop and lease release exist; capture readback can still stall.
 - **"Drop-in universal port" claims.** Parked until adapter contracts are admitted across games.
 - **Replacing `OperationScheduler`/`MaelstromDataHub` with `dora-rs` or `iceoryx2` middleware.** Parked: full IPC rewrite is unnecessary churn when `frame_ring.rs`, `MaelstromRustBridge`, and `JobDeckWire` already exist; adopt their *patterns* (golden `.drec`-style assertion replay and zero-copy ring discipline) instead.
+- **Heavy document-VLM OCR (`GLM-OCR`, `DeepSeek-OCR 2`, `olmOCR 2`, `Docling`, `Marker`) in live runtime.** Rejected for HUD crops: built for multi-column PDFs/LaTeX/handwriting and burn too much VRAM/latency; use classic `PP-OCRv5` (via Rust `ort`) + Windows OCR instead.
+- **External agent/research harnesses (`Agent S3`, `CUA`, `DeerFlow 2.0`, `deepagents`, `STORM`) as runtime backbones.** Rejected/parked: Maelstrom's `OperationScheduler` + `JobObjectGuard` + `GameInputLease` already own runtime execution; borrow only patterns (`OpenAdapt` demo-to-deck, `UFO²` hybrid UIA, `Local Deep Research` offline-only wiki prep).
 
 ## F. Open decisions for owner / coordinator
 
