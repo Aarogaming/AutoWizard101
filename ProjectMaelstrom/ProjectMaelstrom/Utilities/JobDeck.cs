@@ -10,7 +10,8 @@ internal sealed record JobCardSpec(string Id, string RoutineId, string Title, bo
     Dictionary<string, string>? Settings = null, JobCondition[]? Conditions = null, JobFilter[]? Filters = null, string[]? DataRequests = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ArtworkId = null,
     bool AutoPlay = false, bool RecycleOnResolve = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AfterCard = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AfterCard = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SubDeckId = null);
 internal sealed record JobDeckDocument(string Name, string GameId, JobCardSpec[] Cards,
     int AttemptLimit = 50, int DurationSeconds = 600, int SchemaVersion = 1);
 internal sealed record JobFacts(string GameId, string TargetId, DateTime ObservedUtc,

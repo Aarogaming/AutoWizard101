@@ -22,6 +22,9 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private readonly Task _server;
     private readonly Task _refreshLoop;
     private readonly DeckObservationRefresh _refresh = new();
+    private readonly MaelstromHostLifecycle _lifecycle;
+    private readonly DesktopInputRuntime? _liveInputRuntime;
+    private GameAdapterManifest? _activeManifest;
     private JobFacts? _facts;
     private JobFacts? _dataServiceFacts;
     private MaelstromRustBridge? _dataServiceBridge;
@@ -47,10 +50,11 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private string? _learningRun;
     private bool Learning => _learningUntil > DateTime.UtcNow;
     internal JobDeckService Deck { get; }
-    internal JobDeckHost(string dataRoot, OperationScheduler scheduler, Func<(GameWindow? Window, bool Ready)>? deckbookWindow = null)
+    internal JobDeckHost(string dataRoot, OperationScheduler scheduler, Func<(GameWindow? Window, bool Ready)>? deckbookWindow = null, DesktopInputRuntime? liveInputRuntime = null)
     {
         _dataRoot = Path.GetFullPath(dataRoot); _scheduler = scheduler;
         _deckbookWindow = deckbookWindow ?? CurrentDeckbookWindow;
+        _liveInputRuntime = liveInputRuntime;
         var routines = JobDeckRoutines.Create(PrepareQuest, travel: PrepareTravel,
             dance: PrepareDance, danceBlock: (card, _) => W101PetDanceCard.Block(card, _danceEnabled && _session != null && _launch != null),
             battle: PrepareBattle, battleBlock: (card, facts) => BattleBlock(card, facts),
@@ -81,6 +85,10 @@ internal sealed class JobDeckHost : IAsyncDisposable
         catch (EntryPointNotFoundException) { }
         _dataHub = new ProjectMaelstrom.Data.MaelstromDataHub(bridge: _dataServiceBridge, subscriber: _dataSubscriber);
         _capabilityRouter = new ProjectMaelstrom.Routing.MaelstromCapabilityRouter(_dataHub);
+        var w101Lifecycle = new W101LifecycleAdapter(
+            planningHandProbe: _ => Volatile.Read(ref _questReading)?.CombatContext?.PlanningVisible == true);
+        _lifecycle = new MaelstromHostLifecycle([w101Lifecycle]);
+        _lifecycle.SubscribeCard(W101LifecycleAdapter.CombatCoachSubscription);
         Deck = new(_dataRoot, scheduler, routines, JobDeckRoutines.Initial(routines),
             () => Volatile.Read(ref _facts) ?? (_session != null ? Volatile.Read(ref _dataServiceFacts) : null));
         // Construct synchronously so a duplicate host fails visibly before being advertised.
@@ -96,6 +104,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
             {
                 lock (_gate)
                 {
+                    _lifecycle.Tick();
                     var state = Deck.State;
                     var plan = CardScanDemand.Build(state, Learning, Deck.Facts, resourcesEnabled: _resourcesEnabled, poseEnabled: _travelEnabled, combatEnabled: _combatEnabled);
                     var interested = plan.Ui;
@@ -162,6 +171,18 @@ internal sealed class JobDeckHost : IAsyncDisposable
                     "capability-catalog" => _capabilityRouter.Registry.List(),
                     "route-capability" => RouteCapabilityFromDeck(args),
                     "poll-stream" => PollSubscribedObservations(),
+                    "lifecycle" => _lifecycle.Tick(),
+                    "lifecycle-pick" => new
+                    {
+                        selected = _lifecycle.SelectPickerTarget(
+                            args.GetProperty("handle").GetInt64(),
+                            args.GetProperty("processId").GetInt32()),
+                        snapshot = _lifecycle.Tick(),
+                    },
+                    "record-session" => ConfigureSessionRecorder(args),
+                    "record-decision" => RecordDecisionFromDeck(args),
+                    "import-manifest" => ImportManifestFromDeck(args),
+                    "qualification-preflight" => RunQualificationPreflight(args),
                     _ => throw new ArgumentException("Unknown deck command.")
                 };
                 return new(true, result);
@@ -307,6 +328,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
         };
     private object Stop()
     {
+        _lifecycle.SetExplicitStop(true);
         _learningUntil = null; _learningRun = null;
         _observationGeneration++; _pendingStart = null; _observer?.Cancel();
         return new { state = Deck.Stop(), observerOperation = _observer?.Request.Id, cleanupPending = _observer != null };
@@ -314,6 +336,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
 
     private object Pause()
     {
+        _lifecycle.SetExplicitPause(true);
         _learningUntil = null; _learningRun = null;
         // A reserved start must not advance once the operator has paused.
         _observationGeneration++; _pendingStart = null; _observer?.Cancel();
@@ -460,50 +483,104 @@ internal sealed class JobDeckHost : IAsyncDisposable
                 throw new InvalidOperationException("Connect W101 and enable travel/quest actions before live actuation.");
             }
 
-            var liveLease = GameInputLease.Current;
-            if (liveLease == null || !liveLease.CanDispatch)
-            {
-                return new
+            var proposal = new MaelstromActuationProposal(
+                SchemaVersion: MaelstromActionContract.SupportedSchemaVersion,
+                ProposalId: Guid.NewGuid().ToString("N"),
+                ActionId: steering is not null ? "game.actuate.steering" : "game.actuate.click",
+                TargetSubjectId: target,
+                Confidence: 1.0,
+                RequiresOutcomeBinding: true,
+                ExpectedScenes: ["NativeIdle", "UiTree"],
+                Rationale: "Submitted via JobDeckHost.Actuate through OperationScheduler.");
+
+            // Route strictly through OperationScheduler so execution uses its own scheduler-issued
+            // OperationContext, GameInputLease, and cooperative CancellationToken (never CancellationToken.None).
+            var receipt = Task.Run(() => SchedulerActuationSeam.SubmitProposalAsync(
+                _scheduler,
+                proposal,
+                target,
+                writesGame: true,
+                dispatch: async (prop, ctx, ct) =>
                 {
-                    accepted = false,
-                    released = true,
-                    proposalId = "actuate.rejected",
-                    actionId = "game.actuate",
-                    timeMs = DateTime.UtcNow.Ticks / 10000.0,
-                    simulation = false,
-                    note = "No active GameInputLease held. Physical actuation rejected."
-                };
-            }
+                    if (_liveInputRuntime is null)
+                    {
+                        return new OperationOutcome(
+                            OperationState.Failed,
+                            "Live input transport is not bound on this host; use a verified routine card or bind DesktopInputRuntime explicitly.",
+                            []);
+                    }
+                    var actuator = new DesktopInputActuator(_liveInputRuntime);
+                    RoutineReceipt r = steering != null
+                        ? await actuator.DispatchSteeringAsync(steering, ctx, target, () => _session != null && !ct.IsCancellationRequested, ct).ConfigureAwait(false)
+                        : await actuator.DispatchKinematicClickAsync(kinematic!, ctx, target, () => _session != null && !ct.IsCancellationRequested, ct).ConfigureAwait(false);
+                    return new OperationOutcome(
+                        r.Accepted ? OperationState.Completed : OperationState.Failed,
+                        r.Accepted ? $"Dispatched {prop.ActionId}" : $"Rejected {prop.ActionId}",
+                        []);
+                },
+                timeoutSeconds: 30,
+                cancellationToken: _stop.Token)).GetAwaiter().GetResult();
 
-            var runtime = new DesktopInputRuntime(
-                (k, up) => false,
-                (x, y, up) => false,
-                () => DateTime.UtcNow.Ticks / 10000.0,
-                Task.Delay);
-            var actuator = new DesktopInputActuator(runtime);
-            var req = new OperationRequest(Guid.NewGuid().ToString("N"), "live.actuate", "v1", 60, true, target, new Dictionary<string, string>());
-            var opContext = new OperationContext(req, _dataRoot, liveLease);
-
-            RoutineReceipt receipt;
-            if (steering != null)
-            {
-                receipt = Task.Run(() => actuator.DispatchSteeringAsync(steering, opContext, target, () => _session != null, default)).GetAwaiter().GetResult();
-            }
-            else
-            {
-                receipt = Task.Run(() => actuator.DispatchKinematicClickAsync(kinematic!, opContext, target, () => _session != null, default)).GetAwaiter().GetResult();
-            }
-
+            bool accepted = receipt.State == OperationState.Completed;
             return new
             {
-                accepted = receipt.Accepted,
-                released = receipt.InputReleased,
-                proposalId = receipt.ProposalId,
-                actionId = receipt.ActionId,
-                timeMs = receipt.TimeMs,
+                accepted,
+                released = true,
+                proposalId = proposal.ProposalId,
+                actionId = proposal.ActionId,
+                operationId = receipt.Request.Id,
+                state = receipt.State.ToString(),
+                message = receipt.Message,
+                timeMs = DateTime.UtcNow.Ticks / 10000.0,
                 simulation = false
             };
         }
+    }
+
+    private object ConfigureSessionRecorder(JsonElement args)
+    {
+        string? path = args.TryGetProperty("path", out var pEl) && pEl.ValueKind == JsonValueKind.String
+            ? pEl.GetString()
+            : null;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            _dataHub.AttachSessionRecorder(null);
+            return new { recording = false, path = (string?)null };
+        }
+        var recorder = new MaelstromSessionRecorder(path);
+        _dataHub.AttachSessionRecorder(recorder);
+        return new { recording = true, path = recorder.FilePath };
+    }
+
+    private object RecordDecisionFromDeck(JsonElement args)
+    {
+        var dto = args.Deserialize<MaelstromDecisionRecordDto>(JobDeckRules.Json)
+            ?? throw new ArgumentException("Valid decision record payload is required.");
+        bool recorded = _dataHub.RecordDecision(dto);
+        return new { recorded, decisionId = dto.DecisionId };
+    }
+
+    private object ImportManifestFromDeck(JsonElement args)
+    {
+        string json = args.TryGetProperty("json", out var jEl) && jEl.ValueKind == JsonValueKind.String
+            ? jEl.GetString()!
+            : File.ReadAllText(Path.GetFullPath(args.GetProperty("path").GetString()!));
+        _activeManifest = ProjectMaelstrom.Onboarding.OnboardingRegistry.ImportAdapterManifest(json);
+        return new
+        {
+            gameId = _activeManifest.GameId,
+            inheritsSkills = _activeManifest.InheritsSkills,
+            bindingCount = _activeManifest.Bindings.Count,
+            dataKeys = _activeManifest.ProvidesData.Keys.ToArray(),
+        };
+    }
+
+    private object RunQualificationPreflight(JsonElement args)
+    {
+        string repoRoot = args.TryGetProperty("repoRoot", out var rEl) && rEl.ValueKind == JsonValueKind.String
+            ? Path.GetFullPath(rEl.GetString()!)
+            : AppContext.BaseDirectory;
+        return W101LiveQualificationHarness.RunPreflight(repoRoot, _session?.Target);
     }
     private object ReadSharedTreeSnapshot()
     {

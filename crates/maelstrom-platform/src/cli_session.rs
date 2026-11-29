@@ -32,6 +32,22 @@ impl CliSessionExecutor {
         Self::default()
     }
 
+    /// Records a live or replayed input + observation sample into the active demonstration trace
+    /// when `record start` is active. Returns `true` if recorded, `false` if not recording.
+    pub fn record_input_observation(
+        &mut self,
+        timestamp_ms: f64,
+        event: maelstrom_core::InputEvent,
+        observation: maelstrom_core::mimicry::ObservationSnapshot,
+    ) -> bool {
+        if let Some(ref mut trace) = self.recording_trace {
+            trace.record(timestamp_ms, event, observation);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Parses and executes a single CLI command line against `runner`.
     pub fn execute_line(
         &mut self,
