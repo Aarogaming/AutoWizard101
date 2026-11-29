@@ -190,3 +190,11 @@ Intelligence is allocated as a strict economic hierarchy where novel discoveries
 - **5-Block `Unbound` Skeleton (`PROP-ADAPTER-01`, `PROP-UX-ONBOARD-01`)**: Canonical JSON (`manifest.json`, optional TOML authoring frontend) organized into `identity`, `kinematics`, `safety_envelope` (fuzzy/fail-closed `keep_out_semantics`), phase-scoped `semantic_slots` (`Unbound → Provisional → Candidate → Crystallized`), and `extensions`.
 - **Minecraft Reference Runbook**: Isolated workspace → Phase A Shadow Mode grounding (UIA/OCR + 1-shot VLM + monotonic bar-fill check + `Sequitur`) → Phase B sandbox $L^*$ probing → `Draft → Candidate → Verified` card promotion → Verified-only Deck composition behind 5 isolation walls.
 - **Opt-In Read-Only Telemetry (`PROP-MEM-AUTO-01`)**: Default `allow_memory_telemetry = false` (UI-only). Strictly for authorized zero-anti-cheat single-player/local sandboxes (`PROCESS_VM_READ` only, zero writes/injection): Passive Pipes → Unity/Unreal Reflection → Shadow-Mode Differential AOB (2-launch verified) → graceful fallback to Vision.
+
+---
+
+## 16. Synthetic-IMU VIO, Physical Crossover & SFW-Gated Opt-In Sinks
+
+- **Drone-Grade VIO & `MAVLink` Crossover (`PROP-VIO-SYNTH-01`)**: Treat `GameInputLease` outputs (`dx, dy`, `WASD`) as a **Synthetic IMU** fused with `FlowROI` via EKF; add insect-style left/right flow balancing (hallway centering) and divergence (time-to-contact); switch seamlessly from absolute pipes (`MumbleLink`/`bds-oracle`/`PROP-MEM-AUTO-01`) to VIO when telemetry drops. Keeping the HAL clean enables a future `maelstrom-io-mavlink` crate for physical rovers/drones.
+- **SFW-Gated Opt-In Mature Subsystem (`PROP-GATE-SFW-01`, `PROP-VAULT-ENC-01`, `PROP-SINK-MATURE-01`, `PROP-PORTAL-WS-01`)**: `maelstrom-core` stays 100% SFW and boots into `sfw_strict`; mature workspaces require `LocalOnly` egress lock, `ephemeral_ram = true`, AES-256 `vault.db` (`sqlcipher`), unified `F12` Boss-Key teardown, and read-only `mature-sinks` Cargo-feature consumers (`buttplug`/`TCode v0.4` haptics, `LocalOnly` abliterated SLM translator overlay, LAN loupe, companion) with zero `GameInputLease` access.
+- **Long-Horizon Foundry Capstone (`PROP-FOUNDRY-01`)**: Compile distilled cross-game mechanics into standalone Bevy ECS vertical slices with `bevy_remote` (BRP) so Maelstrom can playtest and patch its own generated prototypes.

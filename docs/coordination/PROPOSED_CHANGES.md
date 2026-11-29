@@ -354,7 +354,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Layer: offline tooling / codegen. Complements `PROP-PLUGIN-WASM-01`, `PROP-DISTILL-01`, and `PROP-INVARIANT-01`.
 - Intent: build an offline CLI foundry that ingests read-only game configs (`options.txt`, `ControlMap_Custom.txt`), Shadow Mode frames, and the canonical `.wit`/JSON skeleton, generates declarative JSON first and `.wasm` Rust logic only when needed, and quenches every artifact through 3 automated gates (`cargo component build`, `proptest` invariants, `replay_scorecard.py`) before explicit human `Promote Verified`.
 - Evidence gate: offline batch run generates and verifies a starter workspace fixture end-to-end without touching core runtime code or auto-promoting live.
-- Duplication: extends `PROP-DISTILL-01` into compiled `.wasm` plugins; strictly offline.
+- Duplication: extends `PROP-DISTILL-01` into compiled `.wasm` plugins; strictly offline. (Long-horizon capstone: compile distilled cross-game mechanics into standalone Bevy ECS prototypes with `bevy_remote` BRP so Maelstrom can playtest and patch its own generated vertical slices.)
 - Status: proposed.
 
 **PROP-CV-PATCH-01 — Eurorack `CV`/`Gate` signal primitives & Tsetlin Boolean rule distillation**
@@ -417,6 +417,41 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Evidence gate: strictly rejects any write handle or anti-cheat-flagged target; requires 2+ fresh-launch stability verification before promoting a discovered AOB binding from `Candidate` to `Verified`, and proves seamless fallback to Vision on signature miss.
 - Duplication: complements `PROP-ORACLE-01` and `PROP-ADAPTER-01` without coupling core decks to memory offsets.
 - Status: proposed (strictly opt-in; never active by default or on anti-cheat titles).
+
+**PROP-VIO-SYNTH-01 — Synthetic-IMU VIO, optical-flow corridor balancing & EKF source switching**
+- Layer: navigation / localization. Extends `PROP-DRIVE-01`, `PROP-BELIEF-01`, `FlowROI`, and `GameInputLease`.
+- Intent: treat `GameInputLease` commands (`dx, dy` mouse deltas + `WASD` holds) as a **Synthetic IMU** fused with `FlowROI` feature tracking in an EKF for zero-memory 3D dead-reckoning; add insect-inspired **left/right flow balancing** (hallway centering without a navmesh) and **flow divergence** (time-to-contact obstacle braking); implement ArduPilot/PX4-style **EKF source switching** (seamless handover from absolute "GPS" pipes like `MumbleLink`/`bds-oracle`/`PROP-MEM-AUTO-01` to VIO/flow whenever telemetry drops). Keeps core I/O cleanly abstracted so a future `maelstrom-io-mavlink` crate can target physical rovers/drones.
+- Evidence gate: offline synthetic corridor & occlusion replay verifying automatic centering, time-to-contact braking, and clean GPS→VIO handover without steering discontinuities.
+- Duplication: feeds existing `PoseEstimate` and `DriveSupervisor`; zero new production crates required.
+- Status: proposed.
+
+**PROP-GATE-SFW-01 — 3-Layer SFW Gate, `LocalOnly` egress lock & unified `F12` Boss-Key**
+- Layer: privacy / content safety. Extends `settings.toml`, `PROP-ADAPTER-01` (`[privacy]`), `PROP-SEC-01`, and `GameInputLease`.
+- Intent: boot into `sfw_strict` by default (hiding `content_rating = "nsfw"` workspaces and disabling mature sinks unless explicitly unlocked); enforce workspace-level `egress_policy = "LocalOnly"` (hard-blocking cloud APIs/webhooks so Tier-4 escalations stay on localhost/LAN) and `ephemeral_ram = true` (RAM-only ring buffer, no raw video frames flushed to disk); wire the global `F12` Boss-Key to atomically release `GameInputLease`, stop haptic devices, clear overlay framebuffers, unmount `vault.db`, and revert Studio to `sfw_strict`.
+- Evidence gate: egress test proving `LocalOnly` blocks all non-loopback/LAN hosts; Boss-Key integration test verifying atomic teardown and zero disk writes in `ephemeral_ram` mode.
+- Duplication: extends `PROP-SEC-01` and `PROP-SOAK-01`; keeps `maelstrom-core` 100% SFW.
+- Status: proposed.
+
+**PROP-VAULT-ENC-01 — encrypted metadata vault for mature workspaces (`maelstrom-vault`)**
+- Layer: storage / privacy. Extends `PROP-REPLAY-IDX-01` (`rusqlite` with `bundled-sqlcipher-vendored-openssl`).
+- Intent: keep SFW workspaces on plain `store/index.sqlite` while isolating NSFW workspace metadata and bookmarked clips into an AES-256 encrypted `vault.db` mounted in memory only while `mature_local` is unlocked, sharing the exact same schema as `PROP-REPLAY-IDX-01`.
+- Evidence gate: encrypted DB unreadable without unlock key; schema parity tests against `index.sqlite`.
+- Duplication: optional encrypted backend for `PROP-REPLAY-IDX-01`; requires crate approval.
+- Status: proposed (opt-in feature).
+
+**PROP-SINK-MATURE-01 — opt-in mature bus consumers (`feature = "mature-sinks"`)**
+- Layer: optional read-only bus sinks. Isolated crates outside default SFW builds; zero access to `GameInputLease`.
+- Intent: keep `maelstrom-core` 100% SFW while supporting isolated read-only `ContextSnapshot`/`AudioCue`/`FlowROI` subscribers behind `feature = "mature-sinks"`: `maelstrom-sink-haptics` (`buttplug` WebSocket / `TCode v0.4` splines + optical-flow-to-motion + optional BLE HR/HRV biofeedback PID), `maelstrom-sink-translator` (`LocalOnly` abliterated SLM VN/RPG translation overlay for Ren'Py/RPG Maker/Unity), `maelstrom-sink-loupe` (512×512 LAN `StreamDiffusion` overlay), and `maelstrom-sink-companion` (VRM/Live2D + optional local full-duplex voice/vision).
+- Evidence gate: default SFW build verifies zero mature crates compiled; read-only bus trait enforces compile-time isolation from `GameInputLease`.
+- Duplication: none; strictly opt-in consumers on `PROP-M2M-BUS-01`.
+- Status: proposed (feature-gated; external crates require approval).
+
+**PROP-PORTAL-WS-01 — browser portal container workspaces**
+- Layer: workspace inheritance. Extends `PROP-ADAPTER-01` (`archetype = "browser-portal"`).
+- Intent: allow a parent browser-portal workspace to isolate `<canvas>`/iframe chrome, age-gates, and ad dismissal once and auto-spawn ephemeral child profiles per mini-game URL slug (`minigames/<url-slug>/`) using `PerceptualHash`, `FlowROI`, and `PaddleOCR` under `ephemeral_ram = true`.
+- Evidence gate: offline DOM/iframe isolation fixture test spawning isolated child state per URL slug.
+- Duplication: extends `PROP-ADAPTER-01` workspace discovery.
+- Status: proposed.
 
 ### C2 — Control and perception
 
