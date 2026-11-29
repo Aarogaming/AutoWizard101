@@ -517,6 +517,36 @@ mod tests {
     use super::*;
     use maelstrom_core::routine_graph::{RoutineEdge, RoutineNode};
 
+    #[test]
+    fn team_up_wait_replays_the_shared_native_sequence_without_input() {
+        #[derive(Deserialize)]
+        struct Step {
+            frame: RoutineObservation,
+            reason: String,
+        }
+        let steps: Vec<Step> = serde_json::from_str(include_str!(
+            "../../../ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/TeamUp/passive-wait.json"
+        ))
+        .unwrap();
+        let graph = RoutineGraph::from_json(include_str!(
+            "../../../ProjectMaelstrom/ProjectMaelstrom/Resources/Routines/w101-wait-for-quest-party.json"
+        ))
+        .unwrap();
+        let binding = RoutineBinding::new("client-A", "viewport-A", "quest-and-instance-A");
+        let mut runner = RoutineRunner::new(graph, binding, &[], None).unwrap();
+        assert_eq!(steps.len(), 10);
+        for (index, step) in steps.iter().enumerate() {
+            assert!(!step.frame.input_owned);
+            let decision = runner.observe(&step.frame);
+            assert_eq!(decision.reason, step.reason, "frame {index}");
+            let last = index + 1 == steps.len();
+            assert_eq!(decision.completed, last, "frame {index}");
+            assert!(!decision.is_proposal(), "frame {index}");
+            assert!(!decision.stopped, "frame {index}");
+        }
+        assert_eq!(runner.actions_dispatched(), 0);
+    }
+
     fn sample_graph() -> RoutineGraph {
         RoutineGraph {
             schema_version: 1,
@@ -526,6 +556,7 @@ mod tests {
             timeout_ms: 20_000.0,
             max_actions: 5,
             pause_scenes: vec!["loading".into()],
+            observation_only: false,
             nodes: vec![
                 RoutineNode {
                     id: "arena".into(),

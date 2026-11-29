@@ -109,11 +109,31 @@ impl AutonomyReplaySession {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
 
-    /// Serializes this session trace to a formatted JSON file.
+    /// Serializes this session trace atomically (temp file + rename) to a formatted JSON file.
     pub fn to_file<P: AsRef<std::path::Path>>(&self, path: P) -> std::io::Result<()> {
-        let file = std::fs::File::create(path)?;
-        let writer = std::io::BufWriter::new(file);
-        serde_json::to_writer_pretty(writer, self).map_err(std::io::Error::other)
+        let dest = path.as_ref();
+        let parent = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
+        std::fs::create_dir_all(parent)?;
+        let pid = std::process::id();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = parent.join(format!(
+            ".{}.tmp-{}-{}",
+            dest.file_name().and_then(|n| n.to_str()).unwrap_or("replay"),
+            pid,
+            nanos
+        ));
+        {
+            let file = std::fs::File::create(&tmp)?;
+            let mut writer = std::io::BufWriter::new(file);
+            serde_json::to_writer_pretty(&mut writer, self).map_err(std::io::Error::other)?;
+            use std::io::Write;
+            writer.flush()?;
+            writer.get_ref().sync_all()?;
+        }
+        std::fs::rename(&tmp, dest)
     }
 
     /// Recursively discovers and loads traces from a given root path.

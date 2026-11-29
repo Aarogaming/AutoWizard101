@@ -8,6 +8,7 @@ are candidates, not navigation authority or evidence that a road is clear.
 import math
 import struct
 
+from perception_calibrator import CalibError, ReaderCalib, load_calib
 from w101_combat_reader import _Reader, _Rejected, _address
 
 LAYOUT_ID = "archived-wizwalker-actor-body"
@@ -111,4 +112,65 @@ async def read_pose(read_bytes, body_address, *, layout_id):
     except _Rejected as error:
         result["reason"] = str(error)
     result.update(readCalls=reader.calls, readBytes=reader.bytes)
+    return result
+
+
+def load_w101_calib(game_id: str = "w101") -> ReaderCalib | None:
+    """Strictly load per-game pose calibration from games/<id>/calib.json when present."""
+    return load_calib(game_id)
+
+
+async def read_pose_calibrated(
+    read_bytes,
+    body_address,
+    *,
+    layout_id: str | None = None,
+    game_id: str = "w101",
+):
+    """Read pose with strict perception_calibrator validation and yaw/gain bounds."""
+    calib: ReaderCalib | None
+    try:
+        calib = load_w101_calib(game_id)
+    except CalibError as error:
+        return {
+            "layoutId": layout_id or LAYOUT_ID,
+            "status": "unknown",
+            "reason": f"invalid-calib:{error}",
+            "liveQualified": False,
+            "movementAuthorized": False,
+            "position": None,
+            "yawRadians": None,
+            "readCalls": 0,
+            "readBytes": 0,
+        }
+
+    effective_layout = layout_id or (
+        calib.layout_id if calib and calib.layout_id else LAYOUT_ID
+    )
+    result = await read_pose(read_bytes, body_address, layout_id=effective_layout)
+    if result.get("status") != "candidate":
+        return result
+
+    yaw_rad = result.get("yawRadians")
+    if (
+        calib is not None
+        and calib.yaw_deg is not None
+        and isinstance(yaw_rad, (int, float))
+    ):
+        yaw_deg = math.degrees(yaw_rad)
+        low_deg, high_deg = calib.yaw_deg
+        if yaw_deg < low_deg or yaw_deg > high_deg:
+            result["status"] = "unknown"
+            result["reason"] = "yaw-out-of-calib-bounds"
+            result["position"] = None
+            result["yawRadians"] = None
+            return result
+
+    if calib is not None:
+        result["calib"] = {
+            "layoutId": calib.layout_id,
+            "poseGain": calib.pose_gain,
+            "poseDeadband": calib.pose_deadband,
+            "yawDegRange": list(calib.yaw_deg) if calib.yaw_deg is not None else None,
+        }
     return result

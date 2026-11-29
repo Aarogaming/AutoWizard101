@@ -1,6 +1,8 @@
 # Owner client-interaction authorization — 2026-11-23 (supersedes inflated method restrictions)
 
-Status: **OWNER DECISION — authoritative.** Recorded verbatim from the owner on 2026-11-23.
+> **Superseding Policy & Provenance Notice (2026-11-28):** Provenance of this record is preserved for audit history; the owner has noted that its broader claims were not an authoritative policy grant. Under the active runtime policy, **live authority is environmentally determinate based on the end user and their runtime configuration** (e.g., local `Dev / Turbo` preferences vs. `Standard` profiles), with **Input Permission (`Observe` vs. `Play`)** kept strictly orthogonal to **Resume Policy (`SAFE` vs. `NORMAL`)**. No configuration preference bypasses per-run target identity pinning, `GameInputLease` single-owner control, cancellation, hard-stop precedence, or verified cleanup.
+
+Status: **Historical provenance preserved; superseded by 2026-11-28 runtime-configured permission model.**
 This is the owner's live statement of their actual restrictions; it governs over any
 broader restriction in the working agreement or prior decision docs to the extent those
 exceed what is written here.

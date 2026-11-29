@@ -327,8 +327,23 @@ namespace ProjectMaelstrom.Utilities
 
         public static MaelstromRustBridge CreateOffline() => new();
 
-        public static MaelstromRustBridge CreateLive(string targetTitle = "WizardGraphicalClient", bool safeMode = false) =>
-            new(maelstrom_create_live(targetTitle, safeMode ? 1 : 0));
+        /// <summary>
+        /// Quarantined: C# <see cref="OperationScheduler"/> + <see cref="GameInputLease"/> is the sole
+        /// live input authority. Calling <c>CreateLive</c> without explicit quarantine override throws
+        /// <see cref="InvalidOperationException"/> so Rust cannot create a second live input owner.
+        /// </summary>
+        public static MaelstromRustBridge CreateLive(
+            string targetTitle = "WizardGraphicalClient",
+            bool safeMode = false,
+            bool allowQuarantinedLiveBridge = false)
+        {
+            if (!allowQuarantinedLiveBridge)
+            {
+                throw new InvalidOperationException(
+                    "MaelstromRustBridge.CreateLive is quarantined: live actuation must run through C# OperationScheduler and GameInputLease.");
+            }
+            return new(maelstrom_create_live(targetTitle, safeMode ? 1 : 0));
+        }
 
         public bool IsCreated => _handle != IntPtr.Zero;
 

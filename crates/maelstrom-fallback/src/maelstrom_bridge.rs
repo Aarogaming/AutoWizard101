@@ -138,13 +138,12 @@ pub fn normalize_data_root<P: AsRef<Path>>(data_root: P) -> Result<String, Bridg
         .to_str()
         .ok_or_else(|| BridgeError::InvalidDataRoot("Invalid Unicode path".into()))?;
     if raw.trim().is_empty()
-        || !raw.is_ascii()
         || raw.contains(char::from(0))
         || raw.starts_with(r"\\?\")
         || raw.starts_with(r"\\.\")
     {
         return Err(BridgeError::InvalidDataRoot(
-            "Only ordinary nonempty ASCII Windows paths are qualified".into(),
+            "Only ordinary nonempty Windows paths are qualified".into(),
         ));
     }
     #[cfg(not(windows))]
@@ -163,12 +162,7 @@ pub fn normalize_data_root<P: AsRef<Path>>(data_root: P) -> Result<String, Bridg
         if !drive_root && value.ends_with('\\') {
             value.pop();
         }
-        if !value.is_ascii() {
-            return Err(BridgeError::InvalidDataRoot(
-                "Non-ASCII paths not qualified".into(),
-            ));
-        }
-        Ok(value.to_ascii_uppercase())
+        Ok(value.to_uppercase())
     }
 }
 

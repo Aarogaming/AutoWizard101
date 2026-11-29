@@ -2,9 +2,16 @@ using System.Text.Json;
 
 namespace ProjectMaelstrom.Utilities;
 
+internal sealed record RewardWindowRecord(
+    long LastAttemptedUtcTicks = 0,
+    long LastVerifiedCollectionUtcTicks = 0,
+    long NextEligibleUtcTicks = 0);
+
 /// <summary>
 /// Persisted multi-session schedule state coordinating periodic UKP Wilt-Revive sweeps and
 /// Questing/Combat Autopilot cycles without losing timer history across restarts.
+/// Separates <see cref="LastAttemptedUtcTicks"/>, <see cref="LastVerifiedCollectionUtcTicks"/>,
+/// and <see cref="NextEligibleUtcTicks"/> so failed sweeps retry without consuming cooldowns.
 /// </summary>
 internal sealed record W101AccountScheduleState(
     long LastDailyCircuitUtcTicks = 0,
@@ -12,7 +19,11 @@ internal sealed record W101AccountScheduleState(
     int AutopilotRunsCompleted = 0,
     int CrownBlocksRecorded = 0,
     string LastMode = "idle",
-    string? LastReason = null);
+    string? LastReason = null,
+    long LastAttemptedUtcTicks = 0,
+    long LastVerifiedCollectionUtcTicks = 0,
+    long NextEligibleUtcTicks = 0,
+    IReadOnlyDictionary<string, RewardWindowRecord>? WizardRewardWindows = null);
 
 internal sealed record W101AccountScheduleOptions(
     int DailyCircuitIntervalMinutes = 240,
@@ -63,6 +74,16 @@ internal static class W101AccountScheduleRunner
         return elapsedTicks >= TimeSpan.FromMinutes(Math.Max(1, intervalMinutes)).Ticks;
     }
 
+    internal static bool IsDailyCircuitDue(long nowUtcTicks, W101AccountScheduleState state, int intervalMinutes)
+    {
+        if (state.NextEligibleUtcTicks > 0)
+            return nowUtcTicks >= state.NextEligibleUtcTicks;
+        long baseline = state.LastVerifiedCollectionUtcTicks > 0
+            ? state.LastVerifiedCollectionUtcTicks
+            : state.LastDailyCircuitUtcTicks;
+        return IsDailyCircuitDue(nowUtcTicks, baseline, intervalMinutes);
+    }
+
     internal static async Task<W101AccountScheduleState> RunScheduleAsync(
         OperationScheduler scheduler,
         W101WholeGameBindings bindings,
@@ -86,7 +107,7 @@ internal static class W101AccountScheduleRunner
             long nowTicks = bindings.UtcTicks();
 
             if (scheduleOptions.EnableDailyCircuit &&
-                IsDailyCircuitDue(nowTicks, state.LastDailyCircuitUtcTicks, scheduleOptions.DailyCircuitIntervalMinutes))
+                IsDailyCircuitDue(nowTicks, state, scheduleOptions.DailyCircuitIntervalMinutes))
             {
                 var dailyJob = W101WholeGameConductor.ComposeDailyCircuitJob(
                     bindings,
@@ -95,10 +116,34 @@ internal static class W101AccountScheduleRunner
                     dailyOptions);
                 var outcome = await scheduler.Submit(dailyJob.Request, dailyJob.Execute).Completion.ConfigureAwait(false);
                 bool crown = outcome.Message?.Contains("crown", StringComparison.OrdinalIgnoreCase) == true;
+                bool verifiedSuccess = outcome.State == OperationState.Completed && !crown;
+                long finishedTicks = bindings.UtcTicks();
+                long intervalTicks = TimeSpan.FromMinutes(Math.Max(1, scheduleOptions.DailyCircuitIntervalMinutes)).Ticks;
+                long nextEligible = verifiedSuccess
+                    ? finishedTicks + intervalTicks
+                    : state.NextEligibleUtcTicks;
+                long verifiedCollection = verifiedSuccess
+                    ? finishedTicks
+                    : state.LastVerifiedCollectionUtcTicks;
+
+                var windows = state.WizardRewardWindows is not null
+                    ? new Dictionary<string, RewardWindowRecord>(state.WizardRewardWindows, StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, RewardWindowRecord>(StringComparer.OrdinalIgnoreCase);
+                string wizardKey = $"pid-{bindings.Target.ProcessId}";
+                var prevWin = windows.GetValueOrDefault(wizardKey) ?? new RewardWindowRecord();
+                windows[wizardKey] = new RewardWindowRecord(
+                    LastAttemptedUtcTicks: finishedTicks,
+                    LastVerifiedCollectionUtcTicks: verifiedSuccess ? finishedTicks : prevWin.LastVerifiedCollectionUtcTicks,
+                    NextEligibleUtcTicks: verifiedSuccess ? finishedTicks + intervalTicks : prevWin.NextEligibleUtcTicks);
+
                 state = state with
                 {
-                    LastDailyCircuitUtcTicks = bindings.UtcTicks(),
-                    DailyCircuitSweepsCompleted = state.DailyCircuitSweepsCompleted + (outcome.State == OperationState.Completed ? 1 : 0),
+                    LastDailyCircuitUtcTicks = verifiedSuccess ? finishedTicks : state.LastDailyCircuitUtcTicks,
+                    LastAttemptedUtcTicks = finishedTicks,
+                    LastVerifiedCollectionUtcTicks = verifiedCollection,
+                    NextEligibleUtcTicks = nextEligible,
+                    WizardRewardWindows = windows,
+                    DailyCircuitSweepsCompleted = state.DailyCircuitSweepsCompleted + (verifiedSuccess ? 1 : 0),
                     CrownBlocksRecorded = state.CrownBlocksRecorded + (crown ? 1 : 0),
                     LastMode = "daily-circuit",
                     LastReason = outcome.Message,

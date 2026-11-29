@@ -148,7 +148,11 @@ fn native_dotnet_pipe_fixtures_and_lexical_paths() {
         normalize_data_root(std::env::current_dir().unwrap()).unwrap()
     );
     assert!(normalize_data_root("").is_err());
-    assert!(normalize_data_root("C:\\caf\u{00e9}").is_err());
+    assert_eq!(
+        normalize_data_root("C:\\caf\u{00e9}").unwrap(),
+        "C:\\CAF\u{00c9}"
+    );
+    assert!(compute_pipe_name("C:\\caf\u{00e9}").is_ok());
 }
 #[cfg(windows)]
 #[test]

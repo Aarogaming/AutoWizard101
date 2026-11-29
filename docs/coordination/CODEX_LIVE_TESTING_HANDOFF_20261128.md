@@ -1,0 +1,51 @@
+# Codex Live Testing Handoff — 2026-11-28
+
+## 1. Current State & Why This Handoff Exists
+- **Offline phases complete & gate-verified**: All offline Phase 1A, 1B–1D, 2, 3, 4-prep, and 5 deliverables passed `python tools/local_gate.py --staged --auto --affected` across a 46-file staged snapshot (`PASS rust 89.9s`, `PASS dotnet 154.5s`, `PASS python 1.2s`, `PASS encoding 0.3s`), with the staging index reset afterward (`git diff --cached --name-only` empty).
+- **Offline live-qualification pre-flight passes**: `python tools/prepare_live_qualification.py` reports `"readyForLiveQualification": true` (`calib.json`, `hud-calib.json`, `target/release/maelstrom_ffi.dll`, `ProjectMaelstrom.dll`).
+- **Why live execution is handed off to Codex**: The Gemini agent shell runs on isolated sandbox desktop `WinSta0\exebox-EXLMCS5IZUAAMT354TNIK7K2JA` (`EnumWindows` returns `0` windows, and `--deck-api` fails with `PipeOptions.CurrentUserOnly`: `"Could not connect to the pipe because it was not owned by the current user."`). Codex runs in the signed-in interactive desktop session (`Session 1`) where both `WizardGraphicalClient` and `--deck-host` are directly reachable.
+
+## 2. Observed Live Session Targets (2026-11-28)
+- **Wizard101 Client**: `WizardGraphicalClient.exe`
+  - `PID`: `45312`
+  - `HWND`: `79631084`
+  - `startedUtcTicks`: `639314904274092250`
+  - Observed state: Character selection screen; `wizwalker-check` exited `0` (`"Client reports not loading. This does not prove the wizard is ready to play."`).
+- **Maelstrom Deck Host**: `ProjectMaelstrom.exe`
+  - `PID`: `42136` (`SessionId 1`)
+  - `DataRoot`: `C:\Users\aarog\AppData\Local\Maelstrom`
+  - `StopFile`: `C:\Users\aarog\.codex\worktrees\quest-potion-integration\AutoWizard101\.local\windows-environment-host\stop-host`
+
+## 3. Recommended Live Testing Sequence for Codex
+
+### Step A — Verify Live Host & Character-Select State (Zero Gameplay Input)
+Run from the interactive desktop session (`WinSta0\Default`):
+```powershell
+$exe = "ProjectMaelstrom\ProjectMaelstrom\bin\Release\net9.0-windows10.0.22621.0\ProjectMaelstrom.exe"
+$dataRoot = "C:\Users\aarog\AppData\Local\Maelstrom"
+
+# 1. Confirm window identity via --deck-api
+Set-Content -Path ".local\codex_win_req.json" -Value '{"command":"windows","arguments":{}}' -Encoding Ascii
+& $exe --deck-api $dataRoot ".local\codex_win_req.json" ".local\codex_win_res.json"
+
+# 2. Confirm host snapshot / state
+Set-Content -Path ".local\codex_snap_req.json" -Value '{"command":"snapshot","arguments":{}}' -Encoding Ascii
+& $exe --deck-api $dataRoot ".local\codex_snap_req.json" ".local\codex_snap_res.json"
+```
+
+### Step B — Character Selection (`character-roster` / `character-enter` / `character-verify`)
+Use `MaelstromCli` against the pinned window (`--window 79631084 --process-id 45312 --started-utc-ticks 639314904274092250`) with `--enable-client-observation --enable-ui-tree --enable-module-actions --workspace games\w101` and a `--selection` JSON for the target wizard slot:
+1. Run `character-roster` to inspect available wizard slots on the character-select screen.
+2. Run `character-enter` with the chosen wizard slot `--selection` file.
+3. Run `character-verify` to confirm the wizard entered the world and is in verified native Idle (`not loading`).
+
+### Step C — Bounded Qualification Gates (Ascending Blast Radius)
+Follow [LIVE_QUALIFICATION_PLAYBOOK.md](LIVE_QUALIFICATION_PLAYBOOK.md) in order, stopping immediately and logging evidence under `.local/` if any cleanup or native Idle check fails:
+1. **Gate A (`W101-DANCE-VISIT-02`)**: Pet Pavilion Dance sigil (`snacks=none`, no-feed exit, reward dismissal, verified native Idle).
+2. **Gate B (`W101-FISHING-LIVE-01`)**: Commons pond WASAPI acoustic splash (`<150ms` `SPACE` catch) + Silver Chest (`ESCAPE` guard on Crown prompt).
+3. **Gate C (`W101-GARDENING-LIVE-01`)**: Garden center anchor canary vision (`>=0.90` conf, Wilt-Revive `>=0.80` Elder guard, `SwitchWizardSlot`).
+4. **Gate D (`W101-NAVIGATION-01` & `W101-COMBAT-QUALIFY-11`)**: Commons pose progression (`w101_pose_reader.read_pose_calibrated`) + solo Unicorn Way encounter (`combat.inspect-hand`, card/enchant/utility play, normal Victory exit, quest increment).
+
+## 4. Safety & Coordinator Notes
+- **Safety boundaries**: Keep exact window pin (`WizardGraphicalClient` PID `45312` / HWND `79631084`), stop-file readiness, single input owner, and `ESCAPE` guard on Crown Shop / Elixir prompts.
+- **Shared checkout / board note**: `python tools/check_project_board.py` currently reports 5 overlapping active claims in the shared checkout (`JobDeckHost.cs`, `W101MenuRecognition.cs`, `JobDeck.cs`, `crates/maelstrom-platform/Cargo.toml`, `crates/maelstrom-platform/src/combat_fusion.rs`). Leave other workers' dirty/claimed files untouched; coordinate integration of those shared files separately.

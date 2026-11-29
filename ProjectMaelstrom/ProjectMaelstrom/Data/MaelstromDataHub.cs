@@ -1,8 +1,122 @@
+using System.Diagnostics;
 using System.Text.Json;
+using System.Threading.Channels;
 using ProjectMaelstrom.Utilities;
 using ProjectMaelstrom.Vision;
 
 namespace ProjectMaelstrom.Data;
+
+internal sealed class IsolatedTopicSubscription : IDisposable
+{
+    internal sealed record Envelope(DataServiceEvent Event, long EnqueuedStopwatchTicks);
+
+    private readonly Channel<Envelope> _channel;
+    private readonly IDisposable _upstream;
+    private readonly CancellationTokenSource _cts = new();
+    private readonly Task _worker;
+    private readonly double? _maxFreshnessMs;
+    private long _enqueuedCount;
+    private long _processedCount;
+    private long _droppedCount;
+    private long _staleRejectedCount;
+    private double _maxQueueAgeMs;
+    private long _disposed;
+
+    internal IsolatedTopicSubscription(
+        Func<Action<DataServiceEvent>, IDisposable> subscribeUpstream,
+        Func<DataServiceEvent, CancellationToken, Task> asyncHandler,
+        int capacity = 64,
+        double? maxFreshnessMs = null)
+    {
+        ArgumentNullException.ThrowIfNull(subscribeUpstream);
+        ArgumentNullException.ThrowIfNull(asyncHandler);
+
+        _maxFreshnessMs = maxFreshnessMs;
+        var opts = new BoundedChannelOptions(Math.Max(1, capacity))
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            FullMode = BoundedChannelFullMode.DropOldest,
+        };
+        _channel = Channel.CreateBounded<Envelope>(opts, _ => Interlocked.Increment(ref _droppedCount));
+        _worker = Task.Run(() => ConsumeLoopAsync(asyncHandler));
+        _upstream = subscribeUpstream(evt =>
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+                return;
+            if (_channel.Writer.TryWrite(new Envelope(evt, Stopwatch.GetTimestamp())))
+            {
+                Interlocked.Increment(ref _enqueuedCount);
+            }
+            else
+            {
+                Interlocked.Increment(ref _droppedCount);
+            }
+        });
+    }
+
+    internal long EnqueuedCount => Interlocked.Read(ref _enqueuedCount);
+    internal long ProcessedCount => Interlocked.Read(ref _processedCount);
+    internal long DroppedCount => Interlocked.Read(ref _droppedCount);
+    internal long StaleRejectedCount => Interlocked.Read(ref _staleRejectedCount);
+    internal double MaxQueueAgeMs => Volatile.Read(ref _maxQueueAgeMs);
+
+    private async Task ConsumeLoopAsync(Func<DataServiceEvent, CancellationToken, Task> asyncHandler)
+    {
+        try
+        {
+            while (await _channel.Reader.WaitToReadAsync(_cts.Token).ConfigureAwait(false))
+            {
+                while (_channel.Reader.TryRead(out var env))
+                {
+                    double ageMs = (Stopwatch.GetTimestamp() - env.EnqueuedStopwatchTicks) * 1000.0 / Stopwatch.Frequency;
+                    double currentMax = Volatile.Read(ref _maxQueueAgeMs);
+                    if (ageMs > currentMax)
+                        Volatile.Write(ref _maxQueueAgeMs, ageMs);
+
+                    if (_maxFreshnessMs is { } limit && ageMs > limit)
+                    {
+                        Interlocked.Increment(ref _staleRejectedCount);
+                        continue;
+                    }
+
+                    await asyncHandler(env.Event, _cts.Token).ConfigureAwait(false);
+                    Interlocked.Increment(ref _processedCount);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+        {
+        }
+    }
+
+    internal async Task<bool> DrainAsync(TimeSpan timeout)
+    {
+        long deadline = Stopwatch.GetTimestamp() + (long)(timeout.TotalSeconds * Stopwatch.Frequency);
+        while (Stopwatch.GetTimestamp() < deadline)
+        {
+            if (_channel.Reader.Count == 0 &&
+                ProcessedCount + StaleRejectedCount + DroppedCount >= EnqueuedCount)
+            {
+                return true;
+            }
+            await Task.Delay(5).ConfigureAwait(false);
+        }
+        return _channel.Reader.Count == 0;
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            _upstream.Dispose();
+            _channel.Writer.TryComplete();
+            _cts.Cancel();
+            try { _worker.Wait(TimeSpan.FromMilliseconds(250)); } catch { }
+            _cts.Dispose();
+        }
+    }
+}
 
 /// <summary>
 /// Read-only borrowed view of the current truth owned by <see cref="MaelstromDataHub"/>.
@@ -184,6 +298,26 @@ internal sealed class MaelstromDataHub : IDisposable
         }
 
         return new SubscriptionToken(this, id);
+    }
+
+    /// <summary>
+    /// Registers an isolated async subscriber backed by a bounded <c>DropOldest</c> channel so slow
+    /// OCR/recording consumers never stall <c>DataHub</c> publication, while tracking queue age,
+    /// dropped events, and freshness at decision time.
+    /// </summary>
+    internal IsolatedTopicSubscription SubscribeTopicsIsolated(
+        DataTopic topics,
+        Func<DataServiceEvent, CancellationToken, Task> asyncListener,
+        int capacity = 64,
+        double? maxFreshnessMs = null,
+        bool replayCurrent = false)
+    {
+        ArgumentNullException.ThrowIfNull(asyncListener);
+        return new IsolatedTopicSubscription(
+            syncCb => SubscribeTopics(topics, syncCb, replayCurrent),
+            asyncListener,
+            capacity,
+            maxFreshnessMs);
     }
 
     /// <summary>

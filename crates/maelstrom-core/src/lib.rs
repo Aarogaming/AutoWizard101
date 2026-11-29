@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 pub use uuid::Uuid;
 
+pub mod adapter_manifest;
 #[path = "../../../MaelstromNavigation/rust/core_behavior_tree.rs"]
 pub mod behavior_tree;
 pub mod capability_token;
@@ -22,11 +23,13 @@ pub mod costmap;
 pub mod costmap_kinematics;
 pub mod data_hub;
 pub mod data_service;
+pub mod decision_record;
 pub mod dispatch_supervisor;
 pub mod goap;
 #[cfg(feature = "std")]
 pub mod ipc_bus;
 pub mod kinematics;
+pub mod knowledge_index;
 pub mod locomotion_streamer;
 pub mod maelstrom_vm;
 pub mod mimicry;
@@ -59,8 +62,21 @@ pub use dispatch_supervisor::{
     DispatchSnapshot, DispatchState, DispatchSupervisor, OperatingMode, PauseTrigger,
 };
 pub use locomotion_streamer::{LocomotionKey, LocomotionPhase, LocomotionStep, LocomotionStreamer};
+pub use adapter_manifest::{
+    AdapterManifest, FailedSlotObservation, FunctionBinding, ManifestError, SensorBinding,
+    SkeletonSlotState,
+};
+pub use decision_record::{
+    CandidateActionFeatures, CounterfactualReplayDiff, DecisionOutcomeRecord, DecisionRecord,
+    FeatureValue, OutcomeLabel,
+};
+pub use knowledge_index::{
+    KnowledgeEntityRecord, KnowledgeRelationshipRecord, KnowledgeRevisionIndex,
+};
 pub use mimicry::{
-    GenericAutoCardSynthesizer, GenericDemoSample, GenericDemonstrationTrace, ObservationSnapshot,
+    BindingDiscoveryEngine, BindingRollbackReport, BindingStatus, BindingTrigger,
+    ControlBindingProfile, DiscoveredBindingCandidate, GenericAutoCardSynthesizer,
+    GenericDemoSample, GenericDemonstrationTrace, ObservationSnapshot, VersionedBindingRegistry,
 };
 pub use normalized_interaction::{
     InteractionError, InteractionViewport, MotionProfile, NormalizedInteractionScaler,

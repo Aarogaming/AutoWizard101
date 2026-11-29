@@ -473,13 +473,13 @@ public static class W101TelemetryBridge
                 ? "EnchantCast"
                 : chosen.SpellType switch
                 {
-                    "Heal" => "EmergencyHeal",
-                    "Blade" or "Trap" or "Shield" => "BuffSetup",
+                    "Heal" or "Reshuffle" => "EmergencyHeal",
+                    "Blade" or "Trap" or "Shield" or "Aura" or "Global" or "Cleanse" or "Pierce" => "BuffSetup",
                     _ => "LethalStrike",
                 };
 
             int targetSlot = targetIndex;
-            if (chosen.SpellType is "Heal" or "Blade" or "Shield")
+            if (chosen.SpellType is "Heal" or "Blade" or "Shield" or "Aura" or "Global" or "Cleanse" or "Reshuffle")
             {
                 if (targetSlot != player.BattleSlot) return null;
             }
@@ -554,10 +554,10 @@ public static class W101TelemetryBridge
         "Attack" when card.DoTRounds > 0 && card.DoTDamage > 0 => "DamageOverTime",
         "Attack" when card.IsAoe => "DamageAoE",
         "Attack" => "DamageSingle",
-        "Blade" => "BladeSelf",
-        "Trap" => "TrapEnemy",
-        "Heal" => "HealSelf",
-        "Shield" => "ShieldSelf",
+        "Blade" or "Aura" or "Global" => "BladeSelf",
+        "Trap" or "Pierce" => "TrapEnemy",
+        "Heal" or "Reshuffle" => "HealSelf",
+        "Shield" or "Cleanse" => "ShieldSelf",
         "Enchant" => "EnchantDamage",
         _ => "DamageSingle",
     };

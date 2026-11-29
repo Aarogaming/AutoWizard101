@@ -193,7 +193,7 @@ public partial class InstallerForm : Form
                 cfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProjectMaelstrom", "dev.config");
             }
 
-            string? token = null;
+            string? token = Environment.GetEnvironmentVariable("GITHUB_TOKEN");
             if (File.Exists(cfg))
             {
                 var lines = File.ReadAllLines(cfg);
@@ -205,10 +205,6 @@ public partial class InstallerForm : Form
                         devButton.Visible = true;
                         LogStep("Dev mode enabled via config.");
                         return;
-                    }
-                    if (line.TrimStart().StartsWith("GITHUB_TOKEN=", StringComparison.OrdinalIgnoreCase))
-                    {
-                        token = line.Split('=', 2)[1].Trim();
                     }
                 }
             }

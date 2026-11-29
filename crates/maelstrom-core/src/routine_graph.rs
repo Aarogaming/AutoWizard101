@@ -88,6 +88,8 @@ pub struct RoutineGraph {
     #[serde(default)]
     pub pause_scenes: Vec<String>,
     pub nodes: Vec<RoutineNode>,
+    #[serde(default)]
+    pub observation_only: bool,
 }
 
 impl RoutineGraph {
@@ -139,18 +141,34 @@ impl RoutineGraph {
             ));
         }
 
-        if !is_valid_budget(self.timeout_ms) {
-            return Err(RoutineError::InvalidData(format!(
-                "Invalid timeout_ms: {} ms (must be finite, 0 < v <= 300000)",
-                self.timeout_ms
-            )));
-        }
+        if self.observation_only {
+            if self.timeout_ms != 0.0 || self.max_actions != 0 {
+                return Err(RoutineError::InvalidData(
+                    "Observation-only routine requires timeout_ms=0 and max_actions=0".into(),
+                ));
+            }
+            if self.nodes.len() != 1
+                || !self.nodes[0].edges.is_empty()
+                || self.nodes[0].complete_scene.is_none()
+            {
+                return Err(RoutineError::InvalidData(
+                    "Observation-only routine requires one terminal node with zero edges".into(),
+                ));
+            }
+        } else {
+            if !is_valid_budget(self.timeout_ms) {
+                return Err(RoutineError::InvalidData(format!(
+                    "Invalid timeout_ms: {} ms (must be finite, 0 < v <= 300000)",
+                    self.timeout_ms
+                )));
+            }
 
-        if self.max_actions < 1 || self.max_actions > 10_000 {
-            return Err(RoutineError::InvalidData(format!(
-                "Invalid max_actions: {} (must be 1..=10000)",
-                self.max_actions
-            )));
+            if self.max_actions < 1 || self.max_actions > 10_000 {
+                return Err(RoutineError::InvalidData(format!(
+                    "Invalid max_actions: {} (must be 1..=10000)",
+                    self.max_actions
+                )));
+            }
         }
 
         if self.pause_scenes.len() > 16 || self.pause_scenes.iter().any(|s| !is_valid_name(s)) {
@@ -550,7 +568,7 @@ impl RoutineRunner {
                 && frame.fresh
                 && frame.context_verified
                 && frame.target_ready
-                && frame.input_owned
+                && (self.graph.observation_only || frame.input_owned)
                 && !frame.cancelled
                 && !frame.user_active
                 && Some(&frame.scene) == self.nodes[&self.node].complete_scene.as_ref();
@@ -575,7 +593,7 @@ impl RoutineRunner {
         if frame.binding != self.binding {
             return self.stop("bound-context-changed");
         }
-        if !frame.target_ready || !frame.input_owned {
+        if !self.graph.observation_only && (!frame.target_ready || !frame.input_owned) {
             return self.stop("target-or-input-ownership-lost");
         }
 
@@ -588,8 +606,11 @@ impl RoutineRunner {
             self.first_time_ms = frame.time_ms;
         }
 
-        // Routine-level timeout check
-        if !self.completed && (frame.time_ms - self.first_time_ms >= self.graph.timeout_ms) {
+        // Routine-level timeout check (observation-only waits have no deadline)
+        if !self.completed
+            && !self.graph.observation_only
+            && (frame.time_ms - self.first_time_ms >= self.graph.timeout_ms)
+        {
             return self.stop("routine-deadline-exceeded");
         }
 
@@ -601,7 +622,7 @@ impl RoutineRunner {
         }
 
         // Observation readiness checks
-        if !frame.fresh || !frame.context_verified {
+        if !frame.fresh || !frame.context_verified || !frame.target_ready {
             return self.wait("observation-not-ready");
         }
         if self.graph.pause_scenes.contains(&frame.scene) {
@@ -741,6 +762,7 @@ mod tests {
             timeout_ms: 30_000.0,
             max_actions: 10,
             pause_scenes: vec!["loading".into()],
+            observation_only: false,
             nodes: vec![
                 RoutineNode {
                     id: "start".into(),
@@ -1004,5 +1026,55 @@ mod tests {
         let dec = runner.observe(&obs_expired);
         assert!(dec.stopped);
         assert_eq!(dec.reason, "transition-deadline-exceeded");
+    }
+
+    #[test]
+    fn test_shared_observation_only_wait_card_parity() {
+        const WAIT_CARD_JSON: &str = include_str!(
+            "../../../ProjectMaelstrom/ProjectMaelstrom/Resources/Routines/w101-wait-for-quest-party.json"
+        );
+        let graph = RoutineGraph::from_json(WAIT_CARD_JSON)
+            .expect("shared Team Up wait card must validate identically in Rust");
+        assert!(graph.observation_only);
+        assert_eq!(graph.timeout_ms, 0.0);
+        assert_eq!(graph.max_actions, 0);
+
+        let binding = RoutineBinding::new("pid-1", "1280x720", "teamup");
+        let mut runner = RoutineRunner::new(graph, binding.clone(), &[], None).unwrap();
+
+        // Wait through Loading and Unknown over a 2-hour span with zero input ownership.
+        let loading = RoutineObservation {
+            time_ms: 1_000.0,
+            scene: "Loading".into(),
+            binding: binding.clone(),
+            fresh: true,
+            target_ready: true,
+            context_verified: true,
+            input_owned: false,
+            control_verified: false,
+            cancelled: false,
+            user_active: false,
+            outcome_for_proposal_id: None,
+        };
+        let dec1 = runner.observe(&loading);
+        assert!(!dec1.stopped && !dec1.completed && !dec1.is_proposal());
+        assert_eq!(dec1.reason, "scene-pause");
+
+        let waiting = RoutineObservation {
+            time_ms: 7_201_000.0, // +2 hours
+            scene: "WaitingForParty".into(),
+            ..loading.clone()
+        };
+        let dec2 = runner.observe(&waiting);
+        assert!(!dec2.stopped && !dec2.completed && !dec2.is_proposal());
+
+        let landed = RoutineObservation {
+            time_ms: 7_205_000.0,
+            scene: "VerifiedPartyLanding".into(),
+            ..loading
+        };
+        let dec3 = runner.observe(&landed);
+        assert!(dec3.completed && !dec3.stopped && !dec3.is_proposal());
+        assert_eq!(runner.actions_dispatched(), 0);
     }
 }

@@ -53,7 +53,14 @@ internal static class JobDeckRoutines
         Func<JobCardSpec, JobFacts?, PreparedDeckJob>? potions = null, Func<JobCardSpec, JobFacts?, string?>? potionsBlock = null,
         Func<JobCardSpec, JobFacts?, PreparedDeckJob>? inventory = null, Func<JobCardSpec, JobFacts?, string?>? inventoryBlock = null,
         Func<JobCardSpec, JobFacts?, PreparedDeckJob>? farming = null, Func<JobCardSpec, JobFacts?, string?>? farmingBlock = null,
-        Func<WizwalkerTarget?>? inspectCurrentWizard = null, Func<W101UiTreeResult?>? inspectionEvidence = null)
+        Func<WizwalkerTarget?>? inspectCurrentWizard = null, Func<W101UiTreeResult?>? inspectionEvidence = null,
+        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? autopilot = null, Func<JobCardSpec, JobFacts?, string?>? autopilotBlock = null,
+        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? dailyCircuit = null, Func<JobCardSpec, JobFacts?, string?>? dailyCircuitBlock = null,
+        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? fishing = null, Func<JobCardSpec, JobFacts?, string?>? fishingBlock = null,
+        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? silverChest = null, Func<JobCardSpec, JobFacts?, string?>? silverChestBlock = null,
+        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? petGame = null, Func<JobCardSpec, JobFacts?, string?>? petGameBlock = null,
+        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? unifiedFairgrounds = null, Func<JobCardSpec, JobFacts?, string?>? unifiedFairgroundsBlock = null,
+        Func<JobCardSpec, JobFacts?, PreparedDeckJob>? characterSwitch = null, Func<JobCardSpec, JobFacts?, string?>? characterSwitchBlock = null)
     {
         var combatReviewAvailable = File.Exists(W101CombatLogReplay.LocalReviewer);
         var routines = new List<JobRoutine>
@@ -100,9 +107,6 @@ internal static class JobDeckRoutines
                 "Rehearse the existing " + kind + " module through the shared scheduler. Completion verifies recorded evidence only; it does not enable live movement or menus."),
                 ValidateModuleCard, (card, _) => PrepareModuleCard(card, moduleKind)));
         }
-        void Planned(string id, string title, string category, string icon, string description, params JobOption[] options) =>
-            routines.Add(new(new(id, title, category, icon, "wizard101", "Not connected to the deck · preparation only", false, true, options, description),
-                _ => { }, (_, _) => throw new InvalidOperationException("This card has no qualified deck adapter.")));
         void ValidateDance(JobCardSpec card)
         {
             _ = W101PetDanceCard.MaximumEnergy(card);
@@ -123,9 +127,18 @@ internal static class JobDeckRoutines
                 if (danceBlock?.Invoke(card, facts) is { } reason) throw new InvalidOperationException(reason);
                 return dance?.Invoke(card, facts) ?? throw new InvalidOperationException("No trusted Dance visit runtime is connected.");
             }, danceBlock));
-        Planned("w101.pet.maze", "Pet Maze", "Pet Games", "paw", "Maze training.", new JobOption("snacks", "Snack policy", "choice:none,suggest", false, "none"));
-        Planned("w101.pet.cannon", "Pet Cannon", "Pet Games", "fire", "Cannon training.", new JobOption("snacks", "Snack policy", "choice:none,suggest", false, "none"));
-        Planned("w101.pet.dropping", "Gobbler Drop", "Pet Games", "paw", "Catch the falling food.", new JobOption("snacks", "Snack policy", "choice:none,suggest", false, "none"));
+        void OptionalPetGame(string id, string title, string icon, string description, params JobOption[] options) =>
+            routines.Add(new(new(id, title, "Pet Games", icon, "wizard101",
+                petGame is null ? "Not connected to the deck · preparation only" : "Unified Pet Pavilion runtime connected · live qualification required",
+                petGame is not null, true, options, description),
+                _ => { }, (card, facts) =>
+                {
+                    if (petGameBlock?.Invoke(card, facts) is { } reason) throw new InvalidOperationException(reason);
+                    return petGame?.Invoke(card, facts) ?? throw new InvalidOperationException("This card has no qualified deck adapter.");
+                }, petGameBlock));
+        OptionalPetGame("w101.pet.maze", "Pet Maze", "paw", "Maze training.", new JobOption("snacks", "Snack policy", "choice:none,suggest", false, "none"));
+        OptionalPetGame("w101.pet.cannon", "Pet Cannon", "fire", "Cannon training.", new JobOption("snacks", "Snack policy", "choice:none,suggest", false, "none"));
+        OptionalPetGame("w101.pet.dropping", "Gobbler Drop", "paw", "Catch the falling food.", new JobOption("snacks", "Snack policy", "choice:none,suggest", false, "none"));
         void FairgroundsCard(W101FairgroundsGame game, string icon, string scope, string description,
             Action<JobCardSpec> validate, params JobOption[] options) =>
             routines.Add(new(new(FairgroundsPrefix + game.Id, game.Name, "Minigames", icon, "wizard101",
@@ -212,11 +225,18 @@ internal static class JobDeckRoutines
                 new("captureHomeCooldown", "Observe Home cooldown after return", "choice:true,false", false, "false")],
             "Start at a World Gate. Verify the selected world, travel, optionally wait for Home availability, return and enter Idle. Home return currently requires starting at your house gate."),
             card => W101TravelCard.Options(card), travel ?? ((_, _) => throw new InvalidOperationException("No travel adapter connected."))));
-        Planned("w101.character-switch", "Switch Wizard", "W101 Operations", "cards",
-            "Return to character selection, verify the configured wizard after loading, associate its house profile, and verify native Idle. Live identity and selection bindings are pending; this card cannot yet dispatch.",
-            new("wizardName", "Exact wizard name", "text", true),
-            new("school", "School", "text", true), new("level", "Level", "text", true),
-            new("houseProfile", "Wizard house profile", "text", true));
+        routines.Add(new(new("w101.character-switch", "Switch Wizard", "W101 Operations", "cards", "wizard101",
+            characterSwitch is null ? "Not connected to the deck · preparation only" : "Connected wizard switcher · live verification required",
+            characterSwitch is not null, true,
+            [new("wizardName", "Exact wizard name", "text", true),
+                new("school", "School", "text", true), new("level", "Level", "text", true),
+                new("houseProfile", "Wizard house profile", "text", true)],
+            "Return to character selection, verify the configured wizard after loading, associate its house profile, and verify native Idle."),
+            _ => { }, (card, facts) =>
+            {
+                if (characterSwitchBlock?.Invoke(card, facts) is { } reason) throw new InvalidOperationException(reason);
+                return characterSwitch?.Invoke(card, facts) ?? throw new InvalidOperationException("This card has no qualified deck adapter.");
+            }, characterSwitchBlock));
         void RoutineModule(string id, string title, string category, string icon, string description,
             Func<JobCardSpec, JobFacts?, PreparedDeckJob>? adapter, Func<JobCardSpec, JobFacts?, string?>? block,
             params JobOption[] options) =>
@@ -238,6 +258,38 @@ internal static class JobDeckRoutines
             inventory, inventoryBlock);
         RoutineModule("w101.farming", "Farming", "Farming", "shovel", "Resource-aware collection and farming. Configure allowed areas and targets.",
             farming, farmingBlock);
+        RoutineModule("w101.autopilot", "Whole-Game Autopilot", "Autopilot", "quest",
+            "Closed-loop Questing, Auto-Battle, Silver Chests, Fishing, Fairgrounds, Inventory Cleanup, and Safe-Hub Autopilot backed by Rust autopilot.evaluate-tick.",
+            autopilot, autopilotBlock,
+            new("maxTicks", "Max autopilot ticks (1-128)", "text", false, "16"),
+            new("timeoutSeconds", "Autopilot timeout (seconds)", "text", false, "180"),
+            new("enableSideActivities", "Enable Silver Chest / Fishing / Fairgrounds", "choice:true,false", false, "true"));
+        RoutineModule("w101.daily-circuit", "Multi-Wizard Daily Circuit", "Autopilot", "shovel",
+            "Execute multi-wizard UKP Wilt-Revive & shared-bank Amber daily sweep under calibrated garden canary vision.",
+            dailyCircuit, dailyCircuitBlock,
+            new("requestFile", "Daily circuit JSON request (optional)", "file"),
+            new("wiltElderThreshold", "Wilt Elder threshold (0.5-0.98)", "text", false, "0.80"),
+            new("timeoutSeconds", "Circuit timeout (seconds)", "text", false, "120"));
+        RoutineModule("w101.fishing", "Acoustic Fishing", "Side Activities", "water",
+            "Arm hotbar lure, lead-cast on visible fish, strike on <150ms Goertzel WASAPI splash cue, and hard-block Crown Shop prompts.",
+            fishing, fishingBlock,
+            new("maxFish", "Maximum fish per session (1-30)", "text", false, "4"),
+            new("lureEnergyCost", "Lure energy cost", "text", false, "3"),
+            new("lureSlotIndex", "Lure hotbar slot (0-9)", "text", false, "0"),
+            new("preferredSchool", "Preferred school filter (optional)", "text", false, ""),
+            new("timeoutSeconds", "Fishing timeout (seconds)", "text", false, "90"));
+        RoutineModule("w101.silver-chest", "Silver Chest Solver", "Side Activities", "cards",
+            "Solve Shock-A-Lock circuits and Catch-A-Key silver chests using calibrated live board extraction and Rust chest.solve.",
+            silverChest, silverChestBlock,
+            new("maxSteps", "Maximum solver steps (1-64)", "text", false, "12"),
+            new("maxFailures", "Retry failure cap (1-5)", "text", false, "2"),
+            new("timeoutSeconds", "Chest timeout (seconds)", "text", false, "45"));
+        RoutineModule("w101.fairgrounds.unified", "Fairgrounds Unified Player", "Autopilot", "cards",
+            "Run any of the 8 Fairgrounds mini-games via live calibrated vision + Rust minigame.evaluate with automatic reward dismiss.",
+            unifiedFairgrounds, unifiedFairgroundsBlock,
+            new("game", "Mini-game", "choice:PotionMotion,Conjuration,SorceryStones,ChooChooZoo,DuelingDiego,DoodleDug,SkullRiders,HotShots", false, "PotionMotion"),
+            new("maxSteps", "Maximum steps (1-400)", "text", false, "64"),
+            new("timeoutSeconds", "Timeout (seconds)", "text", false, "120"));
         RoutineModule("w101.safe-harbor", "Safe Harbor", "Safety", "shield",
             "Prepare a retreat or a native port to a verified sanctuary before Idle. Runtime qualification pending.",
             null, null,

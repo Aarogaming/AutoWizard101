@@ -160,7 +160,7 @@ internal static class W101CombatPlanning
         string? target = null;
         if (decision.ActionType is "LethalStrike" or "EnchantCast" && selected.TargetRole == W101CombatControlRole.Enemy)
             enemySlots.TryGetValue(decision.TargetSlot, out target);
-        else if (decision.ActionType == "EnchantCast" && selected.Model.SpellType is "Blade" or "Shield" &&
+        else if (decision.ActionType == "EnchantCast" && selected.Model.SpellType is "Blade" or "Shield" or "Aura" or "Global" or "Cleanse" or "Reshuffle" &&
             selected.TargetRole == W101CombatControlRole.Self && decision.TargetSlot == player.BattleSlot)
             target = facts.Player.SubjectId;
         else if (decision.ActionType == "EmergencyHeal" && selected.TargetRole == W101CombatControlRole.Self &&
@@ -168,10 +168,10 @@ internal static class W101CombatPlanning
             target = facts.Player.SubjectId;
         else if (decision.ActionType == "BuffSetup")
         {
-            if (selected.Model.SpellType is "Blade" or "Shield" && selected.TargetRole == W101CombatControlRole.Self &&
-                decision.TargetSlot == player.BattleSlot)
+            if (selected.Model.SpellType is "Blade" or "Shield" or "Aura" or "Global" or "Cleanse" or "Reshuffle" &&
+                selected.TargetRole == W101CombatControlRole.Self && decision.TargetSlot == player.BattleSlot)
                 target = facts.Player.SubjectId;
-            else if (selected.Model.SpellType == "Trap" && selected.TargetRole == W101CombatControlRole.Enemy)
+            else if (selected.Model.SpellType is "Trap" or "Pierce" && selected.TargetRole == W101CombatControlRole.Enemy)
                 enemySlots.TryGetValue(decision.TargetSlot, out target);
         }
 
@@ -209,12 +209,15 @@ internal static class W101CombatPlanning
                         model.HealAmount == 0,
             "Heal" => card.TargetRole == W101CombatControlRole.Self &&
                       double.IsFinite(model.HealAmount) && model.HealAmount > 0 && model.BaseDamage == 0,
-            "Blade" or "Shield" => card.TargetRole == W101CombatControlRole.Self &&
-                                   double.IsFinite(model.BuffPercent) && model.BuffPercent > 0,
-            "Trap" => card.TargetRole == W101CombatControlRole.Enemy &&
-                      ((double.IsFinite(model.BuffPercent) && model.BuffPercent > 0) ||
-                       (double.IsFinite(model.TrapPercent) && model.TrapPercent > 0) ||
-                       model.Name.Contains("Prism", StringComparison.OrdinalIgnoreCase)),
+            "Blade" or "Shield" or "Aura" or "Global" => card.TargetRole == W101CombatControlRole.Self &&
+                                                       double.IsFinite(model.BuffPercent) && model.BuffPercent > 0,
+            "Cleanse" or "Reshuffle" => card.TargetRole == W101CombatControlRole.Self,
+            "Trap" or "Pierce" => card.TargetRole == W101CombatControlRole.Enemy &&
+                                  ((double.IsFinite(model.BuffPercent) && model.BuffPercent > 0) ||
+                                   (double.IsFinite(model.TrapPercent) && model.TrapPercent > 0) ||
+                                   (double.IsFinite(model.PiercePercent) && model.PiercePercent > 0) ||
+                                   model.Name.Contains("Prism", StringComparison.OrdinalIgnoreCase) ||
+                                   model.Name.Contains("Pierce", StringComparison.OrdinalIgnoreCase)),
             "Enchant" => (double.IsFinite(model.BaseDamage) && model.BaseDamage > 0) ||
                          (double.IsFinite(model.BuffPercent) && model.BuffPercent > 0),
             _ => false,

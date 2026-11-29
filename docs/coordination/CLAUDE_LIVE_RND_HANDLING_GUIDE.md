@@ -10,7 +10,7 @@ registers a claim for it (`docs/coordination/claims.json` has none yet).
   W101 client session; the wizard is in Idle. That is a hand-over of the role. It names no operation, no duration and no stop condition.
 - **Standing rules that still apply (both governing documents agree):** one input owner, cancellation, user takeover, cleanup
   verification, bounded work, evidence-backed outcomes, never interrupt the owner's play, installed game files read-only, no unattended
-  background mutation (`AGENTS.md` "Runtime boundaries"; `docs/OWNER_CLIENT_AUTHORIZATION_20261123.md` "What still stands").
+  background mutation (`AGENTS.md` "Runtime boundaries"; superseded 2026-11-28 policy: live authority is user/environment-configured with `Observe/Play` orthogonal to `SAFE/NORMAL`, preserving provenance of `docs/OWNER_CLIENT_AUTHORIZATION_20261123.md`).
 - **Red lines (owner, 2026-11-23):** no coordinate-injection teleport, no speed hack, no fly hack, nothing the server would flag. Every
   proposed client mutation is classified client-local or server-authoritative first; movement, speed and coordinates are server-authoritative.
 - **Unreconciled conflict:** `AGENTS.md` still carries the broader 2026-11-10 restrictions (UI-only default, network manipulation

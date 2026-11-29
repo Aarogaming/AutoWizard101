@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "game_id": "w101",
+  "pack_revision": "w101-v1.0.0",
+  "inherits_skills": [
+    "skill.locomotion.wasd3d",
+    "skill.hud.ocr_prompts",
+    "skill.hud.bar_gauges",
+    "skill.ui.slot_grid",
+    "skill.audio.wasapi_splash"
+  ],
+  "provides_data": {
+    "vital.health_ratio": {
+      "kind": "bar_gauge",
+      "roi_key": "hud.health",
+      "orientation": "vertical"
+    },
+    "vital.mana_ratio": {
+      "kind": "bar_gauge",
+      "roi_key": "hud.mana",
+      "orientation": "vertical"
+    },
+    "vital.energy_ratio": {
+      "kind": "bar_gauge",
+      "roi_key": "fishing.energyOrb",
+      "orientation": "vertical"
+    },
+    "hud.prompt_text": {
+      "kind": "ocr_region",
+      "roi_key": "hud.interactionPrompt"
+    },
+    "quest.objective": {
+      "kind": "ocr_region",
+      "roi_key": "hud.questObjective"
+    }
+  },
+  "requires_functions": {
+    "MoveForward": {
+      "trigger": { "Key": 87 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": ["w101.travel", "w101.autopilot"]
+    },
+    "Interact": {
+      "trigger": { "Key": 88 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": ["w101.interact", "w101.autopilot"]
+    },
+    "CastOrCatch": {
+      "trigger": { "Key": 32 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": ["w101.fishing"]
+    },
+    "DismissModal": {
+      "trigger": { "Key": 27 },
+      "revision": 1,
+      "status": "Verified",
+      "provenance": "ManualSeed",
+      "dependent_cards": ["w101.crown-guard"]
+    }
+  },
+  "skeleton_slots": {
+    "ToggleSpellbook": {
+      "slot_kind": "control_binding",
+      "status": "Verified",
+      "active_revision": 1,
+      "active_trigger": { "Key": 80 },
+      "provenance": "ManualSeed",
+      "dependent_cards": ["w101.spellbook"]
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "layout_id": "minecraft-desktop-hud-v1",
+  "health_max": [1, 20],
+  "pose_gain": 1.0,
+  "pose_deadband": 0.05,
+  "yaw_deg": [-180.0, 180.0]
+}

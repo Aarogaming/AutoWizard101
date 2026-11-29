@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, "maelstrom/*" ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, "maelstrom/*" ]
   workflow_dispatch:
 
 jobs:
@@ -27,6 +27,9 @@ jobs:
 
       - name: Test
         run: dotnet test ProjectMaelstrom/ProjectMaelstrom.sln -c Debug --no-build --verbosity normal
+
+      - name: Installer tests
+        run: dotnet test Installer.Tests/Installer.Tests.csproj -c Debug --verbosity normal
 
       - name: Toolkit selftest
         run: dotnet run --project MaelstromToolkit/MaelstromToolkit.csproj -- selftest

@@ -22,15 +22,31 @@ from pathlib import Path
 
 def score(samples: list[dict]) -> dict:
     """Per-class tp/fp/fn + precision/recall/f1, abstentions and macro averages."""
+    return _score_internal(samples, allow_unlabeled=False)
+
+
+def score_with_unlabeled(samples: list[dict]) -> dict:
+    """Score labeled samples while explicitly reporting unlabeled samples as `unscored`."""
+    return _score_internal(samples, allow_unlabeled=True)
+
+
+def _score_internal(samples: list[dict], *, allow_unlabeled: bool) -> dict:
     classes: dict[str, dict[str, int]] = {}
     abstained = 0
+    unscored = 0
+    scored_count = 0
     for sample in samples:
         expected = sample.get("expected")
         predicted = sample.get("predicted")
         if expected is None:
-            raise ValueError(
-                "Sample missing golden label: " + json.dumps(sample, ensure_ascii=False)
-            )
+            if not allow_unlabeled:
+                raise ValueError(
+                    "Sample missing golden label: "
+                    + json.dumps(sample, ensure_ascii=False)
+                )
+            unscored += 1
+            continue
+        scored_count += 1
         if predicted is None:
             abstained += 1
         for label in {expected, predicted} - {None}:
@@ -65,8 +81,12 @@ def score(samples: list[dict]) -> dict:
         c["precision"] for c in per_class.values() if c["precision"] is not None
     ]
     recalls = [c["recall"] for c in per_class.values() if c["recall"] is not None]
+    total = len(samples)
     return {
-        "samples": len(samples),
+        "samples": total,
+        "scored": scored_count,
+        "unscored": unscored,
+        "labeled_coverage": (scored_count / total) if total else None,
         "abstained": abstained,
         "classes": per_class,
         "macro_precision": (sum(precisions) / len(precisions) if precisions else None),
@@ -92,13 +112,21 @@ def main() -> int:
     parser.add_argument(
         "samples", help="JSON array or JSONL of {id, expected, predicted} samples"
     )
+    parser.add_argument(
+        "--allow-unlabeled",
+        action="store_true",
+        help="Count samples missing golden labels as unscored rather than failing",
+    )
     args = parser.parse_args()
     path = Path(args.samples)
     if not path.is_file():
         print("ERROR: samples file not found: " + str(path), file=sys.stderr)
         return 2
     try:
-        result = score(load_samples(path))
+        samples = load_samples(path)
+        result = (
+            score_with_unlabeled(samples) if args.allow_unlabeled else score(samples)
+        )
     except (ValueError, json.JSONDecodeError) as error:
         print("ERROR: invalid samples: " + str(error), file=sys.stderr)
         return 2
