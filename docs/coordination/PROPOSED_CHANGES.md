@@ -149,7 +149,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-PLC-01 — Glass-Box PLC Card & Steward Contract**
 - Layer: cards / UI / scheduler. Extends `JobDeck.cs`, `JobDeckForm.cs`, `AdapterSkeletonForm.cs`, `OperationScheduler.cs`, `games/*/decks.json`.
-- Intent: guarantee every Job Card is composed strictly of 5 user-inspectable, user-editable PLC primitives (Contacts/Preconditions, Coils/Verified Actions or SubDecks, Timers/Watchdogs, Interlocks/Lease, Post-Condition Verify), with Steward 5W1H+BDA receipts explaining the exact blocked contact or committed delta.
+- Intent: guarantee every Job Card is composed strictly of 5 user-inspectable, user-editable PLC primitives (Contacts/Preconditions, Coils/Verified Actions or SubDecks, Timers/Watchdogs, Interlocks/Lease, Post-Condition Verify), with Steward 5W1H+BDA receipts explaining the exact blocked contact or committed delta. Supports two-stage verification for macro/city-builder games (*Tropico*): immediate action post-condition (UI closed / resource deducted) before releasing `GameInputLease`, plus delayed-horizon KPI tracking (`MeterROI`/`OcrROI` trend over N minutes).
 - Evidence gate: UI rung editor dry-runs any user-edited card against a recorded frame/trace and surfaces exact blocked-contact diagnostics.
 - Duplication: extends `JobDeckForm` and `SubDeckOperation`; must not introduce opaque hardcoded routines.
 - Status: proposed.
@@ -212,7 +212,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-RUST-UI-01 — strangler-fig Rust Studio IDE & Overlay (`crates/maelstrom-ide`)**
 - Layer: H2M UI / host consolidation. Extends `crates/maelstrom-ide` (`eframe` + `egui` + `egui_tiles`) to replace WinForms (`MaelstromHomeForm`, `AdapterSkeletonForm`, `OverlayHudForm`).
-- Intent: build a 4-zone dockable Studio IDE (Workspace tree over `games/*/`, live 60 FPS capture + `MaelstromRoiSpec` pinning viewport, sensor/telemetry/policy inspector, and `5W1H+BDA` log + `JobDeck` console) plus a transparent click-through HUD overlay. Phase 1 connects to existing `JobDeckHost` over named pipes (`interprocess`); Phase 2–3 consolidate `OperationScheduler`, `GameAdapterRegistry`, and `MaelstromDataHub` into Rust and retire WinForms.
+- Intent: build a 4-zone dockable Studio IDE (Workspace tree over `games/*/`, live 60 FPS capture + `MaelstromRoiSpec` pinning viewport, sensor/telemetry/policy inspector, and `BizHawk TAStudio`-style `InputRoll` frame-indexed replay scrubber + `5W1H+BDA` log / `JobDeck` console) plus a `Blish HUD`-inspired transparent click-through Debug/Telemetry HUD overlay and `MaaFramework`-style priority-ordered capture/input fallback matrix per workspace. Phase 1 connects to existing `JobDeckHost` over named pipes (`interprocess`); Phase 2–3 consolidate `OperationScheduler`, `GameAdapterRegistry`, and `MaelstromDataHub` into Rust and retire WinForms.
 - Evidence gate: Studio shell parity with `AdapterSkeletonForm` ROI/sensor pinning and `JobDeck` command dispatch; C#/Rust parity tests pass before retiring `ProjectMaelstrom.exe`.
 - Duplication: supersedes WinForms UI iteratively without duplicating `OperationScheduler` or `GameInputLease` while Phase 1 is active.
 - Status: proposed (`eframe`/`egui_tiles` already in `crates/maelstrom-ide/Cargo.toml`).
@@ -228,7 +228,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-STEER-01 — filtered discrete-time controller behind `SteeringCommand`**
 - Layer: steering. Extends `MaelstromNavigation/src/steering.rs` pure-pursuit geometry; keeps `{ forward, turn, speed }` contract.
-- Intent: add a stateless filtered controller for the geometric error. Candidate dependency `discrete_pid` 0.3.0 (approval required).
+- Intent: add a stateless filtered controller for the geometric error, plus a `kinematic_profile` (`holonomic` vs `turn_radius` with `min_turn_radius` and `requires_forward_throttle` for non-holonomic avatars/vehicles like *The Isle*). Candidate dependency `discrete_pid` 0.3.0 (approval required).
 - Topology: D-term low-pass via `filter_tc`, output clamping via `output_min`/`output_max`, strict causal integrator. Derivative-on-measurement is correct for discrete waypoint hops but wrong for a continuously sliding pure-pursuit target; choose per setpoint continuity.
 - Evidence gate: synthetic step/jitter replay plus paired-trace comparison against committed pure pursuit; no claim of bit-for-bit determinism until a replay harness proves it.
 - Duplication: existing `PurePursuit` already has lookahead and ~4.5° deadband; extend, do not replace.

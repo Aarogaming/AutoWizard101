@@ -69,17 +69,21 @@ The following pieces are already committed on `maelstrom/rust-architecture-v1` (
 
 ---
 
-## 4. Target Game Rollout Order & Network Diagnostics Boundary
+## 4. Target Game Training Curriculum, Rollout Order & Boundaries
 
-1. **Least → Most Restriction**:
-   1. Desktop & Godot (`DodgeTheCreeps`) — zero anti-cheat, `fit-aspect` + `PROP-UI-TX-01`.
-   2. *Minecraft* (single-player/local) — `minecraft-gui` scaling, `RelativeMouse` 3D servo + `AbsoluteCursor` inventory switching, `PROP-DRIVE-01`.
-   3. *Skyrim* / *Fallout: New Vegas* (single-player Creation Engine) — modal menu/barter/dialogue crossover + cell/worldspace routing.
-   4. *Wizard101* — scoped read-only client exception under single-owner lease.
-   5. Anti-cheat-gated titles (e.g., *Combat Arms*) — last, strictly external UI-only screen/audio observation + OS input; never memory tampering or anti-cheat evasion.
-2. **Network Observability Boundary**:
+1. **5-Tier Training Curriculum (Single-Player / Local / Resettable First)**:
+   1. **Micro-Benchmarks — Desktop & Godot (`DodgeTheCreeps`)**: zero anti-cheat, instant reset, `fit-aspect` scaling, `AbsoluteCursor`, hybrid UIA + OCR.
+   2. **3D Steering & Ground-Truth Oracle — *Minecraft Bedrock* (Local BDS)**: `minecraft-gui` scaling, `RelativeMouse` 3D servo + `AbsoluteCursor` inventory, `PROP-DRIVE-01` optical-flow stagnation, local server oracle.
+   3. **Macro UI & Delayed-Causal Strategy — *Tropico 6* (or *Factorio*/*RimWorld*)**: zero avatar steering; camera panning, nested `PROP-UI-TX-01` modal dialogs, dense `OcrROI` tables, Tier-3 VLM planning, and **two-stage verification** (immediate placement post-condition vs delayed macro KPI trend).
+   4. **Open-World Hybrid — *Skyrim* / *Fallout: New Vegas***: offline Creation Engine with console-command state resets (`coc`, `tgm`, `tai`), 3D navmeshes, `ByteTrack` moving targets, dialogue/barter menus.
+   5. **Minimal-HUD Unstructured Survival — *The Long Dark* / *Subnautica* (Safe Offline Proxy for *The Isle*)**: no minimap, heavy foliage/fog occlusion, `AudioCue` reflexes, and non-holonomic `turn_radius` steering (`PROP-STEER-01`) without anti-cheat risk.
+   6. **Scoped Legacy & High-Restriction Targets**: *Wizard101* (scoped read-only client exception under single-owner lease), then anti-cheat-gated titles (*Combat Arms*, *The Isle* private/no-anticheat only) last and strictly via external UI-only observation + OS input.
+2. **Do-Not-Test Guardrails**:
+   - **Never test on live/official kernel anti-cheat servers** (Vanguard, EAC, BattlEye, Ricochet) or always-online live-service games outside the scoped W101 exception.
+   - Avoid overlay/DXGI-hostile clients and pure-RNG zero-feedback loops during primitive training.
+3. **Network Observability Boundary**:
    - ARP spoofing, MITM traffic rewriting, credential harvesting, and packet injection/replay are **excluded**.
-   - Passive, read-only capture decoding (`Wireshark`/`Npcap` offline captures, declarative binary schemas via `Kaitai Struct`) is permitted strictly for offline research or owner-scoped zero-injection diagnostics (`PROP-ORACLE-01`).
+   - Passive, read-only capture decoding (`Wireshark`/`Npcap` offline captures, declarative binary schemas via `Kaitai Struct`) and passive standard shared-memory telemetry (e.g., **MumbleLink** when natively exposed) are permitted strictly for offline research or owner-scoped zero-injection diagnostics (`PROP-ORACLE-01`).
 
 ---
 
