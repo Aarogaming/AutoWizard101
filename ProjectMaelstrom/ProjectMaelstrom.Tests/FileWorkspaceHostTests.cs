@@ -11,6 +11,37 @@ public sealed class FileWorkspaceHostTests
     [Theory]
     [InlineData("desktop", "document", "draft.txt", "saved.txt")]
     [InlineData("audio-editor", "waveform", "clip.pcm", "exported.pcm")]
+    public async Task ExistingOutputCannotProveANewInvocation(string game, string producer, string source, string output)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var anchors = new ContextAnchorRegistry();
+            var pack = Path.Combine(root.FullName, "pack");
+            var declarations = new MaelstromCapabilityRegistry();
+            foreach (var reader in new[] { "disk", producer })
+                declarations.RegisterFactReader(game, reader, (_, _, _) => throw new InvalidOperationException());
+            OnboardingRegistry.SavePack(pack, game, anchors, declarations);
+            byte[] oldOutput = [0, 1, 2, 3];
+            await File.WriteAllBytesAsync(Path.Combine(root.FullName, source), [4, 5]);
+            await File.WriteAllBytesAsync(Path.Combine(root.FullName, output), oldOutput);
+            await using var scheduler = new OperationScheduler(root.FullName, Path.Combine(root.FullName, "locks"));
+            await using var host = new JobDeckHost(root.FullName, scheduler, fileAdapter: new(root.FullName, game, pack));
+            var initial = host.Deck.State;
+            var card = initial.Deck.Cards.Single();
+            var request = new JobDeckRequest("step-card", JsonSerializer.SerializeToElement(new { cardId = card.Id, revision = initial.Revision }), Guid.NewGuid().ToString("N"));
+            var reply = await JobDeckWire.CallAsync(root.FullName, JsonSerializer.SerializeToUtf8Bytes(request, JobDeckRules.Json));
+            Assert.True(reply.GetProperty("ok").GetBoolean());
+            await host.Deck.DrainAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Empty(OperationScheduler.History(root.FullName));
+            Assert.Equal(oldOutput, await File.ReadAllBytesAsync(Path.Combine(root.FullName, output)));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("desktop", "document", "draft.txt", "saved.txt")]
+    [InlineData("audio-editor", "waveform", "clip.pcm", "exported.pcm")]
     public async Task FreshHostLoadsPackAndRunsOneCard(string game, string producer, string source, string output)
     {
         var root = Directory.CreateTempSubdirectory();
