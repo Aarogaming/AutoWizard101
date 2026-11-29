@@ -23,6 +23,10 @@ internal sealed class MaelstromHomeForm : Form
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(680, 0) };
     private readonly Button _open = new() { Text = "Open Game Pack Workshop", AutoSize = true, Padding = new Padding(16, 10, 16, 10) };
     private readonly Button _hudToggle = new() { Text = "Show live DataHub HUD", AutoSize = true, Padding = new Padding(8) };
+    private readonly Button _recordToggle = new() { Text = "Start Analysis Recording", AutoSize = true, Padding = new Padding(8) };
+    private readonly Button _lifecycleBtn = new() { Text = "Check Host Lifecycle", AutoSize = true, Padding = new Padding(8) };
+    private readonly MaelstromHostLifecycle _lifecycle = new([new W101LifecycleAdapter()]);
+    private MaelstromSessionRecorder? _activeRecorder;
 
     public MaelstromHomeForm()
     {
@@ -112,6 +116,10 @@ internal sealed class MaelstromHomeForm : Form
         var hubDiag = new Button { Text = "Inspect DataHub telemetry", AutoSize = true, Padding = new Padding(8) };
         hubDiag.Click += (_, _) => MessageBox.Show(this, BuildDataHubDiagnosticsText(), "Maelstrom DataHub Telemetry", MessageBoxButtons.OK, MessageBoxIcon.Information);
         body.Controls.Add(hubDiag);
+        _recordToggle.Click += (_, _) => ToggleAnalysisRecording();
+        body.Controls.Add(_recordToggle);
+        _lifecycleBtn.Click += (_, _) => RefreshLifecycleStatus();
+        body.Controls.Add(_lifecycleBtn);
         if (ToolIntegrationService.FindWorkspace(AppContext.BaseDirectory) != null)
         {
             var tools = new Button { Text = "Development tools", AutoSize = true, Padding = new Padding(8) };
@@ -163,6 +171,40 @@ internal sealed class MaelstromHomeForm : Form
     internal MaelstromDataHubObservationPump ObservationPump => _observationPump;
     internal bool IsDataHubHudVisible => _dataHubHud is { IsDisposed: false, Visible: true };
     internal bool IsHudAutoPolling => _hudPollTimer.Enabled;
+    internal bool IsAnalysisRecording => _activeRecorder is not null;
+
+    internal string? ToggleAnalysisRecording(string? customPath = null)
+    {
+        if (_activeRecorder is not null)
+        {
+            _dataHub.AttachSessionRecorder(null);
+            _activeRecorder = null;
+            _recordToggle.Text = "Start Analysis Recording";
+            _status.Text = "Analysis recording stopped.";
+            return null;
+        }
+
+        string path = string.IsNullOrWhiteSpace(customPath)
+            ? Path.Combine(
+                WorkshopHost.DataRoot(AppContext.BaseDirectory),
+                "recordings",
+                $"live-analysis-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.jsonl")
+            : Path.GetFullPath(customPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var recorder = new MaelstromSessionRecorder(path);
+        _dataHub.AttachSessionRecorder(recorder);
+        _activeRecorder = recorder;
+        _recordToggle.Text = "Stop Analysis Recording";
+        _status.Text = $"Recording read-only analysis to {Path.GetFileName(path)}";
+        return path;
+    }
+
+    internal HostLifecycleSnapshot RefreshLifecycleStatus()
+    {
+        var snap = _lifecycle.Tick();
+        _status.Text = MaelstromTrayController.FormatStatus(snap);
+        return snap;
+    }
 
     internal bool PollTelemetryForHud()
     {

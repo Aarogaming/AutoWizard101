@@ -66,9 +66,14 @@ internal static class ProgramHarnessRouter
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             return true;
         }
-        if (args[0] is "--deck-api" or "--deck-host" or "--render-job-deck" or "--render-card-workshop" or "--force-card" or "--deck-overlay")
+        if (args[0] is "--help" or "-h")
         {
-            if (args[0] is "--deck-host" or "--force-card" or "--deck-overlay") Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Console.WriteLine(MaelstromCli.FormatQuickHelp());
+            return true;
+        }
+        if (args[0] is "--deck-api" or "--deck-host" or "--deck-tray" or "--render-job-deck" or "--render-card-workshop" or "--force-card" or "--deck-overlay")
+        {
+            if (args[0] is "--deck-host" or "--deck-tray" or "--force-card" or "--deck-overlay") Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             try { RunDeckCommandAsync(args).GetAwaiter().GetResult(); }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             return true;
@@ -1195,6 +1200,12 @@ internal static class ProgramHarnessRouter
             }
             using var bitmap = new Bitmap(surface.Width, surface.Height); surface.DrawToBitmap(bitmap, new Rectangle(Point.Empty, surface.Size)); bitmap.Save(args[2]);
             SynchronizationContext.SetSynchronizationContext(null);
+            return;
+        }
+        if (args[0] == "--deck-tray")
+        {
+            if (args.Length != 3) throw new ArgumentException("--deck-tray <data-root> <stop-file>");
+            MaelstromTrayApplicationContext.Run(args[1], args[2]);
             return;
         }
         if (args.Length != 3) throw new ArgumentException("--deck-host <data-root> <stop-file>");

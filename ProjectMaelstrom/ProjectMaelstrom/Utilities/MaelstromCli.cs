@@ -9,6 +9,7 @@ internal sealed record MaelstromCliOptions(string Command, string Output, string
     bool ModuleActions = false, string? NavigationKey = null, int PulseMs = 0, string CycleMode = "round-trip", W101VisitPolicy? VisitPolicy = null, bool IncludePoseContext = false, int WaypointDistance = 0, bool FeedbackWaypoint = false, bool AssistedHold = false, bool WalkUntilLoading = false, string? UntilInteraction = null, bool IncludeResourceContext = false, bool IncludeDanceEntryContext = false, double? HeadingRadians = null, int MovingPoseSeconds = 0, bool SafeMode = false, string? CaptureSession = null, string? PromptTitle = null, bool RecoverQuestRead = false, bool CaptureConjuration = false, string? ConjurationMatchProfile = null, bool ConjurationPlayAll = false, bool ConjurationQuickRefill = false, bool CapturePotionMotion = false, bool PotionMotionOneDrag = false, bool PotionMotionPlayAll = false, bool CaptureDuelingDiego = false, string? StreamDir = null, string? LogJsonl = null)
 {
     internal bool AutoAttachW101 { get; init; }
+    internal string? RecordPath { get; init; }
     internal string? PrimitiveAction { get; init; }
     internal int? ConjurationStopLevel { get; init; }
     internal bool NoLimit { get; init; }
@@ -34,7 +35,30 @@ internal sealed record MaelstromCliRuntime(Func<IReadOnlyList<GameWindow>> Windo
 internal static class MaelstromCli
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-    private static readonly string[] Commands = ["help", "windows", "status", "patch-history", "recover-input", "wizwalker-check", "wizwalker-watch", "ui-tree-watch", "module-observe", "character-inspect", "character-roster", "character-enter", "character-verify", "character-frame", "character-home", "world-gate-inspect", "world-gate-close", "world-gate-travel-current", "travel-card", "idle-cycle", "navigation-probe", "navigation-visit", "quest-conversation", "quest-journal", "manual-capture", "facts-watch", "facts-subscribe", "interact-once", "fairgrounds-visit", "primitive", "mcp"];
+    private static readonly string[] Commands = ["help", "windows", "status", "patch-history", "recover-input", "wizwalker-check", "wizwalker-watch", "ui-tree-watch", "module-observe", "character-inspect", "character-roster", "character-enter", "character-verify", "character-frame", "character-home", "world-gate-inspect", "world-gate-close", "world-gate-travel-current", "travel-card", "idle-cycle", "navigation-probe", "navigation-visit", "quest-conversation", "quest-journal", "manual-capture", "facts-watch", "facts-subscribe", "interact-once", "fairgrounds-visit", "primitive", "mcp", "lifecycle", "record-start", "record-stop", "preflight"];
+
+    internal static string FormatQuickHelp() =>
+        """
+        Maelstrom CLI & Host Entrypoints
+        ================================
+        Host & Tray Modes (Interactive Desktop, no Windows Task Scheduler):
+          --deck-tray <data-root> <stop-file>     Single-owner taskbar tray host (status, recording, Spellbook, stop)
+          --deck-host <data-root> <stop-file>     Headless single-owner deck host pipe server
+          --deck-api <data-root> <req.json> <out.json>   Send raw JSON command to running deck host
+
+        Ergonomic CLI Commands (--output is optional; prints to stdout when omitted):
+          --cli help [--output <new.json>]        Show this help (or write full JSON reference)
+          --cli preflight [--workspace <repo>]    Run offline calibration, FFI, and OCR preflight checks
+          --cli lifecycle [--data-root <dir>]     Query running deck host lifecycle & attached client status
+          --cli record-start [--record-path <jsonl>] [--data-root <dir>]  Start sanitized live-analysis recording
+          --cli record-stop [--data-root <dir>]   Stop live-analysis recording
+
+        Observation & Bounded Automation Commands (require --output <new-report.json>):
+          --cli windows | status | patch-history | recover-input
+          --cli wizwalker-check | wizwalker-watch | ui-tree-watch | facts-watch | facts-subscribe
+          --cli character-inspect | character-roster | character-enter | character-verify
+          --cli quest-journal | quest-conversation | manual-capture | fairgrounds-visit | primitive | mcp
+        """;
 
     internal static MaelstromCliOptions Parse(string[] args, string defaultDataRoot)
     {
@@ -273,14 +297,17 @@ internal static class MaelstromCli
                 if (enabled) throw new ArgumentException("Duplicate opt-in.");
                 enabled = true; continue;
             }
-            if (name is not ("--output" or "--prompt" or "--action" or "--data-root" or "--workspace" or "--window" or "--process-id" or "--started-utc-ticks" or "--stop-file" or "--duration-seconds" or "--selection" or "--key" or "--pulse-ms" or "--cycle-mode" or "--idle-retries" or "--resume-after-quiet" or "--quiet-seconds" or "--waypoint-distance" or "--activate-when-quiet" or "--feedback-waypoint" or "--assisted-hold" or "--walk-until-loading" or "--until-interaction" or "--heading-radians" or "--moving-pose-seconds" or "--stream-dir" or "--log-jsonl") ||
+            if (name is not ("--output" or "--record-path" or "--prompt" or "--action" or "--data-root" or "--workspace" or "--window" or "--process-id" or "--started-utc-ticks" or "--stop-file" or "--duration-seconds" or "--selection" or "--key" or "--pulse-ms" or "--cycle-mode" or "--idle-retries" or "--resume-after-quiet" or "--quiet-seconds" or "--waypoint-distance" or "--activate-when-quiet" or "--feedback-waypoint" or "--assisted-hold" or "--walk-until-loading" or "--until-interaction" or "--heading-radians" or "--moving-pose-seconds" or "--stream-dir" or "--log-jsonl") ||
                 i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal) || !values.TryAdd(name, args[++i]))
                 throw new ArgumentException("Unknown, duplicate or incomplete command option.");
         }
 
         string Required(string name) => values.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value)
             ? value : throw new ArgumentException($"Missing {name}.");
-        var output = Path.GetFullPath(Required("--output"));
+        bool optionalOutput = command is "help" or "lifecycle" or "record-start" or "record-stop" or "preflight";
+        var output = values.TryGetValue("--output", out var outVal) && !string.IsNullOrWhiteSpace(outVal)
+            ? Path.GetFullPath(outVal)
+            : optionalOutput ? string.Empty : throw new ArgumentException("Missing --output.");
         if (conjurationMatchProfile is not null && !captureConjuration && playGame != W101FairgroundsGame.Conjuration ||
             (conjurationPlayAll || conjurationQuickRefill) && conjurationMatchProfile is null)
             throw new ArgumentException("Conjuration play requires --capture-conjuration and a match profile.");
@@ -330,9 +357,19 @@ internal static class MaelstromCli
                 return new(command, output, root, Workspace: subWorkspace, StopFile: subStop, DurationSeconds: subDuration,
                     StreamDir: subStreamDir, LogJsonl: subLogJsonl);
             }
-            if (enabled || uiEnabled || questContext || questActions || combatContext || moduleActions || values.Keys.Any(k => k is not ("--output" or "--data-root")))
+            if (enabled || uiEnabled || questContext || questActions || combatContext || moduleActions ||
+                values.Keys.Any(k => k is not ("--output" or "--data-root") &&
+                    !(command == "preflight" && k == "--workspace") &&
+                    !(command == "record-start" && k == "--record-path")))
                 throw new ArgumentException("This read-only command does not accept client-control options.");
-            return new(command, output, root);
+            return new(
+                command,
+                output,
+                root,
+                Workspace: values.TryGetValue("--workspace", out var roWs) && !string.IsNullOrWhiteSpace(roWs) ? Path.GetFullPath(roWs) : null)
+            {
+                RecordPath = values.TryGetValue("--record-path", out var roRp) && !string.IsNullOrWhiteSpace(roRp) ? Path.GetFullPath(roRp) : null,
+            };
         }
 
         if (!enabled) throw new ArgumentException("This check requires --enable-client-observation each time.");
@@ -463,6 +500,7 @@ internal static class MaelstromCli
         return new(command, output, root, workspace, handle, pid, ticks, stop, duration, questContext, selection, questActions, combatContext, moduleActions, navigationKey, pulseMs, cycleMode, visitPolicy, poseContext, waypointDistance, feedbackWaypoint, assistedHold, walkUntilLoading, untilInteraction, resourceContext, danceEntryContext, headingRadians, movingPoseSeconds, safeMode, captureSession, prompt, recoverQuestRead, captureConjuration, conjurationMatchProfile, conjurationPlayAll, conjurationQuickRefill, capturePotionMotion, potionMotionOneDrag, potionMotionPlayAll, captureDuelingDiego)
         {
             AutoAttachW101 = autoAttach,
+            RecordPath = values.TryGetValue("--record-path", out var rp) && !string.IsNullOrWhiteSpace(rp) ? Path.GetFullPath(rp) : null,
             PrimitiveAction = primitiveAction,
             ConjurationStopLevel = conjurationStopLevel,
             NoLimit = noLimit,
@@ -488,13 +526,43 @@ internal static class MaelstromCli
             var options = Parse(args, defaultDataRoot ?? WorkshopHost.DataRoot(AppContext.BaseDirectory));
             var patchInstall = options.Command == "patch-history" ? W101PatchHistory.FindInstall() : null;
             if (patchInstall is not null) W101PatchHistory.RequireExternalOutput(patchInstall, options.Output);
-            // Reserve the result before doing anything. Never overwrite user data or a prior report.
-            output = new FileStream(options.Output, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+            // Reserve the result before doing anything when --output is given. Never overwrite user data or a prior report.
+            if (!string.IsNullOrWhiteSpace(options.Output))
+                output = new FileStream(options.Output, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
             runtime ??= new(GameWindows.List, CheckAsync, WinAPI.GetForegroundWindow);
             object result;
             int exit = 0;
 
-            if (options.Command == "recover-input")
+            if (options.Command == "help" && string.IsNullOrWhiteSpace(options.Output))
+            {
+                Console.WriteLine(FormatQuickHelp());
+                return 0;
+            }
+            if (options.Command == "preflight")
+            {
+                var report = W101LiveQualificationHarness.RunPreflight(options.Workspace ?? AppContext.BaseDirectory);
+                result = new { schemaVersion = 1, command = options.Command, report };
+                exit = report.ReadyForLiveQualification ? 0 : 2;
+            }
+            else if (options.Command is "lifecycle" or "record-start" or "record-stop")
+            {
+                string deckCommand = options.Command == "lifecycle" ? "lifecycle" : "record-session";
+                object deckArgs = options.Command switch
+                {
+                    "record-start" => new
+                    {
+                        path = options.RecordPath ?? Path.Combine(
+                            options.DataRoot, "recordings", $"live-analysis-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.jsonl"),
+                    },
+                    "record-stop" => new { path = (string?)null },
+                    _ => new { },
+                };
+                var reqBytes = JsonSerializer.SerializeToUtf8Bytes(new { command = deckCommand, arguments = deckArgs }, JobDeckRules.Json);
+                var reply = await Maelstrom.DeckApi.JobDeckWire.CallAsync(options.DataRoot, reqBytes, token).ConfigureAwait(false);
+                result = new { schemaVersion = 1, command = options.Command, reply };
+                exit = reply.TryGetProperty("ok", out var okEl) && okEl.GetBoolean() ? 0 : 2;
+            }
+            else if (options.Command == "recover-input")
             {
                 var recovery = await CliInputRecovery.RunAsync(token).ConfigureAwait(false);
                 result = new { schemaVersion = 1, command = options.Command, recovery };
@@ -691,8 +759,15 @@ internal static class MaelstromCli
                 }
             }
 
-            await JsonSerializer.SerializeAsync(output, result, Json).ConfigureAwait(false);
-            await output.FlushAsync().ConfigureAwait(false);
+            if (output is not null)
+            {
+                await JsonSerializer.SerializeAsync(output, result, Json).ConfigureAwait(false);
+                await output.FlushAsync().ConfigureAwait(false);
+            }
+            else
+            {
+                Console.WriteLine(JsonSerializer.Serialize(result, Json));
+            }
             return exit;
         }
         catch (Exception ex)

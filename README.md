@@ -8,6 +8,7 @@ This is the AutoWizard101 repository; existing code is the starting material.
 ## Start here
 
 - [Worker manual](WORKER_MANUAL.md): one page for agents and contributors: claim, stay in scope, prove, hand back.
+- [Operations guide](docs/OPERATIONS_GUIDE.md): day-to-day tray host (`--deck-tray`), ergonomic CLI (`--cli lifecycle|record-start|record-stop|preflight`), read-only live analysis logging, and offline tuning.
 - [Project organizer](docs/PROJECT_ORGANIZATION.md): current workstreams, ownership and evidence rules.
 - [Workstream board](docs/GAME_WORKSTREAMS.md): legacy projects, minigames and independent background tasks.
 - [Parallel-agent guide](docs/coordination/EXTERNAL_AGENT_GUIDE.md): scoped assignments for Codex, Claude or Gemini; read [AGENTS.md](AGENTS.md) before editing.
@@ -33,7 +34,9 @@ live connection checks do not establish successful autonomous gameplay.
 
 Existing entry points:
 
-- **`Maelstrom.exe`** in a portable release: normal Windows home window with a supervised Workshop and private runtimes. Build with `scripts/build_desktop.ps1`; see [packaging](PACKAGING.md).
+- **`Maelstrom.exe`** in a portable release: normal Windows home window with a supervised Workshop, host lifecycle & analysis recording controls, and private runtimes. Build with `scripts/build_desktop.ps1`; see [packaging](PACKAGING.md).
+- **`Maelstrom.exe --deck-tray <data-root> <stop-file>`**: single-owner taskbar tray host (`MaelstromTrayApplicationContext`) with live lifecycle status, one-click analysis recording, Spellbook access, and emergency stop (no Windows Task Scheduler).
+- **`Maelstrom.exe --cli help` / `--help`**: CLI quick reference (`preflight`, `lifecycle`, `record-start`, `record-stop`, and bounded observation/qualification commands).
 - **`MaelstromSetup.exe`**: per-user installation/update, Windows shortcuts and uninstall registration. Packs and reports are kept during update/uninstall. Build with `scripts/build_installer.ps1 -Payload <portable.zip>`.
 
 - **`Launch Game Pack Workshop.cmd`**: create/edit draft rules, save/reload versions and evaluate offline sessions. [Quick guide](docs/WORKSHOP_USER_GUIDE.md).
