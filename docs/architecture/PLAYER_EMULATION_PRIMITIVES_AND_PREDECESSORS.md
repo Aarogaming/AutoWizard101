@@ -56,7 +56,8 @@ The following pieces are already committed on `maelstrom/rust-architecture-v1` (
 | **Verification & Invariants** | `proptest` (Rust), `Hypothesis` (Python), golden-trace perturbation replay | `PROP-INVARIANT-01`: property-based invariant fuzzing & synthetic frame/latency perturbation replay |
 | **VLM Splitting & Distillation** | `SmolVLA`, `Octo`, `InternVLA-M1` (grounding -> action), `MolmoAct 2`, Action Chunking | `PROP-WATCHDOG-01` + `PROP-NEURAL-VLM-01` (event-triggered card selection only) + `PROP-NEURAL-POLICY-01` (chunked student policies) |
 | **Offline Knowledge Prep** | `Local Deep Research`, `GPT Researcher` (MCP) | `PROP-KNOWLEDGE-INGEST-01`: strictly offline wiki/guide compilation into `games/<id>/` JSON packs (never live) |
-| **Shared-Autonomy & Audio** | `PX4` Offboard/Override, WASAPI spectral cues | `PROP-COPILOT-01` (`Observe` < `CoPilot` < `Play`) + `PROP-AUDIO-REFLEX-01` (100–300 ms pre-visual cues) |
+| **Shared-Autonomy & Audio** | `PX4` Offboard/Override, WASAPI spectral/MFCC sonar | `PROP-COPILOT-01` (`Observe` < `CoPilot` < `Play`) + `PROP-SHADOW-01` (disagreement bookmarking) + `PROP-AUDIO-REFLEX-01` (100–300 ms pre-visual cues) |
+| **Neuroscience, HIL & Hashing** | Minimum-Jerk kinematics, Active Inference, HIL Gremlin, edge-grid pHash | `PROP-EMULATION-01` (MJT trajectories), `PROP-ACTIVE-INF-01` (bounded context-acquisition probes), `PROP-INVARIANT-01` (Live Gremlin), `PROP-STATEHASH-01` (<1 ms off-graph freeze) |
 
 ### Open-Source Triage Rule
 - **Runtime Hot Path**: Keep strictly deterministic (`MaelstromNavigation`, `MaelstromRoiSpec`, classic `PP-OCRv5` via `ort`, Windows OCR/UIA, Kalman/`ByteTrack`, `audio_cue.rs`).

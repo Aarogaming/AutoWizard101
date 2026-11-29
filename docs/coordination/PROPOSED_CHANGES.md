@@ -79,7 +79,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-EMULATION-01 — swappable Actuator Profile for player emulation & cursor-capture mode**
 - Layer: actuation. Extends `DesktopInputActuator` / `SafeInputActuator` (`crates/maelstrom-platform/src/safe_input_actuator.rs`) behind `PROP-ACTUATION-01`.
-- Intent: keep core logic deterministic while isolating environment-sensitive player emulation (Fitts's-law cursor paths, bounded cadence/jitter distributions, machine-speed vs human-paced profiles) and explicit `AbsoluteCursor` vs `RelativeMouse` (pointer-lock detection via cursor-clip/center state) at the actuator boundary.
+- Intent: keep core logic deterministic while isolating environment-sensitive player emulation—specifically **Minimum-Jerk Trajectories (MJT)** (`x(t) = x0 + (xf - x0)(10s^3 - 15s^4 + 6s^5)` with Fitts's-law corrective sub-movements instead of raw Bezier/Perlin curves), bounded cadence/jitter distributions, machine-speed vs human-paced profiles—and explicit `AbsoluteCursor` vs `RelativeMouse` (pointer-lock detection via cursor-clip/center state) at the actuator boundary.
 - Evidence gate: deterministic replay of raw-speed vs human-paced profiles under the same `GameInputLease`; cursor-lock mismatch fails closed instead of spinning 3D camera.
 - Duplication: extends `PROP-ACTUATION-01`; must not create a second input owner or bypass `SchedulerActuationSeam`.
 - Status: proposed.
@@ -119,9 +119,9 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Duplication: extends existing `GameInputLease` and `MaelstromHostLifecycle`; no parallel scheduler.
 - Status: proposed.
 
-**PROP-AUDIO-REFLEX-01 — audio-first anticipatory reflexes**
+**PROP-AUDIO-REFLEX-01 — audio-first anticipatory reflexes ("Sonar")**
 - Layer: perception / reflex. Extends `ProcessAudioCapture.cs` and `crates/maelstrom-core/src/audio_cue.rs`.
-- Intent: detect pre-visual acoustic cues (Minecraft creeper fuse, bow draw, incoming hit, fishing splash) 100–300 ms before visual state changes, feeding `MaelstromDataHub` and `PROP-COPILOT-01` / `PROP-WATCHDOG-01`.
+- Intent: detect pre-visual acoustic cues via per-app WASAPI loopback + short-time FFT/MFCC fingerprinting (Minecraft creeper fuse, bow draw, incoming hit, fishing splash, 360° off-screen threats in *The Isle*/*Skyrim*, and Windows OS error chimes confirming failed clicks) 100–300 ms before visual state changes, feeding `MaelstromDataHub` and `PROP-COPILOT-01` / `PROP-WATCHDOG-01`.
 - Evidence gate: offline WAV fixture precision/recall tests matching existing `GAME_AUDIO_CUES.md` bounds.
 - Duplication: extends `audio_cue.rs`; no microphone or desktop-mix fallback.
 - Status: proposed.
@@ -203,9 +203,9 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Duplication: feeds existing `SteeringCommand` / `PurePursuit`; no separate targeting actuator.
 - Status: proposed.
 
-**PROP-INVARIANT-01 — property-based invariant fuzzing & perturbation replay**
+**PROP-INVARIANT-01 — property-based invariant fuzzing, perturbation replay & Live Gremlin HIL**
 - Layer: verification. Extends `crates/maelstrom-core`, `MaelstromNavigation`, `tools/replay_scorecard.py`, and `--replay-routine`.
-- Intent: use `proptest` (Rust, dev-dependency) and `Hypothesis` (Python) plus synthetic perturbations (dropped frames, brightness shifts, latency spikes) on golden `.jsonl`/routine traces to assert safety and bounds invariants hold before live runs.
+- Intent: combine `proptest` (Rust, dev-dependency) and `Hypothesis` (Python) offline perturbation replay (dropped frames, brightness shifts, latency spikes on golden traces) with a toggleable, **sandbox-only Live Gremlin** I/O middleware (injecting dropped frames, 120 ms input jitter, 25° camera bumps, and synthetic popups during *DodgeTheCreeps*/*Minecraft* runs) to prove `DriveSupervisor` and `CardWatchdog` recover on demand.
 - Evidence gate: invariant properties pass across randomized seeds and perturbed golden traces; dev/test dependencies only.
 - Duplication: complements `PROP-SCORE-01` (advisory scorecard) and `PROP-WATCHDOG-01` (runtime limits).
 - Status: proposed; dev-dependency approval needed if adding `proptest` / `hypothesis`.
@@ -223,6 +223,27 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Evidence gate: zero-allocation kinetic loop benchmarks; versioned schema round-trip parity tests; `rmcp` tool parity against `tools/maelstrom_mcp_server.py`.
 - Duplication: replaces `tools/maelstrom_mcp_server.py` hop once native `rmcp` reaches parity; keeps `local_gate.py` and `wizwalker` isolated.
 - Status: proposed; new Rust crates (`rtrb`, `arc-swap`, `rkyv`, `rmcp`) require owner approval before adding to `Cargo.toml`.
+
+**PROP-SHADOW-01 — AV-style Shadow Mode calibration & disagreement bookmarking**
+- Layer: calibration / replay. Extends `GameInputLease` (`Observe`), `PurePursuit`, `SubDeck` scheduler, and `MaelstromSessionRecorder`.
+- Intent: run perception, `PurePursuit`, and `SubDeck` in silent dry-run while the user plays normally (`Observe` only); compare predicted vs actual user inputs each tick and auto-bookmark disagreement timestamps in the replay for zero-script workspace calibration.
+- Evidence gate: offline replay fixture emits exact disagreement bookmarks when simulated human input diverges from `PurePursuit` or `SubDeck` predictions.
+- Duplication: complements `PROP-DISTILL-01` (record-to-skeleton) and `PROP-COPILOT-01` (live assist) without asserting `Play` input.
+- Status: proposed.
+
+**PROP-ACTIVE-INF-01 — Active Inference surprise-driven context acquisition**
+- Layer: watchdog / recovery. Extends `PROP-WATCHDOG-01` and `PROP-PLC-01`.
+- Intent: treat each Card's expected post-condition as a sensory prediction; when reality violates it (prediction error spikes), execute one bounded, low-cost context-acquisition action (e.g., 15° camera nudge, tooltip hover, scroll) to gather missing evidence before failing or waking Tier-3 VLM (`PROP-NEURAL-VLM-01`).
+- Evidence gate: replay tests showing recovery after missing-tooltip/occluded-target perturbations without unnecessary VLM escalation.
+- Duplication: runs as a bounded pre-escalation probe inside `PROP-WATCHDOG-01`; obeys `GameInputLease` and retry caps.
+- Status: proposed.
+
+**PROP-STATEHASH-01 — sub-millisecond perceptual state-graph discovery**
+- Layer: perception / UI safety. Extends `PROP-UI-TX-01` and `PROP-WATCHDOG-01`.
+- Intent: compute a fast structural perceptual hash (downscaled edge-grid hash) per frame alongside input events to build a directed screen-transition graph (`Hash(A) + Action -> Hash(B)`), detecting unexpected popups, disconnects, or post-patch UI shifts in <1 ms and freezing actuation before watchdog timeouts expire.
+- Evidence gate: <1 ms hash benchmark on 1080p BGRA frames plus replay test freezing actuation immediately on an injected unexpected modal popup.
+- Duplication: fast pre-check feeding `PROP-UI-TX-01` and `PROP-WATCHDOG-01`; does not replace `OcrROI`/`StateROI`.
+- Status: proposed.
 
 ### C2 — Control and perception
 
