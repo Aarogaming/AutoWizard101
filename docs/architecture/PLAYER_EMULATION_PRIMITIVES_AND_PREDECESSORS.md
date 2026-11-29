@@ -1,0 +1,76 @@
+# Universal Player Emulation Primitives, Cross-Domain Predecessors & HMI Architecture
+
+> Status: Living architecture & proposal synthesis (linked to [PROPOSED_CHANGES.md](../coordination/PROPOSED_CHANGES.md)). Nothing here grants live execution authority or bypasses per-run target identity, lease ownership, or cleanup verification.
+
+---
+
+## 1. Universal Control Primitives
+
+Across desktop automation, turn-based RPGs (*Wizard101*), 3D sandboxes (*Minecraft*), open-world RPGs (*Skyrim*, *Fallout: New Vegas*), and arcade/action titles (*DodgeTheCreeps*), player emulation reduces to three primitive layers:
+
+### Actuation Primitives (The Muscle)
+1. **Cursor-Space Targeting (`Move2D` / `Click` / `Drag`)**: Absolute `(x, y)` positioning and interaction.
+2. **Angular Servoing (`SteerDelta`)**: Relative `(dx, dy)` mouse deltas or turn-key PWM to align a 3D camera or crosshair.
+3. **Vector Locomotion (`Drive`)**: Directional holds (`WASD`), sprint/crouch modifiers, jump, and strafe.
+4. **Discrete Triggering (`Tap` / `Hold` / `Chord`)**: Single presses, timed holds, and modifier combos.
+5. **Pointer-Lock Mode Guard (`AbsoluteCursor` vs `RelativeMouse`)**: Before dispatching `Move2D` or `SteerDelta`, the actuator verifies whether the target window owns cursor capture (`ClipCursor` / center-pinned mouse) so 2D clicks never spin a 3D camera (`PROP-EMULATION-01`).
+
+### Perception Primitives (The Senses)
+6. **Scale-Aware Normalized Meters (`MeterROI`)**: Reading a continuous `[0.0, 1.0]` fill ratio through `MaelstromRoiSpec` (`proportional`, `height-ratio`, `fit-aspect`, `minecraft-gui`).
+7. **Template / State Matching (`StateROI`)**: Binary or categorical checks on a crop (cooldowns, modals, loading screens).
+8. **Structured Text Extraction (`OcrROI`)**: Extracting coordinates, dialogue, quest objectives, or desktop UI labels.
+9. **Spatial Motion Proxy (`FlowROI`)**: Sparse optical flow / frame-delta tracking to verify commanded movement produces displacement (`PROP-DRIVE-01`).
+10. **Acoustic Reflex (`AudioCue`)**: WASAPI process audio spectral/amplitude cues (fishing bobbers, combat chimes, OS notifications).
+
+### Control-Flow Primitives (The Nervous System)
+11. **Closed-Loop Servo**: Actuate continuously until `error < deadband` (`MaelstromNavigation` `PurePursuit` + `PROP-STEER-01`).
+12. **Post-Condition Commit**: Never assume an input landed — verify a state delta within `T` ms or retry (`SchedulerActuationSeam`).
+13. **Watchdog & Preemption**: Bounded timers (`max_duration_ms`, `max_recoveries`) and priority interrupt preemption (`OperationScheduler`, `MaelstromHostLifecycle`, `PROP-WATCHDOG-01`).
+
+---
+
+## 2. Implemented Skeletonized Adapter & Scaling Baseline
+
+The following pieces are already committed on `maelstrom/rust-architecture-v1` (through `3d143e5f`):
+
+- **Declarative Adapter Skeleton** ([GameAdapterSkeleton.cs](../../ProjectMaelstrom/ProjectMaelstrom/Utilities/GameAdapterSkeleton.cs)): Loads `manifest.json`, `hud-calib.json`, and `decks.json` without game-specific C# code; exposes `PinRoi`, `PinSensor`, `PinAction`, `PromoteAction`, `PinDeck`, `EvaluateFrame`, `AttachToHost`, and `BuildJobRoutines`.
+- **Auto-Discovery & Self-Introspection** ([GameAdapterRegistry.cs](../../ProjectMaelstrom/ProjectMaelstrom/Utilities/GameAdapterRegistry.cs), [JobDeckHost.cs](../../ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckHost.cs), [maelstrom_mcp_server.py](../../tools/maelstrom_mcp_server.py)): `adapter-list`, `adapter-inspect`, `adapter-select` (which materializes `decks.json` into `JobDeckService`), `adapter-pin-*`, `adapter-promote-action`, `adapter-test-sensor`, and `system-introspect`.
+- **Visual Pinning Workbench** ([AdapterSkeletonForm.cs](../../ProjectMaelstrom/ProjectMaelstrom/AdapterSkeletonForm.cs)): Drag-select normalized ROIs on PNG frames, preview `MaelstromDesktopSensors`, and pin/promote bindings.
+- **Resolution & UI-Scale Resolution** (`MaelstromRoiSpec` in [MaelstromDesktopSensors.cs](../../ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromDesktopSensors.cs)):
+  - `proportional`: flat `[0..1]` rects (existing W101 & Dodge calibrations unchanged).
+  - `height-ratio`: corner/edge scaling by `height / referenceHeight` for `16:9` vs `3:2` aspect-ratio stability (W101).
+  - `fit-aspect`: uniform `min(w / refW, h / refH)` scaling (Godot `DodgeTheCreeps`).
+  - `minecraft-gui`: integer GUI scale `clamp(explicit ?? floor(min(w/320, h/240)), 1, 4)` anchored to `bottom-center` / `center` ([games/minecraft/hud-calib.json](../../games/minecraft/hud-calib.json)).
+
+---
+
+## 3. High-Leverage Cross-Domain Predecessors & Open Proposals
+
+| Domain | Predecessor / Pattern | Maelstrom Integration / Proposal |
+| --- | --- | --- |
+| **Desktop & GUI Grounding** | `OmniParser`, `UI-TARS`, `Agent S3`, `OpenAdapt` | `GameAdapterSkeleton` + `PROP-SENSOR-DEFAULT-01` (default OCR + `TryFindTemplateBgra`) + `PROP-UI-TX-01` (unified modal UI transaction loop) |
+| **Gaming & Skill Distillation** | `Voyager` (curriculum + skill library), `MineDojo`, `Baritone`, `Recast Navigation` | `Candidate -> Verified` promotion in `GameAdapterSkeleton`; future 3D navmesh / voxel cost-aware routing |
+| **Robotics & UAVs** | `BehaviorTree.CPP`, `ROS 2 Nav2`, `PX4` failsafe/offboard, `dVRK` virtual fixtures | `SubDeckOperation` + `MaelstromDataHub`, `GameInputLease`, `SAFE`/`NORMAL` takeover, `PROP-EMULATION-01` (Fitts's-law actuator profiles + keep-out envelopes) |
+| **Auto-Targeting & Tracking** | `ByteTrack` + Constant-Velocity Kalman Filter | `PROP-TRACK-01`: smooths detections & compensates 1–2 frames of capture-to-input latency |
+| **Large-Scale Map Routing** | `Valhalla` dynamic edge costing, `OSRM` Contraction Hierarchies | `PROP-COSTING-01`: soft runtime edge penalties (mob density, snag count) over `WorldTopologyPack` & `costmap.rs` |
+| **Verification & Invariants** | `proptest` (Rust), `Hypothesis` (Python), golden-trace perturbation replay | `PROP-INVARIANT-01`: property-based invariant fuzzing & synthetic frame/latency perturbation replay |
+| **VLM Splitting & Distillation** | `SmolVLA`, `Octo`, `InternVLA-M1` (grounding -> action), `MolmoAct 2`, Action Chunking | `PROP-WATCHDOG-01` + `PROP-NEURAL-VLM-01` (event-triggered card selection only) + `PROP-NEURAL-POLICY-01` (chunked student policies) |
+
+### Why Deterministic Core + Event-Triggered VLM Beats Pure-VLM Loops
+- On **OSWorld 2.0** (long-horizon ~1.6-hour workflows), binary completion remains ~44% even for frontier models due to compounding step errors.
+- On **LIBERO-PRO**, >90% pure-VLA models collapse to **0.0%** under environment/initial-state perturbations.
+- Keeping **System 1** deterministic (Rust navigation/steering/evaluators + verified `SubDeck` post-conditions) and waking **System 2** (compact VLM) only when `CardWatchdog` trips directly targets this reliability gap.
+
+---
+
+## 4. Target Game Rollout Order & Network Diagnostics Boundary
+
+1. **Least → Most Restriction**:
+   1. Desktop & Godot (`DodgeTheCreeps`) — zero anti-cheat, `fit-aspect` + `PROP-UI-TX-01`.
+   2. *Minecraft* (single-player/local) — `minecraft-gui` scaling, `RelativeMouse` 3D servo + `AbsoluteCursor` inventory switching, `PROP-DRIVE-01`.
+   3. *Skyrim* / *Fallout: New Vegas* (single-player Creation Engine) — modal menu/barter/dialogue crossover + cell/worldspace routing.
+   4. *Wizard101* — scoped read-only client exception under single-owner lease.
+   5. Anti-cheat-gated titles (e.g., *Combat Arms*) — last, strictly external UI-only screen/audio observation + OS input; never memory tampering or anti-cheat evasion.
+2. **Network Observability Boundary**:
+   - ARP spoofing, MITM traffic rewriting, credential harvesting, and packet injection/replay are **excluded**.
+   - Passive, read-only capture decoding (`Wireshark`/`Npcap` offline captures, declarative binary schemas via `Kaitai Struct`) is permitted strictly for offline research or owner-scoped zero-injection diagnostics (`PROP-ORACLE-01`).
