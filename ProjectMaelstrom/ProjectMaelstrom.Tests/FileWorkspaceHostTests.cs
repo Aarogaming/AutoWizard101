@@ -9,6 +9,29 @@ namespace ProjectMaelstrom.Tests;
 public sealed class FileWorkspaceHostTests
 {
     [Theory]
+    [InlineData(2, "document", "Unsupported pack schema version")]
+    [InlineData(1, "camera", "Missing fact readers")]
+    public void DesktopPackRequiresSupportedVersionAndAvailableReaders(int version, string provider, string reason)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var manifest = new { schemaVersion = version, gameId = "desktop", savedUtcTicks = 1,
+                routes = Array.Empty<object>(), anchors = Array.Empty<object>(), capabilityNames = Array.Empty<string>(),
+                factReaders = new[] { "disk", provider } };
+            File.WriteAllText(Path.Combine(root.FullName, "pack.json"), JsonSerializer.Serialize(manifest));
+            using var hub = new ProjectMaelstrom.Data.MaelstromDataHub(seedDefaultW101Packs: false);
+            var adapter = new FileWorkspaceAdapter(root.FullName, "desktop", root.FullName);
+            var registry = new MaelstromCapabilityRegistry();
+            var error = Assert.Throws<InvalidDataException>(() => adapter.Start(hub, registry, out _));
+            Assert.Empty(registry.FactReaderNames("desktop"));
+            Assert.Contains(reason, error.Message);
+            Assert.False(File.Exists(Path.Combine(root.FullName, "saved.txt")));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Theory]
     [InlineData("desktop", "document", "draft.txt", "saved.txt")]
     [InlineData("audio-editor", "waveform", "clip.pcm", "exported.pcm")]
     public async Task ExistingOutputCannotProveANewInvocation(string game, string producer, string source, string output)
