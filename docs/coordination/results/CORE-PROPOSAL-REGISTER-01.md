@@ -9,9 +9,10 @@ Snapshot HEAD: `3d143e5f` (`feat(vision): add anchor and UI-scale ROI resolution
 ## Checks
 
 - `git status --short` before the claim: empty.
-- `python tools/check_project_board.py --allow-missing-local --strict-claims`: `Project board valid: 30 workstreams; evidence paths and dependency graph checked.`
-- `python tools/check_claim_evidence.py --strict` before the claim: `0 warning(s), 0 new registry violation(s), 0 stale baseline entr(ies)`.
-- `python tools/check_response_format.py --strict` and `python tools/check_text_encoding.py --quiet`: recorded in the final commit evidence, not in this pre-write note.
+- Pre-claim: `python tools/check_project_board.py --allow-missing-local --strict-claims` returned `Project board valid: 30 workstreams; evidence paths and dependency graph checked.`; `python tools/check_claim_evidence.py --strict` returned `0 warning(s), 0 new registry violation(s), 0 stale baseline entr(ies)`.
+- Staged gate before commit: `python tools/local_gate.py --staged --auto --affected` passed board, claims, response and encoding checks; first attempt failed only because the release note lacked an evidence marker, which was corrected before the passing run.
+- Commit `8e4939a6` carries `Local-Gate: passed (board, claims, response, encoding; affected; tree 27d1a84d5db8)`.
+- Post-commit: board valid; claim evidence `0 warning(s), 0 new registry violation(s), 0 stale baseline entr(ies)`; response format `2 marked file(s), 0 warning(s)`; text encoding `0 violation(s), 0 excluded file(s)`. `git status --short` empty.
 
 ## Evidence limits
 
