@@ -224,6 +224,8 @@ internal sealed class MaelstromDataHub : IDisposable
     private DataActionsSnapshot _actionsDomain = new();
     private DataGovernanceSnapshot _governanceDomain = new();
     private DataTopic _lastChangedTopics = DataTopic.None;
+    private MaelstromSessionRecorder? _sessionRecorder;
+    private IsolatedTopicSubscription? _recorderSubscription;
 
     internal MaelstromVisionEngine Vision { get; }
     internal MaelstromRustBridge? Bridge { get; }
@@ -318,6 +320,52 @@ internal sealed class MaelstromDataHub : IDisposable
             asyncListener,
             capacity,
             maxFreshnessMs);
+    }
+
+    /// <summary>
+    /// Attaches an opt-in, bounded, sanitized JSONL session recorder off the inline publication
+    /// hot path via <see cref="SubscribeTopicsIsolated"/>. Passing null detaches and disposes the subscription.
+    /// </summary>
+    internal void AttachSessionRecorder(MaelstromSessionRecorder? recorder, int channelCapacity = 128)
+    {
+        IsolatedTopicSubscription? oldSub;
+        lock (_ownerGate)
+        {
+            oldSub = _recorderSubscription;
+            _recorderSubscription = null;
+            _sessionRecorder = recorder;
+            if (recorder is not null)
+            {
+                _recorderSubscription = SubscribeTopicsIsolated(
+                    DataTopic.All,
+                    (ev, _) =>
+                    {
+                        recorder.WriteDomainEvent(
+                            ev.ChangedTopics.ToString(),
+                            ev.Sequence,
+                            ev.Borrow.TransitionEpoch,
+                            ev.Borrow.ObservedUtcTicks,
+                            ev.Borrow.Location,
+                            ev.Borrow.Loading);
+                        return Task.CompletedTask;
+                    },
+                    capacity: channelCapacity,
+                    replayCurrent: false);
+            }
+        }
+        oldSub?.Dispose();
+    }
+
+    /// <summary>
+    /// Emits a versioned <see cref="MaelstromDecisionRecordDto"/> to the attached session recorder
+    /// when active (validated against Rust FFI when available).
+    /// </summary>
+    internal bool RecordDecision(MaelstromDecisionRecordDto record, bool requireFfiValidation = false)
+    {
+        MaelstromSessionRecorder? rec;
+        lock (_ownerGate)
+            rec = _sessionRecorder;
+        return rec is not null && rec.WriteDecisionRecord(record, requireFfiValidation);
     }
 
     /// <summary>
@@ -1528,10 +1576,15 @@ internal sealed class MaelstromDataHub : IDisposable
 
     public void Dispose()
     {
+        IsolatedTopicSubscription? recorderSub;
         lock (_ownerGate)
         {
+            recorderSub = _recorderSubscription;
+            _recorderSubscription = null;
+            _sessionRecorder = null;
             _borrowers.Clear();
             _topicSubscribers.Clear();
         }
+        recorderSub?.Dispose();
     }
 }

@@ -282,6 +282,15 @@ namespace ProjectMaelstrom.Utilities
             [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr maelstrom_knowledge_lookup_entity_json(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string indexJson,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string entityName);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int maelstrom_decision_record_validate_json(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string recordJson);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr maelstrom_detect_fishing_splash_json(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson);
 
@@ -991,6 +1000,40 @@ namespace ProjectMaelstrom.Utilities
             catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
             {
                 return string.Empty;
+            }
+        }
+
+        public static string LookupKnowledgeEntityJson(string indexJson, string entityName)
+        {
+            if (string.IsNullOrWhiteSpace(indexJson) || string.IsNullOrWhiteSpace(entityName))
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                return ReadAndFreeUtf8(maelstrom_knowledge_lookup_entity_json(indexJson, entityName));
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return string.Empty;
+            }
+        }
+
+        public static bool ValidateDecisionRecordJson(string recordJson)
+        {
+            if (string.IsNullOrWhiteSpace(recordJson))
+            {
+                return false;
+            }
+
+            try
+            {
+                return maelstrom_decision_record_validate_json(recordJson) == 1;
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return false;
             }
         }
 

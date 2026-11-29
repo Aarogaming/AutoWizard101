@@ -320,7 +320,10 @@ internal sealed class W101ObservationSubscriber
         using var stream = new FileStream(full, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
         using var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         foreach (var ev in events)
-            writer.WriteLine(JsonSerializer.Serialize(ev, WizwalkerOperation.Json));
+        {
+            string line = JsonSerializer.Serialize(ev, WizwalkerOperation.Json);
+            writer.WriteLine(MaelstromOperationalHardening.SanitizeReportText(line));
+        }
     }
 
     /// <summary>
