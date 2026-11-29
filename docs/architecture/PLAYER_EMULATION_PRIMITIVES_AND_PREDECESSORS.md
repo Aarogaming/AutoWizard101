@@ -80,3 +80,12 @@ The following pieces are already committed on `maelstrom/rust-architecture-v1` (
 2. **Network Observability Boundary**:
    - ARP spoofing, MITM traffic rewriting, credential harvesting, and packet injection/replay are **excluded**.
    - Passive, read-only capture decoding (`Wireshark`/`Npcap` offline captures, declarative binary schemas via `Kaitai Struct`) is permitted strictly for offline research or owner-scoped zero-injection diagnostics (`PROP-ORACLE-01`).
+
+---
+
+## 5. Production Hardening & Glass-Box Governance
+
+- **Glass-Box PLC Cards (`PROP-PLC-01`)**: Every Job Card is composed strictly of inspectable Contacts (facts + `PROP-HYSTERESIS-01`), Coils (`Verified` `GameAdapterSkeleton` actions or `SubDeck`s), Timers/Watchdogs, Lease Interlocks, and Post-Condition `Verify` assertions—with Steward 5W1H+BDA diagnostics for every rung.
+- **Windows 11 Edge Cases (`PROP-WIN-EDGE-01`)**: Detect per-monitor HDR (`FP16` → SDR tonemap), target-process elevation (UIPI check at attach time), and D3D11 device-lost/resize recovery alongside `PerMonitorV2` and `MaelstromRoiSpec`.
+- **Supply Chain & `unsafe` Quarantine (`PROP-SUPPLY-01`, `PROP-ABI-GATE-01`)**: `#![forbid(unsafe_code)]` on pure-logic crates (`maelstrom-core`, `MaelstromNavigation`), `cargo-deny`/`cargo-audit` in CI, `models.lock.json` (SHA-256) outside git, and automated FFI/schema parity checks.
+- **Long-Horizon Reliability & Security (`PROP-SOAK-01`, `PROP-SEC-01`)**: Panic-safe key-release `Drop` guard, 30–60 s flight-recorder ring buffer, 4–8 hr handle/RSS soak tests, `#[serde(deny_unknown_fields)]`, OCR-to-shell/path isolation, and target-window-only default capture with local replay retention.

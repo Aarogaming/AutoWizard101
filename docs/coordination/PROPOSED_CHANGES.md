@@ -147,6 +147,48 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Duplication: feeds existing `GameAdapterSkeleton` / `combat_knowledge.json` / `world_topology.json`.
 - Status: proposed.
 
+**PROP-PLC-01 — Glass-Box PLC Card & Steward Contract**
+- Layer: cards / UI / scheduler. Extends `JobDeck.cs`, `JobDeckForm.cs`, `AdapterSkeletonForm.cs`, `OperationScheduler.cs`, `games/*/decks.json`.
+- Intent: guarantee every Job Card is composed strictly of 5 user-inspectable, user-editable PLC primitives (Contacts/Preconditions, Coils/Verified Actions or SubDecks, Timers/Watchdogs, Interlocks/Lease, Post-Condition Verify), with Steward 5W1H+BDA receipts explaining the exact blocked contact or committed delta.
+- Evidence gate: UI rung editor dry-runs any user-edited card against a recorded frame/trace and surfaces exact blocked-contact diagnostics.
+- Duplication: extends `JobDeckForm` and `SubDeckOperation`; must not introduce opaque hardcoded routines.
+- Status: proposed.
+
+**PROP-ABI-GATE-01 — FFI ABI signature guard & cross-language schema parity**
+- Layer: CI / FFI / schema. Extends `crates/maelstrom-ffi/`, `MaelstromRustBridge.cs`, `tools/local_gate.py`.
+- Intent: verify `maelstrom_ffi.dll` exports/struct layouts match `DllImport` declarations and run one shared JSON corpus through Rust (`adapter_manifest.rs`), Python (`adapter_manifest.py`), and C# (`GameAdapterSkeleton`) to prevent silent drift.
+- Evidence gate: `local_gate.py` fails on FFI signature mismatch or cross-language manifest divergence.
+- Duplication: extends `PROP-ADAPTER-01` and `tools/local_gate.py`.
+- Status: proposed.
+
+**PROP-WIN-EDGE-01 — Windows 11 display & privilege guards**
+- Layer: OS / capture / actuation. Extends `CaptureProvider.cs`, `W101LifecycleAdapter.cs`, `crates/maelstrom-platform/`.
+- Intent: detect per-monitor HDR (`FP16` -> SDR tonemap) so `MeterROI`/templates stay valid under Windows HDR, detect elevated (Admin) target windows at attach time (UIPI check so `SendInput` never silently drops), and handle D3D11 device-lost/resize capture-pool recreation cleanly. (`PerMonitorV2` is already enabled in `Program.cs`).
+- Evidence gate: synthetic HDR/elevation/resize test harness verifying clear diagnostic errors and clean capture-pool recovery.
+- Duplication: extends existing `CaptureProvider` and `SafeInputActuator`.
+- Status: proposed.
+
+**PROP-SUPPLY-01 — supply-chain hygiene, `unsafe` quarantine & model manifest**
+- Layer: build / security. Extends `crates/maelstrom-core/`, `MaelstromNavigation/`, `.github/workflows/ci.yml`, `models.lock.json`.
+- Intent: enforce `#![forbid(unsafe_code)]` on pure-logic crates (`maelstrom-core`, `MaelstromNavigation`), run `cargo deny check` / `cargo audit` in CI, and keep binary ONNX weights out of git via a SHA-256-verified `models.lock.json` bootstrap.
+- Evidence gate: `cargo deny` + `cargo audit` clean; pure crates compile with `forbid(unsafe_code)`.
+- Duplication: none; formalizes existing `AGENTS.md` dependency rules.
+- Status: proposed; CI tool setup pending.
+
+**PROP-SOAK-01 — multi-hour soak, panic-safe key release & flight recorder**
+- Layer: reliability. Extends `GameInputLease`, `crates/maelstrom-platform/src/safe_input_actuator.rs`, `MaelstromSessionRecorder.cs`.
+- Intent: add a panic hook/`Drop` guard that unconditionally releases all held keys/buttons on crash, keep a 30–60 s in-memory `tracing` ring buffer dumped automatically on watchdog trip/panic, and run 4–8 hr sandbox soak tests tracking RSS and GDI/User handle counts.
+- Evidence gate: simulated panic releases held keys; 4-hour sandbox soak shows flat RSS and handle counts.
+- Duplication: extends `GameInputLease` cleanup verification and `MaelstromSessionRecorder`.
+- Status: proposed.
+
+**PROP-SEC-01 — indirect prompt-injection & replay PII hygiene**
+- Layer: security / privacy. Extends `tools/maelstrom_mcp_server.py`, `MaelstromSessionRecorder.cs`, `PROP-NEURAL-VLM-01`.
+- Intent: enforce `#[serde(deny_unknown_fields)]` and size bounds on external schemas, never interpolate OCR/screen text into shell commands or paths, default to target-window-only capture, and add a local replay retention/auto-purge policy.
+- Evidence gate: adversarial OCR-injection strings and unknown-field payloads rejected by parser tests.
+- Duplication: reinforces `PROP-WATCHDOG-01` allowlist and existing `PRIVATE_BRANCH` exclusions in `w101_ui_tree.py`.
+- Status: proposed.
+
 **PROP-COSTING-01 — Valhalla-style dynamic runtime edge costing**
 - Layer: navigation / routing. Extends `MaelstromNavigation/src/planner.rs`, `crates/maelstrom-core/src/costmap.rs`, `crates/maelstrom-w101/src/world_topology_pack.rs`.
 - Intent: add soft runtime edge penalties (mob density, recent snag counts, hazard weights) to `shortest_zone_path` and local costmaps without rebuilding static `zone.nav` or topology packs.
@@ -268,6 +310,11 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 | `PROP-SPATIAL-01` | `NavigationConductor`, `MaelstromNavigation` | Pluggable spatial providers under one steering contract. |
 | `PROP-UIA-DESKTOP-01` | `GameAdapterSkeleton` `adapter_hook` | UIA-first for native Windows apps, ROI fallback for games. |
 | `PROP-KNOWLEDGE-INGEST-01` | `combat_knowledge.json`, `world_topology.json` | Offline wiki/guide compiler only; zero runtime network. |
+| `PROP-PLC-01` | `JobDeckForm`, `SubDeckOperation` | Glass-box rung editor on existing `JobDeck`; no black-box cards. |
+| `PROP-ABI-GATE-01` | `PROP-ADAPTER-01`, `local_gate.py` | FFI ABI + cross-language parity checks in local gate. |
+| `PROP-WIN-EDGE-01` | `CaptureProvider`, `SafeInputActuator` | HDR/UIPI/device-lost guards on existing OS boundary. |
+| `PROP-SOAK-01` | `GameInputLease`, `MaelstromSessionRecorder` | Panic-safe release, flight-recorder ring & soak telemetry. |
+| `PROP-SEC-01` | `PROP-WATCHDOG-01`, `w101_ui_tree.py` | Strict schema denial, OCR/path isolation & replay purge. |
 
 ## E. Parked or rejected
 
