@@ -115,3 +115,11 @@ Treating Maelstrom as a real-time, partially observable cyber-physical system yi
 - **Failure Diagnosis (`PROP-ACH-01`)**: <1 ms Analysis of Competing Hypotheses matrix ($H_1$–$H_4$) eliminating wrong causes before recovery or VLM escalation.
 - **Safety / Preemption (`PROP-SIMPLEX-01`)**: NASA Simplex Decision Module keeping untrusted neural/VLM proposals inside a verified recovery envelope.
 - **Planning & Epistemic Actions (`PROP-DAG-RAG-01`, `PROP-ACTIVE-INF-01`)**: Deterministic backward solve over a typed Causal DAG (`Precondition -> Card -> Postcondition`) + POMDP Value-of-Information probes before irreversible actions.
+
+---
+
+## 8. Harness Primitives: Context, Intent, Priorities & Physical Laws
+
+- **Harness > Model (`PROP-INTENT-01`, `PROP-DISTILL-01`)**: Keep `ContextSnapshot` quiet on success and rich on watchdog trips; hold `GoalIntent` across `Instant`-speed LIFO interrupts and `StateBasedAction` lease/kill-switch revocations; continually distill human demos, `PROP-SHADOW-01` disagreements, and VLM rescues into `decks.json` cards or offline student weights.
+- **Physical & Biological Invariants (`PROP-PHYSICS-01`, `PROP-HYSTERESIS-01`, `PROP-COSTING-01`)**: Enforce typed spatial frames (`ScreenPx` → `WorldFrame`), separate Host Time from Simulation Proper Time across loading screens, clamp to per-workspace `PhysicsConstants` (p99 latency horizon, `px_per_deg`), use allostatic ($\Delta/\Delta t$) meter triggers, and shape routing via stigmergic impedance + Artificial Potential Fields.
+- **Abuse-Resistant Verification (`PROP-SCORE-01`, `PROP-PLC-01`)**: Poka-Yoke typestate/schema checks (`watchdog_ms` + `postcondition` required), `--ablate` single-feature testing, and automated markdown AARs on watchdog trips.

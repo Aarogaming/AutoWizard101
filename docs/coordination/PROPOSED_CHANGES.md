@@ -65,7 +65,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-SCORE-01 — replay scorecard as advisory gate**
 - Layer: evidence. Extends `tools/replay_scorecard.py` on its isolated branch.
-- Intent: attach as an advisory checker first, with unlabeled cases unscored; no CI/live authority.
+- Intent: attach as an advisory checker first, with unlabeled cases unscored; no CI/live authority. Add `--ablate <feature>` single-component ablation runs and auto-generated markdown After-Action Reviews (AARs) on watchdog trips.
 - Evidence gate: labeled coverage rules; no unlabeled report passes as scored.
 - Duplication: overlaps `PROP-WATCHDOG-01` evidence gates; keep scorecard as measurement, watchdog as runtime.
 - Status: proposed.
@@ -91,9 +91,9 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Duplication: consolidates patterns in `W101MenuRecognition.cs` / `W101FairgroundsClose.cs`; reuses `PROP-WATCHDOG-01` retry bounds.
 - Status: proposed.
 
-**PROP-HYSTERESIS-01 — generic threshold & hysteresis monitor for `MeterROI` facts**
+**PROP-HYSTERESIS-01 — generic threshold, hysteresis & allostasis monitor for `MeterROI` facts**
 - Layer: perception / rules. Extends `JobDeckRules` / `MaelstromDataHub.cs` and `GameAdapterSkeleton.cs`.
-- Intent: first-class `[0.0, 1.0]` band evaluation (`trigger_below` / `reset_above` + dwell) so health, mana, hunger, and progress-bar routines do not chatter or duplicate threshold logic per game.
+- Intent: first-class `[0.0, 1.0]` band evaluation (`trigger_below` / `reset_above` + dwell) plus **allostasis** ($\Delta / \Delta t$ first-derivative prediction) so health, mana, hunger, and progress-bar routines act ahead of rapid drops without chattering or duplicating threshold logic per game.
 - Evidence gate: unit tests verifying state retention inside the deadband across noisy synthetic meter sequences.
 - Duplication: none; amends existing `JobCondition` / `JobDeckRules` evaluation.
 - Status: proposed.
@@ -105,9 +105,9 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Duplication: reuses `MaelstromRustBridge.TryFindTemplateBgra` and `MaelstromDesktopSensors`; do not add a second OCR/template engine.
 - Status: proposed; `PP-OCRv5` model weights require separate approval.
 
-**PROP-DISTILL-01 — Demonstration-to-Skeleton distiller**
+**PROP-DISTILL-01 — Demonstration-to-Skeleton distiller & 3-level continual distillation**
 - Layer: onboarding / learning. Extends `MaelstromSessionRecorder.cs`, `AdapterSkeletonForm.cs`, `GameAdapterSkeleton.cs`, `crates/maelstrom-core/src/mimicry.rs`.
-- Intent: distill 30-second human `(frame, input, audio)` demonstrations into `Candidate` `MaelstromRoiSpec` crops (around clicks), `skeleton_slots` key/mouse bindings, and starter `SubDeck`s in `AdapterSkeletonForm` for offline review and explicit `Promote Verified` (inspired by `OpenAdapt` / `Voyager`).
+- Intent: implement 3-level continual distillation: (1) zero-ML promotion of 30-second human `(frame, input, audio)` demos, `PROP-SHADOW-01` disagreements, and verified VLM rescues into `Candidate` `MaelstromRoiSpec` crops, `skeleton_slots`, and `SubDeck`s for explicit `Promote Verified`; (2) auto-funnel failed watchdog + recovery traces into an offline dataset; (3) offline privileged-teacher distillation (e.g., Bedrock server oracle -> tiny student ONNX/JEPA heads) gated by `tools/replay_scorecard.py`.
 - Evidence gate: offline replay of distilled `Candidate` pack matches recorded post-conditions before promotion; never auto-promotes to `Verified`.
 - Duplication: reuses `MaelstromSessionRecorder` and `mimicry.rs`; must not create a second recorder.
 - Status: proposed.
@@ -189,9 +189,9 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Duplication: reinforces `PROP-WATCHDOG-01` allowlist and existing `PRIVATE_BRANCH` exclusions in `w101_ui_tree.py`.
 - Status: proposed.
 
-**PROP-COSTING-01 — Valhalla-style dynamic runtime edge costing**
+**PROP-COSTING-01 — Valhalla-style dynamic runtime edge costing & stigmergic impedance**
 - Layer: navigation / routing. Extends `MaelstromNavigation/src/planner.rs`, `crates/maelstrom-core/src/costmap.rs`, `crates/maelstrom-w101/src/world_topology_pack.rs`.
-- Intent: add soft runtime edge penalties (mob density, recent snag counts, hazard weights) to `shortest_zone_path` and local costmaps without rebuilding static `zone.nav` or topology packs.
+- Intent: add soft runtime edge impedance / evaporating pheromone weights (mob density, recent snag counts, hazard weights) to `shortest_zone_path` and local costmaps without rebuilding static `zone.nav` or topology packs, plus Artificial Potential Field (APF) attractive/repulsive gradient shaping (`DriveSupervisor::Recover` escapes local minima).
 - Evidence gate: deterministic routing tests verifying detours around penalized edges and restoration after penalty decay.
 - Duplication: extends existing `blocked_edges` in `WorldTopologyPack` and `costmap.rs`; do not add a second graph engine.
 - Status: proposed.
@@ -279,6 +279,20 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Evidence gate: offline precision/recall benchmark on held-out replay trajectories showing latent divergence detects failed/unexpected transitions before live use.
 - Duplication: complements `PROP-STATEHASH-01` (fast structural hash) and `PROP-NEURAL-PERCEPT-01`; strictly research-gated on replay corpus size.
 - Status: proposed (long-horizon research; model/weights require approval).
+
+**PROP-INTENT-01 — typed `GoalIntent`, `ContextSnapshot`, and MTG-style priority stack**
+- Layer: scheduler / harness. Extends `OperationScheduler.cs`, `SubDeckOperation.cs`, `JobDeck.cs`, and `crates/maelstrom-core`.
+- Intent: separate durable `GoalIntent` (target state + constraints that outlive interrupts and re-plan after recovery) from execution cards; curate a minimal `ContextSnapshot` (silent on success, rich diagnostic/keyframe slice only on watchdog trip); and formalize three execution speeds—`Sorcery` (normal cards on empty stack), `Instant` (dodge/heal/popup dismiss preempting LIFO), and `StateBasedAction` (`GameInputLease` revocation, Kill-Switch, `Escape` bypassing the stack). Enforce Poka-Yoke typestate/schema invariants so cards cannot load without `watchdog_ms` and a valid `postcondition`.
+- Evidence gate: unit & replay tests verifying `GoalIntent` survives an `Instant` interrupt and re-plans, and invalid cards fail at load/compile time.
+- Duplication: formalizes `SubDeckOperation` priority & `PROP-PLC-01` contracts; must not create a second scheduler.
+- Status: proposed.
+
+**PROP-PHYSICS-01 — typed reference frames, proper time, `PhysicsConstants`, and utility arbitration**
+- Layer: geometry / clock / arbitration. Extends `crates/maelstrom-core`, `MaelstromNavigation`, `GameAdapterSkeleton.cs`, and `PROP-WIN-EDGE-01`.
+- Intent: enforce Rust newtype spatial reference frames (`ScreenPx`, `ClientLogicalPx`, `NormalizedRoi`, `BodyFrame`, `WorldFrame`) with explicit transforms; separate **Host Wall-Clock Time** (kill-switch/lease) from **Simulation Proper Time** (pauses during loading screens/stalls so `CardWatchdog` and PID integrals don't wind up); define per-workspace `PhysicsConstants` (p99 capture-to-input horizon, spatial quantum `px_per_deg`, terminal angular velocity); and arbitrate competing drives (Survival, Maintenance, Reward) via continuous non-linear utility curves instead of flat static priorities.
+- Evidence gate: compile-time frame-mismatch rejection tests plus replay tests proving loading-screen time dilation neither trips `CardWatchdog` nor winds up PID integrals.
+- Duplication: unifies `MaelstromRoiSpec` coordinate boundaries and `PROP-DRIVE-01` arbitration.
+- Status: proposed.
 
 ### C2 — Control and perception
 
