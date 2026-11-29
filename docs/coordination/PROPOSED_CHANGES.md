@@ -65,7 +65,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-SCORE-01 — replay scorecard as advisory gate**
 - Layer: evidence. Extends `tools/replay_scorecard.py` on its isolated branch.
-- Intent: attach as an advisory checker first, with unlabeled cases unscored; no CI/live authority. Add `--ablate <feature>` single-component ablation runs and auto-generated markdown After-Action Reviews (AARs) on watchdog trips.
+- Intent: attach as an advisory checker first, with unlabeled cases unscored; no CI/live authority. Add `--ablate <feature>` single-component ablation runs, auto-generated markdown After-Action Reviews (AARs) on watchdog trips, and lightweight **Statistical Process Control (SPC)** drift monitoring (>3σ Calibration Drift Warning on OCR confidence, `FlowROI`, and latency before patches silently break decks).
 - Evidence gate: labeled coverage rules; no unlabeled report passes as scored.
 - Duplication: overlaps `PROP-WATCHDOG-01` evidence gates; keep scorecard as measurement, watchdog as runtime.
 - Status: proposed.
@@ -254,7 +254,7 @@ These were observed in earlier snapshots; their state may have moved with recent
 
 **PROP-BELIEF-01 — EnKF-style Belief State & uncertainty-driven escalation**
 - Layer: state estimation. Extends `MaelstromDataHub`, `crates/maelstrom-core`, `OcrROI`, `MeterROI`, `FlowROI`, `AudioCue`.
-- Intent: maintain a lightweight live Belief State (`estimate + covariance/entropy`) fusing sparse noisy sensors with dead-reckoning pose variance; trigger `SLOW`, `PROP-ACTIVE-INF-01` epistemic probes, `RECOVER`, or VLM escalation when state entropy crosses a threshold rather than relying on arbitrary fixed timeouts.
+- Intent: maintain a lightweight live Belief State (`estimate + covariance/entropy`) fusing sparse noisy sensors with dead-reckoning pose variance plus **Soft Sensors** (virtual sensing inferring hidden states like "in combat" or "path blocked" by fusing `FlowROI`, `AudioCue`, and `MeterROI` derivatives); trigger `SLOW`, `PROP-ACTIVE-INF-01` epistemic probes, `RECOVER`, or VLM escalation when state entropy crosses a threshold rather than relying on arbitrary fixed timeouts.
 - Evidence gate: offline replay comparing fixed-timeout escalation vs entropy-threshold escalation across noisy/occluded frames.
 - Duplication: feeds `PROP-WATCHDOG-01` and `PROP-ACTIVE-INF-01`; replaces ad-hoc per-card timeout tuning.
 - Status: proposed.
@@ -342,6 +342,41 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Evidence gate: end-to-end offline smoke test onboarding a blank workspace fixture to its first `Verified` micro-card via wizard commands.
 - Duplication: orchestrates `PROP-SHADOW-01`, `PROP-DISTILL-01`, and `PROP-INPUT-HYGIENE-01` in `crates/maelstrom-ide`; zero new crates.
 - Status: proposed (defer until Studio phase).
+
+**PROP-PLUGIN-WASM-01 — sandboxed `.wit` / `Extism` hot-loadable game adapters**
+- Layer: plugin runtime. Extends `GameAdapterSkeleton` / `GameAdapterRegistry` (`games/<id>/adapter.wasm`).
+- Intent: keep 80% of each workspace declarative (`manifest.json`, `hud-calib.json`, `decks.json`) and compile the remaining 20% bespoke game logic (custom HUD math, minigame state machines) into a sandboxed `.wasm` plugin implementing a canonical `.wit` / `Extism` contract (`wasmtime` + `wit-bindgen`)—giving hot-reload and hard memory/Win32/FS isolation so generated or custom adapters can never crash `GameInputLease`.
+- Evidence gate: host loads a sample `.wasm` adapter fixture, enforces capability isolation (no FS/Win32 access), and hot-reloads without restarting the scheduler.
+- Duplication: extends `GameAdapterSkeleton`; `wasmtime`/`extism` require owner approval before adding to `Cargo.toml`.
+- Status: proposed.
+
+**PROP-FOUNDRY-01 — offline Adapter Foundry (`ingest -> generate -> quench -> promote`)**
+- Layer: offline tooling / codegen. Complements `PROP-PLUGIN-WASM-01`, `PROP-DISTILL-01`, and `PROP-INVARIANT-01`.
+- Intent: build an offline CLI foundry that ingests read-only game configs (`options.txt`, `ControlMap_Custom.txt`), Shadow Mode frames, and the canonical `.wit`/JSON skeleton, generates declarative JSON first and `.wasm` Rust logic only when needed, and quenches every artifact through 3 automated gates (`cargo component build`, `proptest` invariants, `replay_scorecard.py`) before explicit human `Promote Verified`.
+- Evidence gate: offline batch run generates and verifies a starter workspace fixture end-to-end without touching core runtime code or auto-promoting live.
+- Duplication: extends `PROP-DISTILL-01` into compiled `.wasm` plugins; strictly offline.
+- Status: proposed.
+
+**PROP-CV-PATCH-01 — Eurorack `CV`/`Gate` signal primitives & Tsetlin Boolean rule distillation**
+- Layer: perception / signal DSP / glass-box ML. Extends `PROP-HYSTERESIS-01`, `PROP-PLC-01`, and `PROP-SHADOW-01`.
+- Intent: model `MeterROI`, `FlowROI`, and `AudioCue` as normalized `[0.0, 1.0]` `CV` streams routed through pure-Rust DSP primitives (`SlewLimiter`, `Differentiator`, `Comparator`, `SampleAndHold`) emitting binary `Gate` triggers; optionally train a CPU-only **Tsetlin Machine** (`tsetlin-rs`, approval required) offline on Shadow Mode bitsets to distill human-readable `AND`/`NOT` Boolean clauses directly into `decks.json` Contacts. (Research notes: Negative Selection detectors under `PROP-STATEHASH-01`; HDC bit-vectors and Echo State Networks as lightweight future options under `PROP-TRACK-01`.)
+- Evidence gate: pure-Rust DSP primitive unit tests plus offline Tsetlin rule-extraction fixture verifying human-readable clause output matches `PROP-PLC-01`.
+- Duplication: unifies `PROP-HYSTERESIS-01` and allostasis math into reusable signal blocks.
+- Status: proposed (`tsetlin-rs` optional with approval).
+
+**PROP-PACKML-01 — 7-state PackML machine lifecycle for `OperationScheduler`**
+- Layer: scheduler / state model. Extends `OperationScheduler.cs`, `MaelstromHostLifecycle.cs`, and `crates/maelstrom-core`.
+- Intent: standardize scheduler lifecycle on a compact 7-state PackML (`ISA-TR88.00.02`) subset: `Idle`, `Starting`, `Execute`, `Suspending` (external wait: loading screen, lag, focus loss, HWND swap), `Holding` (internal fault: watchdog trip, snag, missed click), `Aborting` (kill-switch / `Escape`), and `Clearing` (safe reset)—cleanly separating external starvation from internal faults in telemetry, Studio UI, and VLM context.
+- Evidence gate: deterministic state-transition table tests covering all valid/invalid edges and proving `Suspending` vs `Holding` classification.
+- Duplication: formalizes existing scheduler lifecycle states without adding a second scheduler.
+- Status: proposed.
+
+**PROP-CONTROL-PATTERN-01 — UIA / OPC-UA unified Control Patterns & ISA-88 Recipe separation**
+- Layer: adapter / UI contract. Extends `GameAdapterSkeleton.cs`, `MaelstromRoiSpec`, `PROP-UIA-DESKTOP-01`, and `PROP-UI-TX-01`.
+- Intent: attach semantic contracts (`AutomationML`/`AAS`: meaning, valid range, update rate, dependent cards) to every `MaelstromRoiSpec` and unify desktop UIA and game pixel/audio surfaces behind 6 abstract **Control Patterns** (`Invoke`, `Toggle`, `Value`, `RangeValue`, `Selection`, `Scroll`) plus `ISA-88` Recipe-vs-Equipment separation so identical `SubDeck` procedures run unchanged across Win32 UIA apps and 3D games.
+- Evidence gate: identical `SubDeck` recipe executes cleanly against both a Win32 UIA mock and a visual ROI mock via the same Control Pattern trait.
+- Duplication: unifies `PROP-UIA-DESKTOP-01` and `PROP-UI-TX-01` under one interface.
+- Status: proposed.
 
 ### C2 — Control and perception
 

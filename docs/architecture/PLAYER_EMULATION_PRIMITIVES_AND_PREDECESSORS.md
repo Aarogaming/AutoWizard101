@@ -131,3 +131,16 @@ Treating Maelstrom as a real-time, partially observable cyber-physical system yi
 - **Bundle Early (`PROP-INPUT-HYGIENE-01`, `PROP-SAFETY-REV-01`)**: Dual-dispatch hardware scan codes (`KEYEVENTF_SCANCODE` + `EXTENDEDKEY`) vs virtual keys, pre-lease modifier/IME sanitization, read-only keybind importers (`options.txt`, `ControlMap_Custom.txt`), `ReversibilityTier` (`Reversible | Costly | Irreversible`) confirmation gates, and hash-gated single-player `SaveSnapshotGuard`.
 - **Pair with Default Sensors (`PROP-SENSOR-INVARIANT-01`)**: CIE Lab / HSV chroma ratios (`palette`) + normalized edge templates (`imageproc`) + multi-condition calibration fixtures (`normal`, `night_fog`, `low_hp_vignette`, `modded_ui`).
 - **Defer to Multi-Game / Studio Phase (`PROP-LIFECYCLE-01`, `PROP-QOS-GOV-01`, `PROP-REPLAY-IDX-01`, `PROP-UX-ONBOARD-01`)**: `SessionAnchor` launcher/HWND/crash supervision, vendor-agnostic DXGI/PDH (+ optional NVML) GPU QoS governor with LAN offload, event-only GPU-encoded clips + SQLite WAL index (+ offline DuckDB), and the 4-step "5-Minute First-Win" onboarding wizard.
+
+---
+
+## 10. Irreducible Primitives, Self-Extending Foundry & Industrial Standards
+
+- **The 4 Irreducible Primitives** (lens for post-brainstorm triage):
+  1. *Perception*: `(value: f32 ∈ [0, 1], confidence: f32)`
+  2. *World State*: fixed-width Bitset / Hypervector (`[u64; N]`)
+  3. *Action*: bounded impulse `(ChannelId, Magnitude, Duration)` under `GameInputLease`
+  4. *Knowledge*: causal triple `(PreState, Card, ExpectedDelta)`
+- **Sandboxed Foundry (`PROP-PLUGIN-WASM-01`, `PROP-FOUNDRY-01`)**: 80% declarative workspace JSON + 20% `.wit`/`Extism` hot-loadable `.wasm` plugins quenched offline through `cargo component build` → `proptest` → `replay_scorecard.py` → explicit `Promote Verified`.
+- **Signal Patching & Glass-Box ML (`PROP-CV-PATCH-01`)**: Eurorack `CV`/`Gate` pure-Rust DSP primitives (`SlewLimiter`, `Differentiator`, `Comparator`, `SampleAndHold`) + offline CPU Tsetlin Machine Boolean clause distillation into `decks.json` Contacts.
+- **Industrial Automation & 5 Base UI Principles (`PROP-PACKML-01`, `PROP-CONTROL-PATTERN-01`, `PROP-SCORE-01`, `PROP-BELIEF-01`)**: 7-state PackML lifecycle separating `Suspending` (external stall) from `Holding` (internal fault); 6 unified UIA/OPC-UA Control Patterns (`Invoke`, `Toggle`, `Value`, `RangeValue`, `Selection`, `Scroll`) with `ISA-88` Recipe-vs-Equipment separation; Soft Sensors; and >3σ SPC Calibration Drift Warnings.
