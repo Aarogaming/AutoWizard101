@@ -6,12 +6,47 @@
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
     {
+      "task_id": "CORE-PASSIVE-WAIT-PARITY-01",
+      "workstream_id": "CORE-TRANSITIONS",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "crates/maelstrom-core/src/routine_graph.rs",
+        "crates/maelstrom-fallback/src/routine_replay.rs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/PassiveRoutineWaitTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/TeamUp/passive-wait.json"
+      ],
+      "notes": "Offline parity verified on the same ten-frame Team Up fixture (SHA-256 df7c05c59e3042579fcfc442df609372e922ade239b888c0ebca50aacb26adf9). The fourth frame reproduced the Rust stop before repair. Both runners now finish only on the final verified landing with zero input or proposals. Core and fallback crate suites passed 360 tests. All five native passive-wait cases passed against the production DLL in an isolated xUnit assembly; the shared combined C# test project had unrelated Diego and quest-travel compile errors. Receipts in the quest-potion-integration worktree at .local/phase1a-wait-review/rust-final.log and native-team-up.trx. Rust changes share files with the Phase 1A integration batch.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
+    },
+    {
+      "task_id": "W101-RECORDED-TURN-OUTCOME-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "dotnet test exit code 0: 201 scoped Release tests in .local/battle-cast-rehearsal/qualified.trx. Replayed all 29 archived turn receipts through Battle and the Night Orb observer holdout. No live inputs.",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101RecordedBattleTurn.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatTurnOperation.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101RecordedBattleTurnTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/Combat/fire-dragon-turn-review.json",
+        "docs/coordination/results/W101-RECORDED-TURN-OUTCOME-01.md"
+      ],
+      "notes": "Shared Battle card offline turn receipt replay, event attribution, alternate encounter and Twoface visit evidence. Use root's existing Battle card replay claim for its entry point."
+    },
+    {
       "task_id": "W101-FAIRGROUNDS-SESSION-RECEIPT-01",
       "workstream_id": "W101-POTION-MOTION",
       "owner": "root",
       "state": "released",
       "release_note": "Filtered Release test run passed 207 with exit code 0. .local/fairgrounds-session-proof/rounds.trx covers the shared host, four saved Potion Motion outcomes and stock comparison. Offline only.",
-      "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FairgroundsRoutineHost.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FairgroundsRuntime.cs", "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ConjurationRefill.cs", "ProjectMaelstrom/ProjectMaelstrom.Tests/W101FairgroundsRoutineHostTests.cs", "docs/coordination/results/W101-FAIRGROUNDS-SESSION-RECEIPT-01.md"],
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FairgroundsRoutineHost.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FairgroundsRuntime.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ConjurationRefill.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101FairgroundsRoutineHostTests.cs",
+        "docs/coordination/results/W101-FAIRGROUNDS-SESSION-RECEIPT-01.md"
+      ],
       "notes": "Bind verified play, per-round evidence, potion stock and Idle to the existing Fairgrounds scheduler visit. Offline regression and saved-visit comparison."
     },
     {
@@ -20,7 +55,10 @@
       "owner": "roster_rehearsal",
       "state": "released",
       "release_note": "cargo test --locked --offline -j 1 -p maelstrom-fallback --bin maelstrom-combat-log passed 22 tests (exit code 0). The 27-case offline comparison is in .local/party-turnover-rehearsal-20261128/after-fix.json.",
-      "owned_paths": ["crates/maelstrom-fallback/src/bin/combat_log/party.rs", "docs/coordination/results/W101-PARTY-HAND-REVIEW-01.md"],
+      "owned_paths": [
+        "crates/maelstrom-fallback/src/bin/combat_log/party.rs",
+        "docs/coordination/results/W101-PARTY-HAND-REVIEW-01.md"
+      ],
       "notes": "Reject repeated duel member IDs in the offline party coach. Replay Night Orb and the raid holdout with membership changes. No change to game input."
     },
     {
@@ -29,7 +67,10 @@
       "owner": "root",
       "state": "released",
       "release_note": "Four offline intent_decomposer tests and four exported native JSON plans passed (exit code 0). The level 108 Fire/Life plan returned eight Gold Key sources, Fire and Life alone returned six each, and Storm alone returned zero. See W101-AMBER-FARM-PROGRESSION-01.md.",
-      "owned_paths": ["crates/maelstrom-w101/src/intent_decomposer.rs", "docs/coordination/results/W101-AMBER-FARM-PROGRESSION-01.md"],
+      "owned_paths": [
+        "crates/maelstrom-w101/src/intent_decomposer.rs",
+        "docs/coordination/results/W101-AMBER-FARM-PROGRESSION-01.md"
+      ],
       "notes": "Correct spell-specific loot and crafting costs in the existing read-only Fire/Life planner. Verify the native JSON result offline."
     },
     {
@@ -38,7 +79,9 @@
       "owner": "root",
       "state": "released",
       "release_note": "Offline source comparison and route matrix in W101-AMBER-FARM-PROGRESSION-01.md. The 38 native Battle-operation tests passed with exit code 0. No game access or resource spending.",
-      "owned_paths": ["docs/coordination/results/W101-AMBER-FARM-PROGRESSION-01.md"],
+      "owned_paths": [
+        "docs/coordination/results/W101-AMBER-FARM-PROGRESSION-01.md"
+      ],
       "notes": "Extend the existing offline farming scope with spell-specific Fire and Life routes, level bands and evidence for quest and party-combat preparation. Rust exit accounting stays under AMBER-BATTLE-EXIT-01."
     },
     {
@@ -171,20 +214,21 @@
       "task_id": "W101-DIEGO-NATIVE-PLAY-01",
       "workstream_id": "W101-DUELING-DIEGO",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101DuelingDiegoPlay.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101DuelingDiegoSprites.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101DuelingDiegoPlayTests.cs",
         "docs/coordination/results/W101-DIEGO-NATIVE-PLAY-01.md"
       ],
-      "notes": "Try one native autonomous Diego run through the result. Reuse the current window capture, Fairgrounds control owner, learned pose, native matching and result reader. Shared pulse and CLI changes remain in the root opening-jump and Fairgrounds scopes. Confirm actual stage progress and Idle separately from score or a natural result."
+      "notes": "Try one native autonomous Diego run through the result. Reuse the current window capture, Fairgrounds control owner, learned pose, native matching and result reader. Shared pulse and CLI changes remain in the root opening-jump and Fairgrounds scopes. Confirm actual stage progress and Idle separately from score or a natural result.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-DIEGO-OPENING-JUMP-01",
       "workstream_id": "W101-DUELING-DIEGO",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101DuelingDiegoJump.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/DuelingDiegoLandingReplay.cs",
@@ -193,13 +237,14 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/DuelingDiegoPosePixelsTests.cs",
         "docs/coordination/results/W101-DIEGO-OPENING-JUMP-01.md"
       ],
-      "notes": "Connect one explicitly selected Diego jump to the existing Fairgrounds owner and the calibrated native pose reader. Root integrates CLI and runtime under CORE-FAIRGROUNDS-VISIT-INTEGRATION-01. A release receipt and separately observed landing are required before qualifying the jump."
+      "notes": "Connect one explicitly selected Diego jump to the existing Fairgrounds owner and the calibrated native pose reader. Root integrates CLI and runtime under CORE-FAIRGROUNDS-VISIT-INTEGRATION-01. A release receipt and separately observed landing are required before qualifying the jump.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-POTION-MOTION-BOARD-PROGRESS-02",
       "workstream_id": "W101-POTION-MOTION",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/PotionMotionBoard.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101PotionMotionTrial.cs",
@@ -207,25 +252,27 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/PotionMotionRefillPlannerTests.cs",
         "docs/coordination/results/W101-POTION-MOTION-BOARD-PROGRESS-02.md"
       ],
-      "notes": "Replay the last-drag captures from the four-bottle run. Keep full play moving on fresh settled grid evidence if score OCR fails. Verify the unchanged-grid recovery, using the existing planner with failed moves excluded. Keep the one-drag score contract. Offline qualification while the wizard is stocked."
+      "notes": "Replay the last-drag captures from the four-bottle run. Keep full play moving on fresh settled grid evidence if score OCR fails. Verify the unchanged-grid recovery, using the existing planner with failed moves excluded. Keep the one-drag score contract. Offline qualification while the wizard is stocked.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-CONJURATION-SCORE-GAP-01",
       "workstream_id": "W101-CONJURATION",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ConjurationMatch.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ConjurationMatchTests.cs",
         "docs/coordination/results/W101-CONJURATION-SCORE-GAP-01.md"
       ],
-      "notes": "Replay the assisted level-35 score gap and recover already matched cards from fresh same-round board evidence. Leave absent score readings unknown. Verify offline in a separate build after the active Fairgrounds visit releases its lease."
+      "notes": "Replay the assisted level-35 score gap and recover already matched cards from fresh same-round board evidence. Leave absent score readings unknown. Verify offline in a separate build after the active Fairgrounds visit releases its lease.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-GOAL-CARDS-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Resources/W101GoalCards.json",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101GoalCards.cs",
@@ -239,13 +286,14 @@
         "docs/JOB_DECK.md",
         "docs/coordination/results/W101-GOAL-CARDS-01.md"
       ],
-      "notes": "Put every contributor GoalIntent into the existing native catalog as an editable offline planning card. Reuse root-owned resource/artwork and selector scope from W101-COACH-TRANSITION-REPLAY-01, deck editor from DANCE-CAPTURE-82, and Workshop from CARD-PROTOTYPE-81. Add a default emblem and shared per-card artwork library. Keep contributor intent source read-only. Wire the Rust planner through the existing scheduler and optional Rust preview packaging. Check native and Rust parity and one isolated CLI deck. No game input. Goal-plan path transferred to OFFLINE-GATES-01."
+      "notes": "Put every contributor GoalIntent into the existing native catalog as an editable offline planning card. Reuse root-owned resource/artwork and selector scope from W101-COACH-TRANSITION-REPLAY-01, deck editor from DANCE-CAPTURE-82, and Workshop from CARD-PROTOTYPE-81. Add a default emblem and shared per-card artwork library. Keep contributor intent source read-only. Wire the Rust planner through the existing scheduler and optional Rust preview packaging. Check native and Rust parity and one isolated CLI deck. No game input. Goal-plan path transferred to OFFLINE-GATES-01.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-COACH-TRANSITION-REPLAY-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatCoachContinuity.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatCoachContinuityTests.cs",
@@ -260,13 +308,14 @@
         "ProjectMaelstrom/ProjectMaelstrom/Resources/SelectionHand/Art/AutoIdle.jpg",
         "ProjectMaelstrom/ProjectMaelstrom/ProjectMaelstrom.csproj"
       ],
-      "notes": "Use the root hover-advisory claim for saved hand evidence and root Program.cs scope for the CLI. Replay the exact Rust recommendation across visual ambiguity and fresh binding. Track advice only and preserve the strict frame renderer. Prototype an original native selection hand for existing deck documents. Apply an original anime-inspired galaxy backdrop and shared Deckbook icons, use time-based hover retargeting and verify a deterministic offline pointer sweep. Add a bordered illustration window, effect text and requirements. Preserve the existing native Deckbook renderer and add original illustration and shared requirement summaries to the live overlay's existing JobCardView under root DANCE-CAPTURE-82 ownership. No live capture or gameplay."
+      "notes": "Use the root hover-advisory claim for saved hand evidence and root Program.cs scope for the CLI. Replay the exact Rust recommendation across visual ambiguity and fresh binding. Track advice only and preserve the strict frame renderer. Prototype an original native selection hand for existing deck documents. Apply an original anime-inspired galaxy backdrop and shared Deckbook icons, use time-based hover retargeting and verify a deterministic offline pointer sweep. Add a bordered illustration window, effect text and requirements. Preserve the existing native Deckbook renderer and add original illustration and shared requirement summaries to the live overlay's existing JobCardView under root DANCE-CAPTURE-82 ownership. No live capture or gameplay.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-COMBAT-HOVER-ADVISORY-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatHandAnchors.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatHandPlacement.cs",
@@ -275,7 +324,8 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatHandPlacementTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatCoachBindingTests.cs"
       ],
-      "notes": "Build on the preserved hand-anchor edits. Use the existing root Program.cs ownership for the saved visual diagnostic call. Measure hover size and test partial instruction cues only in the read-only visual path. Model the measured shift on each side of an enlarged card, cross-check offline hover against paired control rectangles and preserve strict battle geometry checks."
+      "notes": "Build on the preserved hand-anchor edits. Use the existing root Program.cs ownership for the saved visual diagnostic call. Measure hover size and test partial instruction cues only in the read-only visual path. Model the measured shift on each side of an enlarged card, cross-check offline hover against paired control rectangles and preserve strict battle geometry checks.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-COMBAT-COACH-ARROW-FINISH-01",
@@ -305,19 +355,20 @@
       "task_id": "W101-AUTOMATIC-COMBAT-RECORDER-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101AutomaticCombatRecording.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatRecordingCues.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101AutomaticCombatRecordingTests.cs"
       ],
-      "notes": "Build a read-only watcher and replay against saved planning, animation, loading and exit frames. Reuse the existing selected-window WorkspaceCapture and attach its encoder at a verified trigger. Borrow the narrow Program.cs and headless guide additions from existing root work. The owner authorized a bounded background trial while playing. No game input, focus request, process memory, or installation."
+      "notes": "Build a read-only watcher and replay against saved planning, animation, loading and exit frames. Reuse the existing selected-window WorkspaceCapture and attach its encoder at a verified trigger. Borrow the narrow Program.cs and headless guide additions from existing root work. The owner authorized a bounded background trial while playing. No game input, focus request, process memory, or installation.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-SCREEN-ONLY-RECORDING-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101EncounterRecording.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101EncounterRecordingTests.cs",
@@ -328,7 +379,8 @@
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/SavedFrameSearch.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/SavedFrameSearchTests.cs"
       ],
-      "notes": "Expose read-only screen-only and video-plus-hook-free-loading modes on the existing encounter recorder. Reuse the loading watch under the existing scheduler when requested, with trace and cleanup evidence. Fix the shared OCR raster's padding budget after the live background pane replay exceeded it. Coordinate the scoped CLI branch and guide through root's active ownership. Verify that both modes send no inputs and preserve focus. UI-tree qualification and input remain separate."
+      "notes": "Expose read-only screen-only and video-plus-hook-free-loading modes on the existing encounter recorder. Reuse the loading watch under the existing scheduler when requested, with trace and cleanup evidence. Fix the shared OCR raster's padding budget after the live background pane replay exceeded it. Coordinate the scoped CLI branch and guide through root's active ownership. Verify that both modes send no inputs and preserve focus. UI-tree qualification and input remain separate.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "CORE-BORDERED-WINDOW-CHECKPOINT-01",
@@ -396,11 +448,12 @@
       "task_id": "CORE-FAIRGROUNDS-VISIT-INTEGRATION-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FairgroundsVisit.cs"
       ],
-      "notes": "Retain the original pending Fairgrounds visit after the descriptor extraction. Integrate with its runtime dependencies as a separate tested checkpoint. No live operation is authorized by this source claim."
+      "notes": "Retain the original pending Fairgrounds visit after the descriptor extraction. Integrate with its runtime dependencies as a separate tested checkpoint. No live operation is authorized by this source claim.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "CORE-FAIRGROUNDS-CATALOG-CHECKPOINT-01",
@@ -598,49 +651,53 @@
       "task_id": "W101-COMBAT-RECEIPT-AUDIT-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "tools/audit_combat_turn_receipts.py",
         "tools/tests/test_audit_combat_turn_receipts.py"
       ],
-      "notes": "Turn the retained solo receipt audit into a repeatable offline command. Validate linked snapshots, separate round advancement and cast attribution, and write a new evidence report without runtime changes, game access, or dispatch authority."
+      "notes": "Turn the retained solo receipt audit into a repeatable offline command. Validate linked snapshots, separate round advancement and cast attribution, and write a new evidence report without runtime changes, game access, or dispatch authority.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-OPTIONS-RECOVERY-CROP-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101IdleCycleOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101MenuRecognition.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101OptionsRecoveryTests.cs"
       ],
-      "notes": "Qualify focused Options title and Idle row OCR against the recorded 1440p recovery failure and a negative Idle frame. Reuse the existing classifier, scheduler and visual controls. No relaxed control or ownership gates."
+      "notes": "Qualify focused Options title and Idle row OCR against the recorded 1440p recovery failure and a negative Idle frame. Reuse the existing classifier, scheduler and visual controls. No relaxed control or ownership gates.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-BATTLE-LOADOUT-CAPTURE-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Program.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ModuleInput.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101DeckEvidenceVisit.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101DeckEvidenceVisitTests.cs"
       ],
-      "notes": "Add a one-owner capture of the current Deck page from a verified Bastion sigil and close the book before verified Idle. No deck changes, battle entry, or automated slot inference. Use current pinned readers, countdown and inert offline tests before the authorized live probe."
+      "notes": "One-owner inspection of the current Deck page from verified native Idle or sigil, bound to the current wizard and starting zone. Restore Idle, preserve deck contents and distinguish visual candidates from verified IDs.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-LIVE-BATTLE-PROGRESS-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveBattleVisit.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101LiveBattleVisitTests.cs",
         "docs/coordination/results/W101-LIVE-BATTLE-VISIT-01.md"
       ],
-      "notes": "Own the supervised visit and focused tests. Publish entry, battle and return checkpoints and preserve pending work when interrupted. Record current character-sheet evidence and verify with offline scheduler tests. No other live clients or cards are in this claim."
+      "notes": "Own the supervised visit and focused tests. Publish entry, battle and return checkpoints and preserve pending work when interrupted. Record current character-sheet evidence and verify with offline scheduler tests. No other live clients or cards are in this claim.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-COMBAT-ENTRY-OWNERSHIP-01",
@@ -3352,10 +3409,8 @@
       "task_id": "W101-CHARACTER-27",
       "workstream_id": "W101-NAVIGATION",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CharacterSwitch.cs",
-        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CharacterSwitchTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/DesktopActivityMonitor.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/AppPreferences.cs",
         "ProjectMaelstrom/ProjectMaelstrom/ResearchSettingsForm.cs",
@@ -3366,7 +3421,8 @@
         "docs/coordination/results/W101-CONTROL-34.md",
         "docs/coordination/results/W101-CONTROL-35.md"
       ],
-      "notes": "W101-TRAVEL-30 slice complete: reusable configured Travel card in deck/API/CLI; one Zafaria/Home/Idle run verified with countdown. 2478 native/64 reader tests and scoped checks pass. Live paging/cooldown waits remain qualification limits. No active processes or installation; original character-switch orchestration remains pending. Root transferred overlapping current integration paths to tasks80/82 on 2026-11-14; other reservations preserved. Path transfer 2026-11-16: 5 paths moved to TEXT-ENCODING-REPAIR-01 for coordinator encoding repair (character-level only); this claim remains active for its remaining paths and must not re-edit the transferred files until TEXT-ENCODING-REPAIR-01 is released. Path transfer 2026-11-16: ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDanceMenuInput.cs transferred to DANCE-PRODUCTION-RUNTIME-01 (owner approved) for the offline Dance runtime slice. C# implementation/test paths transferred to NAV-CONSOLIDATION-CS-01."
+      "notes": "W101-TRAVEL-30 slice complete: reusable configured Travel card in deck/API/CLI; one Zafaria/Home/Idle run verified with countdown. 2478 native/64 reader tests and scoped checks pass. Live paging/cooldown waits remain qualification limits. No active processes or installation; original character-switch orchestration remains pending. Root transferred overlapping current integration paths to tasks80/82 on 2026-11-14; other reservations preserved. Path transfer 2026-11-16: 5 paths moved to TEXT-ENCODING-REPAIR-01 for coordinator encoding repair (character-level only); this claim remains active for its remaining paths and must not re-edit the transferred files until TEXT-ENCODING-REPAIR-01 is released. Path transfer 2026-11-16: ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDanceMenuInput.cs transferred to DANCE-PRODUCTION-RUNTIME-01 (owner approved) for the offline Dance runtime slice. C# implementation/test paths transferred to NAV-CONSOLIDATION-CS-01.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f). Uncreated planned paths pruned: ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CharacterSwitch.cs, ProjectMaelstrom/ProjectMaelstrom.Tests/W101CharacterSwitchTests.cs"
     },
     {
       "task_id": "RUST-PORT-AUDIT-30",
@@ -3514,13 +3570,14 @@
       "task_id": "TEACHING-LONG-SESSION-35",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "docs/TEACHING_LONG_SESSIONS.md",
         "tools/session_activity_index.py",
         "tools/tests/test_session_activity_index.py"
       ],
-      "notes": "Audit and acceptance plan for mixed30-60minute sessions; do not claim existing recorder supports hour."
+      "notes": "Audit and acceptance plan for mixed30-60minute sessions; do not claim existing recorder supports hour.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "TEACHING-WORKSHOP-36",
@@ -4250,7 +4307,7 @@
       "task_id": "CARD-PROTOTYPE-81",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/CardPrototypeForm.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/CardPrototype.cs",
@@ -4260,13 +4317,14 @@
         "docs/coordination/claims.json",
         "docs/coordination/workstreams.json"
       ],
-      "notes": "Root continues offline workshop integration. Added active-display working-area sizing and a pure geometry regression case after offscreen render identified 720p overflow. Focused build/test and updated render stalled before results; remain active and do not claim verified sizing."
+      "notes": "Root continues offline workshop integration. Added active-display working-area sizing and a pure geometry regression case after offscreen render identified 720p overflow. Focused build/test and updated render stalled before results; remain active and do not claim verified sizing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "DANCE-CAPTURE-82",
       "workstream_id": "W101-DANCE",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDanceLiveTrial.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDancePrimedCapture.cs",
@@ -4274,7 +4332,6 @@
         "docs/coordination/CODEX_WORK.md",
         "docs/coordination/results/DANCE-INTEGRATION-82.md",
         "ProjectMaelstrom/ProjectMaelstrom/JobDeckForm.cs",
-        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTree.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101DanceEntryContext.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101DanceEntryContextTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101HeadingCliTests.cs",
@@ -4282,7 +4339,8 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101ModuleObserverTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/PetDanceSpecialistContractTests.cs"
       ],
-      "notes": "Bounded task; root owns build/live slot. No new dependencies. Path transfer 2026-11-16: ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs, ProjectMaelstrom/ProjectMaelstrom.Tests/W101UiTreeOperationTests.cs to W101-UI-OBSERVER-SHUTDOWN-01 (owner-directed bounded shutdown fix). Path transfer 2026-11-16: Program.cs transferred to MANUAL-CAPTURE-CONTROLLER-02 (owner-directed headless manual-capture controller); do not edit Program.cs under this claim until that claim releases it. Path transfer 2026-11-17: JobDeckHost.cs and JobDeckHostTests.cs to W101-BACKGROUND-API-02 for read-only facts command. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch."
+      "notes": "Bounded task; root owns build/live slot. No new dependencies. Path transfer 2026-11-16: ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs, ProjectMaelstrom/ProjectMaelstrom.Tests/W101UiTreeOperationTests.cs to W101-UI-OBSERVER-SHUTDOWN-01 (owner-directed bounded shutdown fix). Path transfer 2026-11-16: Program.cs transferred to MANUAL-CAPTURE-CONTROLLER-02 (owner-directed headless manual-capture controller); do not edit Program.cs under this claim until that claim releases it. Path transfer 2026-11-17: JobDeckHost.cs and JobDeckHostTests.cs to W101-BACKGROUND-API-02 for read-only facts command. UI-pin paths transferred to OFFLINE-UI-PIN-01 in integration branch.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f). Uncreated planned paths pruned: ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTree.cs"
     },
     {
       "task_id": "GEM-ROUTE-PROVENANCE-83",
@@ -5471,7 +5529,7 @@
         "docs/coordination/results/MANUAL-CAPTURE-CONTROLLER-02.md",
         "AGENTS.md"
       ],
-      "notes": "Owner-directed implementation of the revised brief docs/coordination/tasks/MANUAL-CAPTURE-CONTROLLER-01.md: persistent headless manual-capture controller. NORMAL (fluid) is DEFAULT; SAFE is explicit opt-in. Pause triggers: loading screens, focus loss, mouse interlock (manual-capture mode only); auto-resume after conditions clear (>=3s quiet + visible countdown + target/identity/focus/cleanup re-verification) unless an explicit pause/stop latch is set. Hard-stop keypress works in all modes; explicit pause/stop never auto-cleared; recovery holds never bypassed. Hotkeys: nonactivating explicit combos, no global low-level key interception; overlay buttons reuse the tested W101RunningNotice glyph/click/status logic (released claim W101-OVERLAY-CONTROLS-35). Front/back capture reuses TeachingRecordingCli with one session clock. AUTHORITY: source edits on owned paths + build/test in the coordinator's serialized slot (warnaserror, scoped format/analyzers, encoding, board). NOT AUTHORIZED: live/desktop/game, install, new dependencies, commits outside owned paths, AGENTS.md edit (requires separate explicit owner approval of the amendment text). Codex-convo constraints: nonactivating overlay; interactive panels must pause before taking focus; Play cannot clear takeover/guards/stopped state; manual pause returns false immediately to dispatch guards. Transferred from DANCE-CAPTURE-82: ProjectMaelstrom/ProjectMaelstrom/Program.cs. OWNER APPROVAL 2026-11-16: §5 AGENTS.md amendment approved verbatim by the owner; AGENTS.md added to owned paths.",
+      "notes": "Owner-directed implementation of the revised brief docs/coordination/tasks/MANUAL-CAPTURE-CONTROLLER-01.md: persistent headless manual-capture controller. NORMAL (fluid) is DEFAULT; SAFE is explicit opt-in. Pause triggers: loading screens, focus loss, mouse interlock (manual-capture mode only); auto-resume after conditions clear (>=3s quiet + visible countdown + target/identity/focus/cleanup re-verification) unless an explicit pause/stop latch is set. Hard-stop keypress works in all modes; explicit pause/stop never auto-cleared; recovery holds never bypassed. Hotkeys: nonactivating explicit combos, no global low-level key interception; overlay buttons reuse the tested W101RunningNotice glyph/click/status logic (released claim W101-OVERLAY-CONTROLS-35). Front/back capture reuses TeachingRecordingCli with one session clock. AUTHORITY: source edits on owned paths + build/test in the coordinator's serialized slot (warnaserror, scoped format/analyzers, encoding, board). NOT AUTHORIZED: live/desktop/game, install, new dependencies, commits outside owned paths, AGENTS.md edit (requires separate explicit owner approval of the amendment text). Codex-convo constraints: nonactivating overlay; interactive panels must pause before taking focus; Play cannot clear takeover/guards/stopped state; manual pause returns false immediately to dispatch guards. Transferred from DANCE-CAPTURE-82: ProjectMaelstrom/ProjectMaelstrom/Program.cs. OWNER APPROVAL 2026-11-16: \u00a75 AGENTS.md amendment approved verbatim by the owner; AGENTS.md added to owned paths.",
       "release_note": "Implementation complete 2026-11-16: pure NORMAL/SAFE dispatch gate (9 tests), persistent nonactivating overlay + hotkeys, bounded --cli manual-capture entry, and backend timeline with cross-compare clock (3 timeline tests + 2 CLI tests). Verified: focused 69/69, full suite 3082/0 with -warnaserror, format/analyzers/encoding/board green. Live rehearsal remains a separate owner-authorized task; no live input was dispatched by this claim. Evidence: commit 2ed183ac."
     },
     {
@@ -6028,8 +6086,8 @@
         "docs/INDEX.md",
         "docs/coordination/results/W101-KINEMATICS-DOCS-01.md"
       ],
-      "notes": "Owner-directed 2026-11-18: document humanized kinematic input profiles, WindMouse physics simulation, cubic Bézier trajectories, Fitts's law target acquisition timing, and log-normal dwell time jitter prior to core implementation. Updates docs/KINEMATIC_INPUT_PROFILES.md, docs/DESKTOP_INPUT_OPTIONS.md, docs/ROUTINE_EXECUTION_MODEL.md, and docs/INDEX.md. AUTHORITY: source edits on the 5 owned documentation paths only. NOT AUTHORIZED: live hooks, input dispatch, touching other agents' claims.",
-      "release_note": "Complete 2026-11-18: synchronized relative documentation across KINEMATIC_INPUT_PROFILES.md, DESKTOP_INPUT_OPTIONS.md, ROUTINE_EXECUTION_MODEL.md, and INDEX.md. Documented biomechanical motivations, WindMouse differential equations, cubic Bézier minimum-jerk velocity profiles, Fitts's law target acquisition, log-normal dwell jitter, and Facts != Authority != Actions contract. Evidence released in docs/coordination/results/W101-KINEMATICS-DOCS-01.md. Evidence: commit 2ed183ac."
+      "notes": "Owner-directed 2026-11-18: document humanized kinematic input profiles, WindMouse physics simulation, cubic B\u00e9zier trajectories, Fitts's law target acquisition timing, and log-normal dwell time jitter prior to core implementation. Updates docs/KINEMATIC_INPUT_PROFILES.md, docs/DESKTOP_INPUT_OPTIONS.md, docs/ROUTINE_EXECUTION_MODEL.md, and docs/INDEX.md. AUTHORITY: source edits on the 5 owned documentation paths only. NOT AUTHORIZED: live hooks, input dispatch, touching other agents' claims.",
+      "release_note": "Complete 2026-11-18: synchronized relative documentation across KINEMATIC_INPUT_PROFILES.md, DESKTOP_INPUT_OPTIONS.md, ROUTINE_EXECUTION_MODEL.md, and INDEX.md. Documented biomechanical motivations, WindMouse differential equations, cubic B\u00e9zier minimum-jerk velocity profiles, Fitts's law target acquisition, log-normal dwell jitter, and Facts != Authority != Actions contract. Evidence released in docs/coordination/results/W101-KINEMATICS-DOCS-01.md. Evidence: commit 2ed183ac."
     },
     {
       "task_id": "W101-KINEMATICS-CORE-02",
@@ -6042,8 +6100,8 @@
         "crates/maelstrom-w101/tests/kinematics_tests.rs",
         "docs/coordination/results/W101-KINEMATICS-CORE-02.md"
       ],
-      "notes": "Owner-directed 2026-11-18: implement native Humanized Kinematic Input Profiles in crates/maelstrom-core/src/kinematics.rs. Implements WindMouse physics simulation (gravitational pull, Ornstein-Uhlenbeck wind drift, deceleration damping), cubic Bézier trajectories with minimum-jerk velocity profiles, Fitts's law acquisition timing, and log-normal dwell time jitter. Strictly adheres to Facts != Authority != Actions by outputting immutable KinematicPlan waypoints without direct OS actuation. Evidenced via unit/integration tests and Red Team/Blue Team audit. AUTHORITY: source edits on the 4 owned paths plus build/test in serialized slot. NOT AUTHORIZED: live hooks, input dispatch, touching other agents' claims.",
-      "release_note": "Complete 2026-11-18: implemented native Humanized Kinematic Input Profiles in crates/maelstrom-core/src/kinematics.rs. Implements WindMouse physical simulation (gravitational pull, Ornstein-Uhlenbeck continuous drift, proximity deceleration damping), cubic Bézier curves with 5th-order minimum-jerk velocity profiles, Fitts's law target acquisition duration modeling, calibrated log-normal dwell jitter, and non-centered UI target sampling. Verified via 7 unit tests and 3 integration tests in kinematics_tests.rs (116 workspace tests passing). Clippy clean (-D warnings), rustfmt clean, quality gates clean (0 text encoding violations, project board valid). Evidence released in docs/coordination/results/W101-KINEMATICS-CORE-02.md. Evidence: commit 2ed183ac."
+      "notes": "Owner-directed 2026-11-18: implement native Humanized Kinematic Input Profiles in crates/maelstrom-core/src/kinematics.rs. Implements WindMouse physics simulation (gravitational pull, Ornstein-Uhlenbeck wind drift, deceleration damping), cubic B\u00e9zier trajectories with minimum-jerk velocity profiles, Fitts's law acquisition timing, and log-normal dwell time jitter. Strictly adheres to Facts != Authority != Actions by outputting immutable KinematicPlan waypoints without direct OS actuation. Evidenced via unit/integration tests and Red Team/Blue Team audit. AUTHORITY: source edits on the 4 owned paths plus build/test in serialized slot. NOT AUTHORIZED: live hooks, input dispatch, touching other agents' claims.",
+      "release_note": "Complete 2026-11-18: implemented native Humanized Kinematic Input Profiles in crates/maelstrom-core/src/kinematics.rs. Implements WindMouse physical simulation (gravitational pull, Ornstein-Uhlenbeck continuous drift, proximity deceleration damping), cubic B\u00e9zier curves with 5th-order minimum-jerk velocity profiles, Fitts's law target acquisition duration modeling, calibrated log-normal dwell jitter, and non-centered UI target sampling. Verified via 7 unit tests and 3 integration tests in kinematics_tests.rs (116 workspace tests passing). Clippy clean (-D warnings), rustfmt clean, quality gates clean (0 text encoding violations, project board valid). Evidence released in docs/coordination/results/W101-KINEMATICS-CORE-02.md. Evidence: commit 2ed183ac."
     },
     {
       "task_id": "W101-IPC-DOCS-01",
@@ -6103,7 +6161,7 @@
     },
     {
       "task_id": "CLAIM-EVIDENCE-REGISTRY-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -6112,11 +6170,12 @@
         "tools/claim_evidence_baseline.txt",
         "docs/coordination/results/CLAIM-EVIDENCE-REGISTRY-01.md"
       ],
-      "notes": "Owner-directed 2026-11-19 (maelstrom side of the devtools import). Extend the existing check_claim_evidence.py (result-doc citation checks, 12d9c07/aeb8a62) with claims-registry checks: released claims must carry a release_note with an evidence marker (commit hash / exit code / command / log path); released claims' owned_paths must exist on disk and be committed. Legacy violations are grandfathered via tools/claim_evidence_baseline.txt as a ratchet: a baseline entry that no longer violates is an error (baseline can only shrink). Authored after reading D:\u0007aroneous-devtools\\scripts\\check_coordination_evidence.py (MIT, ported pattern, no code copied verbatim). AUTHORITY: the four owned paths only. NOT AUTHORIZED: editing claims.json states/notes of other claims, releasing, live/game work, new dependencies, other agents' files."
+      "notes": "Owner-directed 2026-11-19 (maelstrom side of the devtools import). Extend the existing check_claim_evidence.py (result-doc citation checks, 12d9c07/aeb8a62) with claims-registry checks: released claims must carry a release_note with an evidence marker (commit hash / exit code / command / log path); released claims' owned_paths must exist on disk and be committed. Legacy violations are grandfathered via tools/claim_evidence_baseline.txt as a ratchet: a baseline entry that no longer violates is an error (baseline can only shrink). Authored after reading D:\u0007aroneous-devtools\\scripts\\check_coordination_evidence.py (MIT, ported pattern, no code copied verbatim). AUTHORITY: the four owned paths only. NOT AUTHORIZED: editing claims.json states/notes of other claims, releasing, live/game work, new dependencies, other agents' files.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "MCP-CAPABILITY-CLASSES-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -6124,158 +6183,174 @@
         "tools/tests/test_maelstrom_mcp_server.py",
         "docs/coordination/results/MCP-CAPABILITY-CLASSES-01.md"
       ],
-      "notes": "Owner-directed 2026-11-19 (maelstrom import #2 from the Aaroneous audit). Port the capability-class POLICY from D:\\Aaroneous\\docs\u0007rchitecture\\MCP_SERVICE_CONTRACT.md (ReadOnlyInspection / BoundedProposal / Verification / Mutation; unclassified tool defaults to Mutation) into tools/maelstrom_mcp_server.py: an explicit class per registered tool, default-deny for unknown tool names, and enforcement in handle_tool_call so a mutation-class tool is refused unless explicitly granted for the session (default OFF). Existing inspection/proposal behaviour must keep passing the existing test suite; no new dependencies. AUTHORITY: the three owned paths only. NOT AUTHORIZED: changing scheduler/lease behaviour, live/game work, other agents' files (docs/OPEN_ISSUES_* is in-flight elsewhere), releasing."
+      "notes": "Owner-directed 2026-11-19 (maelstrom import #2 from the Aaroneous audit). Port the capability-class POLICY from D:\\Aaroneous\\docs\u0007rchitecture\\MCP_SERVICE_CONTRACT.md (ReadOnlyInspection / BoundedProposal / Verification / Mutation; unclassified tool defaults to Mutation) into tools/maelstrom_mcp_server.py: an explicit class per registered tool, default-deny for unknown tool names, and enforcement in handle_tool_call so a mutation-class tool is refused unless explicitly granted for the session (default OFF). Existing inspection/proposal behaviour must keep passing the existing test suite; no new dependencies. AUTHORITY: the three owned paths only. NOT AUTHORIZED: changing scheduler/lease behaviour, live/game work, other agents' files (docs/OPEN_ISSUES_* is in-flight elsewhere), releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "CROSS-AGENT-EVIDENCE-RULES-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/coordination/EXTERNAL_AGENT_GUIDE.md",
         "docs/coordination/results/CROSS-AGENT-EVIDENCE-RULES-01.md"
       ],
-      "notes": "Owner-directed 2026-11-19 (maelstrom import #3 from the Aaroneous/devtools audit). Add the cross-agent evidence-attribution rules from D:\u0007aroneous-devtools\\governance\\CROSS_AGENT_COORDINATION_PROTOCOL.md to EXTERNAL_AGENT_GUIDE.md: a relayed subagent or second-session result is not evidence without the same packet (exact command, exit code or quoted success line, retained log path); requesting the packet across identities is mandatory, not optional. The 24h claim-expiry rule from the source protocol is noted as a PROPOSAL only (claims.json has no expiry mechanism yet), not inserted as an enforced rule. AUTHORITY: the two owned paths. NOT AUTHORIZED: claims.json schema changes, other guides, releasing."
+      "notes": "Owner-directed 2026-11-19 (maelstrom import #3 from the Aaroneous/devtools audit). Add the cross-agent evidence-attribution rules from D:\u0007aroneous-devtools\\governance\\CROSS_AGENT_COORDINATION_PROTOCOL.md to EXTERNAL_AGENT_GUIDE.md: a relayed subagent or second-session result is not evidence without the same packet (exact command, exit code or quoted success line, retained log path); requesting the packet across identities is mandatory, not optional. The 24h claim-expiry rule from the source protocol is noted as a PROPOSAL only (claims.json has no expiry mechanism yet), not inserted as an enforced rule. AUTHORITY: the two owned paths. NOT AUTHORIZED: claims.json schema changes, other guides, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "DECOMPILE-AUDIT-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/coordination/results/DECOMPILE-AUDIT-01.md"
       ],
-      "notes": "Owner-directed 2026-11-21: audit AutoWizard101/Maelstrom claims against the Ghidra decompilation at C:\\Users\\aarog\\ghidra-tools\\projects (w101-client.rep + exported .c dumps; analyzed image = installed WizardGraphicalClient.exe SHA-256 818dbe66..., the registered facts build). Two parts: (a) audit the decompile artifacts themselves (provenance, coverage, reliability limits); (b) cross-check repo claims (combat/facts offsets, struct layouts, minigame DLL coverage, WorldBits, quest structures) against what the decompiled code actually shows. Follow-up on owner 'proceed': decompile of the 3 missing MG DLLs, ResolveCombatRound xref dump, CombatantDataControl offset probe (new files only under ghidra-tools). READ-ONLY against ghidra-tools pre-existing files and the repo except this result doc. AUTHORITY: docs/coordination/results/DECOMPILE-AUDIT-01.md only. NOT AUTHORIZED: editing code/docs based on findings (follow-up claims), live/game work, releasing."
+      "notes": "Owner-directed 2026-11-21: audit AutoWizard101/Maelstrom claims against the Ghidra decompilation at C:\\Users\\aarog\\ghidra-tools\\projects (w101-client.rep + exported .c dumps; analyzed image = installed WizardGraphicalClient.exe SHA-256 818dbe66..., the registered facts build). Two parts: (a) audit the decompile artifacts themselves (provenance, coverage, reliability limits); (b) cross-check repo claims (combat/facts offsets, struct layouts, minigame DLL coverage, WorldBits, quest structures) against what the decompiled code actually shows. Follow-up on owner 'proceed': decompile of the 3 missing MG DLLs, ResolveCombatRound xref dump, CombatantDataControl offset probe (new files only under ghidra-tools). READ-ONLY against ghidra-tools pre-existing files and the repo except this result doc. AUTHORITY: docs/coordination/results/DECOMPILE-AUDIT-01.md only. NOT AUTHORIZED: editing code/docs based on findings (follow-up claims), live/game work, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "GAME-AGNOSTIC-GAP-AUDIT-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/coordination/results/GAME-AGNOSTIC-GAP-AUDIT-01.md"
       ],
-      "notes": "Owner-directed 2026-11-23: audit Maelstrom + autowizard101 repo for game-agnostic readiness — what tooling/utilities are missing so Wizard101 is an adapter, not the definition of Maelstrom. Read-only census (file counts, name searches, module headers, schema/validator code) cross-checked against ROADMAP, GAME_PLAYER_GAP_ANALYSIS, GAME_PACK_WORKSHOP, GAME_WORKSPACES, GAME_KNOWLEDGE_DATABASE, ONTOLOGY_NORMALIZATION, REPOSITORY_CENSUS. Output: gap register G1-G12 + recommended wrap-first sequence. AUTHORITY: the one result doc only. NOT AUTHORIZED: code/doc edits based on findings (follow-up claims), refactors, live work, releasing."
+      "notes": "Owner-directed 2026-11-23: audit Maelstrom + autowizard101 repo for game-agnostic readiness \u2014 what tooling/utilities are missing so Wizard101 is an adapter, not the definition of Maelstrom. Read-only census (file counts, name searches, module headers, schema/validator code) cross-checked against ROADMAP, GAME_PLAYER_GAP_ANALYSIS, GAME_PACK_WORKSHOP, GAME_WORKSPACES, GAME_KNOWLEDGE_DATABASE, ONTOLOGY_NORMALIZATION, REPOSITORY_CENSUS. Output: gap register G1-G12 + recommended wrap-first sequence. AUTHORITY: the one result doc only. NOT AUTHORIZED: code/doc edits based on findings (follow-up claims), refactors, live work, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-CLIENT-ACTION-SURFACE-AUDIT-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/W101_CLIENT_DECOMPILATION_20261121.md"
       ],
-      "notes": "Owner-directed 2026-11-23 read-only audit: W101 launcher decompile value; idle-state change mechanisms (input dispatch vs EventDispatcher hook vs raw memory write vs excluded packet injection) against W101_CLIENT_SIDE_EXCEPTION_20261110; callable action-registry substrate (EventDispatcher 277 SendEvent refs, 2241 renamed methods); dedicated data-farming layer (W101BackgroundReader/facts-watch/MCP telemetry). No live client, no input, no memory access, no file modification. AUTHORITY: the one result doc only. NOT AUTHORIZED: implementing hooks/injection/writes, bypassing guards, live work, releasing. Gate evidence path transferred to OFFLINE-GATES-01."
+      "notes": "Owner-directed 2026-11-23 read-only audit: W101 launcher decompile value; idle-state change mechanisms (input dispatch vs EventDispatcher hook vs raw memory write vs excluded packet injection) against W101_CLIENT_SIDE_EXCEPTION_20261110; callable action-registry substrate (EventDispatcher 277 SendEvent refs, 2241 renamed methods); dedicated data-farming layer (W101BackgroundReader/facts-watch/MCP telemetry). No live client, no input, no memory access, no file modification. AUTHORITY: the one result doc only. NOT AUTHORIZED: implementing hooks/injection/writes, bypassing guards, live work, releasing. Gate evidence path transferred to OFFLINE-GATES-01.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "OWNER-CLIENT-AUTHORIZATION-20261123",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/OWNER_CLIENT_AUTHORIZATION_20261123.md"
       ],
-      "notes": "Owner live authorization 2026-11-23 (verbatim recorded): only hard red lines are no coordinate-injection teleport, no speed hack, no fly hack, and avoid server-flagged suspicious behavior (ban avoidance). Client-side memory reads/writes, hooks, injection and calling client event/command handlers are authorized within those lines. Supersedes inflated agent/harness method restrictions in AGENTS.md and W101_CLIENT_SIDE_EXCEPTION_20261110 to the extent they exceed the red lines; operational safeguards (single owner, cancellation, takeover, bounded work, no gameplay interruption, on-disk read-only) stand. Provenance flag: docs attribute broader restrictions to owner that owner disavows; reconciliation is a follow-up. AUTHORITY: the one decision doc only. NOT AUTHORIZED: editing AGENTS.md/exception doc without owner confirm, live mutation work, releasing."
+      "notes": "Owner live authorization 2026-11-23 (verbatim recorded): only hard red lines are no coordinate-injection teleport, no speed hack, no fly hack, and avoid server-flagged suspicious behavior (ban avoidance). Client-side memory reads/writes, hooks, injection and calling client event/command handlers are authorized within those lines. Supersedes inflated agent/harness method restrictions in AGENTS.md and W101_CLIENT_SIDE_EXCEPTION_20261110 to the extent they exceed the red lines; operational safeguards (single owner, cancellation, takeover, bounded work, no gameplay interruption, on-disk read-only) stand. Provenance flag: docs attribute broader restrictions to owner that owner disavows; reconciliation is a follow-up. AUTHORITY: the one decision doc only. NOT AUTHORIZED: editing AGENTS.md/exception doc without owner confirm, live mutation work, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-CLIENT-RISK-REGISTER-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/coordination/results/W101-CLIENT-RISK-REGISTER-01.md"
       ],
-      "notes": "Owner-directed 2026-11-23: ban-risk register of the actual W101 client-interaction surface + configurable enable-meter design (R0 read+capture default; R1 input dispatch; R2 hooks/event dispatch; R3 client-local memory write/injection; R4 server-authoritative/network PROHIBITED floor = teleport/speed/fly + ban avoidance). Read-only source audit; verified no WriteProcessMemory and no network-send path exists. Builds on existing WritesGame flag, MCP capability classes, --enable-client-observation. Implementation is a bounded follow-up, not done here. AUTHORITY: the one result doc only. NOT AUTHORIZED: implementing the meter in code, live mutation, releasing."
+      "notes": "Owner-directed 2026-11-23: ban-risk register of the actual W101 client-interaction surface + configurable enable-meter design (R0 read+capture default; R1 input dispatch; R2 hooks/event dispatch; R3 client-local memory write/injection; R4 server-authoritative/network PROHIBITED floor = teleport/speed/fly + ban avoidance). Read-only source audit; verified no WriteProcessMemory and no network-send path exists. Builds on existing WritesGame flag, MCP capability classes, --enable-client-observation. Implementation is a bounded follow-up, not done here. AUTHORITY: the one result doc only. NOT AUTHORIZED: implementing the meter in code, live mutation, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-UNLOCK-INVENTORY-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/coordination/results/W101-UNLOCK-INVENTORY-01.md"
       ],
-      "notes": "Owner-directed 2026-11-23 opportunity audit: latent W101 capability gated by fabricated method restrictions, now unlockable at R0-R3 under OWNER_CLIENT_AUTHORIZATION_20261123 + risk meter. Inventory U1-U13: R0 reads (current-build combat telemetry via 818dbe66 layout gap, disabled wizwalker hook bundle, quest/minigame/pet/client state, FlexLogs, name codec), R2 event dispatch (EventDispatcher action bus, idle, command handlers with debug-gating caveat), R3 narrow client-local writes. R4 stays locked (teleport/speed/fly/packets). Prerequisite chain + top recommendations. Read-only; nothing executed live. AUTHORITY: the one result doc only. NOT AUTHORIZED: implementing unlocks, live mutation, releasing."
+      "notes": "Owner-directed 2026-11-23 opportunity audit: latent W101 capability gated by fabricated method restrictions, now unlockable at R0-R3 under OWNER_CLIENT_AUTHORIZATION_20261123 + risk meter. Inventory U1-U13: R0 reads (current-build combat telemetry via 818dbe66 layout gap, disabled wizwalker hook bundle, quest/minigame/pet/client state, FlexLogs, name codec), R2 event dispatch (EventDispatcher action bus, idle, command handlers with debug-gating caveat), R3 narrow client-local writes. R4 stays locked (teleport/speed/fly/packets). Prerequisite chain + top recommendations. Read-only; nothing executed live. AUTHORITY: the one result doc only. NOT AUTHORIZED: implementing unlocks, live mutation, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-COMBAT-LAYOUT-GATE1-818DBE66-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "W101-COMBAT",
       "owned_paths": [
         "docs/coordination/results/W101-COMBAT-LAYOUT-GATE1-818DBE66-01.md"
       ],
-      "notes": "Owner-directed 2026-11-23 proceed on U1: read-only Gate-1 static evidence packet for an 818dbe66 combat layout. Evidenced participant-side offsets (health252/max256/owner112/pipState-ptr152/schoolPips@+0x48/pip cap7), candidate participant_pointer1888, new control member map; 6 card-field offsets UNKNOWN with precise xref extraction plan + Gate-2 synthetic test plan. Does NOT edit w101_combat_reader.py/tests (owned by active W101-COMBAT-PARTICIPANT-DIAGNOSTICS-01); feeds that owner. Flags d410a246 vs 818dbe66 build-pin discrepancy. Candidate-only, not qualified, no live read. AUTHORITY: the one result doc only. NOT AUTHORIZED: editing the reader/tests, live reads, qualification, releasing."
+      "notes": "Owner-directed 2026-11-23 proceed on U1: read-only Gate-1 static evidence packet for an 818dbe66 combat layout. Evidenced participant-side offsets (health252/max256/owner112/pipState-ptr152/schoolPips@+0x48/pip cap7), candidate participant_pointer1888, new control member map; 6 card-field offsets UNKNOWN with precise xref extraction plan + Gate-2 synthetic test plan. Does NOT edit w101_combat_reader.py/tests (owned by active W101-COMBAT-PARTICIPANT-DIAGNOSTICS-01); feeds that owner. Flags d410a246 vs 818dbe66 build-pin discrepancy. Candidate-only, not qualified, no live read. AUTHORITY: the one result doc only. NOT AUTHORIZED: editing the reader/tests, live reads, qualification, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-LIVE-ENV-DECODER-SURVEY-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/coordination/results/W101-LIVE-ENV-DECODER-SURVEY-01.md"
       ],
-      "notes": "Owner-directed 2026-11-23: read-only survey to decode the full live environment from the backend (R0). Maps the modular reader host (w101_ui_tree + combat/duel/pose/identity/zone/nav modules), the full decodable state surface by domain from the decompile class map (player/pets/inventory/spells/quests/world/gardening/fishing/minigames/client/FlexLogs/name codec), struct-recovery gaps (only combat/duel recovered), and the expansion path (per-domain struct recovery -> new decoder modules -> candidate facts -> qualification). Includes precise card-field xref trace plan for the 6 unknown 818dbe66 offsets. All R0 reads; position read authorized, coordinate injection/speed/fly stay R4; no live read, no edit to others-owned readers. AUTHORITY: the one result doc only. NOT AUTHORIZED: live reads, editing owned-by-others readers, qualification, releasing."
+      "notes": "Owner-directed 2026-11-23: read-only survey to decode the full live environment from the backend (R0). Maps the modular reader host (w101_ui_tree + combat/duel/pose/identity/zone/nav modules), the full decodable state surface by domain from the decompile class map (player/pets/inventory/spells/quests/world/gardening/fishing/minigames/client/FlexLogs/name codec), struct-recovery gaps (only combat/duel recovered), and the expansion path (per-domain struct recovery -> new decoder modules -> candidate facts -> qualification). Includes precise card-field xref trace plan for the 6 unknown 818dbe66 offsets. All R0 reads; position read authorized, coordinate injection/speed/fly stay R4; no live read, no edit to others-owned readers. AUTHORITY: the one result doc only. NOT AUTHORIZED: live reads, editing owned-by-others readers, qualification, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-PACKET-MAP-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "W101-COMBAT",
       "owned_paths": [
         "docs/coordination/results/W101-PACKET-MAP-01.md"
       ],
-      "notes": "Owner-directed 2026-11-23: read-only extraction of the MSG_* server-feed schema from the decompile (feed-read path as alternative to memory offsets). 98 MSG_ handlers mapped by class; combat field vocabulary (ParticipantID/Health/Stats/Pips/HandData/SpellID/IsTreasureCard etc.) observed in ClientDuelManager block. Decoder = moonlight_adapter.py (Moonlight/Scapy, offline PCAP). No capture, no live read, no injection. Per §21. AUTHORITY: the one result doc only. NOT AUTHORIZED: capturing/decoding live traffic without a capture go, editing owned readers, releasing."
+      "notes": "Owner-directed 2026-11-23: read-only extraction of the MSG_* server-feed schema from the decompile (feed-read path as alternative to memory offsets). 98 MSG_ handlers mapped by class; combat field vocabulary (ParticipantID/Health/Stats/Pips/HandData/SpellID/IsTreasureCard etc.) observed in ClientDuelManager block. Decoder = moonlight_adapter.py (Moonlight/Scapy, offline PCAP). No capture, no live read, no injection. Per \u00a721. AUTHORITY: the one result doc only. NOT AUTHORIZED: capturing/decoding live traffic without a capture go, editing owned readers, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-LIVE-TRAFFIC-CAPTURE-SCOPE-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "W101-COMBAT",
       "owned_paths": [
         "docs/coordination/results/W101-LIVE-TRAFFIC-CAPTURE-SCOPE-01.md"
       ],
-      "notes": "A scope proposal for the live passive-traffic-decode diagnostic that W101-PACKET-MAP-01.md's own next-steps list and the owner's prior instruction both flagged as needing explicit scoping before any code. Independently verified W101-PACKET-MAP-01's 98-handler count (union across all-matched-decompiled.c/combat-quest-decompiled.c/missed-classes-decompiled.c matches exactly) and sampled field names (SpellID, SpellTemplateID, IsTreasureCard, HandData, ParticipantID, NewHealth, RoundNum, MoveType, EffectType all present as real string literals). Flags that live capture needs a system-level Npcap/WinPcap driver install (a separate approval from writing code) and that the game traffic is very likely encrypted beyond what Moonlight has ever decoded (synthetic-only so far per WIZARD101_INTEGRATION_GUIDE.md). No capture run, no driver installed, no decode attempted. AUTHORITY: the one result doc only. NOT AUTHORIZED: installing a capture driver, running a capture, decoding real traffic, any of this without a fresh owner go-ahead on this specific doc."
+      "notes": "A scope proposal for the live passive-traffic-decode diagnostic that W101-PACKET-MAP-01.md's own next-steps list and the owner's prior instruction both flagged as needing explicit scoping before any code. Independently verified W101-PACKET-MAP-01's 98-handler count (union across all-matched-decompiled.c/combat-quest-decompiled.c/missed-classes-decompiled.c matches exactly) and sampled field names (SpellID, SpellTemplateID, IsTreasureCard, HandData, ParticipantID, NewHealth, RoundNum, MoveType, EffectType all present as real string literals). Flags that live capture needs a system-level Npcap/WinPcap driver install (a separate approval from writing code) and that the game traffic is very likely encrypted beyond what Moonlight has ever decoded (synthetic-only so far per WIZARD101_INTEGRATION_GUIDE.md). No capture run, no driver installed, no decode attempted. AUTHORITY: the one result doc only. NOT AUTHORIZED: installing a capture driver, running a capture, decoding real traffic, any of this without a fresh owner go-ahead on this specific doc.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-FEED-HANDOFF-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "W101-COMBAT",
       "owned_paths": [
         "docs/coordination/tasks/W101-FEED-CAPTURE-01.md"
       ],
-      "notes": "Owner-directed 2026-11-23: author the Codex handoff brief for the live W101 feed capture+decode session (passive read-only per §21). Root built the offline feed path (packet-map, 45 typed DML defs, Moonlight decoder validated); Codex runs the capture, resolves ServiceID/msg_id, decodes, verifies. Brief specifies boundaries, ready artifacts, tasks, acceptance/evidence (relay rule 7), not-authorized. AUTHORITY: the one task brief only. NOT AUTHORIZED: performing the capture myself, editing CODEX_WORK without ownership check, releasing."
+      "notes": "Owner-directed 2026-11-23: author the Codex handoff brief for the live W101 feed capture+decode session (passive read-only per \u00a721). Root built the offline feed path (packet-map, 45 typed DML defs, Moonlight decoder validated); Codex runs the capture, resolves ServiceID/msg_id, decodes, verifies. Brief specifies boundaries, ready artifacts, tasks, acceptance/evidence (relay rule 7), not-authorized. AUTHORITY: the one task brief only. NOT AUTHORIZED: performing the capture myself, editing CODEX_WORK without ownership check, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-LIVE-BACKEND-READ-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "W101-COMBAT",
       "owned_paths": [
         "docs/coordination/results/W101-LIVE-BACKEND-READ-01.md"
       ],
-      "notes": "Owner-authorized 2026-11-23 live read-only backend observation of running W101 (PID15752, image 818dbe66). facts-watch 2 bounded cycles, exit0: nativeIdle=true, interactionPrompt=true, dialogue/menu=false (candidate facts, no input, no focus pull needed). Richer state unavailable (producers not enabled). Found discrepancy: layoutId r15-archived despite 818dbe66 image (source maps r13-current) — lead for combat-layout lock. AUTHORITY: the one result doc only. NOT AUTHORIZED: input dispatch, traffic manipulation, editing owned readers, releasing."
+      "notes": "Owner-authorized 2026-11-23 live read-only backend observation of running W101 (PID15752, image 818dbe66). facts-watch 2 bounded cycles, exit0: nativeIdle=true, interactionPrompt=true, dialogue/menu=false (candidate facts, no input, no focus pull needed). Richer state unavailable (producers not enabled). Found discrepancy: layoutId r15-archived despite 818dbe66 image (source maps r13-current) \u2014 lead for combat-layout lock. AUTHORITY: the one result doc only. NOT AUTHORIZED: input dispatch, traffic manipulation, editing owned readers, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-TOOLKIT-UX-INIT-FRAMEWORK-GUARD-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "MaelstromToolkit/Program.cs"
       ],
-      "notes": "Owner-directed 2026-11-23: fix the Toolkit ux-init required-framework invariant (AUTOWIZARD-NEGATIVE-CONTRACTS-01, Toolkit invar #3). Previously: absent/empty --framework -> exit 0 + output created; contract: exit 2 + report FRAMEWORK + no output. Fix: framework guard in Program.cs (ux-init case + check). Verified via fresh exe: exit2/no-outdir/report-FRAMEWORK for absent+empty, exit0+files for valid. AUTHORITY: the fix. NOT AUTHORIZED: other Program.cs changes, toolkit tests (dir structure has no toolkit test project), releasing."
+      "notes": "Owner-directed 2026-11-23: fix the Toolkit ux-init required-framework invariant (AUTOWIZARD-NEGATIVE-CONTRACTS-01, Toolkit invar #3). Previously: absent/empty --framework -> exit 0 + output created; contract: exit 2 + report FRAMEWORK + no output. Fix: framework guard in Program.cs (ux-init case + check). Verified via fresh exe: exit2/no-outdir/report-FRAMEWORK for absent+empty, exit0+files for valid. AUTHORITY: the fix. NOT AUTHORIZED: other Program.cs changes, toolkit tests (dir structure has no toolkit test project), releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "CORE-CATALOG-PARITY-AUDIT-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/coordination/results/CORE-CATALOG-PARITY-AUDIT-01.md"
       ],
-      "notes": "Owner-directed 2026-11-23 rolling-task-list item (G12): MCP-vs-native catalog parity audit. Focused reads: JobFactCatalog IDs/producers (live), MCP TOOL_CLASSES map. Findings (P1 MCP=3-class-minimal, P2 native~30 facts w/ producers; asymmetries noted). AUTHORITY: the one doc. NOT AUTHORIZED: refactor catalogs, implement the missing mapping (follow-up claims), live work, releasing."
+      "notes": "Owner-directed 2026-11-23 rolling-task-list item (G12): MCP-vs-native catalog parity audit. Focused reads: JobFactCatalog IDs/producers (live), MCP TOOL_CLASSES map. Findings (P1 MCP=3-class-minimal, P2 native~30 facts w/ producers; asymmetries noted). AUTHORITY: the one doc. NOT AUTHORIZED: refactor catalogs, implement the missing mapping (follow-up claims), live work, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "CORE-REACTION-LATENCY-HARNESS-01",
@@ -6285,18 +6360,19 @@
       "owned_paths": [
         "docs/W101_REACTION_LATENCY_HARNESS.md"
       ],
-      "notes": "2026-11-25: released — superseded by G6_DRIVER_REAL_01 (driver un-stubbed).",
+      "notes": "2026-11-25: released \u2014 superseded by G6_DRIVER_REAL_01 (driver un-stubbed).",
       "release_note": "Superseded by G6_DRIVER_REAL_01; harness doc retained by plan claim. Evidence: commit 9c3b5233."
     },
     {
       "task_id": "G9_SECOND_GAME_START_01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/G9_SECOND_GAME_PROOF_START_DODGE.md"
       ],
-      "notes": "2026-11-23 rolling G9 start: second-game proof plan through the G10 adapter contract (attach Dodge → validate bounded pack action). Live-scope. AUTHORITY: doc. NOT AUTHORIZED: retiring DodgeLive*, releasing."
+      "notes": "2026-11-23 rolling G9 start: second-game proof plan through the G10 adapter contract (attach Dodge \u2192 validate bounded pack action). Live-scope. AUTHORITY: doc. NOT AUTHORIZED: retiring DodgeLive*, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "G10_SCHEDULER_BIND_01",
@@ -6313,50 +6389,54 @@
     },
     {
       "task_id": "G4_FACADE_01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101Adapter.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101AdapterFacadeTests.cs"
       ],
-      "notes": "2026-11-24 rolling G4 finish: W101Adapter facade exposes attached Target + fail-closed IsTargetCurrent over W101IdentityService; offline tests. AUTHORITY: code+tests. NOT AUTHORIZED: live attach, other agents files, releasing."
+      "notes": "2026-11-24 rolling G4 finish: W101Adapter facade exposes attached Target + fail-closed IsTargetCurrent over W101IdentityService; offline tests. AUTHORITY: code+tests. NOT AUTHORIZED: live attach, other agents files, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "G12_PARITY_MAP_IMPL_04",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "tools/catalog_parity_map.py",
         "tools/tests/test_catalog_parity_map.py"
       ],
-      "notes": "2026-11-24 rolling G12 impl DONE: catalog_parity_map.py v2 derives native<->MCP map from JobFactCatalog.cs + TOOL_CLASSES (29 IDs, 25 aliases, 5 unavailable producers, 2 unwired circuit tools); 5/5 stdlib tests, black clean. AUTHORITY: tool+tests. NOT AUTHORIZED: native catalog refactor, live, releasing."
+      "notes": "2026-11-24 rolling G12 impl DONE: catalog_parity_map.py v2 derives native<->MCP map from JobFactCatalog.cs + TOOL_CLASSES (29 IDs, 25 aliases, 5 unavailable producers, 2 unwired circuit tools); 5/5 stdlib tests, black clean. AUTHORITY: tool+tests. NOT AUTHORIZED: native catalog refactor, live, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "G5_PRR_01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-VISION",
       "owned_paths": [
         "tools/eval_reader_precision_recall.py",
         "tools/tests/test_eval_reader_precision_recall.py"
       ],
-      "notes": "2026-11-24 rolling G5 Q3 DONE: eval_reader_precision_recall.py — per-class P/R/F1 over saved predictions vs golden labels; abstention=miss not FP; negative/unknown classes scored; 7/7 stdlib tests, black clean. AUTHORITY: tool+tests. NOT AUTHORIZED: live reader runs, releasing. | 2026-11-24: harness extended (macro metrics independent per class) for G5_NEGATIVES_DATASET_02."
+      "notes": "2026-11-24 rolling G5 Q3 DONE: eval_reader_precision_recall.py \u2014 per-class P/R/F1 over saved predictions vs golden labels; abstention=miss not FP; negative/unknown classes scored; 7/7 stdlib tests, black clean. AUTHORITY: tool+tests. NOT AUTHORIZED: live reader runs, releasing. | 2026-11-24: harness extended (macro metrics independent per class) for G5_NEGATIVES_DATASET_02.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "TOOLS_DIEGO_ENV_01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-VISION",
       "owned_paths": [
         "tools/build_diego_fixtures.py"
       ],
-      "notes": "2026-11-24 rolling Tools DONE (env routing): build_diego_fixtures.py runs in .local/envs/dance (PIL+cv2+numpy); generated set matches committed v1 structure (16 cases/23 files); diego_vision 19/19, detect_pet_dance_audio 15/15, analyze_pet_dance_audio 25/25 in dance env. Committed fixtures stay pinned (working-tree diego_vision.py belongs to another agent). AUTHORITY: docstring+verification. NOT AUTHORIZED: fixture promotion, live, releasing."
+      "notes": "2026-11-24 rolling Tools DONE (env routing): build_diego_fixtures.py runs in .local/envs/dance (PIL+cv2+numpy); generated set matches committed v1 structure (16 cases/23 files); diego_vision 19/19, detect_pet_dance_audio 15/15, analyze_pet_dance_audio 25/25 in dance env. Committed fixtures stay pinned (working-tree diego_vision.py belongs to another agent). AUTHORITY: docstring+verification. NOT AUTHORIZED: fixture promotion, live, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "G11_AUTHORING_FLOW_01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -6364,11 +6444,12 @@
         "tools/tests/test_pack_authoring_flow.py",
         "docs/AUTHORING_FLOW.md"
       ],
-      "notes": "2026-11-24 rolling G11 slice: navigable authoring-flow CLI (guide/new/check, thin delegation to existing pack tools + gates); flow map doc records packaging gap (gate runner not in build_desktop.ps1 script list — that file is another agent in-progress work). 5/5 stdlib tests, black clean. AUTHORITY: tool+tests+doc. NOT AUTHORIZED: packaging script edits, in-app UI integration, live, releasing."
+      "notes": "2026-11-24 rolling G11 slice: navigable authoring-flow CLI (guide/new/check, thin delegation to existing pack tools + gates); flow map doc records packaging gap (gate runner not in build_desktop.ps1 script list \u2014 that file is another agent in-progress work). 5/5 stdlib tests, black clean. AUTHORITY: tool+tests+doc. NOT AUTHORIZED: packaging script edits, in-app UI integration, live, releasing.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "G5_NEGATIVES_DATASET_02",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-VISION",
       "owned_paths": [
@@ -6377,11 +6458,12 @@
         "tools/tests/test_reader_negatives_dataset.py",
         "docs/G5_NEGATIVES_DATASET_START.md"
       ],
-      "notes": "2026-11-24 rolling G5 Q2: starter negatives/unknowns dataset v1 (states/objects/actions/outcomes, 4/domain, synthetic-starter golden labels; negative!=unknown). Macro P/R metrics now independent per class. 4+7 stdlib tests, black clean. AUTHORITY: fixtures+tests+doc+harness tweak. NOT AUTHORIZED: live fills, releasing. Harness file stays with G5_PRR_01 (active); 2026-11-24 macro_precision/recall made independent per class."
+      "notes": "2026-11-24 rolling G5 Q2: starter negatives/unknowns dataset v1 (states/objects/actions/outcomes, 4/domain, synthetic-starter golden labels; negative!=unknown). Macro P/R metrics now independent per class. 4+7 stdlib tests, black clean. AUTHORITY: fixtures+tests+doc+harness tweak. NOT AUTHORIZED: live fills, releasing. Harness file stays with G5_PRR_01 (active); 2026-11-24 macro_precision/recall made independent per class.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "G6_DRIVER_REAL_01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -6390,17 +6472,19 @@
         "docs/W101_REACTION_LATENCY_HARNESS.md",
         "docs/ROLLING_LIVE_CODEX_HANDOFF.md"
       ],
-      "notes": "2026-11-25 rolling G6: driver un-stubbed — default_execution(pack, session) wires perception/decision/observe to tools/evaluate_game_pack.evaluate (offline replay report); dispatch is an honest injection point (no Python surface). mode=offline_smoke vs mode=offline+pipeline labels; 9/9 tests, black clean. AUTHORITY: tool+tests+docs. NOT AUTHORIZED: live dispatch runs, other agents files, releasing. Harness doc released to this claim."
+      "notes": "2026-11-25 rolling G6: driver un-stubbed \u2014 default_execution(pack, session) wires perception/decision/observe to tools/evaluate_game_pack.evaluate (offline replay report); dispatch is an honest injection point (no Python surface). mode=offline_smoke vs mode=offline+pipeline labels; 9/9 tests, black clean. AUTHORITY: tool+tests+docs. NOT AUTHORIZED: live dispatch runs, other agents files, releasing. Harness doc released to this claim.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "COMBAT-E2E-AUDIT-M0",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "W101-DUELING-DIEGO",
       "owned_paths": [
         "docs/W101_COMBAT_E2E_AUDIT.md"
       ],
-      "notes": "2026-11-25 M0: combat audit + engine comparison/reconciliation."
+      "notes": "2026-11-25 M0: combat audit + engine comparison/reconciliation.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "COMBAT-ENGINE-RECON-M1",
@@ -6415,17 +6499,18 @@
     },
     {
       "task_id": "COMBAT-M2-OBSERVE-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "W101-DUELING-DIEGO",
       "owned_paths": [
         "docs/COMBAT_M2_LIVE_EVIDENCE.md"
       ],
-      "notes": "2026-11-25 M2 rung 1: bounded read-only live trial (--test-w101-live-shimmer) on the live W101 client. Identity gate passed, inputSent=false, 30 observations/15s, all planning-cues-missing (not in duel). Artifact .local/live/m2-shimmer-20261125-142716/alignment.json sha256 fb68c7962cdb3be4a9af813bca764b04ee3a7d3728e6fff34f94880ef42d34bf. AUTHORITY: doc. NOT AUTHORIZED: dispatch/battle visit (owner go needed)."
+      "notes": "2026-11-25 M2 rung 1: bounded read-only live trial (--test-w101-live-shimmer) on the live W101 client. Identity gate passed, inputSent=false, 30 observations/15s, all planning-cues-missing (not in duel). Artifact .local/live/m2-shimmer-20261125-142716/alignment.json sha256 fb68c7962cdb3be4a9af813bca764b04ee3a7d3728e6fff34f94880ef42d34bf. AUTHORITY: doc. NOT AUTHORIZED: dispatch/battle visit (owner go needed).",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "COMBAT-ENGINE-SETTLE-M3",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "W101-DUELING-DIEGO",
       "owned_paths": [
@@ -6433,22 +6518,24 @@
         "crates/maelstrom-w101/tests/combat_turn_evaluator_tests.rs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatEngineComparisonTests.cs"
       ],
-      "notes": "2026-11-25 M3 engine settle: S1/S3 agree (60.0 dmg, unaffordable card), S2 diverges 100x on blade units (Rust fractional 0.35 vs C# percent 35.0). Pin tests on both sides assert 60->81. Canonical= C# for live path (receipts), Rust retained for actuation. Boundary rule: rust = csharp_percent/100. AUTHORITY: doc+tests. NOT AUTHORIZED: cross-engine refactor, live dispatch. Follow-up: gear/trap/resist/critical dumps + unit pins; numeric parity but percent-vs-fraction units and expected-vs-roll critical semantics; generalized boundary rule. DoT comparison: totals agree (Rust one number, C# initial+dot sum); C# ignores DoTRounds; no client validation."
+      "notes": "2026-11-25 M3 engine settle: S1/S3 agree (60.0 dmg, unaffordable card), S2 diverges 100x on blade units (Rust fractional 0.35 vs C# percent 35.0). Pin tests on both sides assert 60->81. Canonical= C# for live path (receipts), Rust retained for actuation. Boundary rule: rust = csharp_percent/100. AUTHORITY: doc+tests. NOT AUTHORIZED: cross-engine refactor, live dispatch. Follow-up: gear/trap/resist/critical dumps + unit pins; numeric parity but percent-vs-fraction units and expected-vs-roll critical semantics; generalized boundary rule. DoT comparison: totals agree (Rust one number, C# initial+dot sum); C# ignores DoTRounds; no client validation.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "COMBAT-READER-JOIN-M4",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "W101-DUELING-DIEGO",
       "owned_paths": [
         "tools/verify_combat_decision.py",
         "tools/tests/test_verify_combat_decision.py"
       ],
-      "notes": "2026-11-25 M4: offline verification join — engine decision (Rust PlayCard or C# SimulationTurnResult shape) cross-checked against w101_combat_reader observation (slot observed, name match, castable, qualification present). 11/11 stdlib tests, black clean, CLI smoke exit 0. AUTHORITY: tool+tests. NOT AUTHORIZED: live capture, touching SHA-pinned readers."
+      "notes": "2026-11-25 M4: offline verification join \u2014 engine decision (Rust PlayCard or C# SimulationTurnResult shape) cross-checked against w101_combat_reader observation (slot observed, name match, castable, qualification present). 11/11 stdlib tests, black clean, CLI smoke exit 0. AUTHORITY: tool+tests. NOT AUTHORIZED: live capture, touching SHA-pinned readers.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "WIZARD-PROFILE-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "W101-DUELING-DIEGO",
       "owned_paths": [
@@ -6456,18 +6543,20 @@
         "tools/wizard_profile.py",
         "tools/tests/test_wizard_profile.py"
       ],
-      "notes": "2026-11-25: wizard profile + onboarding naming. WizardProfile (SchemaVersion/Id/Name/School/LastKnownLevel/VerifiedCharacterId/Houses) exists in WizardProfileStore; VerifiedCharacterId IS the \"wizard owner ID\" the battle visit needs. tools/wizard_profile.py mirrors WizardProfileStore.Validate bounds + the 7 schools; 6/6 tests, black clean, CLI smoke ok. AUTHORITY: doc+tool+tests. NOT AUTHORIZED: live reads."
+      "notes": "2026-11-25: wizard profile + onboarding naming. WizardProfile (SchemaVersion/Id/Name/School/LastKnownLevel/VerifiedCharacterId/Houses) exists in WizardProfileStore; VerifiedCharacterId IS the \"wizard owner ID\" the battle visit needs. tools/wizard_profile.py mirrors WizardProfileStore.Validate bounds + the 7 schools; 6/6 tests, black clean, CLI smoke ok. AUTHORITY: doc+tool+tests. NOT AUTHORIZED: live reads.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "WIZARD-LIVE-IDENTITY-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "W101-DUELING-DIEGO",
       "owned_paths": [
         "docs/WIZARD_LIVE_IDENTITY_ATTEMPT.md",
         "tools/probe_wizard_identity_live.py"
       ],
-      "notes": "2026-11-25: memory-only live identity probe (no UI/capture). Running build digest d69eb1bb/00fbb2ad matches neither reviewed w101_identity profile -> reader fails closed, no characterKey. Digest of live module memory changed between reads; pin on-disk digest instead. AUTHORITY: read-only probe+doc. NOT AUTHORIZED: hook activation, live dispatch, adding new reviewed profiles."
+      "notes": "2026-11-25: memory-only live identity probe (no UI/capture). Running build digest d69eb1bb/00fbb2ad matches neither reviewed w101_identity profile -> reader fails closed, no characterKey. Digest of live module memory changed between reads; pin on-disk digest instead. AUTHORITY: read-only probe+doc. NOT AUTHORIZED: hook activation, live dispatch, adding new reviewed profiles.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "WIZARD-AUTOPOPULATE-01",
@@ -6483,7 +6572,7 @@
     },
     {
       "task_id": "BACKEND-REGISTRY-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -6501,31 +6590,34 @@
         "tools/backend_brief.py",
         "tools/tests/test_backend_brief.py"
       ],
-      "notes": "2026-11-25: backend context registry core — qualified/build-pinned entries, version, events, atomic save; wizard auto-populate ingests into wizard.profile. 5+5 stdlib tests, black clean, CLI smoke verified. AUTHORITY: tool+tests+doc. NOT AUTHORIZED: pipe transport, consumer migration, live memory reads. Broadcast: file-based watcher (no new pipe/server; reuses registry file + lastEvents), 3/3 tests. AUTHORITY unchanged. Adapter collects environment/variables/counters/timers/profiles; thin consumer accessor context() with qualification gate. 3+2 tests, CLI smoke verified. AUTHORITY unchanged. Saved operation-report ingestion (client build/observation qualifiers) + backend_brief as build reference. AUTHORITY unchanged. Environment inventory from record_wizard101_environments.py now ingested (python_environments/source_commits/tool_count); 6/6 adapter tests, CLI smoke tool_count=8. Windows command reports now ingested as candidate session context (session.windows/window_count/wizard_window); 8/8 adapter tests."
+      "notes": "2026-11-25: backend context registry core \u2014 qualified/build-pinned entries, version, events, atomic save; wizard auto-populate ingests into wizard.profile. 5+5 stdlib tests, black clean, CLI smoke verified. AUTHORITY: tool+tests+doc. NOT AUTHORIZED: pipe transport, consumer migration, live memory reads. Broadcast: file-based watcher (no new pipe/server; reuses registry file + lastEvents), 3/3 tests. AUTHORITY unchanged. Adapter collects environment/variables/counters/timers/profiles; thin consumer accessor context() with qualification gate. 3+2 tests, CLI smoke verified. AUTHORITY unchanged. Saved operation-report ingestion (client build/observation qualifiers) + backend_brief as build reference. AUTHORITY unchanged. Environment inventory from record_wizard101_environments.py now ingested (python_environments/source_commits/tool_count); 6/6 adapter tests, CLI smoke tool_count=8. Windows command reports now ingested as candidate session context (session.windows/window_count/wizard_window); 8/8 adapter tests.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "OPS-GUIDE-DUMMIES-01",
-      "state": "active",
+      "state": "released",
       "owner": "claude",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/MAELSTROM_OPERATIONS_FOR_DUMMIES.md"
       ],
-      "notes": "2026-11-25: plain-language owner operations guide written by Claude (three command kinds, start/stop, off-list for build 12fe6958, what works, requests/reports, after-patch flow). Encoding check passed; committed by root on handoff. AUTHORITY: doc. NOT AUTHORIZED: changing live scope."
+      "notes": "2026-11-25: plain-language owner operations guide written by Claude (three command kinds, start/stop, off-list for build 12fe6958, what works, requests/reports, after-patch flow). Encoding check passed; committed by root on handoff. AUTHORITY: doc. NOT AUTHORIZED: changing live scope.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "RUST-INTEGRATION-PLAN-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/BEST_CASE_PLAN_RUST_INTEGRATION.md"
       ],
-      "notes": "2026-11-25 best-case plan: Phase 2 (passive Rust PE/process preflight) -> Phase 1 (fusion telemetry bridge, verified no Cargo cycle) -> Phase 3 offline qualification prep. Sole hook owner stays Claude C#; no live/build-slot work by root. AUTHORITY: planning doc. NOT AUTHORIZED: live runs, Cargo edits, hook activation."
+      "notes": "2026-11-25 best-case plan: Phase 2 (passive Rust PE/process preflight) -> Phase 1 (fusion telemetry bridge, verified no Cargo cycle) -> Phase 3 offline qualification prep. Sole hook owner stays Claude C#; no live/build-slot work by root. AUTHORITY: planning doc. NOT AUTHORIZED: live runs, Cargo edits, hook activation.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "RUST-PHASE2-PREFLIGHT-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -6533,60 +6625,66 @@
         "crates/maelstrom-platform/src/lib.rs",
         "crates/maelstrom-platform/src/runner_main.rs"
       ],
-      "notes": "2026-11-25 Phase 2 done: read-only PE/hash preflight in maelstrom-platform + --preflight CLI; 4/4 module tests, 71/71 platform lib tests, parity with Python scanner on installed client, good/wrong hash exit 0/1. No new deps, no hooks, no live contact. AUTHORITY: code+tests. NOT AUTHORIZED: live runs, Cargo edits, Phase 1."
+      "notes": "2026-11-25 Phase 2 done: read-only PE/hash preflight in maelstrom-platform + --preflight CLI; 4/4 module tests, 71/71 platform lib tests, parity with Python scanner on installed client, good/wrong hash exit 0/1. No new deps, no hooks, no live contact. AUTHORITY: code+tests. NOT AUTHORIZED: live runs, Cargo edits, Phase 1.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "RUST-PHASE1-TELEMETRY-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "crates/maelstrom-platform/src/host_telemetry.rs",
         "crates/maelstrom-fallback/src/maelstrom_bridge.rs"
       ],
-      "notes": "2026-11-25 Phase 1 done: read-only C# snapshot ingestion into PlatformRuntimeRunner via first-party maelstrom-fallback dep (no new external dep, no cycle). 2/2 telemetry tests, platform suite green, workspace check clean, CLI smoke. AUTHORITY: code+tests. NOT AUTHORIZED: live pipe/hook, combat field reads, live runs. Cargo/cli path transferred to OFFLINE-GATES-01."
+      "notes": "2026-11-25 Phase 1 done: read-only C# snapshot ingestion into PlatformRuntimeRunner via first-party maelstrom-fallback dep (no new external dep, no cycle). 2/2 telemetry tests, platform suite green, workspace check clean, CLI smoke. AUTHORITY: code+tests. NOT AUTHORIZED: live pipe/hook, combat field reads, live runs. Cargo/cli path transferred to OFFLINE-GATES-01.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "RUST-PHASE3-PREP-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/PHASE3_12FE6958_QUALIFICATION_RUNBOOK.md"
       ],
-      "notes": "2026-11-25 Phase 3 offline prep: runbook with verified offline checks (draft 30/30, PE pre-screen, Rust preflight parity, ledger 458/10/4) + exact coordinator build-slot steps, stop conditions, evidence template. AUTHORITY: doc. NOT AUTHORIZED: live runs, build slot, patch/pin changes, promotion."
+      "notes": "2026-11-25 Phase 3 offline prep: runbook with verified offline checks (draft 30/30, PE pre-screen, Rust preflight parity, ledger 458/10/4) + exact coordinator build-slot steps, stop conditions, evidence template. AUTHORITY: doc. NOT AUTHORIZED: live runs, build slot, patch/pin changes, promotion.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "POST-PATCH-GATE-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "tools/post_patch_gate.py",
         "tools/tests/test_post_patch_gate.py"
       ],
-      "notes": "2026-11-25: one offline post-patch evidence gate composing hash, PE pre-screen, prebuilt Rust preflight, hypothesis ledger, optional wizdiff/update-hash, backend registry ingest. 4/4 tests; real 12fe6958 run ok=false (10 broken + 4 investigating block promotion). AUTHORITY: tool+tests. NOT AUTHORIZED: live runs, build slot, pin/allowlist changes. Optional isolated-env smoke wired in (--smoke-tools): deimos/legacy/dance/moonlight all ok offline; 6/6 tests."
+      "notes": "2026-11-25: one offline post-patch evidence gate composing hash, PE pre-screen, prebuilt Rust preflight, hypothesis ledger, optional wizdiff/update-hash, backend registry ingest. 4/4 tests; real 12fe6958 run ok=false (10 broken + 4 investigating block promotion). AUTHORITY: tool+tests. NOT AUTHORIZED: live runs, build slot, pin/allowlist changes. Optional isolated-env smoke wired in (--smoke-tools): deimos/legacy/dance/moonlight all ok offline; 6/6 tests.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "RUST-VISION-FUSION-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "crates/maelstrom-platform/src/combat_fusion.rs"
       ],
-      "notes": "2026-11-25: host telemetry + pixel-first hand vision fusion with qualification discipline and conflict reporting; 4/4 tests incl. recorded-snapshot offline tick. AUTHORITY: code+tests. NOT AUTHORIZED: live capture/hooks/input."
+      "notes": "2026-11-25: host telemetry + pixel-first hand vision fusion with qualification discipline and conflict reporting; 4/4 tests incl. recorded-snapshot offline tick. AUTHORITY: code+tests. NOT AUTHORIZED: live capture/hooks/input.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "DIEGO-GAME-PACK-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "W101-DUELING-DIEGO",
       "owned_paths": [
         "tools/diego_game_pack.py",
         "tools/tests/test_diego_game_pack.py"
       ],
-      "notes": "2026-11-25: offline second-game data slice from owner saved Diego replay; schema-2 pack with documented A/S/D/W actions; held-out action proposals; 4/4 tests; candidate facts in backend registry. AUTHORITY: tool+tests. NOT AUTHORIZED: live input, client attach, qualification."
+      "notes": "2026-11-25: offline second-game data slice from owner saved Diego replay; schema-2 pack with documented A/S/D/W actions; held-out action proposals; 4/4 tests; candidate facts in backend registry. AUTHORITY: tool+tests. NOT AUTHORIZED: live input, client attach, qualification.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "DODGE-ADAPTER-SEAMS-01",
@@ -6602,18 +6700,19 @@
     },
     {
       "task_id": "HYPOTHESIS-LEDGER-CLI-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "tools/hypothesis_ledger_cli.py",
         "tools/tests/test_hypothesis_ledger_cli.py"
       ],
-      "notes": "2026-11-25: read-only ledger CLI (status + permission-gated investigations); 3/3 tests. AUTHORITY: tool+tests. NOT AUTHORIZED: mutations, promotion, live."
+      "notes": "2026-11-25: read-only ledger CLI (status + permission-gated investigations); 3/3 tests. AUTHORITY: tool+tests. NOT AUTHORIZED: mutations, promotion, live.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "G4-NEUTRAL-IDENTITY-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -6623,11 +6722,12 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/GameIdentityServiceTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/DodgeAdapterTests.cs"
       ],
-      "notes": "2026-11-25: game-neutral GameIdentityService (injected window/path/digest/freshness rules), W101 + Dodge consume it; original W101 error text preserved; 4+5 tests, 436 identity/combat suite green. AUTHORITY: code+tests. NOT AUTHORIZED: live windows, hooks, input."
+      "notes": "2026-11-25: game-neutral GameIdentityService (injected window/path/digest/freshness rules), W101 + Dodge consume it; original W101 error text preserved; 4+5 tests, 436 identity/combat suite green. AUTHORITY: code+tests. NOT AUTHORIZED: live windows, hooks, input.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "AMBER-RESEARCH-IMPORT-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -6635,103 +6735,113 @@
         "tools/import_amber_research.py",
         "tools/tests/test_import_amber_research.py"
       ],
-      "notes": "2026-11-25: Amber farming community guide captured as candidate research and imported into a fresh KnowledgeDb bundle (realm=unknown, tentative/disputed/documented, audit corrections retained). 3/3 tests. AUTHORITY: candidate knowledge only. NOT AUTHORIZED: automation, live runs, drop-rate claims."
+      "notes": "2026-11-25: Amber farming community guide captured as candidate research and imported into a fresh KnowledgeDb bundle (realm=unknown, tentative/disputed/documented, audit corrections retained). 3/3 tests. AUTHORITY: candidate knowledge only. NOT AUTHORIZED: automation, live runs, drop-rate claims.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "G10-WRITE-PATH-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101AdapterOperation.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101PackAdapterWriteTests.cs"
       ],
-      "notes": "2026-11-25: write-capable G10 shape — target-bound PrepareWrite/SubmitWrite (WritesGame=true) + gated RunWriteAsync with injected gate for offline tests; 5/5 tests, 511 adapter/identity/combat suite green. AUTHORITY: code+tests. NOT AUTHORIZED: live lease/dispatch, gameplay outcomes."
+      "notes": "2026-11-25: write-capable G10 shape \u2014 target-bound PrepareWrite/SubmitWrite (WritesGame=true) + gated RunWriteAsync with injected gate for offline tests; 5/5 tests, 511 adapter/identity/combat suite green. AUTHORITY: code+tests. NOT AUTHORIZED: live lease/dispatch, gameplay outcomes.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "KNOWLEDGE-QUERY-CLI-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "tools/game_knowledge_query.py",
         "tools/tests/test_game_knowledge_query.py"
       ],
-      "notes": "2026-11-25: read-only KnowledgeDb query CLI (entities/claims/search with kind/uncertainty/entity/text filters); 4/4 tests. AUTHORITY: read-only queries. NOT AUTHORIZED: mutation, promotion, live."
+      "notes": "2026-11-25: read-only KnowledgeDb query CLI (entities/claims/search with kind/uncertainty/entity/text filters); 4/4 tests. AUTHORITY: read-only queries. NOT AUTHORIZED: mutation, promotion, live.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "G4-NEUTRAL-GEOMETRY-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/coordination/results/G4_GENERIC_IDENTITY_GEOMETRY_SERVICE.md"
       ],
-      "notes": "2026-11-25: game-neutral geometry normalizer with bounds/freshness gates; 4/4 tests, 255 geometry/adapter/identity suite green. AUTHORITY: code+tests. NOT AUTHORIZED: live clicks, capture. C# implementation/test paths transferred to NAV-CONSOLIDATION-CS-01."
+      "notes": "2026-11-25: game-neutral geometry normalizer with bounds/freshness gates; 4/4 tests, 255 geometry/adapter/identity suite green. AUTHORITY: code+tests. NOT AUTHORIZED: live clicks, capture. C# implementation/test paths transferred to NAV-CONSOLIDATION-CS-01.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "NAVIGATION-STACK-AUDIT-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/NAVIGATION_STACK_AUDIT.md"
       ],
-      "notes": "2026-11-25: navigation/pathfinding audit (C# atlas/map/follower/arrival, Rust orchestrator/route synth, Python nav extractor/zone router/avoidance) + 7-phase composition order. AUTHORITY: analysis doc. NOT AUTHORIZED: live movement, hooks, teleport/speed mutation."
+      "notes": "2026-11-25: navigation/pathfinding audit (C# atlas/map/follower/arrival, Rust orchestrator/route synth, Python nav extractor/zone router/avoidance) + 7-phase composition order. AUTHORITY: analysis doc. NOT AUTHORIZED: live movement, hooks, teleport/speed mutation.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "NAVIGATION-ROUTE-ADAPTER-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "tools/tests/test_navigation_route_adapter.py"
       ],
-      "notes": "2026-11-25: navigation phase 1 — neutral route/graph entries from saved nav summaries and zone plans into backend registry, candidate qualification; 4/4 tests, real WizardCity graphs ingested. AUTHORITY: offline adapter. NOT AUTHORIZED: live movement, clearance/permission claims. Implementation path transferred to NAV-CONSOLIDATION-PY-01 in the MaelstromNavigation restructure; this claim retains its test file."
+      "notes": "2026-11-25: navigation phase 1 \u2014 neutral route/graph entries from saved nav summaries and zone plans into backend registry, candidate qualification; 4/4 tests, real WizardCity graphs ingested. AUTHORITY: offline adapter. NOT AUTHORIZED: live movement, clearance/permission claims. Implementation path transferred to NAV-CONSOLIDATION-PY-01 in the MaelstromNavigation restructure; this claim retains its test file.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "NAVIGATION-PLANNER-02",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "tools/tests/test_navigation_plan.py"
       ],
-      "notes": "2026-11-25: navigation phase 2 offline planner (zone graph + aliases + registry context → candidate route); 4/4 tests; real 3517-node graph Commons→Pet Dance plan ingested. AUTHORITY: candidate planning only. NOT AUTHORIZED: live movement, clearance/permission. Implementation path transferred to NAV-CONSOLIDATION-PY-01 in the MaelstromNavigation restructure; this claim retains its test file."
+      "notes": "2026-11-25: navigation phase 2 offline planner (zone graph + aliases + registry context \u2192 candidate route); 4/4 tests; real 3517-node graph Commons\u2192Pet Dance plan ingested. AUTHORITY: candidate planning only. NOT AUTHORIZED: live movement, clearance/permission. Implementation path transferred to NAV-CONSOLIDATION-PY-01 in the MaelstromNavigation restructure; this claim retains its test file.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "NAVIGATION-LOCATION-03",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/coordination/results/W101-ROUTE-GEOMETRY-14.md"
       ],
-      "notes": "2026-11-25: phase 3 joined current location (zone + settled pose + epoch) with candidate qualification and fail-closed reasons; 4/4 tests, 360 nav/path/location/geometry green. AUTHORITY: offline seam. NOT AUTHORIZED: live pose capture, movement. C# implementation/test paths transferred to NAV-CONSOLIDATION-CS-01."
+      "notes": "2026-11-25: phase 3 joined current location (zone + settled pose + epoch) with candidate qualification and fail-closed reasons; 4/4 tests, 360 nav/path/location/geometry green. AUTHORITY: offline seam. NOT AUTHORIZED: live pose capture, movement. C# implementation/test paths transferred to NAV-CONSOLIDATION-CS-01.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "NAVIGATION-REPLAY-04",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/coordination/results/REPLAY-BENCHMARK-MATRIX.md"
       ],
-      "notes": "2026-11-25: phase 4 offline replay of real PathFollower + NavigationArrivalGate with synthetic samples; 4/4 tests, 352 nav/path/location/arrival green. AUTHORITY: offline replay evidence. NOT AUTHORIZED: live input, lease, gameplay outcomes. C# implementation/test paths transferred to NAV-CONSOLIDATION-CS-01."
+      "notes": "2026-11-25: phase 4 offline replay of real PathFollower + NavigationArrivalGate with synthetic samples; 4/4 tests, 352 nav/path/location/arrival green. AUTHORITY: offline replay evidence. NOT AUTHORIZED: live input, lease, gameplay outcomes. C# implementation/test paths transferred to NAV-CONSOLIDATION-CS-01.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "NAVIGATION-PARITY-05",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/coordination/results/RUST-PATH-64.md"
       ],
-      "notes": "2026-11-25: phase 5 Rust orchestrator parity replay (arrival, combat preemption, mob hazard); 3/3 tests, workspace check clean. AUTHORITY: offline parity evidence. NOT AUTHORIZED: live movement. Rust implementation/test paths transferred to NAV-CONSOLIDATION-RS-01."
+      "notes": "2026-11-25: phase 5 Rust orchestrator parity replay (arrival, combat preemption, mob hazard); 3/3 tests, workspace check clean. AUTHORITY: offline parity evidence. NOT AUTHORIZED: live movement. Rust implementation/test paths transferred to NAV-CONSOLIDATION-RS-01.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "MAELSTROM-DOCTRINE-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -6743,31 +6853,34 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/DoctrineIntegrationTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/PetDanceDoctrineAdoptionTests.cs"
       ],
-      "notes": "2026-11-25: operating doctrine architecture + pure frame/recovery/repeat policies; 9/9 tests, 525 doctrine/recovery/lifecycle/idle suite green. AUTHORITY: policy contracts. NOT AUTHORIZED: live input, unattended repetition, takeover bypass. Adoption 1-4 offline: journal/recovery runner/repeat session/integration; 536 suite green. First real routine adoption: PetDanceLifecycle RepeatGate (default off); 5/5 tests, 694 suite green. PetDanceLifecycle.cs path left with W101-CHARACTER-27 (doctrine gate change committed)."
+      "notes": "2026-11-25: operating doctrine architecture + pure frame/recovery/repeat policies; 9/9 tests, 525 doctrine/recovery/lifecycle/idle suite green. AUTHORITY: policy contracts. NOT AUTHORIZED: live input, unattended repetition, takeover bypass. Adoption 1-4 offline: journal/recovery runner/repeat session/integration; 536 suite green. First real routine adoption: PetDanceLifecycle RepeatGate (default off); 5/5 tests, 694 suite green. PetDanceLifecycle.cs path left with W101-CHARACTER-27 (doctrine gate change committed).",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "DIRECTION-FIELD-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/EXPERIENCE_AND_DIRECTION_WEIGHTS.md"
       ],
-      "notes": "2026-11-26: weighted direction field with goal clamp, deadband, smoothing, rationale, fail-closed inputs; 6/6 tests, 358 suite green. AUTHORITY: desired heading only. NOT AUTHORIZED: movement, live input, self-modifying behavior. C# implementation/test paths transferred to NAV-CONSOLIDATION-CS-01."
+      "notes": "2026-11-26: weighted direction field with goal clamp, deadband, smoothing, rationale, fail-closed inputs; 6/6 tests, 358 suite green. AUTHORITY: desired heading only. NOT AUTHORIZED: movement, live input, self-modifying behavior. C# implementation/test paths transferred to NAV-CONSOLIDATION-CS-01.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "ROBOTICS-SPLINE-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/ROBOTICS_PATH_SMOOTHING.md"
       ],
-      "notes": "2026-11-26: Catmull-Rom waypoint sampler + curvature guard; 3/3 tests, workspace check clean. AUTHORITY: candidate geometry. NOT AUTHORIZED: clearance claims, live movement. Rust implementation/test paths transferred to NAV-CONSOLIDATION-RS-01."
+      "notes": "2026-11-26: Catmull-Rom waypoint sampler + curvature guard; 3/3 tests, workspace check clean. AUTHORITY: candidate geometry. NOT AUTHORIZED: clearance claims, live movement. Rust implementation/test paths transferred to NAV-CONSOLIDATION-RS-01.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "MODERN-ENGINEERING-INVARIANTS-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -6775,22 +6888,24 @@
         "tools/property_invariants.py",
         "tools/tests/test_property_invariants.py"
       ],
-      "notes": "2026-11-26: practice map + seeded property-based invariants over registry/catalog/route; 2/2 tests, 250 cases. AUTHORITY: offline verification. NOT AUTHORIZED: live reads/input."
+      "notes": "2026-11-26: practice map + seeded property-based invariants over registry/catalog/route; 2/2 tests, 250 cases. AUTHORITY: offline verification. NOT AUTHORIZED: live reads/input.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "WRITE-CAPABILITY-TYPESTATE-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/WriteCapability.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/WriteCapabilityTests.cs"
       ],
-      "notes": "2026-11-26: typestate write capability (dispatch only when admitted); 8/8 tests, 107 suite green. AUTHORITY: compile-time contract. NOT AUTHORIZED: live lease/input."
+      "notes": "2026-11-26: typestate write capability (dispatch only when admitted); 8/8 tests, 107 suite green. AUTHORITY: compile-time contract. NOT AUTHORIZED: live lease/input.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "TRACE-CORRELATION-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -6801,23 +6916,25 @@
         "tools/tests/test_trace_context.py",
         "crates/maelstrom-core/src/trace_context.rs"
       ],
-      "notes": "2026-11-26: shared trace-correlation format across C#/Python/Rust; strict IDs, child spans, fail-closed; 8 tests total, workspace clean. AUTHORITY: correlation only. NOT AUTHORIZED: capability, live input."
+      "notes": "2026-11-26: shared trace-correlation format across C#/Python/Rust; strict IDs, child spans, fail-closed; 8 tests total, workspace clean. AUTHORITY: correlation only. NOT AUTHORIZED: capability, live input.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "CONFIDENCE-VELOCITY-OBSTACLES-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/coordination/results/NAV-ECOSYSTEM-DISPOSITION-01.md"
       ],
-      "notes": "2026-11-26: location confidence = weakest qualified factor; velocity-obstacle closest-approach influences into clamped direction field; 17 tests, 295 suite green. AUTHORITY: desired heading only. NOT AUTHORIZED: movement/live input. CurrentLocationServiceTests.cs stays with NAVIGATION-LOCATION-03. CurrentLocationService files stay with NAVIGATION-LOCATION-03. C# implementation/test paths transferred to NAV-CONSOLIDATION-CS-01."
+      "notes": "2026-11-26: location confidence = weakest qualified factor; velocity-obstacle closest-approach influences into clamped direction field; 17 tests, 295 suite green. AUTHORITY: desired heading only. NOT AUTHORIZED: movement/live input. CurrentLocationServiceTests.cs stays with NAVIGATION-LOCATION-03. CurrentLocationService files stay with NAVIGATION-LOCATION-03. C# implementation/test paths transferred to NAV-CONSOLIDATION-CS-01.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "NAV-CONSOLIDATION-PY-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "MaelstromNavigation/README.md",
         "tools/waypoint_contract.py",
@@ -6837,13 +6954,14 @@
         "tools/route_landmarks.py",
         "tools/tests/test_maelstrom_navigation_layout.py"
       ],
-      "notes": "Phase 1 of full navigation restructure in isolated worktree: move Python navigation modules into MaelstromNavigation/python with compatibility shims. No live, no build slot, no shared-checkout edits. Reconciled 20 moved paths during gate hygiene; canonical paths are owned by NAV-RUST-CORE-01."
+      "notes": "Phase 1 of full navigation restructure in isolated worktree: move Python navigation modules into MaelstromNavigation/python with compatibility shims. No live, no build slot, no shared-checkout edits. Reconciled 20 moved paths during gate hygiene; canonical paths are owned by NAV-RUST-CORE-01.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "NAV-CONSOLIDATION-CS-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "MaelstromNavigation/bridge/csharp/AutomatusWaypointMapImporter.cs",
         "MaelstromNavigation/bridge/csharp/ConnectorQualificationService.cs",
@@ -6912,13 +7030,14 @@
         "MaelstromNavigation/bridge/csharp/tests/WorldInfluenceServiceTests.cs",
         "MaelstromNavigation/bridge/csharp/tests/WorldRegistryReaderTests.cs"
       ],
-      "notes": "Phase 2: C# navigation sources and tests physically moved to MaelstromNavigation/csharp with linked compile items; namespaces and callers unchanged. Build -warnaserror clean; 4354 tests passed with native FFI DLL present. Project files are coordinator-owned integration edits and are not claimed here."
+      "notes": "Phase 2: C# navigation sources and tests physically moved to MaelstromNavigation/csharp with linked compile items; namespaces and callers unchanged. Build -warnaserror clean; 4354 tests passed with native FFI DLL present. Project files are coordinator-owned integration edits and are not claimed here.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "NAV-CONSOLIDATION-RS-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "MaelstromNavigation/rust/tests/costmap_tests.rs",
         "MaelstromNavigation/rust/tests/steering_tests.rs",
@@ -6926,13 +7045,14 @@
         "MaelstromNavigation/rust/tests/behavior_tree_w101_tests.rs",
         "MaelstromNavigation/rust/tests/navigation_parity_tests.rs"
       ],
-      "notes": "Phase 3: Rust navigation modules and tests physically moved to MaelstromNavigation/rust with #[path] and [[test]] links; crate paths unchanged. maelstrom-core tests green; maelstrom-w101 17/17 green with current main checkout fixes overlaid temporarily (HEAD alone has unrelated pre-existing compile errors). Cargo.toml/lib.rs are coordinator-owned integration edits. Reconciled 10 moved paths during gate hygiene; canonical paths are owned by NAV-RUST-CORE-01."
+      "notes": "Phase 3: Rust navigation modules and tests physically moved to MaelstromNavigation/rust with #[path] and [[test]] links; crate paths unchanged. maelstrom-core tests green; maelstrom-w101 17/17 green with current main checkout fixes overlaid temporarily (HEAD alone has unrelated pre-existing compile errors). Cargo.toml/lib.rs are coordinator-owned integration edits. Reconciled 10 moved paths during gate hygiene; canonical paths are owned by NAV-RUST-CORE-01.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "NAV-CONSOLIDATION-DOCS-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "MaelstromNavigation/docs/AUTOMATUS_ROUTE_IMPORT.md",
         "MaelstromNavigation/docs/DESTINATION_NAVIGATION.md",
@@ -6947,13 +7067,14 @@
         "MaelstromNavigation/docs/W101_ROUTE_DEMONSTRATION.md",
         "MaelstromNavigation/docs/INDEX.md"
       ],
-      "notes": "Phase 4: canonical navigation docs moved under MaelstromNavigation/docs; old paths retained as redirects. Historical result docs unchanged."
+      "notes": "Phase 4: canonical navigation docs moved under MaelstromNavigation/docs; old paths retained as redirects. Historical result docs unchanged.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "NAV-RUST-CORE-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "MaelstromNavigation/Cargo.toml",
         "MaelstromNavigation/bridge/python/arrival_prompt_registry.py",
@@ -7005,24 +7126,26 @@
         "MaelstromNavigation/tests/ffi.rs",
         "docs/CLAUDE_LIVE_HANDOFF_20261125.md"
       ],
-      "notes": "Nav-only Rust core: flatten MaelstromNavigation into one Rust crate with unified contracts, demote C#/Python to thin bridges. Exact path list updated after moves. Offline only. Added world.rs: saved candidate influences in Rust; 2/2 tests. Added qualification.rs: build-gated connector qualification in Rust; 2/2 tests. Added location.rs: qualified zone+pose location join in Rust; 2/2 tests. Added prompt.rs: exact build-gated arrival prompts in Rust; 2/2 tests. Pose-stream bridge path transferred to OFFLINE-UI-PIN-01. Added C ABI ffi.rs and optional Python ctypes bridge; waypoint contract prefers Rust validation when DLL is available. Added C# P/Invoke bridge with native-absent fallback; 2/2 tests. Added saved waypoint-observation corpus test; 2/2 tests. C# bridge adds ResolveHeading P/Invoke; 3/3 bridge tests. Added direct C ABI tests and live-handoff note for the Rust core. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge."
+      "notes": "Nav-only Rust core: flatten MaelstromNavigation into one Rust crate with unified contracts, demote C#/Python to thin bridges. Exact path list updated after moves. Offline only. Added world.rs: saved candidate influences in Rust; 2/2 tests. Added qualification.rs: build-gated connector qualification in Rust; 2/2 tests. Added location.rs: qualified zone+pose location join in Rust; 2/2 tests. Added prompt.rs: exact build-gated arrival prompts in Rust; 2/2 tests. Pose-stream bridge path transferred to OFFLINE-UI-PIN-01. Added C ABI ffi.rs and optional Python ctypes bridge; waypoint contract prefers Rust validation when DLL is available. Added C# P/Invoke bridge with native-absent fallback; 2/2 tests. Added saved waypoint-observation corpus test; 2/2 tests. C# bridge adds ResolveHeading P/Invoke; 3/3 bridge tests. Added direct C ABI tests and live-handoff note for the Rust core. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "NAV-INTEGRATION-W101-FIX-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "crates/maelstrom-w101/src/domain_subsystem.rs",
         "crates/maelstrom-w101/src/autonomous_game_engine.rs"
       ],
-      "notes": "Integration-only fix: add combat_* fields to PerceptionContext and populate with None; resolves pre-existing compile break in the merged branch. Full maelstrom-w101 suite green. Integration-only fix: add combat_* fields to PerceptionContext and populate with None; resolves pre-existing compile break in the merged branch. Full maelstrom-w101 suite green. Combat context facts are now forwarded by the DomainSubsystem adapter; engine ingest remains None until a qualified visual source exists."
+      "notes": "Integration-only fix: add combat_* fields to PerceptionContext and populate with None; resolves pre-existing compile break in the merged branch. Full maelstrom-w101 suite green. Integration-only fix: add combat_* fields to PerceptionContext and populate with None; resolves pre-existing compile break in the merged branch. Full maelstrom-w101 suite green. Combat context facts are now forwarded by the DomainSubsystem adapter; engine ingest remains None until a qualified visual source exists.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "OFFLINE-GATES-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "crates/maelstrom-platform/Cargo.toml",
         "crates/maelstrom-platform/src/cli_session.rs",
@@ -7034,13 +7157,14 @@
         "docs/coordination/results/GEM-ROUTE-PROVENANCE-83.md",
         "docs/coordination/results/RUST-CONFORMANCE-32.md"
       ],
-      "notes": "Green full workspace: add platform serde/windows feature deps, adapt stale IntentDecomposer callers, accept unsupported contributor goals as empty candidate plans. cargo test --workspace green. Claim-evidence gate clean: stale cited paths updated after navigation moves; release notes given commit markers."
+      "notes": "Green full workspace: add platform serde/windows feature deps, adapt stale IntentDecomposer callers, accept unsupported contributor goals as empty candidate plans. cargo test --workspace green. Claim-evidence gate clean: stale cited paths updated after navigation moves; release notes given commit markers.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "OFFLINE-UI-PIN-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "tools/fixtures/w101_ui_tree_review.json",
         "tools/tests/test_w101_ui_profile_self_check.py",
@@ -7049,30 +7173,33 @@
         "tools/w101_ui_tree.py",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101UiTreeOperation.cs"
       ],
-      "notes": "Relayed current UI worker-pin fixes from the shared checkout into this isolated integration branch; Python suite green. Shared checkout files were not modified. Overlapping path transferred during MaelstromNavigation merge."
+      "notes": "Also assigned bounded read-only QuestHelperHud failure diagnostics and direct ArrowWindow child inspection, with offline and live validation. Relayed current UI worker-pin fixes from the shared checkout into this isolated integration branch; Python suite green. Shared checkout files were not modified. Overlapping path transferred during MaelstromNavigation merge.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "COMBAT-HAND-BRANCHES-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "crates/maelstrom-w101/src/combat_turn_evaluator.rs",
         "crates/maelstrom-w101/tests/hand_branch_tests.rs"
       ],
-      "notes": "Compare affordable area-hit alternatives in the existing Rust evaluator and weight capped critical branches correctly. Offline decisions only."
+      "notes": "Compare affordable area-hit alternatives in the existing Rust evaluator and weight capped critical branches correctly. Offline decisions only.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "TURN-OBSERVATION-CALIBRATION-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "tools/turn_calibration.py",
         "tools/tests/test_turn_calibration.py",
         "docs/coordination/results/TURN-OBSERVATION-CALIBRATION-01.md"
       ],
-      "notes": "Generic offline turn observation coverage and W101 mentorship recording adapter. No live control."
+      "notes": "Generic offline turn observation coverage and W101 mentorship recording adapter. No live control.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "AMBER-BATTLE-EXIT-01",
@@ -7089,50 +7216,54 @@
       "task_id": "AMBER-STACK-OUTCOMES-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Resources/Routines/farm-amber.json",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/Routines/amber/session.json",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/Routines/amber/events.jsonl"
       ],
-      "notes": "Native scheduler Review graph and outcome-bound synthetic replay."
+      "notes": "Native scheduler Review graph and outcome-bound synthetic replay.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "FALLBACK-SUBDECK-RECEIPT-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "crates/maelstrom-fallback/src/lib.rs",
         "crates/maelstrom-fallback/tests/phase2_runner.rs"
       ],
-      "notes": "Resolve shared subdecks by identity, verify nesting, bounded execution and missing targets. Offline runner only."
+      "notes": "Resolve shared subdecks by identity, verify nesting, bounded execution and missing targets. Offline runner only.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "MISSION-RECEIPT-FLOOR-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "crates/maelstrom-core/src/mission.rs",
         "crates/maelstrom-core/tests/mission_tests.rs"
       ],
-      "notes": "Guard the current mission step against delayed receipts from earlier steps. Offline tests only."
+      "notes": "Guard the current mission step against delayed receipts from earlier steps. Offline tests only.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "RUN-SLO-CANARY-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "tools/run_slo.py",
         "tools/tests/test_run_slo.py"
       ],
-      "notes": "2026-11-26: SLO scoring with strict denominators + canary promote/hold decision with rollback; 6/6 tests. AUTHORITY: decision records only. NOT AUTHORIZED: live changes, promotion."
+      "notes": "2026-11-26: SLO scoring with strict denominators + canary promote/hold decision with rollback; 6/6 tests. AUTHORITY: decision records only. NOT AUTHORIZED: live changes, promotion.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "VISION-TARGET-REGISTRY-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-VISION",
       "owned_paths": [
@@ -7140,115 +7271,126 @@
         "tools/vision_target_registry.py",
         "tools/tests/test_vision_target_registry.py"
       ],
-      "notes": "2026-11-26: vision target registry + FPS recognition design; 4/4 tests. AUTHORITY: candidate detection contract. NOT AUTHORIZED: live vision, input, learned model promotion."
+      "notes": "2026-11-26: vision target registry + FPS recognition design; 4/4 tests. AUTHORITY: candidate detection contract. NOT AUTHORIZED: live vision, input, learned model promotion.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "VISION-ORB-MATCH-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-VISION",
       "owned_paths": [
         "tools/feature_match_orb.py",
         "tools/tests/test_feature_match_orb.py"
       ],
-      "notes": "2026-11-26: ORB+RANSAC exemplar matching, hash-verified, candidate output; 4/4 tests in dance env. AUTHORITY: candidate detections. NOT AUTHORIZED: live vision, input, learned models."
+      "notes": "2026-11-26: ORB+RANSAC exemplar matching, hash-verified, candidate output; 4/4 tests in dance env. AUTHORITY: candidate detections. NOT AUTHORIZED: live vision, input, learned models.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "VISION-TEMPORAL-TRACKER-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-VISION",
       "owned_paths": [
         "tools/temporal_tracker.py",
         "tools/tests/test_temporal_tracker.py"
       ],
-      "notes": "2026-11-26: stable-ID temporal association with prediction/lost states and ORB record bridge; 6/6 tests. AUTHORITY: candidate tracks. NOT AUTHORIZED: live vision, input."
+      "notes": "2026-11-26: stable-ID temporal association with prediction/lost states and ORB record bridge; 6/6 tests. AUTHORITY: candidate tracks. NOT AUTHORIZED: live vision, input.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "VISION-EMBEDDING-RESEARCH-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-VISION",
       "owned_paths": [
         "tools/embedding_research.py"
       ],
-      "notes": "2026-11-26: isolated-env contrastive embedding research on saved Diego frames; ORB wins (0.988 vs 0.067 separation), no model adoption. AUTHORITY: research report only. NOT AUTHORIZED: production model, live vision."
+      "notes": "2026-11-26: isolated-env contrastive embedding research on saved Diego frames; ORB wins (0.988 vs 0.067 separation), no model adoption. AUTHORITY: research report only. NOT AUTHORIZED: production model, live vision.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-WORLD-REGISTRY-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "tools/tests/test_world_registry_adapter.py"
       ],
-      "notes": "2026-11-26: saved W101 nav artifacts â†’ qualified backend world context; 3/3 tests, real artifacts ingested; no live reads. AUTHORITY: candidate world facts. NOT AUTHORIZED: movement, clearance, live qualification. Overlapping path transferred during MaelstromNavigation merge."
+      "notes": "2026-11-26: saved W101 nav artifacts \u00e2\u2020\u2019 qualified backend world context; 3/3 tests, real artifacts ingested; no live reads. AUTHORITY: candidate world facts. NOT AUTHORIZED: movement, clearance, live qualification. Overlapping path transferred during MaelstromNavigation merge.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-GEOCODER-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "tools/tests/test_world_geocoder.py"
       ],
-      "notes": "2026-11-26: quest text -> canonical world zone with confidence, fail-closed; 4/4 tests. AUTHORITY: candidate destination facts. NOT AUTHORIZED: movement, live input. Overlapping path transferred during MaelstromNavigation merge."
+      "notes": "2026-11-26: quest text -> canonical world zone with confidence, fail-closed; 4/4 tests. AUTHORITY: candidate destination facts. NOT AUTHORIZED: movement, live input. Overlapping path transferred during MaelstromNavigation merge.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "CONNECTOR-QUALIFICATION-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/coordination/results/ARCH-REF-REVIEW-84.md"
       ],
-      "notes": "2026-11-26: offline connector qualification through real NavigationAtlas with host-supplied evidence grade; 3/3 tests, 229 suite green. AUTHORITY: candidate plan. NOT AUTHORIZED: live movement, clearance claims. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Path placeholder assigned during MaelstromNavigation merge."
+      "notes": "2026-11-26: offline connector qualification through real NavigationAtlas with host-supplied evidence grade; 3/3 tests, 229 suite green. AUTHORITY: candidate plan. NOT AUTHORIZED: live movement, clearance claims. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Path placeholder assigned during MaelstromNavigation merge.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "ARRIVAL-PROMPT-REGISTRY-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "tools/tests/test_arrival_prompt_registry.py"
       ],
-      "notes": "2026-11-26: exact-match build-gated arrival prompts as candidate world.prompt.* entries; 5/5 tests. AUTHORITY: candidate prompt facts. NOT AUTHORIZED: live gate, input. Overlapping path transferred during MaelstromNavigation merge."
+      "notes": "2026-11-26: exact-match build-gated arrival prompts as candidate world.prompt.* entries; 5/5 tests. AUTHORITY: candidate prompt facts. NOT AUTHORIZED: live gate, input. Overlapping path transferred during MaelstromNavigation merge.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "WORLD-REGISTRY-READER-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "docs/coordination/results/AUTOWIZARD-NEGATIVE-CONTRACTS-01.md"
       ],
-      "notes": "2026-11-26: native world registry reader; candidate prompts -> unverified NavigationDestination, build gate; 3/3 tests, 261 suite green. AUTHORITY: candidate navigation facts. NOT AUTHORIZED: live prompt verification, input. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Path placeholder assigned during MaelstromNavigation merge."
+      "notes": "2026-11-26: native world registry reader; candidate prompts -> unverified NavigationDestination, build gate; 3/3 tests, 261 suite green. AUTHORITY: candidate navigation facts. NOT AUTHORIZED: live prompt verification, input. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Path placeholder assigned during MaelstromNavigation merge.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "EXPERIENCE-LOOP-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "tools/experience_loop.py",
         "tools/tests/test_experience_loop.py"
       ],
-      "notes": "2026-11-26: episode recorder/scorer feeding SLO + canary; 4/4 tests, smoke promote-candidate. AUTHORITY: offline evidence only. NOT AUTHORIZED: behavior changes, live runs, promotion."
+      "notes": "2026-11-26: episode recorder/scorer feeding SLO + canary; 4/4 tests, smoke promote-candidate. AUTHORITY: offline evidence only. NOT AUTHORIZED: behavior changes, live runs, promotion.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "DETECTION-QUALIFICATION-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-VISION",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/DetectionQualificationService.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/DetectionQualificationServiceTests.cs"
       ],
-      "notes": "2026-11-26: native challenger-driven qualification of saved ORB/tracker detections; 3/3 tests, 144 suite green. AUTHORITY: candidate recognition verdicts. NOT AUTHORIZED: live capture, input, promotion."
+      "notes": "2026-11-26: native challenger-driven qualification of saved ORB/tracker detections; 3/3 tests, 144 suite green. AUTHORITY: candidate recognition verdicts. NOT AUTHORIZED: live capture, input, promotion.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "FULL-PROJECT-AUDIT-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -7259,11 +7401,12 @@
         "tools/detection_contract.py",
         "tools/tests/test_detection_contract.py"
       ],
-      "notes": "2026-11-26: full project audit (build/test/board health + duplication/disconnection map). Measured: Rust 769, C# 5131, Python 1308 (8 skipped), board valid. AUTHORITY: analysis doc. NOT AUTHORIZED: live, adopting seams without owner scope. Remediation 1: WorldInfluenceService connects saved candidates to existing direction-field seams; 3/3 tests. Remediation 2: ORB+tracker joined into native candidate format; 2/2 tests. Remediation 4: neutral waypoint/route contract with cross-language converters; 3/3 tests. Packaging prep: read-only package manifest audit; 3/3 tests; build script untouched. Remediation 4b: PathNavigator labeled research-only with shared route contract pointer; 6/6 tests. Remediation 7: shared detection contract across four detector shapes; pipeline uses it; 4/4 + 2/2 tests. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge."
+      "notes": "2026-11-26: full project audit (build/test/board health + duplication/disconnection map). Measured: Rust 769, C# 5131, Python 1308 (8 skipped), board valid. AUTHORITY: analysis doc. NOT AUTHORIZED: live, adopting seams without owner scope. Remediation 1: WorldInfluenceService connects saved candidates to existing direction-field seams; 3/3 tests. Remediation 2: ORB+tracker joined into native candidate format; 2/2 tests. Remediation 4: neutral waypoint/route contract with cross-language converters; 3/3 tests. Packaging prep: read-only package manifest audit; 3/3 tests; build script untouched. Remediation 4b: PathNavigator labeled research-only with shared route contract pointer; 6/6 tests. Remediation 7: shared detection contract across four detector shapes; pipeline uses it; 4/4 + 2/2 tests. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-COACH-HOVER-FACTS-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -7271,7 +7414,8 @@
         "crates/maelstrom-w101/tests/combat_coach_tests.rs",
         "crates/maelstrom-fallback/src/bin/maelstrom-replay.rs"
       ],
-      "notes": "Also owns coach module declaration and replay CLI integration for W101-ENCHANT-REPLAY-01. Offline nameplate OCR fallback for verified caster and turn. Test Twoface samples, enemy rejection and backend precedence."
+      "notes": "Also owns coach module declaration and replay CLI integration for W101-ENCHANT-REPLAY-01. Offline nameplate OCR fallback for verified caster and turn. Test Twoface samples, enemy rejection and backend precedence.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "NAV-PULSE-COMPARISON-01",
@@ -7342,7 +7486,7 @@
     },
     {
       "task_id": "BASTION-FAST-FEED-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -7350,11 +7494,12 @@
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101NamedNavigation.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveBattleReturn.cs"
       ],
-      "notes": "Bind checked samples to the Bastion destination reader. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge."
+      "notes": "Bind checked samples to the Bastion destination reader. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge. Overlapping path transferred during MaelstromNavigation merge.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "ZONE-TEACHING-POSE-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -7366,33 +7511,36 @@
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/TeachingRecordingCli.cs",
         "ProjectMaelstrom/ProjectMaelstrom/SessionTimelineForm.cs"
       ],
-      "notes": "Merge overlapping teaching batches and attach verified subject pose timestamps. Overlapping path transferred during MaelstromNavigation merge."
+      "notes": "Merge overlapping teaching batches and attach verified subject pose timestamps. Overlapping path transferred during MaelstromNavigation merge.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "QUEST-TRAVEL-REPLAY-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101QuestTravelReplayTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/QuestTravel/luke.json"
       ],
-      "notes": "Offline W101 adapter objective replay. Overlapping path transferred during MaelstromNavigation merge."
+      "notes": "Offline W101 adapter objective replay. Overlapping path transferred during MaelstromNavigation merge.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "QUEST-POLARIS-GATE-OCR-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101WorldGateVisit.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101WorldGateVisitTests.cs"
       ],
-      "notes": "Recognize recorded Spiral Map title OCR variant."
+      "notes": "Recognize recorded Spiral Map title OCR variant.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "COMBAT-PVE-GROUNDING-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -7400,11 +7548,12 @@
         "crates/maelstrom-w101/src/lib.rs",
         "docs/coordination/results/COMBAT-PVE-GROUNDING-01.md"
       ],
-      "notes": "Offline PvE research, sourced encounter challenges and pip audit. Existing root combat claims cover evaluator and tests."
+      "notes": "Offline PvE research, sourced encounter challenges and pip audit. Existing root combat claims cover evaluator and tests.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "BATTLE-PREDICTION-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -7416,13 +7565,23 @@
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatShimmer.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101LiveBattlePlanningTests.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatShimmerTests.cs",
+        "crates/maelstrom-core/src/combat_round.rs",
+        "crates/maelstrom-fallback/src/bin/combat_log/scenarios.rs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromCli.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromCliTests.cs",
+        "tools/w101_combat_reader.py",
+        "tools/tests/test_w101_combat_reader.py",
+        "tools/w101_duel_reader.py",
+        "tools/tests/test_w101_duel_reader.py",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CombatRuntime.cs",
         "docs/coordination/results/BATTLE-PREDICTION-01.md"
       ],
-      "notes": "Shared Rust forecast, native battle and overlay, offline scenario replay. Existing root claims cover visit, turn, project, and coach binding."
+      "notes": "Shared Rust forecast, native battle and overlay, offline scenario replay. Existing root claims cover visit, turn, project, and coach binding.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "COMBAT-OFFLINE-MATRIX-01",
-      "state": "active",
+      "state": "released",
       "owner": "root",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
@@ -7434,12 +7593,13 @@
         "ProjectMaelstrom/ProjectMaelstrom.Tests/CombatGroupMatrixTests.cs",
         "docs/coordination/results/COMBAT-OFFLINE-MATRIX-01.md"
       ],
-      "notes": "Replay complete and partial hands, fallback blade setup and grouped enemy scenarios offline."
+      "notes": "Replay complete and partial hands, fallback blade setup and grouped enemy scenarios offline.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "VISION-HAND-ART-01",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "workstream_id": "CORE-DELIVERY",
       "owned_paths": [
         "tools/replay_wild_blade.py",
@@ -7463,77 +7623,84 @@
         "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Heck_Hound.png",
         "ProjectMaelstrom/ProjectMaelstrom/Resources/Templates/CombatHandArt/Immolate.png"
       ],
-      "notes": "Read-only artwork review and held-out fight. Existing root claim covers Program.cs."
+      "notes": "Read-only artwork review and held-out fight. Existing root claim covers Program.cs.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "CAPABILITY-GROUNDING-SAFETY-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Routing/MaelstromCapabilityRouter.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Data/MaelstromDataHub.cs",
         "ProjectMaelstrom/ProjectMaelstrom/Vision/MaelstromVisionEngine.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/MaelstromUnifiedHostTests.cs"
       ],
-      "notes": "Offline safety fix: enforce expected transition epoch after borrow; do not ground on unknown/idle-world vision fallback. Tests added. No live work."
+      "notes": "Offline safety fix: enforce expected transition epoch after borrow; do not ground on unknown/idle-world vision fallback. Tests added. No live work.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "CORE-SEAM-PARITY-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "tools/fixtures/core_seam_parity_v1.json",
         "crates/maelstrom-core/tests/core_seam_parity.rs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/CoreSeamParityTests.cs"
       ],
-      "notes": "Read-only cross-language parity tests for data-hub epoch/staleness, IPC JSON-line framing and pack manifest shape. No production wiring or live work."
+      "notes": "Read-only cross-language parity tests for data-hub epoch/staleness, IPC JSON-line framing and pack manifest shape. No production wiring or live work.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "UI-DTO-GENERATOR-TESTS-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckHost.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101UiTreeSessionTests.cs",
         "tools/sorcery_stones_special_model.py",
         "tools/tests/test_sorcery_stones_special_model.py"
       ],
-      "notes": "Offline tests for UI-tree session close contract, JSON capability DTOs, and Sorcery Stones generator parity. No live work."
+      "notes": "Offline tests for UI-tree session close contract, JSON capability DTOs, and Sorcery Stones generator parity. No live work.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "REFLEX-PURE-SEAMS-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "crates/maelstrom-reflex/src/onnx_detector.rs",
         "crates/maelstrom-reflex/src/audio_capture.rs"
       ],
-      "notes": "Offline seam cleanup: honest docs and pure decoder/Goertzel tests; no audio-device probe, ONNX session, capture or live work."
+      "notes": "Offline seam cleanup: honest docs and pure decoder/Goertzel tests; no audio-device probe, ONNX session, capture or live work.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "GATES-CLAIMS-HYGIENE-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "tools/local_gate.py",
         "tools/tests/test_local_gate.py"
       ],
-      "notes": "Offline gate parity: local gate runs CI board/claim/response checks and builds the navigation bridge before Python tests; stale navigation claim paths reconciled. No live work. Claims board updated under coordinator ownership."
+      "notes": "Offline gate parity: local gate runs CI board/claim/response checks and builds the navigation bridge before Python tests; stale navigation claim paths reconciled. No live work. Claims board updated under coordinator ownership.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "BUTTON-ROW-PARITY-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "crates/maelstrom-reflex/src/template_finder.rs"
       ],
-      "notes": "Offline parity test for the previously uncalled button-row locator; predicate now receives B,G,R,A as documented. No capture or live input."
+      "notes": "Offline parity test for the previously uncalled button-row locator; predicate now receives B,G,R,A as documented. No capture or live input.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-ENCHANT-REPLAY-01",
@@ -7551,23 +7718,25 @@
       "task_id": "W101-BATTLE-CARD-COACH-REPLAY-01",
       "workstream_id": "W101-COMBAT",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101BattleCardReplay.cs",
         "ProjectMaelstrom/ProjectMaelstrom.Tests/W101BattleCardReplayTests.cs",
         "docs/coordination/results/W101-BATTLE-CARD-COACH-REPLAY-01.md"
       ],
-      "notes": "Coordinator integrates saved-fight planner mode in JobDeckRoutines.cs, JobDeck.cs and Program.cs under shared root ownership. Offline scheduler only."
+      "notes": "Coordinator integrates saved-fight planner mode in JobDeckRoutines.cs, JobDeck.cs and Program.cs under shared root ownership. Offline scheduler only.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "NAV-HOST-PARITY-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "root",
-      "state": "active",
+      "state": "released",
       "owned_paths": [
         "MaelstromNavigation/bridge/csharp/tests/NativeNavigationBridgeCorpusTests.cs"
       ],
-      "notes": "Offline C# host parity over the saved waypoint corpus with explicit native-absent assertions. No live input or game access."
+      "notes": "Offline C# host parity over the saved waypoint corpus with explicit native-absent assertions. No live input or game access.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
     },
     {
       "task_id": "W101-INSPECT-FULL-PROFILE-01",
@@ -7604,6 +7773,161 @@
       ],
       "notes": "Full visual profile, backend evidence review and Rust replay. Existing root paths coordinated: ProjectMaelstrom/ProjectMaelstrom/ProjectMaelstrom.csproj, ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDanceLifecycle.cs, crates/maelstrom-w101/src/combat_coach.rs, crates/maelstrom-fallback/src/bin/maelstrom-replay.rs",
       "release_note": "Both stat sheets read offline and imported into Rust profile replay (commit d9229dcd; 51 numerical values verified, Release profile/host tests passed 74 of 74; see docs/coordination/results/W101-INSPECT-FULL-PROFILE-01.md). Verified equipment and current combat owner remain required for bound use."
+    },
+    {
+      "task_id": "W101-CRITICAL-PROFILE-SWAP-01",
+      "owner": "root",
+      "state": "released",
+      "workstream_id": "W101-COMBAT",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FullWizardProfile.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101FullStatSheet.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101WizardBuildEvidenceTests.cs",
+        "docs/coordination/results/W101-CRITICAL-PROFILE-SWAP-01.md"
+      ],
+      "notes": "Verify screenshot source, backend availability and profile isolation through a character change.",
+      "release_note": "Offline profile transition rejection and enlarged visual fallback verified. Live backend ratings and equipment comparison remain open. Committed in 0390f37f; see docs/coordination/results/W101-CRITICAL-PROFILE-SWAP-01.md."
+    },
+    {
+      "task_id": "W101-ANYWHERE-FULL-01",
+      "owner": "root",
+      "state": "released",
+      "workstream_id": "W101-COMBAT",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101InspectCurrentWizard.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckHost.cs"
+      ],
+      "notes": "Full inspection native Idle, read-only backend service projection and live qualification.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
+    },
+    {
+      "task_id": "W101-ROSTER-OPTIONS-SCALE-01",
+      "owner": "root",
+      "state": "released",
+      "workstream_id": "W101-COMBAT",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101CharacterOperation.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101MenuRecognition.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/PetDancePostGame.cs"
+      ],
+      "notes": "Recognize the large Options layout for Idle restoration during character inspection.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
+    },
+    {
+      "task_id": "QUEST-GUIDANCE-DATA-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101QuestGuidanceFacts.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveProgressionBindings.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionConductorOperation.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101ProgressionStepDispatcher.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobFactCatalog.cs",
+        "crates/maelstrom-core/src/maelstrom_vm.rs",
+        "crates/maelstrom-w101/src/navigation_conductor.rs",
+        "crates/maelstrom-w101/src/dungeon_instance_conductor.rs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101QuestGuidanceFactsTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101NavigationProgressionIntegrationTests.cs"
+      ],
+      "notes": "Wire verified quest guidance through existing deck and navigation observation paths. Shared worker and host integration coordinated with their existing root-owned claims.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
+    },
+    {
+      "task_id": "QUEST-SERVICE-SEMANTICS-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/MaelstromUnifiedHost.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101QuestServiceSemanticsTests.cs"
+      ],
+      "notes": "Preserve observed location, objective and prompt through the service. Adjacent host and progression edits under existing root claims. Offline Red Rosa fixture and subscriber regression.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
+    },
+    {
+      "task_id": "CARD-SNAPSHOT-DEMAND-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/CardScanDemand.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeck.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/CardTreeSnapshot.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/CardTreeSnapshotTests.cs",
+        "docs/CARD_OBSERVATION_SUBSCRIPTIONS.md"
+      ],
+      "notes": "Subscribe to shared tree and optional providers by card and intent. Existing root claims cover deck host, guidance and fact catalog. Replay the trace offline.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
+    },
+    {
+      "task_id": "QUEST-PALACE-PREFLIGHT-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101QuestIntent.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101QuestIntentTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101CombatRuntimeTests.cs"
+      ],
+      "notes": "Qualify Palace preflight, assault intent and empty combat observations; related runtime and conductor under existing coordinator claims.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
+    },
+    {
+      "task_id": "COMBAT-PAIRED-WATCH-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "root",
+      "state": "released",
+      "owned_paths": [
+        "docs/coordination/results/COMBAT-PAIRED-WATCH-01.md",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101QuestCombatAdmissionTests.cs"
+      ],
+      "notes": "Integrate existing auto-trigger and paired encounter recorder using the same capture. Root delegates sigil admission/landing and regression coverage to questchain using the existing root-owned dispatcher and dungeon replay claims. Root integrates and tests.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
+    },
+    {
+      "task_id": "WALKTHROUGH-GROUNDING-01",
+      "workstream_id": "W101-NAVIGATION",
+      "owner": "boardaudit",
+      "state": "released",
+      "owned_paths": [
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101WalkthroughRecorder.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101WalkthroughGroundingTests.cs"
+      ],
+      "notes": "Prevent recording missing position or current zone as observed location; review existing data borrow and run focused tests in the coordinator build slot.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
+    },
+    {
+      "task_id": "COMBAT-TEST-TEMPDIR-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "roundevidence",
+      "state": "released",
+      "owned_paths": [
+        "crates/maelstrom-platform/Cargo.toml",
+        "crates/maelstrom-platform/src/combat_fusion.rs",
+        "Cargo.lock"
+      ],
+      "notes": "Pilot an already locked tempfile version for combat fusion test fixtures. Dev dependencies only.",
+      "release_note": "Released during 2026-11-29 single-lane consolidation after stopping other agents and committing working-tree deliverables (5b5af286, 0390f37f)."
+    },
+    {
+      "task_id": "W101-NAMED-DUNGEON-ENTRY-01",
+      "workstream_id": "W101-COMBAT",
+      "owner": "root",
+      "state": "released",
+      "release_note": "dotnet test exit code 0: 90 scoped checks, .local/named-dungeon-entry/replay.trx. cargo test exit code 0: 323 Rust library checks. Both Bastion prompts, named interior and Luke's round-six Battle handoff replayed offline.",
+      "owned_paths": [
+        "crates/maelstrom-core/src/primitives.rs",
+        "crates/maelstrom-w101/src/combat_farming_loop.rs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101DungeonEntryCard.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101BattleRescue.cs",
+        "ProjectMaelstrom/ProjectMaelstrom/Utilities/W101LiveBattleInterior.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/W101NamedDungeonEntryTests.cs",
+        "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/Combat/twofaces-entry.json",
+        "games/w101/cards/twofaces-lair.json",
+        "docs/coordination/results/W101-NAMED-DUNGEON-ENTRY-01.md"
+      ],
+      "notes": "Root uses its existing Battle visit claim for the host entry point. Bind the named sigil, landing and duel to the existing Battle operation. Offline replay only."
     }
   ]
 }

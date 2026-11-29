@@ -373,3 +373,6 @@ MigrationBackup/
 /private/
 # Runtime log that Logger.cs writes to the working directory
 /bot_log.txt
+# Transient local debug notes and receipts
+/MaelstromToolkit/_dbg/
+/receipts/

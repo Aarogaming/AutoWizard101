@@ -2,7 +2,7 @@
   "schema_version": 1,
   "kind": "maelstrom-project-workstreams",
   "executable": false,
-  "snapshot_at": "2026-11-11T15:26:16.8749911-05:00",
+  "snapshot_at": "2026-11-29T00:58:00-05:00",
   "snapshot_timezone": "America/New_York",
   "summary_document": "docs/GAME_WORKSTREAMS.md",
   "purpose": "Advisory project coordination and evidence tracking. No scheduling, capability grant or runtime execution.",
@@ -1202,7 +1202,7 @@
       "lineage": [
         "LP11"
       ],
-      "next_task": "Reconcile the remaining Fairgrounds, Dance, and observer dependencies into a checkpoint that builds from Git alone. The bordered-window checkpoint resolves the missing window inventory API and leaves 10 compiler diagnostics in the clean candidate. Review the exact manifest and ownership before committing. After DANCE-CAPTURE-82 releases JobDeckHost, add bounded operation receipts and expose progress through the local API, CLI and MCP. Then qualify teach → pack → replay → bounded-run.",
+      "next_task": "Reconcile the remaining Fairgrounds, Dance, and observer dependencies into a checkpoint that builds from Git alone. The bordered-window checkpoint resolves the missing window inventory API and leaves 10 compiler diagnostics in the clean candidate. Review the exact manifest and ownership before committing. After DANCE-CAPTURE-82 releases JobDeckHost, add bounded operation receipts and expose progress through the local API, CLI and MCP. Then qualify teach \u2192 pack \u2192 replay \u2192 bounded-run.",
       "acceptance_criteria": [
         "Show the actual method and qualification scope.",
         "Provide clear Start/Stop and resource/cleanup outcomes.",
@@ -1869,7 +1869,7 @@
       "owner": "/root",
       "verification": {
         "review": "Read-only installed archive inventory verified 12 selected Sorcery Stones DDS references for the title, countdown, score, level, Game Over and tile variants. Their live placement remains unqualified.",
-        "code": "The CLI can capture a live opening board, recover from an existing panel, or attempt consecutive board clears on the calibrated 2544 × 1372 Bastion layout. Each new swap requires fresh settled board evidence. Numeric score verification is separate, and recognized result panels hand control to cleanup.",
+        "code": "The CLI can capture a live opening board, recover from an existing panel, or attempt consecutive board clears on the calibrated 2544 \u00d7 1372 Bastion layout. Each new swap requires fresh settled board evidence. Numeric score verification is separate, and recognized result panels hand control to cleanup.",
         "offline": "Retained Tiny UI fixtures verify score and block counts, an incoming row, separate admission and release clocks, delayed cascades and fresh-pair acquisition. The November 24 run passed 135 board tests with ten hash-matched Bastion fixtures and the archived references. Native glyph checks distinguish 2,100 from 2,700 and withhold the two/four misreads of the retained 1,200 and 2,400 images.",
         "live": "The best visit verified seven consecutive swaps to 2,100 and 79 blocks. The latest holdout verified its first three swaps through 900. The fourth was recorded as 1,400, while the exit frame shows 1,200 and 88 blocks remaining. No fifth swap was sent. A separate read confirmed native Idle at 21:41:52 Eastern. Full-level play remains open."
       },
