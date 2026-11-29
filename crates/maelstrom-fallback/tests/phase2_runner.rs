@@ -522,3 +522,43 @@ fn restoring_pending_child_preserves_invocation_and_budget() {
     restored.settle(id, Ok(())).unwrap();
     assert!(restored.next_leaf().unwrap().is_none());
 }
+
+#[test]
+fn restart_cannot_replenish_the_parent_step_budget() {
+    use maelstrom_fallback::deck_rehearsal::DeckRehearsal;
+    let (mut root, catalog) = nested_fixture();
+    root.cards.push(root.cards[0].clone());
+    let mut caller = DeckRehearsal::new(&root, &catalog, 2);
+    let invocation = caller.next_leaf().unwrap().unwrap().receipt_id;
+    let checkpoint = caller.checkpoint().unwrap();
+    drop(caller);
+    let mut restored = DeckRehearsal::restore_pending(&root, &catalog, checkpoint).unwrap();
+    restored.settle(invocation, Ok(())).unwrap();
+    assert!(
+        matches!(restored.next_leaf(), Err(RunnerError::ExecutionFailed(reason)) if reason.contains("step budget"))
+    );
+}
+
+#[test]
+fn restore_rejects_unknown_checkpoint_version_or_missing_invocation() {
+    use maelstrom_fallback::deck_rehearsal::DeckRehearsal;
+    use serde_json::json;
+    let (root, catalog) = nested_fixture();
+    let mut caller = DeckRehearsal::new(&root, &catalog, 2);
+    caller.next_leaf().unwrap().unwrap();
+    let saved = serde_json::to_value(caller.checkpoint().unwrap()).unwrap();
+    for (field, invalid) in [
+        ("version", json!(2)),
+        ("invocation", json!(Uuid::nil())),
+        ("card_id", json!(Uuid::new_v4())),
+        ("frames", json!([])),
+    ] {
+        let mut altered = saved.clone();
+        altered[field] = invalid;
+        let checkpoint = serde_json::from_value(altered).unwrap();
+        assert!(
+            DeckRehearsal::restore_pending(&root, &catalog, checkpoint).is_err(),
+            "{field}"
+        );
+    }
+}
