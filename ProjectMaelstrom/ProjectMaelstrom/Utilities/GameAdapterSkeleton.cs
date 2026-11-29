@@ -184,6 +184,30 @@ internal sealed class GameAdapterSkeleton
         if (verified)
             Manifest.PromoteBinding(semanticAction);
 
+        WriteActionToManifest(semanticAction, inputKind, inputToken, rev, provenance, verified);
+        return rev;
+    }
+
+    internal int PromoteAction(string semanticAction)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(semanticAction);
+        if (!Manifest.Bindings.TryGetValue(semanticAction, out var slot))
+            throw new KeyNotFoundException($"Action '{semanticAction}' is not pinned in '{GameId}'.");
+
+        Manifest.PromoteBinding(semanticAction);
+        var active = slot.Active;
+        WriteActionToManifest(semanticAction, active.InputKind, active.InputToken, active.Revision, active.EvidenceNote, verified: true);
+        return active.Revision;
+    }
+
+    private void WriteActionToManifest(
+        string semanticAction,
+        string inputKind,
+        string inputToken,
+        int rev,
+        string provenance,
+        bool verified)
+    {
         var triggerNode = BuildTriggerNode(inputKind, inputToken);
         var depsArray = new JsonArray();
         foreach (var card in Manifest.Bindings[semanticAction].DependentCards.Order(StringComparer.Ordinal))
@@ -209,23 +233,35 @@ internal sealed class GameAdapterSkeleton
         }
         else
         {
-            if (_manifestJson["skeleton_slots"] is not JsonObject slots)
+            if (_manifestJson["skeleton_slots"] is JsonObject slots)
             {
-                slots = new JsonObject();
+                slots[semanticAction] = new JsonObject
+                {
+                    ["slot_kind"] = "control_binding",
+                    ["status"] = "Candidate",
+                    ["active_revision"] = rev,
+                    ["active_trigger"] = triggerNode,
+                    ["provenance"] = provenance,
+                    ["dependent_cards"] = depsArray,
+                };
+            }
+            else
+            {
+                slots = new JsonObject
+                {
+                    [semanticAction] = new JsonObject
+                    {
+                        ["slot_kind"] = "control_binding",
+                        ["status"] = "Candidate",
+                        ["active_revision"] = rev,
+                        ["active_trigger"] = triggerNode,
+                        ["provenance"] = provenance,
+                        ["dependent_cards"] = depsArray,
+                    }
+                };
                 _manifestJson["skeleton_slots"] = slots;
             }
-            slots[semanticAction] = new JsonObject
-            {
-                ["slot_kind"] = "control_binding",
-                ["status"] = "Candidate",
-                ["active_revision"] = rev,
-                ["active_trigger"] = triggerNode,
-                ["provenance"] = provenance,
-                ["dependent_cards"] = depsArray,
-            };
         }
-
-        return rev;
     }
 
     internal void PinDeck(SubDeckDefinition deck)

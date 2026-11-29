@@ -205,6 +205,11 @@ TOOL_CLASSES: Dict[str, str] = {
     "maelstrom_get_capability_catalog": CAPABILITY_INSPECTION,
     "maelstrom_introspect_system": CAPABILITY_INSPECTION,
     "maelstrom_list_adapters": CAPABILITY_INSPECTION,
+    "maelstrom_pin_adapter_roi": CAPABILITY_PROPOSAL,
+    "maelstrom_pin_adapter_sensor": CAPABILITY_PROPOSAL,
+    "maelstrom_pin_adapter_action": CAPABILITY_PROPOSAL,
+    "maelstrom_promote_adapter_action": CAPABILITY_PROPOSAL,
+    "maelstrom_test_adapter_sensor": CAPABILITY_INSPECTION,
     "maelstrom_list_target_windows": CAPABILITY_INSPECTION,
     "maelstrom_connect_observation_target": CAPABILITY_INSPECTION,
     "maelstrom_observe_connected_target": CAPABILITY_INSPECTION,
@@ -481,6 +486,83 @@ class MaelstromMcpServer:
                     "properties": {
                         "game_id": {"type": "string"},
                     },
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "maelstrom_pin_adapter_roi",
+                "description": "Pin or update a normalized [0..1] HUD ROI in a game adapter's hud-calib.json (and live host registry if running).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "game_id": {"type": "string"},
+                        "roi_key": {"type": "string"},
+                        "x": {"type": "number"},
+                        "y": {"type": "number"},
+                        "width": {"type": "number"},
+                        "height": {"type": "number"},
+                    },
+                    "required": ["game_id", "roi_key", "x", "y", "width", "height"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "maelstrom_pin_adapter_sensor",
+                "description": "Pin a typed fact sensor (bar_gauge, ocr_region, template_match, audio_cue, adapter_hook) to an existing ROI in a game adapter's manifest.json.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "game_id": {"type": "string"},
+                        "fact_id": {"type": "string"},
+                        "kind": {"type": "string"},
+                        "roi_key": {"type": "string"},
+                        "orientation": {"type": "string"},
+                        "min_confidence": {"type": "number"},
+                    },
+                    "required": ["game_id", "fact_id", "kind", "roi_key"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "maelstrom_pin_adapter_action",
+                "description": "Pin a key or mouse control binding to a game adapter skeleton (Candidate slot by default, or Verified).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "game_id": {"type": "string"},
+                        "action": {"type": "string"},
+                        "input_kind": {"type": "string", "enum": ["key", "mouse"]},
+                        "input_token": {"type": "string"},
+                        "verified": {"type": "boolean"},
+                        "dependent_cards": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["game_id", "action", "input_kind", "input_token"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "maelstrom_promote_adapter_action",
+                "description": "Promote an existing Candidate action binding on a game adapter skeleton to Verified.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "game_id": {"type": "string"},
+                        "action": {"type": "string"},
+                    },
+                    "required": ["game_id", "action"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "maelstrom_test_adapter_sensor",
+                "description": "Dry-run a game adapter's pinned sensors against a recorded PNG image via the live host (zero game input).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "game_id": {"type": "string"},
+                        "image_path": {"type": "string"},
+                    },
+                    "required": ["game_id", "image_path"],
                     "additionalProperties": False,
                 },
             },
@@ -821,6 +903,21 @@ class MaelstromMcpServer:
             except Exception:
                 pass
             return self._offline_list_adapters(game_id)
+        elif name == "maelstrom_pin_adapter_roi":
+            return self._handle_pin_roi(args)
+        elif name == "maelstrom_pin_adapter_sensor":
+            return self._handle_pin_sensor(args)
+        elif name == "maelstrom_pin_adapter_action":
+            return self._handle_pin_action(args)
+        elif name == "maelstrom_promote_adapter_action":
+            return self._handle_promote_action(args)
+        elif name == "maelstrom_test_adapter_sensor":
+            from maelstrom_deck_client import call_deck
+
+            return call_deck(
+                "adapter-test-sensor",
+                {"gameId": args["game_id"], "imagePath": args["image_path"]},
+            )
         elif name == "maelstrom_list_target_windows":
             from maelstrom_deck_client import call_deck
 
@@ -1312,6 +1409,134 @@ class MaelstromMcpServer:
             "cliModes": ["--deck-host", "--deck-tray", "--replay-routine", "--help"],
             "tools": tools,
         }
+
+    def _call_deck_or_offline(self, cmd: str, payload: Dict[str, Any], offline_fn):
+        try:
+            from maelstrom_deck_client import call_deck
+
+            live = call_deck(cmd, payload)
+            if isinstance(live, dict) and live.get("ok"):
+                return live
+        except Exception:
+            pass
+        return offline_fn()
+
+    def _game_dir(self, game_id: str) -> Path:
+        if not isinstance(game_id, str) or not game_id.strip():
+            raise ValueError("game_id must be a non-empty string.")
+        return self.root_dir / "games" / game_id.strip()
+
+    def _handle_pin_roi(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        game_id = args["game_id"]
+        payload = {
+            "gameId": game_id,
+            "roiKey": args["roi_key"],
+            "x": float(args["x"]),
+            "y": float(args["y"]),
+            "width": float(args["width"]),
+            "height": float(args["height"]),
+        }
+
+        def offline():
+            from adapter_manifest import pin_roi
+
+            pin_roi(self._game_dir(game_id), payload["roiKey"], payload["x"], payload["y"], payload["width"], payload["height"])
+            return {"ok": True, "mode": "offline", "gameId": game_id, "pinnedRoi": payload["roiKey"]}
+
+        return self._call_deck_or_offline("adapter-pin-roi", payload, offline)
+
+    def _handle_pin_sensor(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        game_id = args["game_id"]
+        payload: Dict[str, Any] = {
+            "gameId": game_id,
+            "factId": args["fact_id"],
+            "kind": args["kind"],
+            "roiKey": args["roi_key"],
+            "orientation": args.get("orientation", "horizontal"),
+        }
+        if "min_confidence" in args:
+            payload["minConfidence"] = float(args["min_confidence"])
+
+        def offline():
+            from adapter_manifest import pin_sensor
+
+            pin_sensor(
+                self._game_dir(game_id),
+                payload["factId"],
+                payload["kind"],
+                payload["roiKey"],
+                orientation=payload["orientation"],
+                min_confidence=payload.get("minConfidence"),
+            )
+            return {"ok": True, "mode": "offline", "gameId": game_id, "pinnedSensor": payload["factId"]}
+
+        return self._call_deck_or_offline("adapter-pin-sensor", payload, offline)
+
+    def _handle_pin_action(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        game_id = args["game_id"]
+        token = str(args["input_token"])
+        kind = str(args["input_kind"]).lower()
+        verified = bool(args.get("verified", False))
+        cards = list(args.get("dependent_cards") or [])
+        payload = {
+            "gameId": game_id,
+            "action": args["action"],
+            "inputKind": kind,
+            "inputToken": token,
+            "verified": verified,
+            "dependentCards": cards,
+        }
+
+        def offline():
+            from adapter_manifest import pin_action
+
+            trig_val = self._token_to_vk(kind, token)
+            pin_action(
+                self._game_dir(game_id),
+                payload["action"],
+                kind,
+                trig_val,
+                status="Verified" if verified else "Candidate",
+                cards=cards,
+            )
+            return {"ok": True, "mode": "offline", "gameId": game_id, "pinnedAction": payload["action"]}
+
+        return self._call_deck_or_offline("adapter-pin-action", payload, offline)
+
+    def _handle_promote_action(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        game_id = args["game_id"]
+        action = args["action"]
+        payload = {"gameId": game_id, "action": action}
+
+        def offline():
+            from adapter_manifest import load_manifest, pin_action
+
+            gdir = self._game_dir(game_id)
+            manifest = load_manifest(gdir / "manifest.json")
+            slot = manifest.get("skeleton_slots", {}).get(action)
+            if not slot:
+                return {"ok": False, "error": f"Candidate slot '{action}' not found in '{game_id}'."}
+            trig = slot.get("active_trigger", {})
+            if "Key" in trig:
+                kind, val = "key", int(trig["Key"])
+            else:
+                kind, val = "mouse", int(trig.get("MouseButton", 1))
+            pin_action(gdir, action, kind, val, status="Verified", cards=slot.get("dependent_cards", []))
+            return {"ok": True, "mode": "offline", "gameId": game_id, "promotedAction": action}
+
+        return self._call_deck_or_offline("adapter-promote-action", payload, offline)
+
+    @staticmethod
+    def _token_to_vk(kind: str, token: str) -> int:
+        upper = token.strip().upper()
+        if kind == "mouse":
+            return {"MOUSE_RIGHT": 2, "RIGHT": 2, "MOUSE_MIDDLE": 3, "MIDDLE": 3}.get(upper, 1)
+        specials = {"SPACE": 32, "ENTER": 13, "RETURN": 13, "ESC": 27, "ESCAPE": 27, "TAB": 9, "SHIFT": 16, "CTRL": 17}
+        if upper in specials:
+            return specials[upper]
+        if len(upper) == 1 and upper.isalnum():
+            return ord(upper)
+        return int(upper)
 
     def handle_request(self, request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         req_id = request.get("id")

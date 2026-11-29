@@ -80,4 +80,83 @@ public sealed class GameAdapterRegistryTests
                 Directory.Delete(tempRoot, true);
         }
     }
+
+    [Fact]
+    public async Task JobDeckHostHandlesPinPromoteAndTestSensorOnTempAdapter()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "maelstrom-pin-" + Guid.NewGuid().ToString("N"));
+        string tempGames = Path.Combine(tempRoot, "games");
+        string mcDir = Path.Combine(tempGames, "minecraft");
+        Directory.CreateDirectory(mcDir);
+        try
+        {
+            foreach (var file in Directory.GetFiles(Path.Combine(FindGamesDirectory(), "minecraft")))
+                File.Copy(file, Path.Combine(mcDir, Path.GetFileName(file)));
+
+            await using var scheduler = new OperationScheduler(tempRoot);
+            await using var host = new JobDeckHost(tempRoot, scheduler, gamesDirectory: tempGames);
+
+            var pinRoi = host.Handle(new JobDeckRequest("adapter-pin-roi", JsonSerializer.SerializeToElement(new
+            {
+                gameId = "minecraft",
+                roiKey = "hud.hunger",
+                x = 0.54f,
+                y = 0.85f,
+                width = 0.17f,
+                height = 0.03f
+            })));
+            Assert.True(pinRoi.Ok);
+
+            var pinSensor = host.Handle(new JobDeckRequest("adapter-pin-sensor", JsonSerializer.SerializeToElement(new
+            {
+                gameId = "minecraft",
+                factId = "vital.hunger_ratio",
+                kind = "bar_gauge",
+                roiKey = "hud.hunger"
+            })));
+            Assert.True(pinSensor.Ok);
+
+            var pinAction = host.Handle(new JobDeckRequest("adapter-pin-action", JsonSerializer.SerializeToElement(new
+            {
+                gameId = "minecraft",
+                action = "Jump",
+                inputKind = "key",
+                inputToken = "SPACE",
+                verified = false
+            })));
+            Assert.True(pinAction.Ok);
+
+            var promote = host.Handle(new JobDeckRequest("adapter-promote-action", JsonSerializer.SerializeToElement(new
+            {
+                gameId = "minecraft",
+                action = "Jump"
+            })));
+            Assert.True(promote.Ok);
+
+            string imgPath = Path.Combine(tempRoot, "frame.png");
+            using (var bmp = new System.Drawing.Bitmap(200, 100))
+            {
+                using var g = System.Drawing.Graphics.FromImage(bmp);
+                g.Clear(System.Drawing.Color.Black);
+                using var red = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 225, 10, 10));
+                // Fill 100% of hud.hearts (x in 58..92, y in 85..88)
+                g.FillRectangle(red, 58, 85, 34, 4);
+                bmp.Save(imgPath, System.Drawing.Imaging.ImageFormat.Png);
+            }
+
+            var testSensor = host.Handle(new JobDeckRequest("adapter-test-sensor", JsonSerializer.SerializeToElement(new
+            {
+                gameId = "minecraft",
+                imagePath = imgPath
+            })));
+            Assert.True(testSensor.Ok);
+            string sensorJson = JsonSerializer.Serialize(testSensor.Result);
+            Assert.Contains("vital.health_ratio", sensorJson);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, true);
+        }
+    }
 }

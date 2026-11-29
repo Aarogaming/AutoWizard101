@@ -1,3 +1,6 @@
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using ProjectMaelstrom.Data;
 using ProjectMaelstrom.Routing;
 
@@ -115,12 +118,7 @@ internal sealed class GameAdapterRegistry
 
     internal object Inspect(string? gameId = null)
     {
-        string target = string.IsNullOrWhiteSpace(gameId)
-            ? (ActiveGameId ?? throw new InvalidOperationException("No active game adapter is selected."))
-            : gameId;
-
-        if (!_adapters.TryGetValue(target, out var skeleton))
-            throw new KeyNotFoundException($"Game adapter '{target}' was not found.");
+        var skeleton = GetOrThrow(gameId);
 
         return new
         {
@@ -152,6 +150,109 @@ internal sealed class GameAdapterRegistry
                 entryCount = d.Entries.Count,
             }).ToArray(),
         };
+    }
+
+    internal AdapterSummary PinRoi(string? gameId, string roiKey, RectangleF bounds, bool save = true)
+    {
+        var skeleton = GetOrThrow(gameId);
+        skeleton.PinRoi(roiKey, bounds);
+        if (save) skeleton.Save();
+        return ToSummary(skeleton);
+    }
+
+    internal AdapterSummary PinSensor(
+        string? gameId,
+        string factId,
+        string kind,
+        string roiKey,
+        string orientation = "horizontal",
+        double? minConfidence = null,
+        bool save = true)
+    {
+        var skeleton = GetOrThrow(gameId);
+        skeleton.PinSensor(factId, kind, roiKey, orientation, minConfidence);
+        if (save) skeleton.Save();
+        return ToSummary(skeleton);
+    }
+
+    internal AdapterSummary PinAction(
+        string? gameId,
+        string semanticAction,
+        string inputKind,
+        string inputToken,
+        string provenance = "EmpiricalLiveObservation",
+        bool verified = false,
+        string[]? dependentCards = null,
+        bool save = true)
+    {
+        var skeleton = GetOrThrow(gameId);
+        skeleton.PinAction(semanticAction, inputKind, inputToken, provenance, verified, dependentCards ?? []);
+        if (save) skeleton.Save();
+        return ToSummary(skeleton);
+    }
+
+    internal AdapterSummary PromoteAction(string? gameId, string semanticAction, bool save = true)
+    {
+        var skeleton = GetOrThrow(gameId);
+        skeleton.PromoteAction(semanticAction);
+        if (save) skeleton.Save();
+        return ToSummary(skeleton);
+    }
+
+    internal object TestSensorFromImage(string? gameId, string imagePath, MaelstromDataHub hub)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(imagePath);
+        ArgumentNullException.ThrowIfNull(hub);
+        string fullPath = Path.GetFullPath(imagePath);
+        if (!File.Exists(fullPath))
+            throw new FileNotFoundException("Sensor test image not found.", fullPath);
+
+        var skeleton = GetOrThrow(gameId);
+        using var loaded = new Bitmap(fullPath);
+        using var bgraBmp = loaded.PixelFormat == PixelFormat.Format32bppArgb
+            ? (Bitmap)loaded.Clone()
+            : loaded.Clone(new Rectangle(0, 0, loaded.Width, loaded.Height), PixelFormat.Format32bppArgb);
+        var data = bgraBmp.LockBits(
+            new Rectangle(0, 0, bgraBmp.Width, bgraBmp.Height),
+            ImageLockMode.ReadOnly,
+            PixelFormat.Format32bppArgb);
+        byte[] bytes;
+        try
+        {
+            int stride = Math.Abs(data.Stride);
+            bytes = new byte[bgraBmp.Width * bgraBmp.Height * 4];
+            int rowBytes = bgraBmp.Width * 4;
+            for (int y = 0; y < bgraBmp.Height; y++)
+            {
+                nint src = data.Scan0 + y * data.Stride;
+                Marshal.Copy(src, bytes, y * rowBytes, rowBytes);
+            }
+        }
+        finally
+        {
+            bgraBmp.UnlockBits(data);
+        }
+
+        var borrow = skeleton.EvaluateFrame(bytes, bgraBmp.Width, bgraBmp.Height, hub, fullPath);
+        return new
+        {
+            gameId = skeleton.GameId,
+            imagePath = fullPath,
+            width = bgraBmp.Width,
+            height = bgraBmp.Height,
+            facts = borrow.LatestFacts?.Values,
+        };
+    }
+
+    private GameAdapterSkeleton GetOrThrow(string? gameId)
+    {
+        string target = string.IsNullOrWhiteSpace(gameId)
+            ? (ActiveGameId ?? throw new InvalidOperationException("No active game adapter is selected."))
+            : gameId;
+
+        if (!_adapters.TryGetValue(target, out var skeleton))
+            throw new KeyNotFoundException($"Game adapter '{target}' was not found.");
+        return skeleton;
     }
 
     private AdapterSummary ToSummary(GameAdapterSkeleton skeleton)

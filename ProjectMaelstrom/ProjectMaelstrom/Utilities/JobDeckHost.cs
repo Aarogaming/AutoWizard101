@@ -230,6 +230,38 @@ internal sealed class JobDeckHost : IAsyncDisposable
                         args.GetProperty("gameId").GetString() ?? throw new ArgumentException("gameId is required."),
                         _dataHub,
                         _capabilityRouter.Registry),
+                    "adapter-pin-roi" => _adapters.PinRoi(
+                        OptionalString(args, "gameId"),
+                        args.GetProperty("roiKey").GetString() ?? throw new ArgumentException("roiKey is required."),
+                        new System.Drawing.RectangleF(
+                            args.GetProperty("x").GetSingle(),
+                            args.GetProperty("y").GetSingle(),
+                            args.GetProperty("width").GetSingle(),
+                            args.GetProperty("height").GetSingle())),
+                    "adapter-pin-sensor" => _adapters.PinSensor(
+                        OptionalString(args, "gameId"),
+                        args.GetProperty("factId").GetString() ?? throw new ArgumentException("factId is required."),
+                        args.GetProperty("kind").GetString() ?? throw new ArgumentException("kind is required."),
+                        args.GetProperty("roiKey").GetString() ?? throw new ArgumentException("roiKey is required."),
+                        OptionalString(args, "orientation") ?? "horizontal",
+                        args.TryGetProperty("minConfidence", out var mcEl) && mcEl.ValueKind == JsonValueKind.Number ? mcEl.GetDouble() : null),
+                    "adapter-pin-action" => _adapters.PinAction(
+                        OptionalString(args, "gameId"),
+                        args.GetProperty("action").GetString() ?? throw new ArgumentException("action is required."),
+                        args.GetProperty("inputKind").GetString() ?? throw new ArgumentException("inputKind is required."),
+                        args.GetProperty("inputToken").GetString() ?? throw new ArgumentException("inputToken is required."),
+                        OptionalString(args, "provenance") ?? "EmpiricalLiveObservation",
+                        args.TryGetProperty("verified", out var vEl) && vEl.ValueKind == JsonValueKind.True,
+                        args.TryGetProperty("dependentCards", out var dcEl) && dcEl.ValueKind == JsonValueKind.Array
+                            ? dcEl.EnumerateArray().Select(e => e.GetString()).Where(s => !string.IsNullOrWhiteSpace(s)).Cast<string>().ToArray()
+                            : null),
+                    "adapter-promote-action" => _adapters.PromoteAction(
+                        OptionalString(args, "gameId"),
+                        args.GetProperty("action").GetString() ?? throw new ArgumentException("action is required.")),
+                    "adapter-test-sensor" => _adapters.TestSensorFromImage(
+                        OptionalString(args, "gameId"),
+                        args.GetProperty("imagePath").GetString() ?? throw new ArgumentException("imagePath is required."),
+                        _dataHub),
                     "system-introspect" => IntrospectSystem(),
                     _ => throw new ArgumentException("Unknown deck command.")
                 };
@@ -646,6 +678,13 @@ internal sealed class JobDeckHost : IAsyncDisposable
             dataKeys = _activeManifest.ProvidesData.Keys.ToArray(),
         };
     }
+
+    private static string? OptionalString(JsonElement args, string property) =>
+        args.ValueKind == JsonValueKind.Object &&
+        args.TryGetProperty(property, out var value) &&
+        value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
 
     private object IntrospectSystem()
     {

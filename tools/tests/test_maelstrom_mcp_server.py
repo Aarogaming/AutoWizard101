@@ -830,6 +830,30 @@ class CapabilityClassTests(unittest.TestCase):
             self.assertTrue(mc["ok"])
             self.assertEqual("minecraft", mc["adapters"]["gameId"])
 
+    def test_pin_adapter_tools_roundtrip_offline(self):
+        import tempfile, shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            mc_dir = tmp_root / "games" / "minecraft"
+            shutil.copytree(ROOT / "games" / "minecraft", mc_dir)
+            server = MaelstromMcpServer(root_dir=tmp_root)
+            with mock.patch("maelstrom_deck_client.call_deck", side_effect=OSError("no host")):
+                r1 = server.handle_tool_call(
+                    "maelstrom_pin_adapter_roi",
+                    {"game_id": "minecraft", "roi_key": "hud.hunger", "x": 0.54, "y": 0.85, "width": 0.17, "height": 0.03},
+                )
+                self.assertTrue(r1["ok"])
+                r2 = server.handle_tool_call(
+                    "maelstrom_pin_adapter_action",
+                    {"game_id": "minecraft", "action": "Jump", "input_kind": "key", "input_token": "SPACE", "verified": False},
+                )
+                self.assertTrue(r2["ok"])
+                r3 = server.handle_tool_call(
+                    "maelstrom_promote_adapter_action",
+                    {"game_id": "minecraft", "action": "Jump"},
+                )
+                self.assertTrue(r3["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()
