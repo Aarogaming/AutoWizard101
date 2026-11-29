@@ -20,12 +20,26 @@ internal class GitHubPoller : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var firstOfPair = true;
+        var jitter = 0d;
         while (!stoppingToken.IsCancellationRequested)
         {
             await RunOnce(stoppingToken);
-            var delaySeconds = GetIntervalSeconds();
-            await Task.Delay(TimeSpan.FromSeconds(delaySeconds), stoppingToken);
+            if (firstOfPair) jitter = Random.Shared.NextDouble();
+            var delay = PollDelay(GetIntervalSeconds(), firstOfPair ? jitter : 1 - jitter);
+            firstOfPair = !firstOfPair;
+            await Task.Delay(delay, stoppingToken);
         }
+    }
+
+    internal static TimeSpan PollDelay(int intervalSeconds, double jitterSample)
+    {
+        if (intervalSeconds <= 0) throw new ArgumentOutOfRangeException(nameof(intervalSeconds));
+        if (jitterSample is < 0 or > 1 || !double.IsFinite(jitterSample))
+            throw new ArgumentOutOfRangeException(nameof(jitterSample));
+        var interval = TimeSpan.FromSeconds(intervalSeconds).Ticks;
+        var adjustment = (long)(interval / 10 * (2 * jitterSample - 1));
+        return TimeSpan.FromTicks(interval + adjustment);
     }
 
     private int GetIntervalSeconds()
@@ -54,22 +68,25 @@ internal class GitHubPoller : BackgroundService
             }
 
             using var conn = new SqliteConnection(_db.ConnectionString);
-            var exists = conn.QuerySingle<int>("SELECT COUNT(*) FROM jobs WHERE source_sha=@s", new { s = sha }) > 0;
-            if (exists) return;
-
-            var jobId = Guid.NewGuid().ToString();
-            var now = DateTime.UtcNow.ToString("o");
-            conn.Execute("""
-                INSERT INTO jobs (id, source_sha, github_delivery, status, created_utc, updated_utc, payload)
-                VALUES (@i, @s, 'poller', 'queued', @c, @c, '{}');
-            """, new { i = jobId, s = sha, c = now });
-
-            _logger.LogInformation("GitHub poller enqueued job {jobId} for sha {sha}", jobId, sha);
+            if (await TryEnqueueAsync(conn, sha, ct) is { } jobId)
+                _logger.LogInformation("GitHub poller enqueued job {jobId} for sha {sha}", jobId, sha);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "GitHub poller failed.");
         }
+    }
+
+    internal static async Task<string?> TryEnqueueAsync(SqliteConnection connection, string sha, CancellationToken token)
+    {
+        var id = Guid.NewGuid().ToString();
+        var now = DateTime.UtcNow.ToString("o");
+        var inserted = await connection.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO jobs (id, source_sha, github_delivery, status, created_utc, updated_utc, payload)
+            SELECT @i, @s, 'poller', 'queued', @c, @c, '{}'
+            WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE source_sha=@s);
+            """, new { i = id, s = sha, c = now }, cancellationToken: token));
+        return inserted == 1 ? id : null;
     }
 
     private async Task<string?> FetchHeadSha(string owner, string repo, CancellationToken ct)

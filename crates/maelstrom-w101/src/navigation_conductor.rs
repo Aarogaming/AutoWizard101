@@ -527,7 +527,7 @@ impl NavigationConductor {
                     ),
                 };
             }
-            if let Some(anchor) = matched_anchor {
+            if let Some(anchor) = matched_anchor.filter(|a| is_certified_anchor(a)) {
                 let mut pts = anchor.corridor_waypoints.clone();
                 pts.push((anchor.x, anchor.y, anchor.z));
                 return PlannedNavigationLeg::SeekAndPullMobs {
@@ -557,7 +557,7 @@ impl NavigationConductor {
 
         // 5. Same-Zone NPC / Sigil / Landmark Approach (Tier 1 Certified vs. Tier 2 Arrow + Auto-Distill)
         let has_sidewalks = pack.get_zone(&cur_zone).is_some_and(|z| z.has_sidewalks);
-        if let Some(anchor) = matched_anchor {
+        if let Some(anchor) = matched_anchor.filter(|a| is_certified_anchor(a)) {
             let mut waypoints = if has_sidewalks && !anchor.sidewalk_waypoints.is_empty() {
                 anchor.sidewalk_waypoints.clone()
             } else {
@@ -746,4 +746,39 @@ fn sin_approx(rad: f64) -> f64 {
 #[cfg(not(feature = "std"))]
 fn sin_approx(rad: f64) -> f64 {
     cos_approx(rad - core::f64::consts::FRAC_PI_2)
+}
+
+fn is_certified_anchor(anchor: &crate::world_topology_pack::PackSpatialAnchor) -> bool {
+    anchor.evidence_grade != CorridorGrade::Blocked
+        && (anchor.x.abs() > 1e-3 || anchor.y.abs() > 1e-3 || anchor.z.abs() > 1e-3)
+}
+
+#[cfg(test)]
+mod placeholder_anchor_tests {
+    use super::*;
+
+    #[test]
+    fn candidate_zero_anchor_never_emits_tier1_certified() {
+        let pack = WorldTopologyPack::w101_default();
+        let req = NavigationLegRequest {
+            current_zone: "POLARIS_THE_BASSTILLE".to_string(),
+            goal_zone: "POLARIS_THE_BASSTILLE".to_string(),
+            goal_target: "Cell Block A".to_string(),
+            current_x: 100.0,
+            current_y: 100.0,
+            current_z: 0.0,
+            current_yaw_rad: 0.0,
+            quest_arrow_active: true,
+            quest_arrow_heading_rad: Some(0.5),
+            ..Default::default()
+        };
+        let leg = NavigationConductor::plan_next_leg(&pack, &req);
+        match leg {
+            PlannedNavigationLeg::ApproachInZoneTarget { guidance_tier, .. } => {
+                assert_ne!(guidance_tier, GuidanceTier::Tier1CertifiedCorridor);
+                assert_eq!(guidance_tier, GuidanceTier::Tier2QuestArrowServo);
+            }
+            other => panic!("expected ApproachInZoneTarget with Tier2QuestArrowServo, got {other:?}"),
+        }
+    }
 }

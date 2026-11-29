@@ -875,7 +875,7 @@ class UiClient:
             self.pose_stage = "player-export"
             address = await scope.root()
             self.pose_stage = "stationary-pose"
-            value = await reader.read_pose(
+            value = await reader.read_pose_calibrated(
                 self.client.hook_handler.read_bytes, address, layout_id=reader.LAYOUT_ID
             )
             self.pose_stage = "navigation-readers"

@@ -62,7 +62,7 @@ internal static class W101UiTreeOperation
     internal const int StartupAllowanceSeconds = 30;
     internal const int CooperativeStopSeconds = 8;
     internal const int TimeoutAllowanceSeconds = 45;
-    internal const string WorkerSha256 = "c957d42998bd0d8d7de97503fe2b7cc0d7f7cc66a009185864c1be686145a8fb";
+    internal const string WorkerSha256 = "a547ccc7867a9217c8244860b9f41b8686c94d5d38566657e7539f63dfea90c5";
     internal const string CommonHelperFileName = "w101_ui_common.py";
     internal const string CommonHelperSha256 = "9918da2f39835f9ede436aacd2fdfd488c203aa379b03e41a5c7a7fcc53c50cb";
     internal const string PoseReaderSha256 = "ee1dce9722c525c867bbee8d7701a349f0c223bbf5b22a9271ea7c3778503e63";

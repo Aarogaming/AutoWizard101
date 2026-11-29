@@ -121,6 +121,7 @@ class PoseStreamOwnerTests(unittest.IsolatedAsyncioTestCase):
             LAYOUT_ID="archived-wizwalker-actor-body",
             player_hook=lambda value: value,
             read_pose=AsyncMock(return_value=dict(status="candidate")),
+            read_pose_calibrated=AsyncMock(return_value=dict(status="candidate")),
         )
         self.zone_reader = SimpleNamespace(LAYOUT_ID="zone", read_zone=zone)
         self.moving_reader = SimpleNamespace(

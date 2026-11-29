@@ -238,13 +238,13 @@ def main() -> int:
     ap.add_argument("--output", type=Path, default=None)
     args = ap.parse_args()
 
-    build = args.build or (
-        hashlib.sha256(args.exe.read_bytes()).hexdigest()
-        if args.exe and args.exe.is_file()
-        else "unknown-build"
-    )
     exe = args.exe or Path(
         "C:/ProgramData/KingsIsle Entertainment/Wizard101/Bin/WizardGraphicalClient.exe"
+    )
+    build = args.build or (
+        hashlib.sha256(exe.read_bytes()).hexdigest()
+        if exe.is_file()
+        else "unknown-build"
     )
     checks = {
         "image_hash": check_image(exe, args.build),

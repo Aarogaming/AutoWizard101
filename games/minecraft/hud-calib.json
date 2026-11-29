@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "gameId": "minecraft",
+  "hud": {
+    "hearts": { "x": 0.29, "y": 0.85, "width": 0.17, "height": 0.03 },
+    "actionbar": { "x": 0.25, "y": 0.78, "width": 0.50, "height": 0.05 }
+  }
+}
