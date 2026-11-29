@@ -6,6 +6,27 @@ namespace ProjectMaelstrom.Tests;
 
 public sealed class PackReaderContractTests
 {
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(0, false)]
+    [InlineData(2, false)]
+    public void PackSchemaIsCheckedBeforeRestoringData(int version, bool supported)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(root.FullName, "pack.json"),
+                $$"""{"schemaVersion":{{version}},"gameId":"audio","anchors":[],"routes":[],"capabilityNames":[]}""");
+            using var anchors = new ContextAnchorRegistry();
+            if (supported)
+                Assert.Equal("audio", OnboardingRegistry.LoadPack(root.FullName, anchors)!.GameId);
+            else
+                Assert.Contains($"version {version}", Assert.Throws<InvalidDataException>(
+                    () => OnboardingRegistry.LoadPack(root.FullName, anchors)).Message);
+        }
+        finally { root.Delete(true); }
+    }
+
     [Fact]
     public void ReadersResolveAgainstTheSavedEnvironmentBeforeRestoringAnchors()
     {

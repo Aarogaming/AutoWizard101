@@ -291,6 +291,8 @@ internal sealed class OnboardingRegistry
             File.ReadAllText(path),
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
         if (manifest is null) return null;
+        if (manifest.SchemaVersion != 1)
+            throw new InvalidDataException($"Unsupported pack schema version {manifest.SchemaVersion}. Expected version 1.");
         if (manifest.FactReaders is { Count: > 0 } required)
         {
             var missing = required.Except(capabilities?.FactReaderNames(manifest.GameId) ?? [], StringComparer.Ordinal).ToArray();
