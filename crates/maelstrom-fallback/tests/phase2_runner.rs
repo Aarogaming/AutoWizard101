@@ -392,6 +392,18 @@ fn only_matching_terminal_file_receipt_returns_to_parent() {
     assert!(!replay
         .settle_file_host_receipt(&admission, &receipt)
         .unwrap());
+    // Recovery can report uncertain publication even if the output file exists.
+    // Preserve this invocation until the host can establish its terminal outcome.
+    for state in ["Interrupted", "Unknown", "CleanupFailed"] {
+        receipt["State"] = json!(state);
+        assert!(!replay
+            .settle_file_host_receipt(&admission, &receipt)
+            .unwrap());
+        assert_eq!(
+            replay.next_leaf().unwrap().unwrap().receipt_id,
+            leaf.receipt_id
+        );
+    }
     receipt["State"] = json!("Completed");
     let mut other = admission.clone();
     other["runRequestId"] = json!(Uuid::new_v4().simple().to_string());
