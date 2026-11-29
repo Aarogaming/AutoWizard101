@@ -345,3 +345,126 @@ fn adapter_leaf_executor_preserves_binary_and_text_outputs() {
         assert_eq!(receipts.len(), 1);
     }
 }
+
+#[tokio::test]
+async fn host_acknowledgment_leaves_leaf_pending() {
+    use maelstrom_fallback::deck_rehearsal::DeckRehearsal;
+    use maelstrom_fallback::maelstrom_bridge::{
+        read_framed_message, submit_offline_leaf, write_framed_message,
+    };
+    let (root, catalog) = nested_fixture();
+    let mut replay = DeckRehearsal::new(&root, &catalog, 2);
+    let leaf = replay.next_leaf().unwrap().unwrap();
+    let (mut client, mut host) = tokio::io::duplex(4096);
+    let receive = async {
+        let bytes = read_framed_message(&mut host).await.unwrap();
+        let request: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(request["command"], "step-card");
+        assert_eq!(request["requestId"], leaf.receipt_id.simple().to_string());
+        assert_eq!(
+            request["arguments"]["cardId"],
+            leaf.card.id.simple().to_string()
+        );
+        assert_eq!(request["arguments"]["revision"], 7);
+        write_framed_message(&mut host, br#"{"schemaVersion":1,"ok":true,"result":{}}"#)
+            .await
+            .unwrap();
+    };
+    let (reply, ()) = tokio::join!(submit_offline_leaf(&mut client, leaf, 7), receive);
+    assert!(reply.unwrap().ok);
+    assert_eq!(
+        replay.next_leaf().unwrap().unwrap().receipt_id,
+        leaf.receipt_id
+    );
+}
+
+#[test]
+fn only_matching_terminal_file_receipt_returns_to_parent() {
+    use maelstrom_fallback::deck_rehearsal::DeckRehearsal;
+    use serde_json::json;
+    let (root, catalog) = nested_fixture();
+    let mut replay = DeckRehearsal::new(&root, &catalog, 2);
+    let leaf = replay.next_leaf().unwrap().unwrap();
+    let op = Uuid::new_v4().simple().to_string();
+    let admission = json!({"schemaVersion":1,"operationId":op,"runRequestId":leaf.receipt_id.simple().to_string(),
+        "card":{"Id":leaf.card.id.simple().to_string(),"RoutineId":"desktop.write"}});
+    let mut receipt = json!({"SchemaVersion":1,"State":"Running","Request":{"Id":op,"WritesGame":false,"Operation":"desktop.write"}});
+    assert!(!replay
+        .settle_file_host_receipt(&admission, &receipt)
+        .unwrap());
+    receipt["State"] = json!("Completed");
+    let mut other = admission.clone();
+    other["runRequestId"] = json!(Uuid::new_v4().simple().to_string());
+    assert!(!replay.settle_file_host_receipt(&other, &receipt).unwrap());
+    assert!(replay
+        .settle_file_host_receipt(&admission, &receipt)
+        .unwrap());
+    assert!(!replay
+        .settle_file_host_receipt(&admission, &receipt)
+        .unwrap());
+    assert!(replay.next_leaf().unwrap().is_none());
+}
+
+/// Qualification against a disposable, separately started offline file host.
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "requires an isolated offline file host"]
+async fn file_host_settles_real_nested_leaf() {
+    use maelstrom_fallback::deck_rehearsal::DeckRehearsal;
+    use maelstrom_fallback::maelstrom_bridge::{
+        call_stream, compute_pipe_name, connect_pipe, submit_offline_leaf,
+    };
+    use std::sync::{atomic::AtomicBool, Arc};
+    let dir = std::path::PathBuf::from(std::env::var_os("MAELSTROM_TEST_FILE_ROOT").unwrap());
+    assert!(dir.join("offline-test-marker").is_file());
+    let name = compute_pipe_name(&dir).unwrap();
+    let connect = || connect_pipe(&name, Arc::new(AtomicBool::new(false)));
+    let state = call_stream(&mut connect().await.unwrap(), "state", None, None)
+        .await
+        .unwrap()
+        .result
+        .unwrap();
+    let state = &state["state"];
+    let id = Uuid::parse_str(state["deck"]["cards"][0]["id"].as_str().unwrap()).unwrap();
+    let (root, mut catalog) = nested_fixture();
+    catalog.values_mut().next().unwrap().cards[0].id = id;
+    let mut replay = DeckRehearsal::new(&root, &catalog, 2);
+    let leaf = replay.next_leaf().unwrap().unwrap();
+    for _ in 0..2 {
+        submit_offline_leaf(
+            &mut connect().await.unwrap(),
+            leaf,
+            state["revision"].as_i64().unwrap(),
+        )
+        .await
+        .unwrap();
+    }
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            for operation in std::fs::read_dir(dir.join("operations")).unwrap().flatten() {
+                let json = |file: &str| {
+                    std::fs::read(operation.path().join(file))
+                        .ok()
+                        .and_then(|v| serde_json::from_slice(&v).ok())
+                };
+                if let (Some(a), Some(r)) = (json("job-card.json"), json("receipt.json")) {
+                    if replay.settle_file_host_receipt(&a, &r).unwrap() {
+                        return;
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(replay.next_leaf().unwrap().is_none());
+    assert_eq!(
+        std::fs::read_dir(dir.join("operations"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().join("receipt.json").is_file())
+            .count(),
+        1
+    );
+}

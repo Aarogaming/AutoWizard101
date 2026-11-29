@@ -93,6 +93,43 @@ impl<'a> DeckRehearsal<'a> {
         Ok(None)
     }
 
+    /// Consume the file host's paired admission and receipt for the pending leaf.
+    /// Returns false for unrelated, incomplete, or nonterminal evidence.
+    pub fn settle_file_host_receipt(
+        &mut self,
+        admission: &serde_json::Value,
+        receipt: &serde_json::Value,
+    ) -> Result<bool, RunnerError> {
+        let Some(leaf) = self.pending else {
+            return Ok(false);
+        };
+        let Some(op) = admission["operationId"].as_str() else {
+            return Ok(false);
+        };
+        if Uuid::parse_str(op).is_err()
+            || admission["schemaVersion"] != 1
+            || receipt["SchemaVersion"] != 1
+            || admission["runRequestId"] != leaf.receipt_id.simple().to_string()
+            || admission["card"]["Id"] != leaf.card.id.simple().to_string()
+            || receipt["Request"]["Id"] != op
+            || receipt["Request"]["WritesGame"] != false
+            || admission["card"]["RoutineId"].as_str().is_none()
+            || admission["card"]["RoutineId"] != receipt["Request"]["Operation"]
+        {
+            return Ok(false);
+        }
+        let result = match receipt["State"].as_str() {
+            Some("Completed") => Ok(()),
+            Some("Cancelled") => Err(RunnerError::Cancelled),
+            Some("Failed" | "TimedOut") => Err(RunnerError::ExecutionFailed(format!(
+                "Host operation {op} failed"
+            ))),
+            _ => return Ok(false),
+        };
+        self.settle(leaf.receipt_id, result)?;
+        Ok(true)
+    }
+
     /// A late or duplicate receipt leaves the current invocation untouched. An unhandled
     /// leaf failure unwinds to the calling card's failure policy, then to its caller.
     pub fn settle(

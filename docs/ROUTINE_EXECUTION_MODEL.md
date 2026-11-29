@@ -359,3 +359,25 @@ Use `run_with_executor` for a synchronous offline adapter. The callback receives
 the leaf card and its invocation ID and returns the observed outcome. For an
 asynchronous scheduler, poll `DeckRehearsal::next_leaf` and settle that ID when
 its receipt arrives. Polls return the same pending invocation until settlement.
+
+#### Calling a card on an offline file host
+
+Pass the pending Rust leaf and current deck revision to `submit_offline_leaf`.
+It sends `step-card` with the host card ID and the leaf invocation UUID as a
+32-digit request ID. A repeated submission uses that same ID. The host refreshes
+the selected card's facts and admits the operation through its scheduler.
+
+Admission and completion are separate. The operation directory's
+`job-card.json` records the run request, selected card, routine and operation.
+Pass that record and its sibling `receipt.json` to `settle_file_host_receipt`.
+A matching completed operation advances the parent. A queued or running
+operation leaves the leaf pending. Other invocations cannot settle it.
+
+The Windows integration test `file_host_settles_real_nested_leaf` requires a
+fresh disposable offline file host, its data directory in
+`MAELSTROM_TEST_FILE_ROOT`, and an `offline-test-marker` file in that directory.
+Run it explicitly with `cargo test --offline -p maelstrom-fallback --test
+phase2_runner file_host_settles_real_nested_leaf -- --ignored`. Desktop Save
+and Audio Export were exercised with duplicate submissions and independently
+checked output hashes. Durable recovery of a Rust caller after restart remains
+unverified.
