@@ -105,6 +105,27 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Duplication: reuses `MaelstromRustBridge.TryFindTemplateBgra` and `MaelstromDesktopSensors`; do not add a second OCR/template engine.
 - Status: proposed.
 
+**PROP-COSTING-01 — Valhalla-style dynamic runtime edge costing**
+- Layer: navigation / routing. Extends `MaelstromNavigation/src/planner.rs`, `crates/maelstrom-core/src/costmap.rs`, `crates/maelstrom-w101/src/world_topology_pack.rs`.
+- Intent: add soft runtime edge penalties (mob density, recent snag counts, hazard weights) to `shortest_zone_path` and local costmaps without rebuilding static `zone.nav` or topology packs.
+- Evidence gate: deterministic routing tests verifying detours around penalized edges and restoration after penalty decay.
+- Duplication: extends existing `blocked_edges` in `WorldTopologyPack` and `costmap.rs`; do not add a second graph engine.
+- Status: proposed.
+
+**PROP-TRACK-01 — Kalman + ByteTrack-style moving-target tracking**
+- Layer: perception / targeting. Extends `crates/maelstrom-reflex/src/` and `MaelstromNavigation/src/steering.rs`.
+- Intent: associate high- and low-confidence detections with a constant-velocity Kalman filter to predict `(x, y, vx, vy)` 1–2 frames ahead, eliminating frame-drop flicker and compensating capture-to-input latency.
+- Evidence gate: offline synthetic occlusion and latency-jitter replay comparing raw-centroid chasing vs Kalman-smoothed tracking.
+- Duplication: feeds existing `SteeringCommand` / `PurePursuit`; no separate targeting actuator.
+- Status: proposed.
+
+**PROP-INVARIANT-01 — property-based invariant fuzzing & perturbation replay**
+- Layer: verification. Extends `crates/maelstrom-core`, `MaelstromNavigation`, `tools/replay_scorecard.py`, and `--replay-routine`.
+- Intent: use `proptest` (Rust, dev-dependency) and `Hypothesis` (Python) plus synthetic perturbations (dropped frames, brightness shifts, latency spikes) on golden `.jsonl`/routine traces to assert safety and bounds invariants hold before live runs.
+- Evidence gate: invariant properties pass across randomized seeds and perturbed golden traces; dev/test dependencies only.
+- Duplication: complements `PROP-SCORE-01` (advisory scorecard) and `PROP-WATCHDOG-01` (runtime limits).
+- Status: proposed; dev-dependency approval needed if adding `proptest` / `hypothesis`.
+
 ### C2 — Control and perception
 
 **PROP-STEER-01 — filtered discrete-time controller behind `SteeringCommand`**
@@ -168,10 +189,10 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 - Duplication: overlaps `PROP-DRIVE-01` optical flow only in feature extraction; keep separate consumers.
 - Status: proposed; dependency unapproved.
 
-**PROP-NEURAL-POLICY-01 — bounded behavior cloning**
+**PROP-NEURAL-POLICY-01 — bounded behavior cloning with action chunking**
 - Layer: decision. Extends recorded `(frame, input, observation)` traces and replay harness.
-- Intent: one small policy for a high-variance gap such as a single minigame or combat choice, trained on our own synchronized recordings.
-- Evidence gate: offline replay accuracy against labeled traces before any candidate fact publication; no live dispatch.
+- Intent: one small policy (e.g., compact diffusion/flow-matching student) for a high-variance gap such as a single minigame or combat choice, predicting short horizon action chunks (`k` steps) from our own synchronized recordings, after spatial grounding (`GameAdapterSkeleton` / `MaelstromRoiSpec`).
+- Evidence gate: offline replay accuracy and perturbation resilience against labeled traces before any candidate fact publication; no live dispatch.
 - Duplication: reuses `mimicry.rs` recorder and replay; must not create a second recorder.
 - Status: proposed; no training pipeline exists.
 
@@ -196,6 +217,9 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 | `PROP-EMULATION-01` | `PROP-ACTUATION-01`, `SafeInputActuator` | Actuator profile & cursor-lock guard only; single owner stays. |
 | `PROP-UI-TX-01` | `W101MenuRecognition.cs`, `PROP-WATCHDOG-01` | Consolidate modal loop; reuse watchdog retry bounds. |
 | `PROP-SENSOR-DEFAULT-01` | `MaelstromRustBridge.TryFindTemplateBgra` | Wire existing FFI/OCR readers as skeleton defaults. |
+| `PROP-COSTING-01` | `WorldTopologyPack.blocked_edges`, `costmap.rs` | Extend with soft dynamic penalties; one graph engine. |
+| `PROP-TRACK-01` | `PurePursuit` target input | Smooth & predict targets ahead of steering; one actuator. |
+| `PROP-INVARIANT-01` | `PROP-SCORE-01` | Fuzzing & perturbation replay vs scorecard measurement. |
 
 ## E. Parked or rejected
 
@@ -204,6 +228,7 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 - **Gamepad-first control.** Parked: no provider exists; keyboard/mouse is the baseline.
 - **Hardware kill switch as a near-term feature.** Parked: software hard stop and lease release exist; capture readback can still stall.
 - **"Drop-in universal port" claims.** Parked until adapter contracts are admitted across games.
+- **Replacing `OperationScheduler`/`MaelstromDataHub` with `dora-rs` or `iceoryx2` middleware.** Parked: full IPC rewrite is unnecessary churn when `frame_ring.rs`, `MaelstromRustBridge`, and `JobDeckWire` already exist; adopt their *patterns* (golden `.drec`-style assertion replay and zero-copy ring discipline) instead.
 
 ## F. Open decisions for owner / coordinator
 
