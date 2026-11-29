@@ -13,4 +13,16 @@ internal interface IGameAdapter
     IGameKnowledgeProvider Knowledge { get; }
     IGamePerceptionProvider Perception { get; }
     IGameActionProvider Actions { get; }
+
+    /// <summary>
+    /// Optional self-describing manifest declaring inherited skills, typed data providers,
+    /// and versioned control bindings with last-known-good rollback.
+    /// </summary>
+    GameAdapterManifest? Manifest => null;
+
+    /// <summary>
+    /// Reads typed data facts declared by <see cref="Manifest"/> when present.
+    /// </summary>
+    IReadOnlyDictionary<string, string> ReadTypedFacts() =>
+        Manifest?.ReadAllData() ?? new Dictionary<string, string>(StringComparer.Ordinal);
 }

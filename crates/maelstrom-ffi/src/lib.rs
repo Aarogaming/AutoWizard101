@@ -5,7 +5,9 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::sync::Arc;
 
+use maelstrom_core::decision_record::DecisionRecord;
 use maelstrom_core::dispatch_supervisor::OperatingMode;
+use maelstrom_core::knowledge_index::KnowledgeRevisionIndex;
 use maelstrom_core::maelstrom_vm::{
     DirectionField, DirectionInfluence, DualChannelVoter, EpisodeRecord, MovementProfile,
 };
@@ -2515,6 +2517,58 @@ pub unsafe extern "C" fn maelstrom_free_string(ptr: *mut c_char) {
     }
 }
 
+/// Borrows a `KnowledgeRevisionIndex` from JSON and looks up `entity_name` (`display_name`),
+/// returning the serialized `KnowledgeEntityRecord` JSON or `null` if absent.
+///
+/// # Safety
+/// `index_json` and `entity_name` must be valid null-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_knowledge_lookup_entity_json(
+    index_json: *const c_char,
+    entity_name: *const c_char,
+) -> *mut c_char {
+    if index_json.is_null() || entity_name.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(idx_str) = CStr::from_ptr(index_json).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let Ok(name_str) = CStr::from_ptr(entity_name).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let Ok(index) = serde_json::from_str::<KnowledgeRevisionIndex>(idx_str) else {
+        return std::ptr::null_mut();
+    };
+    let out = match index.borrow_by_name(name_str) {
+        Some(entity) => serde_json::to_string(entity).unwrap_or_else(|_| "null".to_string()),
+        None => "null".to_string(),
+    };
+    CString::new(out)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// Validates a serialized `DecisionRecord` (`schema_version == 1`, non-empty `decision_id`,
+/// `deny_unknown_fields`). Returns `1` when valid, `0` otherwise.
+///
+/// # Safety
+/// `record_json` must be a valid null-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_decision_record_validate_json(
+    record_json: *const c_char,
+) -> i32 {
+    if record_json.is_null() {
+        return 0;
+    }
+    let Ok(raw) = CStr::from_ptr(record_json).to_str() else {
+        return 0;
+    };
+    match serde_json::from_str::<DecisionRecord>(raw) {
+        Ok(rec) if rec.schema_version == 1 && !rec.decision_id.trim().is_empty() => 1,
+        _ => 0,
+    }
+}
+
 /// Destroys a `MaelstromHandle`.
 ///
 /// # Safety
@@ -3072,6 +3126,31 @@ mod tests {
                 prompt_out.contains("ReagentHarvest") && prompt_out.contains("Exotic"),
                 "expected Exotic Amber classification: {prompt_out}"
             );
+
+            // Phase 2 KnowledgeRevisionIndex + DecisionRecord FFI exports
+            let idx = KnowledgeRevisionIndex::build(
+                "w101",
+                "w101-r1",
+                vec![maelstrom_core::knowledge_index::KnowledgeEntityRecord {
+                    entity_id: "spell.meteor".to_string(),
+                    domain_id: "combat".to_string(),
+                    kind: "spell".to_string(),
+                    display_name: "Meteor Strike".to_string(),
+                    attributes: Default::default(),
+                }],
+                vec![],
+            );
+            let idx_cstr = CString::new(serde_json::to_string(&idx).unwrap()).unwrap();
+            let name_cstr = CString::new("Meteor Strike").unwrap();
+            let lookup_ptr =
+                maelstrom_knowledge_lookup_entity_json(idx_cstr.as_ptr(), name_cstr.as_ptr());
+            assert!(!lookup_ptr.is_null());
+            let lookup_out = CStr::from_ptr(lookup_ptr).to_str().unwrap().to_owned();
+            maelstrom_free_string(lookup_ptr);
+            assert!(lookup_out.contains("spell.meteor"), "expected spell.meteor: {lookup_out}");
+
+            let bad_rec = CString::new(r#"{"schema_version":1,"decision_id":""}"#).unwrap();
+            assert_eq!(maelstrom_decision_record_validate_json(bad_rec.as_ptr()), 0);
 
             maelstrom_destroy(h);
         }

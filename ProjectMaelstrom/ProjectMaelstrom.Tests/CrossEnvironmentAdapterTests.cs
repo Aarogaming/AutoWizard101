@@ -194,4 +194,51 @@ public sealed class CrossEnvironmentAdapterTests
             bgra, W, H, new RectangleF(0f, 0f, 1f, 1f), (b, g, r) => r >= 180 && g <= 60);
         Assert.InRange(fill, 0.58, 0.62);
     }
+
+    [Fact]
+    public void OnboardingRegistry_ImportsW101AndMinecraftManifests_AndReadsTypedFacts()
+    {
+        const string w101Json = """
+        {
+          "schema_version": 1,
+          "game_id": "w101",
+          "inherits_skills": ["skill.locomotion.wasd3d", "skill.audio.wasapi_splash"],
+          "provides_data": { "vital.health_ratio": { "kind": "bar_gauge" } },
+          "requires_functions": {
+            "MoveForward": { "trigger": { "Key": 87 }, "status": "Verified", "provenance": "ManualSeed", "dependent_cards": ["w101.travel"] }
+          },
+          "skeleton_slots": {}
+        }
+        """;
+        const string mcJson = """
+        {
+          "schema_version": 1,
+          "game_id": "minecraft",
+          "inherits_skills": ["skill.locomotion.wasd3d"],
+          "provides_data": { "vital.health_ratio": { "kind": "bar_gauge" } },
+          "requires_functions": {
+            "MoveForward": { "trigger": { "Key": 87 }, "status": "Verified", "provenance": "ManualSeed", "dependent_cards": ["deck.approach"] }
+          },
+          "skeleton_slots": {
+            "Sprint": { "status": "Candidate", "active_trigger": { "Key": 162 }, "provenance": "EmpiricalLiveObservation", "dependent_cards": ["deck.approach"] }
+          }
+        }
+        """;
+
+        var w101 = ProjectMaelstrom.Onboarding.OnboardingRegistry.ImportAdapterManifest(
+            w101Json,
+            key => key == "vital.health_ratio" ? "0.95" : "ok");
+        var mc = ProjectMaelstrom.Onboarding.OnboardingRegistry.ImportAdapterManifest(
+            mcJson,
+            key => key == "vital.health_ratio" ? "0.80" : "ok");
+
+        Assert.Equal("w101", w101.GameId);
+        Assert.Equal("87", w101.ResolveVerifiedBinding("MoveForward")!.InputToken);
+        Assert.Equal("0.95", w101.ReadAllData()["vital.health_ratio"]);
+
+        Assert.Equal("minecraft", mc.GameId);
+        Assert.Equal("87", mc.ResolveVerifiedBinding("MoveForward")!.InputToken);
+        Assert.Null(mc.ResolveVerifiedBinding("Sprint")); // Candidate until promoted
+        Assert.Equal("0.80", mc.ReadAllData()["vital.health_ratio"]);
+    }
 }

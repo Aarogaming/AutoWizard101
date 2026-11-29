@@ -479,6 +479,13 @@ internal static class W101DailyCircuitOperation
             });
         }
 
+        DateTimeOffset attemptedUtc = DateTimeOffset.UtcNow;
+        bool verifiedCollection = state == OperationState.Completed && !crownBlocked;
+        DateTimeOffset? lastVerifiedCollectionUtc = verifiedCollection ? attemptedUtc : null;
+        DateTimeOffset nextEligibleUtc = verifiedCollection
+            ? attemptedUtc.AddHours(20)
+            : attemptedUtc.AddMinutes(5);
+
         GameExperiments.WriteAtomic(reportPath, new
         {
             schemaVersion = 1,
@@ -489,6 +496,9 @@ internal static class W101DailyCircuitOperation
             crownBlocked,
             executedSteps,
             receipts,
+            lastAttemptedUtc = attemptedUtc,
+            lastVerifiedCollectionUtc,
+            nextEligibleUtc,
             cleanupConfirmed = context.Input?.RecoveryRequired != true,
             elapsedMs = runtime.Clock() - started,
         });

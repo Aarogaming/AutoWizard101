@@ -314,6 +314,68 @@ internal sealed class OnboardingRegistry
         return manifest;
     }
 
+    /// <summary>
+    /// Imports a v1 <c>games/&lt;game&gt;/manifest.json</c> document into a live
+    /// <see cref="GameAdapterManifest"/> with verified/candidate bindings and typed data providers.
+    /// </summary>
+    internal static GameAdapterManifest ImportAdapterManifest(
+        string json,
+        Func<string, string>? dataReader = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(json);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("schema_version", out var verEl) || verEl.GetInt32() != 1)
+            throw new InvalidDataException("Adapter manifest requires schema_version == 1.");
+
+        string gameId = root.GetProperty("game_id").GetString()
+            ?? throw new InvalidDataException("Adapter manifest requires game_id.");
+
+        var skills = root.TryGetProperty("inherits_skills", out var skillsEl) && skillsEl.ValueKind == JsonValueKind.Array
+            ? skillsEl.EnumerateArray().Select(s => s.GetString()).Where(s => !string.IsNullOrWhiteSpace(s)).Cast<string>().ToArray()
+            : [];
+
+        var dataProviders = new Dictionary<string, Func<string>>(StringComparer.Ordinal);
+        if (root.TryGetProperty("provides_data", out var dataEl) && dataEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in dataEl.EnumerateObject())
+            {
+                string key = prop.Name;
+                dataProviders[key] = dataReader is not null ? () => dataReader(key) : () => string.Empty;
+            }
+        }
+
+        var manifest = new GameAdapterManifest(gameId, skills, dataProviders);
+
+        static void RegisterSlot(GameAdapterManifest target, string action, JsonElement spec, bool isSkeleton)
+        {
+            var trigEl = isSkeleton ? spec.GetProperty("active_trigger") : spec.GetProperty("trigger");
+            (string kind, string token) = trigEl.TryGetProperty("Key", out var kEl)
+                ? ("key", kEl.GetInt32().ToString(CultureInfo.InvariantCulture))
+                : trigEl.TryGetProperty("MouseButton", out var mEl)
+                    ? ("mouse", mEl.GetInt32().ToString(CultureInfo.InvariantCulture))
+                    : ("unknown", "0");
+            string status = spec.TryGetProperty("status", out var sEl) ? (sEl.GetString() ?? "Candidate") : "Candidate";
+            string provenance = spec.TryGetProperty("provenance", out var pEl) ? (pEl.GetString() ?? "ManualSeed") : "ManualSeed";
+            string[] deps = spec.TryGetProperty("dependent_cards", out var dEl) && dEl.ValueKind == JsonValueKind.Array
+                ? dEl.EnumerateArray().Select(x => x.GetString()).Where(x => !string.IsNullOrWhiteSpace(x)).Cast<string>().ToArray()
+                : [];
+            target.ProposeBinding(action, kind, token, provenance, deps);
+            if (string.Equals(status, "Verified", StringComparison.OrdinalIgnoreCase))
+                target.PromoteBinding(action);
+        }
+
+        if (root.TryGetProperty("requires_functions", out var reqEl) && reqEl.ValueKind == JsonValueKind.Object)
+            foreach (var prop in reqEl.EnumerateObject())
+                RegisterSlot(manifest, prop.Name, prop.Value, isSkeleton: false);
+
+        if (root.TryGetProperty("skeleton_slots", out var skelEl) && skelEl.ValueKind == JsonValueKind.Object)
+            foreach (var prop in skelEl.EnumerateObject())
+                RegisterSlot(manifest, prop.Name, prop.Value, isSkeleton: true);
+
+        return manifest;
+    }
+
     private static RouteBundle ParseJsonWaypoints(string json, string defaultZone)
     {
         using var doc = JsonDocument.Parse(json);

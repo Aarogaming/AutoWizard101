@@ -139,4 +139,10 @@ internal sealed class GameAdapterManifest
         Bindings.TryGetValue(semanticAction, out var slot) && slot.Active.Status == AdapterBindingStatus.Verified
             ? slot.Active
             : null;
+
+    internal IReadOnlyDictionary<string, string> ReadAllData() =>
+        ProvidesData.ToDictionary(
+            kv => kv.Key,
+            kv => kv.Value(),
+            StringComparer.Ordinal);
 }
