@@ -159,3 +159,13 @@ Treating Maelstrom as a real-time, partially observable cyber-physical system yi
 
 - **Bytes Flow Up in Intelligence & Down in Size (`PROP-REPLAY-IDX-01`)**: 30–60 s RAM ring buffer (zero disk) → event-triggered `MCAP` + hardware `NVENC`/MFT flush (with Adaptive VFR / pHash-delta / ROI-only soak modes) → offline enrichment into `store/index.sqlite` + curated `LeRobot v3.0` (Parquet + MP4 shards) → 3-second pinned golden regression slices + hard per-workspace LRU quota (e.g., 5 GB).
 - **Layered Game Packs & Dual-Axis Versioning (`PROP-ADAPTER-01`)**: Split shareable `skeleton/` (`hud-calib.json`, `decks.json`, `nav/`, optional `adapter.wasm`) from git-ignored `local-override.toml` (DPI, HDR, custom keybinds) and `store/`. Track `engine_compat` (SemVer) + read-only `game_build_fingerprint` so game patches automatically downgrade `Verified` cards to `NeedsRecheck` and trigger an SPC drift check.
+
+---
+
+## 13. Pure-Software "AI-Without-AI" Learning & Planning (`PROP-CLASSIC-ML-01`)
+
+Keep credit assignment, uncertainty (`Yes/No/Maybe`), structural discovery, and planning in fast, zero-GPU, auditable Rust before ever waking a VLM:
+- **Decision under Uncertainty**: Contextual Bandits (`LinUCB` / Thompson Sampling) for live recovery-card selection.
+- **10k-Trial Offline Tuning**: `CMA-ES` + `MAP-Elites` specialist grids for PID gains, MJT durations, and ROI thresholds.
+- **Structure & Skill Discovery**: Active Automata Learning ($L^*$) for minimal UI FSMs, `Sequitur`/`BPE` grammar compression over `InputRoll` to mine hierarchical `SubDeck`s, and Hoeffding Trees exporting readable `if/else` thresholds.
+- **Combinatorial Planning**: Seeded MCTS (UCT) rollouts over the Causal DAG (`PROP-DAG-RAG-01`) for *Wizard101* combat and *Tropico* build orders.

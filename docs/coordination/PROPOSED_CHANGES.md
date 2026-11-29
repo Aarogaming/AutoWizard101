@@ -385,6 +385,19 @@ These were observed in earlier snapshots; their state may have moved with recent
 - Duplication: extends `OperationScheduler` and `W101AccountScheduleRunner`; never uses Windows Task Scheduler (`schtasks`).
 - Status: proposed.
 
+**PROP-CLASSIC-ML-01 — pure-software "AI-without-AI" statistical & combinatorial engines**
+- Layer: offline learning / planning / adaptation. Pure-CPU Rust toolbox feeding `PROP-WATCHDOG-01`, `PROP-DISTILL-01`, `PROP-UI-TX-01`, `PROP-DAG-RAG-01`, and `PROP-PLC-01`.
+- Intent: build inspectable, zero-GPU, deterministic learning and planning primitives that emit auditable data or Rust rules instead of opaque weights:
+  1. **Contextual Bandits** (`LinUCB` / Thompson Sampling, candidate crate `trashpanda`): `Yes / No / Maybe` recovery-card selection under `CardWatchdog` with microsecond posterior updates.
+  2. **Black-Box Evolution & Quality-Diversity** (`CMA-ES` + `MAP-Elites`, candidate crate `fcmaes-core`): 10,000-trial offline parameter sweeps over PID gains, MJT durations, and ROI thresholds producing a specialist grid (fastest, smoothest, most lag-tolerant).
+  3. **Active Automata Learning ($L^*$ Mealy machines)**: offline sandbox UI probing to infer minimal, exact Finite State Machines for `decks.json`.
+  4. **Grammar Induction (`Sequitur` / `BPE`)**: lossless compression over Shadow Mode `InputRoll` traces to mine hierarchical `SubDeck` macros automatically.
+  5. **Hoeffding Streaming Decision Trees**: single-pass statistically bounded splits exporting auditable `if/else` thresholds straight into `decks.json`.
+  6. **Seeded MCTS (UCT)**: millisecond deterministic rollouts over the Causal DAG (`PROP-DAG-RAG-01`) for turn-based combat (*Wizard101*) and macro build orders (*Tropico*).
+- Evidence gate: deterministic seeded unit/offline-replay tests for each engine; candidate crates (`trashpanda`, `fcmaes-core`) require owner approval before adding to `Cargo.toml`.
+- Duplication: complements `PROP-CV-PATCH-01` (Tsetlin clauses) and minimizes Tier-3 VLM (`PROP-NEURAL-VLM-01`) invocations.
+- Status: proposed.
+
 ### C2 — Control and perception
 
 **PROP-STEER-01 — filtered discrete-time controller behind `SteeringCommand`**
