@@ -26,8 +26,13 @@ public sealed class FileWorkspaceHostTests
             await File.WriteAllBytesAsync(Path.Combine(root.FullName, source), expected);
             await using var scheduler = new OperationScheduler(root.FullName, Path.Combine(root.FullName, "locks"));
             await using var host = new JobDeckHost(root.FullName, scheduler, fileAdapter: new(root.FullName, game, pack));
-            var request = JsonSerializer.SerializeToUtf8Bytes(new JobDeckRequest("step", JsonSerializer.SerializeToElement(new { }),
-                Guid.NewGuid().ToString("N")), JobDeckRules.Json);
+            var initial = host.Deck.State;
+            var chosen = initial.Deck.Cards.Single();
+            var other = chosen with { Id = Guid.NewGuid().ToString("N") };
+            host.Deck.Replace(initial.Deck with { Cards = [other, chosen] }, initial.Revision);
+            var runId = Guid.NewGuid().ToString("N");
+            var request = JsonSerializer.SerializeToUtf8Bytes(new JobDeckRequest("step-card", JsonSerializer.SerializeToElement(new { cardId = chosen.Id, revision = host.Deck.State.Revision }),
+                runId), JobDeckRules.Json);
             for (int replay = 0; replay < 2; replay++)
             {
                 var reply = await JobDeckWire.CallAsync(root.FullName, request);
@@ -38,6 +43,11 @@ public sealed class FileWorkspaceHostTests
             var receipt = Assert.Single(OperationScheduler.History(root.FullName));
             Assert.Equal(OperationState.Completed, receipt.State);
             Assert.Equal(game + ".write", receipt.Request.Operation);
+            var admissionPath = Path.Combine(root.FullName, "operations", receipt.Request.Id, "job-card.json");
+            using var admission = JsonDocument.Parse(await File.ReadAllTextAsync(admissionPath));
+            Assert.Equal(chosen.Id, admission.RootElement.GetProperty("card").GetProperty("Id").GetString());
+            Assert.Equal(runId, admission.RootElement.GetProperty("runRequestId").GetString());
+            Assert.Equal(receipt.Request.Id, admission.RootElement.GetProperty("operationId").GetString());
         }
         finally { root.Delete(true); }
     }

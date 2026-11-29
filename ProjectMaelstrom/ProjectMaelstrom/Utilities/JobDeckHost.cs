@@ -148,7 +148,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
                 var args = request.Arguments;
                 if (_watchCombat && request.Command is not ("connect" or "disconnect" or "pause" or "stop" or "state" or "snapshot" or "data-service" or "coach-status" or "windows" or "catalog" or "combat-readiness" or "observe" or "history" or "capabilities"))
                     throw new InvalidOperationException("The combat watch connection is read-only.");
-                if (_offlinePack && request.Command is not ("catalog" or "state" or "step" or "start" or "stop" or "pause" or "preview" or "history" or "deal" or "replace"))
+                if (_offlinePack && request.Command is not ("catalog" or "state" or "step" or "step-card" or "start" or "stop" or "pause" or "preview" or "history" or "deal" or "replace"))
                     throw new InvalidOperationException("This host serves an offline file workspace.");
                 object? result = request.Command switch
                 {
@@ -174,6 +174,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
                     "admit-prototype" => AdmitPrototype(args),
                     "preview" => new { simulation = true, eligibility = Deck.Preview(args.TryGetProperty("facts", out var supplied) && supplied.ValueKind != JsonValueKind.Null
                         ? supplied.Deserialize<JobFacts>(JobDeckRules.Json) : null), note = "Preview does not dispatch or update live observations." },
+                    "step-card" when _offlinePack => StepCard(request.RequestId, args),
                     "step" => Start(request.RequestId ?? "", false),
                     "start" => Start(request.RequestId ?? "", true),
                     "pause" or "stop" => Stop(),
@@ -295,6 +296,16 @@ internal sealed class JobDeckHost : IAsyncDisposable
         }
     }
     private W101QuestIntent CurrentIntent() => W101QuestIntent.Parse(Volatile.Read(ref _questReading)?.StableQuestContext?.ObjectiveText);
+    private JobDeckState StepCard(string? requestId, JsonElement args)
+    {
+        if (!Guid.TryParseExact(requestId, "N", out var id))
+            throw new ArgumentException("A 32-digit invocation ID is required.");
+        var cardId = args.GetProperty("cardId").GetString();
+        if (cardId == null || !Deck.State.Deck.Cards.Any(c => c.Id == cardId && c.InDeck))
+            throw new ArgumentException("The requested card is not in this deck.");
+        return Deck.Start(id.ToString("N"), false, args.GetProperty("revision").GetInt64(), cardId);
+    }
+
     private object Start(string requestId, bool continuous, long? expectedRevision = null)
     {
         if (!Guid.TryParseExact(requestId, "N", out var id)) throw new ArgumentException("A request ID (32 hex digits) is required.");

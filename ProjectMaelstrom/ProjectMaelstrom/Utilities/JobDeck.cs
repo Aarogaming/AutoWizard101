@@ -308,14 +308,14 @@ internal sealed class JobDeckService : IAsyncDisposable
         if (_reading != null || _storageFailed || _active != null || _continuous || _state.PendingRunRequest != null || revision != _state.Revision)
             throw new InvalidOperationException("Stop the deck and reload its current revision before editing or resetting.");
     }
-    internal JobDeckState Start(string requestId, bool continuous, long? expectedRevision = null)
+    internal JobDeckState Start(string requestId, bool continuous, long? expectedRevision = null, string? cardId = null)
     {
         lock (_gate)
         {
             if ((_state.RunRequests ?? []).Contains(requestId, StringComparer.OrdinalIgnoreCase)) return State;
             var state = ReserveStart(requestId, expectedRevision);
             if (state.PendingRunRequest != requestId.ToLowerInvariant()) return state;
-            return CompleteReservedStart(requestId, state.Revision, continuous);
+            return CompleteReservedStart(requestId, state.Revision, continuous, cardId);
         }
     }
     internal JobDeckState ReserveStart(string requestId, long? expectedRevision = null)
@@ -356,7 +356,7 @@ internal sealed class JobDeckService : IAsyncDisposable
             (_state.Deck.AttemptLimit > 0 && _state.Progress.Values.Sum(p => p.Attempts) >= _state.Deck.AttemptLimit))
         { _continuous = false; Save(_state with { Status = "BudgetReached" }); return; }
         var facts = _observe();
-        var next = Evaluate(facts, cardId == null, cardId).FirstOrDefault(e => e.Ready &&
+        var next = Evaluate(facts, stillCurrent == null, cardId).FirstOrDefault(e => e.Ready &&
             (targetId == null || facts?.TargetId == targetId));
         if (_reading != null) return;
         if (next is null)
@@ -393,13 +393,14 @@ internal sealed class JobDeckService : IAsyncDisposable
                 request = request with { TimeoutSeconds = Math.Min(request.TimeoutSeconds, secondsLeft) };
             }
             var admittedRevision = _state.Revision;
+            var runRequestId = _state.LastRunRequest;
             var admittedAt = _state.Progress[card.Id].LastAttemptUtc;
             var writeFloor = routine.WritesGame(card) ? _writeReleasedUtc : null;
             _active = _scheduler.Submit(request, async (context, token) =>
             {
                 token.ThrowIfCancellationRequested();
                 var admission = Path.Combine(context.Directory, "job-card.json");
-                GameExperiments.WriteAtomic(admission, new { schemaVersion = 1, card, deckRevision = admittedRevision,
+                GameExperiments.WriteAtomic(admission, new { schemaVersion = 1, card, runRequestId, deckRevision = admittedRevision,
                     gameId = _state.Deck.GameId, sourceFacts = facts, operationId = context.Request.Id,
                     qualification = routine.Info.Qualification, requestedAtUtc = admittedAt });
                 if (deadline is { } queuedLimit && _now() >= queuedLimit)
