@@ -379,5 +379,4 @@ fresh disposable offline file host, its data directory in
 Run it explicitly with `cargo test --offline -p maelstrom-fallback --test
 phase2_runner file_host_settles_real_nested_leaf -- --ignored`. Desktop Save
 and Audio Export were exercised with duplicate submissions and independently
-checked output hashes. Durable recovery of a Rust caller after restart remains
-unverified.
+checked output hashes. For caller restart qualification, run the test twice against the same disposable host and data directory. Set MAELSTROM_TEST_RESTART_PHASE to submit for the first process and recover for the second. The first syncs the checkpoint before submission. The second restores the invocation and settles it from the terminal receipt. Both adapters passed with one operation each. Host failure during file publication remains unverified.
