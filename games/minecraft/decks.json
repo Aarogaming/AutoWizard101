@@ -1,0 +1,35 @@
+[
+  {
+    "DeckId": "deck.approach",
+    "Name": "Approach",
+    "Entries": [
+      {
+        "EntryId": "mc.walk",
+        "Label": "Move Forward",
+        "SubDeckId": null,
+        "LeafActionId": "MoveForward",
+        "CostUnits": 2
+      }
+    ]
+  },
+  {
+    "DeckId": "deck.harvest_and_store",
+    "Name": "Harvest And Store",
+    "Entries": [
+      {
+        "EntryId": "mc.approach",
+        "Label": "Approach Target",
+        "SubDeckId": "deck.approach",
+        "LeafActionId": null,
+        "CostUnits": 0
+      },
+      {
+        "EntryId": "mc.interact",
+        "Label": "Interact",
+        "SubDeckId": null,
+        "LeafActionId": "Interact",
+        "CostUnits": 1
+      }
+    ]
+  }
+]

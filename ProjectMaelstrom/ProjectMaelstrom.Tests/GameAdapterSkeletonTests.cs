@@ -1,0 +1,128 @@
+using System.Drawing;
+using System.Runtime.CompilerServices;
+using ProjectMaelstrom.Data;
+using ProjectMaelstrom.Routing;
+using ProjectMaelstrom.Utilities;
+using Xunit;
+
+namespace ProjectMaelstrom.Tests;
+
+public sealed class GameAdapterSkeletonTests
+{
+    private static string FindRepoRoot([CallerFilePath] string callerFile = "")
+    {
+        foreach (string? start in new[] { Path.GetDirectoryName(callerFile), Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+        {
+            var dir = string.IsNullOrWhiteSpace(start) ? null : new DirectoryInfo(start);
+            while (dir is not null)
+            {
+                if (Directory.Exists(Path.Combine(dir.FullName, "games")))
+                    return dir.FullName;
+                dir = dir.Parent;
+            }
+        }
+        throw new DirectoryNotFoundException("Could not locate repo root containing games/.");
+    }
+
+    [Fact]
+    public void LoadsMinecraftAndW101ManifestsAndCalibFromDisk()
+    {
+        string repo = FindRepoRoot();
+        var mc = GameAdapterSkeleton.LoadFromDirectory(Path.Combine(repo, "games", "minecraft"));
+        Assert.Equal("minecraft", mc.GameId);
+        Assert.True(mc.Rois.ContainsKey("hud.hearts"));
+        Assert.True(mc.Rois.ContainsKey("hud.actionbar"));
+        Assert.True(mc.Sensors.ContainsKey("vital.health_ratio"));
+        Assert.NotNull(mc.Manifest.ResolveVerifiedBinding("MoveForward"));
+        Assert.NotNull(mc.Manifest.ResolveVerifiedBinding("Interact"));
+        Assert.Null(mc.Manifest.ResolveVerifiedBinding("Sprint")); // Candidate slot, not yet promoted
+        Assert.True(mc.Decks.ContainsKey("deck.harvest_and_store"));
+
+        var w101 = GameAdapterSkeleton.LoadFromDirectory(Path.Combine(repo, "games", "w101"));
+        Assert.Equal("w101", w101.GameId);
+        Assert.True(w101.Rois.ContainsKey("hud.health"));
+        Assert.True(w101.Rois.ContainsKey("fishing.energyOrb"));
+    }
+
+    [Fact]
+    public async Task PinToSkeletonPersistsRoiSensorActionAndExecutesWithZeroHardcodedCode()
+    {
+        string repo = FindRepoRoot();
+        string tempDir = Path.Combine(Path.GetTempPath(), "maelstrom-skel-" + Guid.NewGuid().ToString("N"));
+        string gameDir = Path.Combine(tempDir, "minecraft");
+        Directory.CreateDirectory(gameDir);
+        try
+        {
+            foreach (var file in Directory.GetFiles(Path.Combine(repo, "games", "minecraft")))
+                File.Copy(file, Path.Combine(gameDir, Path.GetFileName(file)));
+
+            var skeleton = GameAdapterSkeleton.LoadFromDirectory(gameDir);
+            skeleton.PinRoi("hud.hunger", new RectangleF(0.54f, 0.85f, 0.17f, 0.03f));
+            skeleton.PinSensor("vital.hunger_ratio", "bar_gauge", "hud.hunger", orientation: "horizontal");
+            skeleton.PinAction("Jump", "key", "SPACE", provenance: "EmpiricalLiveObservation", verified: true, "deck.approach");
+            skeleton.Save();
+
+            var reloaded = GameAdapterSkeleton.LoadFromDirectory(gameDir);
+            Assert.True(reloaded.Rois.ContainsKey("hud.hunger"));
+            Assert.True(reloaded.Sensors.ContainsKey("vital.hunger_ratio"));
+            Assert.Equal("SPACE", reloaded.Manifest.ResolveVerifiedBinding("Jump")!.InputToken);
+
+            // Synthetic 200x100 BGRA frame: fill 70% of hud.hearts (x in [58..92), y in [85..88))
+            const int W = 200, H = 100;
+            var bgra = new byte[W * H * 4];
+            var hearts = reloaded.Rois["hud.hearts"];
+            int x0 = (int)(hearts.Left * W), x1 = (int)(hearts.Right * W);
+            int y0 = (int)(hearts.Top * H), y1 = (int)(hearts.Bottom * H);
+            int filledUntil = x0 + (int)((x1 - x0) * 0.70);
+            for (int y = y0; y < y1; y++)
+            {
+                for (int x = x0; x < filledUntil; x++)
+                {
+                    int idx = (y * W + x) * 4;
+                    bgra[idx + 2] = 225;
+                    bgra[idx + 3] = 255;
+                }
+            }
+
+            using var hub = new MaelstromDataHub(seedDefaultW101Packs: false);
+            var router = new MaelstromCapabilityRouter(hub);
+            reloaded.AttachToHost(hub, router.Registry, frameSource: () => (bgra, W, H));
+
+            var refresh = router.Registry.CreateCardRefresh(hub, () => DateTime.UtcNow);
+            var borrow = reloaded.EvaluateFrame(
+                bgra, W, H, hub, "mc-window",
+                ocrReader: (id, _, _, _, _) => id == "hud.prompt_text" ? "Open Chest" : null);
+
+            Assert.InRange(borrow.LatestFacts!.Values["vital.health_ratio"].GetDouble(), 0.65, 0.75);
+            Assert.Equal("Open Chest", borrow.LatestFacts.Values["hud.prompt_text"].GetString());
+
+            var outcome = await router.DispatchAsync(new CapabilityRequest("minecraft.resolve-action", Label: "Jump"));
+            Assert.True(outcome.Executed);
+
+            // Run the declarative decks.json starter deck through OperationScheduler
+            var executedTokens = new List<string>();
+            await using var scheduler = new OperationScheduler(tempDir);
+            var job = SubDeckOperation.Prepare(
+                "deck.harvest_and_store",
+                reloaded.Decks,
+                (entry, _, _) =>
+                {
+                    var binding = reloaded.Manifest.ResolveVerifiedBinding(entry.LeafActionId!)
+                        ?? throw new InvalidOperationException("Unverified binding");
+                    executedTokens.Add(binding.InputToken);
+                    return Task.FromResult(entry.CostUnits);
+                },
+                Path.Combine(tempDir, "cp.json"),
+                target: reloaded.GameId);
+
+            var receipt = await scheduler.Submit(job.Request, job.Execute).Completion;
+            Assert.Equal(OperationState.Completed, receipt.State);
+            Assert.Equal(["W", "MOUSE_RIGHT"], executedTokens);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
+        }
+    }
+}

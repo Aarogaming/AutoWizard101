@@ -7,7 +7,14 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from adapter_manifest import ManifestError, load_manifest, validate_manifest
+from adapter_manifest import (
+    ManifestError,
+    load_manifest,
+    pin_action,
+    pin_roi,
+    pin_sensor,
+    validate_manifest,
+)
 
 
 class AdapterManifestTests(unittest.TestCase):
@@ -93,6 +100,38 @@ class AdapterManifestTests(unittest.TestCase):
             )
             loaded = load_manifest(p)
             self.assertEqual("dodge", loaded["game_id"])
+
+    def test_pin_roi_sensor_and_action_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game_dir = Path(tmp) / "minecraft"
+            game_dir.mkdir()
+            (game_dir / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "game_id": "minecraft",
+                        "pack_revision": "mc-v1",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            pin_roi(game_dir, "hud.hunger", 0.54, 0.85, 0.17, 0.03)
+            pin_sensor(game_dir, "vital.hunger_ratio", "bar_gauge", "hud.hunger")
+            pin_action(
+                game_dir,
+                "Jump",
+                "key",
+                32,
+                status="Verified",
+                cards=["deck.approach"],
+            )
+            reloaded = load_manifest(game_dir / "manifest.json")
+            self.assertEqual(
+                "hud.hunger", reloaded["provides_data"]["vital.hunger_ratio"]["roi_key"]
+            )
+            self.assertEqual(
+                "Verified", reloaded["requires_functions"]["Jump"]["status"]
+            )
 
 
 if __name__ == "__main__":

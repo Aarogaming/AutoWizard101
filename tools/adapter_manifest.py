@@ -133,20 +133,121 @@ def load_manifest(path: Path) -> dict:
     return validate_manifest(parsed)
 
 
+def _write_json(path: Path, data: dict) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def pin_roi(game_dir: Path, roi_key: str, x: float, y: float, width: float, height: float) -> dict:
+    if not all(math.isfinite(v) for v in (x, y, width, height)):
+        raise ManifestError("ROI coordinates must be finite")
+    if x < 0.0 or y < 0.0 or width <= 0.0 or height <= 0.0 or x + width > 1.001 or y + height > 1.001:
+        raise ManifestError(f"ROI '{roi_key}' must be normalized within [0, 1]")
+    calib_path = game_dir / "hud-calib.json"
+    calib = json.loads(calib_path.read_text(encoding="utf-8")) if calib_path.is_file() else {"schemaVersion": 1, "gameId": game_dir.name}
+    rect = {"x": round(x, 4), "y": round(y, 4), "width": round(width, 4), "height": round(height, 4)}
+    if "." in roi_key:
+        section, leaf = roi_key.split(".", 1)
+        calib.setdefault(section, {})[leaf] = rect
+    else:
+        calib[roi_key] = rect
+    _write_json(calib_path, calib)
+    return calib
+
+
+def pin_sensor(
+    game_dir: Path,
+    fact_id: str,
+    kind: str,
+    roi_key: str,
+    *,
+    orientation: str = "horizontal",
+    min_confidence: float | None = None,
+) -> dict:
+    manifest_path = game_dir / "manifest.json"
+    manifest = load_manifest(manifest_path)
+    spec: dict[str, object] = {"kind": kind, "roi_key": roi_key}
+    if kind == "bar_gauge":
+        spec["orientation"] = orientation
+    if min_confidence is not None:
+        spec["min_confidence"] = min_confidence
+    manifest.setdefault("provides_data", {})[fact_id] = spec
+    validate_manifest(manifest)
+    _write_json(manifest_path, manifest)
+    return manifest
+
+
+def pin_action(
+    game_dir: Path,
+    action: str,
+    trigger_kind: str,
+    trigger_value: int,
+    *,
+    status: str = "Candidate",
+    provenance: str = "EmpiricalLiveObservation",
+    cards: list[str] | None = None,
+) -> dict:
+    manifest_path = game_dir / "manifest.json"
+    manifest = load_manifest(manifest_path)
+    trigger = {"Key": trigger_value} if trigger_kind == "key" else {"MouseButton": trigger_value}
+    deps = list(cards or [])
+    if status == "Verified":
+        prev_rev = int(manifest.get("requires_functions", {}).get(action, {}).get("revision", 0))
+        manifest.setdefault("requires_functions", {})[action] = {
+            "trigger": trigger,
+            "revision": prev_rev + 1,
+            "status": "Verified",
+            "provenance": provenance,
+            "dependent_cards": deps,
+        }
+        manifest.get("skeleton_slots", {}).pop(action, None)
+    else:
+        prev_rev = int(manifest.get("skeleton_slots", {}).get(action, {}).get("active_revision", 0))
+        manifest.setdefault("skeleton_slots", {})[action] = {
+            "slot_kind": "control_binding",
+            "status": status,
+            "active_revision": prev_rev + 1,
+            "active_trigger": trigger,
+            "provenance": provenance,
+            "dependent_cards": deps,
+        }
+    validate_manifest(manifest)
+    _write_json(manifest_path, manifest)
+    return manifest
+
+
 def main() -> int:
-    if len(sys.argv) < 3 or sys.argv[1] != "validate":
+    if len(sys.argv) < 3:
         print(
-            "Usage: python tools/adapter_manifest.py validate <manifest.json>",
+            "Usage: python tools/adapter_manifest.py <validate|pin-roi|pin-sensor|pin-action> ...",
             file=sys.stderr,
         )
         return 2
+    cmd = sys.argv[1]
     try:
-        manifest = load_manifest(Path(sys.argv[2]))
-    except ManifestError as err:
+        if cmd == "validate":
+            manifest = load_manifest(Path(sys.argv[2]))
+            print(json.dumps({"ok": True, "game_id": manifest["game_id"]}, indent=2))
+            return 0
+        if cmd == "pin-roi" and len(sys.argv) == 8:
+            pin_roi(Path(sys.argv[2]), sys.argv[3], float(sys.argv[4]), float(sys.argv[5]), float(sys.argv[6]), float(sys.argv[7]))
+            print(json.dumps({"ok": True, "pinned_roi": sys.argv[3]}))
+            return 0
+        if cmd == "pin-sensor" and len(sys.argv) >= 6:
+            pin_sensor(Path(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5])
+            print(json.dumps({"ok": True, "pinned_sensor": sys.argv[3]}))
+            return 0
+        if cmd == "pin-action" and len(sys.argv) >= 6:
+            status = sys.argv[6] if len(sys.argv) >= 7 else "Candidate"
+            pin_action(Path(sys.argv[2]), sys.argv[3], sys.argv[4], int(sys.argv[5]), status=status)
+            print(json.dumps({"ok": True, "pinned_action": sys.argv[3]}))
+            return 0
+        print("ERROR: invalid arguments", file=sys.stderr)
+        return 2
+    except (ManifestError, ValueError, OSError) as err:
         print(f"ERROR: {err}", file=sys.stderr)
         return 2
-    print(json.dumps({"ok": True, "game_id": manifest["game_id"]}, indent=2))
-    return 0
 
 
 if __name__ == "__main__":
