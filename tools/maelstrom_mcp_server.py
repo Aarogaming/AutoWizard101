@@ -203,6 +203,8 @@ TOOL_CLASSES: Dict[str, str] = {
     "maelstrom_step_deck_loop": CAPABILITY_PROPOSAL,
     "maelstrom_deck_command": CAPABILITY_PROPOSAL,
     "maelstrom_get_capability_catalog": CAPABILITY_INSPECTION,
+    "maelstrom_introspect_system": CAPABILITY_INSPECTION,
+    "maelstrom_list_adapters": CAPABILITY_INSPECTION,
     "maelstrom_list_target_windows": CAPABILITY_INSPECTION,
     "maelstrom_connect_observation_target": CAPABILITY_INSPECTION,
     "maelstrom_observe_connected_target": CAPABILITY_INSPECTION,
@@ -459,6 +461,26 @@ class MaelstromMcpServer:
                 "inputSchema": {
                     "type": "object",
                     "properties": {},
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "maelstrom_introspect_system",
+                "description": "Inspect Maelstrom's self-model: discovered game adapters, capabilities, fact catalog, CLI modes, and tools. Uses the live host when running, or falls back to offline repository discovery.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "maelstrom_list_adapters",
+                "description": "List discovered game adapter skeletons under games/ with their pinned ROIs, sensors, verified/candidate actions, and starter decks.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "game_id": {"type": "string"},
+                    },
                     "additionalProperties": False,
                 },
             },
@@ -769,6 +791,36 @@ class MaelstromMcpServer:
                     "error": "Capability discovery takes no arguments.",
                 }
             return call_deck("capabilities", {})
+        elif name == "maelstrom_introspect_system":
+            if args:
+                return {
+                    "ok": False,
+                    "error": "System introspection takes no arguments.",
+                }
+            try:
+                from maelstrom_deck_client import call_deck
+
+                live = call_deck("system-introspect", {})
+                if isinstance(live, dict) and live.get("ok"):
+                    return live
+            except Exception:
+                pass
+            return self._offline_introspect_system()
+        elif name == "maelstrom_list_adapters":
+            game_id = args.get("game_id") if isinstance(args, dict) else None
+            if game_id is not None and (not isinstance(game_id, str) or not game_id.strip()):
+                return {"ok": False, "error": "game_id must be a non-empty string."}
+            try:
+                from maelstrom_deck_client import call_deck
+
+                cmd = "adapter-inspect" if game_id else "adapter-list"
+                payload = {"gameId": game_id} if game_id else {}
+                live = call_deck(cmd, payload)
+                if isinstance(live, dict) and live.get("ok"):
+                    return live
+            except Exception:
+                pass
+            return self._offline_list_adapters(game_id)
         elif name == "maelstrom_list_target_windows":
             from maelstrom_deck_client import call_deck
 
@@ -1196,6 +1248,69 @@ class MaelstromMcpServer:
                 f'--receipt-anchor {receipt_anchor_id} --expected-ocr "{ocr}" '
                 f"--timeout-ms {timeout_ms} --output <new-receipt.json>"
             ),
+        }
+
+    def _offline_list_adapters(self, game_id: Optional[str] = None) -> Dict[str, Any]:
+        from adapter_manifest import ManifestError, load_manifest
+
+        games_dir = self.root_dir / "games"
+        adapters = []
+        errors = {}
+        if games_dir.is_dir():
+            for child in sorted(games_dir.iterdir(), key=lambda p: p.name.lower()):
+                manifest_path = child / "manifest.json"
+                if not child.is_dir() or not manifest_path.is_file():
+                    continue
+                if game_id and child.name.lower() != game_id.lower():
+                    continue
+                try:
+                    data = load_manifest(manifest_path)
+                    adapters.append(
+                        {
+                            "gameId": data["game_id"],
+                            "packRevision": data["pack_revision"],
+                            "inheritsSkills": data.get("inherits_skills", []),
+                            "sensors": list(data.get("provides_data", {}).keys()),
+                            "verifiedActions": [
+                                k
+                                for k, v in data.get("requires_functions", {}).items()
+                                if v.get("status") == "Verified"
+                            ],
+                            "candidateActions": list(
+                                data.get("skeleton_slots", {}).keys()
+                            ),
+                            "hasHudCalib": (child / "hud-calib.json").is_file(),
+                            "hasDecks": (child / "decks.json").is_file(),
+                        }
+                    )
+                except ManifestError as err:
+                    errors[child.name] = str(err)
+        if game_id and not adapters:
+            return {"ok": False, "error": f"Adapter '{game_id}' not found.", "errors": errors}
+        return {
+            "ok": True,
+            "mode": "offline-discovery",
+            "adapters": adapters[0] if game_id else adapters,
+            "errors": errors,
+        }
+
+    def _offline_introspect_system(self) -> Dict[str, Any]:
+        tools_dir = self.root_dir / "tools"
+        tools = (
+            sorted(p.name for p in tools_dir.glob("*.py"))
+            if tools_dir.is_dir()
+            else []
+        )
+        listed = self._offline_list_adapters()
+        return {
+            "ok": True,
+            "mode": "offline-discovery",
+            "workspaceRoot": str(self.root_dir),
+            "adapters": listed.get("adapters", []),
+            "adapterErrors": listed.get("errors", {}),
+            "mcpTools": [t["name"] for t in self.get_tool_definitions()],
+            "cliModes": ["--deck-host", "--deck-tray", "--replay-routine", "--help"],
+            "tools": tools,
         }
 
     def handle_request(self, request: Dict[str, Any]) -> Optional[Dict[str, Any]]:

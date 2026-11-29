@@ -1,7 +1,7 @@
 [
   {
     "DeckId": "deck.approach",
-    "Name": "Approach",
+    "Title": "Approach",
     "Entries": [
       {
         "EntryId": "mc.walk",
@@ -14,7 +14,7 @@
   },
   {
     "DeckId": "deck.harvest_and_store",
-    "Name": "Harvest And Store",
+    "Title": "Harvest And Store",
     "Entries": [
       {
         "EntryId": "mc.approach",

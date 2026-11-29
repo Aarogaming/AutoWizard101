@@ -54,11 +54,14 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private bool Learning => _learningUntil > DateTime.UtcNow;
     internal JobDeckService Deck { get; }
     private readonly bool _offlinePack;
+    private readonly GameAdapterRegistry _adapters = new();
+    internal GameAdapterRegistry Adapters => _adapters;
     internal ProjectMaelstrom.Routing.MaelstromCapabilityRegistry AdapterCapabilities => _capabilityRouter.Registry;
     internal JobDeckHost(string dataRoot, OperationScheduler scheduler, Func<(GameWindow? Window, bool Ready)>? deckbookWindow = null,
         DesktopInputRuntime? liveInputRuntime = null,
         Func<ProjectMaelstrom.Data.MaelstromDataHub, ProjectMaelstrom.Data.CardFactRefresh>? adapterRefresh = null,
-        FileWorkspaceAdapter? fileAdapter = null)
+        FileWorkspaceAdapter? fileAdapter = null,
+        string? gamesDirectory = null)
     {
         _dataRoot = Path.GetFullPath(dataRoot); _scheduler = scheduler;
         _deckbookWindow = deckbookWindow ?? CurrentDeckbookWindow;
@@ -92,6 +95,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
         catch (DllNotFoundException) { }
         catch (EntryPointNotFoundException) { }
         _offlinePack = fileAdapter != null;
+        if (!_offlinePack) _adapters.Discover(gamesDirectory);
         _dataHub = new ProjectMaelstrom.Data.MaelstromDataHub(bridge: _dataServiceBridge, subscriber: _dataSubscriber, seedDefaultW101Packs: !_offlinePack);
         _capabilityRouter = new ProjectMaelstrom.Routing.MaelstromCapabilityRouter(_dataHub);
         var w101Lifecycle = new W101LifecycleAdapter(
@@ -159,10 +163,10 @@ internal sealed class JobDeckHost : IAsyncDisposable
 
             lock (_gate)
             {
-                if ((_stop.IsCancellationRequested || _draining) && request.Command is not ("state" or "catalog" or "snapshot" or "preview" or "validate-routine" or "capabilities" or "deckbook" or "combat-readiness" or "data-service"))
+                if ((_stop.IsCancellationRequested || _draining) && request.Command is not ("state" or "catalog" or "snapshot" or "preview" or "validate-routine" or "capabilities" or "deckbook" or "combat-readiness" or "data-service" or "adapter-list" or "adapter-inspect" or "system-introspect"))
                     throw new InvalidOperationException("The deck owner is draining work. New actions are blocked.");
                 var args = request.Arguments;
-                if (_watchCombat && request.Command is not ("connect" or "disconnect" or "pause" or "stop" or "state" or "snapshot" or "data-service" or "coach-status" or "windows" or "catalog" or "combat-readiness" or "observe" or "history" or "capabilities"))
+                if (_watchCombat && request.Command is not ("connect" or "disconnect" or "pause" or "stop" or "state" or "snapshot" or "data-service" or "coach-status" or "windows" or "catalog" or "combat-readiness" or "observe" or "history" or "capabilities" or "adapter-list" or "adapter-inspect" or "system-introspect"))
                     throw new InvalidOperationException("The combat watch connection is read-only.");
                 if (_offlinePack && request.Command is not ("catalog" or "state" or "step" or "step-card" or "start" or "stop" or "pause" or "preview" or "history" or "deal" or "replace"))
                     throw new InvalidOperationException("This host serves an offline file workspace.");
@@ -217,6 +221,16 @@ internal sealed class JobDeckHost : IAsyncDisposable
                     "record-decision" => RecordDecisionFromDeck(args),
                     "import-manifest" => ImportManifestFromDeck(args),
                     "qualification-preflight" => RunQualificationPreflight(args),
+                    "adapter-list" => _adapters.ListSummaries(),
+                    "adapter-inspect" => _adapters.Inspect(
+                        args.ValueKind == JsonValueKind.Object && args.TryGetProperty("gameId", out var gid) && gid.ValueKind == JsonValueKind.String
+                            ? gid.GetString()
+                            : null),
+                    "adapter-select" => _adapters.Select(
+                        args.GetProperty("gameId").GetString() ?? throw new ArgumentException("gameId is required."),
+                        _dataHub,
+                        _capabilityRouter.Registry),
+                    "system-introspect" => IntrospectSystem(),
                     _ => throw new ArgumentException("Unknown deck command.")
                 };
                 return new(true, result);
@@ -630,6 +644,42 @@ internal sealed class JobDeckHost : IAsyncDisposable
             inheritsSkills = _activeManifest.InheritsSkills,
             bindingCount = _activeManifest.Bindings.Count,
             dataKeys = _activeManifest.ProvidesData.Keys.ToArray(),
+        };
+    }
+
+    private object IntrospectSystem()
+    {
+        string? workspace = ToolIntegrationService.FindWorkspace(Environment.CurrentDirectory)
+            ?? ToolIntegrationService.FindWorkspace(AppContext.BaseDirectory)
+            ?? (_adapters.GamesDirectory is { } g ? Path.GetDirectoryName(g) : null);
+        string[] tools = Array.Empty<string>();
+        if (!string.IsNullOrWhiteSpace(workspace))
+        {
+            string toolsDir = Path.Combine(workspace, "tools");
+            if (Directory.Exists(toolsDir))
+            {
+                tools = Directory.EnumerateFiles(toolsDir, "*.py", SearchOption.TopDirectoryOnly)
+                    .Select(Path.GetFileName)
+                    .Where(n => n is not null)
+                    .Cast<string>()
+                    .Order(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+            }
+        }
+
+        return new
+        {
+            schemaVersion = 1,
+            workspaceRoot = workspace,
+            dataRoot = _dataRoot,
+            gamesDirectory = _adapters.GamesDirectory,
+            activeAdapter = _adapters.ActiveGameId,
+            adapters = _adapters.ListSummaries(),
+            adapterErrors = _adapters.DiscoveryErrors,
+            capabilities = _capabilityRouter.Registry.List(),
+            factCatalog = JobFactCatalog.All.Select(f => new { id = f.Id, kind = f.Kind, producer = f.Producer }).ToArray(),
+            cliModes = new[] { "--deck-host", "--deck-tray", "--replay-routine", "--help" },
+            tools,
         };
     }
 

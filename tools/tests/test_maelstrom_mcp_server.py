@@ -811,6 +811,25 @@ class CapabilityClassTests(unittest.TestCase):
             isinstance(reply, dict) and reply.get("error") == "capability-denied"
         )
 
+    def test_introspect_and_list_adapters_offline_fallback(self):
+        with mock.patch(
+            "maelstrom_deck_client.call_deck",
+            side_effect=OSError("host not running"),
+        ):
+            intro = self.server.handle_tool_call("maelstrom_introspect_system", {})
+            self.assertTrue(intro["ok"])
+            self.assertEqual("offline-discovery", intro["mode"])
+            self.assertIn("adapter_manifest.py", intro["tools"])
+            self.assertTrue(
+                any(a["gameId"] == "minecraft" for a in intro["adapters"])
+            )
+
+            mc = self.server.handle_tool_call(
+                "maelstrom_list_adapters", {"game_id": "minecraft"}
+            )
+            self.assertTrue(mc["ok"])
+            self.assertEqual("minecraft", mc["adapters"]["gameId"])
+
 
 if __name__ == "__main__":
     unittest.main()
