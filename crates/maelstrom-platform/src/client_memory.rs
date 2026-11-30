@@ -24,9 +24,9 @@ impl OsPerceptionCapabilities {
             os_input_lease: cfg!(windows),
             read_process_memory: cfg!(windows),
             // Explicit honesty flags until WinRT WGC/OCR and COM MTA WASAPI loopback are ported.
-            winrt_wgc_wired: false,
+            winrt_wgc_wired: crate::wgc_capture::is_wgc_supported(),
             winrt_ocr_wired: crate::winrt_ocr::is_winrt_ocr_available(),
-            wasapi_process_loopback_wired: false,
+            wasapi_process_loopback_wired: crate::wasapi_loopback::is_process_loopback_supported(),
         }
     }
 }
@@ -101,6 +101,7 @@ mod tests {
         assert_eq!(caps.read_process_memory, cfg!(windows));
         assert_eq!(caps.send_input_scancode, cfg!(windows));
         assert_eq!(caps.os_input_lease, cfg!(windows));
-        assert!(!caps.winrt_wgc_wired);
+        assert_eq!(caps.winrt_wgc_wired, crate::wgc_capture::is_wgc_supported());
+        assert_eq!(caps.wasapi_process_loopback_wired, cfg!(windows));
     }
 }
