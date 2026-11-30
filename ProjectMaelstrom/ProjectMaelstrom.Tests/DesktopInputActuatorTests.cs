@@ -305,4 +305,15 @@ public sealed class DesktopInputActuatorTests : IDisposable
         Assert.Equal((208.0, 60.0, false), mouseEvents[2]);
         Assert.Equal((208.0, 60.0, true), mouseEvents[3]);
     }
+
+    [Fact]
+    public void ResolveDeckHostLiveRuntime_RequiresExplicitFlagAndActiveLease()
+    {
+        Assert.Null(ProgramHarnessRouter.ResolveDeckHostLiveRuntime(["--deck-host", "root", "stop"]));
+
+        var runtime = ProgramHarnessRouter.ResolveDeckHostLiveRuntime(["--deck-host", "root", "stop", "--live-input"]);
+        Assert.NotNull(runtime);
+        Assert.False(runtime!.SendKey("W", false));
+        Assert.False(runtime.SendMouse(10, 10, false));
+    }
 }

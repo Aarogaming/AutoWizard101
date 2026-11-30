@@ -14,6 +14,14 @@ use rmcp::{
 use serde::Deserialize;
 
 use crate::replay_index::ReplayIndexStore;
+use crate::wasm_adapter::WasmAdapterHost;
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ProbeWasmAdapterArgs {
+    pub wat_source: String,
+    pub arg: i32,
+    pub fuel_budget: Option<u64>,
+}
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct InspectWorkspaceArgs {
@@ -101,6 +109,15 @@ impl MaelstromMcpServer {
         .to_string()
     }
 
+    #[tool(description = "Execute a sandboxed WAT/WASM adapter evaluate_tick probe under fuel metering")]
+    async fn probe_wasm_adapter(&self, Parameters(args): Parameters<ProbeWasmAdapterArgs>) -> String {
+        self.probe_wasm_adapter_sync(
+            &args.wat_source,
+            args.arg,
+            args.fuel_budget.unwrap_or(10_000),
+        )
+    }
+
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
     async fn system_introspect(&self) -> String {
         serde_json::json!({
@@ -108,6 +125,7 @@ impl MaelstromMcpServer {
             "bus": "rmcp-native",
             "workspace_count": self.discover_workspaces().len(),
             "replay_index_bound": self.replay_db_path.is_some(),
+            "wasm_sandbox_available": true,
         })
         .to_string()
     }
@@ -182,6 +200,17 @@ impl MaelstromMcpServer {
             Err(e) => serde_json::json!({ "error": e }).to_string(),
         }
     }
+
+    pub fn probe_wasm_adapter_sync(&self, wat_source: &str, arg: i32, fuel_budget: u64) -> String {
+        let host = match WasmAdapterHost::new(fuel_budget) {
+            Ok(host) => host,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+        match host.run_evaluate_tick(wat_source.as_bytes(), arg) {
+            Ok(result) => serde_json::json!({ "ok": true, "result": result }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
 }
 
 #[tool_handler]
@@ -229,11 +258,19 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 5);
+        assert_eq!(server.tool_router.list_all().len(), 6);
         assert_eq!(server.discover_workspaces(), vec!["minecraft"]);
         assert!(server.inspect_workspace_sync("minecraft").contains("3d-action"));
         assert!(server
             .query_replay_index_sync("minecraft", Some("H1_snag"))
             .contains("ep_42"));
+
+        let valid_wat = r#"(module (func (export "evaluate_tick") (param i32) (result i32) local.get 0 i32.const 7 i32.add))"#;
+        let ok_res = server.probe_wasm_adapter_sync(valid_wat, 35, 10_000);
+        assert!(ok_res.contains("\"ok\":true") && ok_res.contains("42"));
+
+        let loop_wat = r#"(module (func (export "evaluate_tick") (param i32) (result i32) (loop $l br $l) i32.const 0))"#;
+        let trap_res = server.probe_wasm_adapter_sync(loop_wat, 1, 1_000);
+        assert!(trap_res.contains("\"ok\":false") && trap_res.contains("trap"));
     }
 }

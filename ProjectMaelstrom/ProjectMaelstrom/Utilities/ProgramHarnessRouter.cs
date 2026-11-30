@@ -1237,16 +1237,21 @@ internal static class ProgramHarnessRouter
             MaelstromTrayApplicationContext.Run(args[1], args[2]);
             return;
         }
-        if (args.Length != 3 && !(args.Length == 6 && args[3] == "--offline-pack"))
-            throw new ArgumentException("--deck-host <data-root> <stop-file> [--offline-pack <desktop|audio-editor> <pack-directory>]");
-        var root = Path.GetFullPath(args[1]); var stopFile = Path.GetFullPath(args[2]);
+        var filteredArgs = args.Where(a => !string.Equals(a, "--live-input", StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (filteredArgs.Length != 3 && !(filteredArgs.Length == 6 && filteredArgs[3] == "--offline-pack"))
+            throw new ArgumentException("--deck-host <data-root> <stop-file> [--offline-pack <desktop|audio-editor> <pack-directory>] [--live-input]");
+        var root = Path.GetFullPath(filteredArgs[1]); var stopFile = Path.GetFullPath(filteredArgs[2]);
         if (File.Exists(stopFile)) return;
         using var singleOwner = MaelstromSignInStartup.TryAcquireSingleHostOwnership()
             ?? throw new InvalidOperationException("Another Maelstrom deck host already owns this desktop session.");
         try
         {
             await using var owner = new OperationScheduler(root);
-            await using var server = new JobDeckHost(root, owner, fileAdapter: args.Length == 6 ? new(root, args[4], args[5]) : null);
+            await using var server = new JobDeckHost(
+                root,
+                owner,
+                fileAdapter: filteredArgs.Length == 6 ? new(root, filteredArgs[4], filteredArgs[5]) : null,
+                liveInputRuntime: ResolveDeckHostLiveRuntime(args));
             using var stop = new CancellationTokenSource();
             ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
             Console.CancelKeyPress += cancel;
@@ -1257,6 +1262,22 @@ internal static class ProgramHarnessRouter
         {
             try { singleOwner.ReleaseMutex(); } catch (ApplicationException) { }
         }
+    }
+
+    internal static DesktopInputRuntime? ResolveDeckHostLiveRuntime(string[] args)
+    {
+        if (!args.Any(a => string.Equals(a, "--live-input", StringComparison.OrdinalIgnoreCase)))
+            return null;
+        var sink = new WindowsDodgeKeySink();
+        return DesktopInputActuator.CreateScopedLiveRuntime(
+            liveAuthorized: () => GameInputLease.Current is { RecoveryRequired: false },
+            sendKey: (key, up) =>
+            {
+                if (up) sink.KeyUp(key);
+                else sink.KeyDown(key);
+                return true;
+            },
+            sendMouse: (_, _, _) => false);
     }
 
     private static async Task RunScheduledScreenReview(ModuleScreenReviewSnapshot snapshot, string output)
