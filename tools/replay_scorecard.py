@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -275,19 +276,75 @@ def build_parser() -> argparse.ArgumentParser:
         default=0.95,
         help="minimum accuracy on labeled cases from 0 to 1",
     )
+    parser.add_argument(
+        "--ablate",
+        default=None,
+        help="optional feature name to ablate (excludes cases tagged ablatedBy==feature)",
+    )
+    parser.add_argument(
+        "--aar-out",
+        default=None,
+        help="optional path to write a markdown After-Action Review (AAR) summary",
+    )
     return parser
+
+
+def check_spc_drift(
+    baseline: list[float], observed: list[float], sigma: float = 3.0
+) -> dict[str, Any]:
+    """Detects >N-sigma Statistical Process Control (SPC) drift between baseline and observed samples."""
+    if not baseline or not observed:
+        return {"drift": False, "zScore": 0.0, "baselineMean": 0.0, "observedMean": 0.0}
+    b_mean = sum(baseline) / len(baseline)
+    variance = sum((x - b_mean) ** 2 for x in baseline) / max(1, len(baseline))
+    std = math.sqrt(variance) if variance > 1e-12 else 1e-6
+    o_mean = sum(observed) / len(observed)
+    z = abs(o_mean - b_mean) / std
+    return {
+        "drift": z > sigma,
+        "zScore": round(z, 3),
+        "baselineMean": round(b_mean, 4),
+        "observedMean": round(o_mean, 4),
+    }
+
+
+def render_aar_markdown(
+    result: dict[str, Any], spc_warnings: list[str] | None = None
+) -> str:
+    """Renders a concise markdown After-Action Review (AAR) from a scorecard result."""
+    lines = [
+        "# Maelstrom Replay After-Action Review (AAR)",
+        f"- **Status:** {result.get('status')}",
+        f"- **Accuracy (labeled):** {result.get('accuracyOnLabeledCases')}",
+        f"- **Labeled coverage:** {result.get('labeledCoverage')}",
+        f"- **Ablation:** {result.get('ablationFeature') or 'none'}",
+        f"- **Reasons:** {', '.join(result.get('reasons') or []) or 'none'}",
+    ]
+    if spc_warnings:
+        lines.append("## SPC Drift Warnings")
+        lines.extend(f"- {w}" for w in spc_warnings)
+    return "\n".join(lines) + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         report = load_report(Path(args.report))
+        if args.ablate and isinstance(report, dict) and isinstance(report.get("cases"), list):
+            report = dict(report)
+            report["cases"] = [
+                c for c in report["cases"] if not isinstance(c, dict) or c.get("ablatedBy") != args.ablate
+            ]
         result = score_report(
             report,
             min_labeled_cases=args.min_labeled_cases,
             min_labeled_coverage=args.min_labeled_coverage,
             min_accuracy=args.min_accuracy,
         )
+        if args.ablate:
+            result["ablationFeature"] = args.ablate
+        if args.aar_out:
+            Path(args.aar_out).write_text(render_aar_markdown(result), encoding="utf-8")
     except ReportError as error:
         result = {
             "schemaVersion": SCHEMA_VERSION,

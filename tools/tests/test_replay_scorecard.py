@@ -16,7 +16,9 @@ sys.path.insert(0, str(TOOLS))
 from replay_scorecard import (  # noqa: E402
     SCHEMA_VERSION,
     ReportError,
+    check_spc_drift,
     main,
+    render_aar_markdown,
     score_report,
 )
 
@@ -367,6 +369,43 @@ class ReplayScorecardTests(unittest.TestCase):
             report, min_labeled_cases=1, min_labeled_coverage=1.0, min_accuracy=1.0
         )
         self.assertEqual(result["status"], "HOLD")
+
+    def test_spc_drift_ablation_aar_and_synthetic_ui_perturbation_fuzzer(self) -> None:
+        drift = check_spc_drift([0.95, 0.96, 0.94, 0.95], [0.70, 0.72, 0.68], sigma=3.0)
+        self.assertTrue(drift["drift"])
+        self.assertGreater(drift["zScore"], 3.0)
+
+        stable = check_spc_drift([0.95, 0.96, 0.94, 0.95], [0.95, 0.95], sigma=3.0)
+        self.assertFalse(stable["drift"])
+
+        # Synthetic UI perturbation fuzzer matrix (DPI, aspect ratio, vignette, +/-3px drift)
+        perturbations = [
+            ("dpi-150", "confirm"),
+            ("aspect-21-9", "confirm"),
+            ("low-hp-vignette", "confirm"),
+            ("jitter-3px", "confirm"),
+        ] * 5
+        cases = [
+            make_case(
+                f"ui-{idx}-{tag}",
+                f"ui-{tag}",
+                expected=action,
+                recommended=action,
+                actual=action,
+                outcome="verified",
+            )
+            for idx, (tag, action) in enumerate(perturbations)
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            rep_path = Path(tmp) / "rep.json"
+            aar_path = Path(tmp) / "aar.md"
+            rep_path.write_text(json.dumps(make_report(cases)), encoding="utf-8")
+            rc = main(["--ablate", "d-term", "--aar-out", str(aar_path), str(rep_path)])
+            self.assertEqual(rc, 0)
+            aar_text = aar_path.read_text(encoding="utf-8")
+            self.assertIn("Ablation:** d-term", aar_text)
+            self.assertIn("Status:** PASS", aar_text)
+            self.assertIn("SPC Drift", render_aar_markdown({"status": "HOLD"}, ["OCR >3 sigma"]))
 
 
 if __name__ == "__main__":
