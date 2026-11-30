@@ -165,4 +165,41 @@ public sealed class GameAdapterSkeletonTests
         Assert.Equal(ReversibilityTier.Reversible, mc.DefaultReversibility);
         Assert.Contains("delete", mc.KeepOutSemantics);
     }
+
+    [Fact]
+    public void ChromaInvariantBarGaugeSurvivesDimmingAndTemplateMatchEvaluates()
+    {
+        Assert.True(MaelstromDesktopSensors.IsRedChromaInvariant(15, 20, 96));
+        Assert.False(MaelstromDesktopSensors.IsRedChromaInvariant(120, 120, 120));
+
+        string tempDir = Path.Combine(Path.GetTempPath(), $"maelstrom_w12_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            File.WriteAllText(Path.Combine(tempDir, "manifest.json"), """
+                {
+                  "schema_version": 1,
+                  "game_id": "testgame",
+                  "pack_revision": "0.1.0"
+                }
+                """);
+            File.WriteAllText(Path.Combine(tempDir, "hud-calib.json"), "{}");
+            var skel = GameAdapterSkeleton.LoadFromDirectory(tempDir);
+            skel.PinRoi("hud.chest", new System.Drawing.RectangleF(0.1f, 0.1f, 0.2f, 0.2f));
+            skel.PinSensor("hud.chest_present", "template_match", "hud.chest", minConfidence: 0.85);
+
+            byte[] bgra = new byte[64 * 64 * 4];
+            using var hub = new MaelstromDataHub(seedDefaultW101Packs: false);
+            var borrow = skel.EvaluateFrame(
+                bgra, 64, 64, hub, "test",
+                templateReader: (id, _, _, _, _, _) => id == "hud.chest_present" ? 0.92 : 0.0);
+            Assert.True(borrow.LatestFacts!.Values["hud.chest_present"].GetBoolean());
+            Assert.InRange(borrow.LatestFacts.Values["hud.chest_present.confidence"].GetDouble(), 0.91, 0.93);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
+        }
+    }
 }

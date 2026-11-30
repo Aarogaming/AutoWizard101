@@ -42,6 +42,8 @@ pub mod predictive_rollout;
 pub mod primitives;
 pub mod routine_graph;
 pub mod safety_veto;
+pub mod signal_cv;
+pub mod state_hash;
 #[path = "../../../MaelstromNavigation/rust/core_spatial_index.rs"]
 pub mod spatial_index;
 #[path = "../../../MaelstromNavigation/rust/core_spline_path.rs"]

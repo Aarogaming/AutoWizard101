@@ -36,6 +36,17 @@ internal static class MaelstromDesktopSensors
         return total == 0 ? 0.0 : (double)hits / total;
     }
 
+    internal static bool IsRedChromaInvariant(byte b, byte g, byte r)
+    {
+        // Illumination-invariant red/warmth chroma check (resilient to night/fog dimming).
+        int max = Math.Max(r, Math.Max(g, b));
+        int min = Math.Min(r, Math.Min(g, b));
+        if (max < 48)
+            return false;
+        double saturation = (double)(max - min) / max;
+        return saturation >= 0.45 && r >= g * 1.45 && r >= b * 1.45;
+    }
+
     internal static double ReadBarGaugeHorizontal(
         byte[] bgra,
         int width,

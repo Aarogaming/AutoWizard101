@@ -340,11 +340,12 @@ internal sealed class GameAdapterSkeleton
         string subject,
         Func<string, byte[], int, int, RectangleF, double>? barGaugeReader = null,
         Func<string, byte[], int, int, RectangleF, string?>? ocrReader = null,
-        Func<byte, byte, byte, bool>? defaultBarPredicate = null)
+        Func<byte, byte, byte, bool>? defaultBarPredicate = null,
+        Func<string, byte[], int, int, RectangleF, double, double?>? templateReader = null)
     {
         ArgumentNullException.ThrowIfNull(bgra);
         ArgumentNullException.ThrowIfNull(hub);
-        var predicate = defaultBarPredicate ?? ((byte _, byte g, byte r) => r >= 180 && g <= 60);
+        var predicate = defaultBarPredicate ?? MaelstromDesktopSensors.IsRedChromaInvariant;
         var facts = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var sensor in _sensors.Values)
@@ -368,6 +369,16 @@ internal sealed class GameAdapterSkeleton
                 {
                     if (ocrReader?.Invoke(sensor.FactId, bgra, width, height, roi) is { } text)
                         facts[sensor.FactId] = JsonSerializer.SerializeToElement(text);
+                    break;
+                }
+                case "template_match":
+                {
+                    double minConf = sensor.MinConfidence ?? 0.85;
+                    if (templateReader?.Invoke(sensor.FactId, bgra, width, height, roi, minConf) is { } score)
+                    {
+                        facts[sensor.FactId] = JsonSerializer.SerializeToElement(score >= minConf);
+                        facts[$"{sensor.FactId}.confidence"] = JsonSerializer.SerializeToElement(Math.Clamp(score, 0.0, 1.0));
+                    }
                     break;
                 }
             }
