@@ -1660,4 +1660,81 @@ mod tests {
         );
         assert_eq!(cost_above, COST_FREE);
     }
+
+    #[test]
+    fn test_stigmergic_edge_impedance_and_apf_gradient() {
+        let mut impedance = StigmergicEdgeImpedance::default();
+        impedance.deposit_pheromone("edge_a", 25.0);
+        assert_eq!(impedance.penalty("edge_a"), 25.0);
+        impedance.evaporate(0.5);
+        assert!((impedance.penalty("edge_a") - 12.5).abs() < 1e-6);
+
+        let force = apf_resultant_force(
+            Vec2D::new(0.0, 0.0),
+            Vec2D::new(100.0, 0.0),
+            &[Vec2D::new(10.0, 0.0)],
+            20.0,
+            500.0,
+        );
+        // Repulsive shield at (10,0) pushes back against attractive goal at (100,0)
+        assert!(force.x < 1.0);
+    }
+}
+
+/// Dynamic stigmergic ("ant pheromone") edge impedance map for runtime snag/mob avoidance.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StigmergicEdgeImpedance {
+    penalties: alloc::collections::BTreeMap<alloc::string::String, f64>,
+}
+
+impl StigmergicEdgeImpedance {
+    pub fn deposit_pheromone(&mut self, edge_id: &str, amount: f64) {
+        if amount.is_finite() && amount > 0.0 {
+            let entry = self
+                .penalties
+                .entry(alloc::string::String::from(edge_id))
+                .or_insert(0.0);
+            *entry += amount;
+        }
+    }
+
+    pub fn penalty(&self, edge_id: &str) -> f64 {
+        self.penalties.get(edge_id).copied().unwrap_or(0.0)
+    }
+
+    pub fn evaporate(&mut self, retain_factor: f64) {
+        let f = retain_factor.clamp(0.0, 1.0);
+        for val in self.penalties.values_mut() {
+            *val *= f;
+        }
+        self.penalties.retain(|_, v| *v > 1e-3);
+    }
+}
+
+/// Computes the Artificial Potential Field (APF) resultant steering vector
+/// `F_total = F_att(goal) + sum(F_rep(obstacles))`.
+pub fn apf_resultant_force(
+    pos: Vec2D,
+    goal: Vec2D,
+    obstacles: &[Vec2D],
+    repulse_radius: f64,
+    repulse_gain: f64,
+) -> Vec2D {
+    let dx = goal.x - pos.x;
+    let dy = goal.y - pos.y;
+    let d_goal = (dx * dx + dy * dy).sqrt().max(1e-6);
+    let mut fx = dx / d_goal;
+    let mut fy = dy / d_goal;
+
+    for obs in obstacles {
+        let ox = pos.x - obs.x;
+        let oy = pos.y - obs.y;
+        let d = (ox * ox + oy * oy).sqrt().max(0.1);
+        if d < repulse_radius {
+            let mag = repulse_gain * ((1.0 / d) - (1.0 / repulse_radius)) / (d * d);
+            fx += (ox / d) * mag;
+            fy += (oy / d) * mag;
+        }
+    }
+    Vec2D::new(fx, fy)
 }

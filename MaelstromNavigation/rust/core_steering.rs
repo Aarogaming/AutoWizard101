@@ -957,4 +957,229 @@ mod tests {
             "Controller must actively command turning pulse to avoid mob in forward path"
         );
     }
+
+    #[test]
+    fn test_filtered_pid_drive_supervisor_and_synthetic_imu_vio() {
+        let mut pid = FilteredPid::new(1.2, 0.2, 0.15, 0.05, -1.0, 1.0);
+        let u1 = pid.step(0.5, 0.05);
+        let u2 = pid.step(0.25, 0.05);
+        assert!(u1.abs() <= 1.0 && u2.abs() <= 1.0);
+        assert!(u1 > u2);
+
+        let mut sup = DriveSupervisor::default();
+        assert_eq!(sup.update(0.8, 0.1, false), DriveMode::Go);
+        // High flow divergence (wall dead-ahead) slows or recovers
+        assert_eq!(sup.update(0.8, 0.85, false), DriveMode::Slow);
+        // Sustained stagnation enters Recover
+        assert_eq!(sup.update(0.02, 0.1, false), DriveMode::Slow);
+        assert_eq!(sup.update(0.02, 0.1, false), DriveMode::Recover);
+        // Lethal threat immediately enters Escape
+        assert_eq!(sup.update(0.5, 0.1, true), DriveMode::Escape);
+
+        // Synthetic-IMU dead reckoning + corridor flow balancing
+        let mut vio = SyntheticImuVio::new(Pose2D::new(0.0, 0.0, 0.0));
+        vio.integrate_command(10.0, 0.0, 0.1);
+        assert!(vio.pose.x > 0.99);
+        assert_eq!(vio.source_mode(), LocalizationSource::SyntheticVio);
+        vio.ingest_absolute_pipe(Pose2D::new(12.0, 1.0, 0.05));
+        assert_eq!(vio.source_mode(), LocalizationSource::AbsolutePipe);
+        assert!((vio.pose.x - 12.0).abs() < 1e-6);
+
+        // Left wall faster than right wall -> steer right (negative turn bias)
+        assert!(corridor_flow_balance_turn(0.9, 0.2) < 0.0);
+    }
+}
+
+/// Kinematic steering capability profile (`holonomic` vs non-holonomic `TurnRadius`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum KinematicProfile {
+    Holonomic,
+    TurnRadius {
+        min_turn_radius: f64,
+        requires_forward_throttle: bool,
+    },
+}
+
+/// Causal discrete-time PID with D-term low-pass filter (`filter_tc_s`) and anti-windup clamp.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FilteredPid {
+    pub kp: f64,
+    pub ki: f64,
+    pub kd: f64,
+    pub filter_tc_s: f64,
+    pub output_min: f64,
+    pub output_max: f64,
+    integral: f64,
+    prev_error: f64,
+    filtered_deriv: f64,
+    initialized: bool,
+}
+
+impl FilteredPid {
+    pub const fn new(
+        kp: f64,
+        ki: f64,
+        kd: f64,
+        filter_tc_s: f64,
+        output_min: f64,
+        output_max: f64,
+    ) -> Self {
+        Self {
+            kp,
+            ki,
+            kd,
+            filter_tc_s,
+            output_min,
+            output_max,
+            integral: 0.0,
+            prev_error: 0.0,
+            filtered_deriv: 0.0,
+            initialized: false,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.integral = 0.0;
+        self.prev_error = 0.0;
+        self.filtered_deriv = 0.0;
+        self.initialized = false;
+    }
+
+    pub fn step(&mut self, error: f64, dt_s: f64) -> f64 {
+        if !error.is_finite() || !dt_s.is_finite() || dt_s <= 0.0 {
+            return 0.0;
+        }
+        let raw_deriv = if self.initialized {
+            (error - self.prev_error) / dt_s
+        } else {
+            self.initialized = true;
+            0.0
+        };
+        let alpha = dt_s / (self.filter_tc_s.max(1e-4) + dt_s);
+        self.filtered_deriv = self.filtered_deriv + alpha * (raw_deriv - self.filtered_deriv);
+
+        let tentative_integral = self.integral + error * dt_s;
+        let unclamped = self.kp * error + self.ki * tentative_integral + self.kd * self.filtered_deriv;
+        let clamped = unclamped.clamp(self.output_min, self.output_max);
+        // Causal anti-windup: only commit integral if output is not saturated in the error direction.
+        if (unclamped - clamped).abs() < 1e-9 || error * unclamped <= 0.0 {
+            self.integral = tentative_integral;
+        }
+        self.prev_error = error;
+        clamped
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DriveMode {
+    Go,
+    Slow,
+    Recover,
+    Escape,
+}
+
+/// Supervisory drive mode gate (`Go`/`Slow`/`Recover`/`Escape`) driven by optical flow and threats.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DriveSupervisor {
+    pub stagnation_flow_threshold: f64,
+    pub divergence_slow_threshold: f64,
+    pub stagnation_ticks_to_recover: u32,
+    stagnant_ticks: u32,
+    mode: DriveMode,
+}
+
+impl Default for DriveSupervisor {
+    fn default() -> Self {
+        Self {
+            stagnation_flow_threshold: 0.08,
+            divergence_slow_threshold: 0.70,
+            stagnation_ticks_to_recover: 2,
+            stagnant_ticks: 0,
+            mode: DriveMode::Go,
+        }
+    }
+}
+
+impl DriveSupervisor {
+    pub fn mode(&self) -> DriveMode {
+        self.mode
+    }
+
+    pub fn update(&mut self, flow_magnitude: f64, flow_divergence: f64, lethal_threat: bool) -> DriveMode {
+        if lethal_threat {
+            self.mode = DriveMode::Escape;
+            return self.mode;
+        }
+        if flow_magnitude < self.stagnation_flow_threshold {
+            self.stagnant_ticks += 1;
+            self.mode = if self.stagnant_ticks >= self.stagnation_ticks_to_recover {
+                DriveMode::Recover
+            } else {
+                DriveMode::Slow
+            };
+        } else {
+            self.stagnant_ticks = 0;
+            self.mode = if flow_divergence >= self.divergence_slow_threshold {
+                DriveMode::Slow
+            } else {
+                DriveMode::Go
+            };
+        }
+        self.mode
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LocalizationSource {
+    AbsolutePipe,
+    SyntheticVio,
+}
+
+/// Synthetic-IMU Visual-Inertial Odometry with ArduPilot/PX4-style EKF source switching.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SyntheticImuVio {
+    pub pose: Pose2D,
+    pub pose_variance: f64,
+    source: LocalizationSource,
+}
+
+impl SyntheticImuVio {
+    pub fn new(initial: Pose2D) -> Self {
+        Self {
+            pose: initial,
+            pose_variance: 0.0,
+            source: LocalizationSource::SyntheticVio,
+        }
+    }
+
+    pub fn source_mode(&self) -> LocalizationSource {
+        self.source
+    }
+
+    /// Integrates commanded forward speed + yaw delta from `GameInputLease` as a Synthetic IMU.
+    pub fn integrate_command(&mut self, forward_speed: f64, yaw_delta_rad: f64, dt_s: f64) {
+        self.source = LocalizationSource::SyntheticVio;
+        self.pose.yaw_rad += yaw_delta_rad;
+        #[cfg(feature = "std")]
+        let (sin_y, cos_y) = self.pose.yaw_rad.sin_cos();
+        #[cfg(not(feature = "std"))]
+        let (sin_y, cos_y) = (self.pose.yaw_rad, 1.0);
+        self.pose.x += forward_speed * dt_s * cos_y;
+        self.pose.y += forward_speed * dt_s * sin_y;
+        self.pose_variance += dt_s * 0.5;
+    }
+
+    /// Snaps/fuses an absolute telemetry reading (`MumbleLink`, BDS oracle, or `PROP-MEM-AUTO-01`).
+    pub fn ingest_absolute_pipe(&mut self, exact_pose: Pose2D) {
+        self.pose = exact_pose;
+        self.pose_variance = 0.0;
+        self.source = LocalizationSource::AbsolutePipe;
+    }
+}
+
+/// Insect-inspired left/right optical-flow balancing for navmesh-free corridor centering.
+/// Positive = steer left; negative = steer right.
+pub fn corridor_flow_balance_turn(left_flow: f64, right_flow: f64) -> f64 {
+    let denom = (left_flow.abs() + right_flow.abs()).max(1e-4);
+    (right_flow - left_flow) / denom
 }
