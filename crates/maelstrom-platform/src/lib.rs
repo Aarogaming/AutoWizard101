@@ -31,6 +31,7 @@ pub mod overlay_renderer;
 pub mod overlay_window;
 pub mod platform_runner;
 pub mod replay_index;
+pub mod rust_installer;
 pub mod safe_input_actuator;
 pub mod scoped_hook;
 pub mod session_lifecycle;

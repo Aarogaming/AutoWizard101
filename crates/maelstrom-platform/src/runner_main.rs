@@ -60,6 +60,9 @@ OPTIONS:
     --probe-lease <DIR>        Acquire and release an OS byte-0 game-input.lock lease in <DIR> to verify exclusivity.
     --serve-pipe-once <DIR>    Listen for one 4-byte LE JobDeckWire request for <DIR> on the deterministic named pipe.
     --serve-pipe <DIR>         Run persistent RustJobDeckHost named-pipe server for <DIR>. Optional --stop-file <PATH>, --games-dir <DIR>, --with-ll-hooks.
+    --run-host <DIR>           Run bounded RustJobDeckHost tick loop for <DIR>. Optional --ticks <N>, --tick-ms <MS>, --games-dir <DIR>, --with-ll-hooks.
+    --install-user <DIR>       Stage Pure-Rust per-user install (current executable + manifest) into <DIR>.
+    --verify-install <DIR>     Verify per-user install manifest and SHA-256 digests in <DIR>.
     --help                     Print this help message.
 
 EXAMPLES:
@@ -248,6 +251,98 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         );
         let _cleanup = cleanup_act.verify_os_cleanup(&[]);
         serve_res?;
+        return Ok(());
+    }
+
+    if let Some(position) = args.iter().position(|a| a == "--run-host") {
+        let dir = Path::new(
+            args.get(position + 1)
+                .ok_or("Missing data root directory for --run-host")?,
+        );
+        let ticks = args
+            .iter()
+            .position(|a| a == "--ticks")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(10);
+        let tick_ms = args
+            .iter()
+            .position(|a| a == "--tick-ms")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(50);
+        let games_dir = args
+            .iter()
+            .position(|a| a == "--games-dir")
+            .and_then(|i| args.get(i + 1))
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                let d = std::path::PathBuf::from("games");
+                d.is_dir().then_some(d)
+            });
+        let with_ll_hooks = args.iter().any(|a| a == "--with-ll-hooks");
+        let mut host =
+            maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, games_dir, None, 0)?;
+        #[cfg(windows)]
+        let _ll_guard = if with_ll_hooks {
+            Some(maelstrom_platform::ll_input_hooks::LlHookThreadGuard::start(0)?)
+        } else {
+            None
+        };
+        #[cfg(not(windows))]
+        let _ = with_ll_hooks;
+        let rois = std::collections::BTreeMap::new();
+        for i in 0..ticks {
+            let now_ms = (i + 1) * tick_ms;
+            let out = host.run_bounded_tick(&rois, None, now_ms);
+            println!("host_tick[{i}]: {out}");
+            if out.contains(r#""halted":true"#) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(tick_ms));
+        }
+        let cleanup_act = maelstrom_platform::safe_input_actuator::FailSafeInputActuator::new_native(
+            maelstrom_platform::safe_input_actuator::SafeActuatorConfig::default(),
+        );
+        cleanup_act
+            .verify_os_cleanup(&[])
+            .map_err(|e| format!("cleanup verification failed: {e:?}"))?;
+        return Ok(());
+    }
+
+    if let Some(position) = args.iter().position(|a| a == "--install-user") {
+        let dir = Path::new(
+            args.get(position + 1)
+                .ok_or("Missing target directory for --install-user")?,
+        );
+        let self_exe = std::env::current_exe()
+            .map_err(|e| format!("resolve current_exe: {e}"))?;
+        let manifest = maelstrom_platform::rust_installer::stage_per_user_install(
+            &[(self_exe.as_path(), "bin/maelstrom-runner.exe")],
+            dir,
+            env!("CARGO_PKG_VERSION"),
+        )?;
+        println!(
+            "rust_installer: staged {} file(s) in {} (version={})",
+            manifest.files.len(),
+            dir.display(),
+            manifest.version
+        );
+        return Ok(());
+    }
+
+    if let Some(position) = args.iter().position(|a| a == "--verify-install") {
+        let dir = Path::new(
+            args.get(position + 1)
+                .ok_or("Missing target directory for --verify-install")?,
+        );
+        let manifest = maelstrom_platform::rust_installer::verify_per_user_install(dir)?;
+        println!(
+            "rust_installer: verified {} file(s) in {} (version={})",
+            manifest.files.len(),
+            dir.display(),
+            manifest.version
+        );
         return Ok(());
     }
 
