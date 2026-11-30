@@ -226,7 +226,7 @@ impl RustJobDeckHost {
                     "reconciled-interrupted", "lease-status", "lease-acquire", "lease-release",
                     "ll-hook-status", "ll-hook-reset",
                     "capture-open", "capture-close", "capture-frame-meta",
-                    "audio-loopback-config", "audio-loopback-status",
+                    "audio-loopback-config", "audio-loopback-status", "audio-cue-probe",
                     "wgc-supported", "ocr-available", "ui-inspect", "preflight-exe",
                     "wasm-probe", "validate-decision-record", "combat-evaluate", "knowledge-query"
                 ]
@@ -662,6 +662,19 @@ impl RustJobDeckHost {
                 "device": crate::wasapi_loopback::VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
             })
             .to_string(),
+            "audio-cue-probe" => {
+                let sr = parsed.get("sample_rate_hz").and_then(|v| v.as_u64()).unwrap_or(16_000) as u32;
+                let target_hz = parsed.get("target_hz").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                let samples: Vec<f32> = parsed
+                    .get("samples")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect())
+                    .unwrap_or_default();
+                match crate::wasapi_loopback::goertzel_cue_energy(&samples, sr, target_hz) {
+                    Ok(energy) => serde_json::json!({ "ok": true, "energy": energy, "target_hz": target_hz }).to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
             "deck-encode" => {
                 let deck_val = parsed.get("deck").unwrap_or(&parsed);
                 let normal: std::collections::HashMap<String, i32> = deck_val

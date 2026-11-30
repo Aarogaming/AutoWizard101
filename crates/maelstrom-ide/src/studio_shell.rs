@@ -209,6 +209,26 @@ impl StudioShellState {
         ))
     }
 
+    /// Validates and persists a workspace `manifest.json` natively in Rust (replacing Tk Workshop save).
+    pub fn save_draft_manifest_to_workspace(
+        games_dir: &std::path::Path,
+        slug: &str,
+        json: &str,
+    ) -> Result<std::path::PathBuf, String> {
+        if slug.trim().is_empty() || slug.contains("..") || slug.contains('/') || slug.contains('\\') {
+            return Err("invalid workspace slug".into());
+        }
+        let _manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(json)
+            .map_err(|e| format!("invalid manifest: {e:?}"))?;
+        let ws_dir = games_dir.join(slug);
+        std::fs::create_dir_all(&ws_dir)
+            .map_err(|e| format!("create workspace dir {}: {e}", ws_dir.display()))?;
+        let out_path = ws_dir.join("manifest.json");
+        std::fs::write(&out_path, json)
+            .map_err(|e| format!("write {}: {e}", out_path.display()))?;
+        Ok(out_path)
+    }
+
     /// Checks whether a pack manifest is ready for live qualification (`PROP-ATTACH-01`).
     pub fn validate_pack_live_ready(json: &str) -> Result<String, String> {
         let manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(json)
@@ -361,6 +381,18 @@ impl StudioShellState {
             }
             if ui.button("Stop Host").clicked() {
                 self.dispatch_pipe_action(r#"{"command":"stop"}"#);
+            }
+            if ui.button("Preflight Window").clicked() {
+                let slug = self.active_workspace.as_deref().unwrap_or("minecraft");
+                self.dispatch_pipe_action(&format!(
+                    r#"{{"command":"preflight-window","slug":"{slug}"}}"#
+                ));
+            }
+            if ui.button("Test Sensor (Pipe)").clicked() {
+                let slug = self.active_workspace.as_deref().unwrap_or("minecraft");
+                self.dispatch_pipe_action(&format!(
+                    r#"{{"command":"evaluate-sensors","slug":"{slug}"}}"#
+                ));
             }
             if let Some(ref resp) = self.last_pipe_response {
                 ui.label(resp);

@@ -59,7 +59,7 @@ OPTIONS:
     --build-knowledge-db <OUT> Compile research/game_knowledge_schema.sql into <OUT> via rusqlite. Optional --schema <SQL>.
     --probe-lease <DIR>        Acquire and release an OS byte-0 game-input.lock lease in <DIR> to verify exclusivity.
     --serve-pipe-once <DIR>    Listen for one 4-byte LE JobDeckWire request for <DIR> on the deterministic named pipe.
-    --serve-pipe <DIR>         Run persistent RustJobDeckHost named-pipe server for <DIR>. Optional --stop-file <PATH>.
+    --serve-pipe <DIR>         Run persistent RustJobDeckHost named-pipe server for <DIR>. Optional --stop-file <PATH>, --games-dir <DIR>, --with-ll-hooks.
     --help                     Print this help message.
 
 EXAMPLES:
@@ -222,11 +222,32 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .position(|a| a == "--stop-file")
             .and_then(|index| args.get(index + 1))
             .map(Path::new);
+        let games_dir = args
+            .iter()
+            .position(|a| a == "--games-dir")
+            .and_then(|index| args.get(index + 1))
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                let default_games = std::path::PathBuf::from("games");
+                default_games.is_dir().then_some(default_games)
+            });
+        let with_ll_hooks = args.iter().any(|a| a == "--with-ll-hooks");
         let pipe = maelstrom_platform::deck_pipe_server::pipe_name_for_root(dir);
         let mut host =
-            maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, None, None, 0)?;
+            maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, games_dir, None, 0)?;
+        let _ll_guard = if with_ll_hooks {
+            Some(maelstrom_platform::ll_input_hooks::LlHookThreadGuard::start(0)?)
+        } else {
+            None
+        };
         println!("deck_pipe_server: persistent host listening on {pipe}");
-        maelstrom_platform::deck_pipe_server::serve_named_pipe_loop(&pipe, stop_file, &mut host)?;
+        let serve_res =
+            maelstrom_platform::deck_pipe_server::serve_named_pipe_loop(&pipe, stop_file, &mut host);
+        let cleanup_act = maelstrom_platform::safe_input_actuator::FailSafeInputActuator::new_native(
+            maelstrom_platform::safe_input_actuator::SafeActuatorConfig::default(),
+        );
+        let _cleanup = cleanup_act.verify_os_cleanup(&[]);
+        serve_res?;
         return Ok(());
     }
 

@@ -54,6 +54,35 @@ pub fn build_activation_params(
     })
 }
 
+/// Computes normalized Goertzel spectral energy in `[0.0, 1.0]` at `target_hz` over `samples`.
+pub fn goertzel_cue_energy(
+    samples: &[f32],
+    sample_rate_hz: u32,
+    target_hz: f32,
+) -> Result<f32, String> {
+    if samples.is_empty() || sample_rate_hz == 0 || target_hz <= 0.0 {
+        return Err("samples, sample_rate_hz, and target_hz must be positive".into());
+    }
+    let n = samples.len() as f32;
+    let k = (0.5 + (n * target_hz) / (sample_rate_hz as f32)).floor();
+    let omega = (2.0 * std::f32::consts::PI * k) / n;
+    let coeff = 2.0 * omega.cos();
+    let (mut q1, mut q2) = (0.0f32, 0.0f32);
+    let mut total_energy = 0.0f32;
+    for &x in samples {
+        let q0 = coeff * q1 - q2 + x;
+        q2 = q1;
+        q1 = q0;
+        total_energy += x * x;
+    }
+    if total_energy <= 1e-9 {
+        return Ok(0.0);
+    }
+    let power = (q1 * q1 + q2 * q2 - q1 * q2 * coeff).max(0.0);
+    let norm = (power / (n * total_energy * 0.5)).clamp(0.0, 1.0);
+    Ok(norm)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,5 +118,17 @@ mod tests {
                 PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE
             );
         }
+    }
+
+    #[test]
+    fn goertzel_cue_energy_detects_target_tone_and_rejects_off_tone() {
+        let sr = 16_000u32;
+        let samples: Vec<f32> = (0..1024)
+            .map(|i| (2.0 * std::f32::consts::PI * 1000.0 * (i as f32) / (sr as f32)).sin())
+            .collect();
+        let on_tone = goertzel_cue_energy(&samples, sr, 1000.0).expect("on tone");
+        let off_tone = goertzel_cue_energy(&samples, sr, 3500.0).expect("off tone");
+        assert!(on_tone > 0.7, "expected high on-tone energy, got {on_tone}");
+        assert!(off_tone < 0.05, "expected low off-tone energy, got {off_tone}");
     }
 }
