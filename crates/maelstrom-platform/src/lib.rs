@@ -7,6 +7,7 @@
 //! 3. Process reads, hooks, and injection must be scoped, cancellable, and owned by a single input lease.
 //! 4. UI/visual operations remain independently usable as a fallback and ground truth.
 
+pub mod adapter_sensors;
 pub mod calibration;
 pub mod cli_dispatcher;
 pub mod cli_session;

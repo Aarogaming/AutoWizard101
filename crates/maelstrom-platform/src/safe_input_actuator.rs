@@ -34,6 +34,11 @@ pub trait RawInputBackend: Send + Sync {
     fn post_mouse_move(&self, hwnd: u64, x: i32, y: i32) -> Result<(), PlatformError>;
     fn post_mouse_down(&self, hwnd: u64, button: u8, x: i32, y: i32) -> Result<(), PlatformError>;
     fn post_mouse_up(&self, hwnd: u64, button: u8, x: i32, y: i32) -> Result<(), PlatformError>;
+    fn post_relative_mouse_delta(&self, _hwnd: u64, _dx: i32, _dy: i32) -> Result<(), PlatformError> {
+        Err(PlatformError::ActuationFailed(
+            "relative mouse delta not supported by this RawInputBackend".into(),
+        ))
+    }
     fn is_window_foreground(&self, hwnd: u64) -> bool;
 }
 
@@ -217,6 +222,32 @@ impl RawInputBackend for SendInputScanCodeBackend {
         WindowsRawBackend.post_mouse_up(hwnd, button, x, y)
     }
 
+    fn post_relative_mouse_delta(&self, _hwnd: u64, dx: i32, dy: i32) -> Result<(), PlatformError> {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT,
+        };
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx,
+                    dy,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE,
+                    time: 0,
+                    dwExtraInfo: self.injection_tag,
+                },
+            },
+        };
+        let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+        if sent != 1 {
+            return Err(PlatformError::ActuationFailed(
+                "SendInput relative mouse delta rejected by Windows".into(),
+            ));
+        }
+        Ok(())
+    }
+
     fn is_window_foreground(&self, hwnd: u64) -> bool {
         WindowsRawBackend.is_window_foreground(hwnd)
     }
@@ -334,6 +365,11 @@ pub enum MockRawEvent {
         x: i32,
         y: i32,
     },
+    RelativeMouseMove {
+        hwnd: u64,
+        dx: i32,
+        dy: i32,
+    },
 }
 
 /// Thread-safe in-memory mock backend for offline testing, verification, and headless environments.
@@ -421,6 +457,15 @@ impl RawInputBackend for MockRawBackend {
             .lock()
             .unwrap()
             .push(MockRawEvent::MouseUp { hwnd, button, x, y });
+        Ok(())
+    }
+
+    fn post_relative_mouse_delta(&self, hwnd: u64, dx: i32, dy: i32) -> Result<(), PlatformError> {
+        self.check_failure()?;
+        self.events
+            .lock()
+            .unwrap()
+            .push(MockRawEvent::RelativeMouseMove { hwnd, dx, dy });
         Ok(())
     }
 
@@ -635,6 +680,35 @@ impl FailSafeInputActuator {
         }
 
         self.dispatch_event(hwnd, event)
+    }
+
+    /// Dispatches a relative mouse look delta (`TurnCamera`, `PROP-LOOK-01`) under `lease`
+    /// after checking optional foreground focus.
+    pub fn dispatch_relative_look(
+        &self,
+        hwnd: u64,
+        dx: i32,
+        dy: i32,
+        lease: &InputLeaseToken,
+        now_ms: u64,
+    ) -> Result<(), PlatformError> {
+        if !lease.is_valid(now_ms) {
+            if self.config.auto_release_on_error {
+                let _ = self.release_all_held(hwnd);
+            }
+            return Err(PlatformError::AccessDenied(
+                "InputLeaseToken expired or invalid for relative look".into(),
+            ));
+        }
+        if self.config.enforce_foreground && !self.backend.is_window_foreground(hwnd) {
+            if self.config.auto_release_on_error {
+                let _ = self.release_all_held(hwnd);
+            }
+            return Err(PlatformError::AccessDenied(
+                "Target window is not foreground for relative look".into(),
+            ));
+        }
+        self.backend.post_relative_mouse_delta(hwnd, dx, dy)
     }
 
     /// Resolves a `Verified` function binding from `AdapterManifest` and dispatches a bounded
@@ -1143,5 +1217,13 @@ mod tests {
             .expect("verified MoveForward dispatches");
         assert_eq!(mock.recorded_events().len(), 2);
         assert!(actuator.is_clean());
+
+        actuator
+            .dispatch_relative_look(0x1001, 45, -10, &lease, 100)
+            .expect("relative look");
+        assert!(matches!(
+            mock.recorded_events().last(),
+            Some(MockRawEvent::RelativeMouseMove { hwnd: 0x1001, dx: 45, dy: -10 })
+        ));
     }
 }

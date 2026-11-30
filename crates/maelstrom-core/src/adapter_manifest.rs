@@ -312,6 +312,24 @@ impl AdapterManifest {
             })
             .collect()
     }
+
+    /// Fail-closed check for `PROP-ATTACH-01`: requires a pinned non-`"auto"` build fingerprint
+    /// before live qualification or actuation is permitted.
+    pub fn validate_live_qualification_ready(&self) -> Result<(), String> {
+        let fp = self
+            .game_build_fingerprint
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("");
+        if fp.is_empty() || fp.eq_ignore_ascii_case("auto") {
+            return Err(format!(
+                "game '{}' has unpinned game_build_fingerprint ('{}'); pin before live attach",
+                self.game_id,
+                if fp.is_empty() { "<none>" } else { fp }
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Canonical game-neutral physical trigger (`PROP-KEYMAP-01` / `PROP-LOOK-01`).
@@ -452,5 +470,13 @@ mod tests {
             "skill.unknown".into(),
         ]);
         assert!(skills[0].resolved && skills[1].resolved && !skills[2].resolved);
+
+        let mut unpinned = AdapterManifest::from_json(
+            r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","game_build_fingerprint":"auto"}"#,
+        )
+        .unwrap();
+        assert!(unpinned.validate_live_qualification_ready().is_err());
+        unpinned.game_build_fingerprint = Some("mc-1.21.4-sha256:abc".into());
+        assert!(unpinned.validate_live_qualification_ready().is_ok());
     }
 }
