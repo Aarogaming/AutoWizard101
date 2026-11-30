@@ -1,6 +1,6 @@
 # Proposed Maelstrom changes — running register
 
-This is a living document, not a plan, a claim, an approval or a build order. Snapshot: shared checkout `F:/Modlists/AutoWizard101`, HEAD `91979bbd`, 2026-11-30. Maintained under `CORE-PROPOSAL-REGISTER-01`. Post-review append at HEAD `1eb2e347` under `CORE-PROPOSAL-REGISTER-02`; both snapshots are preserved because another lane expanded the register between them.
+This is a living document, not a plan, a claim, an approval or a build order. Snapshot: shared checkout `F:/Modlists/AutoWizard101`, HEAD `91979bbd`, 2026-11-30. Maintained under `CORE-PROPOSAL-REGISTER-01`. Post-review append at HEAD `1eb2e347` under `CORE-PROPOSAL-REGISTER-02`; learning/state append at HEAD `7e092e6d` under `CORE-PROPOSAL-REGISTER-03`. All snapshots are preserved because other lanes expanded the register between them.
 
 New production dependencies need owner approval. No proposal here grants permission to install, build, dispatch input, touch a game process or promote a learned output to authority.
 
@@ -541,6 +541,48 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Duplication: extends `PROP-ADAPTER-01` workspace discovery.
 - Status: proposed. (superseded_by: PROP-ADAPTER-01 — merged in C0 triage)
 
+**PROP-AUTOFILL-01 — demo-to-skeleton candidate autofill**
+- Layer: onboarding / learning. Extends `MaelstromSessionRecorder.cs`, `mimicry.rs` (`GenericDemonstrationTrace`, `BindingDiscoveryEngine`, `GenericAutoCardSynthesizer`), `GameAdapterSkeleton.PinRoi/PinSensor/PinAction/PinDeck`.
+- Intent: turn a recorded human session into proposed `Candidate` skeleton entries with provenance: discovered key/mouse triggers, ROI crops that changed at each action, repeated state transitions, and starter decks. Writes only `Candidate` JSON; never promotes to `Verified`.
+- Evidence gate: offline replay of the generated pack reproduces the recorded post-conditions before a human accepts it; unknown or ambiguous segments stay unpopulated with a reason.
+- Duplication: implementation slice of `PROP-DISTILL-01`; reuse the existing recorder and binding discovery, do not add a second recorder.
+- Status: proposed (post-C0, not adopted into a wave).
+
+**PROP-KNOWLEDGE-BIND-01 — compiled knowledge index to runtime facts/capabilities**
+- Layer: knowledge / runtime. Extends `tools/game_knowledge_db.py`, `game_knowledge_index.py`, `game_knowledge_query.py`, `AdapterFactDefinition`, `MaelstromCapabilityRouter`, `PROP-FNREQ-01`.
+- Intent: compile slow research (entity types, relationships such as `effective_against`/`required_tool`, localization aliases) into an immutable per-revision lookup and expose it as typed facts plus function-request allowlists. Runtime becomes O(1) dictionary/binary lookup, not per-tick JSON or inference.
+- Evidence gate: two games with different entity vocabularies answer the same lookup contract at a pinned revision; unknown entity/tool fails closed; index hash is recorded in the decision record.
+- Duplication: runtime consumer for `PROP-KNOWLEDGE-INGEST-01` (already merged into `PROP-DISTILL-01`); distinct from `PROP-FACTS-01` provider definitions.
+- Status: proposed (offline index exists; runtime binding absent).
+
+**PROP-UI-STATE-01 — normalized UI format and screen-state vocabulary**
+- Layer: perception / state model. Extends `GameAdapterSkeleton.provides_data`, `PROP-SENSOR-DEFAULT-01`, `PROP-UI-TX-01`, `ContextAnchorRegistry`.
+- Intent: define a game-neutral screen-state schema: modal stack, widget taxonomy (label, button, slot, bar, list, prompt), text normalization/localization aliases, layered overlays, focus owner, and an explicit `unknown` state. Skeleton sensors publish these as typed facts instead of each game inventing its own UI vocabulary.
+- Evidence gate: the same state schema represents a W101 modal and a Minecraft inventory screen from recorded frames; unknown/ambiguous UI is reported rather than guessed.
+- Duplication: state vocabulary only; `PROP-UI-TX-01` remains the transaction executor, `PROP-SENSOR-DEFAULT-01` the reader implementation.
+- Status: proposed (data slice, no new executor).
+
+**PROP-AFFORDANCE-01 — button and control relevancy from state and goal**
+- Layer: decision / control. Extends `PROP-UI-STATE-01`, `PROP-FNREQ-01`, knowledge relationships, `JobCardSpec.Conditions/Filters`.
+- Intent: publish which actions are *admissible now* given current screen state, active goal, resources and entity under attention; rank or suppress controls before a card requests them. Answers "which tool/weapon applies in this circumstance" from a compiled relationship lookup, not a model call.
+- Evidence gate: for a recorded state, the admissible-action set matches the human trace; inadmissible requests are rejected by the router before dispatch.
+- Duplication: consumes `PROP-FNREQ-01` allowlists and `PROP-KNOWLEDGE-BIND-01` lookups; do not build a second decision engine.
+- Status: proposed.
+
+**PROP-MENU-GRAPH-01 — declarative menu topology and transitions**
+- Layer: adapter data / navigation. Extends `PROP-ADAPTER-01` extension block, `PROP-UI-TX-01`, `decks.json`, `world_topology.json` patterns.
+- Intent: store menus as nodes with entry trigger, exit/back action, expected state signature, transition edges and cost/retry bounds. Menu navigation becomes graph traversal with post-condition checks rather than per-game `if`-chains.
+- Evidence gate: replay traverses two different menu graphs using the same executor and verifies each transition from observation.
+- Duplication: data for `PROP-UI-TX-01` executor; not a second modal state machine.
+- Status: proposed (data slice).
+
+**PROP-SETTINGS-01 — settings profiles and graphical/control optimization**
+- Layer: workspace / environment. Extends `PROP-ADAPTER-01` `local-override.toml`, backend context registry, `calib.json` / `hud-calib.json`, `PROP-FACTS-01`.
+- Intent: capture the minimum game settings needed for stable perception and input — resolution, GUI/HUD scale, FOV, pointer-lock, keybinds, graphics preset — as a versioned profile with an immutable baseline and a machine-local override. Benchmarked presets become candidates, never automatic global changes.
+- Evidence gate: changing a pinned setting either invalidates affected ROIs/verified bindings or replays successfully; unknown settings stay out-of-scope rather than being guessed.
+- Duplication: extends existing calibration/override files; overlaps `PROP-CAPTURE-01` only on HDR/pointer-lock guards.
+- Status: proposed (data/contract slice).
+
 ### C2 — Control and perception
 
 **PROP-STEER-01 — filtered discrete-time controller behind `SteeringCommand`**
@@ -659,6 +701,12 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 | `PROP-FNREQ-01` | `PROP-PLC-01` `GoalIntent`, `PROP-FACTS-01`, `PROP-ACTUATION-01` | Card-facing request contract only; reuse the existing intent, fact and actuation layers. |
 | `PROP-CALLOUT-01` | `PROP-M2M-BUS-01`, `PROP-WATCHDOG-01`, `PROP-NEURAL-VLM-01` | Typed events on the existing bus; VLM is a subscriber, never an alternate watchdog. |
 | `PROP-SKILLREG-01` | `PROP-FACTS-01` (`resolve_inherited_skills`) | Duplicate: superseded by `PROP-FACTS-01`; keep only as registry-mechanism note. |
+| `PROP-AUTOFILL-01` | `PROP-DISTILL-01`, `mimicry.rs` recorder | Generate `Candidate` skeleton JSON from existing traces; do not add a second recorder or learner. |
+| `PROP-KNOWLEDGE-BIND-01` | `PROP-KNOWLEDGE-INGEST-01`, `PROP-DISTILL-01`, `PROP-FACTS-01` | Runtime consumer of the compiled index; knowledge ingest and fact definitions stay upstream. |
+| `PROP-UI-STATE-01` | `PROP-UI-TX-01`, `PROP-SENSOR-DEFAULT-01` | Vocabulary only; transaction execution and OCR/template readers remain separate. |
+| `PROP-AFFORDANCE-01` | `PROP-FNREQ-01`, `PROP-KNOWLEDGE-BIND-01`, `JobCardSpec` conditions | Relevance filter on existing requests; no second decision engine. |
+| `PROP-MENU-GRAPH-01` | `PROP-UI-TX-01`, `PROP-ADAPTER-01` extension block | Declarative graph consumed by the existing modal executor. |
+| `PROP-SETTINGS-01` | `PROP-ADAPTER-01` overrides, `calib.json`, `PROP-CAPTURE-01` | Versioned profile data; HDR/pointer-lock guards stay in the capture/actuation layers. |
 
 ## E. Parked or rejected
 
@@ -681,6 +729,7 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 4. Decide whether the VLM provider runs locally, on the LAN box, or stays research-only.
 5. Remaining offline/live boundary: all offline gates pass at `f4ede388`; live qualification (`WinSta0\Default`) remains outside headless agent execution.
 6. The three post-C0 entries (`PROP-FNREQ-01`, `PROP-CALLOUT-01`, `PROP-SKILLREG-01`) are not in the four-wave roadmap. Coordinator must decide whether to fold them into existing epics or schedule them; `PROP-SKILLREG-01` is already marked superseded.
+7. The six learning/state slices (`PROP-AUTOFILL-01`, `PROP-KNOWLEDGE-BIND-01`, `PROP-UI-STATE-01`, `PROP-AFFORDANCE-01`, `PROP-MENU-GRAPH-01`, `PROP-SETTINGS-01`) are data/contract proposals only. Decide whether they become new workstreams or are folded into `PROP-DISTILL-01`, `PROP-DRIVE-01`, `PROP-UI-TX-01` and `PROP-ADAPTER-01`. None grants automatic promotion of learned output to `Verified`.
 
 ## G. Next audit
 

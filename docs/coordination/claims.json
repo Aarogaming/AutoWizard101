@@ -8227,6 +8227,19 @@
         "docs/coordination/results/CORE-PROPOSAL-REGISTER-02.md"
       ],
       "notes": "Add the post-review proposals omitted from the C0 triage: typed function requests, typed callout bus, and skill resolver. Preserve the other lane's 67-ID register, mark overlaps explicitly, and avoid creating duplicate epics. Documentation only."
+    },
+    {
+      "task_id": "CORE-PROPOSAL-REGISTER-03",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "local-agent",
+      "state": "released",
+      "release_note": "Documentation-only append at HEAD snapshot 7e092e6d. Local gate staged snapshot exit code 0 for board, claims, response and encoding checks; see docs/coordination/results/CORE-PROPOSAL-REGISTER-03.md. No builds, dependencies or live actions.",
+      "owned_paths": [
+        "docs/coordination/tasks/CORE-PROPOSAL-REGISTER-03.md",
+        "docs/coordination/PROPOSED_CHANGES.md",
+        "docs/coordination/results/CORE-PROPOSAL-REGISTER-03.md"
+      ],
+      "notes": "Append demo-to-skeleton autofill, knowledge-index runtime binding, and readable-game-state slices (UI state model, affordance relevance, menu graph, settings profiles). Documentation only; mark overlaps against the existing C0 epics rather than creating duplicate runtimes."
     }
   ]
 }
