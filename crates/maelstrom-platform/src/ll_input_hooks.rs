@@ -83,6 +83,120 @@ impl LlHookSharedState {
     }
 }
 
+/// Dedicated Win32 message-pump thread hosting `WH_KEYBOARD_LL` and `WH_MOUSE_LL`
+/// global hooks with RAII teardown (`PostThreadMessageW(WM_QUIT)` + `UnhookWindowsHookEx`).
+#[cfg(windows)]
+pub struct LlHookThreadGuard {
+    state: Arc<LlHookSharedState>,
+    thread_id: u32,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(windows)]
+static GLOBAL_LL_HOOK_STATE: std::sync::Mutex<Option<Arc<LlHookSharedState>>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(windows)]
+impl LlHookThreadGuard {
+    pub fn start(exempt_tag: usize) -> Result<Self, String> {
+        use std::sync::mpsc;
+        use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+        use windows::Win32::System::Threading::GetCurrentThreadId;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CallNextHookEx, GetMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
+            KBDLLHOOKSTRUCT, MOUSEHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WH_MOUSE_LL,
+        };
+
+        unsafe extern "system" fn kb_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+            if code >= 0 && lparam.0 != 0 {
+                let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+                if let Ok(guard) = GLOBAL_LL_HOOK_STATE.lock() {
+                    if let Some(ref st) = *guard {
+                        st.record_keyboard(kb.vkCode, kb.dwExtraInfo);
+                    }
+                }
+            }
+            CallNextHookEx(None, code, wparam, lparam)
+        }
+
+        unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+            if code >= 0 && lparam.0 != 0 {
+                let ms = &*(lparam.0 as *const MOUSEHOOKSTRUCT);
+                if let Ok(guard) = GLOBAL_LL_HOOK_STATE.lock() {
+                    if let Some(ref st) = *guard {
+                        st.record_mouse(ms.dwExtraInfo);
+                    }
+                }
+            }
+            CallNextHookEx(None, code, wparam, lparam)
+        }
+
+        let state = LlHookSharedState::new(exempt_tag);
+        {
+            let mut slot = GLOBAL_LL_HOOK_STATE.lock().map_err(|_| "ll hook mutex poisoned")?;
+            *slot = Some(Arc::clone(&state));
+        }
+
+        let (tx, rx) = mpsc::channel::<Result<u32, String>>();
+        let join = std::thread::Builder::new()
+            .name("maelstrom-ll-hooks".into())
+            .spawn(move || unsafe {
+                let tid = GetCurrentThreadId();
+                let hk_kb = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_proc), None, 0);
+                let hk_ms = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0);
+                match (hk_kb, hk_ms) {
+                    (Ok(kb), Ok(ms)) => {
+                        let _ = tx.send(Ok(tid));
+                        let mut msg = MSG::default();
+                        while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
+                        let _ = UnhookWindowsHookEx(kb);
+                        let _ = UnhookWindowsHookEx(ms);
+                    }
+                    (kb_res, ms_res) => {
+                        if let Ok(kb) = kb_res {
+                            let _ = UnhookWindowsHookEx(kb);
+                        }
+                        if let Ok(ms) = ms_res {
+                            let _ = UnhookWindowsHookEx(ms);
+                        }
+                        let _ = tx.send(Err("SetWindowsHookExW failed".into()));
+                    }
+                }
+            })
+            .map_err(|e| format!("spawn ll hook thread: {e}"))?;
+
+        let thread_id = rx
+            .recv()
+            .map_err(|e| format!("ll hook init channel: {e}"))??;
+        Ok(Self {
+            state,
+            thread_id,
+            join: Some(join),
+        })
+    }
+
+    pub fn state(&self) -> &Arc<LlHookSharedState> {
+        &self.state
+    }
+}
+
+#[cfg(windows)]
+impl Drop for LlHookThreadGuard {
+    fn drop(&mut self) {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
+        unsafe {
+            let _ = PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0));
+        }
+        if let Some(handle) = self.join.take() {
+            let _ = handle.join();
+        }
+        if let Ok(mut slot) = GLOBAL_LL_HOOK_STATE.lock() {
+            *slot = None;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

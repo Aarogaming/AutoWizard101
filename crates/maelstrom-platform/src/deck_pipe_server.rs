@@ -122,6 +122,22 @@ pub fn serve_single_named_pipe_request<F: FnMut(&str) -> String>(
     serve_one_frame(&mut file, handler)
 }
 
+/// Runs a persistent named-pipe server loop until `host.is_stopped()` or `stop_file` appears.
+#[cfg(windows)]
+pub fn serve_named_pipe_loop(
+    pipe_name: &str,
+    stop_file: Option<&Path>,
+    host: &mut RustJobDeckHost,
+) -> Result<(), String> {
+    while !host.is_stopped() {
+        if stop_file.is_some_and(|p| p.exists()) {
+            break;
+        }
+        serve_single_named_pipe_request(pipe_name, |req| host.handle_command(req, 0))?;
+    }
+    Ok(())
+}
+
 /// Stateful native Rust `JobDeckHost` command router backed by `DurableOperationScheduler`
 /// and `MaelstromMcpServer` (Observe-by-default; explicit pause/stop latches never auto-clear).
 pub struct RustJobDeckHost {
@@ -153,6 +169,10 @@ impl RustJobDeckHost {
             stopped: false,
             step_counter: 0,
         })
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.stopped
     }
 
     pub fn handle_command(&mut self, request_json: &str, now_ms: u64) -> String {
@@ -318,6 +338,51 @@ impl RustJobDeckHost {
                     .unwrap_or("");
                 let hyp = parsed.get("ach_hypothesis").and_then(|v| v.as_str());
                 self.mcp.query_replay_index_sync(ws, hyp)
+            }
+            "wgc-supported" => serde_json::json!({
+                "ok": true,
+                "supported": crate::wgc_capture::is_wgc_supported(),
+            })
+            .to_string(),
+            "ocr-available" => serde_json::json!({
+                "ok": true,
+                "available": crate::winrt_ocr::is_winrt_ocr_available(),
+            })
+            .to_string(),
+            "ui-inspect" => {
+                let hwnd = parsed
+                    .get("hwnd")
+                    .and_then(|v| v.as_u64())
+                    .or(self.connected_hwnd)
+                    .unwrap_or(0);
+                let controls = crate::desktop_uia::inspect_child_controls(hwnd, 64);
+                serde_json::json!({ "ok": true, "count": controls.len() }).to_string()
+            }
+            "preflight-exe" => {
+                let path = parsed.get("exe_path").and_then(|v| v.as_str()).unwrap_or("");
+                self.mcp.preflight_client_exe_sync(Path::new(path))
+            }
+            "deck-plan-garden" => {
+                let req = parsed
+                    .get("request_json")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("{}");
+                self.mcp.plan_garden_circle_sync(req)
+            }
+            "deck-plan-daily" => {
+                let req = parsed
+                    .get("request_json")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("{}");
+                self.mcp.plan_daily_circuit_sync(req)
+            }
+            "wasm-probe" => {
+                let wat = parsed
+                    .get("wat_source")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let arg = parsed.get("arg").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                self.mcp.probe_wasm_adapter_sync(wat, arg, 10_000)
             }
             _ => route_deck_command(request_json),
         }

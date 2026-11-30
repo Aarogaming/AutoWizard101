@@ -59,6 +59,7 @@ OPTIONS:
     --build-knowledge-db <OUT> Compile research/game_knowledge_schema.sql into <OUT> via rusqlite. Optional --schema <SQL>.
     --probe-lease <DIR>        Acquire and release an OS byte-0 game-input.lock lease in <DIR> to verify exclusivity.
     --serve-pipe-once <DIR>    Listen for one 4-byte LE JobDeckWire request for <DIR> on the deterministic named pipe.
+    --serve-pipe <DIR>         Run persistent RustJobDeckHost named-pipe server for <DIR>. Optional --stop-file <PATH>.
     --help                     Print this help message.
 
 EXAMPLES:
@@ -207,6 +208,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         maelstrom_platform::deck_pipe_server::serve_single_named_pipe_request(&pipe, |req| {
             host.handle_command(req, 0)
         })?;
+        return Ok(());
+    }
+
+    #[cfg(windows)]
+    if let Some(position) = args.iter().position(|a| a == "--serve-pipe") {
+        let dir = Path::new(
+            args.get(position + 1)
+                .ok_or("Missing data root directory for --serve-pipe")?,
+        );
+        let stop_file = args
+            .iter()
+            .position(|a| a == "--stop-file")
+            .and_then(|index| args.get(index + 1))
+            .map(Path::new);
+        let pipe = maelstrom_platform::deck_pipe_server::pipe_name_for_root(dir);
+        let mut host =
+            maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, None, None, 0)?;
+        println!("deck_pipe_server: persistent host listening on {pipe}");
+        maelstrom_platform::deck_pipe_server::serve_named_pipe_loop(&pipe, stop_file, &mut host)?;
         return Ok(());
     }
 
