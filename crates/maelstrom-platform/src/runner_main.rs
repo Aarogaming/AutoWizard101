@@ -197,11 +197,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .ok_or("Missing data root directory for --serve-pipe-once")?,
         );
         let pipe = maelstrom_platform::deck_pipe_server::pipe_name_for_root(dir);
-        println!("deck_pipe_server: listening on {pipe}");
-        maelstrom_platform::deck_pipe_server::serve_single_named_pipe_request(
-            &pipe,
-            maelstrom_platform::deck_pipe_server::route_deck_command,
+        let mut host = maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(
+            dir,
+            None,
+            None,
+            0,
         )?;
+        println!("deck_pipe_server: listening on {pipe}");
+        maelstrom_platform::deck_pipe_server::serve_single_named_pipe_request(&pipe, |req| {
+            host.handle_command(req, 0)
+        })?;
         return Ok(());
     }
 
