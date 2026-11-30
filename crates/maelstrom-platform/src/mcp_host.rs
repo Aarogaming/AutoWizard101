@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 use maelstrom_core::ach_diagnosis::{diagnose_failure, AchSensorEvidence};
 use maelstrom_core::adapter_manifest::AdapterManifest;
+use maelstrom_core::decision_record::DecisionRecord;
+use maelstrom_w101::deck_encoder::{DeckDefinition, DeckEncoder};
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{ServerCapabilities, ServerConfig},
@@ -13,8 +15,32 @@ use rmcp::{
 };
 use serde::Deserialize;
 
+use crate::knowledge_db::build_knowledge_db;
 use crate::replay_index::ReplayIndexStore;
 use crate::wasm_adapter::WasmAdapterHost;
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ValidateDecisionRecordArgs {
+    pub record_json: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EncodeDeckArgs {
+    pub normal: std::collections::HashMap<String, i32>,
+    pub tc: std::collections::HashMap<String, i32>,
+    pub item: std::collections::HashMap<String, i32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DecodeDeckArgs {
+    pub encoded: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct BuildKnowledgeDbArgs {
+    pub output_path: String,
+    pub schema_path: String,
+}
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ProbeWasmAdapterArgs {
@@ -118,6 +144,39 @@ impl MaelstromMcpServer {
         )
     }
 
+    #[tool(description = "Validate a versioned DecisionRecord JSON payload")]
+    async fn validate_decision_record(
+        &self,
+        Parameters(args): Parameters<ValidateDecisionRecordArgs>,
+    ) -> String {
+        self.validate_decision_record_sync(&args.record_json)
+    }
+
+    #[tool(description = "Encode a W101 deck definition into W101D Base64/zlib format")]
+    async fn encode_deck(&self, Parameters(args): Parameters<EncodeDeckArgs>) -> String {
+        self.encode_deck_sync(DeckDefinition {
+            normal: args.normal,
+            tc: args.tc,
+            item: args.item,
+        })
+    }
+
+    #[tool(description = "Decode a W101D Base64/zlib deck string into card counts")]
+    async fn decode_deck(&self, Parameters(args): Parameters<DecodeDeckArgs>) -> String {
+        self.decode_deck_sync(&args.encoded)
+    }
+
+    #[tool(description = "Compile game_knowledge_schema.sql into a verified SQLite database")]
+    async fn build_knowledge_db(
+        &self,
+        Parameters(args): Parameters<BuildKnowledgeDbArgs>,
+    ) -> String {
+        self.build_knowledge_db_sync(
+            std::path::Path::new(&args.output_path),
+            std::path::Path::new(&args.schema_path),
+        )
+    }
+
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
     async fn system_introspect(&self) -> String {
         serde_json::json!({
@@ -211,6 +270,50 @@ impl MaelstromMcpServer {
             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
         }
     }
+
+    pub fn validate_decision_record_sync(&self, record_json: &str) -> String {
+        match serde_json::from_str::<DecisionRecord>(record_json) {
+            Ok(rec) => serde_json::json!({
+                "ok": true,
+                "decision_id": rec.decision_id,
+                "game_id": rec.game_id,
+                "candidates": rec.candidates.len(),
+            })
+            .to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+        }
+    }
+
+    pub fn encode_deck_sync(&self, def: DeckDefinition) -> String {
+        match DeckEncoder::encode(&def) {
+            Ok(encoded) => serde_json::json!({ "ok": true, "encoded": encoded }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+        }
+    }
+
+    pub fn decode_deck_sync(&self, encoded: &str) -> String {
+        match DeckEncoder::decode(encoded) {
+            Ok(def) => serde_json::json!({
+                "ok": true,
+                "normal": def.normal,
+                "tc": def.tc,
+                "item": def.item,
+            })
+            .to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+        }
+    }
+
+    pub fn build_knowledge_db_sync(
+        &self,
+        output_path: &std::path::Path,
+        schema_path: &std::path::Path,
+    ) -> String {
+        match build_knowledge_db(output_path, schema_path) {
+            Ok(summary) => serde_json::json!({ "ok": true, "summary": summary }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
 }
 
 #[tool_handler]
@@ -258,12 +361,24 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 6);
+        assert_eq!(server.tool_router.list_all().len(), 10);
         assert_eq!(server.discover_workspaces(), vec!["minecraft"]);
         assert!(server.inspect_workspace_sync("minecraft").contains("3d-action"));
         assert!(server
             .query_replay_index_sync("minecraft", Some("H1_snag"))
             .contains("ep_42"));
+
+        let mut normal = std::collections::HashMap::new();
+        normal.insert("Meteor Strike".to_string(), 3);
+        let enc_json = server.encode_deck_sync(DeckDefinition {
+            normal,
+            tc: Default::default(),
+            item: Default::default(),
+        });
+        assert!(enc_json.contains("\"ok\":true"));
+        let enc_val: serde_json::Value = serde_json::from_str(&enc_json).unwrap();
+        let dec_json = server.decode_deck_sync(enc_val["encoded"].as_str().unwrap());
+        assert!(dec_json.contains("Meteor Strike"));
 
         let valid_wat = r#"(module (func (export "evaluate_tick") (param i32) (result i32) local.get 0 i32.const 7 i32.add))"#;
         let ok_res = server.probe_wasm_adapter_sync(valid_wat, 35, 10_000);

@@ -189,6 +189,16 @@ impl StudioShellState {
         self.selected_frame = self.input_roll.len().saturating_sub(1);
     }
 
+    /// Validates an adapter/game-pack `manifest.json` natively in Rust without Python.
+    pub fn validate_pack_manifest_json(json: &str) -> Result<String, String> {
+        let manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(json)
+            .map_err(|e| format!("invalid manifest: {e:?}"))?;
+        Ok(format!(
+            "valid: {} (pack={}, archetype={:?})",
+            manifest.game_id, manifest.pack_revision, manifest.archetype
+        ))
+    }
+
     /// Renders the 4-zone Obsidian/Cyan Maelstrom Studio dashboard inside an `egui::Ui`.
     pub fn render_studio_shell(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
@@ -273,5 +283,12 @@ mod tests {
         shell.onboarding.dry_run_passed = true;
         shell.onboarding.advance();
         assert_eq!(shell.onboarding.stage, OnboardingStage::Completed);
+
+        let ok = StudioShellState::validate_pack_manifest_json(
+            r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","archetype":"3d-action"}"#,
+        )
+        .expect("valid manifest");
+        assert!(ok.contains("minecraft"));
+        assert!(StudioShellState::validate_pack_manifest_json("{bad").is_err());
     }
 }

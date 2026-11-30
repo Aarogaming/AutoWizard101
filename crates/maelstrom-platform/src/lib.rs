@@ -10,6 +10,7 @@
 pub mod calibration;
 pub mod cli_dispatcher;
 pub mod cli_session;
+pub mod client_memory;
 pub mod client_preflight;
 pub mod client_probe;
 pub mod combat_fusion;
@@ -17,7 +18,9 @@ pub mod data_server;
 pub mod deckbook_overlay;
 pub mod focus_supervisor;
 pub mod host_telemetry;
+pub mod input_lease;
 pub mod keybind_import;
+pub mod knowledge_db;
 pub mod mcp_host;
 pub mod overlay_renderer;
 pub mod overlay_window;

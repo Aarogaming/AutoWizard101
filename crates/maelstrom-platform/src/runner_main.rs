@@ -56,6 +56,7 @@ OPTIONS:
     --status                   Display platform capabilities and W101 client exception authorization status.
     --preflight <EXE>          Read-only PE/hash pre-screen; fails closed on patch mismatch. Optional --expect-hash <SHA256>.
     --snapshot-file <PATH>     Ingest a saved C# host snapshot read-only (no pipe/hook/input). Optional --host-root <DIR>.
+    --build-knowledge-db <OUT> Compile research/game_knowledge_schema.sql into <OUT> via rusqlite. Optional --schema <SQL>.
     --help                     Print this help message.
 
 EXAMPLES:
@@ -77,7 +78,19 @@ fn print_status() {
     println!("  - Window Focus Lock & Inverted Safety: ENABLED");
     println!("  - Secondary Deckbook Overlay: ENABLED (WS_EX_NOACTIVATE Layered HUD)");
     #[cfg(windows)]
-    println!("Host Backend: Native Win32 (GDI Screen Capture, PostMessageW Actuation)");
+    {
+        let caps = maelstrom_platform::client_memory::OsPerceptionCapabilities::current();
+        println!(
+            "Host Backend: Native Win32 (GDI={}, SendInputScanCode={}, OsLease={}, ReadProcessMemory={}, WinRT_WGC={}, WinRT_OCR={}, WASAPI_Loopback={})",
+            caps.gdi_capture,
+            caps.send_input_scancode,
+            caps.os_input_lease,
+            caps.read_process_memory,
+            caps.winrt_wgc_wired,
+            caps.winrt_ocr_wired,
+            caps.wasapi_process_loopback_wired
+        );
+    }
     #[cfg(not(windows))]
     println!("Host Backend: Non-Windows (Offline Mock / Replay Harness)");
 }
@@ -138,6 +151,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if !scan.ok || !hash_ok {
             return Err("client preflight failed; no live step is authorized".into());
         }
+        return Ok(());
+    }
+
+    if let Some(position) = args.iter().position(|a| a == "--build-knowledge-db") {
+        let out_path = Path::new(
+            args.get(position + 1)
+                .ok_or("Missing output path for --build-knowledge-db")?,
+        );
+        let schema_path = args
+            .iter()
+            .position(|a| a == "--schema")
+            .and_then(|index| args.get(index + 1))
+            .map(Path::new)
+            .unwrap_or_else(|| Path::new("research/game_knowledge_schema.sql"));
+        let summary = maelstrom_platform::knowledge_db::build_knowledge_db(out_path, schema_path)?;
+        println!(
+            "knowledge_db: output={} tables={} schema_version={} integrity={}",
+            summary.output,
+            summary.tables.len(),
+            summary.schema_version,
+            summary.integrity
+        );
         return Ok(());
     }
 

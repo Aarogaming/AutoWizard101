@@ -134,6 +134,94 @@ impl PreLeaseModifierState {
     }
 }
 
+/// Native Windows hardware input dispatch backend via Win32 `SendInput`
+/// using physical scan codes (`KEYEVENTF_SCANCODE`), `KEYEVENTF_EXTENDEDKEY`,
+/// and a caller-supplied `dwExtraInfo` tag for LL-hook self-exemption.
+#[cfg(windows)]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SendInputScanCodeBackend {
+    pub injection_tag: usize,
+}
+
+#[cfg(windows)]
+impl SendInputScanCodeBackend {
+    pub fn new(injection_tag: usize) -> Self {
+        Self { injection_tag }
+    }
+
+    /// Queries the physical OS async key state (`GetAsyncKeyState`) for `vk`.
+    pub fn is_vk_held_os(vk: i32) -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+        (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0
+    }
+
+    fn send_key(&self, key_code: u32, release: bool) -> Result<(), PlatformError> {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+            KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, VIRTUAL_KEY,
+        };
+
+        let desc = vk_to_scancode(key_code).ok_or_else(|| {
+            PlatformError::ActuationFailed(format!(
+                "No scan code mapping for virtual key 0x{key_code:X}"
+            ))
+        })?;
+        let mut flags = KEYEVENTF_SCANCODE;
+        if desc.extended {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        if release {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        let input = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0),
+                    wScan: desc.scancode,
+                    dwFlags: KEYBD_EVENT_FLAGS(flags.0),
+                    time: 0,
+                    dwExtraInfo: self.injection_tag,
+                },
+            },
+        };
+        let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+        if sent != 1 {
+            return Err(PlatformError::ActuationFailed(
+                "SendInput keyboard event was rejected by Windows".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+impl RawInputBackend for SendInputScanCodeBackend {
+    fn post_key_down(&self, _hwnd: u64, key_code: u32) -> Result<(), PlatformError> {
+        self.send_key(key_code, false)
+    }
+
+    fn post_key_up(&self, _hwnd: u64, key_code: u32) -> Result<(), PlatformError> {
+        self.send_key(key_code, true)
+    }
+
+    fn post_mouse_move(&self, hwnd: u64, x: i32, y: i32) -> Result<(), PlatformError> {
+        WindowsRawBackend.post_mouse_move(hwnd, x, y)
+    }
+
+    fn post_mouse_down(&self, hwnd: u64, button: u8, x: i32, y: i32) -> Result<(), PlatformError> {
+        WindowsRawBackend.post_mouse_down(hwnd, button, x, y)
+    }
+
+    fn post_mouse_up(&self, hwnd: u64, button: u8, x: i32, y: i32) -> Result<(), PlatformError> {
+        WindowsRawBackend.post_mouse_up(hwnd, button, x, y)
+    }
+
+    fn is_window_foreground(&self, hwnd: u64) -> bool {
+        WindowsRawBackend.is_window_foreground(hwnd)
+    }
+}
+
 /// Native Windows OS message dispatch backend via Win32 `PostMessageW`.
 #[cfg(windows)]
 #[derive(Debug, Default, Clone, Copy)]

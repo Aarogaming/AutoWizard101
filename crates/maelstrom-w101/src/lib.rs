@@ -38,6 +38,7 @@ pub mod gardening_session_orchestrator;
 pub mod intent_decomposer;
 pub mod inventory_manager;
 pub mod ladder_interlock_engine;
+pub mod memory_decoders;
 pub mod minigame_and_fishing_bridge;
 pub mod minigame_domain;
 pub mod navigation_conductor;

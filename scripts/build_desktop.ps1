@@ -90,7 +90,12 @@ foreach ($name in @('game_pack_workshop.py', 'game_packs.py', 'game_data.py', 'g
 $researchDir = Join-Path $release 'research'
 New-Item -ItemType Directory -Path $researchDir -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'research/game_knowledge_schema.sql') -Destination (Join-Path $researchDir 'game_knowledge_schema.sql')
-& (Join-Path $runtime 'python.exe') (Join-Path $tools 'build_knowledge_db.py') (Join-Path $researchDir 'game_knowledge.db') --schema (Join-Path $researchDir 'game_knowledge_schema.sql')
+$rustRunner = Join-Path $repo 'target/release/maelstrom-runner.exe'
+if (Test-Path -LiteralPath $rustRunner -PathType Leaf) {
+    & $rustRunner --build-knowledge-db (Join-Path $researchDir 'game_knowledge.db') --schema (Join-Path $researchDir 'game_knowledge_schema.sql')
+} else {
+    & (Join-Path $runtime 'python.exe') (Join-Path $tools 'build_knowledge_db.py') (Join-Path $researchDir 'game_knowledge.db') --schema (Join-Path $researchDir 'game_knowledge_schema.sql')
+}
 if ($LASTEXITCODE -ne 0) { throw 'SQLite knowledge DB build failed.' }
 if (Test-Path -LiteralPath (Join-Path $repo 'games') -PathType Container) {
     Copy-Item -LiteralPath (Join-Path $repo 'games') -Destination $release -Recurse
