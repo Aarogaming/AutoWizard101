@@ -30,6 +30,7 @@ pub mod costmap_kinematics;
 pub mod data_hub;
 pub mod data_service;
 pub mod decision_record;
+pub mod discrete_control;
 pub mod dispatch_supervisor;
 pub mod durable_scheduler;
 pub mod goap;

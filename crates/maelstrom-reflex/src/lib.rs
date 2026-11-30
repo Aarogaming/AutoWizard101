@@ -9,6 +9,7 @@ pub mod frame_ring;
 pub mod inventory_lock_vision;
 pub mod kinetic_bus;
 pub mod onnx_detector;
+pub mod optical_flow;
 pub mod pane_signature;
 pub mod pane_subscription;
 pub mod reflex_coordinator;

@@ -151,6 +151,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "air-filters"
+version = "0.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a11ed6a0f4b953b7941b1d7917b254b5d68d90008bc811c906027326e46f285"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1217,6 +1226,16 @@ dependencies = [
  "block-buffer 0.12.1",
  "const-oid",
  "crypto-common 0.2.2",
+]
+
+[[package]]
+name = "discrete_pid"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6af1c9808b069c9a452afb66742d7ad33e5ff0770a133bc1118f936b3ba6c2d"
+dependencies = [
+ "air-filters",
+ "num-traits",
 ]
 
 [[package]]
@@ -2538,6 +2557,7 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 name = "maelstrom-core"
 version = "0.1.0"
 dependencies = [
+ "discrete_pid",
  "interprocess",
  "redb",
  "rkyv",
@@ -2619,6 +2639,7 @@ dependencies = [
  "cpal",
  "fast_image_resize",
  "maelstrom-core",
+ "optical-flow-lk",
  "ort",
  "rtrb",
  "uuid",
@@ -3268,6 +3289,15 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "optical-flow-lk"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c1d02d8ae60340ba0c14a364bda0dd9ba93f44fbde171cc0a6e233515f1f5297"
+dependencies = [
+ "image",
+]
 
 [[package]]
 name = "orbclient"
