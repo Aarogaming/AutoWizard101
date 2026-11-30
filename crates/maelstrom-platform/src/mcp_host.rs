@@ -76,6 +76,12 @@ pub struct QueryKnowledgeDbArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InspectDesktopWindowsArgs {
+    pub parent_hwnd: u64,
+    pub max_controls: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ProbeWasmAdapterArgs {
     pub wat_source: String,
     pub arg: i32,
@@ -266,6 +272,30 @@ impl MaelstromMcpServer {
             std::path::Path::new(&args.db_path),
             args.search_term.as_deref(),
         )
+    }
+
+    #[tool(description = "Inspect child HWND controls of a desktop window via Win32 UIA")]
+    async fn inspect_desktop_windows(
+        &self,
+        Parameters(args): Parameters<InspectDesktopWindowsArgs>,
+    ) -> String {
+        let controls = crate::desktop_uia::inspect_child_controls(
+            args.parent_hwnd,
+            args.max_controls.unwrap_or(64),
+        );
+        let items: Vec<_> = controls
+            .into_iter()
+            .map(|c| {
+                serde_json::json!({
+                    "handle": c.handle,
+                    "text": c.text,
+                    "class_name": c.class_name,
+                    "visible": c.visible,
+                    "enabled": c.enabled,
+                })
+            })
+            .collect();
+        serde_json::json!({ "ok": true, "controls": items }).to_string()
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -552,7 +582,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 16);
+        assert_eq!(server.tool_router.list_all().len(), 17);
 
         let combat_res = server.evaluate_combat_turn_sync(&EvaluateCombatTurnArgs {
             pips: 4,

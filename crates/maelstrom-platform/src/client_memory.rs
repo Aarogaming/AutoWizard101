@@ -25,7 +25,7 @@ impl OsPerceptionCapabilities {
             read_process_memory: cfg!(windows),
             // Explicit honesty flags until WinRT WGC/OCR and COM MTA WASAPI loopback are ported.
             winrt_wgc_wired: false,
-            winrt_ocr_wired: false,
+            winrt_ocr_wired: crate::winrt_ocr::is_winrt_ocr_available(),
             wasapi_process_loopback_wired: false,
         }
     }

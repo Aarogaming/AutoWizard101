@@ -32,6 +32,7 @@ pub mod safe_input_actuator;
 pub mod session_lifecycle;
 pub mod telemetry_oracle;
 pub mod wasm_adapter;
+pub mod winrt_ocr;
 
 pub use deckbook_overlay::{
     calculate_book_bounds, calculate_dock_bounds, dpi_scale_factor, normalized_to_screen,
