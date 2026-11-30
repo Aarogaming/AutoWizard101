@@ -63,6 +63,7 @@ OPTIONS:
     --run-host <DIR>           Run bounded RustJobDeckHost tick loop for <DIR>. Optional --ticks <N>, --tick-ms <MS>, --games-dir <DIR>, --with-ll-hooks.
     --install-user <DIR>       Stage Pure-Rust per-user install (current executable + manifest) into <DIR>.
     --verify-install <DIR>     Verify per-user install manifest and SHA-256 digests in <DIR>.
+    --uninstall-user <DIR>     Verify and remove per-user installed payload from <DIR> (preserves data/).
     --help                     Print this help message.
 
 EXAMPLES:
@@ -291,9 +292,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         };
         #[cfg(not(windows))]
         let _ = with_ll_hooks;
+        let f12_guard = maelstrom_platform::focus_supervisor::HardStopHotkeyGuard::register(1, 0, 0x7B).ok();
         let rois = std::collections::BTreeMap::new();
         for i in 0..ticks {
             let now_ms = (i + 1) * tick_ms;
+            if f12_guard.as_ref().is_some_and(|g| g.poll_triggered()) {
+                let _ = host.handle_command(r#"{"command":"stop"}"#, now_ms);
+                println!("host_tick[{i}]: hard-stop hotkey triggered");
+                break;
+            }
             let out = host.run_bounded_tick(&rois, None, now_ms);
             println!("host_tick[{i}]: {out}");
             if out.contains(r#""halted":true"#) {
@@ -342,6 +349,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             manifest.files.len(),
             dir.display(),
             manifest.version
+        );
+        return Ok(());
+    }
+
+    if let Some(position) = args.iter().position(|a| a == "--uninstall-user") {
+        let dir = Path::new(
+            args.get(position + 1)
+                .ok_or("Missing target directory for --uninstall-user")?,
+        );
+        let removed = maelstrom_platform::rust_installer::uninstall_per_user_install(dir)?;
+        println!(
+            "rust_installer: removed {} file(s) from {}",
+            removed.len(),
+            dir.display()
         );
         return Ok(());
     }

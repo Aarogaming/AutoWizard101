@@ -83,6 +83,50 @@ pub fn goertzel_cue_energy(
     Ok(norm)
 }
 
+/// Bounded ring buffer of recent mono `f32` PCM samples from a per-PID WASAPI loopback stream.
+#[derive(Debug, Clone)]
+pub struct ProcessAudioRing {
+    sample_rate_hz: u32,
+    capacity: usize,
+    samples: std::collections::VecDeque<f32>,
+}
+
+impl ProcessAudioRing {
+    pub fn new(sample_rate_hz: u32, capacity: usize) -> Self {
+        Self {
+            sample_rate_hz: sample_rate_hz.max(1),
+            capacity: capacity.max(64),
+            samples: std::collections::VecDeque::with_capacity(capacity.max(64)),
+        }
+    }
+
+    pub fn push_samples(&mut self, incoming: &[f32]) {
+        for &s in incoming {
+            if self.samples.len() >= self.capacity {
+                self.samples.pop_front();
+            }
+            self.samples.push_back(s);
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.samples.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.samples.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.samples.clear();
+    }
+
+    pub fn evaluate_cue_hz(&self, target_hz: f32) -> Result<f32, String> {
+        let slice: Vec<f32> = self.samples.iter().copied().collect();
+        goertzel_cue_energy(&slice, self.sample_rate_hz, target_hz)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,5 +174,10 @@ mod tests {
         let off_tone = goertzel_cue_energy(&samples, sr, 3500.0).expect("off tone");
         assert!(on_tone > 0.7, "expected high on-tone energy, got {on_tone}");
         assert!(off_tone < 0.05, "expected low off-tone energy, got {off_tone}");
+
+        let mut ring = ProcessAudioRing::new(sr, 1024);
+        ring.push_samples(&samples);
+        assert_eq!(ring.len(), 1024);
+        assert!(ring.evaluate_cue_hz(1000.0).unwrap() > 0.7);
     }
 }

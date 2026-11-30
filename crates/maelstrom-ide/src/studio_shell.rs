@@ -312,6 +312,8 @@ impl StudioShellState {
     pub fn render_studio_shell(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.colored_label(StudioTheme::ACCENT_CYAN, "MAELSTROM STUDIO");
+            let tray = Self::derive_tray_status(false, false, false, !self.pipe_name.is_empty());
+            ui.label(tray.tooltip());
             if ui.button("60 Hz Kinetic").clicked() {
                 self.apply_preset(WorkloadPreset::KineticLoop60Hz);
             }
@@ -413,6 +415,19 @@ impl StudioShellState {
                 self.draft_manifest_status = Some(
                     match Self::validate_pack_live_ready(&self.draft_manifest_json) {
                         Ok(msg) => msg,
+                        Err(err) => err,
+                    },
+                );
+            }
+            if ui.button("Save Manifest").clicked() {
+                let slug = self.active_workspace.as_deref().unwrap_or("minecraft");
+                self.draft_manifest_status = Some(
+                    match Self::save_draft_manifest_to_workspace(
+                        std::path::Path::new("games"),
+                        slug,
+                        &self.draft_manifest_json,
+                    ) {
+                        Ok(p) => format!("saved: {}", p.display()),
                         Err(err) => err,
                     },
                 );

@@ -149,6 +149,7 @@ pub struct RustJobDeckHost {
     connected_hwnd: Option<u64>,
     selected_workspace: Option<String>,
     audio_loopback_pid: Option<u32>,
+    audio_ring: crate::wasapi_loopback::ProcessAudioRing,
     ll_hook_state: std::sync::Arc<crate::ll_input_hooks::LlHookSharedState>,
     lease: Option<crate::input_lease::OsGameInputLease>,
     #[cfg(windows)]
@@ -176,6 +177,7 @@ impl RustJobDeckHost {
             connected_hwnd: None,
             selected_workspace: None,
             audio_loopback_pid: None,
+            audio_ring: crate::wasapi_loopback::ProcessAudioRing::new(16_000, 4096),
             ll_hook_state: crate::ll_input_hooks::LlHookSharedState::new(0),
             lease: None,
             #[cfg(windows)]
@@ -226,7 +228,7 @@ impl RustJobDeckHost {
                     "reconciled-interrupted", "lease-status", "lease-acquire", "lease-release",
                     "ll-hook-status", "ll-hook-reset",
                     "capture-open", "capture-close", "capture-frame-meta",
-                    "audio-loopback-config", "audio-loopback-status", "audio-cue-probe",
+                    "audio-loopback-config", "audio-loopback-status", "audio-cue-probe", "audio-ring-push",
                     "wgc-supported", "ocr-available", "ui-inspect", "preflight-exe",
                     "wasm-probe", "validate-decision-record", "combat-evaluate", "knowledge-query"
                 ]
@@ -662,15 +664,25 @@ impl RustJobDeckHost {
                 "device": crate::wasapi_loopback::VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
             })
             .to_string(),
-            "audio-cue-probe" => {
-                let sr = parsed.get("sample_rate_hz").and_then(|v| v.as_u64()).unwrap_or(16_000) as u32;
-                let target_hz = parsed.get("target_hz").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-                let samples: Vec<f32> = parsed
+            "audio-ring-push" => {
+                let incoming: Vec<f32> = parsed
                     .get("samples")
                     .and_then(|v| v.as_array())
                     .map(|arr| arr.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect())
                     .unwrap_or_default();
-                match crate::wasapi_loopback::goertzel_cue_energy(&samples, sr, target_hz) {
+                self.audio_ring.push_samples(&incoming);
+                serde_json::json!({ "ok": true, "ring_len": self.audio_ring.len() }).to_string()
+            }
+            "audio-cue-probe" => {
+                let sr = parsed.get("sample_rate_hz").and_then(|v| v.as_u64()).unwrap_or(16_000) as u32;
+                let target_hz = parsed.get("target_hz").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                let res = if let Some(arr) = parsed.get("samples").and_then(|v| v.as_array()) {
+                    let samples: Vec<f32> = arr.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect();
+                    crate::wasapi_loopback::goertzel_cue_energy(&samples, sr, target_hz)
+                } else {
+                    self.audio_ring.evaluate_cue_hz(target_hz)
+                };
+                match res {
                     Ok(energy) => serde_json::json!({ "ok": true, "energy": energy, "target_hz": target_hz }).to_string(),
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
