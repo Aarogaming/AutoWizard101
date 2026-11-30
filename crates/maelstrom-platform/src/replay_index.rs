@@ -1,0 +1,155 @@
+//! `replay_index`: Embedded SQLite WAL replay metadata index (`PROP-REPLAY-IDX-01`)
+//! storing `EpisodeProvenanceHeader` + `ach_hypothesis` for instant Studio queries.
+
+use std::path::Path;
+
+use maelstrom_core::repro_bundle::{EpisodeOutcome, EpisodeProvenanceHeader};
+use rusqlite::{params, Connection};
+
+pub struct ReplayIndexStore {
+    conn: Connection,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplayIndexRow {
+    pub episode_id: String,
+    pub workspace_slug: String,
+    pub outcome: String,
+    pub ach_hypothesis: Option<String>,
+    pub pinned_golden: bool,
+}
+
+impl ReplayIndexStore {
+    pub fn open(db_path: &Path) -> Result<Self, String> {
+        let conn = Connection::open(db_path).map_err(|e| format!("sqlite open: {e}"))?;
+        conn.pragma_update(None, "journal_mode", "WAL")
+            .map_err(|e| format!("sqlite WAL: {e}"))?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS episodes (
+                episode_id TEXT PRIMARY KEY,
+                workspace_slug TEXT NOT NULL,
+                pack_version TEXT NOT NULL,
+                game_build TEXT NOT NULL,
+                lighting_regime TEXT NOT NULL,
+                p99_latency_ms REAL NOT NULL,
+                outcome TEXT NOT NULL,
+                ach_hypothesis TEXT,
+                bytes INTEGER NOT NULL,
+                last_accessed_ms INTEGER NOT NULL,
+                pinned_golden INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_episodes_ws_hyp
+                ON episodes(workspace_slug, ach_hypothesis);",
+        )
+        .map_err(|e| format!("sqlite schema: {e}"))?;
+        Ok(Self { conn })
+    }
+
+    pub fn upsert_episode(
+        &self,
+        workspace_slug: &str,
+        header: &EpisodeProvenanceHeader,
+        ach_hypothesis: Option<&str>,
+    ) -> Result<(), String> {
+        let outcome_str = match header.outcome {
+            EpisodeOutcome::Success => "Success",
+            EpisodeOutcome::Snag => "Snag",
+            EpisodeOutcome::UiMiss => "UiMiss",
+            EpisodeOutcome::HumanOverride => "HumanOverride",
+        };
+        self.conn
+            .execute(
+                "INSERT INTO episodes (
+                    episode_id, workspace_slug, pack_version, game_build, lighting_regime,
+                    p99_latency_ms, outcome, ach_hypothesis, bytes, last_accessed_ms, pinned_golden
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                ON CONFLICT(episode_id) DO UPDATE SET
+                    last_accessed_ms = excluded.last_accessed_ms,
+                    pinned_golden = excluded.pinned_golden,
+                    ach_hypothesis = excluded.ach_hypothesis",
+                params![
+                    header.episode_id,
+                    workspace_slug,
+                    header.pack_version,
+                    header.game_build,
+                    header.lighting_regime,
+                    header.p99_latency_ms,
+                    outcome_str,
+                    ach_hypothesis,
+                    header.bytes as i64,
+                    header.last_accessed_ms as i64,
+                    if header.pinned_golden { 1i64 } else { 0i64 },
+                ],
+            )
+            .map_err(|e| format!("sqlite upsert: {e}"))?;
+        Ok(())
+    }
+
+    pub fn query_by_workspace_and_hypothesis(
+        &self,
+        workspace_slug: &str,
+        ach_hypothesis: Option<&str>,
+    ) -> Result<Vec<ReplayIndexRow>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT episode_id, workspace_slug, outcome, ach_hypothesis, pinned_golden
+                 FROM episodes
+                 WHERE workspace_slug = ?1
+                   AND (?2 IS NULL OR ach_hypothesis = ?2)
+                 ORDER BY last_accessed_ms DESC",
+            )
+            .map_err(|e| format!("sqlite prepare: {e}"))?;
+        let rows = stmt
+            .query_map(params![workspace_slug, ach_hypothesis], |row| {
+                Ok(ReplayIndexRow {
+                    episode_id: row.get(0)?,
+                    workspace_slug: row.get(1)?,
+                    outcome: row.get(2)?,
+                    ach_hypothesis: row.get(3)?,
+                    pinned_golden: row.get::<_, i64>(4)? != 0,
+                })
+            })
+            .map_err(|e| format!("sqlite query: {e}"))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| format!("sqlite row: {e}"))?);
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sqlite_wal_replay_index_upserts_and_queries_by_hypothesis() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = ReplayIndexStore::open(&dir.path().join("index.sqlite")).expect("open");
+        store
+            .upsert_episode(
+                "minecraft",
+                &EpisodeProvenanceHeader {
+                    episode_id: "ep_1".into(),
+                    pack_version: "0.1.0".into(),
+                    game_build: "1.21".into(),
+                    lighting_regime: "night_fog".into(),
+                    p99_latency_ms: 24.0,
+                    outcome: EpisodeOutcome::Snag,
+                    bytes: 4096,
+                    last_accessed_ms: 1000,
+                    pinned_golden: true,
+                },
+                Some("H1_snag"),
+            )
+            .expect("upsert");
+
+        let hits = store
+            .query_by_workspace_and_hypothesis("minecraft", Some("H1_snag"))
+            .expect("query");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].episode_id, "ep_1");
+        assert!(hits[0].pinned_golden);
+    }
+}

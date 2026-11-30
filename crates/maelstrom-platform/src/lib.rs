@@ -21,6 +21,7 @@ pub mod keybind_import;
 pub mod overlay_renderer;
 pub mod overlay_window;
 pub mod platform_runner;
+pub mod replay_index;
 pub mod safe_input_actuator;
 pub mod session_lifecycle;
 pub mod telemetry_oracle;
