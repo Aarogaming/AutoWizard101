@@ -229,6 +229,22 @@ impl StudioShellState {
         Ok(out_path)
     }
 
+    /// Loads a workspace `manifest.json` natively in Rust (replacing Tk Workshop load).
+    pub fn load_draft_manifest_from_workspace(
+        games_dir: &std::path::Path,
+        slug: &str,
+    ) -> Result<String, String> {
+        if slug.trim().is_empty() || slug.contains("..") || slug.contains('/') || slug.contains('\\') {
+            return Err("invalid workspace slug".into());
+        }
+        let path = games_dir.join(slug).join("manifest.json");
+        let raw = std::fs::read_to_string(&path)
+            .map_err(|e| format!("read {}: {e}", path.display()))?;
+        let _ = maelstrom_core::adapter_manifest::AdapterManifest::from_json(&raw)
+            .map_err(|e| format!("invalid manifest: {e:?}"))?;
+        Ok(raw)
+    }
+
     /// Checks whether a pack manifest is ready for live qualification (`PROP-ATTACH-01`).
     pub fn validate_pack_live_ready(json: &str) -> Result<String, String> {
         let manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(json)
@@ -418,6 +434,16 @@ impl StudioShellState {
                         Err(err) => err,
                     },
                 );
+            }
+            if ui.button("Load Manifest").clicked() {
+                let slug = self.active_workspace.as_deref().unwrap_or("minecraft");
+                match Self::load_draft_manifest_from_workspace(std::path::Path::new("games"), slug) {
+                    Ok(raw) => {
+                        self.draft_manifest_json = raw;
+                        self.draft_manifest_status = Some(format!("loaded: games/{slug}/manifest.json"));
+                    }
+                    Err(err) => self.draft_manifest_status = Some(err),
+                }
             }
             if ui.button("Save Manifest").clicked() {
                 let slug = self.active_workspace.as_deref().unwrap_or("minecraft");

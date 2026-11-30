@@ -127,6 +127,297 @@ impl ProcessAudioRing {
     }
 }
 
+/// Live Windows COM MTA `VAD\Process_Loopback` capture pump (`PROP-AUDIO-REFLEX-01`),
+/// writing downmixed mono `f32` PCM samples into `ProcessAudioRing` with zero mic fallback.
+#[cfg(windows)]
+pub struct WasapiLoopbackPump {
+    stop_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct LoopbackHandlerVtbl {
+    query_interface: unsafe extern "system" fn(
+        *mut std::ffi::c_void,
+        *const windows::core::GUID,
+        *mut *mut std::ffi::c_void,
+    ) -> windows::core::HRESULT,
+    add_ref: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32,
+    release: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32,
+    activate_completed: unsafe extern "system" fn(
+        *mut std::ffi::c_void,
+        *mut std::ffi::c_void,
+    ) -> windows::core::HRESULT,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct LoopbackCompletionHandler {
+    vtbl: *const LoopbackHandlerVtbl,
+    ref_count: std::sync::atomic::AtomicU32,
+    tx: std::sync::Mutex<
+        Option<std::sync::mpsc::Sender<Result<windows::Win32::Media::Audio::IAudioClient, String>>>,
+    >,
+}
+
+#[cfg(windows)]
+impl LoopbackCompletionHandler {
+    const VTBL: LoopbackHandlerVtbl = LoopbackHandlerVtbl {
+        query_interface: Self::qi,
+        add_ref: Self::add_ref,
+        release: Self::release,
+        activate_completed: Self::activate_completed,
+    };
+
+    fn into_interface(
+        tx: std::sync::mpsc::Sender<Result<windows::Win32::Media::Audio::IAudioClient, String>>,
+    ) -> windows::Win32::Media::Audio::IActivateAudioInterfaceCompletionHandler {
+        use windows::core::Interface;
+        let boxed = Box::new(Self {
+            vtbl: &Self::VTBL,
+            ref_count: std::sync::atomic::AtomicU32::new(1),
+            tx: std::sync::Mutex::new(Some(tx)),
+        });
+        let raw = Box::into_raw(boxed) as *mut std::ffi::c_void;
+        unsafe {
+            windows::Win32::Media::Audio::IActivateAudioInterfaceCompletionHandler::from_raw(raw)
+        }
+    }
+
+    unsafe extern "system" fn qi(
+        this: *mut std::ffi::c_void,
+        iid: *const windows::core::GUID,
+        out: *mut *mut std::ffi::c_void,
+    ) -> windows::core::HRESULT {
+        use windows::core::Interface;
+        if out.is_null() || iid.is_null() {
+            return windows::Win32::Foundation::E_POINTER;
+        }
+        let g = *iid;
+        if g == windows::core::IUnknown::IID
+            || g == windows::Win32::Media::Audio::IActivateAudioInterfaceCompletionHandler::IID
+            || g == windows::Win32::System::Com::IAgileObject::IID
+        {
+            *out = this;
+            Self::add_ref(this);
+            windows::Win32::Foundation::S_OK
+        } else {
+            *out = std::ptr::null_mut();
+            windows::Win32::Foundation::E_NOINTERFACE
+        }
+    }
+
+    unsafe extern "system" fn add_ref(this: *mut std::ffi::c_void) -> u32 {
+        let me = &*(this as *const Self);
+        me.ref_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+    }
+
+    unsafe extern "system" fn release(this: *mut std::ffi::c_void) -> u32 {
+        let me = &*(this as *const Self);
+        let prev = me.ref_count.fetch_sub(1, std::sync::atomic::Ordering::Release);
+        if prev == 1 {
+            std::sync::atomic::fence(std::sync::atomic::Ordering::Acquire);
+            drop(Box::from_raw(this as *mut Self));
+        }
+        prev - 1
+    }
+
+    unsafe extern "system" fn activate_completed(
+        this: *mut std::ffi::c_void,
+        op_raw: *mut std::ffi::c_void,
+    ) -> windows::core::HRESULT {
+        use windows::core::Interface;
+        use windows::Win32::Media::Audio::{
+            IActivateAudioInterfaceAsyncOperation, IAudioClient,
+        };
+        let me = &*(this as *const Self);
+        let res = (|| -> Result<IAudioClient, String> {
+            if op_raw.is_null() {
+                return Err("null activation operation".into());
+            }
+            let op = IActivateAudioInterfaceAsyncOperation::from_raw_borrowed(&op_raw)
+                .ok_or_else(|| "invalid activation operation".to_string())?;
+            let mut hr = windows::core::HRESULT(0);
+            let mut unk: Option<windows::core::IUnknown> = None;
+            op.GetActivateResult(&mut hr, &mut unk)
+                .map_err(|e| format!("GetActivateResult: {e}"))?;
+            hr.ok().map_err(|e| format!("WASAPI activate hr: {e}"))?;
+            let unk = unk.ok_or_else(|| "null activated IUnknown".to_string())?;
+            unk.cast::<IAudioClient>()
+                .map_err(|e| format!("cast IAudioClient: {e}"))
+        })();
+        if let Ok(mut slot) = me.tx.lock() {
+            if let Some(tx) = slot.take() {
+                let _ = tx.send(res);
+            }
+        }
+        windows::Win32::Foundation::S_OK
+    }
+}
+
+#[cfg(windows)]
+impl WasapiLoopbackPump {
+    pub fn start(
+        cfg: ProcessLoopbackConfig,
+        ring: std::sync::Arc<std::sync::Mutex<ProcessAudioRing>>,
+    ) -> Result<Self, String> {
+        cfg.validate()?;
+        let stop_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_bg = std::sync::Arc::clone(&stop_flag);
+        let (init_tx, init_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+
+        let join = std::thread::Builder::new()
+            .name("maelstrom-wasapi-loopback".into())
+            .spawn(move || {
+                use std::sync::atomic::Ordering;
+                use windows::core::w;
+                use windows::Win32::Media::Audio::{
+                    ActivateAudioInterfaceAsync, IActivateAudioInterfaceCompletionHandler,
+                    IAudioCaptureClient, IAudioClient, AUDCLNT_SHAREMODE_SHARED,
+                    AUDCLNT_STREAMFLAGS_LOOPBACK, WAVEFORMATEX,
+                };
+                use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+                use windows::Win32::System::Com::{
+                    CoInitializeEx, CoUninitialize, BLOB, COINIT_MULTITHREADED,
+                };
+
+                let co_hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+                let co_init_ok = co_hr.is_ok();
+
+                let setup = (|| -> Result<(IAudioClient, IAudioCaptureClient, u16, u16), String> {
+                    let mut params = build_activation_params(cfg)?;
+                    let mut pv = PROPVARIANT::default();
+                    unsafe {
+                        // VT_BLOB = 65
+                        (*pv.Anonymous.Anonymous).vt = windows::Win32::System::Variant::VT_BLOB;
+                        (*pv.Anonymous.Anonymous).Anonymous.blob = BLOB {
+                            cbSize: std::mem::size_of_val(&params) as u32,
+                            pBlobData: (&mut params as *mut _) as *mut u8,
+                        };
+                    }
+                    let (act_tx, act_rx) = std::sync::mpsc::channel();
+                    let handler: IActivateAudioInterfaceCompletionHandler =
+                        LoopbackCompletionHandler::into_interface(act_tx);
+                    let _op = unsafe {
+                        ActivateAudioInterfaceAsync(
+                            w!("VAD\\Process_Loopback"),
+                            &<IAudioClient as windows::core::Interface>::IID,
+                            Some(&pv),
+                            &handler,
+                        )
+                    }
+                    .map_err(|e| format!("ActivateAudioInterfaceAsync: {e}"))?;
+
+                    let client = act_rx
+                        .recv_timeout(std::time::Duration::from_secs(3))
+                        .map_err(|e| format!("WASAPI activation timeout: {e}"))??;
+
+                    // Request standard 16kHz/48kHz IEEE float or device mix format.
+                    let fmt_ptr = unsafe { client.GetMixFormat() }
+                        .map_err(|e| format!("GetMixFormat: {e}"))?;
+                    let fmt: WAVEFORMATEX = unsafe { *fmt_ptr };
+                    let channels = fmt.nChannels.max(1);
+                    let bits = fmt.wBitsPerSample;
+
+                    unsafe {
+                        client.Initialize(
+                            AUDCLNT_SHAREMODE_SHARED,
+                            AUDCLNT_STREAMFLAGS_LOOPBACK,
+                            10_000_000, // 1s buffer in 100ns units
+                            0,
+                            fmt_ptr,
+                            None,
+                        )
+                    }
+                    .map_err(|e| format!("IAudioClient::Initialize: {e}"))?;
+                    unsafe {
+                        windows::Win32::System::Com::CoTaskMemFree(Some(fmt_ptr as *const _));
+                    }
+
+                    let capture: IAudioCaptureClient = unsafe { client.GetService() }
+                        .map_err(|e| format!("GetService(IAudioCaptureClient): {e}"))?;
+                    unsafe { client.Start() }
+                        .map_err(|e| format!("IAudioClient::Start: {e}"))?;
+                    Ok((client, capture, channels, bits))
+                })();
+
+                match setup {
+                    Ok((client, capture, channels, bits)) => {
+                        let _ = init_tx.send(Ok(()));
+                        while !stop_bg.load(Ordering::Acquire) {
+                            let mut packet_len = unsafe { capture.GetNextPacketSize() }.unwrap_or(0);
+                            while packet_len > 0 {
+                                let mut data_ptr: *mut u8 = std::ptr::null_mut();
+                                let mut num_frames: u32 = 0;
+                                let mut flags: u32 = 0;
+                                if unsafe {
+                                    capture.GetBuffer(
+                                        &mut data_ptr,
+                                        &mut num_frames,
+                                        &mut flags,
+                                        None,
+                                        None,
+                                    )
+                                }
+                                .is_ok()
+                                {
+                                    if !data_ptr.is_null() && num_frames > 0 && bits == 32 {
+                                        let ch = channels as usize;
+                                        let floats = unsafe {
+                                            std::slice::from_raw_parts(
+                                                data_ptr as *const f32,
+                                                (num_frames as usize) * ch,
+                                            )
+                                        };
+                                        let mono: Vec<f32> = floats
+                                            .chunks_exact(ch)
+                                            .map(|frame| frame.iter().sum::<f32>() / (ch as f32))
+                                            .collect();
+                                        if let Ok(mut guard) = ring.lock() {
+                                            guard.push_samples(&mono);
+                                        }
+                                    }
+                                    let _ = unsafe { capture.ReleaseBuffer(num_frames) };
+                                }
+                                packet_len = unsafe { capture.GetNextPacketSize() }.unwrap_or(0);
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                        let _ = unsafe { client.Stop() };
+                    }
+                    Err(e) => {
+                        let _ = init_tx.send(Err(e));
+                    }
+                }
+
+                if co_init_ok {
+                    unsafe { CoUninitialize() };
+                }
+            })
+            .map_err(|e| format!("spawn wasapi loopback thread: {e}"))?;
+
+        init_rx
+            .recv()
+            .map_err(|e| format!("wasapi loopback init channel: {e}"))??;
+        Ok(Self {
+            stop_flag,
+            join: Some(join),
+        })
+    }
+}
+
+#[cfg(windows)]
+impl Drop for WasapiLoopbackPump {
+    fn drop(&mut self) {
+        self.stop_flag
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(handle) = self.join.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

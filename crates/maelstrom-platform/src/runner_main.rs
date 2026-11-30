@@ -60,7 +60,7 @@ OPTIONS:
     --probe-lease <DIR>        Acquire and release an OS byte-0 game-input.lock lease in <DIR> to verify exclusivity.
     --serve-pipe-once <DIR>    Listen for one 4-byte LE JobDeckWire request for <DIR> on the deterministic named pipe.
     --serve-pipe <DIR>         Run persistent RustJobDeckHost named-pipe server for <DIR>. Optional --stop-file <PATH>, --games-dir <DIR>, --with-ll-hooks.
-    --run-host <DIR>           Run bounded RustJobDeckHost tick loop for <DIR>. Optional --ticks <N>, --tick-ms <MS>, --games-dir <DIR>, --with-ll-hooks.
+    --run-host <DIR>           Run bounded RustJobDeckHost tick loop for <DIR>. Optional --ticks <N>, --tick-ms <MS>, --games-dir <DIR>, --slug <WORKSPACE>, --hwnd <HWND>, --with-ll-hooks.
     --install-user <DIR>       Stage Pure-Rust per-user install (current executable + manifest) into <DIR>.
     --verify-install <DIR>     Verify per-user install manifest and SHA-256 digests in <DIR>.
     --uninstall-user <DIR>     Verify and remove per-user installed payload from <DIR> (preserves data/).
@@ -282,8 +282,38 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 d.is_dir().then_some(d)
             });
         let with_ll_hooks = args.iter().any(|a| a == "--with-ll-hooks");
+        let slug = args
+            .iter()
+            .position(|a| a == "--slug")
+            .and_then(|i| args.get(i + 1))
+            .cloned();
+        let target_hwnd = args
+            .iter()
+            .position(|a| a == "--hwnd")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
         let mut host =
             maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, games_dir, None, 0)?;
+        if let Some(ws) = slug.as_deref() {
+            let sel = host.handle_command(
+                &serde_json::json!({ "command": "adapter-select", "slug": ws }).to_string(),
+                0,
+            );
+            println!("host_init[adapter-select]: {sel}");
+        }
+        if target_hwnd != 0 {
+            let conn = host.handle_command(
+                &serde_json::json!({ "command": "connect", "hwnd": target_hwnd }).to_string(),
+                0,
+            );
+            println!("host_init[connect]: {conn}");
+            let cap = host.handle_command(
+                &serde_json::json!({ "command": "capture-open", "hwnd": target_hwnd }).to_string(),
+                0,
+            );
+            println!("host_init[capture-open]: {cap}");
+        }
         #[cfg(windows)]
         let _ll_guard = if with_ll_hooks {
             Some(maelstrom_platform::ll_input_hooks::LlHookThreadGuard::start(0)?)
