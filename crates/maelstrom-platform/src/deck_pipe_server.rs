@@ -1127,6 +1127,7 @@ impl RustJobDeckHost {
         self.step_counter += 1;
         let op_id = format!("tick-{}", self.step_counter);
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let audio_ring_len = self.audio_ring.lock().map(|g| g.len()).unwrap_or(0);
         match self
             .scheduler
             .run_sequential(&op_id, "host.tick", &cancel, now_ms, |_| {
@@ -1136,6 +1137,7 @@ impl RustJobDeckHost {
                 "ok": true,
                 "operation_id": op_id,
                 "state": state,
+                "audio_ring_len": audio_ring_len,
                 "readings": readings,
             })
             .to_string(),

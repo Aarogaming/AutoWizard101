@@ -268,6 +268,28 @@ impl StudioShellState {
         Ok(format!("verified {} v{} ({} files)", m.app_name, m.version, m.files.len()))
     }
 
+    /// Stages a Pure-Rust per-user installation of the current executable into `dir`.
+    pub fn stage_user_install_dir(dir: &std::path::Path) -> Result<String, String> {
+        let exe = std::env::current_exe().map_err(|e| format!("resolve current_exe: {e}"))?;
+        let name = exe
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("maelstrom-rust-preview.exe");
+        let rel = format!("bin/{name}");
+        let m = maelstrom_platform::rust_installer::stage_per_user_install(
+            &[(exe.as_path(), rel.as_str())],
+            dir,
+            env!("CARGO_PKG_VERSION"),
+        )?;
+        Ok(format!("staged {} v{} ({} files)", m.app_name, m.version, m.files.len()))
+    }
+
+    /// Uninstalls a Pure-Rust per-user installation from `dir` (preserving `data/`).
+    pub fn uninstall_user_install_dir(dir: &std::path::Path) -> Result<String, String> {
+        let removed = maelstrom_platform::rust_installer::uninstall_per_user_install(dir)?;
+        Ok(format!("uninstalled {} file(s)", removed.len()))
+    }
+
     /// Probes native OS perception/input capabilities and updates `os_capabilities_line`.
     pub fn probe_os_capabilities(&mut self) {
         let caps = maelstrom_platform::client_memory::OsPerceptionCapabilities::current();
@@ -477,9 +499,25 @@ impl StudioShellState {
         ui.horizontal(|ui| {
             ui.label("Install Dir:");
             ui.text_edit_singleline(&mut self.install_dir_input);
+            if ui.button("Stage Install").clicked() {
+                self.last_pipe_response = Some(
+                    match Self::stage_user_install_dir(std::path::Path::new(&self.install_dir_input)) {
+                        Ok(msg) => msg,
+                        Err(err) => err,
+                    },
+                );
+            }
             if ui.button("Verify Install").clicked() {
                 self.last_pipe_response = Some(
                     match Self::verify_user_install_dir(std::path::Path::new(&self.install_dir_input)) {
+                        Ok(msg) => msg,
+                        Err(err) => err,
+                    },
+                );
+            }
+            if ui.button("Uninstall").clicked() {
+                self.last_pipe_response = Some(
+                    match Self::uninstall_user_install_dir(std::path::Path::new(&self.install_dir_input)) {
                         Ok(msg) => msg,
                         Err(err) => err,
                     },

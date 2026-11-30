@@ -112,6 +112,52 @@ impl Drop for Win32TrayIcon {
     }
 }
 
+/// Cross-platform tray controller managing `TrayStatus` and optional `Win32TrayIcon`.
+#[derive(Default)]
+pub struct TrayHostController {
+    status: TrayStatus,
+    #[cfg(windows)]
+    icon: Option<Win32TrayIcon>,
+}
+
+impl Default for TrayStatus {
+    fn default() -> Self {
+        Self::Idle
+    }
+}
+
+impl TrayHostController {
+    pub fn status(&self) -> TrayStatus {
+        self.status
+    }
+
+    pub fn sync_hwnd(&mut self, hwnd: u64, status: TrayStatus) -> Result<(), String> {
+        self.status = status;
+        #[cfg(windows)]
+        {
+            if hwnd == 0 {
+                return Err("tray icon requires non-zero HWND".into());
+            }
+            if let Some(ref icon) = self.icon {
+                icon.update_status(status)?;
+            } else {
+                self.icon = Some(Win32TrayIcon::register(hwnd, 1, status)?);
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = hwnd;
+        Ok(())
+    }
+
+    pub fn clear(&mut self) {
+        #[cfg(windows)]
+        {
+            self.icon = None;
+        }
+        self.status = TrayStatus::Idle;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,5 +170,11 @@ mod tests {
 
         #[cfg(windows)]
         assert!(Win32TrayIcon::register(0, 1, TrayStatus::Idle).is_err());
+
+        let mut ctrl = TrayHostController::default();
+        assert_eq!(ctrl.status(), TrayStatus::Idle);
+        #[cfg(windows)]
+        assert!(ctrl.sync_hwnd(0, TrayStatus::Observing).is_err());
+        assert_eq!(ctrl.status(), TrayStatus::Observing);
     }
 }
