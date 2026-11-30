@@ -79,6 +79,74 @@ impl OsHumanActivityProbe {
     }
 }
 
+/// RAII global emergency-stop hotkey registration (`RegisterHotKey` / `UnregisterHotKey`),
+/// matching `ManualCaptureHost` (`Ctrl+Alt+S` or `F12`).
+pub struct HardStopHotkeyGuard {
+    id: i32,
+    registered: bool,
+}
+
+impl HardStopHotkeyGuard {
+    /// Registers a global hotkey (`modifiers`: Win32 `HOT_KEY_MODIFIERS`, `vk`: virtual key code).
+    pub fn register(id: i32, modifiers: u32, vk: u32) -> Result<Self, String> {
+        #[cfg(windows)]
+        {
+            use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, HOT_KEY_MODIFIERS};
+            unsafe { RegisterHotKey(None, id, HOT_KEY_MODIFIERS(modifiers), vk) }
+                .map_err(|e| format!("RegisterHotKey(id={id}, vk=0x{vk:X}): {e}"))?;
+            Ok(Self {
+                id,
+                registered: true,
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (modifiers, vk);
+            Ok(Self {
+                id,
+                registered: false,
+            })
+        }
+    }
+
+    pub fn is_registered(&self) -> bool {
+        self.registered
+    }
+
+    /// Non-blocking check for `WM_HOTKEY` matching this guard's `id`.
+    pub fn poll_triggered(&self) -> bool {
+        #[cfg(windows)]
+        {
+            use windows::Win32::UI::WindowsAndMessaging::{
+                PeekMessageW, MSG, PM_REMOVE, WM_HOTKEY,
+            };
+            let mut msg = MSG::default();
+            unsafe {
+                if PeekMessageW(&mut msg, None, WM_HOTKEY, WM_HOTKEY, PM_REMOVE).as_bool() {
+                    return msg.wParam.0 as i32 == self.id;
+                }
+            }
+            false
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+}
+
+impl Drop for HardStopHotkeyGuard {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        if self.registered {
+            use windows::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey;
+            unsafe {
+                let _ = UnregisterHotKey(None, self.id);
+            }
+        }
+    }
+}
+
 /// Native Windows focus controller using Win32 window management APIs.
 #[cfg(windows)]
 pub struct WindowsFocusController;

@@ -57,6 +57,7 @@ OPTIONS:
     --preflight <EXE>          Read-only PE/hash pre-screen; fails closed on patch mismatch. Optional --expect-hash <SHA256>.
     --snapshot-file <PATH>     Ingest a saved C# host snapshot read-only (no pipe/hook/input). Optional --host-root <DIR>.
     --build-knowledge-db <OUT> Compile research/game_knowledge_schema.sql into <OUT> via rusqlite. Optional --schema <SQL>.
+    --probe-lease <DIR>        Acquire and release an OS byte-0 game-input.lock lease in <DIR> to verify exclusivity.
     --help                     Print this help message.
 
 EXAMPLES:
@@ -165,6 +166,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "{}",
             serde_json::to_string_pretty(&names).unwrap_or_else(|_| "[]".to_string())
+        );
+        return Ok(());
+    }
+
+    if let Some(position) = args.iter().position(|a| a == "--probe-lease") {
+        let dir = Path::new(
+            args.get(position + 1)
+                .ok_or("Missing directory for --probe-lease")?,
+        );
+        let mut lease = maelstrom_platform::input_lease::OsGameInputLease::acquire(
+            "maelstrom-runner-probe",
+            dir,
+        )?;
+        let armed = lease.read_byte_zero()?;
+        lease.release()?;
+        println!(
+            "lease_probe: ok=true dir={} armed_byte0={:?}",
+            dir.display(),
+            armed
         );
         return Ok(());
     }

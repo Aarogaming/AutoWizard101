@@ -2,7 +2,6 @@
 
 use maelstrom_core::InputEvent;
 use maelstrom_platform::{spawn_suspended, ClientOperationGuard, JobObjectGuard, PlatformError};
-use windows::Win32::Foundation::CloseHandle;
 
 #[test]
 fn test_client_operation_guard_enforces_policy() {

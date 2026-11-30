@@ -53,6 +53,11 @@ pub struct PlanGardenCircleArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PlanDailyCircuitArgs {
+    pub request_json: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ProbeWasmAdapterArgs {
     pub wat_source: String,
     pub arg: i32,
@@ -201,6 +206,29 @@ impl MaelstromMcpServer {
         Parameters(args): Parameters<PlanGardenCircleArgs>,
     ) -> String {
         self.plan_garden_circle_sync(&args.request_json)
+    }
+
+    #[tool(description = "Build a multi-wizard daily circuit sweep plan from JSON")]
+    async fn plan_daily_circuit(
+        &self,
+        Parameters(args): Parameters<PlanDailyCircuitArgs>,
+    ) -> String {
+        self.plan_daily_circuit_sync(&args.request_json)
+    }
+
+    #[tool(description = "Report honest native OS perception, input, and capture capability flags")]
+    async fn check_os_capabilities(&self) -> String {
+        let caps = crate::client_memory::OsPerceptionCapabilities::current();
+        serde_json::json!({
+            "gdi_capture": caps.gdi_capture,
+            "send_input_scancode": caps.send_input_scancode,
+            "os_input_lease": caps.os_input_lease,
+            "read_process_memory": caps.read_process_memory,
+            "winrt_wgc_wired": caps.winrt_wgc_wired,
+            "winrt_ocr_wired": caps.winrt_ocr_wired,
+            "wasapi_process_loopback_wired": caps.wasapi_process_loopback_wired,
+        })
+        .to_string()
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -366,6 +394,19 @@ impl MaelstromMcpServer {
             Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
         }
     }
+
+    pub fn plan_daily_circuit_sync(&self, request_json: &str) -> String {
+        use maelstrom_w101::daily_circuit_orchestrator::{
+            DailyCircuitOrchestrator, DailyCircuitRequest,
+        };
+        match serde_json::from_str::<DailyCircuitRequest>(request_json) {
+            Ok(req) => {
+                let plan = DailyCircuitOrchestrator::plan(&req);
+                serde_json::json!({ "ok": true, "plan": plan }).to_string()
+            }
+            Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+        }
+    }
 }
 
 #[tool_handler]
@@ -413,7 +454,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 12);
+        assert_eq!(server.tool_router.list_all().len(), 14);
         assert_eq!(server.discover_workspaces(), vec!["minecraft"]);
         assert!(server.inspect_workspace_sync("minecraft").contains("3d-action"));
         assert!(server
