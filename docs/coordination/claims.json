@@ -8240,6 +8240,20 @@
         "docs/coordination/results/CORE-PROPOSAL-REGISTER-03.md"
       ],
       "notes": "Append demo-to-skeleton autofill, knowledge-index runtime binding, and readable-game-state slices (UI state model, affordance relevance, menu graph, settings profiles). Documentation only; mark overlaps against the existing C0 epics rather than creating duplicate runtimes."
+    },
+    {
+      "task_id": "CORE-AUTOFILL-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "local-agent",
+      "state": "released",
+      "release_note": "Offline stdlib tool and 6/6 unittest pass; black --check and compileall exit code 0. See docs/coordination/results/CORE-AUTOFILL-01.md. No manifest/runtime edits, dependencies, builds or live actions.",
+      "owned_paths": [
+        "tools/skeleton_autofill.py",
+        "tools/tests/test_skeleton_autofill.py",
+        "docs/coordination/tasks/CORE-AUTOFILL-01.md",
+        "docs/coordination/results/CORE-AUTOFILL-01.md"
+      ],
+      "notes": "Offline stdlib implementation of PROP-AUTOFILL-01 and the offline half of PROP-KNOWLEDGE-BIND-01: emit Candidate skeleton patch JSON from a recorded trace and optional compiled knowledge snapshot. No manifest/runtime edits, no new dependencies, no build slot or live action."
     }
   ]
 }
