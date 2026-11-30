@@ -48,6 +48,11 @@ pub struct PreflightClientExeArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PlanGardenCircleArgs {
+    pub request_json: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ProbeWasmAdapterArgs {
     pub wat_source: String,
     pub arg: i32,
@@ -188,6 +193,14 @@ impl MaelstromMcpServer {
         Parameters(args): Parameters<PreflightClientExeArgs>,
     ) -> String {
         self.preflight_client_exe_sync(std::path::Path::new(&args.exe_path))
+    }
+
+    #[tool(description = "Build a Wizard101 single-layer garden circle layout plan from JSON")]
+    async fn plan_garden_circle(
+        &self,
+        Parameters(args): Parameters<PlanGardenCircleArgs>,
+    ) -> String {
+        self.plan_garden_circle_sync(&args.request_json)
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -340,6 +353,19 @@ impl MaelstromMcpServer {
             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
         }
     }
+
+    pub fn plan_garden_circle_sync(&self, request_json: &str) -> String {
+        use maelstrom_w101::garden_circle_builder::{
+            build_garden_circle_plan, GardenCirclePlanRequest,
+        };
+        match serde_json::from_str::<GardenCirclePlanRequest>(request_json) {
+            Ok(req) => {
+                let plan = build_garden_circle_plan(&req);
+                serde_json::json!({ "ok": true, "plan": plan }).to_string()
+            }
+            Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+        }
+    }
 }
 
 #[tool_handler]
@@ -387,7 +413,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 11);
+        assert_eq!(server.tool_router.list_all().len(), 12);
         assert_eq!(server.discover_workspaces(), vec!["minecraft"]);
         assert!(server.inspect_workspace_sync("minecraft").contains("3d-action"));
         assert!(server

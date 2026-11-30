@@ -63,6 +63,14 @@ pub struct DuelStateReading {
     pub participant_owner_ids: Vec<u64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientRegistryIdentity {
+    pub owner_addr: u64,
+    pub character_id: u64,
+    pub stats_addr: u64,
+    pub nodes_visited: usize,
+}
+
 fn validate_ptr(addr: u64, align: u64) -> Result<u64, String> {
     if addr < 0x10000 || (align > 1 && addr % align != 0) {
         return Err(format!("invalid-address:0x{addr:X}"));
@@ -289,6 +297,75 @@ pub fn decode_duel_struct(
     })
 }
 
+/// Decodes a hash-bucket registry entry (`w101_identity.py`) for `key` with cycle/node
+/// bounds (`<= 16`), refcount validation (`control + 8 > 0`), and `0x1C0`/`0x230` offsets.
+pub fn decode_client_registry_identity(
+    reader: &mut impl MemoryReader,
+    sentinel: u64,
+    buckets: u64,
+    mask: u64,
+    key: u64,
+) -> Result<ClientRegistryIdentity, String> {
+    if key == 0 {
+        return Err("local-key-unavailable".into());
+    }
+    if mask > 0xFFFFF || (mask & (mask + 1)) != 0 {
+        return Err("invalid-bucket-mask".into());
+    }
+    let sentinel = validate_ptr(sentinel, 8)?;
+    let buckets = validate_ptr(buckets, 8)?;
+    let index = ((key >> 32) ^ (key & 0xFFFF_FFFF)) & mask;
+    let pair_raw = reader.read_bytes(buckets + index * 16, 16)?;
+    let first = validate_ptr(read_u64_le(&pair_raw, 0)?, 8)?;
+    let last = validate_ptr(read_u64_le(&pair_raw, 8)?, 8)?;
+    if first == sentinel {
+        return Err("local-object-not-found".into());
+    }
+    let end = validate_ptr(read_u64_le(&reader.read_bytes(last, 8)?, 0)?, 8)?;
+
+    let mut visited = Vec::new();
+    let mut node = first;
+    let mut matched_owner = None;
+    let mut matched_control = None;
+    while node != end {
+        if visited.contains(&node) {
+            return Err("registry-cycle".into());
+        }
+        if visited.len() >= 16 {
+            return Err("node-budget".into());
+        }
+        let raw = reader.read_bytes(node, 40)?;
+        visited.push(node);
+        let next_node = read_u64_le(&raw, 0)?;
+        let node_key = read_u64_le(&raw, 16)?;
+        let owner = read_u64_le(&raw, 24)?;
+        let control = read_u64_le(&raw, 32)?;
+        if node_key == key {
+            matched_owner = Some(validate_ptr(owner, 8)?);
+            matched_control = Some(validate_ptr(control, 8)?);
+            break;
+        }
+        if node_key > key {
+            return Err("local-object-not-found".into());
+        }
+        node = validate_ptr(next_node, 8)?;
+    }
+
+    let owner_addr = matched_owner.ok_or_else(|| "local-object-not-found".to_string())?;
+    let control_addr = matched_control.ok_or_else(|| "local-object-not-found".to_string())?;
+    if read_i32_le(&reader.read_bytes(control_addr + 8, 4)?, 0)? <= 0 {
+        return Err("owner-expired".into());
+    }
+    let character_id = read_u64_le(&reader.read_bytes(owner_addr + 0x1C0, 8)?, 0)?;
+    let stats_addr = validate_ptr(read_u64_le(&reader.read_bytes(owner_addr + 0x230, 8)?, 0)?, 8)?;
+    Ok(ClientRegistryIdentity {
+        owner_addr,
+        character_id,
+        stats_addr,
+        nodes_visited: visited.len(),
+    })
+}
+
 /// In-memory sparse mock `MemoryReader` for offline unit tests and replay fixtures.
 #[derive(Debug, Default)]
 pub struct SparseMockMemory {
@@ -413,5 +490,47 @@ mod tests {
         assert_eq!(parsed.round_number, 3);
         assert_eq!(parsed.phase, DuelPhase::Planning);
         assert_eq!(parsed.participant_owner_ids, vec![101, 202]);
+    }
+
+    #[test]
+    fn decodes_client_registry_identity_bucket_and_rejects_expired_owner() {
+        let mut mem = SparseMockMemory::default();
+        let sentinel = 0x8000_0000u64;
+        let buckets = 0x8100_0000u64;
+        let mask = 0xFFu64;
+        let key = 0x0000_0001_0000_0005u64; // (1 ^ 5) & 0xFF = 4
+        let node = 0x8200_0000u64;
+        let last = 0x8200_1000u64;
+        let end = 0x8200_2000u64;
+        let owner = 0x8300_0000u64;
+        let control = 0x8400_0000u64;
+        let stats = 0x8500_0000u64;
+
+        mem.write_u64_le(buckets + 4 * 16, node);
+        mem.write_u64_le(buckets + 4 * 16 + 8, last);
+        mem.write_u64_le(last, end);
+
+        mem.write_u64_le(node, end);
+        mem.write_u64_le(node + 8, 0);
+        mem.write_u64_le(node + 16, key);
+        mem.write_u64_le(node + 24, owner);
+        mem.write_u64_le(node + 32, control);
+
+        mem.write_bytes(control + 8, &1i32.to_le_bytes());
+        mem.write_u64_le(owner + 0x1C0, 77777);
+        mem.write_u64_le(owner + 0x230, stats);
+
+        let id = decode_client_registry_identity(&mut mem, sentinel, buckets, mask, key)
+            .expect("identity");
+        assert_eq!(id.owner_addr, owner);
+        assert_eq!(id.character_id, 77777);
+        assert_eq!(id.stats_addr, stats);
+        assert_eq!(id.nodes_visited, 1);
+
+        mem.write_bytes(control + 8, &0i32.to_le_bytes());
+        assert_eq!(
+            decode_client_registry_identity(&mut mem, sentinel, buckets, mask, key).unwrap_err(),
+            "owner-expired"
+        );
     }
 }

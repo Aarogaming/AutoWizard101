@@ -567,6 +567,29 @@ impl FailSafeInputActuator {
         }
     }
 
+    /// Verifies both internal actuator latch cleanup and live OS key state (`GetAsyncKeyState`).
+    pub fn verify_os_cleanup(&self, vks_to_check: &[u32]) -> Result<(), PlatformError> {
+        self.verify_cleanup()?;
+        #[cfg(windows)]
+        {
+            let mut still_held = Vec::new();
+            for &vk in vks_to_check {
+                if SendInputScanCodeBackend::is_vk_held_os(vk as i32) {
+                    still_held.push(vk);
+                }
+            }
+            if !still_held.is_empty() {
+                return Err(PlatformError::ActuationFailed(format!(
+                    "OS GetAsyncKeyState reports keys still held: {:?}",
+                    still_held
+                )));
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = vks_to_check;
+        Ok(())
+    }
+
     /// Releases all currently tracked keys and mouse buttons by emitting explicit Up messages.
     ///
     /// Guaranteed to leave the actuator in a clean state (`is_clean() == true`).
