@@ -58,6 +58,24 @@ pub struct PlanDailyCircuitArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EvaluateCombatTurnArgs {
+    pub pips: u32,
+    pub school: String,
+    pub player_hp: u32,
+    pub player_max_hp: u32,
+    pub enemy_hp: u32,
+    pub card_name: String,
+    pub card_pip_cost: u32,
+    pub card_base_damage: u32,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct QueryKnowledgeDbArgs {
+    pub db_path: String,
+    pub search_term: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ProbeWasmAdapterArgs {
     pub wat_source: String,
     pub arg: i32,
@@ -229,6 +247,25 @@ impl MaelstromMcpServer {
             "wasapi_process_loopback_wired": caps.wasapi_process_loopback_wired,
         })
         .to_string()
+    }
+
+    #[tool(description = "Evaluate a single Wizard101 combat turn candidate via CombatTurnEvaluator")]
+    async fn evaluate_combat_turn(
+        &self,
+        Parameters(args): Parameters<EvaluateCombatTurnArgs>,
+    ) -> String {
+        self.evaluate_combat_turn_sync(&args)
+    }
+
+    #[tool(description = "Query entities in a compiled game_knowledge.db SQLite file")]
+    async fn query_knowledge_db(
+        &self,
+        Parameters(args): Parameters<QueryKnowledgeDbArgs>,
+    ) -> String {
+        self.query_knowledge_db_sync(
+            std::path::Path::new(&args.db_path),
+            args.search_term.as_deref(),
+        )
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -407,6 +444,67 @@ impl MaelstromMcpServer {
             Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
         }
     }
+
+    pub fn evaluate_combat_turn_sync(&self, args: &EvaluateCombatTurnArgs) -> String {
+        use maelstrom_w101::combat_turn_evaluator::{
+            CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState, MagicSchool,
+            SpellCardType,
+        };
+        let school = match args.school.to_ascii_lowercase().as_str() {
+            "fire" => MagicSchool::Fire,
+            "ice" => MagicSchool::Ice,
+            "storm" => MagicSchool::Storm,
+            "myth" => MagicSchool::Myth,
+            "life" => MagicSchool::Life,
+            "death" => MagicSchool::Death,
+            _ => MagicSchool::Balance,
+        };
+        let eval = CombatTurnEvaluator::new(school, 1.0);
+        let pips = CombatPips::new(args.pips, 0, 0);
+        let mut card = CombatCardCandidate::new(
+            0,
+            args.card_name.clone(),
+            school,
+            args.card_pip_cost,
+            SpellCardType::DamageSingle,
+        );
+        card.base_damage = args.card_base_damage as f64;
+        let mut player = CombatantState::new(0, "Wizard", school, args.player_hp as f64);
+        player.max_health = args.player_max_hp.max(1) as f64;
+        let enemy = CombatantState::new(1, "Enemy", school, args.enemy_hp as f64);
+        let decision = eval.evaluate_turn(&pips, &[card], &player, &[enemy]);
+        serde_json::json!({ "ok": true, "decision": format!("{decision:?}") }).to_string()
+    }
+
+    pub fn query_knowledge_db_sync(
+        &self,
+        db_path: &std::path::Path,
+        search_term: Option<&str>,
+    ) -> String {
+        let conn = match rusqlite::Connection::open(db_path) {
+            Ok(c) => c,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+        };
+        let term = format!("%{}%", search_term.unwrap_or(""));
+        let mut stmt = match conn.prepare(
+            "SELECT entity_id, domain_id, kind, display_name FROM entities WHERE display_name LIKE ?1 ORDER BY entity_id LIMIT 50",
+        ) {
+            Ok(s) => s,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+        };
+        let rows: Vec<serde_json::Value> = match stmt.query_map([term], |r| {
+            Ok(serde_json::json!({
+                "entity_id": r.get::<_, String>(0)?,
+                "domain_id": r.get::<_, String>(1)?,
+                "kind": r.get::<_, String>(2)?,
+                "display_name": r.get::<_, String>(3)?,
+            }))
+        }) {
+            Ok(mapped) => mapped.filter_map(Result::ok).collect(),
+            Err(e) => return serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+        };
+        serde_json::json!({ "ok": true, "entities": rows }).to_string()
+    }
 }
 
 #[tool_handler]
@@ -454,7 +552,19 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 14);
+        assert_eq!(server.tool_router.list_all().len(), 16);
+
+        let combat_res = server.evaluate_combat_turn_sync(&EvaluateCombatTurnArgs {
+            pips: 4,
+            school: "fire".into(),
+            player_hp: 2000,
+            player_max_hp: 2500,
+            enemy_hp: 500,
+            card_name: "Meteor Strike".into(),
+            card_pip_cost: 4,
+            card_base_damage: 345,
+        });
+        assert!(combat_res.contains("\"ok\":true"));
         assert_eq!(server.discover_workspaces(), vec!["minecraft"]);
         assert!(server.inspect_workspace_sync("minecraft").contains("3d-action"));
         assert!(server
