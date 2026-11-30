@@ -257,6 +257,37 @@ impl StudioShellState {
         }
     }
 
+    /// Maps host runtime state to the native Win32 `TrayStatus`.
+    pub fn derive_tray_status(
+        paused: bool,
+        stopped: bool,
+        recovery_required: bool,
+        observing: bool,
+    ) -> maelstrom_platform::tray_host::TrayStatus {
+        use maelstrom_platform::tray_host::TrayStatus;
+        if recovery_required {
+            TrayStatus::RecoveryHold
+        } else if stopped {
+            TrayStatus::Stopped
+        } else if paused {
+            TrayStatus::Paused
+        } else if observing {
+            TrayStatus::Observing
+        } else {
+            TrayStatus::Idle
+        }
+    }
+
+    /// Dispatches a JSON command to `self.pipe_name` and records the result in `last_pipe_response`.
+    pub fn dispatch_pipe_action(&mut self, command_json: &str) {
+        self.last_pipe_response = Some(
+            match Self::send_pipe_command(&self.pipe_name, command_json) {
+                Ok(r) => r,
+                Err(e) => format!("error: {e}"),
+            },
+        );
+    }
+
     /// Renders the 4-zone Obsidian/Cyan Maelstrom Studio dashboard inside an `egui::Ui`.
     pub fn render_studio_shell(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
@@ -309,12 +340,27 @@ impl StudioShellState {
             ui.label("Host Pipe:");
             ui.text_edit_singleline(&mut self.pipe_name);
             if ui.button("Ping Host").clicked() {
-                self.last_pipe_response = Some(
-                    match Self::send_pipe_command(&self.pipe_name, r#"{"command":"ping"}"#) {
-                        Ok(r) => r,
-                        Err(e) => format!("error: {e}"),
-                    },
+                self.dispatch_pipe_action(r#"{"command":"ping"}"#);
+            }
+            if ui.button("Select Adapter").clicked() {
+                let slug = self.active_workspace.as_deref().unwrap_or("minecraft");
+                self.dispatch_pipe_action(&format!(
+                    r#"{{"command":"adapter-select","slug":"{slug}"}}"#
+                ));
+            }
+            if ui.button("Acquire Lease").clicked() {
+                self.dispatch_pipe_action(
+                    r#"{"command":"lease-acquire","owner":"maelstrom-studio"}"#,
                 );
+            }
+            if ui.button("Release Lease").clicked() {
+                self.dispatch_pipe_action(r#"{"command":"lease-release"}"#);
+            }
+            if ui.button("Verify Cleanup").clicked() {
+                self.dispatch_pipe_action(r#"{"command":"cleanup-verify"}"#);
+            }
+            if ui.button("Stop Host").clicked() {
+                self.dispatch_pipe_action(r#"{"command":"stop"}"#);
             }
             if let Some(ref resp) = self.last_pipe_response {
                 ui.label(resp);
@@ -408,5 +454,19 @@ mod tests {
         shell.probe_os_capabilities();
         assert!(shell.os_capabilities_line.contains("send_input="));
         assert!(StudioShellState::send_pipe_command("", r#"{"command":"ping"}"#).is_err());
+
+        use maelstrom_platform::tray_host::TrayStatus;
+        assert_eq!(
+            StudioShellState::derive_tray_status(false, false, true, true),
+            TrayStatus::RecoveryHold
+        );
+        assert_eq!(
+            StudioShellState::derive_tray_status(true, true, false, false),
+            TrayStatus::Stopped
+        );
+        assert_eq!(
+            StudioShellState::derive_tray_status(false, false, false, true),
+            TrayStatus::Observing
+        );
     }
 }

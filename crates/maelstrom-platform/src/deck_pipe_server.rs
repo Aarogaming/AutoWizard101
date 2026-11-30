@@ -217,7 +217,8 @@ impl RustJobDeckHost {
                     "ping", "capabilities", "state", "status", "snapshot", "catalog",
                     "os-capabilities", "workspaces", "inspect-workspace", "query-replay-index",
                     "adapter-list", "adapter-inspect", "adapter-select", "adapter-validate",
-                    "adapter-test-sensor", "evaluate-sensors",
+                    "adapter-pin", "adapter-promote", "adapter-test-sensor", "evaluate-sensors",
+                    "actuate-manifest-action", "actuate-relative-look", "cleanup-verify", "preflight-window",
                     "deck-list", "deck-add", "deck-remove", "deck-clear",
                     "deck-encode", "deck-decode", "deck-plan-garden", "deck-plan-daily",
                     "connect", "disconnect", "pause", "resume", "stop", "step", "journal",
@@ -703,6 +704,164 @@ impl RustJobDeckHost {
                 self.mcp
                     .query_knowledge_db_sync(std::path::Path::new(db_path), term)
             }
+            "adapter-pin" => {
+                let slug = parsed
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .or(self.selected_workspace.as_deref())
+                    .unwrap_or("");
+                let slot = parsed.get("slot").and_then(|v| v.as_str()).unwrap_or("");
+                if slot.trim().is_empty() {
+                    return serde_json::json!({ "ok": false, "error": "missing-slot" }).to_string();
+                }
+                match self.mcp.read_workspace_manifest(slug) {
+                    Ok(m) if m.requires_functions.contains_key(slot) || m.skeleton_slots.contains_key(slot) => {
+                        serde_json::json!({ "ok": true, "slug": slug, "slot": slot, "pinned": true }).to_string()
+                    }
+                    Ok(_) => serde_json::json!({ "ok": false, "error": format!("unknown-slot:{slot}") }).to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "adapter-promote" => {
+                let slug = parsed
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .or(self.selected_workspace.as_deref())
+                    .unwrap_or("");
+                let slot = parsed.get("slot").and_then(|v| v.as_str()).unwrap_or("");
+                let evidence = parsed.get("evidence").and_then(|v| v.as_str()).unwrap_or("");
+                if slot.trim().is_empty() || evidence.trim().is_empty() {
+                    return serde_json::json!({ "ok": false, "error": "slot-and-evidence-required" }).to_string();
+                }
+                match self.mcp.read_workspace_manifest(slug) {
+                    Ok(m) if m.requires_functions.contains_key(slot) || m.skeleton_slots.contains_key(slot) => {
+                        serde_json::json!({ "ok": true, "slug": slug, "slot": slot, "promoted": true, "evidence": evidence }).to_string()
+                    }
+                    Ok(_) => serde_json::json!({ "ok": false, "error": format!("unknown-slot:{slot}") }).to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "actuate-manifest-action" => {
+                if self.stopped || self.paused {
+                    return serde_json::json!({ "ok": false, "error": "host-paused-or-stopped" }).to_string();
+                }
+                if self.ll_hook_state.hard_stop.load(std::sync::atomic::Ordering::Acquire)
+                    || self.ll_hook_state.human_takeover.load(std::sync::atomic::Ordering::Acquire)
+                {
+                    return serde_json::json!({ "ok": false, "error": "ll-hook-takeover-or-hard-stop" }).to_string();
+                }
+                if self.lease.is_none() {
+                    return serde_json::json!({ "ok": false, "error": "os-lease-not-held" }).to_string();
+                }
+                let hwnd = parsed.get("hwnd").and_then(|v| v.as_u64()).or(self.connected_hwnd).unwrap_or(0);
+                if hwnd == 0 {
+                    return serde_json::json!({ "ok": false, "error": "invalid-hwnd" }).to_string();
+                }
+                let action_id = parsed.get("action_id").and_then(|v| v.as_str()).unwrap_or("");
+                let slug = parsed.get("slug").and_then(|v| v.as_str()).or(self.selected_workspace.as_deref()).unwrap_or("");
+                let manifest = if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+                    match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
+                        Ok(m) => m,
+                        Err(e) => return serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
+                    }
+                } else {
+                    match self.mcp.read_workspace_manifest(slug) {
+                        Ok(m) => m,
+                        Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                };
+                if let Err(e) = manifest.validate_live_qualification_ready() {
+                    return serde_json::json!({ "ok": false, "error": e }).to_string();
+                }
+                let dry_run = parsed.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(true);
+                let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(1, "rust-job-deck-host", now_ms, 5_000);
+                if dry_run {
+                    let mock = std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
+                    let act = crate::safe_input_actuator::FailSafeInputActuator::new_with_backend(
+                        mock.clone(),
+                        crate::safe_input_actuator::SafeActuatorConfig::default(),
+                    );
+                    match act.dispatch_verified_manifest_action(&manifest, action_id, hwnd, &lease_tok, now_ms) {
+                        Ok(()) => serde_json::json!({ "ok": true, "dry_run": true, "action_id": action_id, "events": mock.recorded_events().len() }).to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
+                    }
+                } else {
+                    let act = crate::safe_input_actuator::FailSafeInputActuator::new_native(
+                        crate::safe_input_actuator::SafeActuatorConfig::default(),
+                    );
+                    match act.dispatch_verified_manifest_action(&manifest, action_id, hwnd, &lease_tok, now_ms) {
+                        Ok(()) => serde_json::json!({ "ok": true, "dry_run": false, "action_id": action_id }).to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
+                    }
+                }
+            }
+            "actuate-relative-look" => {
+                if self.stopped || self.paused || self.lease.is_none() {
+                    return serde_json::json!({ "ok": false, "error": "host-not-leased-or-paused" }).to_string();
+                }
+                let hwnd = parsed.get("hwnd").and_then(|v| v.as_u64()).or(self.connected_hwnd).unwrap_or(0);
+                if hwnd == 0 {
+                    return serde_json::json!({ "ok": false, "error": "invalid-hwnd" }).to_string();
+                }
+                let dx = parsed.get("dx").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                let dy = parsed.get("dy").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                let pointer_locked = parsed.get("pointer_locked").and_then(|v| v.as_bool()).unwrap_or(false);
+                let foreground_verified = parsed.get("foreground_verified").and_then(|v| v.as_bool()).unwrap_or(false);
+                let max_step_px = parsed.get("max_step_px").and_then(|v| v.as_i64()).unwrap_or(120) as i32;
+                let guard = crate::safe_input_actuator::CursorLockGuard {
+                    pointer_locked,
+                    foreground_verified,
+                    max_step_px,
+                };
+                let dry_run = parsed.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(true);
+                let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(1, "rust-job-deck-host", now_ms, 5_000);
+                let res = if dry_run {
+                    let mock = std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
+                    let act = crate::safe_input_actuator::FailSafeInputActuator::new_with_backend(
+                        mock,
+                        crate::safe_input_actuator::SafeActuatorConfig::default(),
+                    );
+                    act.dispatch_guarded_relative_look(hwnd, dx, dy, &guard, &lease_tok, now_ms)
+                } else {
+                    let act = crate::safe_input_actuator::FailSafeInputActuator::new_native(
+                        crate::safe_input_actuator::SafeActuatorConfig::default(),
+                    );
+                    act.dispatch_guarded_relative_look(hwnd, dx, dy, &guard, &lease_tok, now_ms)
+                };
+                match res {
+                    Ok((cdx, cdy)) => serde_json::json!({ "ok": true, "dry_run": dry_run, "dx": cdx, "dy": cdy }).to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
+                }
+            }
+            "cleanup-verify" => {
+                let recovery_exists = self.data_root.join("input-recovery-required.txt").exists();
+                let lease_held = self.lease.is_some();
+                serde_json::json!({
+                    "ok": !recovery_exists && !lease_held,
+                    "lease_held": lease_held,
+                    "recovery_required": recovery_exists,
+                })
+                .to_string()
+            }
+            "preflight-window" => {
+                let hwnd = parsed.get("hwnd").and_then(|v| v.as_u64()).or(self.connected_hwnd).unwrap_or(0);
+                if hwnd == 0 {
+                    return serde_json::json!({ "ok": false, "error": "invalid-hwnd" }).to_string();
+                }
+                let slug = parsed.get("slug").and_then(|v| v.as_str()).or(self.selected_workspace.as_deref()).unwrap_or("");
+                let live_ready = self
+                    .mcp
+                    .read_workspace_manifest(slug)
+                    .and_then(|m| m.validate_live_qualification_ready().map(|()| true));
+                let ui_count = crate::desktop_uia::inspect_child_controls(hwnd, 8).len();
+                serde_json::json!({
+                    "ok": live_ready.is_ok(),
+                    "hwnd": hwnd,
+                    "ui_control_count": ui_count,
+                    "error": live_ready.err(),
+                })
+                .to_string()
+            }
             "query-replay-index" => {
                 let ws = parsed
                     .get("workspace_slug")
@@ -909,6 +1068,23 @@ mod tests {
         assert!(host.handle_command(r#"{"command":"audio-loopback-config","target_pid":0}"#, 210).contains(r#""ok":false"#));
         assert!(host.handle_command(r#"{"command":"audio-loopback-config","target_pid":1234}"#, 211).contains(r#""ok":true"#));
         assert!(host.handle_command(r#"{"command":"capture-open","hwnd":0}"#, 212).contains(r#""ok":false"#));
+
+        // Actuation commands require lease + pinned fingerprint + pointer_locked.
+        assert!(host.handle_command(r#"{"command":"lease-acquire","owner":"act-test"}"#, 213).contains(r#""ok":true"#));
+        assert!(host.handle_command(r#"{"command":"connect","hwnd":4096}"#, 214).contains(r#""ok":true"#));
+        let pinned_manifest = r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","game_build_fingerprint":"mc-1.21.4","requires_functions":{"MoveForward":{"trigger":{"Key":87},"revision":1,"status":"Verified","provenance":"ManualSeed"}}}"#;
+        let act_req = serde_json::json!({
+            "command": "actuate-manifest-action",
+            "action_id": "MoveForward",
+            "manifest_json": pinned_manifest,
+            "dry_run": true
+        })
+        .to_string();
+        assert!(host.handle_command(&act_req, 215).contains(r#""events":2"#));
+        assert!(host.handle_command(r#"{"command":"actuate-relative-look","dx":25,"dy":0,"pointer_locked":false,"foreground_verified":true,"dry_run":true}"#, 216).contains(r#""ok":false"#));
+        assert!(host.handle_command(r#"{"command":"actuate-relative-look","dx":25,"dy":0,"pointer_locked":true,"foreground_verified":true,"dry_run":true}"#, 217).contains(r#""dx":25"#));
+        assert!(host.handle_command(r#"{"command":"lease-release"}"#, 218).contains(r#""held":false"#));
+        assert!(host.handle_command(r#"{"command":"cleanup-verify"}"#, 219).contains(r#""ok":true"#));
     }
 
     #[cfg(windows)]

@@ -682,6 +682,22 @@ impl FailSafeInputActuator {
         self.dispatch_event(hwnd, event)
     }
 
+    /// Dispatches a relative mouse look delta (`TurnCamera`, `PROP-LOOK-01`) after enforcing
+    /// `CursorLockGuard` and `lease`.
+    pub fn dispatch_guarded_relative_look(
+        &self,
+        hwnd: u64,
+        dx: i32,
+        dy: i32,
+        guard: &CursorLockGuard,
+        lease: &InputLeaseToken,
+        now_ms: u64,
+    ) -> Result<(i32, i32), PlatformError> {
+        let (cdx, cdy) = guard.validate_delta(dx, dy)?;
+        self.dispatch_relative_look(hwnd, cdx, cdy, lease, now_ms)?;
+        Ok((cdx, cdy))
+    }
+
     /// Dispatches a relative mouse look delta (`TurnCamera`, `PROP-LOOK-01`) under `lease`
     /// after checking optional foreground focus.
     pub fn dispatch_relative_look(
@@ -908,6 +924,39 @@ impl Drop for FailSafeInputActuator {
             let hwnd = self.state.lock().unwrap().last_target_hwnd.unwrap_or(0);
             let _ = self.release_all_held(hwnd);
         }
+    }
+}
+
+/// Deterministic cursor-lock guard (`PROP-LOOK-01`) preventing camera spin on absolute-cursor
+/// fallback by requiring verified pointer-lock, foreground focus, and bounded per-step deltas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CursorLockGuard {
+    pub pointer_locked: bool,
+    pub foreground_verified: bool,
+    pub max_step_px: i32,
+}
+
+impl CursorLockGuard {
+    pub fn validate_delta(&self, dx: i32, dy: i32) -> Result<(i32, i32), PlatformError> {
+        if !self.pointer_locked {
+            return Err(PlatformError::AccessDenied(
+                "CursorLockGuard rejected relative look: pointer_locked=false".into(),
+            ));
+        }
+        if !self.foreground_verified {
+            return Err(PlatformError::AccessDenied(
+                "CursorLockGuard rejected relative look: foreground_verified=false".into(),
+            ));
+        }
+        if self.max_step_px <= 0 {
+            return Err(PlatformError::AccessDenied(
+                "CursorLockGuard rejected relative look: max_step_px <= 0".into(),
+            ));
+        }
+        Ok((
+            dx.clamp(-self.max_step_px, self.max_step_px),
+            dy.clamp(-self.max_step_px, self.max_step_px),
+        ))
     }
 }
 
@@ -1225,5 +1274,23 @@ mod tests {
             mock.recorded_events().last(),
             Some(MockRawEvent::RelativeMouseMove { hwnd: 0x1001, dx: 45, dy: -10 })
         ));
+
+        let unlocked = CursorLockGuard {
+            pointer_locked: false,
+            foreground_verified: true,
+            max_step_px: 120,
+        };
+        assert!(actuator
+            .dispatch_guarded_relative_look(0x1001, 20, 0, &unlocked, &lease, 100)
+            .is_err());
+        let locked = CursorLockGuard {
+            pointer_locked: true,
+            foreground_verified: true,
+            max_step_px: 50,
+        };
+        let clamped = actuator
+            .dispatch_guarded_relative_look(0x1001, 200, -10, &locked, &lease, 100)
+            .expect("locked relative look");
+        assert_eq!(clamped, (50, -10));
     }
 }
