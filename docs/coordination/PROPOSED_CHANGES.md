@@ -30,17 +30,18 @@ New production dependencies need owner approval. No proposal here grants permiss
 | Wave 2 (`W2-1..W2-4`) | `FilteredPid`/`DriveSupervisor`/`SyntheticImuVio`/APF costing, `ShadowObserver` bookmarks + `UiTransactionMachine`, `RecoveryBandit` + `Sequitur` skill miner, 4-zone `studio_shell` | commits `5fc64066`, `e5ca68e6`, `d2a653ca`, `0d7a2ab4` |
 | Wave 3 (`W3-1..W3-4`) | `CausalDag`, `BeliefState` + `PhysicsFrames`, `DurableScheduler` + `SessionAnchor`/`ResourceGovernor`, `OnboardingWizardState` renderer, `ReproBundle` + LRU pruner + LAN policy | commits `88130cfe`, `a492ffa8`, `bdf26f62`, `22c84998` |
 | Wave 4 Core (`W4-1..W4-2`) | 3-layer SFW gate + `LocalOnly` egress + `ReadOnlyBusSink`, 5-tier `intelligence_ladder`, opt-in `telemetry_oracle` policy (external crates/weights still gated on approval) | commits `031407da`, `b0e39f26` |
+| Group A & Wiring | `rtrb`/`arc-swap` `kinetic_bus`, `rkyv` `binary_bus`, `rusqlite` WAL `ReplayIndexStore`, `wasmtime` `WasmAdapterHost`, `rmcp` `MaelstromMcpServer` (wired to workspace registry, replay index, ACH, WASM probe), `StudioWorkbench` pane, `GameAdapterRegistry` metadata | commits `1d4143a6`, `cab231b2`, `592d7fe2`, `fd3d1ff2`, `68d77a56`, `0d8ba5b4` |
+| Control, Vision & Packaging | `discrete_pid` `0.3.0` (`discrete_control.rs`), `optical-flow-lk` `0.6.0` (`optical_flow.rs`), opt-in `--live-input` on `--deck-host`, `replay_scorecard` CI gate, `build_knowledge_db.py` in `build_desktop.ps1` | commits `0d8ba5b4`, `f4ede388` |
 
 ## B. Built but re-verify before calling admitted
 
 These were observed in earlier snapshots; their state may have moved with recent coordinator commits.
 
-- `GameAdapterRegistry` and host adapter commands appear committed around `144c0234`; confirm claim/release note before treating as admitted.
-- No production call site was found passing `liveInputRuntime:` into `JobDeckHost` at the last check (`MaelstromCli.cs`, `MaelstromTrayHost.cs`, `ProgramHarnessRouter.cs`). Re-check at current HEAD.
-- Four commits lacked `Local-Gate:` stamps at the last audit: `b75d020a`, `32ca640f`, `ba2324a6`, `e8f18cd3`.
-- `.github/workflows/ci.yml` did not run `local_gate.py --audit` at the last check.
-- Replay scorecard has no CI, CLI or gate hook.
-- C# and Rust rollback models (`GameAdapterManifest` vs `VersionedBindingRegistry`) have not been checked for parity output.
+- `GameAdapterRegistry` and host adapter commands appear committed around `144c0234` and extended in `68d77a56`; confirm claim/release note before treating as admitted.
+- `ProgramHarnessRouter` (`--deck-host`) now accepts opt-in `--live-input` via `ResolveDeckHostLiveRuntime` (`0d8ba5b4`, fail-closed without active `GameInputLease`); `MaelstromCli.cs` and `MaelstromTrayHost.cs` remain `Observe`-only (`liveInputRuntime: null`).
+- Four historical commits lacked `Local-Gate:` stamps at the last audit: `b75d020a`, `32ca640f`, `ba2324a6`, `e8f18cd3`.
+- `.github/workflows/ci.yml` runs `local_gate.py --audit` (advisory) and `replay_scorecard.py` baseline gate (`0d8ba5b4`).
+- C# (`GameAdapterManifest`) and Rust (`VersionedBindingRegistry`) rollback models share matching unit-test cases (`CrossEnvironmentAdapterTests.cs` vs `mimicry.rs`).
 
 ## C. Proposal register
 
@@ -623,11 +624,11 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 
 ## F. Open decisions for owner / coordinator
 
-1. Approve or reject `discrete_pid` 0.3.0 and `optical-flow-lk` 0.6.0 as dependencies. Both are MIT and compatible with the pinned Rust 1.100.0 toolchain, but neither is in the workspace today.
+1. `discrete_pid` 0.3.0 and `optical-flow-lk` 0.6.0 are approved and integrated (`f4ede388`); Wave 4 external neural crates/weights (`Burn`, `ort`/`RF-DETR`, `OxiZ`, Operator SLM) remain gated on approval.
 2. Decide whether `PROP-WATCHDOG-01` amends `JobCardSpec` in place or introduces a versioned companion schema with C#/Python parity.
-3. Name the workstream owner and evidence gate for the replay scorecard hook.
+3. Name the workstream owner and evidence gate for live replay scorecard thresholds beyond the CI baseline fixture.
 4. Decide whether the VLM provider runs locally, on the LAN box, or stays research-only.
-5. Confirm which of the section B items have moved since HEAD `3d143e5f`.
+5. Remaining offline/live boundary: all offline gates pass at `f4ede388`; live qualification (`WinSta0\Default`) remains outside headless agent execution.
 
 ## G. Next audit
 
