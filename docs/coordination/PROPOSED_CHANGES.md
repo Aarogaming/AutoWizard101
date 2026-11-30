@@ -1,6 +1,6 @@
 # Proposed Maelstrom changes — running register
 
-This is a living document, not a plan, a claim, an approval or a build order. Snapshot: shared checkout `F:/Modlists/AutoWizard101`, HEAD `91979bbd`, 2026-11-30. Maintained under `CORE-PROPOSAL-REGISTER-01`.
+This is a living document, not a plan, a claim, an approval or a build order. Snapshot: shared checkout `F:/Modlists/AutoWizard101`, HEAD `91979bbd`, 2026-11-30. Maintained under `CORE-PROPOSAL-REGISTER-01`. Post-review append at HEAD `1eb2e347` under `CORE-PROPOSAL-REGISTER-02`; both snapshots are preserved because another lane expanded the register between them.
 
 New production dependencies need owner approval. No proposal here grants permission to install, build, dispatch input, touch a game process or promote a learned output to authority.
 
@@ -116,9 +116,30 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Evidence gate: deterministic cursor-lock guard prevents camera spin on absolute-cursor fallback.
 - Status: implementing (`RelativeMouseDelta` + `SendInput` relative `MOUSEEVENTF_MOVE` + `dispatch_relative_look` landed in `91979bbd`; cursor-lock guard + steering wiring pending).
 
+**PROP-FNREQ-01 — typed function requests from cards to capabilities**
+- Layer: cards / routing. Extends `JobCardSpec` (`DataRequests` already exists), `MaelstromCapabilityRouter`, `CapabilityRequest`, and `GameAdapterSkeleton` `<game>.resolve-action`.
+- Intent: cards request a semantic function by name with explicit parameters, preconditions, a postcondition and a budget: `{ intent, params, preconditions, postcondition, budget }`. The router resolves a provider; the binding registry resolves the concrete trigger; the scheduler owns dispatch. Cards never name key codes or call input directly.
+- Evidence gate: offline replay shows a request resolving to exactly one provider, a rejected request when preconditions fail, and a receipt that does not claim an unverified outcome.
+- Duplication: related to `PROP-PLC-01` `GoalIntent`; do not create a second intent stack. Uses `PROP-FACTS-01` fact definitions for preconditions and `PROP-ACTUATION-01` for dispatch.
+- Status: proposed (post-C0 triage, not yet adopted into a wave).
+
+**PROP-CALLOUT-01 — typed callout bus for decoupled escalation**
+- Layer: events / control-flow. Extends `PROP-WATCHDOG-01`, `PROP-M2M-BUS-01`, and `PROP-NEURAL-VLM-01`.
+- Intent: define a semantic callout such as `escalation.request` carrying `{ cardId, reason, keyframeRef, validNextCardIds }`. Cards and watchdogs emit it; subscribers—overlay, recorder, replay scorecard or a VLM provider—consume it. No caller imports a specific subscriber.
+- Evidence gate: replay shows emit/subscribe decoupling, bounded subscriber failure, and deterministic fallback to a safe card on unknown ID or timeout.
+- Duplication: not a new transport; rides `PROP-M2M-BUS-01`. `PROP-NEURAL-VLM-01` becomes a subscriber, not an alternate watchdog contract.
+- Status: proposed (post-C0 triage, not yet adopted into a wave).
+
+**PROP-SKILLREG-01 — skill resolver registry**
+- Layer: adapter / registry. Extends `inherits_skills` parsing in `GameAdapterSkeleton.cs`, `GameAdapterManifest.cs`, and `crates/maelstrom-core/src/adapter_manifest.rs` (`resolve_inherited_skills`).
+- Intent: replace skill strings with registry entries mapping `skill.locomotion.wasd3d`, `skill.hud.ocr_prompts`, `skill.hud.bar_gauges`, `skill.ui.slot_grid` to concrete providers, with unknown skills failing closed.
+- Evidence gate: `adapter-inspect` resolves each declared skill to a provider; an unknown skill blocks qualification.
+- Duplication: **MERGE CANDIDATE / superseded_by `PROP-FACTS-01`** — that epic already owns inherited-skill resolution and typed fact definitions. Keep this ID only as the registry-mechanism note; do not build a second resolver.
+- Status: parked under `PROP-FACTS-01`.
+
 **PROP-ACTUATION-01 — bind a real DesktopInputRuntime in production**
 - Layer: actuation. Extends `JobDeckHost.cs` and CLI/tray harness entry points.
-- Intent: remove the remaining fail-closed gap by binding an explicit verified transport at production call sites, while preserving lease, focus, countdown, cleanup and takeover.
+- Intent: remove the remaining fail-closed gap by binding an explicit verified transport at production call sites, while preserving lease, focus, countdown, cleanup and takeover. This also covers the skeleton glue gaps found in the Minecraft attach review: `GameAdapterSkeleton.BuildJobRoutines` defaults to a no-op leaf executor, and `GameAdapterRegistry.Select` calls `AttachToHost` without a frame source, so generated decks and fact readers are inert until those two delegates are bound.
 - Evidence gate: offline receipt distinguishes simulated / rejected / dispatched / verified; no live claim without fresh owner scope.
 - Duplication: none; do not reimplement the scheduler or lease.
 - Status: proposed.
@@ -635,6 +656,9 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 | `PROP-COSTING-01` | `PROP-SPATIAL-01` | Consolidated in C0: dynamic edge impedance + pluggable spatial providers. |
 | `PROP-ORGANELLE-01` | `PROP-NEURAL-PERCEPT-01`, `PROP-NEURAL-POLICY-01`, `PROP-NEURAL-VLM-01`, `PROP-JEPA-01` | Consolidated in C0: single 5-Tier "Compiled Intelligence" ladder. |
 | `PROP-DISTILL-01` | `PROP-KNOWLEDGE-INGEST-01`, `PROP-FOUNDRY-01` | Consolidated in C0: unified offline distillation & `.wasm` Foundry pipeline. |
+| `PROP-FNREQ-01` | `PROP-PLC-01` `GoalIntent`, `PROP-FACTS-01`, `PROP-ACTUATION-01` | Card-facing request contract only; reuse the existing intent, fact and actuation layers. |
+| `PROP-CALLOUT-01` | `PROP-M2M-BUS-01`, `PROP-WATCHDOG-01`, `PROP-NEURAL-VLM-01` | Typed events on the existing bus; VLM is a subscriber, never an alternate watchdog. |
+| `PROP-SKILLREG-01` | `PROP-FACTS-01` (`resolve_inherited_skills`) | Duplicate: superseded by `PROP-FACTS-01`; keep only as registry-mechanism note. |
 
 ## E. Parked or rejected
 
@@ -643,6 +667,8 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 - **Gamepad-first control.** Parked: no provider exists; keyboard/mouse is the baseline.
 - **Hardware kill switch as a near-term feature.** Parked: software hard stop and lease release exist; capture readback can still stall.
 - **"Drop-in universal port" claims.** Parked until adapter contracts are admitted across games.
+- **A second raw key table inside each game adapter.** Rejected: archetype defaults plus per-game overrides belong in `PROP-KEYMAP-01`; adapters bind and verify intents, they do not duplicate the keyboard vocabulary.
+- **A separate skill resolver epic.** Parked/superseded by `PROP-FACTS-01`; see `PROP-SKILLREG-01`.
 - **Replacing `OperationScheduler`/`MaelstromDataHub` with `dora-rs` or `iceoryx2` middleware.** Parked: full IPC rewrite is unnecessary churn when `frame_ring.rs`, `MaelstromRustBridge`, and `JobDeckWire` already exist; adopt their *patterns* (golden `.drec`-style assertion replay and zero-copy ring discipline) instead.
 - **Heavy document-VLM OCR (`GLM-OCR`, `DeepSeek-OCR 2`, `olmOCR 2`, `Docling`, `Marker`) in live runtime.** Rejected for HUD crops: built for multi-column PDFs/LaTeX/handwriting and burn too much VRAM/latency; use classic `PP-OCRv5` (via Rust `ort`) + Windows OCR instead.
 - **External agent/research harnesses (`Agent S3`, `CUA`, `DeerFlow 2.0`, `deepagents`, `STORM`) as runtime backbones.** Rejected/parked: Maelstrom's `OperationScheduler` + `JobObjectGuard` + `GameInputLease` already own runtime execution; borrow only patterns (`OpenAdapt` demo-to-deck, `UFO²` hybrid UIA, `Local Deep Research` offline-only wiki prep).
@@ -654,6 +680,7 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 3. Name the workstream owner and evidence gate for live replay scorecard thresholds beyond the CI baseline fixture.
 4. Decide whether the VLM provider runs locally, on the LAN box, or stays research-only.
 5. Remaining offline/live boundary: all offline gates pass at `f4ede388`; live qualification (`WinSta0\Default`) remains outside headless agent execution.
+6. The three post-C0 entries (`PROP-FNREQ-01`, `PROP-CALLOUT-01`, `PROP-SKILLREG-01`) are not in the four-wave roadmap. Coordinator must decide whether to fold them into existing epics or schedule them; `PROP-SKILLREG-01` is already marked superseded.
 
 ## G. Next audit
 
