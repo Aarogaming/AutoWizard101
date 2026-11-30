@@ -2702,6 +2702,14 @@ pub struct ShadowComparisonReport {
     pub aligned_ratio: f64,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShadowDisagreementBookmark {
+    pub timestamp_ms: f64,
+    pub predicted_heading_rad: f64,
+    pub human_heading_rad: f64,
+    pub angular_error_deg: f64,
+}
+
 /// Zero-input observer comparing silent Maelstrom heading predictions against actual operator play.
 #[derive(Debug, Clone, Default)]
 pub struct ShadowObserver {
@@ -2756,6 +2764,21 @@ impl ShadowObserver {
             mean_agreement_cosine: mean_cos,
             aligned_ratio: aligned,
         }
+    }
+
+    /// Returns automatic replay bookmark timestamps wherever operator input diverged
+    /// from Maelstrom's silent prediction by more than `threshold_rad`.
+    pub fn disagreement_bookmarks(&self, threshold_rad: f64) -> Vec<ShadowDisagreementBookmark> {
+        self.samples
+            .iter()
+            .filter(|s| s.angular_error_rad > threshold_rad)
+            .map(|s| ShadowDisagreementBookmark {
+                timestamp_ms: s.timestamp_ms,
+                predicted_heading_rad: s.predicted_heading_rad,
+                human_heading_rad: s.human_heading_rad,
+                angular_error_deg: s.angular_error_rad.to_degrees(),
+            })
+            .collect()
     }
 }
 
