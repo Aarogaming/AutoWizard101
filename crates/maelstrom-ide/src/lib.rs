@@ -17,6 +17,7 @@ pub mod combat_queue_sequencer;
 pub mod duel_circle_painter;
 pub mod ladder_logic_inspector;
 pub mod spellbook_painter;
+pub mod studio_shell;
 pub use combat_queue_sequencer::{
     CombatActionReceipt, CombatExecutionAction, CombatQueueSequencer, DamageEstimator,
     PipCalculator, SchoolAffinity,
