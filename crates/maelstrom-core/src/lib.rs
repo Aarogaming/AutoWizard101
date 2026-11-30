@@ -16,7 +16,9 @@ pub mod ach_diagnosis;
 pub mod adapter_manifest;
 #[path = "../../../MaelstromNavigation/rust/core_behavior_tree.rs"]
 pub mod behavior_tree;
+pub mod belief_state;
 pub mod capability_token;
+pub mod causal_dag;
 pub mod classic_ml;
 pub mod combat_round;
 #[path = "../../../MaelstromNavigation/rust/core_costmap.rs"]
