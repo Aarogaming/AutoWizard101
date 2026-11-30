@@ -1,6 +1,6 @@
 # Proposed Maelstrom changes — running register
 
-This is a living document, not a plan, a claim, an approval or a build order. Snapshot: shared checkout `F:/Modlists/AutoWizard101`, HEAD `b368f752`, 2026-11-30. Maintained under `CORE-PROPOSAL-REGISTER-01`. Post-review append at HEAD `1eb2e347` under `CORE-PROPOSAL-REGISTER-02`; learning/state append at HEAD `7e092e6d` under `CORE-PROPOSAL-REGISTER-03`. All snapshots are preserved because other lanes expanded the register between them. Rust-canonical audit update at HEAD `f553fb94` under `CORE-RUST-FIRST-DOCS-01`: Rust is the canonical runtime target; C# WinForms, the C# named-pipe host, C# installer and Python workers are transitional shipped surfaces, not the target architecture.
+This is a living document, not a plan, a claim, an approval or a build order. Snapshot: shared checkout `F:/Modlists/AutoWizard101`, HEAD `b368f752`, 2026-11-30. Maintained under `CORE-PROPOSAL-REGISTER-01`. Post-review append at HEAD `1eb2e347` under `CORE-PROPOSAL-REGISTER-02`; learning/state append at HEAD `7e092e6d` under `CORE-PROPOSAL-REGISTER-03`. All snapshots are preserved because other lanes expanded the register between them. Rust-canonical audit update at HEAD `f553fb94` under `CORE-RUST-FIRST-DOCS-01`: Rust is the canonical runtime target; C# WinForms, the C# named-pipe host, C# installer and Python workers are transitional shipped surfaces, not the target architecture. Onboard/attach proposal append at HEAD `49035998` under `CORE-ONBOARD-PROPOSAL-01`.
 
 New production dependencies need owner approval. No proposal here grants permission to install, build, dispatch input, touch a game process or promote a learned output to authority.
 
@@ -593,6 +593,21 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Duplication: extends existing calibration/override files; overlaps `PROP-CAPTURE-01` only on HDR/pointer-lock guards.
 - Status: proposed (data/contract slice).
 
+**PROP-ONBOARD-ATTACH-01 — universal attach/onboard command and descriptor**
+- Layer: onboarding / host. Extends `crates/maelstrom-platform/src/runner_main.rs` (`--run-host --slug --hwnd`, `--serve-pipe`), `deck_pipe_server.rs` (`adapter-select`, `connect`, `capture-open`, `preflight-window`, `adapter-validate`, `evaluate-sensors`, `host-tick`), `PROP-UX-ONBOARD-01` Studio pane, and `PROP-AUTOFILL-RUST-01`.
+- Intent: replace today's multi-flag/command sequence with one attach descriptor and one command chain: discover/select adapter → verify target identity and build fingerprint → open WGC capture → evaluate typed facts from `hud-calib.json` → start synchronized demo recording → stop with `cleanup-verify`. Default `Observe` means zero input; `Play` requires a separate owner scope. Window discovery falls back to enumerated candidates matched against adapter identity rules, never a title guess.
+- Suggested shape: `--onboard --slug <id> [--hwnd <h>] [--process <name>] --mode Observe|Play --record <path> [--games-dir <dir>]`, plus pipe/MCP commands `onboard-start`, `onboard-status`, `onboard-stop`.
+- Evidence gate: one report records identity, fingerprint, sensor health, candidate bindings, unbound entities and replay result; no live actuation until a human promotes the candidates.
+- Duplication: composes existing commands; must not create a second host, recorder or controller. Overlaps `PROP-ATTACH-01` (identity gate), `PROP-UX-ONBOARD-01` (UI) and `PROP-AUTOFILL-RUST-01` (candidate generation).
+- Status: proposed; requires coordinator to assign a build slot.
+
+**PROP-DEMO-TRACE-BRIDGE-01 — one synchronized demo interchange format**
+- Layer: evidence / interchange. Extends `MaelstromSessionRecorder.cs`, `mimicry::GenericDemonstrationTrace`, `InputEvent`, `ObservationSnapshot`, and the Python envelope in `tools/skeleton_autofill.py`.
+- Intent: define one session record carrying frames, input events, typed facts and receipts under a single session ID. Bridge the C# `record-session` JSONL path into the Rust trace format; add side-channel fields for intents, observed entities, sensor specs and deck IDs without breaking the existing serde shape. The Python envelope becomes a parity fixture, not a second canonical format.
+- Evidence gate: a recorded session replays to the same observation/receipt sequence in C# and Rust, and `PROP-AUTOFILL-RUST-01` can consume it unchanged.
+- Duplication: related to `PROP-DISTILL-01` and `PROP-KNOWLEDGE-BIND-01`; reuse their recorders and knowledge index, do not add a third trace format.
+- Status: proposed; no code or build performed.
+
 ### C2 — Control and perception
 
 **PROP-STEER-01 — filtered discrete-time controller behind `SteeringCommand`**
@@ -714,6 +729,8 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 | `PROP-AUTOFILL-01` | `PROP-DISTILL-01`, `mimicry.rs` recorder | Generate `Candidate` skeleton JSON from existing traces; do not add a second recorder or learner. |
 | `PROP-KNOWLEDGE-BIND-01` | `PROP-KNOWLEDGE-INGEST-01`, `PROP-DISTILL-01`, `PROP-FACTS-01` | Runtime consumer of the compiled index; knowledge ingest and fact definitions stay upstream. |
 | `PROP-AUTOFILL-RUST-01` | `PROP-AUTOFILL-01` Python tool, `mimicry.rs`, `knowledge_index.rs` | Canonical Rust path; Python tool becomes parity oracle, not a second implementation. |
+| `PROP-ONBOARD-ATTACH-01` | `PROP-ATTACH-01`, `PROP-UX-ONBOARD-01`, `PROP-AUTOFILL-RUST-01` | One command chain over existing primitives; no second host, recorder or controller. |
+| `PROP-DEMO-TRACE-BRIDGE-01` | `PROP-DISTILL-01`, `PROP-KNOWLEDGE-BIND-01`, Python envelope | One canonical session record; Python format stays a parity fixture only. |
 | `PROP-UI-STATE-01` | `PROP-UI-TX-01`, `PROP-SENSOR-DEFAULT-01` | Vocabulary only; transaction execution and OCR/template readers remain separate. |
 | `PROP-AFFORDANCE-01` | `PROP-FNREQ-01`, `PROP-KNOWLEDGE-BIND-01`, `JobCardSpec` conditions | Relevance filter on existing requests; no second decision engine. |
 | `PROP-MENU-GRAPH-01` | `PROP-UI-TX-01`, `PROP-ADAPTER-01` extension block | Declarative graph consumed by the existing modal executor. |
@@ -743,6 +760,7 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 7. The six learning/state slices (`PROP-AUTOFILL-01`, `PROP-KNOWLEDGE-BIND-01`, `PROP-UI-STATE-01`, `PROP-AFFORDANCE-01`, `PROP-MENU-GRAPH-01`, `PROP-SETTINGS-01`) are data/contract proposals only. Decide whether they become new workstreams or are folded into `PROP-DISTILL-01`, `PROP-DRIVE-01`, `PROP-UI-TX-01` and `PROP-ADAPTER-01`. None grants automatic promotion of learned output to `Verified`.
 8. `PROP-AUTOFILL-RUST-01` is the canonical path after the Rust-canonical audit. Coordinator must assign a build slot and decide whether the Python tool remains a checked-in parity oracle or is retired after Rust parity passes.
 9. Coordinator-owned drift recorded in `docs/RUST_FIRST_AUTOFILL_DIRECTION.md` still needs separate edits: stale C#/Python framing in `PRODUCT.md`, `INDEX.md`, `ADR_MAELSTROM_INDEPENDENT.md` and `RUST-PORT-AUDIT-30.md`, the 55-vs-61 command count, advisory CI gate audit, and four unstamped commits.
+10. The universal onboard flow (`PROP-ONBOARD-ATTACH-01`) and demo interchange (`PROP-DEMO-TRACE-BRIDGE-01`) are proposals only. Decide whether they become one workstream or are folded into `PROP-ATTACH-01` and `PROP-DISTILL-01`, and confirm that no `Play` onboarding occurs without fresh owner scope.
 
 ## G. Next audit
 

@@ -8269,6 +8269,32 @@
         "docs/coordination/results/CORE-RUST-FIRST-DOCS-01.md"
       ],
       "notes": "Documentation-only update after three read-only audits at HEAD 18a9dd80/f553fb94: record Rust as the canonical runtime target with C#/Python as transitional shipped surfaces, and specify the Rust-native autofill/knowledge-binding direction using existing core/platform types. No builds, code or live actions."
+    },
+    {
+      "task_id": "CORE-ADAPTER-QUAL-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "local-agent",
+      "state": "active",
+      "owned_paths": [
+        "crates/maelstrom-platform/src/adapter_sensors.rs",
+        "crates/maelstrom-platform/src/deck_pipe_server.rs",
+        "docs/coordination/tasks/CORE-ADAPTER-QUAL-01.md",
+        "docs/coordination/results/CORE-ADAPTER-QUAL-01.md"
+      ],
+      "notes": "Offline adapter qualification slice: add Rust hud-calib ROI scale resolution (minecraft-gui, height-ratio, fit-aspect) and wire it into evaluate-sensors. No fingerprint fabrication, no live attach, no new dependencies."
+    },
+    {
+      "task_id": "CORE-ONBOARD-PROPOSAL-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "local-agent",
+      "state": "released",
+      "release_note": "Documentation-only append at HEAD snapshot 49035998. Local gate staged snapshot exit code 0 for board, claims, response and encoding checks; see docs/coordination/results/CORE-ONBOARD-PROPOSAL-01.md. No builds or live window attach.",
+      "owned_paths": [
+        "docs/coordination/PROPOSED_CHANGES.md",
+        "docs/coordination/tasks/CORE-ONBOARD-PROPOSAL-01.md",
+        "docs/coordination/results/CORE-ONBOARD-PROPOSAL-01.md"
+      ],
+      "notes": "Append PROP-ONBOARD-ATTACH-01 and PROP-DEMO-TRACE-BRIDGE-01 to the register with duplication links. Documentation only; no code, build or live attach."
     }
   ]
 }
