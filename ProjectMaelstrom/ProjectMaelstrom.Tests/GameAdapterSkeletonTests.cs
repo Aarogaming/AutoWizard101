@@ -159,5 +159,10 @@ public sealed class GameAdapterSkeletonTests
         var dodgeScaled = dodgeArena.ResolvePixelRect(960, 1440);
         Assert.Equal(800, dodgeScaled.Width);
         Assert.Equal(600, dodgeScaled.Height);
+
+        Assert.Equal("3d-action", mc.Archetype);
+        Assert.Equal("0.1.0", mc.EngineCompat);
+        Assert.Equal(ReversibilityTier.Reversible, mc.DefaultReversibility);
+        Assert.Contains("delete", mc.KeepOutSemantics);
     }
 }

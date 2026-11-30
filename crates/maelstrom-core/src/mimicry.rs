@@ -268,6 +268,8 @@ impl BindingDiscoveryEngine {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BindingStatus {
+    Unbound,
+    Provisional,
     Candidate,
     Verified,
     RolledBack,

@@ -18,11 +18,24 @@ _ALLOWED_TOP_KEYS = {
     "schema_version",
     "game_id",
     "pack_revision",
+    "archetype",
+    "engine_compat",
+    "game_build_fingerprint",
+    "default_reversibility",
+    "keep_out_semantics",
     "inherits_skills",
     "provides_data",
     "requires_functions",
     "skeleton_slots",
 }
+_ALLOWED_ARCHETYPES = {
+    "3d-action",
+    "macro-ui",
+    "turn-based",
+    "desktop",
+    "browser-portal",
+}
+_ALLOWED_REVERSIBILITY = {"Reversible", "Costly", "Irreversible"}
 _ALLOWED_SENSOR_KINDS = {
     "ocr_region",
     "bar_gauge",
@@ -30,7 +43,7 @@ _ALLOWED_SENSOR_KINDS = {
     "audio_cue",
     "adapter_hook",
 }
-_ALLOWED_STATUSES = {"Candidate", "Verified", "RolledBack"}
+_ALLOWED_STATUSES = {"Unbound", "Provisional", "Candidate", "Verified", "RolledBack"}
 
 
 class ManifestError(ValueError):
@@ -57,6 +70,27 @@ def validate_manifest(data: object) -> dict:
     pack_rev = data.get("pack_revision")
     if not isinstance(pack_rev, str) or not pack_rev.strip():
         raise ManifestError("pack_revision must be a non-empty string")
+
+    archetype = data.get("archetype")
+    if archetype is not None and (
+        not isinstance(archetype, str) or archetype not in _ALLOWED_ARCHETYPES
+    ):
+        raise ManifestError(f"unsupported archetype '{archetype}'")
+
+    for opt_key in ("engine_compat", "game_build_fingerprint"):
+        opt_val = data.get(opt_key)
+        if opt_val is not None and (not isinstance(opt_val, str) or not opt_val.strip()):
+            raise ManifestError(f"{opt_key} must be a non-empty string when present")
+
+    default_rev = data.get("default_reversibility", "Reversible")
+    if not isinstance(default_rev, str) or default_rev not in _ALLOWED_REVERSIBILITY:
+        raise ManifestError(f"invalid default_reversibility '{default_rev}'")
+
+    keep_outs = data.get("keep_out_semantics", [])
+    if not isinstance(keep_outs, list) or any(
+        not isinstance(k, str) or not k.strip() for k in keep_outs
+    ):
+        raise ManifestError("keep_out_semantics must be a list of non-empty strings")
 
     skills = data.get("inherits_skills", [])
     if not isinstance(skills, list) or any(
@@ -102,6 +136,11 @@ def validate_manifest(data: object) -> dict:
             raise ManifestError(
                 f"requires_functions '{intent}' invalid status '{status}'"
             )
+        rev_tier = binding.get("reversibility", "Reversible")
+        if not isinstance(rev_tier, str) or rev_tier not in _ALLOWED_REVERSIBILITY:
+            raise ManifestError(
+                f"requires_functions '{intent}' invalid reversibility '{rev_tier}'"
+            )
 
     slots = data.get("skeleton_slots", {})
     if not isinstance(slots, dict):
@@ -117,6 +156,11 @@ def validate_manifest(data: object) -> dict:
             raise ManifestError(f"skeleton_slots '{slot_name}' missing slot_kind")
         if slot.get("status") not in _ALLOWED_STATUSES:
             raise ManifestError(f"skeleton_slots '{slot_name}' invalid status")
+        slot_rev = slot.get("reversibility", "Reversible")
+        if not isinstance(slot_rev, str) or slot_rev not in _ALLOWED_REVERSIBILITY:
+            raise ManifestError(
+                f"skeleton_slots '{slot_name}' invalid reversibility '{slot_rev}'"
+            )
 
     return data
 

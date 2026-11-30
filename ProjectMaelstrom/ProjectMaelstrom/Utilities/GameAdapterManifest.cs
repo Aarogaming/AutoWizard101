@@ -2,9 +2,18 @@ namespace ProjectMaelstrom.Utilities;
 
 internal enum AdapterBindingStatus
 {
+    Unbound,
+    Provisional,
     Candidate,
     Verified,
     RolledBack,
+}
+
+internal enum ReversibilityTier
+{
+    Reversible,
+    Costly,
+    Irreversible,
 }
 
 internal sealed record AdapterControlBinding(

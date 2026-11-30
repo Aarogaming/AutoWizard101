@@ -2,6 +2,16 @@
   "schema_version": 1,
   "game_id": "minecraft",
   "pack_revision": "mc-starter-v0.2.0",
+  "archetype": "3d-action",
+  "engine_compat": "0.1.0",
+  "game_build_fingerprint": "auto",
+  "default_reversibility": "Reversible",
+  "keep_out_semantics": [
+    "delete",
+    "purchase",
+    "exit_game",
+    "overwrite_save"
+  ],
   "inherits_skills": [
     "skill.locomotion.wasd3d",
     "skill.hud.ocr_prompts",

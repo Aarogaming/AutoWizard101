@@ -133,6 +133,48 @@ class AdapterManifestTests(unittest.TestCase):
                 "Verified", reloaded["requires_functions"]["Jump"]["status"]
             )
 
+    def test_five_block_fields_and_minecraft_manifest_parity(self):
+        mc_path = Path(__file__).resolve().parents[2] / "games" / "minecraft" / "manifest.json"
+        mc = load_manifest(mc_path)
+        self.assertEqual("3d-action", mc["archetype"])
+        self.assertEqual("0.1.0", mc["engine_compat"])
+        self.assertEqual("Reversible", mc["default_reversibility"])
+        self.assertIn("delete", mc["keep_out_semantics"])
+
+        unbound = validate_manifest(
+            {
+                "schema_version": 1,
+                "game_id": "skyrim-se",
+                "pack_revision": "skyrim-v0.1.0",
+                "archetype": "3d-action",
+                "default_reversibility": "Costly",
+                "keep_out_semantics": ["delete", "overwrite_save"],
+                "skeleton_slots": {
+                    "DropItem": {
+                        "slot_kind": "control_binding",
+                        "status": "Unbound",
+                        "active_revision": 1,
+                        "reversibility": "Irreversible",
+                    },
+                    "QuickSave": {
+                        "slot_kind": "control_binding",
+                        "status": "Provisional",
+                        "active_revision": 1,
+                    },
+                },
+            }
+        )
+        self.assertEqual("Unbound", unbound["skeleton_slots"]["DropItem"]["status"])
+        with self.assertRaises(ManifestError):
+            validate_manifest(
+                {
+                    "schema_version": 1,
+                    "game_id": "bad",
+                    "pack_revision": "1",
+                    "archetype": "invalid-genre",
+                }
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

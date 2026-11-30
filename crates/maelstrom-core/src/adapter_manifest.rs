@@ -13,26 +13,45 @@ use serde::{Deserialize, Serialize};
 use crate::mimicry::{BindingStatus, BindingTrigger};
 use crate::ontology::ProvenanceOrigin;
 
+/// Safety reversibility tier enforced before any card or slot can actuate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ReversibilityTier {
+    #[default]
+    Reversible,
+    Costly,
+    Irreversible,
+}
+
 /// How an adapter supplies a typed semantic fact into Maelstrom's DataHub.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SensorBinding {
     OcrRegion {
         roi_key: String,
+        #[serde(default)]
+        phases: Vec<String>,
     },
     BarGauge {
         roi_key: String,
         orientation: String,
+        #[serde(default)]
+        phases: Vec<String>,
     },
     TemplateMatch {
         template_id: String,
         min_confidence: f64,
+        #[serde(default)]
+        phases: Vec<String>,
     },
     AudioCue {
         cue_id: String,
+        #[serde(default)]
+        phases: Vec<String>,
     },
     AdapterHook {
         provider_id: String,
+        #[serde(default)]
+        phases: Vec<String>,
     },
 }
 
@@ -43,6 +62,8 @@ pub struct FunctionBinding {
     pub revision: u32,
     pub status: BindingStatus,
     pub provenance: ProvenanceOrigin,
+    #[serde(default)]
+    pub reversibility: ReversibilityTier,
     #[serde(default)]
     pub dependent_cards: Vec<String>,
 }
@@ -69,6 +90,8 @@ pub struct SkeletonSlotState {
     pub last_known_good_trigger: Option<BindingTrigger>,
     pub provenance: ProvenanceOrigin,
     #[serde(default)]
+    pub reversibility: ReversibilityTier,
+    #[serde(default)]
     pub failed_observations: Vec<FailedSlotObservation>,
     #[serde(default)]
     pub dependent_cards: Vec<String>,
@@ -81,6 +104,16 @@ pub struct AdapterManifest {
     pub schema_version: u32,
     pub game_id: String,
     pub pack_revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archetype: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_compat: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_build_fingerprint: Option<String>,
+    #[serde(default)]
+    pub default_reversibility: ReversibilityTier,
+    #[serde(default)]
+    pub keep_out_semantics: Vec<String>,
     #[serde(default)]
     pub inherits_skills: Vec<String>,
     #[serde(default)]
@@ -130,6 +163,35 @@ impl AdapterManifest {
         }
         if self.pack_revision.trim().is_empty() {
             return Err(ManifestError::Invalid("pack_revision must be non-empty".into()));
+        }
+        if let Some(arch) = &self.archetype {
+            if !matches!(
+                arch.as_str(),
+                "3d-action" | "macro-ui" | "turn-based" | "desktop" | "browser-portal"
+            ) {
+                return Err(ManifestError::Invalid(format!(
+                    "unsupported archetype '{arch}'"
+                )));
+            }
+        }
+        if let Some(compat) = &self.engine_compat {
+            if compat.trim().is_empty() {
+                return Err(ManifestError::Invalid("engine_compat cannot be blank".into()));
+            }
+        }
+        if let Some(fp) = &self.game_build_fingerprint {
+            if fp.trim().is_empty() {
+                return Err(ManifestError::Invalid(
+                    "game_build_fingerprint cannot be blank".into(),
+                ));
+            }
+        }
+        for label in &self.keep_out_semantics {
+            if label.trim().is_empty() {
+                return Err(ManifestError::Invalid(
+                    "keep_out_semantics cannot contain blank entries".into(),
+                ));
+            }
         }
         for skill in &self.inherits_skills {
             if skill.trim().is_empty() {
@@ -182,6 +244,7 @@ impl AdapterManifest {
                     revision: slot.active_revision,
                     status: BindingStatus::Verified,
                     provenance: slot.provenance,
+                    reversibility: slot.reversibility,
                     dependent_cards: slot.dependent_cards.clone(),
                 },
             );
@@ -216,6 +279,7 @@ impl AdapterManifest {
                     revision: lkg_rev,
                     status: BindingStatus::Verified,
                     provenance: slot.provenance,
+                    reversibility: slot.reversibility,
                     dependent_cards: slot.dependent_cards.clone(),
                 },
             );

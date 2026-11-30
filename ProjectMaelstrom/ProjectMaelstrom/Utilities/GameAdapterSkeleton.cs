@@ -37,6 +37,11 @@ internal sealed class GameAdapterSkeleton
     internal string GameDirectory { get; }
     internal string GameId { get; }
     internal string PackRevision { get; }
+    internal string? Archetype { get; }
+    internal string? EngineCompat { get; }
+    internal string? GameBuildFingerprint { get; }
+    internal ReversibilityTier DefaultReversibility { get; }
+    internal IReadOnlyList<string> KeepOutSemantics { get; }
     internal GameAdapterManifest Manifest { get; }
     internal IReadOnlyDictionary<string, RectangleF> Rois => _rois;
     internal IReadOnlyDictionary<string, MaelstromRoiSpec> RoiSpecs => _roiSpecs;
@@ -47,6 +52,11 @@ internal sealed class GameAdapterSkeleton
         string gameDirectory,
         string gameId,
         string packRevision,
+        string? archetype,
+        string? engineCompat,
+        string? gameBuildFingerprint,
+        ReversibilityTier defaultReversibility,
+        IReadOnlyList<string> keepOutSemantics,
         GameAdapterManifest manifest,
         JsonObject manifestJson,
         JsonObject hudCalibJson)
@@ -54,6 +64,11 @@ internal sealed class GameAdapterSkeleton
         GameDirectory = gameDirectory;
         GameId = gameId;
         PackRevision = packRevision;
+        Archetype = archetype;
+        EngineCompat = engineCompat;
+        GameBuildFingerprint = gameBuildFingerprint;
+        DefaultReversibility = defaultReversibility;
+        KeepOutSemantics = keepOutSemantics;
         Manifest = manifest;
         _manifestJson = manifestJson;
         _hudCalibJson = hudCalibJson;
@@ -81,6 +96,26 @@ internal sealed class GameAdapterSkeleton
             ?? throw new InvalidDataException("manifest.json missing game_id.");
         string packRev = manifestJson["pack_revision"]?.GetValue<string>()
             ?? throw new InvalidDataException("manifest.json missing pack_revision.");
+        string? archetype = manifestJson["archetype"]?.GetValue<string>();
+        if (archetype is not null && archetype is not ("3d-action" or "macro-ui" or "turn-based" or "desktop" or "browser-portal"))
+            throw new InvalidDataException($"manifest.json unsupported archetype '{archetype}'.");
+        string? engineCompat = manifestJson["engine_compat"]?.GetValue<string>();
+        string? buildFingerprint = manifestJson["game_build_fingerprint"]?.GetValue<string>();
+        ReversibilityTier defaultRev = ReversibilityTier.Reversible;
+        if (manifestJson["default_reversibility"]?.GetValue<string>() is { } rawRev &&
+            !Enum.TryParse(rawRev, ignoreCase: false, out defaultRev))
+        {
+            throw new InvalidDataException($"manifest.json invalid default_reversibility '{rawRev}'.");
+        }
+        var keepOuts = new List<string>();
+        if (manifestJson["keep_out_semantics"] is JsonArray koArr)
+        {
+            foreach (var item in koArr)
+            {
+                if (item?.GetValue<string>() is { Length: > 0 } k)
+                    keepOuts.Add(k);
+            }
+        }
 
         var skills = new List<string>();
         if (manifestJson["inherits_skills"] is JsonArray skillArr)
@@ -96,7 +131,18 @@ internal sealed class GameAdapterSkeleton
             gameId,
             skills,
             new Dictionary<string, Func<string>>(StringComparer.Ordinal));
-        var skeleton = new GameAdapterSkeleton(dir, gameId, packRev, manifest, manifestJson, hudCalibJson);
+        var skeleton = new GameAdapterSkeleton(
+            dir,
+            gameId,
+            packRev,
+            archetype,
+            engineCompat,
+            buildFingerprint,
+            defaultRev,
+            keepOuts,
+            manifest,
+            manifestJson,
+            hudCalibJson);
 
         skeleton.ParseHudCalib(hudCalibJson);
         skeleton.ParseSensors(manifestJson);
