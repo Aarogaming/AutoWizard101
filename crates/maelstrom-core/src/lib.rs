@@ -31,6 +31,7 @@ pub mod decision_record;
 pub mod dispatch_supervisor;
 pub mod durable_scheduler;
 pub mod goap;
+pub mod intelligence_ladder;
 #[cfg(feature = "std")]
 pub mod ipc_bus;
 pub mod kinematics;
