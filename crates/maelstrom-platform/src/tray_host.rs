@@ -67,6 +67,7 @@ impl Win32TrayIcon {
             szTip: encode_tray_tooltip_utf16(status.tooltip()),
             ..Default::default()
         };
+        // SAFETY: `NOTIFYICONDATAW` has exact `cbSize` and null-terminated `szTip` (128 UTF-16 units); `hwnd != 0`.
         if !unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool() {
             return Err("Shell_NotifyIconW(NIM_ADD) failed".into());
         }
@@ -89,6 +90,7 @@ impl Win32TrayIcon {
             szTip: encode_tray_tooltip_utf16(status.tooltip()),
             ..Default::default()
         };
+        // SAFETY: `NOTIFYICONDATAW` has exact `cbSize` and valid registered `(hwnd, uid)` pair.
         if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool() {
             return Err("Shell_NotifyIconW(NIM_MODIFY) failed".into());
         }

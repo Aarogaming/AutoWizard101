@@ -24,6 +24,7 @@ pub mod host_telemetry;
 pub mod input_lease;
 pub mod keybind_import;
 pub mod knowledge_db;
+pub mod leaf_executor;
 pub mod ll_input_hooks;
 pub mod mcp_host;
 pub mod operation_scheduler;

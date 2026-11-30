@@ -282,12 +282,14 @@ impl WasapiLoopbackPump {
                     CoInitializeEx, CoUninitialize, BLOB, COINIT_MULTITHREADED,
                 };
 
+                // SAFETY: Dedicated worker thread enters COM MTA once and balances with CoUninitialize on exit.
                 let co_hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
                 let co_init_ok = co_hr.is_ok();
 
                 let setup = (|| -> Result<(IAudioClient, IAudioCaptureClient, u16, u16), String> {
                     let mut params = build_activation_params(cfg)?;
                     let mut pv = PROPVARIANT::default();
+                    // SAFETY: `params` outlives `ActivateAudioInterfaceAsync` (blocks until `act_rx` resolves).
                     unsafe {
                         // VT_BLOB = 65
                         (*pv.Anonymous.Anonymous).vt = windows::Win32::System::Variant::VT_BLOB;
@@ -299,6 +301,7 @@ impl WasapiLoopbackPump {
                     let (act_tx, act_rx) = std::sync::mpsc::channel();
                     let handler: IActivateAudioInterfaceCompletionHandler =
                         LoopbackCompletionHandler::into_interface(act_tx);
+                    // SAFETY: `pv` and `handler` are valid COM/PROPVARIANT inputs for `VAD\Process_Loopback`.
                     let _op = unsafe {
                         ActivateAudioInterfaceAsync(
                             w!("VAD\\Process_Loopback"),
@@ -313,24 +316,27 @@ impl WasapiLoopbackPump {
                         .recv_timeout(std::time::Duration::from_secs(3))
                         .map_err(|e| format!("WASAPI activation timeout: {e}"))??;
 
-                    // Request standard 16kHz/48kHz IEEE float or device mix format.
+                    // Request device mix format and free the COM-allocated WAVEFORMATEX via CoTaskMemFree.
+                    // SAFETY: `fmt_ptr` is non-null on `Ok` and freed once after `Initialize`.
                     let fmt_ptr = unsafe { client.GetMixFormat() }
                         .map_err(|e| format!("GetMixFormat: {e}"))?;
                     let fmt: WAVEFORMATEX = unsafe { *fmt_ptr };
                     let channels = fmt.nChannels.max(1);
                     let bits = fmt.wBitsPerSample;
 
+                    // SAFETY: `fmt_ptr` is valid; 10_000_000 = 1s ring in 100ns Win32 REFERENCE_TIME units.
                     unsafe {
                         client.Initialize(
                             AUDCLNT_SHAREMODE_SHARED,
                             AUDCLNT_STREAMFLAGS_LOOPBACK,
-                            10_000_000, // 1s buffer in 100ns units
+                            10_000_000,
                             0,
                             fmt_ptr,
                             None,
                         )
                     }
                     .map_err(|e| format!("IAudioClient::Initialize: {e}"))?;
+                    // SAFETY: `fmt_ptr` was allocated by `GetMixFormat` and is no longer dereferenced.
                     unsafe {
                         windows::Win32::System::Com::CoTaskMemFree(Some(fmt_ptr as *const _));
                     }
