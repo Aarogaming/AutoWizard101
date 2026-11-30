@@ -341,16 +341,29 @@ impl MaelstromMcpServer {
             return serde_json::json!({ "error": "manifest.json not found", "slug": slug }).to_string();
         };
         match AdapterManifest::from_json(&raw) {
-            Ok(m) => serde_json::json!({
-                "game_id": m.game_id,
-                "pack_revision": m.pack_revision,
-                "archetype": m.archetype,
-                "default_reversibility": format!("{:?}", m.default_reversibility),
-                "keep_out_semantics": m.keep_out_semantics,
-                "sensor_count": m.provides_data.len(),
-                "slot_count": m.skeleton_slots.len(),
-            })
-            .to_string(),
+            Ok(m) => {
+                let resolved_skills =
+                    maelstrom_core::adapter_manifest::resolve_inherited_skills(&m.inherits_skills);
+                let fact_definitions = m.build_fact_definitions();
+                let default_keymap_count =
+                    maelstrom_core::adapter_manifest::archetype_default_keymap(
+                        m.archetype.as_deref().unwrap_or(""),
+                    )
+                    .len();
+                serde_json::json!({
+                    "game_id": m.game_id,
+                    "pack_revision": m.pack_revision,
+                    "archetype": m.archetype,
+                    "default_reversibility": format!("{:?}", m.default_reversibility),
+                    "keep_out_semantics": m.keep_out_semantics,
+                    "sensor_count": m.provides_data.len(),
+                    "slot_count": m.skeleton_slots.len(),
+                    "resolved_skills": resolved_skills,
+                    "fact_definitions": fact_definitions,
+                    "default_keymap_count": default_keymap_count,
+                })
+                .to_string()
+            }
             Err(e) => serde_json::json!({ "error": format!("{e:?}") }).to_string(),
         }
     }

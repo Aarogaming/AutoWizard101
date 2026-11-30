@@ -637,6 +637,41 @@ impl FailSafeInputActuator {
         self.dispatch_event(hwnd, event)
     }
 
+    /// Resolves a `Verified` function binding from `AdapterManifest` and dispatches a bounded
+    /// press+release pulse under `lease`. Fails closed on missing/unverified bindings.
+    pub fn dispatch_verified_manifest_action(
+        &self,
+        manifest: &maelstrom_core::adapter_manifest::AdapterManifest,
+        action_id: &str,
+        hwnd: u64,
+        lease: &InputLeaseToken,
+        now_ms: u64,
+    ) -> Result<(), PlatformError> {
+        use maelstrom_core::mimicry::{BindingStatus, BindingTrigger};
+
+        let binding = manifest
+            .requires_functions
+            .get(action_id)
+            .ok_or_else(|| PlatformError::AccessDenied(format!("Missing binding '{action_id}'")))?;
+        if binding.status != BindingStatus::Verified {
+            return Err(PlatformError::AccessDenied(format!(
+                "Binding '{action_id}' is {:?}, not Verified",
+                binding.status
+            )));
+        }
+        match binding.trigger {
+            BindingTrigger::Key(vk) => {
+                self.dispatch_with_lease(hwnd, &InputEvent::KeyDown { key_code: vk }, lease, now_ms)?;
+                self.dispatch_with_lease(hwnd, &InputEvent::KeyUp { key_code: vk }, lease, now_ms)
+            }
+            BindingTrigger::MouseButton(btn) => {
+                let button = btn.saturating_sub(1);
+                self.dispatch_with_lease(hwnd, &InputEvent::MouseDown { button }, lease, now_ms)?;
+                self.dispatch_with_lease(hwnd, &InputEvent::MouseUp { button }, lease, now_ms)
+            }
+        }
+    }
+
     /// Dispatches a batch of events sequentially.
     ///
     /// Halts and executes `release_all_held` immediately upon the first failure.
@@ -1079,5 +1114,34 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(leaked.neutralizer_releases(), vec![0x12, 0x11]);
+    }
+
+    #[test]
+    fn test_dispatch_verified_manifest_action_enforces_verified_status_and_lease() {
+        let mock = Arc::new(MockRawBackend::default());
+        let actuator =
+            FailSafeInputActuator::new_with_backend(mock.clone(), SafeActuatorConfig::default());
+        let lease = InputLeaseToken::acquire(1, "rust-host", 0, 1000);
+        let manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(
+            r#"{
+                "schema_version": 1,
+                "game_id": "minecraft",
+                "pack_revision": "0.2.0",
+                "requires_functions": {
+                    "MoveForward": { "trigger": { "Key": 87 }, "revision": 1, "status": "Verified", "provenance": "ManualSeed" },
+                    "Attack": { "trigger": { "MouseButton": 1 }, "revision": 1, "status": "Candidate", "provenance": "ManualSeed" }
+                }
+            }"#,
+        )
+        .unwrap();
+
+        assert!(actuator
+            .dispatch_verified_manifest_action(&manifest, "Attack", 0x1001, &lease, 100)
+            .is_err());
+        actuator
+            .dispatch_verified_manifest_action(&manifest, "MoveForward", 0x1001, &lease, 100)
+            .expect("verified MoveForward dispatches");
+        assert_eq!(mock.recorded_events().len(), 2);
+        assert!(actuator.is_clean());
     }
 }

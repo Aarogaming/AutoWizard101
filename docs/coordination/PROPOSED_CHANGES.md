@@ -91,6 +91,30 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Duplication: overlaps `PROP-WATCHDOG-01` only in schema-version handling; do not merge.
 - Status: audited; partially built.
 
+**PROP-ATTACH-01 — target identity & pinned build fingerprint for non-W101 adapters**
+- Layer: adapter / platform. Extends `crates/maelstrom-platform/src/client_probe.rs` & `games/minecraft/manifest.json`.
+- Intent: replace `game_build_fingerprint: "auto"` with a pinned executable/edition fingerprint, window predicate, SHA-256 digest, and freshness check before any live qualification (`W101` exception does not cover Minecraft).
+- Evidence gate: `AdapterManifest` refuses live qualification when `game_build_fingerprint` is `"auto"` or unverified.
+- Status: proposed.
+
+**PROP-FACTS-01 — adapter-supplied fact catalog & inherited skill resolver**
+- Layer: adapter / core. Extends `crates/maelstrom-core/src/adapter_manifest.rs` (`build_fact_definitions`, `resolve_inherited_skills`) & `crates/maelstrom-platform/src/mcp_host.rs`.
+- Intent: map `inherits_skills` (`skill.locomotion.wasd3d`, `skill.hud.ocr_prompts`, `skill.hud.bar_gauges`, `skill.ui.slot_grid`) to concrete Rust providers and register adapter-supplied `provides_data` fact definitions (`vital.health_ratio`, `vital.hunger_ratio`, `hud.prompt_text`) without W101-only hardcoding.
+- Evidence gate: `inspect_workspace` returns resolved skill providers and typed fact definitions; unknown skills fail closed.
+- Status: implementing (Rust core/MCP implemented; live sensor wiring pending).
+
+**PROP-KEYMAP-01 — archetype default keymap & canonical token normalization**
+- Layer: adapter / actuation. Extends `crates/maelstrom-core/src/adapter_manifest.rs` (`normalize_input_token`, `archetype_default_keymap`) & `crates/maelstrom-platform/src/safe_input_actuator.rs` (`dispatch_verified_manifest_action`).
+- Intent: ship a complete `Candidate` default intent table for `3d-action` (`W/S/A/D`, `Space`, `LShift`, `LCtrl`, `Q`, `E`, `1..9`, `Esc`, `T`, mouse buttons) and normalize numeric tokens (`"87"` → `"W"`, `"2"` → `"MOUSE_RIGHT"`). Note: `games/minecraft/manifest.json` currently lists `Sprint` as `Key: 162` (`LCtrl`) and `Sneak` as `Key: 160` (`LShift`); keep both `Candidate` and verify against pinned edition before promotion.
+- Evidence gate: unit tests verify token normalization, 23-intent `3d-action` defaults, and fail-closed `Candidate` rejection on `dispatch_verified_manifest_action`.
+- Status: implementing (Rust core + actuator dispatch implemented; live edition verification pending).
+
+**PROP-LOOK-01 — relative-mouse `TurnCamera` intent**
+- Layer: actuation / steering. Extends `crates/maelstrom-core/src/adapter_manifest.rs` (`CanonicalInputTrigger::RelativeMouseDelta`) & `crates/maelstrom-platform/src/safe_input_actuator.rs`.
+- Intent: route `TurnCamera` intents through relative mouse delta (`SendInput` relative `MOUSEEVENTF_MOVE`) rather than A/D key pulses when pointer-lock is active.
+- Evidence gate: deterministic cursor-lock guard prevents camera spin on absolute-cursor fallback.
+- Status: proposed (schema enum added in `adapter_manifest.rs`).
+
 **PROP-ACTUATION-01 — bind a real DesktopInputRuntime in production**
 - Layer: actuation. Extends `JobDeckHost.cs` and CLI/tray harness entry points.
 - Intent: remove the remaining fail-closed gap by binding an explicit verified transport at production call sites, while preserving lease, focus, countdown, cleanup and takeover.

@@ -290,4 +290,167 @@ impl AdapterManifest {
         };
         Some((restored, slot.dependent_cards.clone()))
     }
+
+    /// Generates typed fact catalog definitions from `provides_data` (`PROP-FACTS-01`).
+    pub fn build_fact_definitions(&self) -> Vec<AdapterFactDefinition> {
+        self.provides_data
+            .iter()
+            .map(|(fact_id, sensor)| {
+                let (value_kind, source_kind) = match sensor {
+                    SensorBinding::BarGauge { .. } => ("ratio_f64", "bar_gauge"),
+                    SensorBinding::OcrRegion { .. } => ("text_string", "ocr_region"),
+                    SensorBinding::TemplateMatch { .. } => ("confidence_bool", "template_match"),
+                    SensorBinding::AudioCue { .. } => ("cue_event", "audio_cue"),
+                    SensorBinding::AdapterHook { .. } => ("structured_json", "adapter_hook"),
+                };
+                AdapterFactDefinition {
+                    fact_id: fact_id.clone(),
+                    game_id: self.game_id.clone(),
+                    value_kind,
+                    source_kind,
+                }
+            })
+            .collect()
+    }
+}
+
+/// Canonical game-neutral physical trigger (`PROP-KEYMAP-01` / `PROP-LOOK-01`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "token", rename_all = "snake_case")]
+pub enum CanonicalInputTrigger {
+    KeyName(&'static str),
+    MouseButton(&'static str),
+    RelativeMouseDelta,
+}
+
+/// Normalizes numeric VK/mouse tokens (e.g. `"87"`, `"2"`) or key names into canonical tokens.
+pub fn normalize_input_token(input_kind: &str, token: &str) -> Option<&'static str> {
+    let trimmed = token.trim();
+    if input_kind.eq_ignore_ascii_case("mouse") || input_kind.eq_ignore_ascii_case("MouseButton") {
+        return match trimmed.to_ascii_uppercase().as_str() {
+            "1" | "LEFT" | "MOUSE_LEFT" => Some("MOUSE_LEFT"),
+            "2" | "RIGHT" | "MOUSE_RIGHT" => Some("MOUSE_RIGHT"),
+            "3" | "MIDDLE" | "MOUSE_MIDDLE" => Some("MOUSE_MIDDLE"),
+            _ => None,
+        };
+    }
+    match trimmed.to_ascii_uppercase().as_str() {
+        "87" | "W" => Some("W"),
+        "83" | "S" => Some("S"),
+        "65" | "A" => Some("A"),
+        "68" | "D" => Some("D"),
+        "32" | "SPACE" => Some("SPACE"),
+        "160" | "16" | "LSHIFT" | "SHIFT" => Some("LSHIFT"),
+        "162" | "17" | "LCTRL" | "CTRL" => Some("LCTRL"),
+        "69" | "E" => Some("E"),
+        "81" | "Q" => Some("Q"),
+        "84" | "T" => Some("T"),
+        "27" | "ESC" | "ESCAPE" => Some("ESC"),
+        "49" | "1" => Some("1"),
+        "50" | "2" => Some("2"),
+        "51" | "3" => Some("3"),
+        "52" | "4" => Some("4"),
+        "53" | "5" => Some("5"),
+        "54" | "6" => Some("6"),
+        "55" | "7" => Some("7"),
+        "56" | "8" => Some("8"),
+        "57" | "9" => Some("9"),
+        _ => None,
+    }
+}
+
+/// Default archetype keymap (`Candidate` until verified by replay evidence, `PROP-KEYMAP-01`).
+pub fn archetype_default_keymap(archetype: &str) -> Vec<(&'static str, CanonicalInputTrigger)> {
+    if !archetype.eq_ignore_ascii_case("3d-action") {
+        return Vec::new();
+    }
+    alloc::vec![
+        ("MoveForward", CanonicalInputTrigger::KeyName("W")),
+        ("MoveBackward", CanonicalInputTrigger::KeyName("S")),
+        ("StrafeLeft", CanonicalInputTrigger::KeyName("A")),
+        ("StrafeRight", CanonicalInputTrigger::KeyName("D")),
+        ("TurnCamera", CanonicalInputTrigger::RelativeMouseDelta),
+        ("Jump", CanonicalInputTrigger::KeyName("SPACE")),
+        ("Sprint", CanonicalInputTrigger::KeyName("LSHIFT")),
+        ("Sneak", CanonicalInputTrigger::KeyName("LCTRL")),
+        ("Attack", CanonicalInputTrigger::MouseButton("MOUSE_LEFT")),
+        ("Interact", CanonicalInputTrigger::MouseButton("MOUSE_RIGHT")),
+        ("Drop", CanonicalInputTrigger::KeyName("Q")),
+        ("OpenInventory", CanonicalInputTrigger::KeyName("E")),
+        ("Hotbar1", CanonicalInputTrigger::KeyName("1")),
+        ("Hotbar2", CanonicalInputTrigger::KeyName("2")),
+        ("Hotbar3", CanonicalInputTrigger::KeyName("3")),
+        ("Hotbar4", CanonicalInputTrigger::KeyName("4")),
+        ("Hotbar5", CanonicalInputTrigger::KeyName("5")),
+        ("Hotbar6", CanonicalInputTrigger::KeyName("6")),
+        ("Hotbar7", CanonicalInputTrigger::KeyName("7")),
+        ("Hotbar8", CanonicalInputTrigger::KeyName("8")),
+        ("Hotbar9", CanonicalInputTrigger::KeyName("9")),
+        ("Pause", CanonicalInputTrigger::KeyName("ESC")),
+        ("Chat", CanonicalInputTrigger::KeyName("T")),
+    ]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ResolvedSkillProvider {
+    pub skill_id: String,
+    pub resolved: bool,
+    pub rust_provider: &'static str,
+}
+
+/// Maps `inherits_skills` entries to concrete Rust providers (`PROP-FACTS-01`).
+pub fn resolve_inherited_skills(skills: &[String]) -> Vec<ResolvedSkillProvider> {
+    skills
+        .iter()
+        .map(|s| {
+            let (resolved, provider) = match s.as_str() {
+                "skill.locomotion.wasd3d" => {
+                    (true, "maelstrom_platform::safe_input_actuator::SendInputScanCodeBackend")
+                }
+                "skill.hud.ocr_prompts" => (true, "maelstrom_platform::winrt_ocr::recognize_bgra_text"),
+                "skill.hud.bar_gauges" => (true, "maelstrom_core::signal_cv::HysteresisGate"),
+                "skill.ui.slot_grid" => (true, "maelstrom_reflex::capture_service::CaptureService"),
+                _ => (false, "unresolved"),
+            };
+            ResolvedSkillProvider {
+                skill_id: s.clone(),
+                resolved,
+                rust_provider: provider,
+            }
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AdapterFactDefinition {
+    pub fact_id: String,
+    pub game_id: String,
+    pub value_kind: &'static str,
+    pub source_kind: &'static str,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_tokens_resolves_skills_and_builds_3d_action_keymap() {
+        assert_eq!(normalize_input_token("key", "87"), Some("W"));
+        assert_eq!(normalize_input_token("MouseButton", "2"), Some("MOUSE_RIGHT"));
+        assert_eq!(normalize_input_token("key", "999"), None);
+
+        let keymap = archetype_default_keymap("3d-action");
+        assert!(keymap.len() >= 20);
+        assert!(keymap
+            .iter()
+            .any(|(intent, trig)| *intent == "TurnCamera"
+                && *trig == CanonicalInputTrigger::RelativeMouseDelta));
+
+        let skills = resolve_inherited_skills(&[
+            "skill.locomotion.wasd3d".into(),
+            "skill.hud.ocr_prompts".into(),
+            "skill.unknown".into(),
+        ]);
+        assert!(skills[0].resolved && skills[1].resolved && !skills[2].resolved);
+    }
 }
