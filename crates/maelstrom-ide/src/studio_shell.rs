@@ -125,6 +125,7 @@ pub struct StudioShellState {
     pub os_capabilities_line: String,
     pub pipe_name: String,
     pub last_pipe_response: Option<String>,
+    pub install_dir_input: String,
 }
 
 impl Default for StudioShellState {
@@ -168,6 +169,7 @@ impl Default for StudioShellState {
             os_capabilities_line: "Native Capabilities: unprobed".to_string(),
             pipe_name: String::new(),
             last_pipe_response: None,
+            install_dir_input: "dist/maelstrom-user".to_string(),
         }
     }
 }
@@ -203,9 +205,13 @@ impl StudioShellState {
     pub fn validate_pack_manifest_json(json: &str) -> Result<String, String> {
         let manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(json)
             .map_err(|e| format!("invalid manifest: {e:?}"))?;
+        let warns = manifest.detect_3d_action_keymap_anomalies();
         Ok(format!(
-            "valid: {} (pack={}, archetype={:?})",
-            manifest.game_id, manifest.pack_revision, manifest.archetype
+            "valid: {} (pack={}, archetype={:?}, warnings={})",
+            manifest.game_id,
+            manifest.pack_revision,
+            manifest.archetype,
+            warns.len()
         ))
     }
 
@@ -466,6 +472,18 @@ impl StudioShellState {
             }
             if let Some(ref status) = self.draft_manifest_status {
                 ui.label(status);
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Install Dir:");
+            ui.text_edit_singleline(&mut self.install_dir_input);
+            if ui.button("Verify Install").clicked() {
+                self.last_pipe_response = Some(
+                    match Self::verify_user_install_dir(std::path::Path::new(&self.install_dir_input)) {
+                        Ok(msg) => msg,
+                        Err(err) => err,
+                    },
+                );
             }
         });
     }

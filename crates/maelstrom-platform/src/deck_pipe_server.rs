@@ -445,12 +445,14 @@ impl RustJobDeckHost {
                     Ok(manifest) => {
                         let live_check = manifest.validate_live_qualification_ready();
                         let facts = manifest.build_fact_definitions();
+                        let keymap_warnings = manifest.detect_3d_action_keymap_anomalies();
                         serde_json::json!({
                             "ok": true,
                             "game_id": manifest.game_id,
                             "live_ready": live_check.is_ok(),
                             "live_error": live_check.err(),
                             "fact_count": facts.len(),
+                            "keymap_warnings": keymap_warnings,
                         })
                         .to_string()
                     }

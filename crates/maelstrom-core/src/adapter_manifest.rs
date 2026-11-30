@@ -330,6 +330,40 @@ impl AdapterManifest {
         }
         Ok(())
     }
+
+    /// Detects common `3d-action` keymap anomalies (`PROP-KEYMAP-01`), such as inverted
+    /// `Sprint` (`LCtrl`/162) vs `Sneak` (`LShift`/160) or missing `TurnCamera`.
+    pub fn detect_3d_action_keymap_anomalies(&self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        if self.archetype.as_deref() != Some("3d-action") {
+            return warnings;
+        }
+        let sprint_key = self
+            .requires_functions
+            .get("Sprint")
+            .and_then(|b| match b.trigger {
+                BindingTrigger::Key(k) => Some(k),
+                _ => None,
+            });
+        let sneak_key = self
+            .requires_functions
+            .get("Sneak")
+            .and_then(|b| match b.trigger {
+                BindingTrigger::Key(k) => Some(k),
+                _ => None,
+            });
+        if sprint_key == Some(162) && sneak_key == Some(160) {
+            warnings.push(
+                "Sprint (Key 162/LCtrl) and Sneak (Key 160/LShift) look inverted for standard 3d-action; verify edition before promotion".into(),
+            );
+        }
+        if !self.requires_functions.contains_key("TurnCamera")
+            && !self.skeleton_slots.contains_key("TurnCamera")
+        {
+            warnings.push("Missing TurnCamera intent (PROP-LOOK-01)".into());
+        }
+        warnings
+    }
 }
 
 /// Canonical game-neutral physical trigger (`PROP-KEYMAP-01` / `PROP-LOOK-01`).
@@ -478,5 +512,21 @@ mod tests {
         assert!(unpinned.validate_live_qualification_ready().is_err());
         unpinned.game_build_fingerprint = Some("mc-1.21.4-sha256:abc".into());
         assert!(unpinned.validate_live_qualification_ready().is_ok());
+
+        let inverted = AdapterManifest::from_json(
+            r#"{
+                "schema_version": 1,
+                "game_id": "minecraft",
+                "pack_revision": "0.2.0",
+                "archetype": "3d-action",
+                "requires_functions": {
+                    "Sprint": { "trigger": { "Key": 162 }, "revision": 1, "status": "Candidate", "provenance": "ManualSeed" },
+                    "Sneak": { "trigger": { "Key": 160 }, "revision": 1, "status": "Candidate", "provenance": "ManualSeed" }
+                }
+            }"#,
+        )
+        .unwrap();
+        let warns = inverted.detect_3d_action_keymap_anomalies();
+        assert_eq!(warns.len(), 2);
     }
 }
