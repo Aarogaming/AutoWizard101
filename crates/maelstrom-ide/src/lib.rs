@@ -53,6 +53,7 @@ impl Default for IdeWorkspaceConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum IdePane {
     GameSwitcher,
+    StudioWorkbench,
     DuelCircle,
     SpellbookLibrary,
     EnchantmentInspector,
@@ -63,6 +64,7 @@ impl std::fmt::Display for IdePane {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let s = match self {
             IdePane::GameSwitcher => "Activity Bar & Client Switcher",
+            IdePane::StudioWorkbench => "Maelstrom Studio (4-Zone)",
             IdePane::DuelCircle => "Duel Circle (Execution Queue)",
             IdePane::SpellbookLibrary => "Spellbook Library (Available Cards)",
             IdePane::EnchantmentInspector => "Enchantment Inspector (Properties)",
@@ -126,6 +128,7 @@ pub struct IdeState {
     pub spellbook_folio: maelstrom_w101::SpellbookFolio,
     pub duel_circle_arena: DuelCircleArenaState,
     pub ladder_inspector: LadderLogicInspectorState,
+    pub studio_shell: studio_shell::StudioShellState,
 }
 
 impl Default for IdeState {
@@ -222,6 +225,7 @@ impl Default for IdeState {
             spellbook_folio,
             duel_circle_arena: DuelCircleArenaState::default(),
             ladder_inspector: LadderLogicInspectorState::default(),
+            studio_shell: studio_shell::StudioShellState::default(),
         }
     }
 }
@@ -301,6 +305,9 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                 for line in self.state.client_state_log.iter().rev().take(6) {
                     ui.label(line);
                 }
+            }
+            IdePane::StudioWorkbench => {
+                self.state.studio_shell.render_studio_shell(ui);
             }
             IdePane::DuelCircle => {
                 ui.heading(format!("Duel Circle: {}", self.state.active_deck.name));
@@ -688,6 +695,7 @@ impl MaelstromIdeApp {
         let state = IdeState::default();
         let panes = vec![
             IdePane::GameSwitcher,
+            IdePane::StudioWorkbench,
             IdePane::DuelCircle,
             IdePane::SpellbookLibrary,
             IdePane::EnchantmentInspector,
@@ -829,7 +837,12 @@ mod tests {
             .iter()
             .filter(|(_, tile)| matches!(tile, egui_tiles::Tile::Pane(_)))
             .count();
-        assert_eq!(leaf_count, 5);
+        assert_eq!(leaf_count, 6);
+        assert!(app
+            .tree
+            .tiles
+            .iter()
+            .any(|(_, tile)| matches!(tile, egui_tiles::Tile::Pane(IdePane::StudioWorkbench))));
         assert_eq!(app.config.theme, "spiral_spellbook");
         assert_eq!(app.state.active_deck.name, "Halfang Farming Deck");
         assert_eq!(app.state.active_deck.cards.len(), 5);

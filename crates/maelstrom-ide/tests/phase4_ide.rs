@@ -20,7 +20,7 @@ fn test_phase4_ide_app_structure() {
         .iter()
         .filter(|(_, tile)| matches!(tile, egui_tiles::Tile::Pane(_)))
         .count();
-    assert_eq!(leaf_count, 5);
+    assert_eq!(leaf_count, 6);
 
     let panes = [
         IdePane::GameSwitcher,
@@ -28,6 +28,7 @@ fn test_phase4_ide_app_structure() {
         IdePane::SpellbookLibrary,
         IdePane::EnchantmentInspector,
         IdePane::ArbiterTelemetry,
+        IdePane::StudioWorkbench,
     ];
     for pane in &panes {
         let mut found = false;

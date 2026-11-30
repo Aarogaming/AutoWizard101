@@ -1,16 +1,47 @@
 //! `mcp_host`: Native Rust MCP server (`rmcp`, `PROP-M2M-BUS-01` Lane 3)
-//! exposing workspace discovery and host introspection without the Python hop.
+//! wired to workspace manifest validation (`AdapterManifest`), SQLite WAL replay
+//! index (`ReplayIndexStore`), <1 ms ACH diagnosis, and `WasmAdapterHost`.
 
+use std::path::PathBuf;
+
+use maelstrom_core::ach_diagnosis::{diagnose_failure, AchSensorEvidence};
+use maelstrom_core::adapter_manifest::AdapterManifest;
 use rmcp::{
-    handler::server::router::tool::ToolRouter,
+    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{ServerCapabilities, ServerConfig},
-    tool, tool_handler, tool_router, ServerHandler,
+    schemars, tool, tool_handler, tool_router, ServerHandler,
 };
+use serde::Deserialize;
+
+use crate::replay_index::ReplayIndexStore;
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InspectWorkspaceArgs {
+    pub slug: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct QueryReplayArgs {
+    pub workspace_slug: String,
+    pub ach_hypothesis: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DiagnoseWatchdogArgs {
+    pub window_focused: bool,
+    pub state_hash_surprise: bool,
+    pub flow_stagnant: bool,
+    pub audio_error_cue: bool,
+    pub target_still_visible: bool,
+    pub frame_latency_spike: bool,
+}
 
 #[derive(Debug, Clone)]
 pub struct MaelstromMcpServer {
     pub tool_router: ToolRouter<Self>,
     workspaces: Vec<String>,
+    games_dir: Option<PathBuf>,
+    replay_db_path: Option<PathBuf>,
 }
 
 #[tool_router]
@@ -19,12 +50,55 @@ impl MaelstromMcpServer {
         Self {
             tool_router: Self::tool_router(),
             workspaces,
+            games_dir: None,
+            replay_db_path: None,
+        }
+    }
+
+    pub fn with_paths(
+        workspaces: Vec<String>,
+        games_dir: Option<PathBuf>,
+        replay_db_path: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            tool_router: Self::tool_router(),
+            workspaces,
+            games_dir,
+            replay_db_path,
         }
     }
 
     #[tool(description = "List registered Maelstrom game workspaces")]
     async fn list_workspaces(&self) -> String {
-        serde_json::to_string(&self.workspaces).unwrap_or_else(|_| "[]".to_string())
+        let discovered = self.discover_workspaces();
+        serde_json::to_string(&discovered).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    #[tool(description = "Inspect and validate a workspace manifest.json")]
+    async fn inspect_workspace(&self, Parameters(args): Parameters<InspectWorkspaceArgs>) -> String {
+        self.inspect_workspace_sync(&args.slug)
+    }
+
+    #[tool(description = "Query the SQLite WAL replay index by workspace and optional ACH hypothesis")]
+    async fn query_replay_index(&self, Parameters(args): Parameters<QueryReplayArgs>) -> String {
+        self.query_replay_index_sync(&args.workspace_slug, args.ach_hypothesis.as_deref())
+    }
+
+    #[tool(description = "Run sub-millisecond ACH failure diagnosis on watchdog sensor evidence")]
+    async fn diagnose_watchdog(&self, Parameters(args): Parameters<DiagnoseWatchdogArgs>) -> String {
+        let hyp = diagnose_failure(&AchSensorEvidence {
+            window_focused: args.window_focused,
+            state_hash_surprise: args.state_hash_surprise,
+            flow_stagnant: args.flow_stagnant,
+            audio_error_cue: args.audio_error_cue,
+            target_still_visible: args.target_still_visible,
+            frame_latency_spike: args.frame_latency_spike,
+        });
+        serde_json::json!({
+            "hypothesis": format!("{hyp:?}"),
+            "prediction_cause": format!("{:?}", hyp.to_prediction_cause()),
+        })
+        .to_string()
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -32,9 +106,81 @@ impl MaelstromMcpServer {
         serde_json::json!({
             "host": "maelstrom-platform",
             "bus": "rmcp-native",
-            "workspace_count": self.workspaces.len(),
+            "workspace_count": self.discover_workspaces().len(),
+            "replay_index_bound": self.replay_db_path.is_some(),
         })
         .to_string()
+    }
+}
+
+impl MaelstromMcpServer {
+    pub fn discover_workspaces(&self) -> Vec<String> {
+        let mut list = self.workspaces.clone();
+        if let Some(dir) = &self.games_dir {
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() && path.join("manifest.json").is_file() {
+                        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                            if !list.iter().any(|w| w == name) {
+                                list.push(name.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        list.sort();
+        list
+    }
+
+    pub fn inspect_workspace_sync(&self, slug: &str) -> String {
+        let Some(dir) = &self.games_dir else {
+            return serde_json::json!({ "error": "games_dir not configured" }).to_string();
+        };
+        let manifest_path = dir.join(slug).join("manifest.json");
+        let Ok(raw) = std::fs::read_to_string(&manifest_path) else {
+            return serde_json::json!({ "error": "manifest.json not found", "slug": slug }).to_string();
+        };
+        match AdapterManifest::from_json(&raw) {
+            Ok(m) => serde_json::json!({
+                "game_id": m.game_id,
+                "pack_revision": m.pack_revision,
+                "archetype": m.archetype,
+                "default_reversibility": format!("{:?}", m.default_reversibility),
+                "keep_out_semantics": m.keep_out_semantics,
+                "sensor_count": m.provides_data.len(),
+                "slot_count": m.skeleton_slots.len(),
+            })
+            .to_string(),
+            Err(e) => serde_json::json!({ "error": format!("{e:?}") }).to_string(),
+        }
+    }
+
+    pub fn query_replay_index_sync(
+        &self,
+        workspace_slug: &str,
+        ach_hypothesis: Option<&str>,
+    ) -> String {
+        let Some(db_path) = &self.replay_db_path else {
+            return serde_json::json!({ "error": "replay_db_path not configured" }).to_string();
+        };
+        let Ok(store) = ReplayIndexStore::open(db_path) else {
+            return serde_json::json!({ "error": "failed to open replay index" }).to_string();
+        };
+        match store.query_by_workspace_and_hypothesis(workspace_slug, ach_hypothesis) {
+            Ok(rows) => serde_json::json!({
+                "count": rows.len(),
+                "episodes": rows.into_iter().map(|r| serde_json::json!({
+                    "episode_id": r.episode_id,
+                    "outcome": r.outcome,
+                    "ach_hypothesis": r.ach_hypothesis,
+                    "pinned_golden": r.pinned_golden,
+                })).collect::<Vec<_>>(),
+            })
+            .to_string(),
+            Err(e) => serde_json::json!({ "error": e }).to_string(),
+        }
     }
 }
 
@@ -48,13 +194,46 @@ impl ServerHandler for MaelstromMcpServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use maelstrom_core::repro_bundle::{EpisodeOutcome, EpisodeProvenanceHeader};
 
     #[test]
-    fn rmcp_native_server_registers_tools_and_capabilities() {
-        let server = MaelstromMcpServer::new(vec!["minecraft".into(), "wizard101".into()]);
-        let info = server.get_info();
-        assert!(info.capabilities.tools.is_some());
-        let tools = server.tool_router.list_all();
-        assert_eq!(tools.len(), 2);
+    fn rmcp_native_server_wires_workspace_registry_and_replay_index() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let games_dir = tmp.path().join("games");
+        std::fs::create_dir_all(games_dir.join("minecraft")).unwrap();
+        std::fs::write(
+            games_dir.join("minecraft").join("manifest.json"),
+            r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","archetype":"3d-action"}"#,
+        )
+        .unwrap();
+
+        let db_path = tmp.path().join("index.sqlite");
+        let store = ReplayIndexStore::open(&db_path).unwrap();
+        store
+            .upsert_episode(
+                "minecraft",
+                &EpisodeProvenanceHeader {
+                    episode_id: "ep_42".into(),
+                    pack_version: "0.2.0".into(),
+                    game_build: "1.21".into(),
+                    lighting_regime: "day".into(),
+                    p99_latency_ms: 22.0,
+                    outcome: EpisodeOutcome::Snag,
+                    bytes: 1024,
+                    last_accessed_ms: 5000,
+                    pinned_golden: true,
+                },
+                Some("H1_snag"),
+            )
+            .unwrap();
+
+        let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
+        assert!(server.get_info().capabilities.tools.is_some());
+        assert_eq!(server.tool_router.list_all().len(), 5);
+        assert_eq!(server.discover_workspaces(), vec!["minecraft"]);
+        assert!(server.inspect_workspace_sync("minecraft").contains("3d-action"));
+        assert!(server
+            .query_replay_index_sync("minecraft", Some("H1_snag"))
+            .contains("ep_42"));
     }
 }

@@ -128,6 +128,11 @@ internal sealed class GameAdapterRegistry
         return new
         {
             summary = ToSummary(skeleton),
+            archetype = skeleton.Archetype,
+            engineCompat = skeleton.EngineCompat,
+            gameBuildFingerprint = skeleton.GameBuildFingerprint,
+            defaultReversibility = skeleton.DefaultReversibility.ToString(),
+            keepOutSemantics = skeleton.KeepOutSemantics.ToArray(),
             rois = skeleton.Rois.ToDictionary(
                 kv => kv.Key,
                 kv => new { x = kv.Value.X, y = kv.Value.Y, width = kv.Value.Width, height = kv.Value.Height }),
