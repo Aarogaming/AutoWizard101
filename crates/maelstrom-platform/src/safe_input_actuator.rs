@@ -37,6 +37,103 @@ pub trait RawInputBackend: Send + Sync {
     fn is_window_foreground(&self, hwnd: u64) -> bool;
 }
 
+/// Dual-dispatch mode separating hardware scan codes (`Locomotion`/`RawGame`) from
+/// virtual keys (`Desktop`/`TextEntry`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeyDispatchMode {
+    #[default]
+    VirtualKey,
+    ScanCode,
+}
+
+/// Hardware Set-1 scan code + Win32 extended-key flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanCodeDescriptor {
+    pub scancode: u16,
+    pub extended: bool,
+}
+
+/// Maps common Win32 Virtual-Key codes to Set-1 hardware scan codes and extended flags.
+pub fn vk_to_scancode(vk: u32) -> Option<ScanCodeDescriptor> {
+    let (scancode, extended) = match vk {
+        0x1B => (0x01, false), // Escape
+        0x31 => (0x02, false), // 1
+        0x32 => (0x03, false), // 2
+        0x33 => (0x04, false), // 3
+        0x34 => (0x05, false), // 4
+        0x09 => (0x0F, false), // Tab
+        0x51 => (0x10, false), // Q
+        0x57 => (0x11, false), // W
+        0x45 => (0x12, false), // E
+        0x52 => (0x13, false), // R
+        0x0D => (0x1C, false), // Enter
+        0xA2 | 0x11 => (0x1D, false), // LCtrl
+        0xA3 => (0x1D, true),  // RCtrl
+        0x41 => (0x1E, false), // A
+        0x53 => (0x1F, false), // S
+        0x44 => (0x20, false), // D
+        0x46 => (0x21, false), // F
+        0xA0 | 0x10 => (0x2A, false), // LShift
+        0xA1 => (0x36, false), // RShift
+        0x58 => (0x2D, false), // X
+        0xA4 | 0x12 => (0x38, false), // LAlt
+        0xA5 => (0x38, true),  // RAlt
+        0x20 => (0x39, false), // Space
+        0x26 => (0x48, true),  // Up
+        0x25 => (0x4B, true),  // Left
+        0x27 => (0x4D, true),  // Right
+        0x28 => (0x50, true),  // Down
+        0x2D => (0x52, true),  // Insert
+        0x2E => (0x53, true),  // Delete
+        0x24 => (0x47, true),  // Home
+        0x23 => (0x4F, true),  // End
+        _ => return None,
+    };
+    Some(ScanCodeDescriptor { scancode, extended })
+}
+
+/// Encodes repeat count, hardware scan code, extended-key bit, and release bits into `LPARAM`.
+pub fn lparam_for_key(vk: u32, release: bool) -> isize {
+    let mut lp: usize = 1;
+    if let Some(desc) = vk_to_scancode(vk) {
+        lp |= (desc.scancode as usize) << 16;
+        if desc.extended {
+            lp |= 1usize << 24;
+        }
+    }
+    if release {
+        lp |= 0xC000_0000;
+    }
+    lp as isize
+}
+
+/// Snapshot of leaked modifier/toggle state neutralized before acquiring `GameInputLease`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PreLeaseModifierState {
+    pub caps_lock_active: bool,
+    pub num_lock_active: bool,
+    pub alt_held: bool,
+    pub shift_held: bool,
+    pub ctrl_held: bool,
+}
+
+impl PreLeaseModifierState {
+    /// Returns the list of modifier VKs that must be released before actuation starts.
+    pub fn neutralizer_releases(&self) -> Vec<u32> {
+        let mut releases = Vec::new();
+        if self.alt_held {
+            releases.push(0x12);
+        }
+        if self.shift_held {
+            releases.push(0x10);
+        }
+        if self.ctrl_held {
+            releases.push(0x11);
+        }
+        releases
+    }
+}
+
 /// Native Windows OS message dispatch backend via Win32 `PostMessageW`.
 #[cfg(windows)]
 #[derive(Debug, Default, Clone, Copy)]
@@ -852,5 +949,24 @@ mod tests {
             .filter(|e| matches!(e, MockRawEvent::KeyUp { .. } | MockRawEvent::MouseUp { .. }))
             .count();
         assert_eq!(up_events, 2);
+    }
+
+    #[test]
+    fn test_scancode_mapping_lparam_and_modifier_neutralizer() {
+        let w = vk_to_scancode(0x57).expect("W scancode");
+        assert_eq!((w.scancode, w.extended), (0x11, false));
+        let up_arrow = vk_to_scancode(0x26).expect("Up arrow scancode");
+        assert_eq!((up_arrow.scancode, up_arrow.extended), (0x48, true));
+
+        let lp_down = lparam_for_key(0x26, false) as usize;
+        assert_ne!(lp_down & (1 << 24), 0, "extended bit must be set for arrows");
+        assert_eq!((lp_down >> 16) & 0xFF, 0x48);
+
+        let leaked = PreLeaseModifierState {
+            alt_held: true,
+            ctrl_held: true,
+            ..Default::default()
+        };
+        assert_eq!(leaked.neutralizer_releases(), vec![0x12, 0x11]);
     }
 }

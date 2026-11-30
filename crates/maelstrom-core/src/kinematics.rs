@@ -389,6 +389,78 @@ impl BezierTrajectoryGenerator {
     }
 }
 
+/// Biomechanical 5th-order Minimum-Jerk Trajectory (MJT) generator:
+/// `x(t) = x0 + (xf - x0) * (10*s^3 - 15*s^4 + 6*s^5)` where `s = t / T`.
+pub struct MinimumJerkGenerator;
+
+impl MinimumJerkGenerator {
+    pub fn generate(
+        start: Point2D,
+        target: Point2D,
+        target_width: f64,
+        fitts: &FittsLawModel,
+        rng: &mut FastPrng,
+    ) -> KinematicPlan {
+        let dist = start.distance(&target);
+        if dist < 1.0 {
+            return KinematicPlan::new(vec![TimedPoint::new(target.x, target.y, 0.0)], 0.0, 20.0);
+        }
+        let duration_ms = fitts.calculate_duration_ms(dist, target_width.max(4.0));
+        let steps = ((duration_ms / 8.0).round() as usize).clamp(8, 120);
+        let mut points = Vec::with_capacity(steps + 1);
+        for i in 0..=steps {
+            let s = (i as f64) / (steps as f64);
+            let s2 = s * s;
+            let s3 = s2 * s;
+            let mjt = 10.0 * s3 - 15.0 * s3 * s + 6.0 * s3 * s2;
+            let x = start.x + (target.x - start.x) * mjt;
+            let y = start.y + (target.y - start.y) * mjt;
+            points.push(TimedPoint::new(x, y, s * duration_ms));
+        }
+        let dwell_ms = DwellProfile::mouse_click().sample(rng);
+        KinematicPlan::new(points, duration_ms, dwell_ms)
+    }
+}
+
+/// TCP-style Additive Increase / Multiplicative Decrease (AIMD) input cadence controller
+/// that backs off actuation rate when frame latency spikes or UI transitions lag.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AimdBackpressure {
+    pub min_interval_ms: f64,
+    pub max_interval_ms: f64,
+    pub current_interval_ms: f64,
+    pub additive_step_ms: f64,
+    pub multiplicative_factor: f64,
+}
+
+impl Default for AimdBackpressure {
+    fn default() -> Self {
+        Self {
+            min_interval_ms: 16.0,
+            max_interval_ms: 250.0,
+            current_interval_ms: 16.0,
+            additive_step_ms: 4.0,
+            multiplicative_factor: 1.5,
+        }
+    }
+}
+
+impl AimdBackpressure {
+    /// Call on healthy tick: gently speeds cadence back toward `min_interval_ms`.
+    pub fn on_healthy_tick(&mut self) -> f64 {
+        self.current_interval_ms =
+            (self.current_interval_ms - self.additive_step_ms).max(self.min_interval_ms);
+        self.current_interval_ms
+    }
+
+    /// Call on dropped frame / lag spike: multiplicatively backs off cadence.
+    pub fn on_congestion(&mut self) -> f64 {
+        self.current_interval_ms =
+            (self.current_interval_ms * self.multiplicative_factor).min(self.max_interval_ms);
+        self.current_interval_ms
+    }
+}
+
 /// Fitts's Law model for estimating target acquisition movement duration.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FittsLawModel {
@@ -680,5 +752,32 @@ mod tests {
             // Must not be exactly dead center
             assert!(pt.distance(&center) > 1e-4);
         }
+    }
+
+    #[test]
+    fn test_minimum_jerk_trajectory_bell_velocity_and_aimd_backoff() {
+        let mut rng = FastPrng::new(777);
+        let plan = MinimumJerkGenerator::generate(
+            Point2D::new(0.0, 0.0),
+            Point2D::new(600.0, 300.0),
+            32.0,
+            &FittsLawModel::default(),
+            &mut rng,
+        );
+        assert!(plan.points.len() >= 9);
+        assert!((plan.points.first().unwrap().x - 0.0).abs() < 1e-6);
+        assert!((plan.points.last().unwrap().x - 600.0).abs() < 1e-6);
+        let mid = plan.points.len() / 2;
+        let v_start = plan.points[1].to_point2d().distance(&plan.points[0].to_point2d());
+        let v_mid = plan.points[mid].to_point2d().distance(&plan.points[mid - 1].to_point2d());
+        let v_end = plan.points[plan.points.len() - 1]
+            .to_point2d()
+            .distance(&plan.points[plan.points.len() - 2].to_point2d());
+        assert!(v_mid > v_start && v_mid > v_end);
+
+        let mut aimd = AimdBackpressure::default();
+        assert_eq!(aimd.on_congestion(), 24.0);
+        assert_eq!(aimd.on_congestion(), 36.0);
+        assert_eq!(aimd.on_healthy_tick(), 32.0);
     }
 }

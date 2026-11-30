@@ -78,6 +78,27 @@ internal sealed class DesktopInputActuator
     }
 
     /// <summary>
+    /// Creates an explicit, fail-closed <see cref="DesktopInputRuntime"/> that only dispatches
+    /// when <paramref name="liveAuthorized"/> returns true; otherwise fails closed without OS input.
+    /// </summary>
+    public static DesktopInputRuntime CreateScopedLiveRuntime(
+        Func<bool> liveAuthorized,
+        Func<string, bool, bool> sendKey,
+        Func<double, double, bool, bool> sendMouse,
+        Func<double>? clock = null,
+        Func<int, CancellationToken, Task>? delay = null)
+    {
+        ArgumentNullException.ThrowIfNull(liveAuthorized);
+        ArgumentNullException.ThrowIfNull(sendKey);
+        ArgumentNullException.ThrowIfNull(sendMouse);
+        return new DesktopInputRuntime(
+            (key, up) => liveAuthorized() && sendKey(key, up),
+            (x, y, up) => liveAuthorized() && sendMouse(x, y, up),
+            clock ?? (() => DateTime.UtcNow.Ticks / 10000.0),
+            delay ?? ((ms, ct) => Task.Delay(ms, ct)));
+    }
+
+    /// <summary>
     /// Dispatches a PurePursuit steering command pulse (W, A, D, or S) under the verified input lease.
     /// </summary>
     internal async Task<RoutineReceipt> DispatchSteeringAsync(

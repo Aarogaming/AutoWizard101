@@ -17,6 +17,7 @@ pub mod data_server;
 pub mod deckbook_overlay;
 pub mod focus_supervisor;
 pub mod host_telemetry;
+pub mod keybind_import;
 pub mod overlay_renderer;
 pub mod overlay_window;
 pub mod platform_runner;
