@@ -138,13 +138,21 @@ pub fn serve_named_pipe_loop(
     Ok(())
 }
 
-/// Stateful native Rust `JobDeckHost` command router backed by `DurableOperationScheduler`
-/// and `MaelstromMcpServer` (Observe-by-default; explicit pause/stop latches never auto-clear).
+/// Stateful native Rust `JobDeckHost` command router backed by `DurableOperationScheduler`,
+/// `OsGameInputLease`, `LlHookSharedState`, `WgcWindowCapturer`, and `MaelstromMcpServer`
+/// (Observe-by-default; explicit pause/stop latches never auto-clear).
 pub struct RustJobDeckHost {
+    data_root: std::path::PathBuf,
     scheduler: crate::operation_scheduler::DurableOperationScheduler,
     mcp: crate::mcp_host::MaelstromMcpServer,
     deck: Vec<String>,
     connected_hwnd: Option<u64>,
+    selected_workspace: Option<String>,
+    audio_loopback_pid: Option<u32>,
+    ll_hook_state: std::sync::Arc<crate::ll_input_hooks::LlHookSharedState>,
+    lease: Option<crate::input_lease::OsGameInputLease>,
+    #[cfg(windows)]
+    wgc_capturer: Option<crate::wgc_capture::WgcWindowCapturer>,
     paused: bool,
     stopped: bool,
     step_counter: u64,
@@ -161,10 +169,17 @@ impl RustJobDeckHost {
             crate::operation_scheduler::DurableOperationScheduler::open(data_root, now_ms)?;
         let mcp = crate::mcp_host::MaelstromMcpServer::with_paths(vec![], games_dir, replay_db_path);
         Ok(Self {
+            data_root: data_root.to_path_buf(),
             scheduler,
             mcp,
             deck: Vec::new(),
             connected_hwnd: None,
+            selected_workspace: None,
+            audio_loopback_pid: None,
+            ll_hook_state: crate::ll_input_hooks::LlHookSharedState::new(0),
+            lease: None,
+            #[cfg(windows)]
+            wgc_capturer: None,
             paused: false,
             stopped: false,
             step_counter: 0,
@@ -173,6 +188,10 @@ impl RustJobDeckHost {
 
     pub fn is_stopped(&self) -> bool {
         self.stopped
+    }
+
+    pub fn ll_hook_state(&self) -> std::sync::Arc<crate::ll_input_hooks::LlHookSharedState> {
+        std::sync::Arc::clone(&self.ll_hook_state)
     }
 
     pub fn handle_command(&mut self, request_json: &str, now_ms: u64) -> String {
@@ -197,16 +216,27 @@ impl RustJobDeckHost {
                 "commands": [
                     "ping", "capabilities", "state", "status", "snapshot", "catalog",
                     "os-capabilities", "workspaces", "inspect-workspace", "query-replay-index",
+                    "adapter-list", "adapter-inspect", "adapter-select", "adapter-validate",
+                    "adapter-test-sensor", "evaluate-sensors",
                     "deck-list", "deck-add", "deck-remove", "deck-clear",
+                    "deck-encode", "deck-decode", "deck-plan-garden", "deck-plan-daily",
                     "connect", "disconnect", "pause", "resume", "stop", "step", "journal",
-                    "reconciled-interrupted"
+                    "reconciled-interrupted", "lease-status", "lease-acquire", "lease-release",
+                    "ll-hook-status", "ll-hook-reset",
+                    "capture-open", "capture-close", "capture-frame-meta",
+                    "audio-loopback-config", "audio-loopback-status",
+                    "wgc-supported", "ocr-available", "ui-inspect", "preflight-exe",
+                    "wasm-probe", "validate-decision-record", "combat-evaluate", "knowledge-query"
                 ]
             })
             .to_string(),
             "state" | "status" => serde_json::json!({
                 "ok": true,
-                "mode": "observe",
+                "mode": if self.lease.is_some() { "leased" } else { "observe" },
                 "connected_hwnd": self.connected_hwnd,
+                "selected_workspace": self.selected_workspace,
+                "audio_loopback_pid": self.audio_loopback_pid,
+                "lease_owner": self.lease.as_ref().map(|l| l.owner()),
                 "paused": self.paused,
                 "stopped": self.stopped,
                 "deck_len": self.deck.len(),
@@ -253,6 +283,11 @@ impl RustJobDeckHost {
             }
             "disconnect" => {
                 self.connected_hwnd = None;
+                self.lease = None;
+                #[cfg(windows)]
+                {
+                    self.wgc_capturer = None;
+                }
                 serde_json::json!({ "ok": true, "connected_hwnd": null }).to_string()
             }
             "pause" => {
@@ -270,12 +305,35 @@ impl RustJobDeckHost {
             "stop" => {
                 self.stopped = true;
                 self.paused = true;
+                self.lease = None;
+                self.ll_hook_state
+                    .hard_stop
+                    .store(true, std::sync::atomic::Ordering::Release);
+                #[cfg(windows)]
+                {
+                    self.wgc_capturer = None;
+                }
                 serde_json::json!({ "ok": true, "stopped": true }).to_string()
             }
             "step" => {
                 if self.stopped || self.paused {
                     return serde_json::json!({ "ok": false, "error": "host-paused-or-stopped" })
                         .to_string();
+                }
+                if self
+                    .ll_hook_state
+                    .hard_stop
+                    .load(std::sync::atomic::Ordering::Acquire)
+                    || self
+                        .ll_hook_state
+                        .human_takeover
+                        .load(std::sync::atomic::Ordering::Acquire)
+                {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "ll-hook-takeover-or-hard-stop"
+                    })
+                    .to_string();
                 }
                 self.step_counter += 1;
                 let op_id = format!("step-{}", self.step_counter);
@@ -323,13 +381,327 @@ impl RustJobDeckHost {
                 })
                 .to_string()
             }
-            "workspaces" => {
+            "workspaces" | "adapter-list" => {
                 serde_json::json!({ "ok": true, "workspaces": self.mcp.discover_workspaces() })
                     .to_string()
             }
-            "inspect-workspace" => {
+            "inspect-workspace" | "adapter-inspect" => {
                 let slug = parsed.get("slug").and_then(|v| v.as_str()).unwrap_or("");
                 self.mcp.inspect_workspace_sync(slug)
+            }
+            "adapter-select" => {
+                let slug = parsed.get("slug").and_then(|v| v.as_str()).unwrap_or("");
+                let require_live = parsed
+                    .get("require_live_ready")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                match self.mcp.read_workspace_manifest(slug) {
+                    Ok(manifest) => {
+                        if require_live {
+                            if let Err(err) = manifest.validate_live_qualification_ready() {
+                                return serde_json::json!({ "ok": false, "error": err })
+                                    .to_string();
+                            }
+                        }
+                        self.selected_workspace = Some(slug.to_string());
+                        serde_json::json!({
+                            "ok": true,
+                            "selected_workspace": slug,
+                            "game_id": manifest.game_id,
+                            "pack_revision": manifest.pack_revision,
+                            "live_ready": manifest.validate_live_qualification_ready().is_ok(),
+                        })
+                        .to_string()
+                    }
+                    Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+                }
+            }
+            "adapter-validate" => {
+                let slug = parsed
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .or(self.selected_workspace.as_deref())
+                    .unwrap_or("");
+                let manifest_res = if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+                    maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw)
+                        .map_err(|e| format!("{e:?}"))
+                } else {
+                    self.mcp.read_workspace_manifest(slug)
+                };
+                match manifest_res {
+                    Ok(manifest) => {
+                        let live_check = manifest.validate_live_qualification_ready();
+                        let facts = manifest.build_fact_definitions();
+                        serde_json::json!({
+                            "ok": true,
+                            "game_id": manifest.game_id,
+                            "live_ready": live_check.is_ok(),
+                            "live_error": live_check.err(),
+                            "fact_count": facts.len(),
+                        })
+                        .to_string()
+                    }
+                    Err(err) => serde_json::json!({ "ok": false, "error": err }).to_string(),
+                }
+            }
+            "adapter-test-sensor" | "evaluate-sensors" => {
+                let slug = parsed
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .or(self.selected_workspace.as_deref())
+                    .unwrap_or("");
+                let manifest = if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+                    match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
+                        Ok(m) => m,
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
+                                .to_string()
+                        }
+                    }
+                } else {
+                    match self.mcp.read_workspace_manifest(slug) {
+                        Ok(m) => m,
+                        Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                };
+                let rois: std::collections::BTreeMap<String, crate::adapter_sensors::SensorRoiRect> =
+                    parsed
+                        .get("rois")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default();
+
+                if let Some(bgra_arr) = parsed.get("bgra").and_then(|v| v.as_array()) {
+                    let width = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    let height = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    let bgra: Vec<u8> = bgra_arr
+                        .iter()
+                        .filter_map(|n| n.as_u64().map(|b| b as u8))
+                        .collect();
+                    let readings = crate::adapter_sensors::evaluate_manifest_sensors(
+                        &manifest, &rois, &bgra, width, height,
+                    );
+                    return serde_json::json!({ "ok": true, "readings": readings }).to_string();
+                }
+
+                #[cfg(windows)]
+                if let Some(capturer) = self.wgc_capturer.as_ref() {
+                    match capturer.try_grab_frame() {
+                        Ok(Some(frame)) => {
+                            let readings = crate::adapter_sensors::evaluate_manifest_sensors(
+                                &manifest,
+                                &rois,
+                                &frame.bgra,
+                                frame.width,
+                                frame.height,
+                            );
+                            return serde_json::json!({
+                                "ok": true,
+                                "width": frame.width,
+                                "height": frame.height,
+                                "readings": readings,
+                            })
+                            .to_string();
+                        }
+                        Ok(None) => {
+                            return serde_json::json!({ "ok": false, "error": "no-wgc-frame-ready" })
+                                .to_string()
+                        }
+                        Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                }
+                serde_json::json!({ "ok": false, "error": "no-frame-or-wgc-capturer" }).to_string()
+            }
+            "lease-status" => {
+                let recovery_exists = self.data_root.join("input-recovery-required.txt").exists();
+                serde_json::json!({
+                    "ok": true,
+                    "held": self.lease.is_some(),
+                    "owner": self.lease.as_ref().map(|l| l.owner()),
+                    "recovery_required": recovery_exists,
+                })
+                .to_string()
+            }
+            "lease-acquire" => {
+                if self.stopped || self.paused {
+                    return serde_json::json!({ "ok": false, "error": "host-paused-or-stopped" })
+                        .to_string();
+                }
+                if self.lease.is_some() {
+                    return serde_json::json!({
+                        "ok": true,
+                        "already_held": true,
+                        "owner": self.lease.as_ref().map(|l| l.owner()),
+                    })
+                    .to_string();
+                }
+                let owner = parsed
+                    .get("owner")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("rust-job-deck-host");
+                match crate::input_lease::OsGameInputLease::acquire(owner, &self.data_root) {
+                    Ok(lease) => {
+                        let owner_str = lease.owner().to_string();
+                        self.lease = Some(lease);
+                        serde_json::json!({ "ok": true, "owner": owner_str }).to_string()
+                    }
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "lease-release" => {
+                self.lease = None;
+                serde_json::json!({ "ok": true, "held": false }).to_string()
+            }
+            "ll-hook-status" => {
+                use std::sync::atomic::Ordering;
+                serde_json::json!({
+                    "ok": true,
+                    "human_takeover": self.ll_hook_state.human_takeover.load(Ordering::Acquire),
+                    "hard_stop": self.ll_hook_state.hard_stop.load(Ordering::Acquire),
+                    "exempt_tag": self.ll_hook_state.exempt_tag.load(Ordering::Acquire),
+                })
+                .to_string()
+            }
+            "ll-hook-reset" => {
+                if self.stopped {
+                    return serde_json::json!({ "ok": false, "error": "stopped-latch-active" })
+                        .to_string();
+                }
+                use std::sync::atomic::Ordering;
+                self.ll_hook_state.human_takeover.store(false, Ordering::Release);
+                self.ll_hook_state.hard_stop.store(false, Ordering::Release);
+                serde_json::json!({ "ok": true, "reset": true }).to_string()
+            }
+            "capture-open" => {
+                let hwnd = parsed
+                    .get("hwnd")
+                    .and_then(|v| v.as_u64())
+                    .or(self.connected_hwnd)
+                    .unwrap_or(0);
+                #[cfg(windows)]
+                {
+                    match crate::wgc_capture::WgcWindowCapturer::open_hwnd(hwnd) {
+                        Ok(cap) => {
+                            self.wgc_capturer = Some(cap);
+                            serde_json::json!({ "ok": true, "hwnd": hwnd }).to_string()
+                        }
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = hwnd;
+                    serde_json::json!({ "ok": false, "error": "wgc-windows-only" }).to_string()
+                }
+            }
+            "capture-close" => {
+                #[cfg(windows)]
+                {
+                    self.wgc_capturer = None;
+                }
+                serde_json::json!({ "ok": true, "closed": true }).to_string()
+            }
+            "capture-frame-meta" => {
+                #[cfg(windows)]
+                {
+                    if let Some(cap) = self.wgc_capturer.as_ref() {
+                        match cap.try_grab_frame() {
+                            Ok(Some(frame)) => {
+                                return serde_json::json!({
+                                    "ok": true,
+                                    "has_frame": true,
+                                    "width": frame.width,
+                                    "height": frame.height,
+                                    "byte_len": frame.bgra.len(),
+                                })
+                                .to_string()
+                            }
+                            Ok(None) => {
+                                return serde_json::json!({ "ok": true, "has_frame": false })
+                                    .to_string()
+                            }
+                            Err(e) => {
+                                return serde_json::json!({ "ok": false, "error": e }).to_string()
+                            }
+                        }
+                    }
+                }
+                serde_json::json!({ "ok": false, "error": "capture-not-open" }).to_string()
+            }
+            "audio-loopback-config" => {
+                let pid = parsed.get("target_pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let include_tree = parsed
+                    .get("include_process_tree")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let cfg = crate::wasapi_loopback::ProcessLoopbackConfig {
+                    target_pid: pid,
+                    include_process_tree: include_tree,
+                };
+                if let Err(e) = cfg.validate() {
+                    return serde_json::json!({ "ok": false, "error": e }).to_string();
+                }
+                #[cfg(windows)]
+                if let Err(e) = crate::wasapi_loopback::build_activation_params(cfg) {
+                    return serde_json::json!({ "ok": false, "error": e }).to_string();
+                }
+                self.audio_loopback_pid = Some(pid);
+                serde_json::json!({
+                    "ok": true,
+                    "target_pid": pid,
+                    "include_process_tree": include_tree,
+                    "device": crate::wasapi_loopback::VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+                })
+                .to_string()
+            }
+            "audio-loopback-status" => serde_json::json!({
+                "ok": true,
+                "supported": crate::wasapi_loopback::is_process_loopback_supported(),
+                "target_pid": self.audio_loopback_pid,
+                "device": crate::wasapi_loopback::VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+            })
+            .to_string(),
+            "deck-encode" => {
+                let deck_val = parsed.get("deck").unwrap_or(&parsed);
+                let normal: std::collections::HashMap<String, i32> = deck_val
+                    .get("normal")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let tc: std::collections::HashMap<String, i32> = deck_val
+                    .get("tc")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let item: std::collections::HashMap<String, i32> = deck_val
+                    .get("item")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                self.mcp
+                    .encode_deck_sync(maelstrom_w101::deck_encoder::DeckDefinition { normal, tc, item })
+            }
+            "deck-decode" => {
+                let encoded = parsed.get("encoded").and_then(|v| v.as_str()).unwrap_or("");
+                self.mcp.decode_deck_sync(encoded)
+            }
+            "validate-decision-record" => {
+                let rec = parsed
+                    .get("record_json")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("{}");
+                self.mcp.validate_decision_record_sync(rec)
+            }
+            "combat-evaluate" => {
+                match serde_json::from_value::<crate::mcp_host::EvaluateCombatTurnArgs>(
+                    parsed.get("args").cloned().unwrap_or_else(|| parsed.clone()),
+                ) {
+                    Ok(args) => self.mcp.evaluate_combat_turn_sync(&args),
+                    Err(e) => serde_json::json!({ "ok": false, "error": format!("invalid-args: {e}") })
+                        .to_string(),
+                }
+            }
+            "knowledge-query" => {
+                let db_path = parsed.get("db_path").and_then(|v| v.as_str()).unwrap_or("");
+                let term = parsed.get("search_term").and_then(|v| v.as_str());
+                self.mcp
+                    .query_knowledge_db_sync(std::path::Path::new(db_path), term)
             }
             "query-replay-index" => {
                 let ws = parsed
@@ -472,6 +844,71 @@ mod tests {
         assert!(host.handle_command(r#"{"command":"stop"}"#, 105).contains(r#""stopped":true"#));
         assert!(host.handle_command(r#"{"command":"resume"}"#, 106).contains("stopped-latch-active"));
         assert!(host.handle_command(r#"{"command":"step"}"#, 107).contains("host-paused-or-stopped"));
+    }
+
+    #[test]
+    fn rust_job_deck_host_handles_lease_ll_hook_audio_and_adapter_sensors() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let games_dir = tmp.path().join("games");
+        let mc_dir = games_dir.join("minecraft");
+        std::fs::create_dir_all(&mc_dir).expect("mkdir");
+        std::fs::write(
+            mc_dir.join("manifest.json"),
+            r#"{
+                "schema_version": 1,
+                "game_id": "minecraft",
+                "pack_revision": "0.2.0",
+                "game_build_fingerprint": "auto",
+                "provides_data": {
+                    "vital.health_ratio": { "kind": "bar_gauge", "roi_key": "hearts", "orientation": "horizontal" }
+                }
+            }"#,
+        )
+        .expect("write manifest");
+
+        let mut host = RustJobDeckHost::open(tmp.path(), Some(games_dir), None, 200).expect("open");
+
+        // Adapter select with require_live_ready fails closed on "auto" fingerprint; non-strict succeeds.
+        let strict_sel = host.handle_command(
+            r#"{"command":"adapter-select","slug":"minecraft","require_live_ready":true}"#,
+            201,
+        );
+        assert!(strict_sel.contains(r#""ok":false"#) && strict_sel.contains("auto"));
+        let sel = host.handle_command(r#"{"command":"adapter-select","slug":"minecraft"}"#, 202);
+        assert!(sel.contains(r#""ok":true"#) && sel.contains(r#""live_ready":false"#));
+
+        // Evaluate bar-gauge sensor over a 4x2 BGRA8 frame (all bright red active pixels).
+        let bgra: Vec<u8> = [0u8, 0, 220, 255].repeat(8);
+        let eval_req = serde_json::json!({
+            "command": "evaluate-sensors",
+            "width": 4,
+            "height": 2,
+            "bgra": bgra,
+            "rois": { "hearts": { "x": 0, "y": 0, "width": 4, "height": 2 } }
+        })
+        .to_string();
+        let eval_resp = host.handle_command(&eval_req, 203);
+        assert!(eval_resp.contains(r#""ok":true"#) && eval_resp.contains("vital.health_ratio"));
+
+        // Lease acquire / status / release.
+        let acq = host.handle_command(r#"{"command":"lease-acquire","owner":"test-suite"}"#, 204);
+        assert!(acq.contains(r#""ok":true"#) && acq.contains("test-suite"));
+        let st = host.handle_command(r#"{"command":"lease-status"}"#, 205);
+        assert!(st.contains(r#""held":true"#));
+        let rel = host.handle_command(r#"{"command":"lease-release"}"#, 206);
+        assert!(rel.contains(r#""held":false"#));
+
+        // LL hook human takeover / hard-stop Escape blocks step until reset.
+        host.ll_hook_state().record_keyboard(crate::ll_input_hooks::VK_ESCAPE, 0);
+        let blocked = host.handle_command(r#"{"command":"step"}"#, 207);
+        assert!(blocked.contains("ll-hook-takeover-or-hard-stop"));
+        assert!(host.handle_command(r#"{"command":"ll-hook-reset"}"#, 208).contains(r#""reset":true"#));
+        assert!(host.handle_command(r#"{"command":"step"}"#, 209).contains(r#""ok":true"#));
+
+        // Audio loopback rejects PID 0 and accepts non-zero PID; capture-open rejects HWND 0.
+        assert!(host.handle_command(r#"{"command":"audio-loopback-config","target_pid":0}"#, 210).contains(r#""ok":false"#));
+        assert!(host.handle_command(r#"{"command":"audio-loopback-config","target_pid":1234}"#, 211).contains(r#""ok":true"#));
+        assert!(host.handle_command(r#"{"command":"capture-open","hwnd":0}"#, 212).contains(r#""ok":false"#));
     }
 
     #[cfg(windows)]

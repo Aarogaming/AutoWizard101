@@ -123,6 +123,8 @@ pub struct StudioShellState {
     pub draft_manifest_json: String,
     pub draft_manifest_status: Option<String>,
     pub os_capabilities_line: String,
+    pub pipe_name: String,
+    pub last_pipe_response: Option<String>,
 }
 
 impl Default for StudioShellState {
@@ -164,6 +166,8 @@ impl Default for StudioShellState {
             draft_manifest_json: r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","archetype":"3d-action"}"#.to_string(),
             draft_manifest_status: None,
             os_capabilities_line: "Native Capabilities: unprobed".to_string(),
+            pipe_name: String::new(),
+            last_pipe_response: None,
         }
     }
 }
@@ -203,6 +207,54 @@ impl StudioShellState {
             "valid: {} (pack={}, archetype={:?})",
             manifest.game_id, manifest.pack_revision, manifest.archetype
         ))
+    }
+
+    /// Checks whether a pack manifest is ready for live qualification (`PROP-ATTACH-01`).
+    pub fn validate_pack_live_ready(json: &str) -> Result<String, String> {
+        let manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(json)
+            .map_err(|e| format!("invalid manifest: {e:?}"))?;
+        manifest.validate_live_qualification_ready()?;
+        Ok(format!(
+            "live-ready: {} (fingerprint={:?})",
+            manifest.game_id, manifest.game_build_fingerprint
+        ))
+    }
+
+    /// Probes native OS perception/input capabilities and updates `os_capabilities_line`.
+    pub fn probe_os_capabilities(&mut self) {
+        let caps = maelstrom_platform::client_memory::OsPerceptionCapabilities::current();
+        self.os_capabilities_line = format!(
+            "Native Capabilities: gdi={}, send_input={}, lease={}, wgc={}, ocr={}, wasapi_pid={}",
+            caps.gdi_capture,
+            caps.send_input_scancode,
+            caps.os_input_lease,
+            caps.winrt_wgc_wired,
+            caps.winrt_ocr_wired,
+            caps.wasapi_process_loopback_wired,
+        );
+    }
+
+    /// Sends one 4-byte LE framed JSON command to a `RustJobDeckHost` named pipe.
+    pub fn send_pipe_command(pipe_name: &str, command_json: &str) -> Result<String, String> {
+        if pipe_name.trim().is_empty() {
+            return Err("pipe_name is empty".into());
+        }
+        #[cfg(windows)]
+        {
+            let mut pipe = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(pipe_name)
+                .map_err(|e| format!("open pipe {pipe_name}: {e}"))?;
+            maelstrom_platform::deck_pipe_server::write_frame(&mut pipe, command_json.as_bytes())?;
+            let resp = maelstrom_platform::deck_pipe_server::read_frame(&mut pipe)?;
+            String::from_utf8(resp).map_err(|e| format!("utf8 pipe response: {e}"))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = command_json;
+            Err("named-pipe client requires Windows".into())
+        }
     }
 
     /// Renders the 4-zone Obsidian/Cyan Maelstrom Studio dashboard inside an `egui::Ui`.
@@ -247,13 +299,41 @@ impl StudioShellState {
             });
         }
         ui.separator();
-        ui.label(&self.os_capabilities_line);
+        ui.horizontal(|ui| {
+            ui.label(&self.os_capabilities_line);
+            if ui.button("Probe OS").clicked() {
+                self.probe_os_capabilities();
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Host Pipe:");
+            ui.text_edit_singleline(&mut self.pipe_name);
+            if ui.button("Ping Host").clicked() {
+                self.last_pipe_response = Some(
+                    match Self::send_pipe_command(&self.pipe_name, r#"{"command":"ping"}"#) {
+                        Ok(r) => r,
+                        Err(e) => format!("error: {e}"),
+                    },
+                );
+            }
+            if let Some(ref resp) = self.last_pipe_response {
+                ui.label(resp);
+            }
+        });
         ui.horizontal(|ui| {
             ui.label("Manifest JSON:");
             ui.text_edit_singleline(&mut self.draft_manifest_json);
             if ui.button("Validate Pack").clicked() {
                 self.draft_manifest_status = Some(
                     match Self::validate_pack_manifest_json(&self.draft_manifest_json) {
+                        Ok(msg) => msg,
+                        Err(err) => err,
+                    },
+                );
+            }
+            if ui.button("Check Live-Ready").clicked() {
+                self.draft_manifest_status = Some(
+                    match Self::validate_pack_live_ready(&self.draft_manifest_json) {
                         Ok(msg) => msg,
                         Err(err) => err,
                     },
@@ -313,5 +393,20 @@ mod tests {
         .expect("valid manifest");
         assert!(ok.contains("minecraft"));
         assert!(StudioShellState::validate_pack_manifest_json("{bad").is_err());
+
+        // Live-ready check fails closed on missing/"auto" fingerprint and passes on pinned fingerprint.
+        assert!(StudioShellState::validate_pack_live_ready(
+            r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","game_build_fingerprint":"auto"}"#,
+        )
+        .is_err());
+        let live_ok = StudioShellState::validate_pack_live_ready(
+            r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","game_build_fingerprint":"mc-1.21.4-sha256:abc"}"#,
+        )
+        .expect("pinned fingerprint");
+        assert!(live_ok.contains("live-ready"));
+
+        shell.probe_os_capabilities();
+        assert!(shell.os_capabilities_line.contains("send_input="));
+        assert!(StudioShellState::send_pipe_command("", r#"{"command":"ping"}"#).is_err());
     }
 }

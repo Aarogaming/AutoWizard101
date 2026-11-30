@@ -1,6 +1,6 @@
 # Proposed Maelstrom changes — running register
 
-This is a living document, not a plan, a claim, an approval or a build order. Snapshot: shared checkout `F:/Modlists/AutoWizard101`, HEAD `3d143e5f`, 2026-11-29. Maintained under `CORE-PROPOSAL-REGISTER-01`.
+This is a living document, not a plan, a claim, an approval or a build order. Snapshot: shared checkout `F:/Modlists/AutoWizard101`, HEAD `91979bbd`, 2026-11-30. Maintained under `CORE-PROPOSAL-REGISTER-01`.
 
 New production dependencies need owner approval. No proposal here grants permission to install, build, dispatch input, touch a game process or promote a learned output to authority.
 
@@ -32,6 +32,7 @@ New production dependencies need owner approval. No proposal here grants permiss
 | Wave 4 Core (`W4-1..W4-2`) | 3-layer SFW gate + `LocalOnly` egress + `ReadOnlyBusSink`, 5-tier `intelligence_ladder`, opt-in `telemetry_oracle` policy (external crates/weights still gated on approval) | commits `031407da`, `b0e39f26` |
 | Group A & Wiring | `rtrb`/`arc-swap` `kinetic_bus`, `rkyv` `binary_bus`, `rusqlite` WAL `ReplayIndexStore`, `wasmtime` `WasmAdapterHost`, `rmcp` `MaelstromMcpServer` (wired to workspace registry, replay index, ACH, WASM probe), `StudioWorkbench` pane, `GameAdapterRegistry` metadata | commits `1d4143a6`, `cab231b2`, `592d7fe2`, `fd3d1ff2`, `68d77a56`, `0d8ba5b4` |
 | Control, Vision & Packaging | `discrete_pid` `0.3.0` (`discrete_control.rs`), `optical-flow-lk` `0.6.0` (`optical_flow.rs`), opt-in `--live-input` on `--deck-host`, `replay_scorecard` CI gate, `build_knowledge_db.py` in `build_desktop.ps1` | commits `0d8ba5b4`, `f4ede388` |
+| Pure-Rust Live Host & Adapter Readiness | OS byte-0 `input_lease`, `SendInputScanCodeBackend` (+ relative mouse `PROP-LOOK-01`), `wgc_capture`, `wasapi_loopback`, `winrt_ocr`, `DurableOperationScheduler`, `LlHookThreadGuard`, `RustJobDeckHost` (28-cmd pipe), `Win32TrayIcon`, `adapter_manifest.rs` (`validate_live_qualification_ready`, `3d-action` keymap, skill/fact resolvers), `adapter_sensors.rs` (`BarGauge`/`OcrRegion` BGRA) | commits `519ee0a3`..`91979bbd`; living checklist in `docs/RUST_MIGRATION_PROGRESS.md` |
 
 ## B. Built but re-verify before calling admitted
 
@@ -92,16 +93,16 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Status: audited; partially built.
 
 **PROP-ATTACH-01 — target identity & pinned build fingerprint for non-W101 adapters**
-- Layer: adapter / platform. Extends `crates/maelstrom-platform/src/client_probe.rs` & `games/minecraft/manifest.json`.
+- Layer: adapter / platform. Extends `crates/maelstrom-core/src/adapter_manifest.rs` (`validate_live_qualification_ready`), `crates/maelstrom-platform/src/client_probe.rs` & `games/minecraft/manifest.json`.
 - Intent: replace `game_build_fingerprint: "auto"` with a pinned executable/edition fingerprint, window predicate, SHA-256 digest, and freshness check before any live qualification (`W101` exception does not cover Minecraft).
 - Evidence gate: `AdapterManifest` refuses live qualification when `game_build_fingerprint` is `"auto"` or unverified.
-- Status: proposed.
+- Status: implementing (`validate_live_qualification_ready` landed in `91979bbd`; Minecraft identity provider + pinned fingerprint pending).
 
 **PROP-FACTS-01 — adapter-supplied fact catalog & inherited skill resolver**
-- Layer: adapter / core. Extends `crates/maelstrom-core/src/adapter_manifest.rs` (`build_fact_definitions`, `resolve_inherited_skills`) & `crates/maelstrom-platform/src/mcp_host.rs`.
+- Layer: adapter / core. Extends `crates/maelstrom-core/src/adapter_manifest.rs` (`build_fact_definitions`, `resolve_inherited_skills`), `crates/maelstrom-platform/src/adapter_sensors.rs`, & `crates/maelstrom-platform/src/mcp_host.rs`.
 - Intent: map `inherits_skills` (`skill.locomotion.wasd3d`, `skill.hud.ocr_prompts`, `skill.hud.bar_gauges`, `skill.ui.slot_grid`) to concrete Rust providers and register adapter-supplied `provides_data` fact definitions (`vital.health_ratio`, `vital.hunger_ratio`, `hud.prompt_text`) without W101-only hardcoding.
 - Evidence gate: `inspect_workspace` returns resolved skill providers and typed fact definitions; unknown skills fail closed.
-- Status: implementing (Rust core/MCP implemented; live sensor wiring pending).
+- Status: implementing (Rust core/MCP + `adapter_sensors.rs` BGRA evaluator landed in `e3e5f2a1`/`91979bbd`; live WGC frame wiring pending).
 
 **PROP-KEYMAP-01 — archetype default keymap & canonical token normalization**
 - Layer: adapter / actuation. Extends `crates/maelstrom-core/src/adapter_manifest.rs` (`normalize_input_token`, `archetype_default_keymap`) & `crates/maelstrom-platform/src/safe_input_actuator.rs` (`dispatch_verified_manifest_action`).
@@ -110,10 +111,10 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Status: implementing (Rust core + actuator dispatch implemented; live edition verification pending).
 
 **PROP-LOOK-01 — relative-mouse `TurnCamera` intent**
-- Layer: actuation / steering. Extends `crates/maelstrom-core/src/adapter_manifest.rs` (`CanonicalInputTrigger::RelativeMouseDelta`) & `crates/maelstrom-platform/src/safe_input_actuator.rs`.
+- Layer: actuation / steering. Extends `crates/maelstrom-core/src/adapter_manifest.rs` (`CanonicalInputTrigger::RelativeMouseDelta`) & `crates/maelstrom-platform/src/safe_input_actuator.rs` (`post_relative_mouse_delta`, `dispatch_relative_look`).
 - Intent: route `TurnCamera` intents through relative mouse delta (`SendInput` relative `MOUSEEVENTF_MOVE`) rather than A/D key pulses when pointer-lock is active.
 - Evidence gate: deterministic cursor-lock guard prevents camera spin on absolute-cursor fallback.
-- Status: proposed (schema enum added in `adapter_manifest.rs`).
+- Status: implementing (`RelativeMouseDelta` + `SendInput` relative `MOUSEEVENTF_MOVE` + `dispatch_relative_look` landed in `91979bbd`; cursor-lock guard + steering wiring pending).
 
 **PROP-ACTUATION-01 — bind a real DesktopInputRuntime in production**
 - Layer: actuation. Extends `JobDeckHost.cs` and CLI/tray harness entry points.

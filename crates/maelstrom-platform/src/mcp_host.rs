@@ -332,15 +332,19 @@ impl MaelstromMcpServer {
         list
     }
 
-    pub fn inspect_workspace_sync(&self, slug: &str) -> String {
-        let Some(dir) = &self.games_dir else {
-            return serde_json::json!({ "error": "games_dir not configured" }).to_string();
-        };
+    pub fn read_workspace_manifest(&self, slug: &str) -> Result<AdapterManifest, String> {
+        let dir = self
+            .games_dir
+            .as_ref()
+            .ok_or_else(|| "games_dir not configured".to_string())?;
         let manifest_path = dir.join(slug).join("manifest.json");
-        let Ok(raw) = std::fs::read_to_string(&manifest_path) else {
-            return serde_json::json!({ "error": "manifest.json not found", "slug": slug }).to_string();
-        };
-        match AdapterManifest::from_json(&raw) {
+        let raw = std::fs::read_to_string(&manifest_path)
+            .map_err(|_| format!("manifest.json not found for '{slug}'"))?;
+        AdapterManifest::from_json(&raw).map_err(|e| format!("{e:?}"))
+    }
+
+    pub fn inspect_workspace_sync(&self, slug: &str) -> String {
+        match self.read_workspace_manifest(slug) {
             Ok(m) => {
                 let resolved_skills =
                     maelstrom_core::adapter_manifest::resolve_inherited_skills(&m.inherits_skills);
