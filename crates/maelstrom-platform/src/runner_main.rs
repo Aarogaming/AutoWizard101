@@ -154,6 +154,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    if args.iter().any(|a| a == "--list-mcp-tools") {
+        let server = maelstrom_platform::mcp_host::MaelstromMcpServer::new(vec![]);
+        let names: Vec<_> = server
+            .tool_router
+            .list_all()
+            .into_iter()
+            .map(|t| t.name.to_string())
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&names).unwrap_or_else(|_| "[]".to_string())
+        );
+        return Ok(());
+    }
+
     if let Some(position) = args.iter().position(|a| a == "--build-knowledge-db") {
         let out_path = Path::new(
             args.get(position + 1)
@@ -436,6 +451,7 @@ fn run_runner_session(
 
     let start_instant = std::time::Instant::now();
     let frame_period = std::time::Duration::from_millis(tick_ms.max(1));
+    let mut activity_probe = maelstrom_platform::focus_supervisor::OsHumanActivityProbe::new(8);
 
     for tick in 1..=max_ticks {
         let now_ms = if verbose_dry_run {
@@ -444,7 +460,17 @@ fn run_runner_session(
             start_instant.elapsed().as_secs_f64() * 1000.0
         };
         let frame_start = std::time::Instant::now();
-        let report = runner.tick(now_ms, None, &[], None, None, None, None, false, true);
+        let (mouse_moved, esc_pressed) = if verbose_dry_run {
+            (false, false)
+        } else {
+            activity_probe.poll()
+        };
+        if esc_pressed {
+            println!("[MaelstromRunner] Escape key detected; pausing runner and releasing inputs.");
+            runner.pause(now_ms);
+            break;
+        }
+        let report = runner.tick(now_ms, None, &[], None, None, None, None, mouse_moved, true);
 
         let should_log = tick == 1
             || tick == max_ticks

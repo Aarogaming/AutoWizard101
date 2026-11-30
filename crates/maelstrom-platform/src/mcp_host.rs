@@ -43,6 +43,11 @@ pub struct BuildKnowledgeDbArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PreflightClientExeArgs {
+    pub exe_path: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ProbeWasmAdapterArgs {
     pub wat_source: String,
     pub arg: i32,
@@ -175,6 +180,14 @@ impl MaelstromMcpServer {
             std::path::Path::new(&args.output_path),
             std::path::Path::new(&args.schema_path),
         )
+    }
+
+    #[tool(description = "Run read-only PE signature preflight scan on a client executable")]
+    async fn preflight_client_exe(
+        &self,
+        Parameters(args): Parameters<PreflightClientExeArgs>,
+    ) -> String {
+        self.preflight_client_exe_sync(std::path::Path::new(&args.exe_path))
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -314,6 +327,19 @@ impl MaelstromMcpServer {
             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
         }
     }
+
+    pub fn preflight_client_exe_sync(&self, exe_path: &std::path::Path) -> String {
+        match crate::client_preflight::scan_file(exe_path) {
+            Ok(scan) => serde_json::json!({
+                "ok": scan.ok,
+                "reason": scan.reason,
+                "root_matches": scan.root_matches,
+                "scratch_matches": scan.scratch_matches,
+            })
+            .to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
 }
 
 #[tool_handler]
@@ -361,7 +387,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 10);
+        assert_eq!(server.tool_router.list_all().len(), 11);
         assert_eq!(server.discover_workspaces(), vec!["minecraft"]);
         assert!(server.inspect_workspace_sync("minecraft").contains("3d-action"));
         assert!(server

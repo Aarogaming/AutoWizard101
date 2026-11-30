@@ -27,6 +27,42 @@ pub struct ClientZoneReading {
     pub zone_name: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DuelPhase {
+    Starting,
+    PrePlanning,
+    Planning,
+    PreExecution,
+    Execution,
+    Resolution,
+    Victory,
+    Ended,
+}
+
+impl DuelPhase {
+    pub fn from_code(code: i32) -> Option<Self> {
+        match code {
+            0 => Some(Self::Starting),
+            1 => Some(Self::PrePlanning),
+            2 => Some(Self::Planning),
+            3 => Some(Self::PreExecution),
+            4 => Some(Self::Execution),
+            5 => Some(Self::Resolution),
+            6 => Some(Self::Victory),
+            7 => Some(Self::Ended),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuelStateReading {
+    pub duel_id: u64,
+    pub round_number: i32,
+    pub phase: DuelPhase,
+    pub participant_owner_ids: Vec<u64>,
+}
+
 fn validate_ptr(addr: u64, align: u64) -> Result<u64, String> {
     if addr < 0x10000 || (align > 1 && addr % align != 0) {
         return Err(format!("invalid-address:0x{addr:X}"));
@@ -174,6 +210,85 @@ pub fn decode_client_zone(
     Ok(ClientZoneReading { zone_name: name })
 }
 
+fn read_i32_le(bytes: &[u8], offset: usize) -> Result<i32, String> {
+    let slice = bytes
+        .get(offset..offset + 4)
+        .ok_or_else(|| "short-read-i32".to_string())?;
+    Ok(i32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+/// Decodes an archived `Duel` object (`duel + 72` identity/participants, `duel + 192` round/phase)
+/// with equality fences to reject torn updates.
+pub fn decode_duel_struct(
+    reader: &mut impl MemoryReader,
+    duel_addr: u64,
+    expected_duel_id: Option<u64>,
+) -> Result<DuelStateReading, String> {
+    let duel = validate_ptr(duel_addr, 8)?;
+    let identity = reader.read_bytes(duel + 72, 24)?;
+    let duel_id = read_u64_le(&identity, 0)?;
+    let start = read_u64_le(&identity, 8)?;
+    let end = read_u64_le(&identity, 16)?;
+
+    if duel_id == 0 || expected_duel_id.is_some_and(|exp| exp != duel_id) {
+        return Err("duel-id-mismatch".into());
+    }
+
+    let vector = if start == 0 && end == 0 {
+        Vec::new()
+    } else {
+        let _ = validate_ptr(start, 8)?;
+        let _ = validate_ptr(end, 8)?;
+        if end < start {
+            return Err("participant-vector-bounds".into());
+        }
+        let size = (end - start) as usize;
+        if size % 16 != 0 || size > 8 * 16 {
+            return Err("participant-vector-size".into());
+        }
+        if size == 0 {
+            Vec::new()
+        } else {
+            reader.read_bytes(start, size)?
+        }
+    };
+
+    let mut owners = Vec::new();
+    for chunk in vector.chunks_exact(16) {
+        let participant = validate_ptr(read_u64_le(chunk, 0)?, 8)?;
+        let owner_bytes = reader.read_bytes(participant + 112, 8)?;
+        let owner = read_u64_le(&owner_bytes, 0)?;
+        if owner == 0 || owners.contains(&owner) {
+            return Err("duplicate-or-zero-owner".into());
+        }
+        owners.push(owner);
+    }
+
+    let turn = reader.read_bytes(duel + 192, 8)?;
+    let round_number = read_i32_le(&turn, 0)?;
+    let phase_code = read_i32_le(&turn, 4)?;
+    let phase = DuelPhase::from_code(phase_code).ok_or_else(|| "duel-phase-invalid".to_string())?;
+    if !(0..=10_000).contains(&round_number) {
+        return Err("duel-round-invalid".into());
+    }
+
+    // Equality fences reject torn state mid-read.
+    if reader.read_bytes(duel + 72, 24)? != identity {
+        return Err("changed-duel-context".into());
+    }
+    if reader.read_bytes(duel + 192, 8)? != turn {
+        return Err("changed-duel-context".into());
+    }
+
+    owners.sort_unstable();
+    Ok(DuelStateReading {
+        duel_id,
+        round_number,
+        phase,
+        participant_owner_ids: owners,
+    })
+}
+
 /// In-memory sparse mock `MemoryReader` for offline unit tests and replay fixtures.
 #[derive(Debug, Default)]
 pub struct SparseMockMemory {
@@ -270,5 +385,33 @@ mod tests {
         mem.write_u64_le(zone + 88 + 16, short_path.len() as u64);
         let decoded_short = decode_client_zone(&mut mem, client).expect("inline zone");
         assert_eq!(decoded_short.zone_name, "WC/Commons");
+    }
+
+    #[test]
+    fn decodes_duel_struct_and_participants() {
+        let mut mem = SparseMockMemory::default();
+        let duel = 0x7000_0000u64;
+        let vec_start = 0x7100_0000u64;
+        let p1 = 0x7200_0000u64;
+        let p2 = 0x7200_1000u64;
+
+        mem.write_u64_le(duel + 72, 999);
+        mem.write_u64_le(duel + 80, vec_start);
+        mem.write_u64_le(duel + 88, vec_start + 32);
+        mem.write_u64_le(vec_start, p1);
+        mem.write_u64_le(vec_start + 8, 0);
+        mem.write_u64_le(vec_start + 16, p2);
+        mem.write_u64_le(vec_start + 24, 0);
+
+        mem.write_u64_le(p1 + 112, 101);
+        mem.write_u64_le(p2 + 112, 202);
+        mem.write_bytes(duel + 192, &3i32.to_le_bytes());
+        mem.write_bytes(duel + 196, &2i32.to_le_bytes()); // Planning
+
+        let parsed = decode_duel_struct(&mut mem, duel, Some(999)).expect("duel");
+        assert_eq!(parsed.duel_id, 999);
+        assert_eq!(parsed.round_number, 3);
+        assert_eq!(parsed.phase, DuelPhase::Planning);
+        assert_eq!(parsed.participant_owner_ids, vec![101, 202]);
     }
 }

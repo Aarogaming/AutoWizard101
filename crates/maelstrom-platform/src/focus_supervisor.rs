@@ -36,6 +36,49 @@ pub trait WindowFocusController: Send + Sync {
     fn is_valid_window(&self, hwnd: u64) -> bool;
 }
 
+/// Polls OS cursor position (`GetCursorPos`) and Escape key (`GetAsyncKeyState(VK_ESCAPE)`)
+/// to detect live human mouse takeover or emergency stop requests.
+#[derive(Debug, Default)]
+pub struct OsHumanActivityProbe {
+    last_cursor: Option<(i32, i32)>,
+    threshold_px: i32,
+}
+
+impl OsHumanActivityProbe {
+    pub fn new(threshold_px: i32) -> Self {
+        Self {
+            last_cursor: None,
+            threshold_px: threshold_px.max(1),
+        }
+    }
+
+    /// Returns `(mouse_moved, esc_pressed)` from the live OS cursor/keyboard state.
+    pub fn poll(&mut self) -> (bool, bool) {
+        #[cfg(windows)]
+        {
+            use windows::Win32::Foundation::POINT;
+            use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+            use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+            let mut pt = POINT::default();
+            let moved = if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+                let prev = self.last_cursor.replace((pt.x, pt.y));
+                prev.is_some_and(|(px, py)| {
+                    (pt.x - px).abs() >= self.threshold_px || (pt.y - py).abs() >= self.threshold_px
+                })
+            } else {
+                false
+            };
+            let esc = (unsafe { GetAsyncKeyState(0x1B) } as u16 & 0x8000) != 0;
+            (moved, esc)
+        }
+        #[cfg(not(windows))]
+        {
+            (false, false)
+        }
+    }
+}
+
 /// Native Windows focus controller using Win32 window management APIs.
 #[cfg(windows)]
 pub struct WindowsFocusController;
