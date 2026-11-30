@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 pub use uuid::Uuid;
 
+pub mod ach_diagnosis;
 pub mod adapter_manifest;
 #[path = "../../../MaelstromNavigation/rust/core_behavior_tree.rs"]
 pub mod behavior_tree;
@@ -30,6 +31,7 @@ pub mod goap;
 pub mod ipc_bus;
 pub mod kinematics;
 pub mod knowledge_index;
+pub mod ladder_logic;
 pub mod locomotion_streamer;
 pub mod maelstrom_vm;
 pub mod mimicry;
@@ -53,6 +55,7 @@ pub mod steering;
 pub mod trace_context;
 pub mod trajectory_streamer;
 pub mod viewport_grid;
+pub mod windowed_watchdog;
 #[path = "../../../MaelstromNavigation/rust/core_waypoint_feedback.rs"]
 pub mod waypoint_feedback;
 

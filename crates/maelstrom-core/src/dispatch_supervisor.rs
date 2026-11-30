@@ -29,8 +29,11 @@ pub enum DispatchState {
     Idle,
     /// Active dispatch permitted (subject to continuous verification).
     Running,
-    /// Implicitly paused due to scene loading, window focus loss, or user mouse/keyboard activity.
+    /// Implicitly paused due to scene loading, window focus loss, or user mouse/keyboard activity
+    /// (PackML `Suspending` — external stall).
     ImplicitlyPaused,
+    /// PackML `Holding` — internal fault (watchdog trip, snag, missed click) requiring recovery.
+    Holding,
     /// Sustained quiet window satisfied; visible pre-resume countdown in progress.
     ResumePending,
     /// User or policy explicit pause latch. Timer/countdown cannot exit this state.
@@ -291,6 +294,17 @@ impl DispatchSupervisor {
             self.countdown_started_at_ms = -1.0;
             self.reason = String::from("auto-resumed");
         }
+    }
+
+    /// Enters PackML `Holding` (internal fault: watchdog trip, snag, missed click).
+    /// Distinct from `ImplicitlyPaused` (`Suspending` external stall) and never auto-resumes.
+    pub fn enter_hold(&mut self, fault_reason: impl Into<String>) {
+        if self.state == DispatchState::Stopped {
+            return;
+        }
+        self.state = DispatchState::Holding;
+        self.countdown_started_at_ms = -1.0;
+        self.reason = fault_reason.into();
     }
 }
 

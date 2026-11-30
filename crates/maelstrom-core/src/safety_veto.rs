@@ -17,6 +17,10 @@ pub enum SafetyVetoReason {
     CrownShopPurchase,
     /// Prompt involved prohibited audio/volume modification.
     VolumeChange,
+    /// Prompt matched a workspace `keep_out_semantics` label (e.g. `delete`, `overwrite_save`).
+    WorkspaceKeepOut,
+    /// Action is marked `Irreversible` without an explicit human confirmation token.
+    UnconfirmedIrreversible,
 }
 
 /// Result of evaluating a prompt or action against universal safety invariants.
@@ -128,6 +132,56 @@ impl SafetyVetoFilter {
 
         SafetyVetoOutcome::Permitted
     }
+
+    /// Evaluates prompt/UI text against workspace `keep_out_semantics` labels.
+    pub fn evaluate_keep_outs(
+        &mut self,
+        prompt_text: Option<&str>,
+        keep_out_semantics: &[String],
+    ) -> SafetyVetoOutcome {
+        let base = self.evaluate_prompt(prompt_text);
+        if !matches!(base, SafetyVetoOutcome::Permitted) {
+            return base;
+        }
+        let Some(text) = prompt_text else {
+            return SafetyVetoOutcome::Permitted;
+        };
+        let lower = text.to_ascii_lowercase();
+        if keep_out_semantics
+            .iter()
+            .any(|label| !label.trim().is_empty() && lower.contains(&label.to_ascii_lowercase()))
+        {
+            self.stats.last_veto_reason = Some(SafetyVetoReason::WorkspaceKeepOut);
+            return SafetyVetoOutcome::Vetoed {
+                reason: SafetyVetoReason::WorkspaceKeepOut,
+                dismiss_events: vec![
+                    InputEvent::KeyDown {
+                        key_code: self.dismiss_key_code,
+                    },
+                    InputEvent::KeyUp {
+                        key_code: self.dismiss_key_code,
+                    },
+                ],
+            };
+        }
+        SafetyVetoOutcome::Permitted
+    }
+
+    /// Blocks `Irreversible` actions unless an explicit human confirmation token is present.
+    pub fn check_reversibility(
+        &mut self,
+        is_irreversible: bool,
+        human_confirmed: bool,
+    ) -> SafetyVetoOutcome {
+        if is_irreversible && !human_confirmed {
+            self.stats.last_veto_reason = Some(SafetyVetoReason::UnconfirmedIrreversible);
+            return SafetyVetoOutcome::Vetoed {
+                reason: SafetyVetoReason::UnconfirmedIrreversible,
+                dismiss_events: Vec::new(),
+            };
+        }
+        SafetyVetoOutcome::Permitted
+    }
 }
 
 #[cfg(test)]
@@ -187,5 +241,30 @@ mod tests {
             }
         ));
         assert_eq!(filter.stats().total_volume_vetoes, 1);
+    }
+
+    #[test]
+    fn test_workspace_keep_out_and_reversibility_vetoes() {
+        let mut filter = SafetyVetoFilter::default();
+        let keep_outs = vec!["delete".into(), "overwrite_save".into()];
+        let out = filter.evaluate_keep_outs(Some("Confirm Delete World?"), &keep_outs);
+        assert!(matches!(
+            out,
+            SafetyVetoOutcome::Vetoed {
+                reason: SafetyVetoReason::WorkspaceKeepOut,
+                ..
+            }
+        ));
+        assert!(matches!(
+            filter.check_reversibility(true, false),
+            SafetyVetoOutcome::Vetoed {
+                reason: SafetyVetoReason::UnconfirmedIrreversible,
+                ..
+            }
+        ));
+        assert_eq!(
+            filter.check_reversibility(true, true),
+            SafetyVetoOutcome::Permitted
+        );
     }
 }
