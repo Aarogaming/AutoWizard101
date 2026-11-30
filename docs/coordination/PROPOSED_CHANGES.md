@@ -26,6 +26,10 @@ New production dependencies need owner approval. No proposal here grants permiss
 | Perception | ROI/template anchors, HUD scale resolution, WASAPI process audio, Goertzel splash detection, frozen-frame watchdog | `ContextAnchorRegistry.cs`, `CaptureFramePublisher.cs`, `ProcessAudioCapture.cs`, `crates/maelstrom-core/src/audio_cue.rs` |
 | Replay evidence | Routine replay, receipts, decision traces, replay scorecard tool | `tools/replay_scorecard.py` (cherry-picked in `e047a4e1`), `tools/tests/test_replay_scorecard.py` |
 | Governance | Board valid, response format and encoding checks clean, workstream snapshot fresh | `docs/coordination/claims.json`, `docs/coordination/workstreams.json` |
+| Wave 1 (`W1-1..W1-6`) | 5-block manifest parity, `signal_cv`/`state_hash`/chroma-invariant sensors, MJT/AIMD/scan-code hygiene, core PLC lift + PackML `Holding` + `WindowedWatchdog` + `ACH`, scorecard `--ablate`/SPC/AAR, FFI ABI parity gate | commits `4c0205f1`, `0ad07d48`, `9c1fff46`, `9b40a024`, `f7346c7e`, `6d7e85c3` |
+| Wave 2 (`W2-1..W2-4`) | `FilteredPid`/`DriveSupervisor`/`SyntheticImuVio`/APF costing, `ShadowObserver` bookmarks + `UiTransactionMachine`, `RecoveryBandit` + `Sequitur` skill miner, 4-zone `studio_shell` | commits `5fc64066`, `e5ca68e6`, `d2a653ca`, `0d7a2ab4` |
+| Wave 3 (`W3-1..W3-4`) | `CausalDag`, `BeliefState` + `PhysicsFrames`, `DurableScheduler` + `SessionAnchor`/`ResourceGovernor`, `OnboardingWizardState` renderer, `ReproBundle` + LRU pruner + LAN policy | commits `88130cfe`, `a492ffa8`, `bdf26f62`, `22c84998` |
+| Wave 4 Core (`W4-1..W4-2`) | 3-layer SFW gate + `LocalOnly` egress + `ReadOnlyBusSink`, 5-tier `intelligence_ladder`, opt-in `telemetry_oracle` policy (external crates/weights still gated on approval) | commits `031407da`, `b0e39f26` |
 
 ## B. Built but re-verify before calling admitted
 
