@@ -17,6 +17,8 @@ pub mod adapter_manifest;
 #[path = "../../../MaelstromNavigation/rust/core_behavior_tree.rs"]
 pub mod behavior_tree;
 pub mod belief_state;
+#[cfg(feature = "std")]
+pub mod binary_bus;
 pub mod capability_token;
 pub mod causal_dag;
 pub mod classic_ml;

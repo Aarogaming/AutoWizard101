@@ -7,8 +7,10 @@ edition = "2021"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+arc-swap = "1.9"
 cpal = "0.15"
 fast_image_resize = "5"
 maelstrom-core = { path = "../maelstrom-core" }
 ort = { version = "2.0.0-rc.9", default-features = false, features = ["load-dynamic"] }
+rtrb = "0.4"
 uuid = { version = "1.10", features = ["v4"] }
