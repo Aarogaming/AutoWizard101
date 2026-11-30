@@ -1,5 +1,7 @@
 # CORE-AUTOFILL-01 — result
 
+> Rust-canonical update (`CORE-RUST-FIRST-DOCS-01`, HEAD `f553fb94`): this Python tool is now a **reference parity oracle**, not the canonical implementation. The canonical path is `PROP-AUTOFILL-RUST-01`, specified in `docs/RUST_FIRST_AUTOFILL_DIRECTION.md`. The recorded test results below remain historical evidence for the Python envelope and discovery behavior.
+
 ## Checks observed
 
 - `python -m unittest discover -s tools/tests -p test_skeleton_autofill.py -v`: `Ran 6 tests`, `OK`.

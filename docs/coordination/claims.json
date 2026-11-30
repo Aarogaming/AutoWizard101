@@ -8254,6 +8254,21 @@
         "docs/coordination/results/CORE-AUTOFILL-01.md"
       ],
       "notes": "Offline stdlib implementation of PROP-AUTOFILL-01 and the offline half of PROP-KNOWLEDGE-BIND-01: emit Candidate skeleton patch JSON from a recorded trace and optional compiled knowledge snapshot. No manifest/runtime edits, no new dependencies, no build slot or live action."
+    },
+    {
+      "task_id": "CORE-RUST-FIRST-DOCS-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "local-agent",
+      "state": "released",
+      "release_note": "Documentation-only Rust-canonical update at HEAD f553fb94 after three read-only audits. Local gate staged snapshot exit code 0 for board, claims, response and encoding checks; see docs/coordination/results/CORE-RUST-FIRST-DOCS-01.md. No builds, code changes or live actions.",
+      "owned_paths": [
+        "docs/RUST_FIRST_AUTOFILL_DIRECTION.md",
+        "docs/coordination/PROPOSED_CHANGES.md",
+        "docs/coordination/results/CORE-AUTOFILL-01.md",
+        "docs/coordination/tasks/CORE-RUST-FIRST-DOCS-01.md",
+        "docs/coordination/results/CORE-RUST-FIRST-DOCS-01.md"
+      ],
+      "notes": "Documentation-only update after three read-only audits at HEAD 18a9dd80/f553fb94: record Rust as the canonical runtime target with C#/Python as transitional shipped surfaces, and specify the Rust-native autofill/knowledge-binding direction using existing core/platform types. No builds, code or live actions."
     }
   ]
 }

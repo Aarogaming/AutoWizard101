@@ -1,6 +1,6 @@
 # Proposed Maelstrom changes — running register
 
-This is a living document, not a plan, a claim, an approval or a build order. Snapshot: shared checkout `F:/Modlists/AutoWizard101`, HEAD `91979bbd`, 2026-11-30. Maintained under `CORE-PROPOSAL-REGISTER-01`. Post-review append at HEAD `1eb2e347` under `CORE-PROPOSAL-REGISTER-02`; learning/state append at HEAD `7e092e6d` under `CORE-PROPOSAL-REGISTER-03`. All snapshots are preserved because other lanes expanded the register between them.
+This is a living document, not a plan, a claim, an approval or a build order. Snapshot: shared checkout `F:/Modlists/AutoWizard101`, HEAD `91979bbd`, 2026-11-30. Maintained under `CORE-PROPOSAL-REGISTER-01`. Post-review append at HEAD `1eb2e347` under `CORE-PROPOSAL-REGISTER-02`; learning/state append at HEAD `7e092e6d` under `CORE-PROPOSAL-REGISTER-03`. All snapshots are preserved because other lanes expanded the register between them. Rust-canonical audit update at HEAD `f553fb94` under `CORE-RUST-FIRST-DOCS-01`: Rust is the canonical runtime target; C# WinForms, the C# named-pipe host, C# installer and Python workers are transitional shipped surfaces, not the target architecture.
 
 New production dependencies need owner approval. No proposal here grants permission to install, build, dispatch input, touch a game process or promote a learned output to authority.
 
@@ -32,7 +32,8 @@ New production dependencies need owner approval. No proposal here grants permiss
 | Wave 4 Core (`W4-1..W4-2`) | 3-layer SFW gate + `LocalOnly` egress + `ReadOnlyBusSink`, 5-tier `intelligence_ladder`, opt-in `telemetry_oracle` policy (external crates/weights still gated on approval) | commits `031407da`, `b0e39f26` |
 | Group A & Wiring | `rtrb`/`arc-swap` `kinetic_bus`, `rkyv` `binary_bus`, `rusqlite` WAL `ReplayIndexStore`, `wasmtime` `WasmAdapterHost`, `rmcp` `MaelstromMcpServer` (wired to workspace registry, replay index, ACH, WASM probe), `StudioWorkbench` pane, `GameAdapterRegistry` metadata | commits `1d4143a6`, `cab231b2`, `592d7fe2`, `fd3d1ff2`, `68d77a56`, `0d8ba5b4` |
 | Control, Vision & Packaging | `discrete_pid` `0.3.0` (`discrete_control.rs`), `optical-flow-lk` `0.6.0` (`optical_flow.rs`), opt-in `--live-input` on `--deck-host`, `replay_scorecard` CI gate, `build_knowledge_db.py` in `build_desktop.ps1` | commits `0d8ba5b4`, `f4ede388` |
-| Pure-Rust Live Host & Adapter Readiness | OS byte-0 `input_lease`, `SendInputScanCodeBackend` (+ relative mouse `PROP-LOOK-01`), `wgc_capture`, `wasapi_loopback`, `winrt_ocr`, `DurableOperationScheduler`, `LlHookThreadGuard`, `RustJobDeckHost` (28-cmd pipe), `Win32TrayIcon`, `adapter_manifest.rs` (`validate_live_qualification_ready`, `3d-action` keymap, skill/fact resolvers), `adapter_sensors.rs` (`BarGauge`/`OcrRegion` BGRA) | commits `519ee0a3`..`91979bbd`; living checklist in `docs/RUST_MIGRATION_PROGRESS.md` |
+| Pure-Rust Live Host & Adapter Readiness | OS byte-0 `input_lease`, `SendInputScanCodeBackend` (+ relative mouse `PROP-LOOK-01`), `wgc_capture`, `wasapi_loopback` (`WasapiLoopbackPump`, `ProcessAudioRing`, Goertzel cue), `winrt_ocr`, `DurableOperationScheduler`, `LlHookThreadGuard`, `HardStopHotkeyGuard`, `RustJobDeckHost` named pipe (61 command names at audited HEAD `18a9dd80`; earlier 28-cmd snapshot is stale), `Win32TrayIcon`, Rust Studio pack load/save, per-user installer, `adapter_manifest.rs` (`validate_live_qualification_ready`, `3d-action` keymap, skill/fact resolvers, keymap anomaly detector at `f553fb94`), `adapter_sensors.rs` (`BarGauge`/`OcrRegion` BGRA) | commits `519ee0a3`..`f553fb94`; see `docs/RUST_FIRST_AUTOFILL_DIRECTION.md` and `docs/RUST_MIGRATION_PROGRESS.md` |
+| Transitional shipped surfaces | C# WinForms entry (`MaelstromHomeForm`), C# `JobDeckHost` 50-command pipe owner, `MaelstromSetup.exe`, C#/Python adapters and supervised workers, C-ABI live handle still using GDI `WinScreenCapturer` while the Rust host uses WGC | `ProjectMaelstrom/ProjectMaelstrom/Program.cs`, `JobDeckHost.cs`, `Installer/`, `MaelstromRustBridge.cs`; cutover still in progress |
 
 ## B. Built but re-verify before calling admitted
 
@@ -42,7 +43,9 @@ These were observed in earlier snapshots; their state may have moved with recent
 - `ProgramHarnessRouter` (`--deck-host`) now accepts opt-in `--live-input` via `ResolveDeckHostLiveRuntime` (`0d8ba5b4`, fail-closed without active `GameInputLease`); `MaelstromCli.cs` and `MaelstromTrayHost.cs` remain `Observe`-only (`liveInputRuntime: null`).
 - Four historical commits lacked `Local-Gate:` stamps at the last audit: `b75d020a`, `32ca640f`, `ba2324a6`, `e8f18cd3`.
 - `.github/workflows/ci.yml` runs `local_gate.py --audit` (advisory) and `replay_scorecard.py` baseline gate (`0d8ba5b4`).
-- C# (`GameAdapterManifest`) and Rust (`VersionedBindingRegistry`) rollback models share matching unit-test cases (`CrossEnvironmentAdapterTests.cs` vs `mimicry.rs`).
+- C# (`GameAdapterManifest`) and Rust (`VersionedBindingRegistry`) rollback models share matching unit-test cases (`CrossEnvironmentAdapterTests.cs` vs `mimicry.rs`); Rust is canonical going forward.
+- The shipped interactive host is still C# WinForms; the Rust `RustJobDeckHost` is a parallel port. Do not treat Rust command parity as a completed cutover.
+- Studio GameSwitcher and Arbiter Telemetry panes are simulation-only; live W101/Pet Dance/Fairgrounds loops and `w101_ui_tree` remain deferred per `docs/RUST_MIGRATION_PROGRESS.md`.
 
 ## C. Proposal register
 
@@ -546,14 +549,21 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Intent: turn a recorded human session into proposed `Candidate` skeleton entries with provenance: discovered key/mouse triggers, ROI crops that changed at each action, repeated state transitions, and starter decks. Writes only `Candidate` JSON; never promotes to `Verified`.
 - Evidence gate: offline replay of the generated pack reproduces the recorded post-conditions before a human accepts it; unknown or ambiguous segments stay unpopulated with a reason.
 - Duplication: implementation slice of `PROP-DISTILL-01`; reuse the existing recorder and binding discovery, do not add a second recorder.
-- Status: proposed (post-C0, not adopted into a wave).
+- Status: Python reference implementation landed in `29096ddc`; reference oracle only. Canonical implementation is `PROP-AUTOFILL-RUST-01`.
 
 **PROP-KNOWLEDGE-BIND-01 — compiled knowledge index to runtime facts/capabilities**
 - Layer: knowledge / runtime. Extends `tools/game_knowledge_db.py`, `game_knowledge_index.py`, `game_knowledge_query.py`, `AdapterFactDefinition`, `MaelstromCapabilityRouter`, `PROP-FNREQ-01`.
 - Intent: compile slow research (entity types, relationships such as `effective_against`/`required_tool`, localization aliases) into an immutable per-revision lookup and expose it as typed facts plus function-request allowlists. Runtime becomes O(1) dictionary/binary lookup, not per-tick JSON or inference.
 - Evidence gate: two games with different entity vocabularies answer the same lookup contract at a pinned revision; unknown entity/tool fails closed; index hash is recorded in the decision record.
 - Duplication: runtime consumer for `PROP-KNOWLEDGE-INGEST-01` (already merged into `PROP-DISTILL-01`); distinct from `PROP-FACTS-01` provider definitions.
-- Status: proposed (offline index exists; runtime binding absent).
+- Status: Rust index/db primitives exist (`knowledge_index.rs`, `knowledge_db.rs`); runtime binding and DB→index builder still absent. Canonical implementation is `PROP-AUTOFILL-RUST-01`.
+
+**PROP-AUTOFILL-RUST-01 — canonical Rust autofill and knowledge binding**
+- Layer: core / platform. Extends `crates/maelstrom-core/src/{mimicry.rs,knowledge_index.rs,adapter_manifest.rs,routine_graph.rs,lib.rs}` and `crates/maelstrom-platform/src/{knowledge_db.rs,deck_pipe_server.rs,mcp_host.rs,runner_main.rs}`.
+- Intent: implement the `PROP-AUTOFILL-01` and offline half of `PROP-KNOWLEDGE-BIND-01` behavior in a pure `skeleton_autofill` module. Consume `GenericDemonstrationTrace` with a side-channel meta object for intents, entities, sensor specs and deck IDs; emit `FunctionBinding`/`SkeletonSlotState` candidates, `SensorBinding`s and `RoutineGraph`s; bind observed entities through `KnowledgeRevisionIndex`.
+- Evidence gate: parity fixtures against `tools/skeleton_autofill.py`; scoped `cargo test`; no new production dependency; Candidate-only output with no manifest mutation or promotion.
+- Duplication: supersedes the Python tool as canonical; reuses `BindingDiscoveryEngine`, `normalize_input_token`, `KnowledgeRevisionIndex` and `RoutineGraph` rather than forking them.
+- Status: proposed; requires a separate claim and the coordinator's build slot.
 
 **PROP-UI-STATE-01 — normalized UI format and screen-state vocabulary**
 - Layer: perception / state model. Extends `GameAdapterSkeleton.provides_data`, `PROP-SENSOR-DEFAULT-01`, `PROP-UI-TX-01`, `ContextAnchorRegistry`.
@@ -703,6 +713,7 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 | `PROP-SKILLREG-01` | `PROP-FACTS-01` (`resolve_inherited_skills`) | Duplicate: superseded by `PROP-FACTS-01`; keep only as registry-mechanism note. |
 | `PROP-AUTOFILL-01` | `PROP-DISTILL-01`, `mimicry.rs` recorder | Generate `Candidate` skeleton JSON from existing traces; do not add a second recorder or learner. |
 | `PROP-KNOWLEDGE-BIND-01` | `PROP-KNOWLEDGE-INGEST-01`, `PROP-DISTILL-01`, `PROP-FACTS-01` | Runtime consumer of the compiled index; knowledge ingest and fact definitions stay upstream. |
+| `PROP-AUTOFILL-RUST-01` | `PROP-AUTOFILL-01` Python tool, `mimicry.rs`, `knowledge_index.rs` | Canonical Rust path; Python tool becomes parity oracle, not a second implementation. |
 | `PROP-UI-STATE-01` | `PROP-UI-TX-01`, `PROP-SENSOR-DEFAULT-01` | Vocabulary only; transaction execution and OCR/template readers remain separate. |
 | `PROP-AFFORDANCE-01` | `PROP-FNREQ-01`, `PROP-KNOWLEDGE-BIND-01`, `JobCardSpec` conditions | Relevance filter on existing requests; no second decision engine. |
 | `PROP-MENU-GRAPH-01` | `PROP-UI-TX-01`, `PROP-ADAPTER-01` extension block | Declarative graph consumed by the existing modal executor. |
@@ -730,6 +741,8 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 5. Remaining offline/live boundary: all offline gates pass at `f4ede388`; live qualification (`WinSta0\Default`) remains outside headless agent execution.
 6. The three post-C0 entries (`PROP-FNREQ-01`, `PROP-CALLOUT-01`, `PROP-SKILLREG-01`) are not in the four-wave roadmap. Coordinator must decide whether to fold them into existing epics or schedule them; `PROP-SKILLREG-01` is already marked superseded.
 7. The six learning/state slices (`PROP-AUTOFILL-01`, `PROP-KNOWLEDGE-BIND-01`, `PROP-UI-STATE-01`, `PROP-AFFORDANCE-01`, `PROP-MENU-GRAPH-01`, `PROP-SETTINGS-01`) are data/contract proposals only. Decide whether they become new workstreams or are folded into `PROP-DISTILL-01`, `PROP-DRIVE-01`, `PROP-UI-TX-01` and `PROP-ADAPTER-01`. None grants automatic promotion of learned output to `Verified`.
+8. `PROP-AUTOFILL-RUST-01` is the canonical path after the Rust-canonical audit. Coordinator must assign a build slot and decide whether the Python tool remains a checked-in parity oracle or is retired after Rust parity passes.
+9. Coordinator-owned drift recorded in `docs/RUST_FIRST_AUTOFILL_DIRECTION.md` still needs separate edits: stale C#/Python framing in `PRODUCT.md`, `INDEX.md`, `ADR_MAELSTROM_INDEPENDENT.md` and `RUST-PORT-AUDIT-30.md`, the 55-vs-61 command count, advisory CI gate audit, and four unstamped commits.
 
 ## G. Next audit
 
