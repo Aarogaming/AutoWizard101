@@ -46,6 +46,7 @@ pub mod ontology;
 pub mod pack_store;
 pub mod predictive_rollout;
 pub mod primitives;
+pub mod repro_bundle;
 pub mod routine_graph;
 pub mod safety_veto;
 pub mod signal_cv;
