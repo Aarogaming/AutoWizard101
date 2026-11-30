@@ -60,6 +60,52 @@ pub struct StudioCommand {
     pub shortcut: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OnboardingStage {
+    AttachWindow,
+    PickArchetypePreset,
+    ShadowModeGrounding,
+    DryRunVerify,
+    Completed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnboardingWizardState {
+    pub stage: OnboardingStage,
+    pub attached_exe: Option<String>,
+    pub archetype: String,
+    pub shadow_samples_collected: u32,
+    pub dry_run_passed: bool,
+}
+
+impl Default for OnboardingWizardState {
+    fn default() -> Self {
+        Self {
+            stage: OnboardingStage::AttachWindow,
+            attached_exe: None,
+            archetype: "3d-action".into(),
+            shadow_samples_collected: 0,
+            dry_run_passed: false,
+        }
+    }
+}
+
+impl OnboardingWizardState {
+    pub fn advance(&mut self) {
+        self.stage = match self.stage {
+            OnboardingStage::AttachWindow if self.attached_exe.is_some() => {
+                OnboardingStage::PickArchetypePreset
+            }
+            OnboardingStage::PickArchetypePreset => OnboardingStage::ShadowModeGrounding,
+            OnboardingStage::ShadowModeGrounding if self.shadow_samples_collected >= 10 => {
+                OnboardingStage::DryRunVerify
+            }
+            OnboardingStage::DryRunVerify if self.dry_run_passed => OnboardingStage::Completed,
+            other => other,
+        };
+    }
+}
+
 /// Pure-state model for the 4-zone Maelstrom Studio shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StudioShellState {
@@ -73,6 +119,7 @@ pub struct StudioShellState {
     pub commands: Vec<StudioCommand>,
     pub input_roll: Vec<InputRollEntry>,
     pub selected_frame: usize,
+    pub onboarding: OnboardingWizardState,
 }
 
 impl Default for StudioShellState {
@@ -110,6 +157,7 @@ impl Default for StudioShellState {
             ],
             input_roll: Vec::new(),
             selected_frame: 0,
+            onboarding: OnboardingWizardState::default(),
         }
     }
 }
@@ -140,6 +188,49 @@ impl StudioShellState {
         self.input_roll.push(entry);
         self.selected_frame = self.input_roll.len().saturating_sub(1);
     }
+
+    /// Renders the 4-zone Obsidian/Cyan Maelstrom Studio dashboard inside an `egui::Ui`.
+    pub fn render_studio_shell(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.colored_label(StudioTheme::ACCENT_CYAN, "MAELSTROM STUDIO");
+            if ui.button("60 Hz Kinetic").clicked() {
+                self.apply_preset(WorkloadPreset::KineticLoop60Hz);
+            }
+            if ui.button("W101 Combat").clicked() {
+                self.apply_preset(WorkloadPreset::Wizard101Combat);
+            }
+            if ui.button("Unseen Onboarding").clicked() {
+                self.apply_preset(WorkloadPreset::UnseenGameOnboarding);
+            }
+            if ui.button("Cmd Palette (Ctrl+Shift+P)").clicked() {
+                self.command_palette_open = !self.command_palette_open;
+            }
+        });
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(format!(
+                "Workspace: {} | Onboarding: {:?} | Latency: {} | Determinism: {} | Novelty: {}",
+                self.active_workspace.as_deref().unwrap_or("none"),
+                self.onboarding.stage,
+                self.latency_strictness,
+                self.determinism_priority,
+                self.environment_novelty
+            ));
+        });
+        if self.command_palette_open {
+            ui.group(|ui| {
+                ui.text_edit_singleline(&mut self.command_query);
+                let labels: Vec<String> = self
+                    .filtered_commands()
+                    .into_iter()
+                    .map(|c| c.label.clone())
+                    .collect();
+                for lbl in labels {
+                    ui.label(lbl);
+                }
+            });
+        }
+    }
 }
 
 #[cfg(test)]
@@ -167,5 +258,20 @@ mod tests {
         });
         assert_eq!(shell.selected_frame, 0);
         assert!(shell.input_roll[0].shadow_disagreement);
+
+        // 5-Minute Onboarding wizard progression
+        shell.onboarding.advance();
+        assert_eq!(shell.onboarding.stage, OnboardingStage::AttachWindow); // gated on attached_exe
+        shell.onboarding.attached_exe = Some("Minecraft.Windows.exe".into());
+        shell.onboarding.advance();
+        assert_eq!(shell.onboarding.stage, OnboardingStage::PickArchetypePreset);
+        shell.onboarding.advance();
+        assert_eq!(shell.onboarding.stage, OnboardingStage::ShadowModeGrounding);
+        shell.onboarding.shadow_samples_collected = 12;
+        shell.onboarding.advance();
+        assert_eq!(shell.onboarding.stage, OnboardingStage::DryRunVerify);
+        shell.onboarding.dry_run_passed = true;
+        shell.onboarding.advance();
+        assert_eq!(shell.onboarding.stage, OnboardingStage::Completed);
     }
 }
