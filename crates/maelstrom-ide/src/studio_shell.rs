@@ -120,6 +120,8 @@ pub struct StudioShellState {
     pub input_roll: Vec<InputRollEntry>,
     pub selected_frame: usize,
     pub onboarding: OnboardingWizardState,
+    pub draft_manifest_json: String,
+    pub draft_manifest_status: Option<String>,
 }
 
 impl Default for StudioShellState {
@@ -158,6 +160,8 @@ impl Default for StudioShellState {
             input_roll: Vec::new(),
             selected_frame: 0,
             onboarding: OnboardingWizardState::default(),
+            draft_manifest_json: r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","archetype":"3d-action"}"#.to_string(),
+            draft_manifest_status: None,
         }
     }
 }
@@ -240,6 +244,22 @@ impl StudioShellState {
                 }
             });
         }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("Manifest JSON:");
+            ui.text_edit_singleline(&mut self.draft_manifest_json);
+            if ui.button("Validate Pack").clicked() {
+                self.draft_manifest_status = Some(
+                    match Self::validate_pack_manifest_json(&self.draft_manifest_json) {
+                        Ok(msg) => msg,
+                        Err(err) => err,
+                    },
+                );
+            }
+            if let Some(ref status) = self.draft_manifest_status {
+                ui.label(status);
+            }
+        });
     }
 }
 

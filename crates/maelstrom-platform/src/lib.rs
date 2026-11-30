@@ -17,6 +17,7 @@ pub mod combat_fusion;
 pub mod data_server;
 pub mod deck_pipe_server;
 pub mod deckbook_overlay;
+pub mod desktop_uia;
 pub mod focus_supervisor;
 pub mod host_telemetry;
 pub mod input_lease;

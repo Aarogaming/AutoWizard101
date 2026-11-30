@@ -58,6 +58,7 @@ OPTIONS:
     --snapshot-file <PATH>     Ingest a saved C# host snapshot read-only (no pipe/hook/input). Optional --host-root <DIR>.
     --build-knowledge-db <OUT> Compile research/game_knowledge_schema.sql into <OUT> via rusqlite. Optional --schema <SQL>.
     --probe-lease <DIR>        Acquire and release an OS byte-0 game-input.lock lease in <DIR> to verify exclusivity.
+    --serve-pipe-once <DIR>    Listen for one 4-byte LE JobDeckWire request for <DIR> on the deterministic named pipe.
     --help                     Print this help message.
 
 EXAMPLES:
@@ -186,6 +187,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             dir.display(),
             armed
         );
+        return Ok(());
+    }
+
+    #[cfg(windows)]
+    if let Some(position) = args.iter().position(|a| a == "--serve-pipe-once") {
+        let dir = Path::new(
+            args.get(position + 1)
+                .ok_or("Missing data root directory for --serve-pipe-once")?,
+        );
+        let pipe = maelstrom_platform::deck_pipe_server::pipe_name_for_root(dir);
+        println!("deck_pipe_server: listening on {pipe}");
+        maelstrom_platform::deck_pipe_server::serve_single_named_pipe_request(
+            &pipe,
+            maelstrom_platform::deck_pipe_server::route_deck_command,
+        )?;
         return Ok(());
     }
 

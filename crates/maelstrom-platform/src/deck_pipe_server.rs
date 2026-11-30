@@ -122,6 +122,45 @@ pub fn serve_single_named_pipe_request<F: FnMut(&str) -> String>(
     serve_one_frame(&mut file, handler)
 }
 
+/// Routes a read-only `JobDeckWire` JSON command (`capabilities`, `state`, `snapshot`, `catalog`, `ping`).
+pub fn route_deck_command(request_json: &str) -> String {
+    let parsed: serde_json::Value = match serde_json::from_str(request_json) {
+        Ok(v) => v,
+        Err(e) => return serde_json::json!({ "ok": false, "error": format!("invalid-json: {e}") }).to_string(),
+    };
+    let cmd = parsed
+        .get("command")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match cmd.as_str() {
+        "ping" => serde_json::json!({ "ok": true, "pong": true, "host": "maelstrom-platform" }).to_string(),
+        "capabilities" => serde_json::json!({
+            "ok": true,
+            "host": "maelstrom-platform",
+            "commands": ["ping", "capabilities", "state", "snapshot", "catalog"]
+        })
+        .to_string(),
+        "state" => serde_json::json!({
+            "ok": true,
+            "state": "idle",
+            "mode": "observe"
+        })
+        .to_string(),
+        "snapshot" => serde_json::json!({
+            "ok": true,
+            "snapshot": { "schemaVersion": 1, "host": "maelstrom-platform" }
+        })
+        .to_string(),
+        "catalog" => serde_json::json!({
+            "ok": true,
+            "cards": []
+        })
+        .to_string(),
+        _ => serde_json::json!({ "ok": false, "error": format!("unsupported-command:{cmd}") }).to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,6 +178,11 @@ mod tests {
         assert_eq!(decoded, br#"{"command":"capabilities"}"#);
 
         assert!(write_frame(&mut buf, b"x").is_err());
+
+        let cap = route_deck_command(r#"{"command":"capabilities"}"#);
+        assert!(cap.contains(r#""ok":true"#) && cap.contains("capabilities"));
+        let bad = route_deck_command(r#"{"command":"unknown"}"#);
+        assert!(bad.contains(r#""ok":false"#));
     }
 
     #[cfg(windows)]
