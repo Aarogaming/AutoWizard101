@@ -10,6 +10,7 @@ maelstrom-fallback = { path = "../maelstrom-fallback" }
 maelstrom-reflex = { path = "../maelstrom-reflex" }
 maelstrom-w101 = { path = "../maelstrom-w101" }
 chrono = "0.4"
+rmcp = "3.12"
 rusqlite = { version = "0.43", features = ["bundled"] }
 thiserror = "2.0"
 serde = { version = "1.0", features = ["derive"] }
