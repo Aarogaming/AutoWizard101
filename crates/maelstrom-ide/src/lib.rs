@@ -703,6 +703,8 @@ impl MaelstromIdeApp {
             caps.os_input_lease,
             caps.read_process_memory
         );
+        state.studio_shell.pipe_name =
+            maelstrom_platform::deck_pipe_server::pipe_name_for_root(Path::new("."));
         let panes = vec![
             IdePane::GameSwitcher,
             IdePane::StudioWorkbench,

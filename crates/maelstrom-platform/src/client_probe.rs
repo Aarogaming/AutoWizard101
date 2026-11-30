@@ -153,3 +153,84 @@ impl ClientProcessProbe for WindowsClientProcessProbe {
         None
     }
 }
+
+/// Pinned target-identity contract (`PROP-ATTACH-01`) for non-W101 and W101 adapters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetIdentityRule {
+    pub expected_build_fingerprint: String,
+    pub expected_image_sha256: Option<String>,
+}
+
+/// Verifies `manifest` and `hwnd` against `rule` using `probe` before any live attach.
+/// Fails closed on unpinned `"auto"` fingerprints, missing process samples, or SHA-256 mismatches.
+pub fn verify_target_identity(
+    probe: &dyn ClientProcessProbe,
+    hwnd: u64,
+    manifest: &maelstrom_core::adapter_manifest::AdapterManifest,
+    rule: &TargetIdentityRule,
+) -> Result<ClientMemorySample, String> {
+    if hwnd == 0 {
+        return Err("target identity check requires a non-zero HWND".into());
+    }
+    manifest.validate_live_qualification_ready()?;
+    if manifest.game_build_fingerprint.as_deref() != Some(rule.expected_build_fingerprint.as_str()) {
+        return Err(format!(
+            "manifest game_build_fingerprint {:?} != expected {:?}",
+            manifest.game_build_fingerprint, rule.expected_build_fingerprint
+        ));
+    }
+    let sample = probe
+        .sample_hwnd(hwnd)
+        .ok_or_else(|| format!("unable to sample target process for HWND 0x{hwnd:X}"))?;
+    if sample.process_id == 0 {
+        return Err("target process sample returned PID 0".into());
+    }
+    if let Some(expected_sha) = &rule.expected_image_sha256 {
+        if !sample.image_hash.eq_ignore_ascii_case(expected_sha) {
+            return Err(format!(
+                "image SHA-256 '{}' != expected '{}'",
+                sample.image_hash, expected_sha
+            ));
+        }
+    }
+    Ok(sample)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_target_identity_rejects_auto_fingerprint_and_sha_mismatch() {
+        let probe = MockClientProcessProbe {
+            sample: ClientMemorySample {
+                process_id: 4242,
+                image_hash: "deadbeef".into(),
+                module_base: 0x1000,
+                observed_blocks: Vec::new(),
+            },
+        };
+        let auto_manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(
+            r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","game_build_fingerprint":"auto"}"#,
+        )
+        .unwrap();
+        let rule = TargetIdentityRule {
+            expected_build_fingerprint: "mc-1.21.4".into(),
+            expected_image_sha256: Some("deadbeef".into()),
+        };
+        assert!(verify_target_identity(&probe, 0x1001, &auto_manifest, &rule).is_err());
+
+        let pinned_manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(
+            r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","game_build_fingerprint":"mc-1.21.4"}"#,
+        )
+        .unwrap();
+        let ok = verify_target_identity(&probe, 0x1001, &pinned_manifest, &rule).expect("valid");
+        assert_eq!(ok.process_id, 4242);
+
+        let bad_sha = TargetIdentityRule {
+            expected_build_fingerprint: "mc-1.21.4".into(),
+            expected_image_sha256: Some("cafebabe".into()),
+        };
+        assert!(verify_target_identity(&probe, 0x1001, &pinned_manifest, &bad_sha).is_err());
+    }
+}

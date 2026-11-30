@@ -219,6 +219,7 @@ impl RustJobDeckHost {
                     "adapter-list", "adapter-inspect", "adapter-select", "adapter-validate",
                     "adapter-pin", "adapter-promote", "adapter-test-sensor", "evaluate-sensors",
                     "actuate-manifest-action", "actuate-relative-look", "cleanup-verify", "preflight-window",
+                    "host-tick",
                     "deck-list", "deck-add", "deck-remove", "deck-clear",
                     "deck-encode", "deck-decode", "deck-plan-garden", "deck-plan-daily",
                     "connect", "disconnect", "pause", "resume", "stop", "step", "journal",
@@ -849,18 +850,75 @@ impl RustJobDeckHost {
                     return serde_json::json!({ "ok": false, "error": "invalid-hwnd" }).to_string();
                 }
                 let slug = parsed.get("slug").and_then(|v| v.as_str()).or(self.selected_workspace.as_deref()).unwrap_or("");
-                let live_ready = self
-                    .mcp
-                    .read_workspace_manifest(slug)
-                    .and_then(|m| m.validate_live_qualification_ready().map(|()| true));
+                let manifest_res = if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+                    maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw)
+                        .map_err(|e| format!("{e:?}"))
+                } else {
+                    self.mcp.read_workspace_manifest(slug)
+                };
                 let ui_count = crate::desktop_uia::inspect_child_controls(hwnd, 8).len();
-                serde_json::json!({
-                    "ok": live_ready.is_ok(),
-                    "hwnd": hwnd,
-                    "ui_control_count": ui_count,
-                    "error": live_ready.err(),
-                })
-                .to_string()
+                match manifest_res {
+                    Ok(m) => {
+                        if let Some(expected_fp) = parsed.get("expected_build_fingerprint").and_then(|v| v.as_str()) {
+                            let rule = crate::client_probe::TargetIdentityRule {
+                                expected_build_fingerprint: expected_fp.to_string(),
+                                expected_image_sha256: parsed
+                                    .get("expected_image_sha256")
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_string()),
+                            };
+                            let probe = crate::client_probe::WindowsClientProcessProbe;
+                            match crate::client_probe::verify_target_identity(&probe, hwnd, &m, &rule) {
+                                Ok(sample) => serde_json::json!({
+                                    "ok": true,
+                                    "hwnd": hwnd,
+                                    "pid": sample.process_id,
+                                    "image_hash": sample.image_hash,
+                                    "ui_control_count": ui_count,
+                                })
+                                .to_string(),
+                                Err(err) => serde_json::json!({
+                                    "ok": false,
+                                    "hwnd": hwnd,
+                                    "ui_control_count": ui_count,
+                                    "error": err,
+                                })
+                                .to_string(),
+                            }
+                        } else {
+                            let live_ready = m.validate_live_qualification_ready();
+                            serde_json::json!({
+                                "ok": live_ready.is_ok(),
+                                "hwnd": hwnd,
+                                "ui_control_count": ui_count,
+                                "error": live_ready.err(),
+                            })
+                            .to_string()
+                        }
+                    }
+                    Err(err) => serde_json::json!({
+                        "ok": false,
+                        "hwnd": hwnd,
+                        "ui_control_count": ui_count,
+                        "error": err,
+                    })
+                    .to_string(),
+                }
+            }
+            "host-tick" => {
+                let rois: std::collections::BTreeMap<String, crate::adapter_sensors::SensorRoiRect> =
+                    parsed
+                        .get("rois")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default();
+                let inline_bgra: Option<Vec<u8>> = parsed
+                    .get("bgra")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(|n| n.as_u64().map(|b| b as u8)).collect());
+                let width = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let height = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let frame_override = inline_bgra.as_deref().map(|b| (b, width, height));
+                self.run_bounded_tick(&rois, frame_override, now_ms)
             }
             "query-replay-index" => {
                 let ws = parsed
@@ -916,6 +974,82 @@ impl RustJobDeckHost {
                 self.mcp.probe_wasm_adapter_sync(wat, arg, 10_000)
             }
             _ => route_deck_command(request_json),
+        }
+    }
+
+    /// Executes one bounded host tick:
+    /// 1. Enforces pause/stop/LL-hook takeover; if triggered, releases any held OS lease immediately.
+    /// 2. Evaluates selected workspace manifest sensors from `frame_override` or live WGC capture.
+    /// 3. Journals the tick in `DurableOperationScheduler`.
+    pub fn run_bounded_tick(
+        &mut self,
+        rois: &std::collections::BTreeMap<String, crate::adapter_sensors::SensorRoiRect>,
+        frame_override: Option<(&[u8], u32, u32)>,
+        now_ms: u64,
+    ) -> String {
+        use std::sync::atomic::Ordering;
+
+        if self.stopped
+            || self.paused
+            || self.ll_hook_state.hard_stop.load(Ordering::Acquire)
+            || self.ll_hook_state.human_takeover.load(Ordering::Acquire)
+        {
+            let lease_released = self.lease.take().is_some();
+            return serde_json::json!({
+                "ok": false,
+                "halted": true,
+                "lease_released": lease_released,
+                "error": "host-halted-or-ll-takeover",
+            })
+            .to_string();
+        }
+
+        let readings = if let Some(slug) = self.selected_workspace.as_deref() {
+            if let Ok(manifest) = self.mcp.read_workspace_manifest(slug) {
+                if let Some((bgra, w, h)) = frame_override {
+                    Some(crate::adapter_sensors::evaluate_manifest_sensors(
+                        &manifest, rois, bgra, w, h,
+                    ))
+                } else {
+                    #[cfg(windows)]
+                    {
+                        self.wgc_capturer
+                            .as_ref()
+                            .and_then(|c| c.try_grab_frame().ok().flatten())
+                            .map(|f| {
+                                crate::adapter_sensors::evaluate_manifest_sensors(
+                                    &manifest, rois, &f.bgra, f.width, f.height,
+                                )
+                            })
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        None
+                    }
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        self.step_counter += 1;
+        let op_id = format!("tick-{}", self.step_counter);
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        match self
+            .scheduler
+            .run_sequential(&op_id, "host.tick", &cancel, now_ms, |_| {
+                Ok("tick-complete".into())
+            }) {
+            Ok(state) => serde_json::json!({
+                "ok": true,
+                "operation_id": op_id,
+                "state": state,
+                "readings": readings,
+            })
+            .to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
         }
     }
 }
@@ -1085,6 +1219,22 @@ mod tests {
         assert!(host.handle_command(r#"{"command":"actuate-relative-look","dx":25,"dy":0,"pointer_locked":true,"foreground_verified":true,"dry_run":true}"#, 217).contains(r#""dx":25"#));
         assert!(host.handle_command(r#"{"command":"lease-release"}"#, 218).contains(r#""held":false"#));
         assert!(host.handle_command(r#"{"command":"cleanup-verify"}"#, 219).contains(r#""ok":true"#));
+
+        // host-tick evaluates sensors and journals tick-N; LL takeover releases any held lease.
+        let tick_req = serde_json::json!({
+            "command": "host-tick",
+            "width": 4,
+            "height": 2,
+            "bgra": bgra,
+            "rois": { "hearts": { "x": 0, "y": 0, "width": 4, "height": 2 } }
+        })
+        .to_string();
+        let tick_resp = host.handle_command(&tick_req, 220);
+        assert!(tick_resp.contains(r#""ok":true"#) && tick_resp.contains("tick-") && tick_resp.contains("vital.health_ratio"));
+        assert!(host.handle_command(r#"{"command":"lease-acquire","owner":"tick-test"}"#, 221).contains(r#""ok":true"#));
+        host.ll_hook_state().record_mouse(0);
+        let halted = host.handle_command(r#"{"command":"host-tick"}"#, 222);
+        assert!(halted.contains(r#""halted":true"#) && halted.contains(r#""lease_released":true"#));
     }
 
     #[cfg(windows)]
