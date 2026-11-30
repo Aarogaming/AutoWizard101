@@ -149,7 +149,9 @@ pub struct RustJobDeckHost {
     connected_hwnd: Option<u64>,
     selected_workspace: Option<String>,
     audio_loopback_pid: Option<u32>,
-    audio_ring: crate::wasapi_loopback::ProcessAudioRing,
+    audio_ring: std::sync::Arc<std::sync::Mutex<crate::wasapi_loopback::ProcessAudioRing>>,
+    #[cfg(windows)]
+    audio_pump: Option<crate::wasapi_loopback::WasapiLoopbackPump>,
     ll_hook_state: std::sync::Arc<crate::ll_input_hooks::LlHookSharedState>,
     lease: Option<crate::input_lease::OsGameInputLease>,
     #[cfg(windows)]
@@ -177,7 +179,11 @@ impl RustJobDeckHost {
             connected_hwnd: None,
             selected_workspace: None,
             audio_loopback_pid: None,
-            audio_ring: crate::wasapi_loopback::ProcessAudioRing::new(16_000, 4096),
+            audio_ring: std::sync::Arc::new(std::sync::Mutex::new(
+                crate::wasapi_loopback::ProcessAudioRing::new(16_000, 4096),
+            )),
+            #[cfg(windows)]
+            audio_pump: None,
             ll_hook_state: crate::ll_input_hooks::LlHookSharedState::new(0),
             lease: None,
             #[cfg(windows)]
@@ -228,7 +234,8 @@ impl RustJobDeckHost {
                     "reconciled-interrupted", "lease-status", "lease-acquire", "lease-release",
                     "ll-hook-status", "ll-hook-reset",
                     "capture-open", "capture-close", "capture-frame-meta",
-                    "audio-loopback-config", "audio-loopback-status", "audio-cue-probe", "audio-ring-push",
+                    "audio-loopback-config", "audio-loopback-status", "audio-loopback-start", "audio-loopback-stop",
+                    "audio-cue-probe", "audio-ring-push",
                     "wgc-supported", "ocr-available", "ui-inspect", "preflight-exe",
                     "wasm-probe", "validate-decision-record", "combat-evaluate", "knowledge-query"
                 ]
@@ -291,6 +298,7 @@ impl RustJobDeckHost {
                 #[cfg(windows)]
                 {
                     self.wgc_capturer = None;
+                    self.audio_pump = None;
                 }
                 serde_json::json!({ "ok": true, "connected_hwnd": null }).to_string()
             }
@@ -316,6 +324,7 @@ impl RustJobDeckHost {
                 #[cfg(windows)]
                 {
                     self.wgc_capturer = None;
+                    self.audio_pump = None;
                 }
                 serde_json::json!({ "ok": true, "stopped": true }).to_string()
             }
@@ -661,17 +670,68 @@ impl RustJobDeckHost {
                 "ok": true,
                 "supported": crate::wasapi_loopback::is_process_loopback_supported(),
                 "target_pid": self.audio_loopback_pid,
+                "ring_len": self.audio_ring.lock().map(|g| g.len()).unwrap_or(0),
                 "device": crate::wasapi_loopback::VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
             })
             .to_string(),
+            "audio-loopback-start" => {
+                let pid = parsed
+                    .get("target_pid")
+                    .and_then(|v| v.as_u64())
+                    .map(|p| p as u32)
+                    .or(self.audio_loopback_pid)
+                    .unwrap_or(0);
+                let include_tree = parsed
+                    .get("include_process_tree")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let cfg = crate::wasapi_loopback::ProcessLoopbackConfig {
+                    target_pid: pid,
+                    include_process_tree: include_tree,
+                };
+                if let Err(e) = cfg.validate() {
+                    return serde_json::json!({ "ok": false, "error": e }).to_string();
+                }
+                #[cfg(windows)]
+                {
+                    match crate::wasapi_loopback::WasapiLoopbackPump::start(
+                        cfg,
+                        std::sync::Arc::clone(&self.audio_ring),
+                    ) {
+                        Ok(pump) => {
+                            self.audio_loopback_pid = Some(pid);
+                            self.audio_pump = Some(pump);
+                            serde_json::json!({ "ok": true, "target_pid": pid, "running": true })
+                                .to_string()
+                        }
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    serde_json::json!({ "ok": false, "error": "wasapi-windows-only" }).to_string()
+                }
+            }
+            "audio-loopback-stop" => {
+                #[cfg(windows)]
+                {
+                    self.audio_pump = None;
+                }
+                serde_json::json!({ "ok": true, "running": false }).to_string()
+            }
             "audio-ring-push" => {
                 let incoming: Vec<f32> = parsed
                     .get("samples")
                     .and_then(|v| v.as_array())
                     .map(|arr| arr.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect())
                     .unwrap_or_default();
-                self.audio_ring.push_samples(&incoming);
-                serde_json::json!({ "ok": true, "ring_len": self.audio_ring.len() }).to_string()
+                let ring_len = if let Ok(mut guard) = self.audio_ring.lock() {
+                    guard.push_samples(&incoming);
+                    guard.len()
+                } else {
+                    0
+                };
+                serde_json::json!({ "ok": true, "ring_len": ring_len }).to_string()
             }
             "audio-cue-probe" => {
                 let sr = parsed.get("sample_rate_hz").and_then(|v| v.as_u64()).unwrap_or(16_000) as u32;
@@ -680,7 +740,10 @@ impl RustJobDeckHost {
                     let samples: Vec<f32> = arr.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect();
                     crate::wasapi_loopback::goertzel_cue_energy(&samples, sr, target_hz)
                 } else {
-                    self.audio_ring.evaluate_cue_hz(target_hz)
+                    match self.audio_ring.lock() {
+                        Ok(guard) => guard.evaluate_cue_hz(target_hz),
+                        Err(_) => Err("audio ring lock poisoned".into()),
+                    }
                 };
                 match res {
                     Ok(energy) => serde_json::json!({ "ok": true, "energy": energy, "target_hz": target_hz }).to_string(),

@@ -256,6 +256,12 @@ impl StudioShellState {
         ))
     }
 
+    /// Verifies a Pure-Rust per-user installation directory (`maelstrom-install.json`).
+    pub fn verify_user_install_dir(dir: &std::path::Path) -> Result<String, String> {
+        let m = maelstrom_platform::rust_installer::verify_per_user_install(dir)?;
+        Ok(format!("verified {} v{} ({} files)", m.app_name, m.version, m.files.len()))
+    }
+
     /// Probes native OS perception/input capabilities and updates `os_capabilities_line`.
     pub fn probe_os_capabilities(&mut self) {
         let caps = maelstrom_platform::client_memory::OsPerceptionCapabilities::current();
