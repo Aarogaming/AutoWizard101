@@ -122,6 +122,7 @@ pub struct StudioShellState {
     pub onboarding: OnboardingWizardState,
     pub draft_manifest_json: String,
     pub draft_manifest_status: Option<String>,
+    pub os_capabilities_line: String,
 }
 
 impl Default for StudioShellState {
@@ -162,6 +163,7 @@ impl Default for StudioShellState {
             onboarding: OnboardingWizardState::default(),
             draft_manifest_json: r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","archetype":"3d-action"}"#.to_string(),
             draft_manifest_status: None,
+            os_capabilities_line: "Native Capabilities: unprobed".to_string(),
         }
     }
 }
@@ -245,6 +247,7 @@ impl StudioShellState {
             });
         }
         ui.separator();
+        ui.label(&self.os_capabilities_line);
         ui.horizontal(|ui| {
             ui.label("Manifest JSON:");
             ui.text_edit_singleline(&mut self.draft_manifest_json);

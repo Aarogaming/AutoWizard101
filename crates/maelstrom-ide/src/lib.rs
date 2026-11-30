@@ -692,7 +692,17 @@ impl MaelstromIdeApp {
     /// Create a new instance with default configuration and UI layout.
     pub fn new() -> Self {
         let config = IdeWorkspaceConfig::default();
-        let state = IdeState::default();
+        let mut state = IdeState::default();
+        let caps = maelstrom_platform::client_memory::OsPerceptionCapabilities::current();
+        state.studio_shell.os_capabilities_line = format!(
+            "Native OS: WGC={} OCR={} WASAPI={} SendInput={} OsLease={} RPM={}",
+            caps.winrt_wgc_wired,
+            caps.winrt_ocr_wired,
+            caps.wasapi_process_loopback_wired,
+            caps.send_input_scancode,
+            caps.os_input_lease,
+            caps.read_process_memory
+        );
         let panes = vec![
             IdePane::GameSwitcher,
             IdePane::StudioWorkbench,

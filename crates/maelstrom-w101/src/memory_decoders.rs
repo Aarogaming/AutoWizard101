@@ -71,6 +71,47 @@ pub struct ClientRegistryIdentity {
     pub nodes_visited: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MovingPoseLimits {
+    pub max_planar_speed: f32,
+    pub max_vertical_speed: f32,
+    pub max_angular_speed: f32,
+}
+
+/// Validates that the kinematic delta between two `ActorPoseReading` samples
+/// over `dt_seconds` does not exceed calibrated planar, vertical, or angular limits.
+pub fn validate_moving_pose_delta(
+    prev: &ActorPoseReading,
+    next: &ActorPoseReading,
+    dt_seconds: f32,
+    limits: MovingPoseLimits,
+) -> Result<(), String> {
+    if !dt_seconds.is_finite() || dt_seconds <= 0.0 {
+        return Err("invalid-dt-seconds".into());
+    }
+    let dx = next.x - prev.x;
+    let dy = next.y - prev.y;
+    let dz = next.z - prev.z;
+    let planar_speed = (dx * dx + dy * dy).sqrt() / dt_seconds;
+    let vertical_speed = dz.abs() / dt_seconds;
+    let mut dyaw = (next.yaw - prev.yaw).abs();
+    if dyaw > std::f32::consts::PI {
+        dyaw = std::f32::consts::TAU - dyaw;
+    }
+    let angular_speed = dyaw / dt_seconds;
+
+    if planar_speed > limits.max_planar_speed {
+        return Err(format!("planar-speed-exceeded:{planar_speed:.2}"));
+    }
+    if vertical_speed > limits.max_vertical_speed {
+        return Err(format!("vertical-speed-exceeded:{vertical_speed:.2}"));
+    }
+    if angular_speed > limits.max_angular_speed {
+        return Err(format!("angular-speed-exceeded:{angular_speed:.2}"));
+    }
+    Ok(())
+}
+
 fn validate_ptr(addr: u64, align: u64) -> Result<u64, String> {
     if addr < 0x10000 || (align > 1 && addr % align != 0) {
         return Err(format!("invalid-address:0x{addr:X}"));
@@ -532,5 +573,37 @@ mod tests {
             decode_client_registry_identity(&mut mem, sentinel, buckets, mask, key).unwrap_err(),
             "owner-expired"
         );
+    }
+
+    #[test]
+    fn validates_moving_pose_kinematic_deltas_and_rejects_teleport_spikes() {
+        let p0 = ActorPoseReading {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            yaw: 0.1,
+        };
+        let p1 = ActorPoseReading {
+            x: 20.0,
+            y: 0.0,
+            z: 0.5,
+            pitch: 0.0,
+            roll: 0.0,
+            yaw: 0.2,
+        };
+        let limits = MovingPoseLimits {
+            max_planar_speed: 600.0,
+            max_vertical_speed: 200.0,
+            max_angular_speed: 8.0,
+        };
+        assert!(validate_moving_pose_delta(&p0, &p1, 0.05, limits).is_ok());
+
+        let spike = ActorPoseReading {
+            x: 5000.0,
+            ..p1
+        };
+        assert!(validate_moving_pose_delta(&p0, &spike, 0.05, limits).is_err());
     }
 }
