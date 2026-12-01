@@ -4,8 +4,10 @@
 use std::path::Path;
 
 use maelstrom_core::decision_record::EvidenceChain;
+use maelstrom_core::maelstrom_vm::ShadowDisagreementBookmark;
 use maelstrom_core::repro_bundle::{EpisodeOutcome, EpisodeProvenanceHeader};
 use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
 
 pub struct ReplayIndexStore {
     conn: Connection,
@@ -20,11 +22,19 @@ pub struct ReplayIndexRow {
     pub pinned_golden: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceLinkRow {
     pub decision_id: String,
     pub workspace_slug: String,
     pub chain: EvidenceChain,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShadowBookmarkRow {
+    pub bookmark_id: String,
+    pub workspace_slug: String,
+    pub episode_id: String,
+    pub bookmark: ShadowDisagreementBookmark,
 }
 
 impl ReplayIndexStore {
@@ -59,7 +69,18 @@ impl ReplayIndexStore {
                 trace_id TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_evidence_ws_obs
-                ON evidence_links(workspace_slug, observation_id);",
+                ON evidence_links(workspace_slug, observation_id);
+            CREATE TABLE IF NOT EXISTS shadow_bookmarks (
+                bookmark_id TEXT PRIMARY KEY,
+                workspace_slug TEXT NOT NULL,
+                episode_id TEXT NOT NULL,
+                timestamp_ms REAL NOT NULL,
+                predicted_heading_rad REAL NOT NULL,
+                human_heading_rad REAL NOT NULL,
+                angular_error_deg REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_shadow_ws_ep
+                ON shadow_bookmarks(workspace_slug, episode_id);",
         )
         .map_err(|e| format!("sqlite schema: {e}"))?;
         Ok(Self { conn })
@@ -213,6 +234,82 @@ impl ReplayIndexStore {
         }
         Ok(out)
     }
+
+    pub fn upsert_shadow_bookmarks(
+        &self,
+        workspace_slug: &str,
+        episode_id: &str,
+        bookmarks: &[ShadowDisagreementBookmark],
+    ) -> Result<usize, String> {
+        if workspace_slug.trim().is_empty() || episode_id.trim().is_empty() {
+            return Err("workspace_slug and episode_id must be non-empty".to_string());
+        }
+        let mut count = 0usize;
+        for (idx, bm) in bookmarks.iter().enumerate() {
+            let bookmark_id = format!("{episode_id}:shadow:{idx}:{:.0}", bm.timestamp_ms);
+            self.conn
+                .execute(
+                    "INSERT INTO shadow_bookmarks (
+                        bookmark_id, workspace_slug, episode_id, timestamp_ms,
+                        predicted_heading_rad, human_heading_rad, angular_error_deg
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                    ON CONFLICT(bookmark_id) DO UPDATE SET
+                        predicted_heading_rad = excluded.predicted_heading_rad,
+                        human_heading_rad = excluded.human_heading_rad,
+                        angular_error_deg = excluded.angular_error_deg",
+                    params![
+                        bookmark_id,
+                        workspace_slug,
+                        episode_id,
+                        bm.timestamp_ms,
+                        bm.predicted_heading_rad,
+                        bm.human_heading_rad,
+                        bm.angular_error_deg,
+                    ],
+                )
+                .map_err(|e| format!("sqlite shadow bookmark upsert: {e}"))?;
+            count += 1;
+        }
+        Ok(count)
+    }
+
+    pub fn query_shadow_bookmarks(
+        &self,
+        workspace_slug: &str,
+        episode_id: Option<&str>,
+    ) -> Result<Vec<ShadowBookmarkRow>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT bookmark_id, workspace_slug, episode_id, timestamp_ms,
+                        predicted_heading_rad, human_heading_rad, angular_error_deg
+                 FROM shadow_bookmarks
+                 WHERE workspace_slug = ?1
+                   AND (?2 IS NULL OR episode_id = ?2)
+                 ORDER BY timestamp_ms ASC, bookmark_id ASC",
+            )
+            .map_err(|e| format!("sqlite shadow bookmark prepare: {e}"))?;
+        let rows = stmt
+            .query_map(params![workspace_slug, episode_id], |row| {
+                Ok(ShadowBookmarkRow {
+                    bookmark_id: row.get(0)?,
+                    workspace_slug: row.get(1)?,
+                    episode_id: row.get(2)?,
+                    bookmark: ShadowDisagreementBookmark {
+                        timestamp_ms: row.get(3)?,
+                        predicted_heading_rad: row.get(4)?,
+                        human_heading_rad: row.get(5)?,
+                        angular_error_deg: row.get(6)?,
+                    },
+                })
+            })
+            .map_err(|e| format!("sqlite shadow bookmark query: {e}"))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| format!("sqlite shadow bookmark row: {e}"))?);
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]
@@ -264,5 +361,23 @@ mod tests {
             .expect("query evidence");
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].chain, chain);
+
+        let bm = ShadowDisagreementBookmark {
+            timestamp_ms: 420.0,
+            predicted_heading_rad: 0.1,
+            human_heading_rad: 1.2,
+            angular_error_deg: 63.0,
+        };
+        assert_eq!(
+            store
+                .upsert_shadow_bookmarks("minecraft", "ep_1", &[bm.clone()])
+                .expect("upsert shadow"),
+            1
+        );
+        let bms = store
+            .query_shadow_bookmarks("minecraft", Some("ep_1"))
+            .expect("query shadow");
+        assert_eq!(bms.len(), 1);
+        assert_eq!(bms[0].bookmark, bm);
     }
 }

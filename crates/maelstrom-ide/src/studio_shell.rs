@@ -53,6 +53,17 @@ pub struct InputRollEntry {
     pub shadow_disagreement: bool,
 }
 
+/// Side-by-side frame diff for Differential "Ghost Racing" A/B replay (`PROP-SCORE-01`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GhostAbFrameDiff {
+    pub frame_index: u64,
+    pub baseline_input: String,
+    pub candidate_input: String,
+    pub baseline_card_id: String,
+    pub candidate_card_id: String,
+    pub diverged: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StudioCommand {
     pub id: String,
@@ -132,7 +143,8 @@ impl OnboardingWizardState {
             }
             OnboardTerminalDisposition::InProgress => {
                 if self.attached_exe.is_none() && report.resolved_hwnd.is_some() {
-                    self.attached_exe = Some(format!("hwnd:0x{:X}", report.resolved_hwnd.unwrap_or(0)));
+                    self.attached_exe =
+                        Some(format!("hwnd:0x{:X}", report.resolved_hwnd.unwrap_or(0)));
                 }
                 if report.candidate_bindings > 0 {
                     self.shadow_samples_collected = self
@@ -246,6 +258,68 @@ impl StudioShellState {
         self.selected_frame = self.input_roll.len().saturating_sub(1);
     }
 
+    /// Returns all `frame_index` values flagged with a Shadow Mode disagreement bookmark (`PROP-SHADOW-01`).
+    pub fn shadow_disagreement_frames(&self) -> Vec<u64> {
+        self.input_roll
+            .iter()
+            .filter(|e| e.shadow_disagreement)
+            .map(|e| e.frame_index)
+            .collect()
+    }
+
+    /// Projects [`maelstrom_core::maelstrom_vm::ShadowDisagreementBookmark`] entries into `input_roll`
+    /// and advances `onboarding.shadow_samples_collected`.
+    pub fn ingest_shadow_bookmarks(
+        &mut self,
+        active_card_id: &str,
+        bookmarks: &[maelstrom_core::maelstrom_vm::ShadowDisagreementBookmark],
+    ) {
+        for bm in bookmarks {
+            let ts_ms = bm.timestamp_ms.max(0.0) as u64;
+            let frame_idx = (ts_ms / 16).max(self.input_roll.len() as u64);
+            self.push_input_roll(InputRollEntry {
+                frame_index: frame_idx,
+                timestamp_ms: ts_ms,
+                input_summary: format!("ShadowDelta({:.1}deg)", bm.angular_error_deg),
+                drive_mode: "ShadowObserve".to_string(),
+                active_card_id: active_card_id.to_string(),
+                shadow_disagreement: true,
+            });
+        }
+        self.onboarding.shadow_samples_collected = self
+            .onboarding
+            .shadow_samples_collected
+            .saturating_add(bookmarks.len() as u32);
+    }
+
+    /// Computes frame-aligned Differential "Ghost Racing" A/B diffs between a `baseline` and
+    /// `candidate` [`InputRollEntry`] trace (`PROP-SCORE-01`).
+    pub fn diff_input_rolls(
+        baseline: &[InputRollEntry],
+        candidate: &[InputRollEntry],
+    ) -> Vec<GhostAbFrameDiff> {
+        let mut cand_by_frame = std::collections::BTreeMap::new();
+        for c in candidate {
+            cand_by_frame.insert(c.frame_index, c);
+        }
+        let mut out = Vec::with_capacity(baseline.len());
+        for b in baseline {
+            if let Some(c) = cand_by_frame.get(&b.frame_index) {
+                let diverged =
+                    b.input_summary != c.input_summary || b.active_card_id != c.active_card_id;
+                out.push(GhostAbFrameDiff {
+                    frame_index: b.frame_index,
+                    baseline_input: b.input_summary.clone(),
+                    candidate_input: c.input_summary.clone(),
+                    baseline_card_id: b.active_card_id.clone(),
+                    candidate_card_id: c.active_card_id.clone(),
+                    diverged,
+                });
+            }
+        }
+        out
+    }
+
     /// Validates an adapter/game-pack `manifest.json` natively in Rust without Python.
     pub fn validate_pack_manifest_json(json: &str) -> Result<String, String> {
         let manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(json)
@@ -266,7 +340,11 @@ impl StudioShellState {
         slug: &str,
         json: &str,
     ) -> Result<std::path::PathBuf, String> {
-        if slug.trim().is_empty() || slug.contains("..") || slug.contains('/') || slug.contains('\\') {
+        if slug.trim().is_empty()
+            || slug.contains("..")
+            || slug.contains('/')
+            || slug.contains('\\')
+        {
             return Err("invalid workspace slug".into());
         }
         let _manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(json)
@@ -285,12 +363,16 @@ impl StudioShellState {
         games_dir: &std::path::Path,
         slug: &str,
     ) -> Result<String, String> {
-        if slug.trim().is_empty() || slug.contains("..") || slug.contains('/') || slug.contains('\\') {
+        if slug.trim().is_empty()
+            || slug.contains("..")
+            || slug.contains('/')
+            || slug.contains('\\')
+        {
             return Err("invalid workspace slug".into());
         }
         let path = games_dir.join(slug).join("manifest.json");
-        let raw = std::fs::read_to_string(&path)
-            .map_err(|e| format!("read {}: {e}", path.display()))?;
+        let raw =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
         let _ = maelstrom_core::adapter_manifest::AdapterManifest::from_json(&raw)
             .map_err(|e| format!("invalid manifest: {e:?}"))?;
         Ok(raw)
@@ -310,7 +392,12 @@ impl StudioShellState {
     /// Verifies a Pure-Rust per-user installation directory (`maelstrom-install.json`).
     pub fn verify_user_install_dir(dir: &std::path::Path) -> Result<String, String> {
         let m = maelstrom_platform::rust_installer::verify_per_user_install(dir)?;
-        Ok(format!("verified {} v{} ({} files)", m.app_name, m.version, m.files.len()))
+        Ok(format!(
+            "verified {} v{} ({} files)",
+            m.app_name,
+            m.version,
+            m.files.len()
+        ))
     }
 
     /// Stages a Pure-Rust per-user installation of the current executable into `dir`.
@@ -326,7 +413,12 @@ impl StudioShellState {
             dir,
             env!("CARGO_PKG_VERSION"),
         )?;
-        Ok(format!("staged {} v{} ({} files)", m.app_name, m.version, m.files.len()))
+        Ok(format!(
+            "staged {} v{} ({} files)",
+            m.app_name,
+            m.version,
+            m.files.len()
+        ))
     }
 
     /// Uninstalls a Pure-Rust per-user installation from `dir` (preserving `data/`).
@@ -559,10 +651,12 @@ impl StudioShellState {
             }
             if ui.button("Load Manifest").clicked() {
                 let slug = self.active_workspace.as_deref().unwrap_or("minecraft");
-                match Self::load_draft_manifest_from_workspace(std::path::Path::new("games"), slug) {
+                match Self::load_draft_manifest_from_workspace(std::path::Path::new("games"), slug)
+                {
                     Ok(raw) => {
                         self.draft_manifest_json = raw;
-                        self.draft_manifest_status = Some(format!("loaded: games/{slug}/manifest.json"));
+                        self.draft_manifest_status =
+                            Some(format!("loaded: games/{slug}/manifest.json"));
                     }
                     Err(err) => self.draft_manifest_status = Some(err),
                 }
@@ -589,7 +683,9 @@ impl StudioShellState {
             ui.text_edit_singleline(&mut self.install_dir_input);
             if ui.button("Stage Install").clicked() {
                 self.last_pipe_response = Some(
-                    match Self::stage_user_install_dir(std::path::Path::new(&self.install_dir_input)) {
+                    match Self::stage_user_install_dir(std::path::Path::new(
+                        &self.install_dir_input,
+                    )) {
                         Ok(msg) => msg,
                         Err(err) => err,
                     },
@@ -597,7 +693,9 @@ impl StudioShellState {
             }
             if ui.button("Verify Install").clicked() {
                 self.last_pipe_response = Some(
-                    match Self::verify_user_install_dir(std::path::Path::new(&self.install_dir_input)) {
+                    match Self::verify_user_install_dir(std::path::Path::new(
+                        &self.install_dir_input,
+                    )) {
                         Ok(msg) => msg,
                         Err(err) => err,
                     },
@@ -605,13 +703,42 @@ impl StudioShellState {
             }
             if ui.button("Uninstall").clicked() {
                 self.last_pipe_response = Some(
-                    match Self::uninstall_user_install_dir(std::path::Path::new(&self.install_dir_input)) {
+                    match Self::uninstall_user_install_dir(std::path::Path::new(
+                        &self.install_dir_input,
+                    )) {
                         Ok(msg) => msg,
                         Err(err) => err,
                     },
                 );
             }
         });
+        if !self.input_roll.is_empty() {
+            ui.separator();
+            let disagreements = self.shadow_disagreement_frames();
+            ui.label(format!(
+                "InputRoll Frames: {} | Shadow Disagreement Bookmarks: {}",
+                self.input_roll.len(),
+                disagreements.len()
+            ));
+            for entry in self.input_roll.iter().rev().take(4) {
+                let color = if entry.shadow_disagreement {
+                    StudioTheme::STATUS_WARN
+                } else {
+                    StudioTheme::STATUS_OK
+                };
+                ui.colored_label(
+                    color,
+                    format!(
+                        "#{} ({}ms) [{}] {} -> {}",
+                        entry.frame_index,
+                        entry.timestamp_ms,
+                        entry.drive_mode,
+                        entry.active_card_id,
+                        entry.input_summary
+                    ),
+                );
+            }
+        }
     }
 }
 
@@ -640,6 +767,25 @@ mod tests {
         });
         assert_eq!(shell.selected_frame, 0);
         assert!(shell.input_roll[0].shadow_disagreement);
+        assert_eq!(shell.shadow_disagreement_frames(), vec![42]);
+
+        // Ghost Racing A/B diff & ShadowDisagreementBookmark ingestion
+        let mut cand_entry = shell.input_roll[0].clone();
+        cand_entry.input_summary = "W+MouseDx(0)".into();
+        let ab = StudioShellState::diff_input_rolls(&shell.input_roll, &[cand_entry]);
+        assert_eq!(ab.len(), 1);
+        assert!(ab[0].diverged);
+
+        shell.ingest_shadow_bookmarks(
+            "mc.walk_tree",
+            &[maelstrom_core::maelstrom_vm::ShadowDisagreementBookmark {
+                timestamp_ms: 960.0,
+                predicted_heading_rad: 0.0,
+                human_heading_rad: 0.8,
+                angular_error_deg: 45.8,
+            }],
+        );
+        assert_eq!(shell.shadow_disagreement_frames().len(), 2);
 
         // 5-Minute Onboarding wizard progression
         shell.onboarding.advance();

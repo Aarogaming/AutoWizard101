@@ -14,12 +14,15 @@ TOOLS = ROOT / "tools"
 sys.path.insert(0, str(TOOLS))
 
 from replay_scorecard import (  # noqa: E402
+    AUDIT_CHAIN_GENESIS,
     SCHEMA_VERSION,
     ReportError,
     check_spc_drift,
+    compare_ab_reports,
     main,
     render_aar_markdown,
     score_report,
+    verify_audit_chain_jsonl,
 )
 
 MISSING = object()
@@ -405,7 +408,84 @@ class ReplayScorecardTests(unittest.TestCase):
             aar_text = aar_path.read_text(encoding="utf-8")
             self.assertIn("Ablation:** d-term", aar_text)
             self.assertIn("Status:** PASS", aar_text)
-            self.assertIn("SPC Drift", render_aar_markdown({"status": "HOLD"}, ["OCR >3 sigma"]))
+            self.assertIn(
+                "SPC Drift", render_aar_markdown({"status": "HOLD"}, ["OCR >3 sigma"])
+            )
+
+    def test_evidence_chain_ghost_ab_diff_and_audit_chain_verification(self) -> None:
+        import hashlib
+
+        base_case = make_case(
+            "case-ab-1",
+            "enc-1",
+            expected="cast-meteor",
+            recommended="pass",
+            actual="pass",
+            outcome="verified",
+        )
+        cand_case = make_case(
+            "case-ab-1",
+            "enc-1",
+            expected="cast-meteor",
+            recommended="cast-meteor",
+            actual="cast-meteor",
+            outcome="verified",
+        )
+        cand_case["evidenceChain"] = {
+            "observationId": "obs-1",
+            "factRevision": 4,
+            "proposalId": "prop-1",
+            "receiptId": "rcpt-1",
+        }
+        base_rep = make_report([base_case])
+        cand_rep = make_report([cand_case])
+
+        scored = score_report(
+            cand_rep, min_labeled_cases=1, min_labeled_coverage=1.0, min_accuracy=1.0
+        )
+        self.assertEqual(scored["evidenceChainCompleteCases"], 1)
+
+        ab = compare_ab_reports(base_rep, cand_rep)
+        self.assertEqual(ab["matchedCases"], 1)
+        self.assertEqual(ab["divergentRecommendations"], ["case-ab-1"])
+        self.assertEqual(ab["improvedCases"], ["case-ab-1"])
+        self.assertEqual(ab["regressedCases"], [])
+        self.assertEqual(ab["accuracyDelta"], 1.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            audit_path = Path(tmp) / "session.audit.jsonl"
+            tip_path = Path(f"{audit_path}.tip")
+            canonical = json.dumps(
+                {
+                    "data": {"slug": "minecraft"},
+                    "event": "onboard.start",
+                    "prev": AUDIT_CHAIN_GENESIS,
+                    "seq": 1,
+                    "ts": "tick_ms:100",
+                },
+                separators=(",", ":"),
+                sort_keys=True,
+            ).encode("utf-8")
+            rec_hash = hashlib.sha256(canonical).hexdigest()
+            record = {
+                "seq": 1,
+                "ts": "tick_ms:100",
+                "event": "onboard.start",
+                "data": {"slug": "minecraft"},
+                "prev": AUDIT_CHAIN_GENESIS,
+                "hash": rec_hash,
+            }
+            audit_path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+            tip_path.write_text(f"1:{rec_hash}\n", encoding="utf-8")
+
+            verified = verify_audit_chain_jsonl(audit_path)
+            self.assertTrue(verified["verified"])
+            self.assertEqual(verified["recordCount"], 1)
+
+            # Tampering with .tip fails closed
+            tip_path.write_text(f"1:{'f' * 64}\n", encoding="utf-8")
+            with self.assertRaises(ReportError):
+                verify_audit_chain_jsonl(audit_path)
 
 
 if __name__ == "__main__":

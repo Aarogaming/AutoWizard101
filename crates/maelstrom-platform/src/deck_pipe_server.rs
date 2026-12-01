@@ -191,6 +191,7 @@ pub struct RustJobDeckHost {
     foveated_sensors: crate::adapter_sensors::FoveatedSensorSupervisor,
     fn_router: maelstrom_core::operation_envelope::FunctionRequestRouter,
     plc_supervisor: maelstrom_core::plc_watchdog_supervisor::CardScanSupervisor,
+    shadow_observer: maelstrom_core::maelstrom_vm::ShadowObserver,
     paused: bool,
     stopped: bool,
     step_counter: u64,
@@ -228,6 +229,7 @@ impl RustJobDeckHost {
             foveated_sensors: crate::adapter_sensors::FoveatedSensorSupervisor::default(),
             fn_router: maelstrom_core::operation_envelope::FunctionRequestRouter::default(),
             plc_supervisor: maelstrom_core::plc_watchdog_supervisor::CardScanSupervisor::default(),
+            shadow_observer: maelstrom_core::maelstrom_vm::ShadowObserver::default(),
             paused: false,
             stopped: false,
             step_counter: 0,
@@ -283,7 +285,8 @@ impl RustJobDeckHost {
                     "leaf-execute-sequence", "autofill-skeleton",
                     "onboard-start", "onboard-status", "onboard-stop", "adapter-pin-fingerprint",
                     "register-sensor-template", "fn-request-eval", "ui-menu-traverse",
-                    "plc-rung-dryrun", "watchdog-escalate"
+                    "plc-rung-dryrun", "watchdog-escalate",
+                    "shadow-record", "evidence-chain-upsert", "evidence-chain-query"
                 ]
             })
             .to_string(),
@@ -1874,6 +1877,101 @@ impl RustJobDeckHost {
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
+            "shadow-record" => {
+                let ts_ms = parsed
+                    .get("timestamp_ms")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(now_ms as f64);
+                let pred = parsed
+                    .get("predicted_heading_rad")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+                let human = parsed
+                    .get("human_heading_rad")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+                let threshold_rad = parsed
+                    .get("threshold_rad")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.35);
+                self.shadow_observer.record(ts_ms, pred, human);
+                let report = self.shadow_observer.report();
+                let bookmarks = self.shadow_observer.disagreement_bookmarks(threshold_rad);
+                let mut persisted = 0usize;
+                if let (Some(db_path), Some(ep_id)) = (
+                    self.mcp.replay_db_path(),
+                    parsed.get("episode_id").and_then(|v| v.as_str()),
+                ) {
+                    let slug = parsed
+                        .get("slug")
+                        .and_then(|v| v.as_str())
+                        .or(self.selected_workspace.as_deref())
+                        .unwrap_or("default");
+                    if let Ok(store) = crate::replay_index::ReplayIndexStore::open(db_path) {
+                        persisted = store
+                            .upsert_shadow_bookmarks(slug, ep_id, &bookmarks)
+                            .unwrap_or(0);
+                    }
+                }
+                serde_json::json!({
+                    "ok": true,
+                    "sample_count": report.sample_count,
+                    "mean_angular_error_deg": report.mean_angular_error_deg,
+                    "aligned_ratio": report.aligned_ratio,
+                    "bookmarks": bookmarks,
+                    "persisted_bookmarks": persisted,
+                })
+                .to_string()
+            }
+            "evidence-chain-upsert" => {
+                let Some(db_path) = self.mcp.replay_db_path() else {
+                    return serde_json::json!({ "ok": false, "error": "replay_db_path not bound" })
+                        .to_string();
+                };
+                let slug = parsed
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .or(self.selected_workspace.as_deref())
+                    .unwrap_or("");
+                let decision_id = parsed
+                    .get("decision_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let chain_val = parsed.get("chain").cloned().unwrap_or(serde_json::Value::Null);
+                let chain: maelstrom_core::decision_record::EvidenceChain =
+                    match serde_json::from_value(chain_val) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            return serde_json::json!({
+                                "ok": false,
+                                "error": format!("invalid EvidenceChain: {e}")
+                            })
+                            .to_string()
+                        }
+                    };
+                match crate::replay_index::ReplayIndexStore::open(db_path)
+                    .and_then(|s| s.upsert_evidence_chain(slug, decision_id, &chain))
+                {
+                    Ok(()) => serde_json::json!({
+                        "ok": true,
+                        "slug": slug,
+                        "decision_id": decision_id,
+                    })
+                    .to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "evidence-chain-query" => {
+                let slug = parsed
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .or(self.selected_workspace.as_deref())
+                    .unwrap_or("");
+                let decision_id = parsed.get("decision_id").and_then(|v| v.as_str());
+                let episode_id = parsed.get("episode_id").and_then(|v| v.as_str());
+                self.mcp
+                    .query_evidence_chains_sync(slug, decision_id, episode_id)
+            }
             _ => route_deck_command(request_json),
         }
     }
@@ -2273,6 +2371,13 @@ mod tests {
                 && wd_esc.contains("safe.idle")
                 && wd_esc.contains(r#""used_safe_fallback":true"#)
         );
+
+        // Bundle 3A: Shadow Mode disagreement bookmarking works in Observe mode (zero OS lease).
+        let shadow_resp = host.handle_command(
+            r#"{"command":"shadow-record","timestamp_ms":950.0,"predicted_heading_rad":0.0,"human_heading_rad":1.1}"#,
+            235,
+        );
+        assert!(shadow_resp.contains(r#""ok":true"#) && shadow_resp.contains("bookmarks"));
     }
 
     #[cfg(windows)]

@@ -248,6 +248,13 @@ pub struct QueryReplayArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct QueryEvidenceChainsArgs {
+    pub workspace_slug: String,
+    pub decision_id: Option<String>,
+    pub episode_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct DiagnoseWatchdogArgs {
     pub window_focused: bool,
     pub state_hash_surprise: bool,
@@ -850,6 +857,20 @@ impl MaelstromMcpServer {
         self.plc_rung_dryrun_sync(&args)
     }
 
+    #[tool(
+        description = "Query persisted 5W1H+BDA EvidenceChain DAG links and Shadow Mode disagreement bookmarks from ReplayIndexStore"
+    )]
+    async fn query_evidence_chains(
+        &self,
+        Parameters(args): Parameters<QueryEvidenceChainsArgs>,
+    ) -> String {
+        self.query_evidence_chains_sync(
+            &args.workspace_slug,
+            args.decision_id.as_deref(),
+            args.episode_id.as_deref(),
+        )
+    }
+
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
     async fn system_introspect(&self) -> String {
         let catalog = self.tool_privilege_catalog();
@@ -874,6 +895,11 @@ impl MaelstromMcpServer {
     /// Borrows the configured `games/` workspace root if present.
     pub fn games_dir(&self) -> Option<&std::path::Path> {
         self.games_dir.as_deref()
+    }
+
+    /// Borrows the configured SQLite WAL replay database path if bound.
+    pub fn replay_db_path(&self) -> Option<&std::path::Path> {
+        self.replay_db_path.as_deref()
     }
 
     /// Fails closed when a tool's required [`McpToolPrivilege`] exceeds this server's
@@ -1421,6 +1447,40 @@ impl MaelstromMcpServer {
         );
         serde_json::json!({ "ok": true, "report": report }).to_string()
     }
+
+    pub fn query_evidence_chains_sync(
+        &self,
+        workspace_slug: &str,
+        decision_id: Option<&str>,
+        episode_id: Option<&str>,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("query_evidence_chains") {
+            return denied;
+        }
+        let Some(ref db_path) = self.replay_db_path else {
+            return serde_json::json!({ "ok": false, "error": "replay_db_path not bound" })
+                .to_string();
+        };
+        let store = match ReplayIndexStore::open(db_path) {
+            Ok(s) => s,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+        let chains = match store.query_evidence_chain(workspace_slug, decision_id) {
+            Ok(c) => c,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+        let shadow_bookmarks = match store.query_shadow_bookmarks(workspace_slug, episode_id) {
+            Ok(b) => b,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+        serde_json::json!({
+            "ok": true,
+            "workspace_slug": workspace_slug,
+            "evidence_chains": chains,
+            "shadow_bookmarks": shadow_bookmarks,
+        })
+        .to_string()
+    }
 }
 
 #[tool_handler]
@@ -1468,7 +1528,10 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 35);
+        assert_eq!(server.tool_router.list_all().len(), 36);
+
+        let ev_resp = server.query_evidence_chains_sync("minecraft", None, None);
+        assert!(ev_resp.contains("\"ok\":true") && ev_resp.contains("evidence_chains"));
 
         let plc_resp = server.plc_rung_dryrun_sync(&PlcRungDryRunArgs {
             rungs_json: r#"[{"rung_index":0,"comment":"Safety","contacts":[{"Xic":{"tag":"target.foreground"}}],"coils":[{"Ote":{"tag":"CMD.GO"}}]}]"#.into(),
@@ -1566,13 +1629,13 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 35);
+        assert_eq!(catalog.len(), 36);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            19
+            20
         );
         assert_eq!(
             catalog
