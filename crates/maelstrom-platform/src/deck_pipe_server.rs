@@ -271,7 +271,8 @@ impl RustJobDeckHost {
                     "wgc-supported", "ocr-available", "ui-inspect", "preflight-exe",
                     "wasm-probe", "validate-decision-record", "combat-evaluate", "knowledge-query",
                     "w101-decode-pose", "w101-decode-zone", "w101-decode-duel", "w101-decode-registry-identity",
-                    "w101-pet-dance-exit-eval", "w101-scoped-hook-dryrun", "leaf-execute-sequence"
+                    "w101-pet-dance-exit-eval", "w101-scoped-hook-dryrun", "w101-fishing-step", "w101-gardening-status",
+                    "leaf-execute-sequence"
                 ]
             })
             .to_string(),
@@ -1222,6 +1223,39 @@ impl RustJobDeckHost {
                     Ok(()) => serde_json::json!({ "ok": true, "verified_roundtrip": true }).to_string(),
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
+            }
+            "w101-fishing-step" => {
+                let current_energy = parsed.get("current_energy").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let max_energy = parsed.get("max_energy").and_then(|v| v.as_u64()).unwrap_or(100) as u32;
+                let verified = parsed.get("verified").and_then(|v| v.as_bool()).unwrap_or(false);
+                let mut orch = maelstrom_w101::fishing_session_orchestrator::FishingSessionOrchestrator::new(
+                    maelstrom_w101::fishing_session_orchestrator::FishingOrchestratorConfig::default(),
+                    current_energy,
+                    max_energy,
+                );
+                orch.start(now_ms as f64);
+                let sup = maelstrom_core::dispatch_supervisor::DispatchSupervisor::new(
+                    maelstrom_core::dispatch_supervisor::OperatingMode::Normal,
+                );
+                let step = orch.step(now_ms as f64, current_energy, None, None, false, &sup, verified);
+                serde_json::json!({
+                    "ok": true,
+                    "phase": format!("{:?}", orch.phase()),
+                    "events_emitted": step.events.len(),
+                })
+                .to_string()
+            }
+            "w101-gardening-status" => {
+                let orch = maelstrom_w101::gardening_session_orchestrator::GardeningSessionOrchestrator::new(
+                    maelstrom_w101::gardening_session_orchestrator::GardeningConfig::default(),
+                );
+                serde_json::json!({
+                    "ok": true,
+                    "phase": format!("{:?}", orch.phase()),
+                    "plant_count": orch.plant_count(),
+                    "min_energy_reserve": orch.config().policy.min_energy_reserve,
+                })
+                .to_string()
             }
             "w101-decode-registry-identity" => {
                 let sentinel = parsed.get("sentinel").and_then(|v| v.as_u64()).unwrap_or(0);
