@@ -1,6 +1,6 @@
 # Proposed Maelstrom changes — running register
 
-This is a living document, not a plan, a claim, an approval or a build order. Snapshot: shared checkout `F:/Modlists/AutoWizard101`, HEAD `deeb03e2`, 2026-11-30. Maintained under `CORE-PROPOSAL-REGISTER-01`. Post-review append at HEAD `1eb2e347` under `CORE-PROPOSAL-REGISTER-02`; learning/state append at HEAD `7e092e6d` under `CORE-PROPOSAL-REGISTER-03`. All snapshots are preserved because other lanes expanded the register between them. Rust-canonical audit update at HEAD `f553fb94` under `CORE-RUST-FIRST-DOCS-01`: Rust is the canonical runtime target; C# WinForms, the C# named-pipe host, C# installer and Python workers are transitional shipped surfaces, not the target architecture. Onboard/attach proposal append at HEAD `49035998` under `CORE-ONBOARD-PROPOSAL-01`.
+This is a living document, not a plan, a claim, an approval or a build order. Snapshot: shared checkout `F:/Modlists/AutoWizard101`, HEAD `d4a21570`, 2026-11-30. Maintained under `CORE-PROPOSAL-REGISTER-01`. Post-review append at HEAD `1eb2e347` under `CORE-PROPOSAL-REGISTER-02`; learning/state append at HEAD `7e092e6d` under `CORE-PROPOSAL-REGISTER-03`. All snapshots are preserved because other lanes expanded the register between them. Rust-canonical audit update at HEAD `f553fb94` under `CORE-RUST-FIRST-DOCS-01`: Rust is the canonical runtime target; C# WinForms, the C# named-pipe host, C# installer and Python workers are transitional shipped surfaces, not the target architecture. Onboard/attach proposal append at HEAD `49035998` under `CORE-ONBOARD-PROPOSAL-01`. Baseline status sync & crate-candidates refresh at HEAD `d4a21570` (31/31 native `rmcp` tools landed in `7a001f71`, live named-pipe Studio E2E in `6c1898a7`).
 
 New production dependencies need owner approval. No proposal here grants permission to install, build, dispatch input, touch a game process or promote a learned output to authority.
 
@@ -32,7 +32,7 @@ New production dependencies need owner approval. No proposal here grants permiss
 | Wave 4 Core (`W4-1..W4-2`) | 3-layer SFW gate + `LocalOnly` egress + `ReadOnlyBusSink`, 5-tier `intelligence_ladder`, opt-in `telemetry_oracle` policy (external crates/weights still gated on approval) | commits `031407da`, `b0e39f26` |
 | Group A & Wiring | `rtrb`/`arc-swap` `kinetic_bus`, `rkyv` `binary_bus`, `rusqlite` WAL `ReplayIndexStore`, `wasmtime` `WasmAdapterHost`, `rmcp` `MaelstromMcpServer` (wired to workspace registry, replay index, ACH, WASM probe), `StudioWorkbench` pane, `GameAdapterRegistry` metadata | commits `1d4143a6`, `cab231b2`, `592d7fe2`, `fd3d1ff2`, `68d77a56`, `0d8ba5b4` |
 | Control, Vision & Packaging | `discrete_pid` `0.3.0` (`discrete_control.rs`), `optical-flow-lk` `0.6.0` (`optical_flow.rs`), opt-in `--live-input` on `--deck-host`, `replay_scorecard` CI gate, `build_knowledge_db.py` in `build_desktop.ps1` | commits `0d8ba5b4`, `f4ede388` |
-| Pure-Rust Live Host & Adapter Readiness | OS byte-0 `input_lease`, `SendInputScanCodeBackend` (+ relative mouse `PROP-LOOK-01` + `CursorLockGuard` + steering wiring), `wgc_capture`, `wasapi_loopback` (`WasapiLoopbackPump`, `ProcessAudioRing`, Goertzel cue), `winrt_ocr`, `DurableOperationScheduler`, `LlHookThreadGuard`, `HardStopHotkeyGuard`, `leaf_executor.rs` (postcondition + sequence runner + `--leaf-dry-run`), `RustJobDeckHost` named pipe (65 commands incl. `leaf-execute-sequence`, `w101-decode-*`, `w101-pet-dance-exit-eval`, `w101-scoped-hook-dryrun`, `w101-fishing-step`, `w101-gardening-status`), `Win32TrayIcon` + `TrayHostController`, Rust Studio pack/pipe/install UI, per-user installer (`rust_installer.rs`) + `scripts/build_desktop_rust.ps1`, `adapter_manifest.rs`, `TargetIdentityRule`, `adapter_sensors.rs` (+ `parse_hud_calib_rois`), GlassBox `SAFETY` audit, `pure_rust_host_e2e.rs` | commits `519ee0a3`..`deeb03e2`; see `docs/RUST_FIRST_AUTOFILL_DIRECTION.md` and `docs/RUST_MIGRATION_PROGRESS.md` |
+| Pure-Rust Live Host & Adapter Readiness | OS byte-0 `input_lease`, `SendInputScanCodeBackend` (+ relative mouse `PROP-LOOK-01` + `CursorLockGuard` + steering wiring), `wgc_capture`, `wasapi_loopback` (`WasapiLoopbackPump`, `ProcessAudioRing`, Goertzel cue), `winrt_ocr`, `DurableOperationScheduler`, `LlHookThreadGuard`, `HardStopHotkeyGuard`, `leaf_executor.rs` (postcondition + sequence runner + `--leaf-dry-run`), `RustJobDeckHost` named pipe (65 commands incl. `leaf-execute-sequence`, `w101-decode-*`, `w101-pet-dance-exit-eval`, `w101-scoped-hook-dryrun`, `w101-fishing-step`, `w101-gardening-status`), **31/31** native `rmcp` `MaelstromMcpServer` tool parity, `Win32TrayIcon` + `TrayHostController`, Rust Studio pack/pipe/install/W101 UI + live named-pipe E2E test, per-user installer (`rust_installer.rs`) + `scripts/build_desktop_rust.ps1`, `adapter_manifest.rs`, `TargetIdentityRule`, `adapter_sensors.rs` (+ `parse_hud_calib_rois`), GlassBox `SAFETY` audit, `pure_rust_host_e2e.rs` | commits `519ee0a3`..`7a001f71`; see `docs/RUST_FIRST_AUTOFILL_DIRECTION.md` and `docs/RUST_MIGRATION_PROGRESS.md` |
 | Transitional shipped surfaces | C# WinForms entry (`MaelstromHomeForm`), C# `JobDeckHost` 50-command pipe owner, `MaelstromSetup.exe`, C#/Python adapters and supervised workers, C-ABI live handle still using GDI `WinScreenCapturer` while the Rust host uses WGC | `ProjectMaelstrom/ProjectMaelstrom/Program.cs`, `JobDeckHost.cs`, `Installer/`, `MaelstromRustBridge.cs`; cutover still in progress |
 
 ## B. Built but re-verify before calling admitted
@@ -306,14 +306,14 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Intent: build a 4-zone dockable Studio IDE (Workspace tree over `games/*/`, live 60 FPS capture + `MaelstromRoiSpec` pinning viewport, sensor/telemetry/policy inspector, and `BizHawk TAStudio`-style `InputRoll` frame-indexed replay scrubber + `5W1H+BDA` log / `JobDeck` console), a VS Code-style **Command Palette (`Ctrl+Shift+P`)**, DAW/Photoshop-style **non-destructive calibration layers** (toggle ROI/lighting/MJT layers over raw traces for A/B replay), a `Blish HUD`-inspired transparent click-through Debug/Telemetry HUD overlay, and a `MaaFramework`-style priority-ordered capture/input fallback matrix per workspace. Phase 1 connects to existing `JobDeckHost` over named pipes (`interprocess`); Phase 2–3 consolidate `OperationScheduler`, `GameAdapterRegistry`, and `MaelstromDataHub` into Rust and retire WinForms.
 - Evidence gate: Studio shell parity with `AdapterSkeletonForm` ROI/sensor pinning and `JobDeck` command dispatch; C#/Rust parity tests pass before retiring `ProjectMaelstrom.exe`.
 - Duplication: supersedes WinForms UI iteratively without duplicating `OperationScheduler` or `GameInputLease` while Phase 1 is active.
-- Status: proposed (`eframe`/`egui_tiles` already in `crates/maelstrom-ide/Cargo.toml`).
+- Status: implementing (`eframe`/`egui_tiles` 4-zone Studio shell, pipe controls, live named-pipe E2E test, manifest load/save, tray badge, and install/verify/uninstall UI landed in `crates/maelstrom-ide`; remaining WinForms cutover pending Gap 4).
 
 **PROP-M2M-BUS-01 — 3-lane M2M transport split (kinetic, binary sidecar, native MCP)**
 - Layer: transport / IPC. Extends `crates/maelstrom-reflex/src/frame_ring.rs`, `interprocess` named-pipe transport, and `tools/maelstrom_mcp_server.py`.
 - Intent: keep M2M strictly separated into three lanes: (1) in-process wait-free/lock-free kinetic bus (`rtrb` + `ArcSwap`) for 60 Hz capture/steering/lease state; (2) versioned binary named-pipe/mmap sidecar & replay bus (`rkyv` or framed binary) for offline replay scoring, `wizwalker` (`w101_ui_tree.py`), and Python VLM/ONNX sidecars; (3) native Rust MCP server (`rmcp`) replacing the Python-to-named-pipe hop. Keep `tools/local_gate.py` and optional `wizwalker` workers in Python.
 - Evidence gate: zero-allocation kinetic loop benchmarks; versioned schema round-trip parity tests; `rmcp` tool parity against `tools/maelstrom_mcp_server.py`.
 - Duplication: replaces `tools/maelstrom_mcp_server.py` hop once native `rmcp` reaches parity; keeps `local_gate.py` and `wizwalker` isolated.
-- Status: proposed; new Rust crates (`rtrb`, `arc-swap`, `rkyv`, `rmcp`) require owner approval before adding to `Cargo.toml`.
+- Status: implementing (`rtrb` `0.4`, `arc-swap` `1.9`, `rkyv` `0.8`, and `rmcp` `3.12` integrated; `kinetic_bus`, `binary_bus`, and **31/31** native `rmcp` `MaelstromMcpServer` tools landed through `7a001f71`; zero-alloc kinetic benchmark & Python MCP retirement pending).
 
 **PROP-SHADOW-01 — AV-style Shadow Mode calibration & disagreement bookmarking**
 - Layer: calibration / replay. Extends `GameInputLease` (`Observe`), `PurePursuit`, `SubDeck` scheduler, and `MaelstromSessionRecorder`.
@@ -424,8 +424,8 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Layer: telemetry / storage. Extends `MaelstromSessionRecorder`, `PROP-SHADOW-01`, `PROP-RUST-UI-01`, and `tools/replay_scorecard.py`.
 - Intent: eliminate 60 FPS disk bloat via a 3-tier funnel: (1) Hot RAM ring buffer (30–60 s, zero disk I/O); (2) event-triggered flush (watchdog trips, Shadow Mode overrides, AARs) into crash-safe `MCAP` (`zstd` 1 MiB chunks + footer index) + hardware `NVENC`/MFT video (`windows-capture`, zero FFmpeg); (3) Adaptive VFR (60 FPS only during kinetic/combat, 2–5 FPS or pHash-delta in menus/idle, ROI-only soak mode). Tag every episode with a Provenance Header (`pack_version`, `game_build`, `lighting_regime`, `p99_latency_ms`, `outcome`), enrich offline into `store/index.sqlite` (SQLite WAL via `rusqlite`, optional offline DuckDB) and curated `LeRobot v3.0` (Parquet + MP4 shards), trim fixed bugs to 3-second pinned golden regression slices, and LRU-prune unbookmarked clips under a hard per-workspace quota (e.g., 5 GB).
 - Evidence gate: quota-pruner and SQLite WAL query tests across synthetic multi-session event indexes.
-- Duplication: replaces raw disk-bloat capture while feeding `PROP-SCORE-01` and `PROP-RUST-UI-01`; `rusqlite` / `windows-capture` require approval.
-- Status: proposed (defer until multi-game/Studio phase).
+- Duplication: replaces raw disk-bloat capture while feeding `PROP-SCORE-01` and `PROP-RUST-UI-01`; `rusqlite` `0.43` WAL `ReplayIndexStore` is integrated (`592d7fe2`), while `MCAP`/`LeRobot v3` and any video-capture crate remain gated.
+- Status: implementing (`rusqlite` WAL `ReplayIndexStore` + `ReproBundle` LRU pruner landed; `MCAP`/`LeRobot v3` capture funnel deferred until Studio soak phase).
 
 **PROP-UX-ONBOARD-01 — "5-Minute First-Win" guided onboarding contract**
 - Layer: H2M UX / workspace setup. Extends `crates/maelstrom-ide` (`PROP-RUST-UI-01`), `GameAdapterSkeleton`, `PROP-SHADOW-01`, `PROP-DISTILL-01`, and `PROP-INPUT-HYGIENE-01`.
@@ -438,8 +438,8 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Layer: plugin runtime. Extends `GameAdapterSkeleton` / `GameAdapterRegistry` (`games/<id>/adapter.wasm`).
 - Intent: keep 80% of each workspace declarative (`manifest.json`, `hud-calib.json`, `decks.json`) and compile the remaining 20% bespoke game logic (custom HUD math, minigame state machines) into a sandboxed `.wasm` plugin implementing a canonical `.wit` / `Extism` contract (`wasmtime` + `wit-bindgen`)—giving hot-reload and hard memory/Win32/FS isolation so generated or custom adapters can never crash `GameInputLease`.
 - Evidence gate: host loads a sample `.wasm` adapter fixture, enforces capability isolation (no FS/Win32 access), and hot-reloads without restarting the scheduler.
-- Duplication: extends `GameAdapterSkeleton`; `wasmtime`/`extism` require owner approval before adding to `Cargo.toml`.
-- Status: proposed.
+- Duplication: extends `GameAdapterSkeleton`; `wasmtime` `51` (`WasmAdapterHost`) is integrated (`fd3d1ff2`); `extism` is not adopted.
+- Status: implementing (`wasmtime` `51` `WasmAdapterHost` landed in `crates/maelstrom-platform`; canonical `.wit` component hot-reload contract pending).
 
 **PROP-FOUNDRY-01 — offline Adapter Foundry (`ingest -> generate -> quench -> promote`)**
 - Layer: offline tooling / codegen. Complements `PROP-PLUGIN-WASM-01`, `PROP-DISTILL-01`, and `PROP-INVARIANT-01`.
@@ -450,10 +450,10 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 
 **PROP-CV-PATCH-01 — Eurorack `CV`/`Gate` signal primitives & Tsetlin Boolean rule distillation**
 - Layer: perception / signal DSP / glass-box ML. Extends `PROP-HYSTERESIS-01`, `PROP-PLC-01`, and `PROP-SHADOW-01`.
-- Intent: model `MeterROI`, `FlowROI`, and `AudioCue` as normalized `[0.0, 1.0]` `CV` streams routed through pure-Rust DSP primitives (`SlewLimiter`, `Differentiator`, `Comparator`, `SampleAndHold`) emitting binary `Gate` triggers; optionally train a CPU-only **Tsetlin Machine** (`tsetlin-rs`, approval required) offline on Shadow Mode bitsets to distill human-readable `AND`/`NOT` Boolean clauses directly into `decks.json` Contacts. (Research notes: Negative Selection detectors under `PROP-STATEHASH-01`; HDC bit-vectors and Echo State Networks as lightweight future options under `PROP-TRACK-01`.)
+- Intent: model `MeterROI`, `FlowROI`, and `AudioCue` as normalized `[0.0, 1.0]` `CV` streams routed through pure-Rust DSP primitives (`SlewLimiter`, `Differentiator`, `Comparator`, `SampleAndHold`) emitting binary `Gate` triggers; optionally train a CPU-only **Tsetlin Machine** (unapproved concept — note: no published `tsetlin-rs` crate was verified on crates.io; clean-room only if ever scheduled) offline on Shadow Mode bitsets to distill human-readable `AND`/`NOT` Boolean clauses directly into `decks.json` Contacts. (Research notes: Negative Selection detectors under `PROP-STATEHASH-01`; HDC bit-vectors and Echo State Networks as lightweight future options under `PROP-TRACK-01`.)
 - Evidence gate: pure-Rust DSP primitive unit tests plus offline Tsetlin rule-extraction fixture verifying human-readable clause output matches `PROP-PLC-01`.
 - Duplication: unifies `PROP-HYSTERESIS-01` and allostasis math into reusable signal blocks.
-- Status: proposed (`tsetlin-rs` optional with approval). (superseded_by: PROP-HYSTERESIS-01 — merged in C0 triage)
+- Status: implementing (`signal_cv.rs` DSP primitives landed in `0ad07d48`; Tsetlin distillation unscheduled/unverified crate). (superseded_by: PROP-HYSTERESIS-01 — merged in C0 triage)
 
 **PROP-PACKML-01 — 7-state PackML machine lifecycle for `OperationScheduler`**
 - Layer: scheduler / state model. Extends `OperationScheduler.cs`, `MaelstromHostLifecycle.cs`, and `crates/maelstrom-core`.
@@ -612,18 +612,18 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 
 **PROP-STEER-01 — filtered discrete-time controller behind `SteeringCommand`**
 - Layer: steering. Extends `MaelstromNavigation/src/steering.rs` pure-pursuit geometry; keeps `{ forward, turn, speed }` contract.
-- Intent: add a stateless filtered controller for the geometric error, plus a `kinematic_profile` (`holonomic` vs `turn_radius` with `min_turn_radius` and `requires_forward_throttle` for non-holonomic avatars/vehicles like *The Isle*). Candidate dependency `discrete_pid` 0.3.0 (approval required).
+- Intent: add a stateless filtered controller for the geometric error, plus a `kinematic_profile` (`holonomic` vs `turn_radius` with `min_turn_radius` and `requires_forward_throttle` for non-holonomic avatars/vehicles like *The Isle*). Dependency `discrete_pid` `0.3.0` (integrated in `f4ede388`).
 - Topology: D-term low-pass via `filter_tc`, output clamping via `output_min`/`output_max`, strict causal integrator. Derivative-on-measurement is correct for discrete waypoint hops but wrong for a continuously sliding pure-pursuit target; choose per setpoint continuity.
 - Evidence gate: synthetic step/jitter replay plus paired-trace comparison against committed pure pursuit; no claim of bit-for-bit determinism until a replay harness proves it.
 - Duplication: existing `PurePursuit` already has lookahead and ~4.5° deadband; extend, do not replace.
-- Status: proposed; dependency unapproved.
+- Status: implementing (`discrete_pid` `0.3.0` approved and integrated in `discrete_control.rs` via `f4ede388`; paired-trace live steering comparison pending).
 
 **PROP-DRIVE-01 — supervisory drive modes and stagnation proxy**
 - Layer: drive. New module; consumes `Pose2D`/`SteeringCommand`, frame ROI and scheduler lease.
-- Intent: `Go` / `Slow` / `Recover` / `Escape` gating with bounded dwell; forward-progress score from sparse lower-center ROI optical flow. Candidate dependency `optical-flow-lk` 0.6.0 with `TrackerContext::with_capacity` (approval required).
+- Intent: `Go` / `Slow` / `Recover` / `Escape` gating with bounded dwell; forward-progress score from sparse lower-center ROI optical flow. Dependency `optical-flow-lk` `0.6.0` with `TrackerContext::with_capacity` (integrated in `f4ede388`).
 - Evidence gate: tune threshold and dwell against labeled "stuck" vs "low-texture floor" replay segments before any live recovery.
 - Duplication: overlaps `FrozenFrameWatchdog` (detection only) and `ManualCaptureController` (pause/resume, different axis); reuse both, do not reimplement.
-- Status: proposed; dependency unapproved.
+- Status: implementing (`optical-flow-lk` `0.6.0` + `DriveSupervisor` integrated via `5fc64066`/`f4ede388`; labeled stuck vs low-texture replay tuning pending).
 
 **PROP-WATCHDOG-01 — first-class card watchdogs and typed escalation**
 - Layer: cards / scheduler. Extends `JobCardSpec`, `SubDeckOperation`, scheduler receipts.
@@ -754,7 +754,7 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 
 ## F. Open decisions for owner / coordinator
 
-1. `discrete_pid` 0.3.0 and `optical-flow-lk` 0.6.0 are approved and integrated (`f4ede388`); Wave 4 external neural crates/weights (`Burn`, `ort`/`RF-DETR`, `OxiZ`, Operator SLM) remain gated on approval.
+1. `discrete_pid` `0.3.0` and `optical-flow-lk` `0.6.0` are approved and integrated (`f4ede388`); `ort` `2.0.0-rc.9` (`load-dynamic`) is already in `crates/maelstrom-reflex/Cargo.toml`; Wave 4 external neural crates and model weights (`Burn`, `RF-DETR`/`PP-OCRv5` weights, `OxiZ`, Operator SLM) remain gated on approval.
 2. Decide whether `PROP-WATCHDOG-01` amends `JobCardSpec` in place or introduces a versioned companion schema with C#/Python parity.
 3. Name the workstream owner and evidence gate for live replay scorecard thresholds beyond the CI baseline fixture.
 4. Decide whether the VLM provider runs locally, on the LAN box, or stays research-only.
