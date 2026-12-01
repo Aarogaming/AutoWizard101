@@ -3,6 +3,9 @@ name = "maelstrom-ide"
 version = "0.1.0"
 edition = "2021"
 
+[package.metadata.maelstrom]
+profile = "presentation"
+
 [dependencies]
 maelstrom-core = { path = "../maelstrom-core" }
 maelstrom-platform = { path = "../maelstrom-platform" }

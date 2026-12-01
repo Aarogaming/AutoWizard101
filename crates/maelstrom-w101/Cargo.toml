@@ -3,6 +3,9 @@ name = "maelstrom-w101"
 version = "0.1.0"
 edition = "2021"
 
+[package.metadata.maelstrom]
+profile = "kernel"
+
 [dependencies]
 maelstrom-core = { path = "../maelstrom-core" }
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }

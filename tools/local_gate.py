@@ -67,7 +67,10 @@ def commands(check, full, out_dir, restore=False, tests=None):
                 verb += ["-p", package]
         else:
             verb = ["check", "--workspace", "--offline", "--all-targets"]
-        return [["cargo", *verb]], env
+        return [
+            ["cargo", *verb],
+            [sys.executable, "tools/check_glassbox.py", "--strict", "--root", "."],
+        ], env
     if check == "dotnet":
         env = {"DOTNET_PROCESSOR_COUNT": "2"}
         common = [
@@ -174,7 +177,15 @@ def area_checks(paths):
     checks = []
     if any(
         p.startswith("crates/")
-        or p in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml")
+        or p.startswith("MaelstromNavigation/")
+        or p
+        in (
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+            "tools/check_glassbox.py",
+            "tools/glassbox_baseline.json",
+        )
         for p in paths
     ):
         checks.append("rust")

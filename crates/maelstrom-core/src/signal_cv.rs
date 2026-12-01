@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+/// hot_path
+///
 /// Clamps any scalar reading into the normalized `[0.0, 1.0]` CV range.
 #[inline]
 pub fn clamp_cv(value: f64) -> f64 {
@@ -64,6 +66,8 @@ impl HysteresisMonitor {
         self.active
     }
 
+    /// hot_path
+    ///
     /// Updates with a normalized `[0.0, 1.0]` reading at `timestamp_ms`. Returns current `active` gate.
     pub fn update(&mut self, value: f64, timestamp_ms: f64) -> bool {
         let v = clamp_cv(value);
@@ -120,6 +124,7 @@ impl SlewLimiter {
         }
     }
 
+    /// hot_path
     pub fn step(&mut self, target: f64, timestamp_ms: f64) -> f64 {
         let clamped = clamp_cv(target);
         let Some(prev) = self.current else {

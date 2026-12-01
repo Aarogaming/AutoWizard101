@@ -193,6 +193,8 @@ impl FrameSlot {
         &self.buffer[..self.valid_len]
     }
 
+    /// hot_path
+    ///
     /// Copies pixel bytes into this slot without re-allocating.
     pub fn write_pixels(
         &mut self,
@@ -334,6 +336,8 @@ impl SpatialFrameRing {
         }
     }
 
+    /// hot_path
+    ///
     /// Pushes a new frame into the next slot, overwriting the oldest slot if full.
     /// Returns the sequence number assigned to the frame.
     pub fn push_frame(
@@ -392,6 +396,8 @@ impl SpatialFrameRing {
         Ok(seq)
     }
 
+    /// hot_path
+    ///
     /// Reads the latest frame in the ring through a closure.
     pub fn read_latest<R>(&self, f: impl FnOnce(&FrameSlot) -> R) -> Result<R, FrameRingError> {
         let latest_seq = self.latest_sequence().ok_or(FrameRingError::RingEmpty)?;

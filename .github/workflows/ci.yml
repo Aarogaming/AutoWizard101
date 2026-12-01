@@ -63,6 +63,9 @@ jobs:
       - name: FFI ABI parity gate
         run: python tools/check_ffi_abi.py
 
+      - name: GlassBox profile & ratchet gate
+        run: python tools/check_glassbox.py --strict
+
       - name: Replay scorecard gate
         run: python tools/replay_scorecard.py tools/fixtures/replay_scorecard_baseline.json
 

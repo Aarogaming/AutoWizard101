@@ -3,6 +3,9 @@ name = "maelstrom-core"
 version = "0.1.0"
 edition = "2021"
 
+[package.metadata.maelstrom]
+profile = "kernel"
+
 [dependencies]
 discrete_pid = { version = "0.3", default-features = false }
 interprocess = { version = "2", optional = true }

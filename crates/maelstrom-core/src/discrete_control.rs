@@ -31,6 +31,8 @@ impl DiscretePidWrapper {
         })
     }
 
+    /// hot_path
+    ///
     /// Evaluates one discrete step at `timestamp_ms`.
     pub fn step(&mut self, feedback: f64, setpoint: f64, timestamp_ms: u64) -> f64 {
         self.inner

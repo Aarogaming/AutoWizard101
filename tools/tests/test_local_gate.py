@@ -457,6 +457,13 @@ class LocalGateTests(unittest.TestCase):
         self.assertEqual(lines[-1][:3], [sys.executable, "-m", "unittest"])
         self.assertEqual("target", env["CARGO_TARGET_DIR"])
 
+    def test_rust_check_also_runs_glassbox_gate(self):
+        lines, _ = local_gate.commands("rust", False, Path("C:/tmp"))
+        self.assertEqual(
+            [sys.executable, "tools/check_glassbox.py", "--strict", "--root", "."],
+            lines[-1],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

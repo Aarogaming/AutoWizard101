@@ -3,6 +3,9 @@ name = "maelstrom-reflex"
 version = "0.1.0"
 edition = "2021"
 
+[package.metadata.maelstrom]
+profile = "kernel"
+
 [lib]
 crate-type = ["rlib", "cdylib"]
 

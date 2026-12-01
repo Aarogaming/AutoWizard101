@@ -3,6 +3,10 @@
 use crate::influence::{DirectionField, DirectionFieldOptions, DirectionInfluence};
 
 /// 1 when all supplied waypoint numbers are finite and clearances are non-negative.
+///
+/// # Safety
+/// `xs`, `ys`, `zs`, and `clearances` must each be non-null and point to at least `count`
+/// readable `f64` elements when `1 <= count <= 4096`.
 #[no_mangle]
 pub extern "C" fn mn_route_validate(
     count: usize,
@@ -20,6 +24,7 @@ pub extern "C" fn mn_route_validate(
     {
         return 0;
     }
+    // SAFETY: Non-null and `count <= 4096` checked above; caller guarantees `count` initialized `f64`s.
     unsafe {
         for index in 0..count {
             let values = [
@@ -37,6 +42,10 @@ pub extern "C" fn mn_route_validate(
 }
 
 /// Weighted desired heading; NaN on invalid input. Caller supplies every influence.
+///
+/// # Safety
+/// `headings`, `weights`, and `confidences` must be non-null and point to `count <= 4096`
+/// readable `f64` elements.
 #[no_mangle]
 pub extern "C" fn mn_direction_heading(
     goal: f64,
@@ -51,6 +60,7 @@ pub extern "C" fn mn_direction_heading(
         return f64::NAN;
     }
     let mut influences = Vec::with_capacity(count);
+    // SAFETY: Non-null pointers and bounded `count <= 4096` verified above.
     unsafe {
         for index in 0..count {
             influences.push(DirectionInfluence {

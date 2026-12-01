@@ -7,6 +7,8 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use serde::{Deserialize, Serialize};
 
+/// hot_path
+///
 /// Computes a 64-bit structural horizontal/vertical gradient hash over an 8×8
 /// downsampled luma grid of a BGRA frame. Illumination-tolerant and <1 ms on 1080p.
 pub fn compute_edge_grid_phash(bgra: &[u8], width: usize, height: usize) -> u64 {
@@ -46,6 +48,7 @@ pub fn compute_edge_grid_phash(bgra: &[u8], width: usize, height: usize) -> u64 
     hash
 }
 
+/// hot_path
 #[inline]
 pub fn hamming_distance(a: u64, b: u64) -> u32 {
     (a ^ b).count_ones()

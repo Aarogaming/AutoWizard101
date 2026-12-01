@@ -3,6 +3,9 @@ name = "maelstrom-fallback"
 version = "0.1.0"
 edition = "2021"
 
+[package.metadata.maelstrom]
+profile = "control"
+
 [dependencies]
 tokio = { version = "1", features = ["full"] }
 maelstrom-core = { path = "../maelstrom-core" }
