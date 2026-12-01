@@ -90,7 +90,7 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 
 **PROP-ADAPTER-01 — one canonical manifest contract**
 - Layer: adapter / schema. Extends `GameAdapterManifest.cs`, `adapter_manifest.rs`, `tools/adapter_manifest.py`, `GameAdapterSkeleton.cs`.
-- Intent: one JSON schema is authoritative (`manifest.json`, with optional human-friendly `skeleton.toml` compiled 1:1 to JSON); Rust validates, Python validates offline, C# projects into runtime. Resolve rollback parity between C# and Rust. Structure every workspace around 5 orthogonal blocks (`identity`, `kinematics`, `safety_envelope` with fuzzy/fail-closed `keep_out_semantics`, phase-scoped `semantic_slots` starting `Unbound` → `Provisional` → `Candidate` → `Crystallized`, and `extensions`). Separate shareable immutable `skeleton/` packs from git-ignored machine overrides (`local-override.toml`: monitor DPI, HDR, custom keybinds) and managed `store/`; version packs on two axes (`engine_compat` SemVer + read-only `game_build_fingerprint`) so a game patch automatically downgrades affected `Verified` cards to `NeedsRecheck` and triggers a fast dry-run/SPC drift check.
+- Intent: one JSON schema is authoritative (`manifest.json`, with optional human-friendly `skeleton.toml` compiled 1:1 to JSON); Rust validates, Python validates offline, C# projects into runtime. Resolve rollback parity between C# and Rust. Structure every workspace around 5 orthogonal blocks (`identity`, `kinematics`, `safety_envelope` with fuzzy/fail-closed `keep_out_semantics`, phase-scoped `semantic_slots` starting `Unbound` → `Provisional` → `Candidate` → `Crystallized`, and `extensions`). Separate shareable immutable `skeleton/` packs (analogous to frozen base weights in `.si`-style cartridges) from git-ignored machine overrides (`local-override.toml`: monitor DPI, HDR, custom keybinds) and managed `store/` (dynamic adaptations + verified skills); version packs on two axes (`engine_compat` SemVer + read-only `game_build_fingerprint`) so a game patch automatically downgrades affected `Verified` cards to `NeedsRecheck` and triggers a fast dry-run/SPC drift check.
 - Evidence gate: same JSON produces identical verified binding, last-known-good and dependent-card result across all three implementations.
 - Duplication: overlaps `PROP-WATCHDOG-01` only in schema-version handling; do not merge.
 - Status: audited; partially built.
@@ -103,7 +103,7 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 
 **PROP-FACTS-01 — adapter-supplied fact catalog & inherited skill resolver**
 - Layer: adapter / core. Extends `crates/maelstrom-core/src/adapter_manifest.rs` (`build_fact_definitions`, `resolve_inherited_skills`), `crates/maelstrom-platform/src/adapter_sensors.rs`, & `crates/maelstrom-platform/src/mcp_host.rs`.
-- Intent: map `inherits_skills` (`skill.locomotion.wasd3d`, `skill.hud.ocr_prompts`, `skill.hud.bar_gauges`, `skill.ui.slot_grid`) to concrete Rust providers and register adapter-supplied `provides_data` fact definitions (`vital.health_ratio`, `vital.hunger_ratio`, `hud.prompt_text`) without W101-only hardcoding. Candidate crate (design note / parity fixture first, zero `Cargo.toml` edits yet): `imageproc` `0.27.0` (pure-Rust ROI normalization, morphology, and thresholding in `adapter_sensors.rs`/`maelstrom-reflex`, preferred over `opencv`).
+- Intent: map `inherits_skills` (`skill.locomotion.wasd3d`, `skill.hud.ocr_prompts`, `skill.hud.bar_gauges`, `skill.ui.slot_grid`) to concrete Rust providers and register adapter-supplied `provides_data` fact definitions (`vital.health_ratio`, `vital.hunger_ratio`, `hud.prompt_text`) without W101-only hardcoding. Enforce an explicit per-tick **Context Budget** (`max_facts_per_tick`, `max_roi_reads_per_tick`, freshness window, and mandatory provenance hash on borrowed facts inside `data_hub.rs` / `data_service.rs`). Candidate crate (design note / parity fixture first, zero `Cargo.toml` edits yet): `imageproc` `0.27.0` (pure-Rust ROI normalization, morphology, and thresholding in `adapter_sensors.rs`/`maelstrom-reflex`, preferred over `opencv`).
 - Evidence gate: `inspect_workspace` returns resolved skill providers and typed fact definitions; unknown skills fail closed.
 - Status: implementing (Rust core/MCP + `adapter_sensors.rs` BGRA evaluator landed in `e3e5f2a1`/`91979bbd`; live WGC frame wiring pending).
 
@@ -128,7 +128,7 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 
 **PROP-CALLOUT-01 — typed callout bus for decoupled escalation**
 - Layer: events / control-flow. Extends `PROP-WATCHDOG-01`, `PROP-M2M-BUS-01`, and `PROP-NEURAL-VLM-01`.
-- Intent: define a semantic callout such as `escalation.request` carrying `{ cardId, reason, keyframeRef, validNextCardIds }`. Cards and watchdogs emit it; subscribers—overlay, recorder, replay scorecard or a VLM provider—consume it. No caller imports a specific subscriber.
+- Intent: define a semantic callout such as `escalation.request` carrying `{ cardId, reason, keyframeRef, validNextCardIds }` and returning a strict two-step structured response (`{ state_estimate, selected_card_id, expected_postcondition }` — explicit state estimation before transition modeling, never raw keys or coordinates). Cards and watchdogs emit it; subscribers—overlay, recorder, replay scorecard or a VLM provider—consume it. No caller imports a specific subscriber.
 - Evidence gate: replay shows emit/subscribe decoupling, bounded subscriber failure, and deterministic fallback to a safe card on unknown ID or timeout.
 - Duplication: not a new transport; rides `PROP-M2M-BUS-01`. `PROP-NEURAL-VLM-01` becomes a subscriber, not an alternate watchdog contract.
 - Status: proposed (post-C0 triage, not yet adopted into a wave).
@@ -147,19 +147,26 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Duplication: none; do not reimplement the scheduler or lease.
 - Status: proposed.
 
-**PROP-GOV-01 — gate stamps and CI audit**
-- Layer: governance. Extends `.github/workflows/ci.yml`, `tools/local_gate.py`, `docs/coordination/claims.json`.
-- Intent: add `local_gate.py --audit` to CI and clear the four unstamped commits.
-- Evidence gate: `--audit` passes at HEAD; CI covers `maelstrom/*` with the same stamp rule.
+**PROP-GOV-01 — gate stamps, CI audit & cold-handoff discipline**
+- Layer: governance. Extends `.github/workflows/ci.yml`, `tools/local_gate.py`, `tools/check_claim_evidence.py`, `docs/coordination/claims.json`.
+- Intent: add `local_gate.py --audit` to CI, clear the four unstamped commits, enforce explicit gap dispositions (`Ready | Blocked | Rejected`) and independent cold-handoff checks inside `check_claim_evidence.py` (no second register or tracker — absorbs `PROP-HANDOFF-01` and `PROP-GAP-DISPOSITION-01` notes), and graduate Rust replacements via shadow/parity before retiring legacy C#/Python paths (see `AGENTS.md`).
+- Evidence gate: `--audit` passes at HEAD; CI covers `maelstrom/*` with the same stamp rule; `check_claim_evidence.py --strict` passes.
 - Duplication: none.
 - Status: proposed.
 
+**PROP-GLASSBOX-01 — mechanical GlassBox profiles, annotations, dependency direction & ratchets**
+- Layer: governance / Rust architecture. Extends `AGENTS.md`, crate `Cargo.toml` manifests, `tools/local_gate.py`, `tools/check_glassbox.py`, and `tools/glassbox_baseline.json`.
+- Intent: turn GlassBox prose standards into deterministic AST/manifest enforcement modeled on `aaroneous` `CRATIFY_SPEC`: (1) declare `[package.metadata.maelstrom] profile = "kernel" | "control" | "presentation"` on every workspace crate and fail on any dependency edge from a stricter ring to a looser ring (`kernel < control < presentation < tools/`); (2) enforce `0` `todo!()`/`unimplemented!()`, `/// hot_path` no-heap verification inside tagged scan-loop functions, and a monotonically non-increasing `tools/glassbox_baseline.json` ratchet for non-test `.unwrap()/.expect()` (escape hatch: `// INFALLIBLE:`), undocumented `unsafe` (`// SAFETY:` / `/// # Safety`), and ambient clock/env/thread-spawn calls; (3) apply the 4-vector Dependency Admission Rubric (`alloc`, `ambient`, `abi`, `safety` `0–4` → `Admit | Admit with conditions | Extract pattern | Reject`) before any new `Cargo.toml` dependency. Consolidates `PROP-GLASSBOX-PROFILE-01`, `PROP-GLASSBOX-ANNOTATION-01`, `PROP-GLASSBOX-RATCHET-01`, and `PROP-HOTPATH-MARK-01` into one mechanism.
+- Evidence gate: `python tools/check_glassbox.py --strict` passes across all workspace crates, unit tests in `tools/tests/test_check_glassbox.py` pass, and regressions fail `local_gate.py`.
+- Duplication: pairs with `PROP-SUPPLY-01` (license/vulnerability/weights hygiene) without duplicating it.
+- Status: implementing (`PROP-GLASSBOX-01` selected by owner).
+
 **PROP-SCORE-01 — replay scorecard as advisory gate**
-- Layer: evidence. Extends `tools/replay_scorecard.py` on its isolated branch.
-- Intent: attach as an advisory checker first, with unlabeled cases unscored; no CI/live authority. Add `--ablate <feature>` single-component ablation runs, **Differential "Ghost Racing" Replay** (side-by-side Baseline vs Candidate A/B overlays on the same `MCAP` trace in Studio's viewport and `InputRoll`), auto-generated markdown After-Action Reviews (AARs) on watchdog trips, and lightweight **Statistical Process Control (SPC)** drift monitoring (>3σ Calibration Drift Warning on OCR confidence, `FlowROI`, and latency before patches silently break decks).
-- Evidence gate: labeled coverage rules; no unlabeled report passes as scored.
+- Layer: evidence. Extends `tools/replay_scorecard.py`, `crates/maelstrom-core/src/decision_record.rs`, and `crates/maelstrom-platform/src/replay_index.rs`.
+- Intent: attach as an advisory checker first, with unlabeled cases unscored; no CI/live authority. Add `--ablate <feature>` single-component ablation runs, **Differential "Ghost Racing" Replay** (side-by-side Baseline vs Candidate A/B overlays on the same `MCAP` trace in Studio's viewport and `InputRoll`), auto-generated markdown After-Action Reviews (AARs) on watchdog trips, persisted **`EvidenceChain`** links (`observation -> fact -> proposal -> receipt -> outcome` DAG edges on `DecisionRecord` & SQLite WAL `ReplayIndexStore`) making `5W1H+BDA` SQL-queryable, and lightweight **Statistical Process Control (SPC)** drift monitoring (>3σ Calibration Drift Warning on OCR confidence, `FlowROI`, and latency before patches silently break decks).
+- Evidence gate: labeled coverage rules; no unlabeled report passes as scored; `EvidenceChain` round-trip & SQL query tests pass.
 - Duplication: overlaps `PROP-WATCHDOG-01` evidence gates; keep scorecard as measurement, watchdog as runtime.
-- Status: proposed.
+- Status: implementing (`replay_scorecard.py` CI baseline gate landed in `0d8ba5b4`; `EvidenceChain` SQLite wiring & Ghost Racing pending).
 
 **PROP-WHOLEGAME-01 — whole-game orchestration wiring**
 - Layer: host. Extends `W101WholeGameHostAdapter.cs`, `W101WholeGameConductor.cs`, `W101AccountScheduleRunner.cs`.
@@ -239,11 +246,11 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Status: proposed. (superseded_by: PROP-DISTILL-01 — merged in C0 triage)
 
 **PROP-PLC-01 — Glass-Box PLC Card & Steward Contract**
-- Layer: cards / UI / scheduler. Extends `JobDeck.cs`, `JobDeckForm.cs`, `AdapterSkeletonForm.cs`, `OperationScheduler.cs`, `games/*/decks.json`.
-- Intent: guarantee every Job Card is composed strictly of 5 user-inspectable, user-editable PLC primitives (Contacts/Preconditions, Coils/Verified Actions or SubDecks, Timers/Watchdogs, Interlocks/Lease, Post-Condition Verify), with Steward 5W1H+BDA receipts explaining the exact blocked contact or committed delta. Enforce the strict `IEC 61131-3` **3-Phase Scan Cycle** (`Read Input Image Table → Execute Logic → Atomic Output Image Flush`) for atomic, replay-deterministic ticks, **SFC Action Qualifiers** (`N` non-stored, `P` rising-edge pulse, `L` time-limited hold cap, `D` debounce delay, `S`/`R` latch/reset), and **two-stage verification** for macro/city-builder games (*Tropico*): immediate action post-condition before releasing `GameInputLease` plus delayed-horizon KPI tracking (`MeterROI`/`OcrROI` trend over N minutes).
+- Layer: cards / UI / scheduler. Extends `JobDeck.cs`, `JobDeckForm.cs`, `AdapterSkeletonForm.cs`, `OperationScheduler.cs`, `crates/maelstrom-core/src/dispatch_supervisor.rs`, `games/*/decks.json`.
+- Intent: guarantee every Job Card is composed strictly of 5 user-inspectable, user-editable PLC primitives (Contacts/Preconditions, Coils/Verified Actions or SubDecks, Timers/Watchdogs, Interlocks/Lease, Post-Condition Verify), with Steward 5W1H+BDA receipts explaining the exact blocked contact or committed delta. Map `Nominal` / `Degraded` / `SafeHold` operational states with hysteresis deadbands cleanly onto existing `DispatchState` (`Running` / `Slow|ImplicitlyPaused` / `Holding|ExplicitlyPaused`) rather than introducing a parallel mode enum (`PROP-MODE-TRIPLE-01` folded here). Enforce the strict `IEC 61131-3` **3-Phase Scan Cycle** (`Read Input Image Table → Execute Logic → Atomic Output Image Flush`) for atomic, replay-deterministic ticks, **SFC Action Qualifiers** (`N` non-stored, `P` rising-edge pulse, `L` time-limited hold cap, `D` debounce delay, `S`/`R` latch/reset), and **two-stage verification** for macro/city-builder games (*Tropico*): immediate action post-condition before releasing `GameInputLease` plus delayed-horizon KPI tracking (`MeterROI`/`OcrROI` trend over N minutes).
 - Evidence gate: UI rung editor dry-runs any user-edited card against a recorded frame/trace and surfaces exact blocked-contact diagnostics.
 - Duplication: extends `JobDeckForm` and `SubDeckOperation`; must not introduce opaque hardcoded routines.
-- Status: proposed.
+- Status: proposed (`DispatchSupervisor` PackML `Holding`/`Suspending` landed in `9b40a024`; UI rung editor pending).
 
 **PROP-ABI-GATE-01 — FFI ABI signature guard & cross-language schema parity**
 - Layer: CI / FFI / schema. Extends `crates/maelstrom-ffi/`, `MaelstromRustBridge.cs`, `tools/local_gate.py`.
@@ -273,12 +280,12 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Duplication: extends `GameInputLease` cleanup verification and `MaelstromSessionRecorder`.
 - Status: proposed.
 
-**PROP-SEC-01 — indirect prompt-injection & replay PII hygiene**
-- Layer: security / privacy. Extends `tools/maelstrom_mcp_server.py`, `MaelstromSessionRecorder.cs`, `PROP-NEURAL-VLM-01`.
-- Intent: enforce `#[serde(deny_unknown_fields)]` and size bounds on external schemas, never interpolate OCR/screen text into shell commands or paths, default to target-window-only capture, add a local replay retention/auto-purge policy, and enforce a **LAN Trust Boundary** (mTLS or WireGuard + SHA-256 artifact signature verification) between the Windows runtime and any LAN Offline Gym / Tier-4 SLM node so no unauthenticated peer can inject a `CardId` or unsigned `.wasm`/ONNX artifact.
-- Evidence gate: adversarial OCR-injection strings and unknown-field payloads rejected by parser tests.
+**PROP-SEC-01 — indirect prompt-injection, MCP least-privilege & replay PII hygiene**
+- Layer: security / privacy. Extends `crates/maelstrom-platform/src/mcp_host.rs`, `tools/maelstrom_mcp_server.py`, `MaelstromSessionRecorder.cs`, `PROP-NEURAL-VLM-01`.
+- Intent: enforce `#[serde(deny_unknown_fields)]` and size bounds on external schemas, never interpolate OCR/screen text into shell commands or paths, enforce caller-bound least-privilege tool scopes (`McpToolPrivilege::{Observe, Propose, Actuate}` on `MaelstromMcpServer` — fail-closed against `Actuate` tools unless explicitly enabled at construction), default to target-window-only capture, add a local replay retention/auto-purge policy, and enforce a **LAN Trust Boundary** (mTLS or WireGuard + SHA-256 artifact signature verification) between the Windows runtime and any LAN Offline Gym / Tier-4 SLM node so no unauthenticated peer can inject a `CardId` or unsigned `.wasm`/ONNX artifact.
+- Evidence gate: adversarial OCR-injection strings, unknown-field payloads, and out-of-scope MCP tool calls rejected by tests.
 - Duplication: reinforces `PROP-WATCHDOG-01` allowlist and existing `PRIVATE_BRANCH` exclusions in `w101_ui_tree.py`.
-- Status: proposed.
+- Status: implementing (`McpToolPrivilege` least-privilege ceiling in `mcp_host.rs`; LAN mTLS & PII auto-purge pending).
 
 **PROP-COSTING-01 — Valhalla-style dynamic runtime edge costing & stigmergic impedance**
 - Layer: navigation / routing. Extends `MaelstromNavigation/src/planner.rs`, `crates/maelstrom-core/src/costmap.rs`, `crates/maelstrom-w101/src/world_topology_pack.rs`.
@@ -565,12 +572,12 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Duplication: supersedes the Python tool as canonical; reuses `BindingDiscoveryEngine`, `normalize_input_token`, `KnowledgeRevisionIndex` and `RoutineGraph` rather than forking them.
 - Status: proposed; requires a separate claim and the coordinator's build slot.
 
-**PROP-UI-STATE-01 — normalized UI format and screen-state vocabulary**
-- Layer: perception / state model. Extends `GameAdapterSkeleton.provides_data`, `PROP-SENSOR-DEFAULT-01`, `PROP-UI-TX-01`, `ContextAnchorRegistry`.
-- Intent: define a game-neutral screen-state schema: modal stack, widget taxonomy (label, button, slot, bar, list, prompt), text normalization/localization aliases, layered overlays, focus owner, and an explicit `unknown` state. Skeleton sensors publish these as typed facts instead of each game inventing its own UI vocabulary.
-- Evidence gate: the same state schema represents a W101 modal and a Minecraft inventory screen from recorded frames; unknown/ambiguous UI is reported rather than guessed.
-- Duplication: state vocabulary only; `PROP-UI-TX-01` remains the transaction executor, `PROP-SENSOR-DEFAULT-01` the reader implementation.
-- Status: proposed (data slice, no new executor).
+**PROP-UI-STATE-01 — normalized UI format, screen-state vocabulary & `TickRubricFrame`**
+- Layer: perception / state model. Extends `crates/maelstrom-core/src/{rubric_frame.rs,state_hash.rs}`, `GameAdapterSkeleton.provides_data`, `PROP-SENSOR-DEFAULT-01`, `PROP-UI-TX-01`, `ContextAnchorRegistry`.
+- Intent: define a game-neutral screen-state schema: modal stack, widget taxonomy (label, button, slot, bar, list, prompt), text normalization/localization aliases, layered overlays, focus owner, and an explicit `unknown` state, paired with a fixed-shape, zero-alloc `TickRubricFrame` (`edge_phash`, 256-bit `rubric_bits: [u64; 4]` spatial grid for O(1) `XOR+POPCNT` similarity, `modal_flags`, `unknown_mask`, fixed-point `meter_ratios_q16`, and `pose_confidence_q16`; larger 10,000-bit HDC vectors remain strictly offline for corpus clustering). Skeleton sensors publish these as typed facts instead of each game inventing its own UI vocabulary.
+- Evidence gate: the same state schema represents a W101 modal and a Minecraft inventory screen from recorded frames; `TickRubricFrame` hot-path generation allocates zero bytes; unknown/ambiguous UI is reported rather than guessed.
+- Duplication: state vocabulary & fixed-shape digest only; `PROP-UI-TX-01` remains the transaction executor, `PROP-SENSOR-DEFAULT-01` the reader implementation.
+- Status: implementing (`TickRubricFrame` in `maelstrom-core`; full UI widget vocabulary pending).
 
 **PROP-AFFORDANCE-01 — button and control relevancy from state and goal**
 - Layer: decision / control. Extends `PROP-UI-STATE-01`, `PROP-FNREQ-01`, knowledge relationships, `JobCardSpec.Conditions/Filters`.
@@ -593,9 +600,9 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Duplication: extends existing calibration/override files; overlaps `PROP-CAPTURE-01` only on HDR/pointer-lock guards.
 - Status: proposed (data/contract slice).
 
-**PROP-ONBOARD-ATTACH-01 — universal attach/onboard command and descriptor**
+**PROP-ONBOARD-ATTACH-01 — universal packet-based attach/onboard command (`AttachPacket`)**
 - Layer: onboarding / host. Extends `crates/maelstrom-platform/src/runner_main.rs` (`--run-host --slug --hwnd`, `--serve-pipe`), `deck_pipe_server.rs` (`adapter-select`, `connect`, `capture-open`, `preflight-window`, `adapter-validate`, `evaluate-sensors`, `host-tick`), `PROP-UX-ONBOARD-01` Studio pane, and `PROP-AUTOFILL-RUST-01`.
-- Intent: replace today's multi-flag/command sequence with one attach descriptor and one command chain: discover/select adapter → verify target identity and build fingerprint → open WGC capture → evaluate typed facts from `hud-calib.json` → start synchronized demo recording → stop with `cleanup-verify`. Default `Observe` means zero input; `Play` requires a separate owner scope. Window discovery falls back to enumerated candidates matched against adapter identity rules, never a title guess.
+- Intent: replace today's multi-flag/command sequence with one self-contained `AttachPacket` descriptor (`PROP-PACKET-ONBOARD-01` folded here) and one command chain: discover/select adapter → verify target identity and build fingerprint → open WGC capture → evaluate typed facts from `hud-calib.json` → start synchronized demo recording → stop with `cleanup-verify`. Default `Observe` means zero input; `Play` requires a separate owner scope. Window discovery falls back to enumerated candidates matched against adapter identity rules, never a title guess.
 - Suggested shape: `--onboard --slug <id> [--hwnd <h>] [--process <name>] --mode Observe|Play --record <path> [--games-dir <dir>]`, plus pipe/MCP commands `onboard-start`, `onboard-status`, `onboard-stop`.
 - Evidence gate: one report records identity, fingerprint, sensor health, candidate bindings, unbound entities and replay result; no live actuation until a human promotes the candidates.
 - Duplication: composes existing commands; must not create a second host, recorder or controller. Overlaps `PROP-ATTACH-01` (identity gate), `PROP-UX-ONBOARD-01` (UI) and `PROP-AUTOFILL-RUST-01` (candidate generation).
@@ -735,6 +742,7 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 | `PROP-AFFORDANCE-01` | `PROP-FNREQ-01`, `PROP-KNOWLEDGE-BIND-01`, `JobCardSpec` conditions | Relevance filter on existing requests; no second decision engine. |
 | `PROP-MENU-GRAPH-01` | `PROP-UI-TX-01`, `PROP-ADAPTER-01` extension block | Declarative graph consumed by the existing modal executor. |
 | `PROP-SETTINGS-01` | `PROP-ADAPTER-01` overrides, `calib.json`, `PROP-CAPTURE-01` | Versioned profile data; HDR/pointer-lock guards stay in the capture/actuation layers. |
+| `PROP-GLASSBOX-01` | `PROP-SUPPLY-01`, `PROP-GOV-01`, `AGENTS.md` | Mechanical profiles, dep-direction, `/// hot_path` & baseline ratchets (consolidates profile/annotation/ratchet/hotpath proposals); `PROP-SUPPLY-01` keeps license/advisory/weights scope. |
 
 ## E. Parked or rejected
 
@@ -748,9 +756,13 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 - **Replacing `OperationScheduler`/`MaelstromDataHub` with `dora-rs` or `iceoryx2` middleware.** Parked: full IPC rewrite is unnecessary churn when `frame_ring.rs`, `MaelstromRustBridge`, and `JobDeckWire` already exist; adopt their *patterns* (golden `.drec`-style assertion replay and zero-copy ring discipline) instead.
 - **Heavy document-VLM OCR (`GLM-OCR`, `DeepSeek-OCR 2`, `olmOCR 2`, `Docling`, `Marker`) in live runtime.** Rejected for HUD crops: built for multi-column PDFs/LaTeX/handwriting and burn too much VRAM/latency; use classic `PP-OCRv5` (via Rust `ort`) + Windows OCR instead.
 - **External agent/research harnesses (`Agent S3`, `CUA`, `DeerFlow 2.0`, `deepagents`, `STORM`) as runtime backbones.** Rejected/parked: Maelstrom's `OperationScheduler` + `JobObjectGuard` + `GameInputLease` already own runtime execution; borrow only patterns (`OpenAdapt` demo-to-deck, `UFO²` hybrid UIA, `Local Deep Research` offline-only wiki prep).
-- **Generic OS I/O & screen-capture crates (`enigo` `0.6.1`, `rdev` `0.5.3`, `scrap` `0.5.0`, `screenshots` `0.8.10`).** Rejected as dependencies (API reference only): they lack Maelstrom's `GameInputLease`, hardware scan-code, `dwExtraInfo` self-exemption, focus/cursor-lock, and cleanup-verification invariants; keep our own `windows` `0.59` boundary (`WgcCaptureSession`, `WasapiLoopbackPump`, `LlHookThreadGuard`, `SafeInputActuator`).
+- **Generic OS I/O & screen-capture crates (`enigo` `0.6.1`, `rdev` `0.5.3`, `scrap` `0.5.0`, `screenshots` `0.8.10`, `xcap` `0.9.11`, `nokhwa` `0.10.11`).** Rejected as dependencies (API reference only): they lack Maelstrom's `GameInputLease`, hardware scan-code, `dwExtraInfo` self-exemption, focus/cursor-lock, and cleanup-verification invariants; keep our own `windows` `0.59` boundary (`WgcCaptureSession`, `WasapiLoopbackPump`, `LlHookThreadGuard`, `SafeInputActuator`).
 - **`opencv` `0.102.0` in the production runtime.** Rejected: heavy C++/clang native toolchain and hot-loop overhead; use pure-Rust `maelstrom-reflex` + `imageproc` `0.27.0` for cheap ROI preprocessing and `ort` for optional ONNX heads.
-- **`goblin` `0.10.7` and `capstone` `0.14.0` for Windows client analysis.** Rejected as redundant: on Windows, `pelite` `0.10.0` (zero-alloc pure-Rust PE) and `iced-x86` `1.22.0` (pure-Rust x86-64) avoid C bindings and cross-format bloat.
+- **`goblin` `0.10.7`, `capstone` `0.14.0`, `lief` `1.0.0`, `gimli` `0.34.0`, `addr2line` `0.27.1`, `symbolic` `14.0.0-alpha.5` in runtime.** Rejected as redundant: on Windows, `pelite` `0.10.0` (zero-alloc PE) and `iced-x86` `1.22.0` (pure-Rust x86-64 offline research only) + `tracing` `0.1.44`/`repro_bundle.rs` cover Windows without C bindings or ELF/DWARF bloat.
+- **`extism` `1.41.0` & `imagehash` `0.3.0`.** Rejected as redundant: `wasmtime` `51` (`WasmAdapterHost`) is already integrated (`PROP-PLUGIN-WASM-01`), and `crates/maelstrom-core/src/state_hash.rs` already computes zero-dep `<1 ms` 8×8 edge-grid pHashes.
+- **`memflow` `0.2.4` & `read_process_memory` `0.3.0`.** Rejected as redundant/unsafe-scope: `crates/maelstrom-platform/src/client_memory.rs` (`Win32ReadOnlyMemoryReader`) already wraps `windows` `0.59` strictly read-only under our scheduler and `TargetIdentityRule`.
+- **`kalman-filter` `0.1.2` (immature), `rstar` `0.14.0` (premature at `O(10–50)` entities/tick), and `cron`/`tokio-cron-scheduler`/`flume`/`crossbeam`/`rayon` runtime additions.** Rejected/deferred: constant-velocity Kalman math will be extracted clean-room behind `PROP-TRACK-01`; `durable_scheduler.rs`, `rtrb`, and `tokio` already cover scheduling and queues.
+- **`azalea-rs/azalea` (`0.16.0+mc26.1`) as a runtime path.** Rejected as runtime path (protocol/domain reference only): `azalea` operates at protocol/client level, whereas Maelstrom's baseline is strictly UI-only (and the W101 client-side exception does not cover Minecraft).
 
 ## F. Open decisions for owner / coordinator
 
@@ -764,7 +776,9 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 8. `PROP-AUTOFILL-RUST-01` is the canonical path after the Rust-canonical audit. Coordinator must assign a build slot and decide whether the Python tool remains a checked-in parity oracle or is retired after Rust parity passes.
 9. Coordinator-owned drift recorded in `docs/RUST_FIRST_AUTOFILL_DIRECTION.md` still needs separate edits: stale C#/Python framing in `PRODUCT.md`, `INDEX.md`, `ADR_MAELSTROM_INDEPENDENT.md` and `RUST-PORT-AUDIT-30.md`, the 55-vs-61 command count, advisory CI gate audit, and four unstamped commits.
 10. The universal onboard flow (`PROP-ONBOARD-ATTACH-01`) and demo interchange (`PROP-DEMO-TRACE-BRIDGE-01`) are proposals only. Decide whether they become one workstream or are folded into `PROP-ATTACH-01` and `PROP-DISTILL-01`, and confirm that no `Play` onboarding occurs without fresh owner scope.
-11. **Owner-approved Rust crate candidates (design notes / parity fixtures first; zero `Cargo.toml` edits until each slice is scheduled):** `pelite` `0.10.0` (read-only PE build fingerprinting under `PROP-ATTACH-01`), `imageproc` `0.27.0` (pure-Rust ROI normalization/morphology/thresholding under `PROP-FACTS-01`/`PROP-SENSOR-DEFAULT-01`), `iced-x86` `1.22.0` (strictly offline, read-only dev research for struct/signature verification under the W101 boundary — never in production runtime, never packet/file modification), and `candle-core` `0.11.1` (lighter pure-Rust Wave 4 alternative to `burn` under `PROP-ORGANELLE-01`, kept strictly as a bounded candidate-fact provider). Also track `egui` `0.29 → 0.37` and `egui_tiles` `0.10 → 0.18` as a separate future Studio major-version upgrade once Rust Studio UI stabilizes.
+11. **Owner-approved Rust crate candidates (design notes / parity fixtures first; zero `Cargo.toml` edits until each slice is scheduled; each requires 4-vector `alloc/ambient/abi/safety` scoring per `AGENTS.md`):** `pelite` `0.10.0` (read-only PE build fingerprinting under `PROP-ATTACH-01`), `imageproc` `0.27.0` (pure-Rust ROI normalization/morphology/thresholding under `PROP-FACTS-01`/`PROP-SENSOR-DEFAULT-01`), `iced-x86` `1.22.0` (strictly offline, read-only dev research for struct/signature verification under the W101 boundary — never in production runtime, never packet/file modification), and `candle-core` `0.11.1` (lighter pure-Rust Wave 4 alternative to `burn` under `PROP-ORGANELLE-01`, kept strictly as a bounded candidate-fact provider). Also track `egui` `0.29 → 0.37` and `egui_tiles` `0.10 → 0.18` as a separate future Studio major-version upgrade once Rust Studio UI stabilizes.
+12. **Reference-only study shortlist (not `Cargo.toml` additions unless explicitly promoted through the 4-vector gate):** `azalea-rs/azalea` `0.16.0+mc26.1` (Minecraft domain/protocol oracle reference only, never runtime path), `rustdesk/rustdesk` (Windows WGC/DPI/HDR/UIPI/reconnect patterns for `PROP-WIN-EDGE-01`/`PROP-LIFECYCLE-01`), `tract` `0.23.11` (self-contained pure-Rust ONNX/TF comparison alongside `ort`), `object` `0.41.0` & `pdb` `0.8.0` (offline read-only binary/symbol research), `polars` `0.55.2` / `datafusion` `56.0.0` / `linfa` `0.9.0` / `smartcore` `0.7.0` (offline corpus analysis once replay datasets outgrow SQLite WAL + `replay_scorecard.py`), and `petgraph` `0.8.3` / `pathfinding` `4.17.0` (only when menu/topology graphs outgrow zero-dep `maelstrom-core`).
+13. **Separate non-blocking doc folding already triaged into existing epics (zero new `PROP-*` IDs added):** `PROP-GLASSBOX-01` consolidates crate profiles, dependency-direction gates, `/// hot_path` / `// SAFETY:` / `// INFALLIBLE:` checks, and baseline ratchets (`tools/check_glassbox.py`); `PROP-PACKET-ONBOARD-01` is folded into `PROP-ONBOARD-ATTACH-01`; `PROP-MODE-TRIPLE-01` (`Nominal`/`Degraded`/`SafeHold`) is folded into `PROP-PLC-01` (`DispatchSupervisor`); `PROP-HANDOFF-01` and `PROP-GAP-DISPOSITION-01` are folded into `PROP-GOV-01`; `PROP-GRADUATION-01` and constructor injection are folded into `AGENTS.md` / `docs/RUST_MIGRATION_PROGRESS.md`.
 
 ## G. Next audit
 

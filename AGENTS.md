@@ -53,12 +53,14 @@ Run from this repository root in PowerShell. No new production dependencies with
 
 ## Coding standards
 - Follow existing patterns in this repo (naming, folder structure, error handling).
-- No new production dependencies without asking first.
+- **No new production dependencies without asking first.** Any candidate third-party Rust crate must first pass the **4-Vector Dependency Admission Rubric** (`alloc`, `ambient`, `abi`, `safety`, each scored `0–4` from the caller's view) with an explicit verdict (**Admit**, **Admit with conditions**, **Extract pattern**, or **Reject**) in `docs/coordination/PROPOSED_CHANGES.md`; `kernel` crates require `0` on all vectors.
+- **One-way crate profiles & constructor injection:** Every Rust crate declares `[package.metadata.maelstrom] profile = "kernel" | "control" | "presentation"` (`kernel < control < presentation < tools/` tooling). Lower rings must never depend on higher rings, `tools/` never becomes a runtime dependency, and library code receives config, paths, and collaborators via constructor injection (no silent service construction; ambient clocks/env/threads belong only in bootstrap entrypoints/tests/benches).
 - Keep public interfaces documented (README / docs / inline docstrings as appropriate).
-- **GlassBox commentation standard (no black boxes):** Every non-trivial module, state machine, safety gate, IPC/wire protocol, OS hook, or heuristic must make its intent and invariants explicit in code comments/docstrings:
+- **GlassBox commentation standard (no black boxes) & mechanical ratchet (`python tools/check_glassbox.py --strict`):** Every non-trivial module, state machine, safety gate, IPC/wire protocol, OS hook, or heuristic must make its intent and invariants explicit in code comments/docstrings:
   - **Module & public type headers:** State what the component owns, why it exists, which safety boundary or spec/proposal it enforces, and how it fails closed.
   - **Thresholds, offsets & constants:** Document the source or rationale for non-obvious thresholds, memory offsets, scan codes, bitmasks, and timeouts (never bare unexplained magic numbers).
-  - **Safety, state & `unsafe` paths:** Document preconditions, postconditions, and side effects on lease/hook/cleanup paths, and pair every `unsafe` Win32/COM/FFI block with a `// SAFETY:` comment explaining why the invariants hold.
+  - **Safety, state & `unsafe` paths:** Document preconditions, postconditions, and side effects on lease/hook/cleanup paths, and pair every `unsafe` Win32/COM/FFI block with a `// SAFETY:` (or `/// # Safety`) comment explaining why the invariants hold.
+  - **Mechanical markers & baselines:** Mark zero-heap scan-loop functions `/// hot_path`, provably infallible unwrap/expect calls `// INFALLIBLE: <reason>`, and maintain `0` `todo!()`/`unimplemented!()`. Per-crate non-test unwrap/undocumented-unsafe/ambient baselines in `tools/glassbox_baseline.json` may only shrink.
   - **No stale comments:** Update comments in the same commit whenever behavior or invariants change.
 
 ## Definition of Done
