@@ -112,11 +112,11 @@ pub fn serve_single_named_pipe_request<F: FnMut(&str) -> String>(
     use std::fs::File;
     use std::os::windows::io::FromRawHandle;
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::INVALID_HANDLE_VALUE;
-    use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+    use windows::Win32::Foundation::{ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE};
+    use windows::Win32::Storage::FileSystem::{FlushFileBuffers, PIPE_ACCESS_DUPLEX};
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-        PIPE_TYPE_BYTE, PIPE_WAIT,
+        PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
     };
 
     let wide: Vec<u16> = pipe_name.encode_utf16().chain(std::iter::once(0)).collect();
@@ -125,7 +125,7 @@ pub fn serve_single_named_pipe_request<F: FnMut(&str) -> String>(
             PCWSTR(wide.as_ptr()),
             PIPE_ACCESS_DUPLEX,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-            1,
+            PIPE_UNLIMITED_INSTANCES,
             MAX_FRAME_BYTES as u32,
             MAX_FRAME_BYTES as u32,
             0,
@@ -136,21 +136,28 @@ pub fn serve_single_named_pipe_request<F: FnMut(&str) -> String>(
         return Err(format!("CreateNamedPipeW({pipe_name}) failed"));
     }
 
-    struct PipeDisconnectGuard(windows::Win32::Foundation::HANDLE);
-    impl Drop for PipeDisconnectGuard {
-        fn drop(&mut self) {
-            unsafe {
-                let _ = DisconnectNamedPipe(self.0);
-            }
+    // Bind `File` ownership immediately so `CloseHandle` always runs even if `ConnectNamedPipe` errors.
+    let mut file = unsafe { File::from_raw_handle(handle.0) };
+
+    if let Err(e) = unsafe { ConnectNamedPipe(handle, None) } {
+        // Win32 contract: if the client connected in the window between `CreateNamedPipeW` and
+        // `ConnectNamedPipe`, Windows returns `ERROR_PIPE_CONNECTED` (535) on a valid connection.
+        if e.code() != ERROR_PIPE_CONNECTED.to_hresult() {
+            return Err(format!("ConnectNamedPipe({pipe_name}): {e}"));
         }
     }
 
-    let _guard = PipeDisconnectGuard(handle);
-    unsafe { ConnectNamedPipe(handle, None) }
-        .map_err(|e| format!("ConnectNamedPipe({pipe_name}): {e}"))?;
-
-    let mut file = unsafe { File::from_raw_handle(handle.0) };
-    serve_one_frame(&mut file, handler)
+    let res = serve_one_frame(&mut file, handler);
+    // SAFETY: `handle` is a live named-pipe handle owned by `file`; `FlushFileBuffers` (unlike
+    // `std::fs::File::flush`, which is a no-op on Windows) waits until the client drains the
+    // response before `DisconnectNamedPipe` tears down the pipe session.
+    unsafe {
+        if res.is_ok() {
+            let _ = FlushFileBuffers(handle);
+        }
+        let _ = DisconnectNamedPipe(handle);
+    }
+    res
 }
 
 /// Runs a persistent named-pipe server loop until `host.is_stopped()` or `stop_file` appears.

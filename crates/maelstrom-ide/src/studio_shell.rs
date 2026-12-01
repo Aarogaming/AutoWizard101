@@ -453,7 +453,7 @@ impl StudioShellState {
         {
             let mut last_err = String::new();
             let mut pipe_opt = None;
-            for attempt in 0..15 {
+            for attempt in 0..20 {
                 match std::fs::OpenOptions::new()
                     .read(true)
                     .write(true)
@@ -465,7 +465,12 @@ impl StudioShellState {
                     }
                     Err(e) => {
                         last_err = format!("open pipe {pipe_name}: {e}");
-                        if attempt < 14 {
+                        let transient = e.kind() == std::io::ErrorKind::NotFound
+                            || e.raw_os_error() == Some(231);
+                        if !transient {
+                            break;
+                        }
+                        if attempt < 19 {
                             std::thread::sleep(std::time::Duration::from_millis(5));
                         }
                     }
@@ -915,21 +920,29 @@ mod tests {
         let server_pipe = pipe.clone();
         let server_dir = tmp.clone();
 
-        let mut host = RustJobDeckHost::open(&server_dir, None, None, 10).expect("open host");
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
         let handle = thread::Builder::new()
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
+                let mut host =
+                    RustJobDeckHost::open(&server_dir, None, None, 10).expect("open host");
+                let _ = ready_tx.send(());
                 serve_single_named_pipe_request(&server_pipe, |req| host.handle_command(req, 11))
             })
             .expect("spawn server");
+        let _ = ready_rx.recv_timeout(std::time::Duration::from_secs(5));
 
         let mut resp = Err("not connected".to_string());
-        for _ in 0..200 {
+        for _ in 0..25 {
             resp = StudioShellState::send_pipe_command(&pipe, r#"{"command":"capabilities"}"#);
             if resp.is_ok() {
                 break;
             }
             thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if resp.is_err() {
+            let srv = handle.join();
+            panic!("studio pipe failed: client={resp:?}, server={srv:?}");
         }
         let body = resp.expect("studio pipe response");
         assert!(body.contains("rust-job-deck-host"));

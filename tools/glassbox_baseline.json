@@ -36,7 +36,7 @@
     "maelstrom-platform": {
       "profile": "control",
       "unwrap_expect": 58,
-      "undocumented_unsafe": 69,
+      "undocumented_unsafe": 68,
       "ambient_authority": 1
     },
     "maelstrom-reflex": {

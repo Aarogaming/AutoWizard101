@@ -1260,12 +1260,14 @@ mod tests {
         let server_dir = tmp.clone();
         let server_games = games_dir.clone();
 
-        // Run the persistent named-pipe server loop until trigger_panic_stop_f12 stops the host.
-        let mut host =
-            RustJobDeckHost::open(&server_dir, Some(server_games), None, 50).expect("open");
+        // Run the persistent named-pipe server loop on an 8 MiB stack thread until F12 stops it.
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
         let handle = thread::Builder::new()
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
+                let mut host =
+                    RustJobDeckHost::open(&server_dir, Some(server_games), None, 50).expect("open");
+                let _ = ready_tx.send(());
                 maelstrom_platform::deck_pipe_server::serve_named_pipe_loop(
                     &server_pipe,
                     None,
@@ -1275,6 +1277,7 @@ mod tests {
                 assert!(host.is_stopped());
             })
             .expect("spawn server");
+        let _ = ready_rx.recv_timeout(std::time::Duration::from_secs(5));
 
         let mut app = MaelstromIdeApp::new();
         app.state.refresh_workspaces(&games_dir);
@@ -1284,7 +1287,7 @@ mod tests {
             .contains(&"minecraft".to_string()));
         app.state.studio_shell.pipe_name = pipe;
 
-        for _ in 0..200 {
+        for _ in 0..25 {
             app.state.select_workspace_live_or_local("minecraft");
             if app.state.host_live_status.is_some() {
                 break;
