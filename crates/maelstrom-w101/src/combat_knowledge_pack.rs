@@ -834,20 +834,19 @@ impl CombatKnowledgePack {
         if needle.is_empty() {
             return;
         }
-        let profile = if let Some(existing) = self
+        let idx = self
             .boss_profiles
-            .iter_mut()
-            .find(|b| normalize_spell_stem(&b.boss_name) == needle)
-        {
-            existing
-        } else {
-            self.boss_profiles.push(BossCombatProfile {
-                boss_name: obs.boss_name.clone(),
-                cheats: Vec::new(),
-                custom_affinities: Vec::new(),
+            .iter()
+            .position(|b| normalize_spell_stem(&b.boss_name) == needle)
+            .unwrap_or_else(|| {
+                self.boss_profiles.push(BossCombatProfile {
+                    boss_name: obs.boss_name.clone(),
+                    cheats: Vec::new(),
+                    custom_affinities: Vec::new(),
+                });
+                self.boss_profiles.len() - 1
             });
-            self.boss_profiles.last_mut().unwrap()
-        };
+        let profile = &mut self.boss_profiles[idx];
 
         let fallback_trigger = if let Some(sp_type) = obs.trigger_spell_type {
             CheatTriggerCondition::SpellCastType(sp_type)

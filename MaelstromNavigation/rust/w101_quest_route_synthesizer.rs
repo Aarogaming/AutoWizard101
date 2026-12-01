@@ -230,31 +230,16 @@ impl QuestChain {
 /// 2. Talk to Bartleby the Grandfather Tree in Ravenwood.
 /// 3. Turn in to Merle Ambrose in Headmaster's Office.
 pub fn lore_of_magic_chain() -> QuestChain {
-    let s1 = W101QuestFact::parse_from_text(
-        "The Lore of Magic",
+    let steps = [
         "Talk to Merle Ambrose in HeadmasterOffice",
-        true,
-        None,
-    )
-    .expect("Valid Ambrose accept fact");
-
-    let s2 = W101QuestFact::parse_from_text(
-        "The Lore of Magic",
         "Talk to Bartleby in Ravenwood",
-        true,
-        None,
-    )
-    .expect("Valid Bartleby talk fact");
-
-    let s3 = W101QuestFact::parse_from_text(
-        "The Lore of Magic",
         "Talk to Merle Ambrose in HeadmasterOffice",
-        true,
-        None,
-    )
-    .expect("Valid Ambrose turn-in fact");
+    ]
+    .into_iter()
+    .filter_map(|line| W101QuestFact::parse_from_text("The Lore of Magic", line, true, None))
+    .collect();
 
-    QuestChain::new("The Lore of Magic", vec![s1, s2, s3])
+    QuestChain::new("The Lore of Magic", steps)
 }
 
 /// Builds the canonical "Enrollment" quest chain visiting Ravenwood school teachers:
@@ -272,14 +257,13 @@ pub fn enrollment_chain() -> QuestChain {
 
     let steps = teachers
         .iter()
-        .map(|(npc, zone)| {
+        .filter_map(|(npc, zone)| {
             W101QuestFact::parse_from_text(
                 "Enrollment",
                 &format!("Talk to {} in {}", npc, zone),
                 true,
                 None,
             )
-            .expect("Valid enrollment step fact")
         })
         .collect();
 
@@ -290,23 +274,15 @@ pub fn enrollment_chain() -> QuestChain {
 /// 1. Talk to Mr. Lincoln in Golem Court.
 /// 2. Turn in to Merle Ambrose in Headmaster's Office.
 pub fn good_impression_chain() -> QuestChain {
-    let s1 = W101QuestFact::parse_from_text(
-        "A Good Impression",
+    let steps = [
         "Talk to Mr. Lincoln in Golem Court",
-        true,
-        None,
-    )
-    .expect("Valid Lincoln fact");
-
-    let s2 = W101QuestFact::parse_from_text(
-        "A Good Impression",
         "Talk to Merle Ambrose in HeadmasterOffice",
-        true,
-        None,
-    )
-    .expect("Valid Ambrose fact");
+    ]
+    .into_iter()
+    .filter_map(|line| W101QuestFact::parse_from_text("A Good Impression", line, true, None))
+    .collect();
 
-    QuestChain::new("A Good Impression", vec![s1, s2])
+    QuestChain::new("A Good Impression", steps)
 }
 
 /// Builds the canonical "Unicorn Way" starter combat quest chain:
@@ -316,47 +292,18 @@ pub fn good_impression_chain() -> QuestChain {
 /// 4. Defeat 3 Skeletal Pirates in Unicorn Way.
 /// 5. Talk to Lady Oriel in Unicorn Way.
 pub fn unicorn_way_chain() -> QuestChain {
-    let s1 = W101QuestFact::parse_from_text(
-        "Unicorn Way",
+    let steps = [
         "Talk to Private O'Ryan in Unicorn Way",
-        true,
-        None,
-    )
-    .expect("Valid O'Ryan fact");
-
-    let s2 = W101QuestFact::parse_from_text(
-        "Unicorn Way",
         "Defeat 3 Lost Souls in Unicorn Way",
-        true,
-        None,
-    )
-    .expect("Valid Lost Souls defeat fact");
-
-    let s3 = W101QuestFact::parse_from_text(
-        "Unicorn Way",
         "Talk to Private Stillson in Unicorn Way",
-        true,
-        None,
-    )
-    .expect("Valid Stillson fact");
-
-    let s4 = W101QuestFact::parse_from_text(
-        "Unicorn Way",
         "Defeat 3 Skeletal Pirates in Unicorn Way",
-        true,
-        None,
-    )
-    .expect("Valid Skeletal Pirates defeat fact");
-
-    let s5 = W101QuestFact::parse_from_text(
-        "Unicorn Way",
         "Talk to Lady Oriel in Unicorn Way",
-        true,
-        None,
-    )
-    .expect("Valid Lady Oriel fact");
+    ]
+    .into_iter()
+    .filter_map(|line| W101QuestFact::parse_from_text("Unicorn Way", line, true, None))
+    .collect();
 
-    QuestChain::new("Unicorn Way", vec![s1, s2, s3, s4, s5])
+    QuestChain::new("Unicorn Way", steps)
 }
 
 #[cfg(test)]

@@ -246,14 +246,13 @@ impl NavigationSessionOrchestrator {
         }
 
         // 4. Odometry Watchdog Stall Detection
-        if self.stall_window_start_pos.is_none() {
-            self.stall_window_start_pos = Some(current_pose.to_vec2d());
+        let start_pos = *self.stall_window_start_pos.get_or_insert_with(|| {
             self.stall_window_start_ms = now_ms;
-        }
+            current_pose.to_vec2d()
+        });
 
         let elapsed_stall_ms = now_ms - self.stall_window_start_ms;
         if elapsed_stall_ms >= self.config.stall_detection_ms {
-            let start_pos = self.stall_window_start_pos.unwrap();
             let moved = current_pose.distance_to(&start_pos);
 
             if moved < self.config.stall_min_progress_units {

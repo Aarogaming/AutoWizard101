@@ -411,18 +411,20 @@ impl DailyCircuitOrchestrator {
             if !needs_garden && !has_non_garden_work {
                 continue;
             }
-            if garden_deferred_reason.is_some() && !has_non_garden_work {
-                deferred_wizards.push(wizard.wizard_name.clone());
-                push_step(
-                    &mut steps,
-                    wizard,
-                    DailyCircuitAction::DeferGardenVisit {
-                        wizard_name: wizard.wizard_name.clone(),
-                        reason: garden_deferred_reason.unwrap().to_string(),
-                    },
-                    "Skipping wizard load/visit so garden clock stays paused until energy or Double Gardening window is ready.".to_string(),
-                );
-                continue;
+            if let Some(deferred_reason) = garden_deferred_reason {
+                if !has_non_garden_work {
+                    deferred_wizards.push(wizard.wizard_name.clone());
+                    push_step(
+                        &mut steps,
+                        wizard,
+                        DailyCircuitAction::DeferGardenVisit {
+                            wizard_name: wizard.wizard_name.clone(),
+                            reason: deferred_reason.to_string(),
+                        },
+                        "Skipping wizard load/visit so garden clock stays paused until energy or Double Gardening window is ready.".to_string(),
+                    );
+                    continue;
+                }
             }
 
             ordered_wizard_slots.push(wizard.slot_index);

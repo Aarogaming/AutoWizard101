@@ -275,7 +275,7 @@ impl ShockALockState {
                 let ports = tile.ports_with_rotation(rot);
                 if (ports & required_ports) == required_ports {
                     let clicks = (rot + 4 - tile.current_rotation) % 4;
-                    if best_clicks.is_none() || clicks < best_clicks.unwrap() {
+                    if best_clicks.is_none_or(|best| clicks < best) {
                         best_clicks = Some(clicks);
                     }
                 }

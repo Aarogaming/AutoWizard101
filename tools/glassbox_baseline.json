@@ -47,7 +47,7 @@
     },
     "maelstrom-w101": {
       "profile": "kernel",
-      "unwrap_expect": 20,
+      "unwrap_expect": 0,
       "undocumented_unsafe": 0,
       "ambient_authority": 0
     }

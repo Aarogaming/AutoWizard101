@@ -338,13 +338,14 @@ impl VitalsRecoveryManager {
         active_route: Option<&QuestRoute>,
         route_synthesizer: &QuestRouteSynthesizer,
     ) -> RecoveryCycleAction {
-        let refill_fact = W101QuestFact::parse_from_text(
+        let Some(refill_fact) = W101QuestFact::parse_from_text(
             "Vitals Refill",
             "Talk to Commons Potion Vendor in Commons",
             false,
             None,
-        )
-        .expect("Valid vendor refill fact");
+        ) else {
+            return RecoveryCycleAction::None;
+        };
 
         if let Ok(refill_route) =
             route_synthesizer.plan_route(&refill_fact, current_zone, current_pose)

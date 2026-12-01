@@ -622,11 +622,9 @@ impl GardeningSessionOrchestrator {
                 let aoe_spell = matching_spells.iter().find(|s| s.is_aoe());
                 let single_spell = matching_spells.iter().find(|s| !s.is_aoe());
 
-                let (chosen_spell, center, affected_ids) = if infected_plants.len()
-                    >= policy.prefer_aoe_threshold
-                    && aoe_spell.is_some()
+                let (chosen_spell, center, affected_ids) = if let Some(spell) =
+                    aoe_spell.filter(|_| infected_plants.len() >= policy.prefer_aoe_threshold)
                 {
-                    let spell = aoe_spell.unwrap();
                     let (cx, cy, cz) = compute_centroid(&infected_plants);
                     let ids: Vec<u64> = infected_plants.iter().map(|p| p.plant_id).collect();
                     (spell, (cx, cy, cz), ids)
@@ -671,13 +669,12 @@ impl GardeningSessionOrchestrator {
                     let aoe_spell = matching_spells.iter().find(|s| s.is_aoe());
                     let single_spell = matching_spells.iter().find(|s| !s.is_aoe());
 
-                    let (chosen_spell, center, affected_ids) =
-                        if needy_plants.len() >= policy.prefer_aoe_threshold && aoe_spell.is_some()
-                        {
-                            let spell = aoe_spell.unwrap();
-                            let (cx, cy, cz) = compute_centroid(&needy_plants);
-                            let ids: Vec<u64> = needy_plants.iter().map(|p| p.plant_id).collect();
-                            (spell, (cx, cy, cz), ids)
+                    let (chosen_spell, center, affected_ids) = if let Some(spell) =
+                        aoe_spell.filter(|_| needy_plants.len() >= policy.prefer_aoe_threshold)
+                    {
+                        let (cx, cy, cz) = compute_centroid(&needy_plants);
+                        let ids: Vec<u64> = needy_plants.iter().map(|p| p.plant_id).collect();
+                        (spell, (cx, cy, cz), ids)
                         } else if let Some(spell) = single_spell.or(aoe_spell) {
                             let p = needy_plants[0];
                             (spell, p.position, vec![p.plant_id])

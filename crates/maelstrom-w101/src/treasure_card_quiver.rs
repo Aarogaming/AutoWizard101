@@ -731,10 +731,10 @@ impl TcDrawPlan {
             None
         };
 
-        let draw_start_pos = if discard_slot.is_some() {
+        let draw_start_pos = if let Some(slot) = discard_slot {
             // After discard, cursor moves from card center to Draw button
             let card_norm = crate::normalized_combat_layout::NormalizedCombatLayout::card_center(
-                discard_slot.unwrap(),
+                slot,
                 hand.len(),
             )
             .map_err(InteractionError::KinematicsFailure)?;

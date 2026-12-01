@@ -1605,8 +1605,7 @@ impl AutonomousGameEngine {
         self.active_quest = Some(fact.clone());
         self.objective_executor = Some(QuestObjectiveExecutor::new(fact.clone()));
         self.set_navigation_path(route.waypoints.clone(), now_ms);
-        self.active_route = Some(route);
-        Ok(self.active_route.as_ref().unwrap())
+        Ok(self.active_route.insert(route))
     }
 
     /// Loads a multi-step quest chain DAG, planning and activating the first step's route.
