@@ -270,7 +270,8 @@ impl RustJobDeckHost {
                     "audio-cue-probe", "audio-ring-push",
                     "wgc-supported", "ocr-available", "ui-inspect", "preflight-exe",
                     "wasm-probe", "validate-decision-record", "combat-evaluate", "knowledge-query",
-                    "w101-decode-pose", "w101-decode-zone", "w101-decode-duel", "w101-pet-dance-exit-eval"
+                    "w101-decode-pose", "w101-decode-zone", "w101-decode-duel", "w101-decode-registry-identity",
+                    "w101-pet-dance-exit-eval", "leaf-execute-sequence"
                 ]
             })
             .to_string(),
@@ -1193,6 +1194,89 @@ impl RustJobDeckHost {
                 let dec = maelstrom_w101::minigame_domain::evaluate_dance_game_exit(rounds_won, goal);
                 serde_json::json!({ "ok": true, "decision": format!("{dec:?}") }).to_string()
             }
+            "w101-decode-registry-identity" => {
+                let sentinel = parsed.get("sentinel").and_then(|v| v.as_u64()).unwrap_or(0);
+                let buckets = parsed.get("buckets").and_then(|v| v.as_u64()).unwrap_or(0);
+                let mask = parsed.get("mask").and_then(|v| v.as_u64()).unwrap_or(0);
+                let key = parsed.get("key").and_then(|v| v.as_u64()).unwrap_or(0);
+                let pid = parsed.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                if let Some(mem_arr) = parsed.get("memory_bytes").and_then(|v| v.as_array()) {
+                    let base = parsed.get("base_addr").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
+                    let bytes: Vec<u8> = mem_arr.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect();
+                    mock.write_bytes(base, &bytes);
+                    match maelstrom_w101::memory_decoders::decode_client_registry_identity(&mut mock, sentinel, buckets, mask, key) {
+                        Ok(id) => serde_json::json!({ "ok": true, "owner_addr": id.owner_addr, "character_id": id.character_id, "stats_addr": id.stats_addr, "nodes_visited": id.nodes_visited }).to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                } else {
+                    #[cfg(windows)]
+                    {
+                        match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(pid)
+                            .and_then(|mut r| maelstrom_w101::memory_decoders::decode_client_registry_identity(&mut r, sentinel, buckets, mask, key))
+                        {
+                            Ok(id) => serde_json::json!({ "ok": true, "owner_addr": id.owner_addr, "character_id": id.character_id, "stats_addr": id.stats_addr, "nodes_visited": id.nodes_visited }).to_string(),
+                            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        let _ = pid;
+                        serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+                    }
+                }
+            }
+            "leaf-execute-sequence" => {
+                if self.stopped || self.paused || self.lease.is_none() {
+                    return serde_json::json!({ "ok": false, "error": "host-not-leased-or-paused" }).to_string();
+                }
+                let hwnd = parsed.get("hwnd").and_then(|v| v.as_u64()).or(self.connected_hwnd).unwrap_or(0);
+                let slug = parsed.get("slug").and_then(|v| v.as_str()).or(self.selected_workspace.as_deref()).unwrap_or("");
+                let manifest = if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+                    match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
+                        Ok(m) => m,
+                        Err(e) => return serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
+                    }
+                } else {
+                    match self.mcp.read_workspace_manifest(slug) {
+                        Ok(m) => m,
+                        Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                };
+                let actions: Vec<String> = parsed
+                    .get("actions")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(|s| s.as_str().map(|x| x.to_string())).collect())
+                    .unwrap_or_default();
+                let steps: Vec<crate::leaf_executor::LeafStep<'_>> = actions
+                    .iter()
+                    .map(|a| crate::leaf_executor::LeafStep {
+                        intent: crate::leaf_executor::LeafIntent::ManifestAction { action_id: a.as_str() },
+                        postcondition: None,
+                    })
+                    .collect();
+                let dry_run = parsed.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(true);
+                let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(1, "rust-job-deck-host", now_ms, 5_000);
+                let empty_facts = std::collections::BTreeMap::new();
+                let receipts = if dry_run {
+                    let mock = std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
+                    let act = crate::safe_input_actuator::FailSafeInputActuator::new_with_backend(
+                        mock,
+                        crate::safe_input_actuator::SafeActuatorConfig::default(),
+                    );
+                    crate::leaf_executor::execute_verified_leaf_sequence(
+                        &manifest, &steps, hwnd, &lease_tok, &self.ll_hook_state, &act, &empty_facts, &empty_facts, true, now_ms,
+                    )
+                } else {
+                    let act = crate::safe_input_actuator::FailSafeInputActuator::new_native(
+                        crate::safe_input_actuator::SafeActuatorConfig::default(),
+                    );
+                    crate::leaf_executor::execute_verified_leaf_sequence(
+                        &manifest, &steps, hwnd, &lease_tok, &self.ll_hook_state, &act, &empty_facts, &empty_facts, false, now_ms,
+                    )
+                };
+                serde_json::json!({ "ok": true, "dry_run": dry_run, "receipts": receipts }).to_string()
+            }
             "query-replay-index" => {
                 let ws = parsed
                     .get("workspace_slug")
@@ -1568,6 +1652,27 @@ mod tests {
             223,
         );
         assert!(pet_eval.contains(r#""ok":true"#) && pet_eval.contains("ExitImmediately"));
+
+        // leaf-execute-sequence runs Verified actions and halts fail-closed on missing/Candidate.
+        assert!(host
+            .handle_command(r#"{"command":"ll-hook-reset"}"#, 224)
+            .contains(r#""reset":true"#));
+        assert!(host
+            .handle_command(r#"{"command":"lease-acquire","owner":"seq-test"}"#, 225)
+            .contains(r#""ok":true"#));
+        let seq_req = serde_json::json!({
+            "command": "leaf-execute-sequence",
+            "manifest_json": pinned_manifest,
+            "actions": ["MoveForward", "MissingAction"],
+            "dry_run": true
+        })
+        .to_string();
+        let seq_resp = host.handle_command(&seq_req, 226);
+        assert!(
+            seq_resp.contains(r#""ok":true"#)
+                && seq_resp.contains("simulated")
+                && seq_resp.contains("rejected")
+        );
     }
 
     #[cfg(windows)]
