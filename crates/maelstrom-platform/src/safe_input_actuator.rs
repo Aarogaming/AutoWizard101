@@ -157,6 +157,7 @@ impl SendInputScanCodeBackend {
     /// Queries the physical OS async key state (`GetAsyncKeyState`) for `vk`.
     pub fn is_vk_held_os(vk: i32) -> bool {
         use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+        // SAFETY: `GetAsyncKeyState` is a stateless read-only Win32 key-state query; bit 15 (`0x8000`) = held.
         (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0
     }
 
@@ -190,6 +191,7 @@ impl SendInputScanCodeBackend {
                 },
             },
         };
+        // SAFETY: Single `INPUT` struct has exact `size_of::<INPUT>()` stride and `self.injection_tag` for LL exemption.
         let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
         if sent != 1 {
             return Err(PlatformError::ActuationFailed(
@@ -239,6 +241,7 @@ impl RawInputBackend for SendInputScanCodeBackend {
                 },
             },
         };
+        // SAFETY: Single `INPUT` struct has exact `size_of::<INPUT>()` stride and `self.injection_tag` for LL exemption.
         let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
         if sent != 1 {
             return Err(PlatformError::ActuationFailed(
@@ -332,6 +335,7 @@ impl RawInputBackend for WindowsRawBackend {
     }
 
     fn is_window_foreground(&self, hwnd: u64) -> bool {
+        // SAFETY: `GetForegroundWindow` is a read-only Win32 query returning the foreground HWND or null.
         let foreground = unsafe { GetForegroundWindow() };
         (foreground.0 as usize as u64) == hwnd
     }

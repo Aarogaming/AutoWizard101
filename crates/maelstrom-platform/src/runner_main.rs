@@ -64,6 +64,7 @@ OPTIONS:
     --install-user <DIR>       Stage Pure-Rust per-user install (current executable + manifest) into <DIR>.
     --verify-install <DIR>     Verify per-user install manifest and SHA-256 digests in <DIR>.
     --uninstall-user <DIR>     Verify and remove per-user installed payload from <DIR> (preserves data/).
+    --leaf-dry-run <GAMES_DIR> <SLUG> <ACTION>  Simulate one GlassBox leaf intent via MockRawBackend (zero OS input).
     --help                     Print this help message.
 
 EXAMPLES:
@@ -419,6 +420,46 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "rust_installer: removed {} file(s) from {}",
             removed.len(),
             dir.display()
+        );
+        return Ok(());
+    }
+
+    if let Some(position) = args.iter().position(|a| a == "--leaf-dry-run") {
+        let games_dir = Path::new(
+            args.get(position + 1)
+                .ok_or("Missing <GAMES_DIR> for --leaf-dry-run")?,
+        );
+        let slug = args
+            .get(position + 2)
+            .ok_or("Missing <SLUG> for --leaf-dry-run")?;
+        let action_id = args
+            .get(position + 3)
+            .ok_or("Missing <ACTION> for --leaf-dry-run")?;
+        let raw = std::fs::read_to_string(games_dir.join(slug).join("manifest.json"))
+            .map_err(|e| format!("read manifest for '{slug}': {e}"))?;
+        let manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(&raw)
+            .map_err(|e| format!("parse manifest: {e:?}"))?;
+        let mock = std::sync::Arc::new(maelstrom_platform::safe_input_actuator::MockRawBackend::default());
+        let actuator = maelstrom_platform::safe_input_actuator::FailSafeInputActuator::new_with_backend(
+            mock,
+            maelstrom_platform::safe_input_actuator::SafeActuatorConfig::default(),
+        );
+        let lease = maelstrom_core::capability_token::InputLeaseToken::acquire(1, "leaf-dry-run", 0, 5_000);
+        let ll = maelstrom_platform::ll_input_hooks::LlHookSharedState::new(0);
+        let receipt = maelstrom_platform::leaf_executor::execute_leaf_intent(
+            &manifest,
+            maelstrom_platform::leaf_executor::LeafIntent::ManifestAction { action_id },
+            1,
+            &lease,
+            &ll,
+            &actuator,
+            true,
+            1,
+        );
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&receipt)
+                .unwrap_or_else(|e| format!(r#"{{"error":"{e}"}}"#))
         );
         return Ok(());
     }
