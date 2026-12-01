@@ -82,6 +82,30 @@ pub struct InspectDesktopWindowsArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct LeafDryRunArgs {
+    pub slug: String,
+    pub action_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct VerifyUserInstallArgs {
+    pub install_dir: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ProbeAudioCueArgs {
+    pub samples: Vec<f32>,
+    pub sample_rate_hz: u32,
+    pub target_hz: f32,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SendDeckPipeCommandArgs {
+    pub pipe_name: String,
+    pub command_json: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ProbeWasmAdapterArgs {
     pub wat_source: String,
     pub arg: i32,
@@ -298,6 +322,69 @@ impl MaelstromMcpServer {
         serde_json::json!({ "ok": true, "controls": items }).to_string()
     }
 
+    #[tool(description = "Simulate one GlassBox leaf intent via MockRawBackend (zero OS input)")]
+    async fn leaf_dry_run(&self, Parameters(args): Parameters<LeafDryRunArgs>) -> String {
+        self.leaf_dry_run_sync(&args.slug, &args.action_id)
+    }
+
+    #[tool(description = "Verify a Pure-Rust per-user installation manifest and SHA-256 digests")]
+    async fn verify_user_install(
+        &self,
+        Parameters(args): Parameters<VerifyUserInstallArgs>,
+    ) -> String {
+        match crate::rust_installer::verify_per_user_install(std::path::Path::new(&args.install_dir))
+        {
+            Ok(m) => serde_json::json!({
+                "ok": true,
+                "app_name": m.app_name,
+                "version": m.version,
+                "files": m.files.len(),
+            })
+            .to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
+    #[tool(description = "Evaluate normalized Goertzel audio-cue energy at target_hz over f32 PCM samples")]
+    async fn probe_audio_cue(&self, Parameters(args): Parameters<ProbeAudioCueArgs>) -> String {
+        match crate::wasapi_loopback::goertzel_cue_energy(
+            &args.samples,
+            args.sample_rate_hz,
+            args.target_hz,
+        ) {
+            Ok(energy) => serde_json::json!({ "ok": true, "energy": energy }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
+    #[tool(description = "Send one 4-byte LE framed JSON command to a running RustJobDeckHost named pipe")]
+    async fn send_deck_pipe_command(
+        &self,
+        Parameters(args): Parameters<SendDeckPipeCommandArgs>,
+    ) -> String {
+        #[cfg(windows)]
+        {
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&args.pipe_name)
+                .map_err(|e| format!("open pipe {}: {e}", args.pipe_name))
+                .and_then(|mut p| {
+                    crate::deck_pipe_server::write_frame(&mut p, args.command_json.as_bytes())?;
+                    let resp = crate::deck_pipe_server::read_frame(&mut p)?;
+                    String::from_utf8(resp).map_err(|e| format!("utf8 pipe response: {e}"))
+                }) {
+                Ok(resp) => resp,
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = args;
+            serde_json::json!({ "ok": false, "error": "named-pipe-windows-only" }).to_string()
+        }
+    }
+
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
     async fn system_introspect(&self) -> String {
         serde_json::json!({
@@ -370,6 +457,36 @@ impl MaelstromMcpServer {
             }
             Err(e) => serde_json::json!({ "error": format!("{e:?}") }).to_string(),
         }
+    }
+
+    pub fn leaf_dry_run_sync(&self, slug: &str, action_id: &str) -> String {
+        let manifest = match self.read_workspace_manifest(slug) {
+            Ok(m) => m,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+        let mock = std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
+        let actuator = crate::safe_input_actuator::FailSafeInputActuator::new_with_backend(
+            mock,
+            crate::safe_input_actuator::SafeActuatorConfig::default(),
+        );
+        let lease = maelstrom_core::capability_token::InputLeaseToken::acquire(
+            1,
+            "mcp-leaf-dry-run",
+            0,
+            5_000,
+        );
+        let ll = crate::ll_input_hooks::LlHookSharedState::new(0);
+        let receipt = crate::leaf_executor::execute_leaf_intent(
+            &manifest,
+            crate::leaf_executor::LeafIntent::ManifestAction { action_id },
+            1,
+            &lease,
+            &ll,
+            &actuator,
+            true,
+            1,
+        );
+        serde_json::to_string(&receipt).unwrap_or_else(|e| format!(r#"{{"error":"{e}"}}"#))
     }
 
     pub fn query_replay_index_sync(
@@ -599,7 +716,10 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 17);
+        assert_eq!(server.tool_router.list_all().len(), 21);
+
+        let dry_receipt = server.leaf_dry_run_sync("minecraft", "MoveForward");
+        assert!(dry_receipt.contains("rejected"));
 
         let combat_res = server.evaluate_combat_turn_sync(&EvaluateCombatTurnArgs {
             pips: 4,
