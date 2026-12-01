@@ -1,6 +1,6 @@
 # Proposed Maelstrom changes — running register
 
-This is a living document, not a plan, a claim, an approval or a build order. Snapshot: shared checkout `F:/Modlists/AutoWizard101`, HEAD `484c5990`, 2026-11-30. Maintained under `CORE-PROPOSAL-REGISTER-01`. Post-review append at HEAD `1eb2e347` under `CORE-PROPOSAL-REGISTER-02`; learning/state append at HEAD `7e092e6d` under `CORE-PROPOSAL-REGISTER-03`. All snapshots are preserved because other lanes expanded the register between them. Rust-canonical audit update at HEAD `f553fb94` under `CORE-RUST-FIRST-DOCS-01`: Rust is the canonical runtime target; C# WinForms, the C# named-pipe host, C# installer and Python workers are transitional shipped surfaces, not the target architecture. Onboard/attach proposal append at HEAD `49035998` under `CORE-ONBOARD-PROPOSAL-01`. Baseline status sync & crate-candidates refresh at HEAD `d4a21570` (31/31 native `rmcp` tools landed in `7a001f71`, live named-pipe Studio E2E in `6c1898a7`). GlassBox mechanical enforcement & cross-repo distillation updates through `484c5990`.
+This is a living document, not a plan, a claim, an approval or a build order. Snapshot: shared checkout `F:/Modlists/AutoWizard101`, HEAD `63c7056d`, 2026-12-01. Maintained under `CORE-PROPOSAL-REGISTER-01`. Post-review append at HEAD `1eb2e347` under `CORE-PROPOSAL-REGISTER-02`; learning/state append at HEAD `7e092e6d` under `CORE-PROPOSAL-REGISTER-03`. All snapshots are preserved because other lanes expanded the register between them. Rust-canonical audit update at HEAD `f553fb94` under `CORE-RUST-FIRST-DOCS-01`: Rust is the canonical runtime target; C# WinForms, the C# named-pipe host, C# installer and Python workers are transitional shipped surfaces, not the target architecture. Onboard/attach proposal append at HEAD `49035998` under `CORE-ONBOARD-PROPOSAL-01`. Baseline status sync & crate-candidates refresh at HEAD `d4a21570` (31/31 native `rmcp` tools landed in `7a001f71`, live named-pipe Studio E2E in `6c1898a7`). GlassBox mechanical enforcement, `CandidatePatchSet`/`AuditChain`, and 84-ID ROI/inboarding de-duplication audit at HEAD `63c7056d`.
 
 New production dependencies need owner approval. No proposal here grants permission to install, build, dispatch input, touch a game process or promote a learned output to authority.
 
@@ -87,6 +87,23 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - **Wave 4 — Offline Gym, Organelles & Opt-In Extensions *(Parked Until Waves 1–3 Prove Out)*:**
   - `PROP-ORGANELLE-01` (`Burn` W101 Policy-Value + MCTS, Apache-2.0 `RF-DETR`, Tier-4 Operator SLM), `PROP-DISTILL-01` (Foundry + Bevy capstone), `PROP-MEM-AUTO-01` (opt-in read-only), `PROP-GATE-SFW-01` / `PROP-VAULT-ENC-01` / `PROP-SINK-MATURE-01`, `PROP-COPILOT-01`, `PROP-ORACLE-01`, `PROP-CAPTURE-01`, `PROP-GAMEPAD-01`, `PROP-KILLSWITCH-01`, `PROP-WHOLEGAME-01`.
 
+### C0.5 — 2026-12-01 Register Audit: 84-ID De-Duplication, Trajectory Diagnosis & 4-Tier Max-ROI / Inboarding Funnel
+
+At HEAD `63c7056d`, the register had grown to **84 `PROP-*` entries** while the Rust workspace reached **180 `.rs` source files** (`maelstrom-core` 48, `maelstrom-w101` 52, `maelstrom-platform` 38, `maelstrom-reflex` 17, `maelstrom-fallback` 16, `maelstrom-ide` 8, `maelstrom-ffi` 1) with **20 stale `Status: proposed` entries** whose Rust modules had already landed.
+
+- **Trajectory Gains vs. Cons:**
+  - **Gains:** Core Rust kernel, safety leases, WGC/WASAPI/WinRT-OCR, 65-command `RustJobDeckHost`, 31/31 `rmcp` MCP tools, Tier-0 `check_glassbox.py --strict` + `native-policy.toml`, `CandidatePatchSet`, and `AuditChain` are built, tested, and zero-stub (`0` `todo!()`).
+  - **Cons / Risks to Correct:** (1) *Horizontal library breadth outpaced vertical onboarding stitch* — adding a new game still chains 6–7 manual commands instead of one `AttachPacket` flow; (2) *Dual-host drift tax* — C# WinForms / 50-cmd `JobDeckHost` / GDI `maelstrom_create_live` and Python `skeleton_autofill.py` coexist alongside newer Rust implementations; (3) *Speculative Wave-4 noise* interleaved with P0 onboarding items.
+- **Phase-2 De-Duplication (`84` total IDs → `23` C0-superseded + `18` post-C0 folded children + `28` parked/long-horizon = `15` Active Execution Bundles across Tiers 1–3):**
+  - Post-C0 folds (all child IDs preserved in C1–C3 per Rule 4): `PROP-AUTOFILL-01`, `PROP-DEMO-TRACE-BRIDGE-01` & `PROP-KNOWLEDGE-BIND-01` → **`PROP-AUTOFILL-RUST-01`**; `PROP-UX-ONBOARD-01` → **`PROP-ONBOARD-ATTACH-01`** (Studio wizard view); `PROP-LIFECYCLE-01`, `PROP-CAPTURE-01` & `PROP-SETTINGS-01` → **`PROP-ATTACH-01` + `PROP-WIN-EDGE-01` + `PROP-ADAPTER-01`**; `PROP-MENU-GRAPH-01` → **`PROP-UI-TX-01`**; `PROP-AFFORDANCE-01` → **`PROP-FNREQ-01` + `PROP-UI-STATE-01`**; `PROP-CALLOUT-01` → **`PROP-WATCHDOG-01` + `PROP-M2M-BUS-01`**; `PROP-SUPPLY-01` → **`PROP-GLASSBOX-01` + `PROP-GOV-01`**; `PROP-QOS-GOV-01` → **`PROP-SOAK-01`**; `PROP-BELIEF-01`, `PROP-DAG-RAG-01` & `PROP-PHYSICS-01` → core modules landed (`88130cfe`), runtime consumers folded into **`PROP-WATCHDOG-01` / `PROP-UI-TX-01` / `PROP-DRIVE-01`**; `PROP-COPILOT-01`, `PROP-VAULT-ENC-01` & `PROP-SINK-MATURE-01` → parked Wave 4 under **`PROP-SHADOW-01` / `PROP-GATE-SFW-01`**.
+
+| Priority Tier | Surviving Bundle IDs | High-ROI / Inboarding Deliverable | Gate |
+| --- | --- | --- | --- |
+| **Tier 1 — 1-Command Inboarding Loop *(Max ROI, Offline-Buildable Now)*** | `PROP-ONBOARD-ATTACH-01`, `PROP-AUTOFILL-RUST-01`, `PROP-ATTACH-01` + `PROP-KEYMAP-01` + `PROP-WIN-EDGE-01` | Single `AttachPacket` (`onboard-start/status/stop` across CLI/pipe/MCP/Studio wizard) → pure-Rust `skeleton_autofill.rs` + `build_knowledge_revision_index` emitting `CandidatePatchSet` → UIPI/DPI/HDR preflight, pinned Minecraft fingerprint/keymap, and WGC-unified live FFI handle. | Blank/demo trace → reviewed `Candidate` pack + parity vs `skeleton_autofill.py` (`Observe` default, zero new crates). |
+| **Tier 2 — Zero-Code Declarative Adapter Loop *(Vertical Stitch of Built Core)*** | `PROP-ADAPTER-01`, `PROP-FACTS-01` + `PROP-SENSOR-DEFAULT-01` + `PROP-HYSTERESIS-01`, `PROP-FNREQ-01` + `PROP-UI-TX-01` + `PROP-UI-STATE-01`, `PROP-PLC-01` + `PROP-WATCHDOG-01` | Wire `DeltaVisionGater` + `winrt_ocr` + `template_finder` + `desktop_uia` into `RustJobDeckHost` frame tick under `ContextBudget`; wire `OperationEnvelopeV1` + menu-graph JSON into `UiTransactionMachine`; wire `ScanMachine<R>` + `WindowedWatchdog` + `ACH` into `DurableOperationScheduler` & Studio rung dry-run. | Declarative `manifest.json` + `hud-calib.json` + `decks.json` executes end-to-end in offline replay across 2 games with zero custom code. |
+| **Tier 3 — Host Cutover, Shadow Calibration & Governance Graduation** | `PROP-SCORE-01` + `PROP-SHADOW-01` + `PROP-REPLAY-IDX-01` + `PROP-INVARIANT-01`, `PROP-RUST-UI-01` + `PROP-M2M-BUS-01`, `PROP-GOV-01` + `PROP-GLASSBOX-01` + `PROP-SOAK-01` + `PROP-SEC-01`, `PROP-ACTUATION-01` + `PROP-STEER-01` + `PROP-DRIVE-01` + `PROP-LOOK-01` | Wire `ShadowObserver` + `AuditChain` + `EvidenceChain` into `replay_scorecard.py` & Studio `InputRoll` A/B diff; replace Studio's 2 simulation panes & retire Python MCP hop; make CI `--audit` blocking & sync stale C#-first docs; run 4-hr sandbox soak & owner-authorized live `WinSta0\Default` qualification. | Parity sign-off before retiring WinForms / C# 50-cmd pipe / Python MCP; flat 4-hr soak RSS/handles. |
+| **Tier 4 — Parked Extensions *(Unpark Only After Tiers 1–3 Graduate)*** | `PROP-PLUGIN-WASM-01`, `PROP-DISTILL-01`, `PROP-CLASSIC-ML-01`, `PROP-ORGANELLE-01`, `PROP-MEM-AUTO-01`, `PROP-ORACLE-01`, `PROP-DURABLE-SCHED-01`, `PROP-GATE-SFW-01`, `PROP-COPILOT-01`, `PROP-WHOLEGAME-01`, `PROP-GAMEPAD-01`, `PROP-KILLSWITCH-01` | `.wit` WASM Foundry, CPU/GPU ML & local SLM escalation, opt-in read-only memory/Bedrock calibration oracles, calendar `RRULE` runner, SFW-isolated vault/sinks, Co-Pilot, gamepad, hardware kill-switch. | Core primitives already compiled in `crates/`; runtime expansion parked until Tier 1–3 graduation. |
+
 ### C1 — Runtime and integration
 
 **PROP-ADAPTER-01 — one canonical manifest contract**
@@ -131,8 +148,8 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Layer: events / control-flow. Extends `PROP-WATCHDOG-01`, `PROP-M2M-BUS-01`, and `PROP-NEURAL-VLM-01`.
 - Intent: define a semantic callout such as `escalation.request` carrying `{ cardId, reason, keyframeRef, validNextCardIds }` and returning a strict two-step structured response (`{ state_estimate, selected_card_id, expected_postcondition }` — explicit state estimation before transition modeling, never raw keys or coordinates). Cards and watchdogs emit it; subscribers—overlay, recorder, replay scorecard or a VLM provider—consume it. No caller imports a specific subscriber.
 - Evidence gate: replay shows emit/subscribe decoupling, bounded subscriber failure, and deterministic fallback to a safe card on unknown ID or timeout.
-- Duplication: not a new transport; rides `PROP-M2M-BUS-01`. `PROP-NEURAL-VLM-01` becomes a subscriber, not an alternate watchdog contract.
-- Status: proposed (post-C0 triage, not yet adopted into a wave).
+- Duplication: **MERGE CANDIDATE / folded_into `PROP-WATCHDOG-01` + `PROP-M2M-BUS-01`** — rides `PROP-M2M-BUS-01` as the escalation event payload of `PROP-WATCHDOG-01`.
+- Status: folded into `PROP-WATCHDOG-01` + `PROP-M2M-BUS-01` (2026-12-01 audit).
 
 **PROP-SKILLREG-01 — skill resolver registry**
 - Layer: adapter / registry. Extends `inherits_skills` parsing in `GameAdapterSkeleton.cs`, `GameAdapterManifest.cs`, and `crates/maelstrom-core/src/adapter_manifest.rs` (`resolve_inherited_skills`).
@@ -142,11 +159,11 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Status: parked under `PROP-FACTS-01`.
 
 **PROP-ACTUATION-01 — bind a real DesktopInputRuntime in production**
-- Layer: actuation. Extends `JobDeckHost.cs` and CLI/tray harness entry points.
+- Layer: actuation. Extends `JobDeckHost.cs`, `crates/maelstrom-platform/src/{safe_input_actuator.rs,leaf_executor.rs,deck_pipe_server.rs}`, and CLI/tray harness entry points.
 - Intent: remove the remaining fail-closed gap by binding an explicit verified transport at production call sites, while preserving lease, focus, countdown, cleanup and takeover. This also covers the skeleton glue gaps found in the Minecraft attach review: `GameAdapterSkeleton.BuildJobRoutines` defaults to a no-op leaf executor, and `GameAdapterRegistry.Select` calls `AttachToHost` without a frame source, so generated decks and fact readers are inert until those two delegates are bound.
 - Evidence gate: offline receipt distinguishes simulated / rejected / dispatched / verified; no live claim without fresh owner scope.
 - Duplication: none; do not reimplement the scheduler or lease.
-- Status: proposed.
+- Status: implementing (`SendInputScanCodeBackend`, `dispatch_verified_manifest_action`, `leaf_executor.rs`, opt-in `--live-input` on C# `--deck-host`, and `RustJobDeckHost` `actuate-*` landed; C# skeleton delegate glue & authorized live loop qualification pending).
 
 **PROP-GOV-01 — gate stamps, CI audit & cold-handoff discipline**
 - Layer: governance. Extends `.github/workflows/ci.yml`, `tools/local_gate.py`, `tools/check_claim_evidence.py`, `docs/coordination/claims.json`.
@@ -184,18 +201,18 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Status: proposed. (superseded_by: PROP-ACTUATION-01 — merged in C0 triage)
 
 **PROP-UI-TX-01 — game-neutral modal UI transaction engine**
-- Layer: control-flow / cards. Extends `GameAdapterSkeleton.cs`, `SubDeckOperation.cs`, `MaelstromDesktopSensors.cs`.
-- Intent: unify 2D menu/dialog/inventory traversal (`open -> StateROI/OcrROI confirm -> target click/type -> verify delta -> close`) across desktop apps, W101 menus, and Minecraft inventories instead of per-game modal code.
+- Layer: control-flow / cards. Extends `crates/maelstrom-core/src/ui_transaction.rs`, `GameAdapterSkeleton.cs`, `SubDeckOperation.cs`, `MaelstromDesktopSensors.cs`.
+- Intent: unify 2D menu/dialog/inventory traversal (`open -> StateROI/OcrROI confirm -> target click/type -> verify delta -> close`) across desktop apps, W101 menus, and Minecraft inventories instead of per-game modal code. Absorbs `PROP-MENU-GRAPH-01` declarative menu-topology JSON as its input schema.
 - Evidence gate: offline replay across at least two environments (e.g., W101 modal + Minecraft inventory/desktop dialog fixture) verifying post-condition commit and retry bounds.
 - Duplication: consolidates patterns in `W101MenuRecognition.cs` / `W101FairgroundsClose.cs`; reuses `PROP-WATCHDOG-01` retry bounds.
-- Status: proposed.
+- Status: implementing (`UiTransactionMachine` landed in `crates/maelstrom-core/src/ui_transaction.rs` via `e5ca68e6`; declarative menu-graph binding & cross-game fixture wiring pending).
 
 **PROP-HYSTERESIS-01 — generic threshold, hysteresis & allostasis monitor for `MeterROI` facts**
-- Layer: perception / rules. Extends `JobDeckRules` / `MaelstromDataHub.cs` and `GameAdapterSkeleton.cs`.
+- Layer: perception / rules. Extends `crates/maelstrom-core/src/signal_cv.rs`, `JobDeckRules` / `MaelstromDataHub.cs` and `GameAdapterSkeleton.cs`.
 - Intent: first-class `[0.0, 1.0]` band evaluation (`trigger_below` / `reset_above` + dwell) plus **allostasis** ($\Delta / \Delta t$ first-derivative prediction) so health, mana, hunger, and progress-bar routines act ahead of rapid drops without chattering or duplicating threshold logic per game.
 - Evidence gate: unit tests verifying state retention inside the deadband across noisy synthetic meter sequences.
 - Duplication: none; amends existing `JobCondition` / `JobDeckRules` evaluation.
-- Status: proposed.
+- Status: implementing (`DeadbandHysteresis`, `AllostasisTracker`, and `CV`/`Gate` primitives landed in `crates/maelstrom-core/src/signal_cv.rs` via `0ad07d48`; `adapter_sensors.rs` live `MeterROI` wiring pending).
 
 **PROP-SENSOR-DEFAULT-01 — default OCR and template-match readers in `GameAdapterSkeleton`**
 - Layer: perception / adapter. Extends `GameAdapterSkeleton.cs`, `MaelstromRustBridge.cs` (`TryFindTemplateBgra`), `crates/maelstrom-core/src/delta_vision.rs`, local Windows OCR, and `ort` (ONNX Runtime already in Cargo workspace).
@@ -205,25 +222,25 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Status: implementing (`DeltaVisionGater` landed in `484c5990`; C# skeleton reader wiring & `PP-OCRv5` model weights approval pending).
 
 **PROP-DISTILL-01 — Demonstration-to-Skeleton distiller & 3-level continual distillation**
-- Layer: onboarding / learning. Extends `MaelstromSessionRecorder.cs`, `AdapterSkeletonForm.cs`, `GameAdapterSkeleton.cs`, `crates/maelstrom-core/src/mimicry.rs`.
-- Intent: implement 3-level continual distillation: (1) zero-ML promotion of 30-second human `(frame, input, audio)` demos, `PROP-SHADOW-01` disagreements, and verified VLM rescues into `Candidate` `MaelstromRoiSpec` crops, `skeleton_slots`, and `SubDeck`s for explicit `Promote Verified`; (2) auto-funnel failed watchdog + recovery traces into an offline dataset; (3) offline privileged-teacher distillation (e.g., Bedrock server oracle -> tiny student ONNX/JEPA heads) gated by `tools/replay_scorecard.py`.
+- Layer: onboarding / learning. Extends `MaelstromSessionRecorder.cs`, `AdapterSkeletonForm.cs`, `GameAdapterSkeleton.cs`, `crates/maelstrom-core/src/{mimicry.rs,virtual_patch.rs}`.
+- Intent: implement 3-level continual distillation: (1) zero-ML promotion of 30-second human `(frame, input, audio)` demos, `PROP-SHADOW-01` disagreements, and verified VLM rescues into `Candidate` `MaelstromRoiSpec` crops, `skeleton_slots`, and `SubDeck`s for explicit `Promote Verified` (`PROP-AUTOFILL-RUST-01` executes Level 1 in Tier 1); (2) auto-funnel failed watchdog + recovery traces into an offline dataset; (3) offline privileged-teacher distillation (e.g., Bedrock server oracle -> tiny student ONNX/JEPA heads) gated by `tools/replay_scorecard.py` (parked Tier 4).
 - Evidence gate: offline replay of distilled `Candidate` pack matches recorded post-conditions before promotion; never auto-promotes to `Verified`.
 - Duplication: reuses `MaelstromSessionRecorder` and `mimicry.rs`; must not create a second recorder.
-- Status: proposed.
+- Status: implementing (Level-1 building blocks in `mimicry.rs`, `virtual_patch.rs`, and `tools/skeleton_autofill.py`; Level-1 canonical completion tracked in `PROP-AUTOFILL-RUST-01`, Levels 2–3 parked Tier 4).
 
 **PROP-COPILOT-01 — Shared-Autonomy Co-Pilot tier**
 - Layer: scheduler / HMI. Extends `OperationScheduler.cs`, `MaelstromHostLifecycle.cs`, `OverlayHudForm.cs`, `GameInputLease`.
 - Intent: add an explicit `CoPilot` assist tier between `Observe` and `Play` (inspired by PX4 / medical shared autonomy): operator steers `WASD`/aim while Maelstrom runs background `MeterROI` + `PROP-HYSTERESIS-01` / `AudioCue` reflexes and renders `OverlayHudForm` guidance, yielding immediately on any user override.
 - Evidence gate: offline arbitration tests proving instant user-override precedence and zero conflict with `SAFE`/`NORMAL` resume rules.
 - Duplication: extends existing `GameInputLease` and `MaelstromHostLifecycle`; no parallel scheduler.
-- Status: proposed.
+- Status: parked (Tier 4; defer until `PROP-SHADOW-01` `Observe` calibration and Tier 1–2 single-owner `Play` loops graduate).
 
 **PROP-AUDIO-REFLEX-01 — audio-first anticipatory reflexes ("Sonar")**
-- Layer: perception / reflex. Extends `ProcessAudioCapture.cs` and `crates/maelstrom-core/src/audio_cue.rs`.
+- Layer: perception / reflex. Extends `ProcessAudioCapture.cs`, `crates/maelstrom-w101/src/audio_cue.rs`, `crates/maelstrom-reflex/src/audio_reflex.rs`, and `crates/maelstrom-platform/src/wasapi_loopback.rs`.
 - Intent: detect pre-visual acoustic cues via per-app WASAPI loopback + short-time FFT/MFCC fingerprinting (Minecraft creeper fuse, bow draw, incoming hit, fishing splash, 360° off-screen threats in *The Isle*/*Skyrim*, and Windows OS error chimes confirming failed clicks) 100–300 ms before visual state changes, feeding `MaelstromDataHub` and `PROP-COPILOT-01` / `PROP-WATCHDOG-01`.
 - Evidence gate: offline WAV fixture precision/recall tests matching existing `GAME_AUDIO_CUES.md` bounds.
 - Duplication: extends `audio_cue.rs`; no microphone or desktop-mix fallback.
-- Status: proposed.
+- Status: implementing (`WasapiLoopbackPump`, `ProcessAudioRing`, `goertzel_cue_energy`, and `audio_reflex.rs` landed; multi-game WAV cue pack fixtures pending).
 
 **PROP-SPATIAL-01 — pluggable spatial providers under `NavigationConductor`**
 - Layer: navigation. Extends `crates/maelstrom-w101/src/navigation_conductor.rs`, `MaelstromNavigation/src/planner.rs`, `GameAdapterSkeleton.cs`.
@@ -261,18 +278,18 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Status: proposed. (superseded_by: PROP-ADAPTER-01 — merged in C0 triage)
 
 **PROP-WIN-EDGE-01 — Windows 11 display & privilege guards**
-- Layer: OS / capture / actuation. Extends `CaptureProvider.cs`, `W101LifecycleAdapter.cs`, `crates/maelstrom-platform/`.
-- Intent: detect per-monitor HDR (`FP16` -> SDR tonemap) so `MeterROI`/templates stay valid under Windows HDR, detect elevated (Admin) target windows at attach time (UIPI check so `SendInput` never silently drops), and handle D3D11 device-lost/resize capture-pool recreation cleanly. (`PerMonitorV2` is already enabled in `Program.cs`).
+- Layer: OS / capture / actuation. Extends `CaptureProvider.cs`, `W101LifecycleAdapter.cs`, `crates/maelstrom-platform/src/{client_preflight.rs,wgc_capture.rs,session_lifecycle.rs}`.
+- Intent: detect per-monitor HDR (`FP16` -> SDR tonemap) so `MeterROI`/templates stay valid under Windows HDR, detect elevated (Admin) target windows at attach time (UIPI check so `SendInput` never silently drops), handle D3D11 device-lost/resize capture-pool recreation cleanly, and cut over `maelstrom_create_live` from GDI `WinScreenCapturer` to `wgc_capture.rs` (`PROP-CAPTURE-01` and `PROP-LIFECYCLE-01` HWND rebind consolidated here). (`PerMonitorV2` is already enabled in `Program.cs`).
 - Evidence gate: synthetic HDR/elevation/resize test harness verifying clear diagnostic errors and clean capture-pool recovery.
-- Duplication: extends existing `CaptureProvider` and `SafeInputActuator`.
-- Status: proposed.
+- Duplication: extends existing `CaptureProvider` and `SafeInputActuator`; absorbs remaining `PROP-LIFECYCLE-01` and `PROP-CAPTURE-01` OS-edge items.
+- Status: proposed (Tier 1 preflight & WGC FFI unification).
 
 **PROP-SUPPLY-01 — supply-chain hygiene, `unsafe` quarantine & model manifest**
-- Layer: build / security. Extends `crates/maelstrom-core/`, `MaelstromNavigation/`, `.github/workflows/ci.yml`, `models.lock.json`.
-- Intent: enforce `#![forbid(unsafe_code)]` on pure-logic crates (`maelstrom-core`, `MaelstromNavigation`), run `cargo deny check` / `cargo audit` in CI, and keep binary ONNX weights out of git via a SHA-256-verified `models.lock.json` bootstrap.
-- Evidence gate: `cargo deny` + `cargo audit` clean; pure crates compile with `forbid(unsafe_code)`.
-- Duplication: none; formalizes existing `AGENTS.md` dependency rules.
-- Status: proposed; CI tool setup pending.
+- Layer: build / security. Extends `native-policy.toml`, `tools/check_glassbox.py`, `crates/maelstrom-core/`, `MaelstromNavigation/`, `.github/workflows/ci.yml`, `models.lock.json`.
+- Intent: enforce `#![forbid(unsafe_code)]` on pure-logic crates (`maelstrom-core`, `MaelstromNavigation`), audit native C/`links` crates via `native-policy.toml`, run `cargo deny check` / `cargo audit` in CI, and keep binary ONNX weights out of git via a SHA-256-verified `models.lock.json` bootstrap.
+- Evidence gate: `check_glassbox.py --strict` + `native-policy.toml` pass; `cargo deny` + `cargo audit` clean in CI.
+- Duplication: **MERGE CANDIDATE / folded_into `PROP-GLASSBOX-01` + `PROP-GOV-01`** (`native-policy.toml` & `unsafe` ratchets live in `PROP-GLASSBOX-01`; CI `cargo deny`/`audit` & `models.lock.json` live in `PROP-GOV-01`).
+- Status: folded into `PROP-GLASSBOX-01` + `PROP-GOV-01` (`native-policy.toml` landed in `484c5990`; CI `cargo deny` pending).
 
 **PROP-SOAK-01 — multi-hour soak, panic-safe key release & flight recorder**
 - Layer: reliability. Extends `GameInputLease`, `crates/maelstrom-platform/src/{safe_input_actuator.rs,audit_chain.rs}`, `crates/maelstrom-core/src/repro_bundle.rs`, `MaelstromSessionRecorder.cs`.
@@ -293,14 +310,14 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Intent: add soft runtime edge impedance / evaporating pheromone weights (mob density, recent snag counts, hazard weights) to `shortest_zone_path` and local costmaps without rebuilding static `zone.nav` or topology packs, plus Artificial Potential Field (APF) attractive/repulsive gradient shaping (`DriveSupervisor::Recover` escapes local minima).
 - Evidence gate: deterministic routing tests verifying detours around penalized edges and restoration after penalty decay.
 - Duplication: extends existing `blocked_edges` in `WorldTopologyPack` and `costmap.rs`; do not add a second graph engine.
-- Status: proposed.
+- Status: implementing (APF costing & `costmap.rs` landed in `5fc64066`; multi-game spatial provider wiring tracked with `PROP-DRIVE-01`).
 
 **PROP-TRACK-01 — Kalman + ByteTrack-style moving-target tracking**
 - Layer: perception / targeting. Extends `crates/maelstrom-reflex/src/` and `MaelstromNavigation/src/steering.rs`.
 - Intent: associate high- and low-confidence detections with a constant-velocity Kalman filter to predict `(x, y, vx, vy)` 1–2 frames ahead, eliminating frame-drop flicker and compensating capture-to-input latency.
 - Evidence gate: offline synthetic occlusion and latency-jitter replay comparing raw-centroid chasing vs Kalman-smoothed tracking.
 - Duplication: feeds existing `SteeringCommand` / `PurePursuit`; no separate targeting actuator.
-- Status: proposed.
+- Status: proposed (clean-room constant-velocity filter under Tier 3 `PROP-STEER-01` / `PROP-DRIVE-01`).
 
 **PROP-INVARIANT-01 — property-based invariant fuzzing, perturbation replay & Live Gremlin HIL**
 - Layer: verification. Extends `crates/maelstrom-core/src/negative_contracts.rs`, `crates/maelstrom-platform/tests/negative_contract_invariants.rs`, `MaelstromNavigation`, `tools/replay_scorecard.py`, and `--replay-routine`.
@@ -328,7 +345,7 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Intent: run perception, `PurePursuit`, and `SubDeck` in silent dry-run while the user plays normally (`Observe` only); compare predicted vs actual user inputs each tick and auto-bookmark disagreement timestamps in the replay for zero-script workspace calibration.
 - Evidence gate: offline replay fixture emits exact disagreement bookmarks when simulated human input diverges from `PurePursuit` or `SubDeck` predictions.
 - Duplication: complements `PROP-DISTILL-01` (record-to-skeleton) and `PROP-COPILOT-01` (live assist) without asserting `Play` input.
-- Status: proposed.
+- Status: implementing (`ShadowObserver` disagreement bookmarks landed in `e5ca68e6`; live `Observe` session & Studio `InputRoll` wiring in Tier 3).
 
 **PROP-ACTIVE-INF-01 — Active Inference surprise-driven context acquisition**
 - Layer: watchdog / recovery. Extends `PROP-WATCHDOG-01` and `PROP-PLC-01`.
@@ -352,25 +369,25 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Status: proposed. (superseded_by: PROP-WATCHDOG-01 — merged in C0 triage)
 
 **PROP-BELIEF-01 — EnKF-style Belief State & uncertainty-driven escalation**
-- Layer: state estimation. Extends `MaelstromDataHub`, `crates/maelstrom-core`, `OcrROI`, `MeterROI`, `FlowROI`, `AudioCue`.
+- Layer: state estimation. Extends `crates/maelstrom-core/src/belief_state.rs`, `MaelstromDataHub`, `OcrROI`, `MeterROI`, `FlowROI`, `AudioCue`.
 - Intent: maintain a lightweight live Belief State (`estimate + covariance/entropy`) fusing sparse noisy sensors with dead-reckoning pose variance plus **Soft Sensors** (virtual sensing inferring hidden states like "in combat" or "path blocked" by fusing `FlowROI`, `AudioCue`, and `MeterROI` derivatives); trigger `SLOW`, `PROP-ACTIVE-INF-01` epistemic probes, `RECOVER`, or VLM escalation when state entropy crosses a threshold rather than relying on arbitrary fixed timeouts.
 - Evidence gate: offline replay comparing fixed-timeout escalation vs entropy-threshold escalation across noisy/occluded frames.
-- Duplication: feeds `PROP-WATCHDOG-01` and `PROP-ACTIVE-INF-01`; replaces ad-hoc per-card timeout tuning.
-- Status: proposed.
+- Duplication: **MERGE CANDIDATE / runtime consumer folded_into `PROP-WATCHDOG-01`** (`belief_state.rs` core landed in `88130cfe`; entropy escalation hooks into `PROP-WATCHDOG-01`).
+- Status: implementing (`crates/maelstrom-core/src/belief_state.rs` landed in `88130cfe`; runtime escalation folded into `PROP-WATCHDOG-01`).
 
 **PROP-ACH-01 — Analysis of Competing Hypotheses (ACH) failure diagnostic matrix**
-- Layer: watchdog / diagnosis. Pure-Rust module in `crates/maelstrom-core` under `PROP-WATCHDOG-01`.
+- Layer: watchdog / diagnosis. Pure-Rust module in `crates/maelstrom-core/src/ach_diagnosis.rs` under `PROP-WATCHDOG-01`.
 - Intent: when `CardWatchdog` trips, score mutually exclusive failure hypotheses ($H_1$ geometry snag, $H_2$ network lag/rubber-banding, $H_3$ unexpected modal popup/focus theft, $H_4$ target despawned/already done) strictly by diagnosticity against cheap sensors (`FlowROI`, `WindowFocus`, `PROP-STATEHASH-01`, `AudioCue`) in <1 ms to pick the exact recovery card without blind retries or VLM dumps.
 - Evidence gate: unit & replay tests covering each failure mode ($H_1$–$H_4$) routing to the matching recovery card deterministically.
 - Duplication: runs inside `PROP-WATCHDOG-01` before `PROP-NEURAL-VLM-01` escalation; zero ML dependencies.
-- Status: proposed (ready for immediate pure-Rust prototyping). (superseded_by: PROP-WATCHDOG-01 — merged in C0 triage)
+- Status: implementing (`ach_diagnosis.rs` landed in `9b40a024` & wired to MCP in `68d77a56`). (superseded_by: PROP-WATCHDOG-01 — merged in C0 triage)
 
 **PROP-DAG-RAG-01 — Causal DAG-RAG procedural memory**
-- Layer: planning / memory. Extends `SubDeckOperation`, `WorldTopologyPack`, `PROP-KNOWLEDGE-INGEST-01`, and `PROP-NEURAL-VLM-01`.
+- Layer: planning / memory. Extends `crates/maelstrom-core/src/causal_dag.rs`, `SubDeckOperation`, `WorldTopologyPack`, `PROP-KNOWLEDGE-INGEST-01`, and `PROP-NEURAL-VLM-01`.
 - Intent: unify `SubDeck`s, `zone.nav` connectors, crafting trees, and UI menus into one typed **Causal DAG** (`Precondition -> Card -> Postcondition`); solve goals via deterministic backward graph traversal first, invoking Tier-3 VLM only to bridge missing edges and welding newly post-condition-verified edges into the DAG permanently.
 - Evidence gate: deterministic graph-solve tests plus offline test welding a synthesized bridge edge only after post-condition verification passes.
-- Duplication: structures `PROP-KNOWLEDGE-INGEST-01` packs and gates `PROP-NEURAL-VLM-01`; avoids flat-chunk RAG.
-- Status: proposed (ready for pure-Rust prototyping in `maelstrom-core`).
+- Duplication: **MERGE CANDIDATE / runtime consumer folded_into `PROP-UI-TX-01` + `PROP-DISTILL-01`** (`causal_dag.rs` core landed in `88130cfe`).
+- Status: implementing (`crates/maelstrom-core/src/causal_dag.rs` landed in `88130cfe`; adapter/menu binding folded into `PROP-UI-TX-01`).
 
 **PROP-JEPA-01 — language-less JEPA latent post-condition & anomaly predictor**
 - Layer: perception / research. Extends `PROP-NEURAL-PERCEPT-01` and offline `.rrd`/replay pipeline.
@@ -387,11 +404,11 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Status: proposed. (superseded_by: PROP-PLC-01 — merged in C0 triage)
 
 **PROP-PHYSICS-01 — typed reference frames, proper time, `PhysicsConstants`, and utility arbitration**
-- Layer: geometry / clock / arbitration. Extends `crates/maelstrom-core`, `MaelstromNavigation`, `GameAdapterSkeleton.cs`, and `PROP-WIN-EDGE-01`.
+- Layer: geometry / clock / arbitration. Extends `crates/maelstrom-core/src/{belief_state.rs,gameplay_pause_clock.rs}`, `MaelstromNavigation`, `GameAdapterSkeleton.cs`, and `PROP-WIN-EDGE-01`.
 - Intent: enforce Rust newtype spatial reference frames (`ScreenPx`, `ClientLogicalPx`, `NormalizedRoi`, `BodyFrame`, `WorldFrame`) with explicit transforms; separate **Host Wall-Clock Time** (kill-switch/lease) from **Simulation Proper Time** (pauses during loading screens/stalls so `CardWatchdog` and PID integrals don't wind up); define per-workspace `PhysicsConstants` (p99 capture-to-input horizon, spatial quantum `px_per_deg`, terminal angular velocity); and arbitrate competing drives (Survival, Maintenance, Reward) via continuous non-linear utility curves instead of flat static priorities.
 - Evidence gate: compile-time frame-mismatch rejection tests plus replay tests proving loading-screen time dilation neither trips `CardWatchdog` nor winds up PID integrals.
-- Duplication: unifies `MaelstromRoiSpec` coordinate boundaries and `PROP-DRIVE-01` arbitration.
-- Status: proposed.
+- Duplication: **MERGE CANDIDATE / runtime consumer folded_into `PROP-DRIVE-01` + `PROP-WIN-EDGE-01`** (`PhysicsFrames` & `gameplay_pause_clock.rs` landed in `88130cfe`).
+- Status: implementing (`PhysicsFrames` & `gameplay_pause_clock.rs` landed in `88130cfe`; adapter calibration binding folded into `PROP-DRIVE-01` / `PROP-WIN-EDGE-01`).
 
 **PROP-INPUT-HYGIENE-01 — Dual-Dispatch scan codes, pre-lease modifier hygiene & keybind import**
 - Layer: actuation / workspace attach. Quarantined in `crates/maelstrom-platform` (`SafeInputActuator`) using existing `windows` crate (`SendInput`, `KEYEVENTF_SCANCODE`, `KEYEVENTF_EXTENDEDKEY`, `MapVirtualKeyExW`, `GetKeyState`, `ImmGetContext`).
@@ -401,11 +418,11 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Status: proposed (bundle early). (superseded_by: PROP-ACTUATION-01 — merged in C0 triage)
 
 **PROP-LIFECYCLE-01 — out-of-game process, launcher handoff & HWND resilience**
-- Layer: host / process supervision. Extends `JobObjectGuard`, `GameInputLease`, and `crates/maelstrom-platform` using Win32 `SetWinEventHook`, `CreateToolhelp32Snapshot`, `QueryFullProcessImageNameW`, and `IsHungAppWindow`.
+- Layer: host / process supervision. Extends `JobObjectGuard`, `GameInputLease`, and `crates/maelstrom-platform/src/session_lifecycle.rs` using Win32 `SetWinEventHook`, `CreateToolhelp32Snapshot`, `QueryFullProcessImageNameW`, and `IsHungAppWindow`.
 - Intent: replace raw process-name matching with `SessionAnchor { pid, hwnd, exe_hash, profile_tag }` to disambiguate multi-instance clients; follow launcher → child PID handoffs; rebind WGC capture cleanly across fullscreen/borderless HWND recreations; detect `WerFault.exe` crashes and hung windows to emit typed `ClientFault` events instead of generic `CardWatchdog` timeouts.
 - Evidence gate: offline mock-HWND lifecycle tests proving clean rebind on HWND swap and typed `ClientFault` on simulated hang/crash.
-- Duplication: generalizes `W101AccountScheduleRunner` target checks for all games; zero new production crates required.
-- Status: proposed (defer until multi-game/Studio phase).
+- Duplication: **MERGE CANDIDATE / folded_into `PROP-ATTACH-01` + `PROP-WIN-EDGE-01`** (`SessionAnchor` landed in `session_lifecycle.rs` via `a492ffa8`).
+- Status: implementing (`session_lifecycle.rs` landed in `a492ffa8`; remaining HWND rebind folded into `PROP-WIN-EDGE-01`).
 
 **PROP-SAFETY-REV-01 — Reversibility tiers & automatic save-state snapshots**
 - Layer: safety / card schema. Extends `JobCardSpec`, `skeleton_slots`, and `PROP-PLC-01`.
@@ -422,11 +439,11 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Status: proposed (pair with `PROP-SENSOR-DEFAULT-01`). (superseded_by: PROP-SENSOR-DEFAULT-01 — merged in C0 triage)
 
 **PROP-QOS-GOV-01 — hardware contention & GPU/VRAM QoS governor**
-- Layer: platform / resource governance. Extends `crates/maelstrom-platform` using Win32 `IDXGIAdapter3::QueryVideoMemoryInfo` + PDH GPU engine counters + `BELOW_NORMAL_PRIORITY_CLASS` (vendor-agnostic baseline), with optional `nvml-wrapper`, `sysinfo`, and `core_affinity`.
+- Layer: platform / resource governance. Extends `crates/maelstrom-platform/src/session_lifecycle.rs` using Win32 `IDXGIAdapter3::QueryVideoMemoryInfo` + PDH GPU engine counters + `BELOW_NORMAL_PRIORITY_CLASS` (vendor-agnostic baseline), with optional `nvml-wrapper`, `sysinfo`, and `core_affinity`.
 - Intent: poll GPU utilization and VRAM headroom every 500 ms; pin background replay encoding/indexing to efficiency cores at `BELOW_NORMAL` priority; automatically throttle non-essential perception ticks and offload Tier-3 VLM / offline distillation to a LAN worker when local GPU load exceeds 80–85% or VRAM headroom drops below ceiling.
 - Evidence gate: mocked GPU-pressure unit tests verifying shedding/offload hysteresis without starving the 60 Hz kinetic loop.
-- Duplication: protects `PROP-M2M-BUS-01` Lane 1 and `PROP-SOAK-01`; optional crates require approval.
-- Status: proposed (defer until multi-game/Studio phase).
+- Duplication: **MERGE CANDIDATE / folded_into `PROP-SOAK-01`** (`ResourceGovernor` landed in `session_lifecycle.rs` via `a492ffa8`).
+- Status: implementing (`ResourceGovernor` landed in `a492ffa8`; live GPU counter soak folded into `PROP-SOAK-01`).
 
 **PROP-REPLAY-IDX-01 — 3-tier storage distillation funnel (`MCAP` + `LeRobot v3` + SQLite WAL)**
 - Layer: telemetry / storage. Extends `MaelstromSessionRecorder`, `PROP-SHADOW-01`, `PROP-RUST-UI-01`, and `tools/replay_scorecard.py`.
@@ -436,11 +453,11 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Status: implementing (`rusqlite` WAL `ReplayIndexStore` + `ReproBundle` LRU pruner landed; `MCAP`/`LeRobot v3` capture funnel deferred until Studio soak phase).
 
 **PROP-UX-ONBOARD-01 — "5-Minute First-Win" guided onboarding contract**
-- Layer: H2M UX / workspace setup. Extends `crates/maelstrom-ide` (`PROP-RUST-UI-01`), `GameAdapterSkeleton`, `PROP-SHADOW-01`, `PROP-DISTILL-01`, and `PROP-INPUT-HYGIENE-01`.
+- Layer: H2M UX / workspace setup. Extends `crates/maelstrom-ide/src/studio_shell.rs` (`PROP-RUST-UI-01`), `GameAdapterSkeleton`, `PROP-SHADOW-01`, `PROP-DISTILL-01`, and `PROP-INPUT-HYGIENE-01`.
 - Intent: ship 4 starter Genre Presets (`3D-Action`, `Macro-UI`, `Desktop`, `Turn-Based`) pre-populating capture/input fallback matrices, `PhysicsConstants`, and `DriveSupervisor` bounds, plus a 4-step Studio wizard (*Attach Window → Auto-detect DPI/HDR/Keybinds → Pick Preset → 2-min Shadow Mode → 1-click dry-run & Verify*). Follow the 3-stage lazy-grounding & discovery lifecycle (*Minecraft* reference runbook): Stage 0 Cold Start → Stage 1 Shadow Mode grounding (UIA/OCR + 1-shot VLM hint + `Provisional` monotonic bar-fill check + `Sequitur` skill mining) + sandbox $L^*$ probing → Stage 2 Crystallization into `hud-calib.json`, with strict `Draft → Candidate → Verified` card promotion and Verified-only Deck composition.
 - Evidence gate: end-to-end offline smoke test onboarding a blank workspace fixture to its first `Verified` micro-card via wizard commands.
-- Duplication: orchestrates `PROP-SHADOW-01`, `PROP-DISTILL-01`, and `PROP-INPUT-HYGIENE-01` in `crates/maelstrom-ide`; zero new crates.
-- Status: proposed (defer until Studio phase).
+- Duplication: **MERGE CANDIDATE / folded_into `PROP-ONBOARD-ATTACH-01`** as its Studio wizard UI view (`OnboardingWizardState` renderer already landed in `studio_shell.rs` via `bdf26f62`).
+- Status: implementing (`OnboardingWizardState` renderer landed in `bdf26f62`; backend command chain consolidated in `PROP-ONBOARD-ATTACH-01`).
 
 **PROP-PLUGIN-WASM-01 — sandboxed `.wit` / `Extism` hot-loadable game adapters**
 - Layer: plugin runtime. Extends `GameAdapterSkeleton` / `GameAdapterRegistry` (`games/<id>/adapter.wasm`).
@@ -478,14 +495,14 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Status: proposed. (superseded_by: PROP-ADAPTER-01 — merged in C0 triage)
 
 **PROP-DURABLE-SCHED-01 — Calendar `RRULE`/misfire scheduling, EDF arbitration & Durable Execution**
-- Layer: multi-hour scheduling / crash recovery. Extends `OperationScheduler.cs`, `W101AccountScheduleRunner.cs`, and `crates/maelstrom-core`.
+- Layer: multi-hour scheduling / crash recovery. Extends `OperationScheduler.cs`, `W101AccountScheduleRunner.cs`, `crates/maelstrom-core/src/durable_scheduler.rs`, and `crates/maelstrom-platform/src/operation_scheduler.rs`.
 - Intent: add calendar-grade recurrence (`RRULE`) + quiet windows (UTC resets, server maintenance, overnight distillation), per-workspace **Session-Pacing Envelopes** (explicit max continuous runtime + mandatory cool-down/idle bounds so forgotten loops never run unattended indefinitely), Quartz-style **Misfire Policies** (`Skip | FireNow | Coalesce`), **Earliest Deadline First (EDF)** task arbitration, **Top-Half / Bottom-Half ISR split** (microsecond reflex flags vs deferred ACH/VLM work), and **Temporal-style Durable Execution** (separating deterministic `SubDeck` Workflows replayed from local event history to resume mid-route after a crash from side-effecting OS/OCR/VLM Activities).
 - Evidence gate: offline crash-mid-route replay test proving durable resume from last committed milestone, plus misfire policy (`Skip`/`FireNow`/`Coalesce`) and EDF unit tests.
 - Duplication: extends `OperationScheduler` and `W101AccountScheduleRunner`; never uses Windows Task Scheduler (`schtasks`).
-- Status: proposed.
+- Status: implementing (`durable_scheduler.rs` in `a492ffa8` and `DurableOperationScheduler` in `2bebef21` landed; calendar `RRULE` extensions parked Tier 4).
 
 **PROP-CLASSIC-ML-01 — pure-software "AI-without-AI" statistical & combinatorial engines**
-- Layer: offline learning / planning / adaptation. Pure-CPU Rust toolbox feeding `PROP-WATCHDOG-01`, `PROP-DISTILL-01`, `PROP-UI-TX-01`, `PROP-DAG-RAG-01`, and `PROP-PLC-01`.
+- Layer: offline learning / planning / adaptation. Extends `crates/maelstrom-core/src/classic_ml.rs`, feeding `PROP-WATCHDOG-01`, `PROP-DISTILL-01`, `PROP-UI-TX-01`, `PROP-DAG-RAG-01`, and `PROP-PLC-01`.
 - Intent: build inspectable, zero-GPU, deterministic learning and planning primitives that emit auditable data or Rust rules instead of opaque weights:
   1. **Contextual Bandits** (`LinUCB` / Thompson Sampling, candidate crate `trashpanda`): `Yes / No / Maybe` recovery-card selection under `CardWatchdog` with microsecond posterior updates.
   2. **Black-Box Evolution & Quality-Diversity** (`CMA-ES` + `MAP-Elites`, candidate crate `fcmaes-core`): 10,000-trial offline parameter sweeps over PID gains, MJT durations, and ROI thresholds producing a specialist grid (fastest, smoothest, most lag-tolerant).
@@ -495,10 +512,10 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
   6. **Seeded MCTS (UCT)**: millisecond deterministic rollouts over the Causal DAG (`PROP-DAG-RAG-01`) for turn-based combat (*Wizard101*) and macro build orders (*Tropico*).
 - Evidence gate: deterministic seeded unit/offline-replay tests for each engine; candidate crates (`trashpanda`, `fcmaes-core`) require owner approval before adding to `Cargo.toml`.
 - Duplication: complements `PROP-CV-PATCH-01` (Tsetlin clauses) and minimizes Tier-3 VLM (`PROP-NEURAL-VLM-01`) invocations.
-- Status: proposed.
+- Status: implementing (`RecoveryBandit` + `Sequitur` skill miner landed in `crates/maelstrom-core/src/classic_ml.rs` via `d2a653ca`; remaining sweeps/$L^*$/Hoeffding parked Tier 4).
 
 **PROP-ORGANELLE-01 — 5-Tier "Compiled Intelligence" ladder & pure-Rust `Burn` micro-organelles**
-- Layer: ML architecture / offline gym. Unifies `PROP-NEURAL-PERCEPT-01`, `PROP-NEURAL-POLICY-01`, `PROP-NEURAL-VLM-01`, and `PROP-FOUNDRY-01`.
+- Layer: ML architecture / offline gym. Extends `crates/maelstrom-core/src/intelligence_ladder.rs` & `crates/maelstrom-reflex/src/onnx_detector.rs`; unifies `PROP-NEURAL-PERCEPT-01`, `PROP-NEURAL-POLICY-01`, `PROP-NEURAL-VLM-01`, and `PROP-FOUNDRY-01`.
 - Intent: allocate intelligence strictly by economic tier so discoveries compile *downward* over time (Tier 4 → Tier 2/3 → Tier 0/1):
   - **Tier 0 (`<0.1 ms`):** Deterministic & Formal (PID, PackML, Simplex, pure-Rust `OxiZ` SMT solver verifying `decks.json` keep-out invariants).
   - **Tier 1 (`0.5–5 ms`):** Symbolic & Search (`polyanya`, Causal DAG, seeded MCTS, $L^*$ automata).
@@ -507,15 +524,15 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
   - **Tier 4 (`1–3 s`):** Local Multimodal Operator SLM (3B–9B, e.g. `Qwen3.5-9B` / `Gemma 4 E4B` fine-tuned on `rmcp` tool schemas + `OS-Atlas`/`AgentNet`) strictly for cold-start onboarding, unseen modal recovery, and offline Foundry `.wasm` generation.
   - **3-Wave Rollout:** Wave 1 locks Tiers 0/1/3-OCR; Wave 2 adds CPU-only Tier 2 adaptation; Wave 3 wires the Ubuntu/RTX Offline Gym (`Burn` nightly training on `LeRobot v3` Parquet shards) + Tier 4 escalation. Pair with Studio Workload Presets (`60 Hz Kinetic Loop`, `Wizard101 Combat`, `Unseen Game Onboarding`) in `PROP-RUST-UI-01`.
 - Evidence gate: offline W101 combat simulator MCTS+Policy-Value win-rate benchmark; `OxiZ` invariant proof test; license audit excluding AGPL weights from runtime bundles.
-- Duplication: organizes existing `PROP-NEURAL-*` entries into one cohesive 5-tier economic ladder; `burn`/`oxiz`/`rf-detr` require owner approval.
-- Status: proposed.
+- Duplication: organizes existing `PROP-NEURAL-*` entries into one cohesive 5-tier economic ladder; `burn`/`candle-core`/`oxiz`/`rf-detr` require owner approval.
+- Status: implementing (5-tier `intelligence_ladder.rs` contract landed in `b0e39f26`; external neural crates & weights parked Tier 4).
 
 **PROP-MEM-AUTO-01 — opt-in read-only engine reflection & cross-modal differential telemetry**
-- Layer: perception / optional telemetry oracle. Quarantined in `crates/maelstrom-platform` (`allow_memory_telemetry = false` by default).
+- Layer: perception / optional telemetry oracle. Quarantined in `crates/maelstrom-platform/src/{telemetry_oracle.rs,client_memory.rs}` (`allow_memory_telemetry = false` by default).
 - Intent: for explicitly authorized, zero-anti-cheat single-player/local-sandbox workspaces only (strictly `PROCESS_VM_READ | PROCESS_QUERY_INFORMATION`, zero writes, zero injection, zero file modification), add a 4-tier read-only telemetry ladder that binds `Unbound` semantic slots automatically and falls back gracefully to Vision (`OcrROI`/`MeterROI`) whenever disabled or after a patch: (1) passive pipes (`MumbleLink`, local BDS oracle, logs); (2) Unity IL2CPP/Mono & Unreal `GNames`/`GObjects` reflection mapping; (3) Shadow-Mode cross-modal differential scanning (`OcrROI`/`MeterROI` deltas correlated against `i32`/`f32` addresses + SIMD AOB signature); (4) read-only community AOB tables.
 - Evidence gate: strictly rejects any write handle or anti-cheat-flagged target; requires 2+ fresh-launch stability verification before promoting a discovered AOB binding from `Candidate` to `Verified`, and proves seamless fallback to Vision on signature miss.
 - Duplication: complements `PROP-ORACLE-01` and `PROP-ADAPTER-01` without coupling core decks to memory offsets.
-- Status: proposed (strictly opt-in; never active by default or on anti-cheat titles).
+- Status: implementing (opt-in `telemetry_oracle.rs` policy in `b0e39f26` & `Win32ReadOnlyMemoryReader` in `client_memory.rs`; engine reflection parked Tier 4, strictly opt-in).
 
 **PROP-VIO-SYNTH-01 — Synthetic-IMU VIO, optical-flow corridor balancing & EKF source switching**
 - Layer: navigation / localization. Extends `PROP-DRIVE-01`, `PROP-BELIEF-01`, `FlowROI`, and `GameInputLease`.
@@ -525,25 +542,25 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Status: proposed. (superseded_by: PROP-DRIVE-01 — merged in C0 triage)
 
 **PROP-GATE-SFW-01 — 3-Layer SFW Gate, `LocalOnly` egress lock & unified `F12` Boss-Key**
-- Layer: privacy / content safety. Extends `settings.toml`, `PROP-ADAPTER-01` (`[privacy]`), `PROP-SEC-01`, and `GameInputLease`.
+- Layer: privacy / content safety. Extends `crates/maelstrom-core/src/privacy_gate.rs`, `settings.toml`, `PROP-ADAPTER-01` (`[privacy]`), `PROP-SEC-01`, and `GameInputLease`.
 - Intent: boot into `sfw_strict` by default (hiding `content_rating = "nsfw"` workspaces and disabling mature sinks unless explicitly unlocked); enforce workspace-level `egress_policy = "LocalOnly"` (hard-blocking cloud APIs/webhooks so Tier-4 escalations stay on localhost/LAN) and `ephemeral_ram = true` (RAM-only ring buffer, no raw video frames flushed to disk); wire the global `F12` Boss-Key to atomically release `GameInputLease`, stop haptic devices, clear overlay framebuffers, unmount `vault.db`, and revert Studio to `sfw_strict`.
 - Evidence gate: egress test proving `LocalOnly` blocks all non-loopback/LAN hosts; Boss-Key integration test verifying atomic teardown and zero disk writes in `ephemeral_ram` mode.
-- Duplication: extends `PROP-SEC-01` and `PROP-SOAK-01`; keeps `maelstrom-core` 100% SFW.
-- Status: proposed.
+- Duplication: extends `PROP-SEC-01` and `PROP-SOAK-01`; keeps `maelstrom-core` 100% SFW; absorbs opt-in `PROP-VAULT-ENC-01` and `PROP-SINK-MATURE-01` feature flags under Tier 4.
+- Status: implementing (3-layer SFW gate + `LocalOnly` egress + `ReadOnlyBusSink` landed in `crates/maelstrom-core/src/privacy_gate.rs` via `031407da`; Boss-Key Studio wiring & opt-in mature extensions parked Tier 4).
 
 **PROP-VAULT-ENC-01 — encrypted metadata vault for mature workspaces (`maelstrom-vault`)**
 - Layer: storage / privacy. Extends `PROP-REPLAY-IDX-01` (`rusqlite` with `bundled-sqlcipher-vendored-openssl`).
 - Intent: keep SFW workspaces on plain `store/index.sqlite` while isolating NSFW workspace metadata and bookmarked clips into an AES-256 encrypted `vault.db` mounted in memory only while `mature_local` is unlocked, sharing the exact same schema as `PROP-REPLAY-IDX-01`.
 - Evidence gate: encrypted DB unreadable without unlock key; schema parity tests against `index.sqlite`.
-- Duplication: optional encrypted backend for `PROP-REPLAY-IDX-01`; requires crate approval.
-- Status: proposed (opt-in feature).
+- Duplication: **MERGE CANDIDATE / folded_into `PROP-GATE-SFW-01`** as an opt-in Tier 4 feature; requires crate approval.
+- Status: parked under `PROP-GATE-SFW-01` (opt-in Tier 4 feature).
 
 **PROP-SINK-MATURE-01 — opt-in mature bus consumers (`feature = "mature-sinks"`)**
 - Layer: optional read-only bus sinks. Isolated crates outside default SFW builds; zero access to `GameInputLease`.
 - Intent: keep `maelstrom-core` 100% SFW while supporting isolated read-only `ContextSnapshot`/`AudioCue`/`FlowROI` subscribers behind `feature = "mature-sinks"`: `maelstrom-sink-haptics` (`buttplug` WebSocket / `TCode v0.4` splines + optical-flow-to-motion + optional BLE HR/HRV biofeedback PID), `maelstrom-sink-translator` (`LocalOnly` abliterated SLM VN/RPG translation overlay for Ren'Py/RPG Maker/Unity), `maelstrom-sink-loupe` (512×512 LAN `StreamDiffusion` overlay), and `maelstrom-sink-companion` (VRM/Live2D + optional local full-duplex voice/vision).
 - Evidence gate: default SFW build verifies zero mature crates compiled; read-only bus trait enforces compile-time isolation from `GameInputLease`.
-- Duplication: none; strictly opt-in consumers on `PROP-M2M-BUS-01`.
-- Status: proposed (feature-gated; external crates require approval).
+- Duplication: **MERGE CANDIDATE / folded_into `PROP-GATE-SFW-01`** as opt-in Tier 4 consumers on `PROP-M2M-BUS-01`.
+- Status: parked under `PROP-GATE-SFW-01` (feature-gated Tier 4; external crates require approval).
 
 **PROP-PORTAL-WS-01 — browser portal container workspaces**
 - Layer: workspace inheritance. Extends `PROP-ADAPTER-01` (`archetype = "browser-portal"`).
@@ -556,15 +573,15 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Layer: onboarding / learning. Extends `MaelstromSessionRecorder.cs`, `mimicry.rs` (`GenericDemonstrationTrace`, `BindingDiscoveryEngine`, `GenericAutoCardSynthesizer`), `GameAdapterSkeleton.PinRoi/PinSensor/PinAction/PinDeck`.
 - Intent: turn a recorded human session into proposed `Candidate` skeleton entries with provenance: discovered key/mouse triggers, ROI crops that changed at each action, repeated state transitions, and starter decks. Writes only `Candidate` JSON; never promotes to `Verified`.
 - Evidence gate: offline replay of the generated pack reproduces the recorded post-conditions before a human accepts it; unknown or ambiguous segments stay unpopulated with a reason.
-- Duplication: implementation slice of `PROP-DISTILL-01`; reuse the existing recorder and binding discovery, do not add a second recorder.
-- Status: Python reference implementation landed in `29096ddc`; reference oracle only. Canonical implementation is `PROP-AUTOFILL-RUST-01`.
+- Duplication: **MERGE CANDIDATE / superseded_by `PROP-AUTOFILL-RUST-01`** (implementation slice of `PROP-DISTILL-01`).
+- Status: Python reference oracle landed in `29096ddc`. (superseded_by: PROP-AUTOFILL-RUST-01)
 
 **PROP-KNOWLEDGE-BIND-01 — compiled knowledge index to runtime facts/capabilities**
 - Layer: knowledge / runtime. Extends `tools/game_knowledge_db.py`, `game_knowledge_index.py`, `game_knowledge_query.py`, `AdapterFactDefinition`, `MaelstromCapabilityRouter`, `PROP-FNREQ-01`.
 - Intent: compile slow research (entity types, relationships such as `effective_against`/`required_tool`, localization aliases) into an immutable per-revision lookup and expose it as typed facts plus function-request allowlists. Runtime becomes O(1) dictionary/binary lookup, not per-tick JSON or inference.
 - Evidence gate: two games with different entity vocabularies answer the same lookup contract at a pinned revision; unknown entity/tool fails closed; index hash is recorded in the decision record.
-- Duplication: runtime consumer for `PROP-KNOWLEDGE-INGEST-01` (already merged into `PROP-DISTILL-01`); distinct from `PROP-FACTS-01` provider definitions.
-- Status: Rust index/db primitives exist (`knowledge_index.rs`, `knowledge_db.rs`); runtime binding and DB→index builder still absent. Canonical implementation is `PROP-AUTOFILL-RUST-01`.
+- Duplication: **MERGE CANDIDATE / folded_into `PROP-AUTOFILL-RUST-01` + `PROP-FACTS-01`** (`knowledge_index.rs` & `knowledge_db.rs` landed; DB→index builder & entity binding live in `PROP-AUTOFILL-RUST-01`).
+- Status: implementing (`knowledge_index.rs`, `knowledge_db.rs` landed). (superseded_by: PROP-AUTOFILL-RUST-01)
 
 **PROP-AUTOFILL-RUST-01 — canonical Rust autofill and knowledge binding**
 - Layer: core / platform. Extends `crates/maelstrom-core/src/{mimicry.rs,knowledge_index.rs,adapter_manifest.rs,routine_graph.rs,virtual_patch.rs,lib.rs}` and `crates/maelstrom-platform/src/{knowledge_db.rs,deck_pipe_server.rs,mcp_host.rs,runner_main.rs}`.
@@ -584,37 +601,37 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Layer: decision / control. Extends `PROP-UI-STATE-01`, `PROP-FNREQ-01`, knowledge relationships, `JobCardSpec.Conditions/Filters`.
 - Intent: publish which actions are *admissible now* given current screen state, active goal, resources and entity under attention; rank or suppress controls before a card requests them. Answers "which tool/weapon applies in this circumstance" from a compiled relationship lookup, not a model call.
 - Evidence gate: for a recorded state, the admissible-action set matches the human trace; inadmissible requests are rejected by the router before dispatch.
-- Duplication: consumes `PROP-FNREQ-01` allowlists and `PROP-KNOWLEDGE-BIND-01` lookups; do not build a second decision engine.
-- Status: proposed.
+- Duplication: **MERGE CANDIDATE / folded_into `PROP-FNREQ-01` + `PROP-UI-STATE-01`** (admissibility is precondition + `KnowledgeRevisionIndex` filtering on `PROP-FNREQ-01` requests, not a separate engine).
+- Status: folded into `PROP-FNREQ-01` + `PROP-UI-STATE-01` (2026-12-01 audit).
 
 **PROP-MENU-GRAPH-01 — declarative menu topology and transitions**
 - Layer: adapter data / navigation. Extends `PROP-ADAPTER-01` extension block, `PROP-UI-TX-01`, `decks.json`, `world_topology.json` patterns.
 - Intent: store menus as nodes with entry trigger, exit/back action, expected state signature, transition edges and cost/retry bounds. Menu navigation becomes graph traversal with post-condition checks rather than per-game `if`-chains.
 - Evidence gate: replay traverses two different menu graphs using the same executor and verifies each transition from observation.
-- Duplication: data for `PROP-UI-TX-01` executor; not a second modal state machine.
-- Status: proposed (data slice).
+- Duplication: **MERGE CANDIDATE / folded_into `PROP-UI-TX-01`** as the declarative JSON input schema for `UiTransactionMachine`.
+- Status: folded into `PROP-UI-TX-01` (2026-12-01 audit).
 
 **PROP-SETTINGS-01 — settings profiles and graphical/control optimization**
 - Layer: workspace / environment. Extends `PROP-ADAPTER-01` `local-override.toml`, backend context registry, `calib.json` / `hud-calib.json`, `PROP-FACTS-01`.
 - Intent: capture the minimum game settings needed for stable perception and input — resolution, GUI/HUD scale, FOV, pointer-lock, keybinds, graphics preset — as a versioned profile with an immutable baseline and a machine-local override. Benchmarked presets become candidates, never automatic global changes.
 - Evidence gate: changing a pinned setting either invalidates affected ROIs/verified bindings or replays successfully; unknown settings stay out-of-scope rather than being guessed.
-- Duplication: extends existing calibration/override files; overlaps `PROP-CAPTURE-01` only on HDR/pointer-lock guards.
-- Status: proposed (data/contract slice).
+- Duplication: **MERGE CANDIDATE / folded_into `PROP-ADAPTER-01` + `PROP-WIN-EDGE-01`** (`calib.json`/`local-override.toml` in `PROP-ADAPTER-01`; DPI/HDR/pointer-lock checks in `PROP-WIN-EDGE-01`).
+- Status: folded into `PROP-ADAPTER-01` + `PROP-WIN-EDGE-01` (2026-12-01 audit).
 
 **PROP-ONBOARD-ATTACH-01 — universal packet-based attach/onboard command (`AttachPacket`)**
 - Layer: onboarding / host. Extends `crates/maelstrom-platform/src/runner_main.rs` (`--run-host --slug --hwnd`, `--serve-pipe`), `deck_pipe_server.rs` (`adapter-select`, `connect`, `capture-open`, `preflight-window`, `adapter-validate`, `evaluate-sensors`, `host-tick`), `PROP-UX-ONBOARD-01` Studio pane, and `PROP-AUTOFILL-RUST-01`.
-- Intent: replace today's multi-flag/command sequence with one self-contained `AttachPacket` descriptor (`PROP-PACKET-ONBOARD-01` folded here), explicit **Run Profiles** (`dry_run | guarded_impl | promotion_wave`), a structured **Approval Packet** before any `Candidate -> Verified` promotion, and one command chain: discover/select adapter → verify target identity and build fingerprint → open WGC capture → evaluate typed facts from `hud-calib.json` → start synchronized demo recording → stop with `cleanup-verify` and terminal disposition (`complete | hard_block | cancelled`). Default `Observe` means zero input; `Play` requires a separate owner scope. Window discovery falls back to enumerated candidates matched against adapter identity rules, never a title guess.
+- Intent: replace today's multi-flag/command sequence with one self-contained `AttachPacket` descriptor (`PROP-PACKET-ONBOARD-01` and `PROP-UX-ONBOARD-01` wizard flow folded here), explicit **Run Profiles** (`dry_run | guarded_impl | promotion_wave`), a structured **Approval Packet** before any `Candidate -> Verified` promotion, and one command chain: discover/select adapter → verify target identity and build fingerprint → open WGC capture → evaluate typed facts from `hud-calib.json` → start synchronized demo recording → stop with `cleanup-verify` and terminal disposition (`complete | hard_block | cancelled`). Default `Observe` means zero input; `Play` requires a separate owner scope. Window discovery falls back to enumerated candidates matched against adapter identity rules, never a title guess.
 - Suggested shape: `--onboard --slug <id> [--hwnd <h>] [--process <name>] --mode Observe|Play --profile dry_run|guarded_impl|promotion_wave --record <path> [--games-dir <dir>]`, plus pipe/MCP commands `onboard-start`, `onboard-status`, `onboard-stop`.
 - Evidence gate: one report records identity, fingerprint, sensor health, candidate bindings, unbound entities, terminal disposition, and replay result; no live actuation until a human promotes the candidates.
-- Duplication: composes existing commands; must not create a second host, recorder or controller. Overlaps `PROP-ATTACH-01` (identity gate), `PROP-UX-ONBOARD-01` (UI) and `PROP-AUTOFILL-RUST-01` (candidate generation).
-- Status: proposed; requires coordinator to assign a build slot.
+- Duplication: composes existing commands; must not create a second host, recorder or controller. Absorbs `PROP-UX-ONBOARD-01` Studio wizard view; pairs with `PROP-ATTACH-01` and `PROP-AUTOFILL-RUST-01`.
+- Status: proposed (**Tier 1 #1 priority** for max ROI & inboarding ease).
 
 **PROP-DEMO-TRACE-BRIDGE-01 — one synchronized demo interchange format**
 - Layer: evidence / interchange. Extends `MaelstromSessionRecorder.cs`, `mimicry::GenericDemonstrationTrace`, `InputEvent`, `ObservationSnapshot`, and the Python envelope in `tools/skeleton_autofill.py`.
 - Intent: define one session record carrying frames, input events, typed facts and receipts under a single session ID. Bridge the C# `record-session` JSONL path into the Rust trace format; add side-channel fields for intents, observed entities, sensor specs and deck IDs without breaking the existing serde shape. The Python envelope becomes a parity fixture, not a second canonical format.
 - Evidence gate: a recorded session replays to the same observation/receipt sequence in C# and Rust, and `PROP-AUTOFILL-RUST-01` can consume it unchanged.
-- Duplication: related to `PROP-DISTILL-01` and `PROP-KNOWLEDGE-BIND-01`; reuse their recorders and knowledge index, do not add a third trace format.
-- Status: proposed; no code or build performed.
+- Duplication: **MERGE CANDIDATE / folded_into `PROP-AUTOFILL-RUST-01`** (`SkeletonAutofillMeta` + JSONL compatibility loader in `skeleton_autofill.rs`).
+- Status: folded into `PROP-AUTOFILL-RUST-01` (2026-12-01 audit).
 
 ### C2 — Control and perception
 
@@ -634,25 +651,25 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 - Status: implementing (`optical-flow-lk` `0.6.0` + `DriveSupervisor` integrated via `5fc64066`/`f4ede388`; labeled stuck vs low-texture replay tuning pending).
 
 **PROP-WATCHDOG-01 — first-class card watchdogs and typed escalation**
-- Layer: cards / scheduler. Extends `JobCardSpec`, `SubDeckOperation`, scheduler receipts.
-- Intent: upgrade `CardWatchdog` to a hardware-style **Windowed Watchdog** (both `min_duration_ms` to catch suspiciously fast skipped screens/dropped clicks and `max_duration_ms` for hangs), recovery count, progress timeout, and DevOps **Circuit Breakers** (`Closed` / `Open` / `Half-Open` after 3 consecutive sensor/VLM/card failures); `EscalationPolicy` allows fallback card or VLM escalation where VLM returns only a validated card ID.
+- Layer: cards / scheduler. Extends `crates/maelstrom-core/src/{windowed_watchdog.rs,ach_diagnosis.rs,negative_contracts.rs}`, `JobCardSpec`, `SubDeckOperation`, scheduler receipts.
+- Intent: upgrade `CardWatchdog` to a hardware-style **Windowed Watchdog** (both `min_duration_ms` to catch suspiciously fast skipped screens/dropped clicks and `max_duration_ms` for hangs), recovery count, progress timeout, and DevOps **Circuit Breakers** (`Closed` / `Open` / `Half-Open` after 3 consecutive sensor/VLM/card failures); `EscalationPolicy` allows fallback card or VLM escalation where VLM returns only a validated card ID (absorbs `PROP-CALLOUT-01` bus event shape and `PROP-BELIEF-01` entropy trigger).
 - Evidence gate: watchdog trip and recovery reset replay deterministically; unknown card ID or timeout falls back to a deterministic safe card.
 - Duplication: `JobCardSpec` already has `AttemptLimit`, `CooldownSeconds`, `Runs`; amend it rather than adding a parallel timer. Overlaps `PROP-NEURAL-VLM-01` at the escalation boundary.
-- Status: proposed; schema revision needs C#/Python parity.
+- Status: implementing (`windowed_watchdog.rs` & `ach_diagnosis.rs` in `9b40a024` and `VisionCircuitBreaker` in `484c5990`; `DurableOperationScheduler` & C#/Python schema parity pending in Tier 2).
 
 **PROP-ORACLE-01 — Bedrock telemetry calibration sidecar**
 - Layer: calibration only. New dev/sidecar crate; no runtime `PoseObserver` dependency.
 - Intent: record blind runtime stream alongside `@minecraft/server-net` ground truth; score steering overshoot, stagnation-proxy correlation and watchdog duration distribution offline.
 - Evidence gate: sidecar injects nothing, modifies no traffic, sends no data anywhere; output is a derived artifact with source hashes.
 - Duplication: `games/minecraft/calib.json` has static `pose_gain`, `pose_deadband`, `yaw_deg` seeds; this extends them, not replaces the runtime observer.
-- Status: proposed; no Bedrock integration exists today.
+- Status: parked (Tier 4 dev sidecar; no Bedrock integration exists today).
 
 **PROP-CAPTURE-01 — low-latency capture path**
-- Layer: capture. Extends `CaptureProvider.cs`, `CaptureFramePublisher.cs`, `WindowObserver`.
+- Layer: capture. Extends `crates/maelstrom-platform/src/wgc_capture.rs`, `CaptureProvider.cs`, `CaptureFramePublisher.cs`, `WindowObserver`.
 - Intent: evaluate DXGI / Windows Graphics Capture and a measured capture-to-input budget.
 - Evidence gate: measured p50/p95 latency on the actual machine; documented cancellation and cleanup behavior.
-- Duplication: existing GDI `CopyFromScreen` plus lease-based frame sharing must be compared first; the known uncancellable GPU-copy issue is a prerequisite.
-- Status: parked.
+- Duplication: **MERGE CANDIDATE / superseded_by `PROP-WIN-EDGE-01`** (`wgc_capture.rs` landed in `5d2c0a90`; remaining `maelstrom_create_live` GDI→WGC cutover & resize recovery tracked in `PROP-WIN-EDGE-01`).
+- Status: superseded_by `PROP-WIN-EDGE-01` (`wgc_capture.rs` landed in `5d2c0a90`).
 
 **PROP-GAMEPAD-01 — gamepad provider**
 - Layer: action. Extends `DesktopInputActuator` / adapter action provider.
@@ -743,7 +760,15 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 | `PROP-AFFORDANCE-01` | `PROP-FNREQ-01`, `PROP-KNOWLEDGE-BIND-01`, `JobCardSpec` conditions | Relevance filter on existing requests; no second decision engine. |
 | `PROP-MENU-GRAPH-01` | `PROP-UI-TX-01`, `PROP-ADAPTER-01` extension block | Declarative graph consumed by the existing modal executor. |
 | `PROP-SETTINGS-01` | `PROP-ADAPTER-01` overrides, `calib.json`, `PROP-CAPTURE-01` | Versioned profile data; HDR/pointer-lock guards stay in the capture/actuation layers. |
-| `PROP-GLASSBOX-01` | `PROP-SUPPLY-01`, `PROP-GOV-01`, `AGENTS.md` | Mechanical profiles, dep-direction, `/// hot_path` & baseline ratchets (consolidates profile/annotation/ratchet/hotpath proposals); `PROP-SUPPLY-01` keeps license/advisory/weights scope. |
+| `PROP-GLASSBOX-01` | `PROP-SUPPLY-01`, `PROP-GOV-01`, `AGENTS.md` | Mechanical profiles, `native-policy.toml`, dep-direction, `/// hot_path` & baseline ratchets; `PROP-SUPPLY-01` folded into `PROP-GLASSBOX-01` + `PROP-GOV-01`. |
+| `PROP-AUTOFILL-RUST-01` | `PROP-AUTOFILL-01`, `PROP-KNOWLEDGE-BIND-01`, `PROP-DEMO-TRACE-BRIDGE-01` | Consolidated in C0.5: single Tier-1 Rust autofill + DB→index + trace interchange slice emitting `CandidatePatchSet`. |
+| `PROP-ONBOARD-ATTACH-01` | `PROP-UX-ONBOARD-01`, `PROP-PACKET-ONBOARD-01` | Consolidated in C0.5: `AttachPacket` backend + `OnboardingWizardState` Studio view. |
+| `PROP-WIN-EDGE-01` | `PROP-LIFECYCLE-01`, `PROP-CAPTURE-01`, `PROP-SETTINGS-01` | Consolidated in C0.5: UIPI/DPI/HDR preflight, HWND rebind, and `maelstrom_create_live` GDI→WGC cutover. |
+| `PROP-UI-TX-01` | `PROP-MENU-GRAPH-01`, `PROP-DAG-RAG-01` | Consolidated in C0.5: declarative menu-graph data consumed directly by `UiTransactionMachine`. |
+| `PROP-FNREQ-01` | `PROP-AFFORDANCE-01`, `PROP-UI-STATE-01` | Consolidated in C0.5: admissibility evaluated via `PROP-FNREQ-01` preconditions + `KnowledgeRevisionIndex`. |
+| `PROP-WATCHDOG-01` | `PROP-CALLOUT-01`, `PROP-BELIEF-01` | Consolidated in C0.5: `escalation.request` payload & entropy trigger folded into `PROP-WATCHDOG-01`. |
+| `PROP-SOAK-01` | `PROP-QOS-GOV-01`, `audit_chain.rs` | Consolidated in C0.5: `ResourceGovernor` + hash-chained session audit log verified under 4-hr soak. |
+| `PROP-GATE-SFW-01` | `PROP-VAULT-ENC-01`, `PROP-SINK-MATURE-01` | Consolidated in C0.5: opt-in mature vault/sinks parked behind `PROP-GATE-SFW-01` Tier 4 feature gates. |
 
 ## E. Parked or rejected
 
