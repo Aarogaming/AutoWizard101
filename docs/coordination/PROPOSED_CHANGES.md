@@ -97,13 +97,13 @@ Brainstorm harvest totaled **67 stable `PROP-*` IDs**. Per Rule 2 & Rule 4 above
 
 **PROP-ATTACH-01 — target identity & pinned build fingerprint for non-W101 adapters**
 - Layer: adapter / platform. Extends `crates/maelstrom-core/src/adapter_manifest.rs` (`validate_live_qualification_ready`), `crates/maelstrom-platform/src/client_probe.rs` & `games/minecraft/manifest.json`.
-- Intent: replace `game_build_fingerprint: "auto"` with a pinned executable/edition fingerprint, window predicate, SHA-256 digest, and freshness check before any live qualification (`W101` exception does not cover Minecraft).
+- Intent: replace `game_build_fingerprint: "auto"` with a pinned executable/edition fingerprint, window predicate, SHA-256 digest, and freshness check before any live qualification (`W101` exception does not cover Minecraft). Candidate crate (design note first, zero `Cargo.toml` edits yet): `pelite` `0.10.0` (zero-allocation pure-Rust PE parser for read-only executable header/version-resource fingerprinting in `client_probe.rs`/`client_preflight.rs`).
 - Evidence gate: `AdapterManifest` refuses live qualification when `game_build_fingerprint` is `"auto"` or unverified.
 - Status: implementing (`validate_live_qualification_ready` landed in `91979bbd`; Minecraft identity provider + pinned fingerprint pending).
 
 **PROP-FACTS-01 — adapter-supplied fact catalog & inherited skill resolver**
 - Layer: adapter / core. Extends `crates/maelstrom-core/src/adapter_manifest.rs` (`build_fact_definitions`, `resolve_inherited_skills`), `crates/maelstrom-platform/src/adapter_sensors.rs`, & `crates/maelstrom-platform/src/mcp_host.rs`.
-- Intent: map `inherits_skills` (`skill.locomotion.wasd3d`, `skill.hud.ocr_prompts`, `skill.hud.bar_gauges`, `skill.ui.slot_grid`) to concrete Rust providers and register adapter-supplied `provides_data` fact definitions (`vital.health_ratio`, `vital.hunger_ratio`, `hud.prompt_text`) without W101-only hardcoding.
+- Intent: map `inherits_skills` (`skill.locomotion.wasd3d`, `skill.hud.ocr_prompts`, `skill.hud.bar_gauges`, `skill.ui.slot_grid`) to concrete Rust providers and register adapter-supplied `provides_data` fact definitions (`vital.health_ratio`, `vital.hunger_ratio`, `hud.prompt_text`) without W101-only hardcoding. Candidate crate (design note / parity fixture first, zero `Cargo.toml` edits yet): `imageproc` `0.27.0` (pure-Rust ROI normalization, morphology, and thresholding in `adapter_sensors.rs`/`maelstrom-reflex`, preferred over `opencv`).
 - Evidence gate: `inspect_workspace` returns resolved skill providers and typed fact definitions; unknown skills fail closed.
 - Status: implementing (Rust core/MCP + `adapter_sensors.rs` BGRA evaluator landed in `e3e5f2a1`/`91979bbd`; live WGC frame wiring pending).
 
@@ -748,6 +748,9 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 - **Replacing `OperationScheduler`/`MaelstromDataHub` with `dora-rs` or `iceoryx2` middleware.** Parked: full IPC rewrite is unnecessary churn when `frame_ring.rs`, `MaelstromRustBridge`, and `JobDeckWire` already exist; adopt their *patterns* (golden `.drec`-style assertion replay and zero-copy ring discipline) instead.
 - **Heavy document-VLM OCR (`GLM-OCR`, `DeepSeek-OCR 2`, `olmOCR 2`, `Docling`, `Marker`) in live runtime.** Rejected for HUD crops: built for multi-column PDFs/LaTeX/handwriting and burn too much VRAM/latency; use classic `PP-OCRv5` (via Rust `ort`) + Windows OCR instead.
 - **External agent/research harnesses (`Agent S3`, `CUA`, `DeerFlow 2.0`, `deepagents`, `STORM`) as runtime backbones.** Rejected/parked: Maelstrom's `OperationScheduler` + `JobObjectGuard` + `GameInputLease` already own runtime execution; borrow only patterns (`OpenAdapt` demo-to-deck, `UFO²` hybrid UIA, `Local Deep Research` offline-only wiki prep).
+- **Generic OS I/O & screen-capture crates (`enigo` `0.6.1`, `rdev` `0.5.3`, `scrap` `0.5.0`, `screenshots` `0.8.10`).** Rejected as dependencies (API reference only): they lack Maelstrom's `GameInputLease`, hardware scan-code, `dwExtraInfo` self-exemption, focus/cursor-lock, and cleanup-verification invariants; keep our own `windows` `0.59` boundary (`WgcCaptureSession`, `WasapiLoopbackPump`, `LlHookThreadGuard`, `SafeInputActuator`).
+- **`opencv` `0.102.0` in the production runtime.** Rejected: heavy C++/clang native toolchain and hot-loop overhead; use pure-Rust `maelstrom-reflex` + `imageproc` `0.27.0` for cheap ROI preprocessing and `ort` for optional ONNX heads.
+- **`goblin` `0.10.7` and `capstone` `0.14.0` for Windows client analysis.** Rejected as redundant: on Windows, `pelite` `0.10.0` (zero-alloc pure-Rust PE) and `iced-x86` `1.22.0` (pure-Rust x86-64) avoid C bindings and cross-format bloat.
 
 ## F. Open decisions for owner / coordinator
 
@@ -761,6 +764,7 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 8. `PROP-AUTOFILL-RUST-01` is the canonical path after the Rust-canonical audit. Coordinator must assign a build slot and decide whether the Python tool remains a checked-in parity oracle or is retired after Rust parity passes.
 9. Coordinator-owned drift recorded in `docs/RUST_FIRST_AUTOFILL_DIRECTION.md` still needs separate edits: stale C#/Python framing in `PRODUCT.md`, `INDEX.md`, `ADR_MAELSTROM_INDEPENDENT.md` and `RUST-PORT-AUDIT-30.md`, the 55-vs-61 command count, advisory CI gate audit, and four unstamped commits.
 10. The universal onboard flow (`PROP-ONBOARD-ATTACH-01`) and demo interchange (`PROP-DEMO-TRACE-BRIDGE-01`) are proposals only. Decide whether they become one workstream or are folded into `PROP-ATTACH-01` and `PROP-DISTILL-01`, and confirm that no `Play` onboarding occurs without fresh owner scope.
+11. **Owner-approved Rust crate candidates (design notes / parity fixtures first; zero `Cargo.toml` edits until each slice is scheduled):** `pelite` `0.10.0` (read-only PE build fingerprinting under `PROP-ATTACH-01`), `imageproc` `0.27.0` (pure-Rust ROI normalization/morphology/thresholding under `PROP-FACTS-01`/`PROP-SENSOR-DEFAULT-01`), `iced-x86` `1.22.0` (strictly offline, read-only dev research for struct/signature verification under the W101 boundary — never in production runtime, never packet/file modification), and `candle-core` `0.11.1` (lighter pure-Rust Wave 4 alternative to `burn` under `PROP-ORGANELLE-01`, kept strictly as a bounded candidate-fact provider). Also track `egui` `0.29 → 0.37` and `egui_tiles` `0.10 → 0.18` as a separate future Studio major-version upgrade once Rust Studio UI stabilizes.
 
 ## G. Next audit
 
