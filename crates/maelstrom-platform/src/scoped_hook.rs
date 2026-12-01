@@ -77,6 +77,46 @@ impl ScopedHookTransaction {
     }
 }
 
+/// Executes an offline, in-memory `ScopedHookTransaction` install + `restore_and_verify`
+/// round-trip against `initial_memory` (zero live process contact).
+pub fn dry_run_hook_roundtrip(
+    spec: ScopedHookSpec,
+    initial_memory: &[u8],
+) -> Result<(), String> {
+    struct SliceTransport {
+        base: u64,
+        buf: Vec<u8>,
+    }
+    impl HookMemoryTransport for SliceTransport {
+        fn read_bytes(&mut self, addr: u64, len: usize) -> Result<Vec<u8>, String> {
+            let off = addr
+                .checked_sub(self.base)
+                .ok_or_else(|| "addr-below-base".to_string())? as usize;
+            self.buf
+                .get(off..off + len)
+                .map(|s| s.to_vec())
+                .ok_or_else(|| "slice-out-of-bounds".to_string())
+        }
+        fn write_bytes(&mut self, addr: u64, data: &[u8]) -> Result<(), String> {
+            let off = addr
+                .checked_sub(self.base)
+                .ok_or_else(|| "addr-below-base".to_string())? as usize;
+            let dst = self
+                .buf
+                .get_mut(off..off + data.len())
+                .ok_or_else(|| "slice-out-of-bounds".to_string())?;
+            dst.copy_from_slice(data);
+            Ok(())
+        }
+    }
+    let mut transport = SliceTransport {
+        base: spec.entry_addr,
+        buf: initial_memory.to_vec(),
+    };
+    let mut tx = ScopedHookTransaction::install(&mut transport, spec)?;
+    tx.restore_and_verify(&mut transport)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

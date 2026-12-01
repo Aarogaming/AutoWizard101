@@ -271,7 +271,7 @@ impl RustJobDeckHost {
                     "wgc-supported", "ocr-available", "ui-inspect", "preflight-exe",
                     "wasm-probe", "validate-decision-record", "combat-evaluate", "knowledge-query",
                     "w101-decode-pose", "w101-decode-zone", "w101-decode-duel", "w101-decode-registry-identity",
-                    "w101-pet-dance-exit-eval", "leaf-execute-sequence"
+                    "w101-pet-dance-exit-eval", "w101-scoped-hook-dryrun", "leaf-execute-sequence"
                 ]
             })
             .to_string(),
@@ -1194,6 +1194,35 @@ impl RustJobDeckHost {
                 let dec = maelstrom_w101::minigame_domain::evaluate_dance_game_exit(rounds_won, goal);
                 serde_json::json!({ "ok": true, "decision": format!("{dec:?}") }).to_string()
             }
+            "w101-scoped-hook-dryrun" => {
+                let name = parsed.get("name").and_then(|v| v.as_str()).unwrap_or("ReviewedHook").to_string();
+                let entry_addr = parsed.get("entry_addr").and_then(|v| v.as_u64()).unwrap_or(0x1400_1000);
+                let expected: Vec<u8> = parsed
+                    .get("expected_original_bytes")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect())
+                    .unwrap_or_default();
+                let detour: Vec<u8> = parsed
+                    .get("detour_bytes")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect())
+                    .unwrap_or_default();
+                let initial: Vec<u8> = parsed
+                    .get("initial_memory")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect())
+                    .unwrap_or_else(|| expected.clone());
+                let spec = crate::scoped_hook::ScopedHookSpec {
+                    name,
+                    entry_addr,
+                    expected_original_bytes: expected,
+                    detour_bytes: detour,
+                };
+                match crate::scoped_hook::dry_run_hook_roundtrip(spec, &initial) {
+                    Ok(()) => serde_json::json!({ "ok": true, "verified_roundtrip": true }).to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
             "w101-decode-registry-identity" => {
                 let sentinel = parsed.get("sentinel").and_then(|v| v.as_u64()).unwrap_or(0);
                 let buckets = parsed.get("buckets").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -1673,6 +1702,12 @@ mod tests {
                 && seq_resp.contains("simulated")
                 && seq_resp.contains("rejected")
         );
+
+        let hook_ok = host.handle_command(
+            r#"{"command":"w101-scoped-hook-dryrun","name":"ReviewedPlayerHook","expected_original_bytes":[242,15,16,64,88],"detour_bytes":[233,17,34,51,0]}"#,
+            227,
+        );
+        assert!(hook_ok.contains(r#""verified_roundtrip":true"#));
     }
 
     #[cfg(windows)]
