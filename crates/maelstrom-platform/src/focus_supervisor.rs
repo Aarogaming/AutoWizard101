@@ -121,6 +121,7 @@ impl HardStopHotkeyGuard {
                 PeekMessageW, MSG, PM_REMOVE, WM_HOTKEY,
             };
             let mut msg = MSG::default();
+            // SAFETY: Thread-local message queue peek for `WM_HOTKEY` only (`PM_REMOVE` drains matched hotkey).
             unsafe {
                 if PeekMessageW(&mut msg, None, WM_HOTKEY, WM_HOTKEY, PM_REMOVE).as_bool() {
                     return msg.wParam.0 as i32 == self.id;
@@ -140,6 +141,7 @@ impl Drop for HardStopHotkeyGuard {
         #[cfg(windows)]
         if self.registered {
             use windows::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey;
+            // SAFETY: Balances `RegisterHotKey(None, self.id, ...)` when `self.registered` is true.
             unsafe {
                 let _ = UnregisterHotKey(None, self.id);
             }
@@ -154,6 +156,7 @@ pub struct WindowsFocusController;
 #[cfg(windows)]
 impl WindowFocusController for WindowsFocusController {
     fn is_foreground(&self, hwnd: u64) -> bool {
+        // SAFETY: `GetForegroundWindow` is a read-only Win32 query returning the active HWND or null.
         unsafe {
             let current = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
             current.0 as usize as u64 == hwnd

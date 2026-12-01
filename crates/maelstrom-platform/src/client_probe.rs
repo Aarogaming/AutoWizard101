@@ -61,6 +61,7 @@ impl ClientProcessProbe for WindowsClientProcessProbe {
         }
         let target_hwnd = HWND(hwnd as isize as *mut std::ffi::c_void);
         let mut pid: u32 = 0;
+        // SAFETY: `pid` is a valid stack out-pointer; `hwnd != 0` was checked above.
         unsafe {
             let _ = GetWindowThreadProcessId(target_hwnd, Some(&mut pid));
         }
@@ -68,6 +69,7 @@ impl ClientProcessProbe for WindowsClientProcessProbe {
             return None;
         }
 
+        // SAFETY: Read-only process handle (`PROCESS_QUERY_INFORMATION | PROCESS_VM_READ`); closed below.
         let handle = unsafe {
             OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid).ok()?
         };
@@ -76,6 +78,8 @@ impl ClientProcessProbe for WindowsClientProcessProbe {
         let mut image_hash = String::new();
         let mut image_size: u64 = 0;
 
+        // SAFETY: `handle` is valid and owned by this function; all out-buffers have exact byte sizes
+        // matching their Win32 structs, and `CloseHandle(handle)` runs before returning.
         unsafe {
             let mut hmod = windows::Win32::Foundation::HMODULE::default();
             let mut cb_needed: u32 = 0;

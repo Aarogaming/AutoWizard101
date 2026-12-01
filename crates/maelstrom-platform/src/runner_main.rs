@@ -354,8 +354,34 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         );
         let self_exe = std::env::current_exe()
             .map_err(|e| format!("resolve current_exe: {e}"))?;
+        let mut owned_sources: Vec<(std::path::PathBuf, String)> =
+            vec![(self_exe.clone(), "bin/maelstrom-runner.exe".to_string())];
+        if let Some(exe_dir) = self_exe.parent() {
+            let preview_exe = exe_dir.join("maelstrom-rust-preview.exe");
+            if preview_exe.is_file() {
+                owned_sources.push((preview_exe, "bin/maelstrom-rust-preview.exe".to_string()));
+            }
+        }
+        let games_root = Path::new("games");
+        if games_root.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(games_root) {
+                for entry in entries.flatten() {
+                    if entry.path().is_dir() {
+                        let slug = entry.file_name().to_string_lossy().to_string();
+                        let manifest = entry.path().join("manifest.json");
+                        if manifest.is_file() {
+                            owned_sources.push((manifest, format!("games/{slug}/manifest.json")));
+                        }
+                    }
+                }
+            }
+        }
+        let refs: Vec<(&Path, &str)> = owned_sources
+            .iter()
+            .map(|(p, rel)| (p.as_path(), rel.as_str()))
+            .collect();
         let manifest = maelstrom_platform::rust_installer::stage_per_user_install(
-            &[(self_exe.as_path(), "bin/maelstrom-runner.exe")],
+            &refs,
             dir,
             env!("CARGO_PKG_VERSION"),
         )?;
