@@ -13,7 +13,39 @@ use rmcp::{
     model::{ServerCapabilities, ServerConfig},
     schemars, tool, tool_handler, tool_router, ServerHandler,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+/// Caller-bound least-privilege ceiling enforced by [`MaelstromMcpServer`] (`PROP-SEC-01`,
+/// aligned with `G-2026-02` and `Observe` / `Play` orthogonality).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpToolPrivilege {
+    /// Zero-input, zero-mutation read/inspection tools only.
+    Observe = 0,
+    /// Offline planning, dry-run simulation, and local artifact compilation (`Observe` + `Propose`).
+    Propose = 1,
+    /// Mutating / live runtime dispatch surfaces (`send_deck_pipe_command`, etc.).
+    Actuate = 2,
+}
+
+/// Returns the canonical least-privilege tier required to invoke one registered MCP tool.
+pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
+    match tool_name {
+        "send_deck_pipe_command" => McpToolPrivilege::Actuate,
+        "probe_wasm_adapter"
+        | "encode_deck"
+        | "build_knowledge_db"
+        | "plan_garden_circle"
+        | "plan_daily_circuit"
+        | "evaluate_combat_turn"
+        | "leaf_dry_run"
+        | "leaf_execute_sequence_dry_run"
+        | "w101_pet_dance_exit_eval"
+        | "w101_scoped_hook_dryrun"
+        | "w101_fishing_step" => McpToolPrivilege::Propose,
+        _ => McpToolPrivilege::Observe,
+    }
+}
 
 use crate::knowledge_db::build_knowledge_db;
 use crate::replay_index::ReplayIndexStore;
@@ -190,17 +222,13 @@ pub struct MaelstromMcpServer {
     workspaces: Vec<String>,
     games_dir: Option<PathBuf>,
     replay_db_path: Option<PathBuf>,
+    privilege_ceiling: McpToolPrivilege,
 }
 
 #[tool_router]
 impl MaelstromMcpServer {
     pub fn new(workspaces: Vec<String>) -> Self {
-        Self {
-            tool_router: Self::tool_router(),
-            workspaces,
-            games_dir: None,
-            replay_db_path: None,
-        }
+        Self::with_privilege_ceiling(workspaces, None, None, McpToolPrivilege::Propose)
     }
 
     pub fn with_paths(
@@ -208,11 +236,27 @@ impl MaelstromMcpServer {
         games_dir: Option<PathBuf>,
         replay_db_path: Option<PathBuf>,
     ) -> Self {
+        Self::with_privilege_ceiling(
+            workspaces,
+            games_dir,
+            replay_db_path,
+            McpToolPrivilege::Propose,
+        )
+    }
+
+    /// Explicit constructor-injected privilege ceiling (`Observe` / `Propose` / `Actuate`).
+    pub fn with_privilege_ceiling(
+        workspaces: Vec<String>,
+        games_dir: Option<PathBuf>,
+        replay_db_path: Option<PathBuf>,
+        privilege_ceiling: McpToolPrivilege,
+    ) -> Self {
         Self {
             tool_router: Self::tool_router(),
             workspaces,
             games_dir,
             replay_db_path,
+            privilege_ceiling,
         }
     }
 
@@ -413,27 +457,7 @@ impl MaelstromMcpServer {
         &self,
         Parameters(args): Parameters<SendDeckPipeCommandArgs>,
     ) -> String {
-        #[cfg(windows)]
-        {
-            match std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&args.pipe_name)
-                .map_err(|e| format!("open pipe {}: {e}", args.pipe_name))
-                .and_then(|mut p| {
-                    crate::deck_pipe_server::write_frame(&mut p, args.command_json.as_bytes())?;
-                    let resp = crate::deck_pipe_server::read_frame(&mut p)?;
-                    String::from_utf8(resp).map_err(|e| format!("utf8 pipe response: {e}"))
-                }) {
-                Ok(resp) => resp,
-                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = args;
-            serde_json::json!({ "ok": false, "error": "named-pipe-windows-only" }).to_string()
-        }
+        self.send_deck_pipe_command_sync(&args.pipe_name, &args.command_json)
     }
 
     #[tool(description = "Validate an adapter manifest (live fingerprint gate, skills, facts, and 3d-action keymap anomalies)")]
@@ -498,6 +522,9 @@ impl MaelstromMcpServer {
         &self,
         Parameters(args): Parameters<W101PetDanceExitArgs>,
     ) -> String {
+        if let Err(denied) = self.authorize_tool("w101_pet_dance_exit_eval") {
+            return denied;
+        }
         let goal = if args
             .goal
             .as_deref()
@@ -516,6 +543,9 @@ impl MaelstromMcpServer {
         &self,
         Parameters(args): Parameters<W101ScopedHookDryrunArgs>,
     ) -> String {
+        if let Err(denied) = self.authorize_tool("w101_scoped_hook_dryrun") {
+            return denied;
+        }
         let initial = args.expected_original_bytes.clone();
         let spec = crate::scoped_hook::ScopedHookSpec {
             name: args.name,
@@ -545,6 +575,9 @@ impl MaelstromMcpServer {
 
     #[tool(description = "Evaluate one Wizard101 FishingSessionOrchestrator tick under DispatchSupervisor")]
     async fn w101_fishing_step(&self, Parameters(args): Parameters<W101FishingStepArgs>) -> String {
+        if let Err(denied) = self.authorize_tool("w101_fishing_step") {
+            return denied;
+        }
         let max_energy = args.max_energy.unwrap_or(100);
         let verified = args.verified.unwrap_or(false);
         let mut orch = maelstrom_w101::fishing_session_orchestrator::FishingSessionOrchestrator::new(
@@ -648,6 +681,9 @@ impl MaelstromMcpServer {
         &self,
         Parameters(args): Parameters<LeafSequenceDryRunArgs>,
     ) -> String {
+        if let Err(denied) = self.authorize_tool("leaf_execute_sequence_dry_run") {
+            return denied;
+        }
         let manifest = match self.read_workspace_manifest(&args.slug) {
             Ok(m) => m,
             Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
@@ -683,18 +719,82 @@ impl MaelstromMcpServer {
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
     async fn system_introspect(&self) -> String {
+        let catalog = self.tool_privilege_catalog();
         serde_json::json!({
             "host": "maelstrom-platform",
             "bus": "rmcp-native",
             "workspace_count": self.discover_workspaces().len(),
             "replay_index_bound": self.replay_db_path.is_some(),
             "wasm_sandbox_available": true,
+            "privilege_ceiling": self.privilege_ceiling,
+            "tool_count": catalog.len(),
         })
         .to_string()
     }
 }
 
 impl MaelstromMcpServer {
+    pub fn privilege_ceiling(&self) -> McpToolPrivilege {
+        self.privilege_ceiling
+    }
+
+    /// Fails closed when a tool's required [`McpToolPrivilege`] exceeds this server's
+    /// constructor-injected ceiling.
+    pub fn authorize_tool(&self, tool_name: &str) -> Result<(), String> {
+        let required = tool_privilege(tool_name);
+        if required > self.privilege_ceiling {
+            return Err(serde_json::json!({
+                "ok": false,
+                "error": "privilege_denied",
+                "tool": tool_name,
+                "required": required,
+                "ceiling": self.privilege_ceiling,
+            })
+            .to_string());
+        }
+        Ok(())
+    }
+
+    /// Returns `(tool_name, required_privilege, permitted_under_ceiling)` for every registered tool.
+    pub fn tool_privilege_catalog(&self) -> Vec<(String, McpToolPrivilege, bool)> {
+        self.tool_router
+            .list_all()
+            .into_iter()
+            .map(|t| {
+                let name = t.name.to_string();
+                let req = tool_privilege(&name);
+                let allowed = req <= self.privilege_ceiling;
+                (name, req, allowed)
+            })
+            .collect()
+    }
+
+    pub fn send_deck_pipe_command_sync(&self, pipe_name: &str, command_json: &str) -> String {
+        if let Err(denied) = self.authorize_tool("send_deck_pipe_command") {
+            return denied;
+        }
+        #[cfg(windows)]
+        {
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(pipe_name)
+                .map_err(|e| format!("open pipe {pipe_name}: {e}"))
+                .and_then(|mut p| {
+                    crate::deck_pipe_server::write_frame(&mut p, command_json.as_bytes())?;
+                    let resp = crate::deck_pipe_server::read_frame(&mut p)?;
+                    String::from_utf8(resp).map_err(|e| format!("utf8 pipe response: {e}"))
+                }) {
+                Ok(resp) => resp,
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (pipe_name, command_json);
+            serde_json::json!({ "ok": false, "error": "named-pipe-windows-only" }).to_string()
+        }
+    }
     pub fn discover_workspaces(&self) -> Vec<String> {
         let mut list = self.workspaces.clone();
         if let Some(dir) = &self.games_dir {
@@ -756,6 +856,9 @@ impl MaelstromMcpServer {
     }
 
     pub fn leaf_dry_run_sync(&self, slug: &str, action_id: &str) -> String {
+        if let Err(denied) = self.authorize_tool("leaf_dry_run") {
+            return denied;
+        }
         let manifest = match self.read_workspace_manifest(slug) {
             Ok(m) => m,
             Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
@@ -812,6 +915,9 @@ impl MaelstromMcpServer {
     }
 
     pub fn probe_wasm_adapter_sync(&self, wat_source: &str, arg: i32, fuel_budget: u64) -> String {
+        if let Err(denied) = self.authorize_tool("probe_wasm_adapter") {
+            return denied;
+        }
         let host = match WasmAdapterHost::new(fuel_budget) {
             Ok(host) => host,
             Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
@@ -829,6 +935,7 @@ impl MaelstromMcpServer {
                 "decision_id": rec.decision_id,
                 "game_id": rec.game_id,
                 "candidates": rec.candidates.len(),
+                "evidence_chain_complete": rec.evidence_chain.as_ref().is_some_and(|c| c.is_complete()),
             })
             .to_string(),
             Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
@@ -836,6 +943,9 @@ impl MaelstromMcpServer {
     }
 
     pub fn encode_deck_sync(&self, def: DeckDefinition) -> String {
+        if let Err(denied) = self.authorize_tool("encode_deck") {
+            return denied;
+        }
         match DeckEncoder::encode(&def) {
             Ok(encoded) => serde_json::json!({ "ok": true, "encoded": encoded }).to_string(),
             Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
@@ -860,6 +970,9 @@ impl MaelstromMcpServer {
         output_path: &std::path::Path,
         schema_path: &std::path::Path,
     ) -> String {
+        if let Err(denied) = self.authorize_tool("build_knowledge_db") {
+            return denied;
+        }
         match build_knowledge_db(output_path, schema_path) {
             Ok(summary) => serde_json::json!({ "ok": true, "summary": summary }).to_string(),
             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
@@ -880,6 +993,9 @@ impl MaelstromMcpServer {
     }
 
     pub fn plan_garden_circle_sync(&self, request_json: &str) -> String {
+        if let Err(denied) = self.authorize_tool("plan_garden_circle") {
+            return denied;
+        }
         use maelstrom_w101::garden_circle_builder::{
             build_garden_circle_plan, GardenCirclePlanRequest,
         };
@@ -893,6 +1009,9 @@ impl MaelstromMcpServer {
     }
 
     pub fn plan_daily_circuit_sync(&self, request_json: &str) -> String {
+        if let Err(denied) = self.authorize_tool("plan_daily_circuit") {
+            return denied;
+        }
         use maelstrom_w101::daily_circuit_orchestrator::{
             DailyCircuitOrchestrator, DailyCircuitRequest,
         };
@@ -906,6 +1025,9 @@ impl MaelstromMcpServer {
     }
 
     pub fn evaluate_combat_turn_sync(&self, args: &EvaluateCombatTurnArgs) -> String {
+        if let Err(denied) = self.authorize_tool("evaluate_combat_turn") {
+            return denied;
+        }
         use maelstrom_w101::combat_turn_evaluator::{
             CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState, MagicSchool,
             SpellCardType,
@@ -1053,5 +1175,49 @@ mod tests {
         let loop_wat = r#"(module (func (export "evaluate_tick") (param i32) (result i32) (loop $l br $l) i32.const 0))"#;
         let trap_res = server.probe_wasm_adapter_sync(loop_wat, 1, 1_000);
         assert!(trap_res.contains("\"ok\":false") && trap_res.contains("trap"));
+    }
+
+    #[test]
+    fn mcp_least_privilege_ceiling_enforces_observe_propose_actuate() {
+        // Default Propose ceiling allows read + dry-run tools, rejects Actuate pipe dispatch.
+        let propose = MaelstromMcpServer::new(vec![]);
+        assert_eq!(propose.privilege_ceiling(), McpToolPrivilege::Propose);
+        let pipe_denied = propose.send_deck_pipe_command_sync(r"\\.\pipe\none", "{}");
+        assert!(pipe_denied.contains("privilege_denied"));
+
+        // Strict Observe ceiling rejects both Propose and Actuate tools while allowing Observe.
+        let observe = MaelstromMcpServer::with_privilege_ceiling(
+            vec!["w101".into()],
+            None,
+            None,
+            McpToolPrivilege::Observe,
+        );
+        assert!(observe.leaf_dry_run_sync("w101", "MoveForward").contains("privilege_denied"));
+        assert!(observe.probe_wasm_adapter_sync("", 0, 10).contains("privilege_denied"));
+        assert_eq!(observe.discover_workspaces(), vec!["w101"]);
+
+        let catalog = observe.tool_privilege_catalog();
+        assert_eq!(catalog.len(), 31);
+        assert_eq!(
+            catalog
+                .iter()
+                .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
+                .count(),
+            19
+        );
+        assert_eq!(
+            catalog
+                .iter()
+                .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
+                .count(),
+            11
+        );
+        assert_eq!(
+            catalog
+                .iter()
+                .filter(|(_, p, allowed)| *p == McpToolPrivilege::Actuate && !*allowed)
+                .count(),
+            1
+        );
     }
 }

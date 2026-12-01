@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use maelstrom_core::decision_record::EvidenceChain;
 use maelstrom_core::repro_bundle::{EpisodeOutcome, EpisodeProvenanceHeader};
 use rusqlite::{params, Connection};
 
@@ -17,6 +18,13 @@ pub struct ReplayIndexRow {
     pub outcome: String,
     pub ach_hypothesis: Option<String>,
     pub pinned_golden: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvidenceLinkRow {
+    pub decision_id: String,
+    pub workspace_slug: String,
+    pub chain: EvidenceChain,
 }
 
 impl ReplayIndexStore {
@@ -39,7 +47,19 @@ impl ReplayIndexStore {
                 pinned_golden INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_episodes_ws_hyp
-                ON episodes(workspace_slug, ach_hypothesis);",
+                ON episodes(workspace_slug, ach_hypothesis);
+            CREATE TABLE IF NOT EXISTS evidence_links (
+                decision_id TEXT PRIMARY KEY,
+                workspace_slug TEXT NOT NULL,
+                observation_id TEXT NOT NULL,
+                fact_revision INTEGER NOT NULL,
+                proposal_id TEXT NOT NULL,
+                receipt_id TEXT NOT NULL,
+                outcome_id TEXT,
+                trace_id TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_evidence_ws_obs
+                ON evidence_links(workspace_slug, observation_id);",
         )
         .map_err(|e| format!("sqlite schema: {e}"))?;
         Ok(Self { conn })
@@ -117,6 +137,82 @@ impl ReplayIndexStore {
         }
         Ok(out)
     }
+
+    pub fn upsert_evidence_chain(
+        &self,
+        workspace_slug: &str,
+        decision_id: &str,
+        chain: &EvidenceChain,
+    ) -> Result<(), String> {
+        if !chain.is_complete() || decision_id.trim().is_empty() {
+            return Err("incomplete EvidenceChain cannot be persisted".to_string());
+        }
+        self.conn
+            .execute(
+                "INSERT INTO evidence_links (
+                    decision_id, workspace_slug, observation_id, fact_revision,
+                    proposal_id, receipt_id, outcome_id, trace_id
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                ON CONFLICT(decision_id) DO UPDATE SET
+                    observation_id = excluded.observation_id,
+                    fact_revision = excluded.fact_revision,
+                    proposal_id = excluded.proposal_id,
+                    receipt_id = excluded.receipt_id,
+                    outcome_id = excluded.outcome_id,
+                    trace_id = excluded.trace_id",
+                params![
+                    decision_id,
+                    workspace_slug,
+                    chain.observation_id,
+                    chain.fact_revision as i64,
+                    chain.proposal_id,
+                    chain.receipt_id,
+                    chain.outcome_id,
+                    chain.trace_id,
+                ],
+            )
+            .map_err(|e| format!("sqlite evidence upsert: {e}"))?;
+        Ok(())
+    }
+
+    pub fn query_evidence_chain(
+        &self,
+        workspace_slug: &str,
+        decision_id: Option<&str>,
+    ) -> Result<Vec<EvidenceLinkRow>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT decision_id, workspace_slug, observation_id, fact_revision,
+                        proposal_id, receipt_id, outcome_id, trace_id
+                 FROM evidence_links
+                 WHERE workspace_slug = ?1
+                   AND (?2 IS NULL OR decision_id = ?2)
+                 ORDER BY fact_revision DESC, decision_id ASC",
+            )
+            .map_err(|e| format!("sqlite evidence prepare: {e}"))?;
+        let rows = stmt
+            .query_map(params![workspace_slug, decision_id], |row| {
+                Ok(EvidenceLinkRow {
+                    decision_id: row.get(0)?,
+                    workspace_slug: row.get(1)?,
+                    chain: EvidenceChain {
+                        observation_id: row.get(2)?,
+                        fact_revision: row.get::<_, i64>(3)?.max(0) as u64,
+                        proposal_id: row.get(4)?,
+                        receipt_id: row.get(5)?,
+                        outcome_id: row.get(6)?,
+                        trace_id: row.get(7)?,
+                    },
+                })
+            })
+            .map_err(|e| format!("sqlite evidence query: {e}"))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| format!("sqlite evidence row: {e}"))?);
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]
@@ -151,5 +247,22 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].episode_id, "ep_1");
         assert!(hits[0].pinned_golden);
+
+        let chain = EvidenceChain {
+            observation_id: "obs-1".into(),
+            fact_revision: 7,
+            proposal_id: "prop-1".into(),
+            receipt_id: "rcpt-1".into(),
+            outcome_id: Some("out-1".into()),
+            trace_id: Some("trace-abc".into()),
+        };
+        store
+            .upsert_evidence_chain("minecraft", "dec-1", &chain)
+            .expect("upsert evidence");
+        let links = store
+            .query_evidence_chain("minecraft", Some("dec-1"))
+            .expect("query evidence");
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].chain, chain);
     }
 }

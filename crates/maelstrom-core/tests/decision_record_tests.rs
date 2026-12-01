@@ -1,5 +1,6 @@
 use maelstrom_core::decision_record::{
-    CandidateActionFeatures, DecisionOutcomeRecord, DecisionRecord, FeatureValue, OutcomeLabel,
+    CandidateActionFeatures, DecisionOutcomeRecord, DecisionRecord, EvidenceChain, FeatureValue,
+    OutcomeLabel,
 };
 use maelstrom_core::knowledge_index::{
     KnowledgeEntityRecord, KnowledgeRelationshipRecord, KnowledgeRevisionIndex,
@@ -84,6 +85,14 @@ fn test_decision_record_eligibility_separation_unknowns_and_counterfactual_repla
             succeeded: Some(true),
             summary: "Survived first-action hit and healed".into(),
         }),
+        evidence_chain: Some(EvidenceChain {
+            observation_id: "obs-42".into(),
+            fact_revision: 42,
+            proposal_id: "prop-42".into(),
+            receipt_id: "rcpt-42".into(),
+            outcome_id: Some("out-42".into()),
+            trace_id: Some("0123456789abcdef0123456789abcdef".into()),
+        }),
     };
 
     // Counterfactual replay with survival-weighted policy flips choice to Power Link
@@ -103,7 +112,7 @@ fn test_decision_record_eligibility_separation_unknowns_and_counterfactual_repla
     );
     assert_eq!(diff.unknown_feature_count, 0);
 
-    // JSON round-trip preserves override and verified outcome label
+    // JSON round-trip preserves override, verified outcome label, and optional EvidenceChain
     let json = serde_json::to_string(&record).expect("serialize");
     let decoded: DecisionRecord = serde_json::from_str(&json).expect("deserialize");
     assert!(decoded.was_user_override);
@@ -111,6 +120,17 @@ fn test_decision_record_eligibility_separation_unknowns_and_counterfactual_repla
         decoded.outcome.unwrap().label,
         OutcomeLabel::ObservedVerified
     );
+    assert!(decoded
+        .evidence_chain
+        .as_ref()
+        .is_some_and(EvidenceChain::is_complete));
+
+    // Legacy payloads omitting `evidence_chain` remain valid under deny_unknown_fields.
+    let mut legacy_val: serde_json::Value = serde_json::from_str(&json).expect("value");
+    legacy_val.as_object_mut().unwrap().remove("evidence_chain");
+    let legacy_decoded: DecisionRecord =
+        serde_json::from_value(legacy_val).expect("legacy deserialize");
+    assert!(legacy_decoded.evidence_chain.is_none());
 }
 
 #[test]
@@ -205,6 +225,7 @@ fn test_twoface_tuning_replayed_against_untouched_night_orb_holdout_and_indexed_
             succeeded: Some(true),
             summary: "Twoface 850HP survival".into(),
         }),
+        evidence_chain: None,
     };
     assert!(twoface_850.replay_with_weights(&survival_weights).changed);
 
@@ -241,6 +262,7 @@ fn test_twoface_tuning_replayed_against_untouched_night_orb_holdout_and_indexed_
                 succeeded: None,
                 summary: "Untouched holdout".into(),
             }),
+            evidence_chain: None,
         },
         // Pressured HP -> flips cleanly to survival-preserving heal
         DecisionRecord {
@@ -268,6 +290,7 @@ fn test_twoface_tuning_replayed_against_untouched_night_orb_holdout_and_indexed_
             actual_action_id: None,
             was_user_override: false,
             outcome: None,
+            evidence_chain: None,
         },
     ];
 

@@ -51,6 +51,66 @@ impl DataBorrow {
     }
 }
 
+/// Per-tick fact/ROI acquisition cap (`PROP-FACTS-01` context budget).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContextBudget {
+    pub max_facts_per_tick: usize,
+    pub max_roi_reads_per_tick: usize,
+    pub max_staleness_ms: f64,
+    pub require_provenance: bool,
+}
+
+impl Default for ContextBudget {
+    fn default() -> Self {
+        Self {
+            // Threshold rationale: cap borrowed fact keys per 60 Hz frame to bound decision latency.
+            max_facts_per_tick: 64,
+            // Threshold rationale: foveated capture inspects only the active ROIs per tick.
+            max_roi_reads_per_tick: 8,
+            max_staleness_ms: TierClockConfig::default().max_staleness_ms,
+            require_provenance: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextBudgetViolation {
+    FactsExceeded { requested: usize, limit: usize },
+    RoiReadsExceeded { requested: usize, limit: usize },
+    StaleObservation,
+    MissingProvenance,
+}
+
+impl ContextBudget {
+    pub fn validate_request(
+        &self,
+        fact_count: usize,
+        roi_reads: usize,
+        age_ms: f64,
+        has_provenance: bool,
+    ) -> Result<(), ContextBudgetViolation> {
+        if fact_count > self.max_facts_per_tick {
+            return Err(ContextBudgetViolation::FactsExceeded {
+                requested: fact_count,
+                limit: self.max_facts_per_tick,
+            });
+        }
+        if roi_reads > self.max_roi_reads_per_tick {
+            return Err(ContextBudgetViolation::RoiReadsExceeded {
+                requested: roi_reads,
+                limit: self.max_roi_reads_per_tick,
+            });
+        }
+        if !age_ms.is_finite() || age_ms < 0.0 || age_ms > self.max_staleness_ms {
+            return Err(ContextBudgetViolation::StaleObservation);
+        }
+        if self.require_provenance && !has_provenance {
+            return Err(ContextBudgetViolation::MissingProvenance);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct MaelstromDataHub {
     clock: TierClockConfig,
@@ -176,5 +236,33 @@ mod tests {
         assert!(!full.energy_regen_monitor_active);
         let used = hub.update_energy_percent(Some(85.0), 700.0);
         assert!(used.energy_regen_monitor_active);
+    }
+
+    #[test]
+    fn context_budget_enforces_caps_freshness_and_provenance() {
+        let budget = ContextBudget::default();
+        assert!(budget.validate_request(16, 4, 250.0, true).is_ok());
+        assert_eq!(
+            budget.validate_request(128, 4, 250.0, true),
+            Err(ContextBudgetViolation::FactsExceeded {
+                requested: 128,
+                limit: 64
+            })
+        );
+        assert_eq!(
+            budget.validate_request(8, 12, 250.0, true),
+            Err(ContextBudgetViolation::RoiReadsExceeded {
+                requested: 12,
+                limit: 8
+            })
+        );
+        assert_eq!(
+            budget.validate_request(8, 2, 10_000.0, true),
+            Err(ContextBudgetViolation::StaleObservation)
+        );
+        assert_eq!(
+            budget.validate_request(8, 2, 250.0, false),
+            Err(ContextBudgetViolation::MissingProvenance)
+        );
     }
 }

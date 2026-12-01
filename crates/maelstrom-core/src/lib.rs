@@ -53,6 +53,7 @@ pub mod primitives;
 pub mod privacy_gate;
 pub mod repro_bundle;
 pub mod routine_graph;
+pub mod rubric_frame;
 pub mod safety_veto;
 pub mod signal_cv;
 pub mod state_hash;
@@ -84,8 +85,9 @@ pub use adapter_manifest::{
 };
 pub use decision_record::{
     CandidateActionFeatures, CounterfactualReplayDiff, DecisionOutcomeRecord, DecisionRecord,
-    FeatureValue, OutcomeLabel,
+    EvidenceChain, FeatureValue, OutcomeLabel,
 };
+pub use rubric_frame::TickRubricFrame;
 pub use knowledge_index::{
     KnowledgeEntityRecord, KnowledgeRelationshipRecord, KnowledgeRevisionIndex,
 };
