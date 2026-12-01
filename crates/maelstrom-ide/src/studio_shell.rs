@@ -458,6 +458,11 @@ impl StudioShellState {
             if ui.button("W101 Garden Status").clicked() {
                 self.dispatch_pipe_action(r#"{"command":"w101-gardening-status"}"#);
             }
+            if ui.button("W101 Fishing Step").clicked() {
+                self.dispatch_pipe_action(
+                    r#"{"command":"w101-fishing-step","current_energy":50,"max_energy":100,"verified":true}"#,
+                );
+            }
             if let Some(ref resp) = self.last_pipe_response {
                 ui.label(resp);
             }

@@ -135,6 +135,28 @@ pub struct EvaluateAdapterSensorsArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct W101FishingStepArgs {
+    pub current_energy: u32,
+    pub max_energy: Option<u32>,
+    pub verified: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct W101MemoryDecodeArgs {
+    pub addr: u64,
+    pub pid: Option<u32>,
+    pub base_addr: Option<u64>,
+    pub memory_bytes: Option<Vec<u8>>,
+    pub expected_duel_id: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct LeafSequenceDryRunArgs {
+    pub slug: String,
+    pub actions: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ProbeWasmAdapterArgs {
     pub wat_source: String,
     pub arg: i32,
@@ -521,6 +543,144 @@ impl MaelstromMcpServer {
         .to_string()
     }
 
+    #[tool(description = "Evaluate one Wizard101 FishingSessionOrchestrator tick under DispatchSupervisor")]
+    async fn w101_fishing_step(&self, Parameters(args): Parameters<W101FishingStepArgs>) -> String {
+        let max_energy = args.max_energy.unwrap_or(100);
+        let verified = args.verified.unwrap_or(false);
+        let mut orch = maelstrom_w101::fishing_session_orchestrator::FishingSessionOrchestrator::new(
+            maelstrom_w101::fishing_session_orchestrator::FishingOrchestratorConfig::default(),
+            args.current_energy,
+            max_energy,
+        );
+        orch.start(0.0);
+        let sup = maelstrom_core::dispatch_supervisor::DispatchSupervisor::new(
+            maelstrom_core::dispatch_supervisor::OperatingMode::Normal,
+        );
+        let step = orch.step(0.0, args.current_energy, None, None, false, &sup, verified);
+        serde_json::json!({
+            "ok": true,
+            "phase": format!("{:?}", orch.phase()),
+            "events_emitted": step.events.len(),
+        })
+        .to_string()
+    }
+
+    #[tool(description = "Decode Wizard101 ActorBody pose via Win32ReadOnlyMemoryReader or SparseMockMemory")]
+    async fn w101_decode_pose(&self, Parameters(args): Parameters<W101MemoryDecodeArgs>) -> String {
+        if let Some(bytes) = args.memory_bytes.as_deref() {
+            let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
+            mock.write_bytes(args.base_addr.unwrap_or(args.addr), bytes);
+            match maelstrom_w101::memory_decoders::decode_actor_pose(&mut mock, args.addr) {
+                Ok(p) => serde_json::json!({ "ok": true, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        } else {
+            #[cfg(windows)]
+            {
+                match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(args.pid.unwrap_or(0))
+                    .and_then(|mut r| maelstrom_w101::memory_decoders::decode_actor_pose(&mut r, args.addr))
+                {
+                    Ok(p) => serde_json::json!({ "ok": true, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw }).to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+            }
+        }
+    }
+
+    #[tool(description = "Decode Wizard101 ClientZone path via Win32ReadOnlyMemoryReader or SparseMockMemory")]
+    async fn w101_decode_zone(&self, Parameters(args): Parameters<W101MemoryDecodeArgs>) -> String {
+        if let Some(bytes) = args.memory_bytes.as_deref() {
+            let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
+            mock.write_bytes(args.base_addr.unwrap_or(args.addr), bytes);
+            match maelstrom_w101::memory_decoders::decode_client_zone(&mut mock, args.addr) {
+                Ok(z) => serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        } else {
+            #[cfg(windows)]
+            {
+                match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(args.pid.unwrap_or(0))
+                    .and_then(|mut r| maelstrom_w101::memory_decoders::decode_client_zone(&mut r, args.addr))
+                {
+                    Ok(z) => serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+            }
+        }
+    }
+
+    #[tool(description = "Decode Wizard101 Duel struct via Win32ReadOnlyMemoryReader or SparseMockMemory")]
+    async fn w101_decode_duel(&self, Parameters(args): Parameters<W101MemoryDecodeArgs>) -> String {
+        if let Some(bytes) = args.memory_bytes.as_deref() {
+            let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
+            mock.write_bytes(args.base_addr.unwrap_or(args.addr), bytes);
+            match maelstrom_w101::memory_decoders::decode_duel_struct(&mut mock, args.addr, args.expected_duel_id) {
+                Ok(d) => serde_json::json!({ "ok": true, "duel_id": d.duel_id, "round": d.round_number, "phase": format!("{:?}", d.phase), "participants": d.participant_owner_ids.len() }).to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        } else {
+            #[cfg(windows)]
+            {
+                match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(args.pid.unwrap_or(0))
+                    .and_then(|mut r| maelstrom_w101::memory_decoders::decode_duel_struct(&mut r, args.addr, args.expected_duel_id))
+                {
+                    Ok(d) => serde_json::json!({ "ok": true, "duel_id": d.duel_id, "round": d.round_number, "phase": format!("{:?}", d.phase), "participants": d.participant_owner_ids.len() }).to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+            }
+        }
+    }
+
+    #[tool(description = "Simulate an ordered sequence of GlassBox leaf intents via MockRawBackend (zero OS input)")]
+    async fn leaf_execute_sequence_dry_run(
+        &self,
+        Parameters(args): Parameters<LeafSequenceDryRunArgs>,
+    ) -> String {
+        let manifest = match self.read_workspace_manifest(&args.slug) {
+            Ok(m) => m,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+        let steps: Vec<crate::leaf_executor::LeafStep<'_>> = args
+            .actions
+            .iter()
+            .map(|a| crate::leaf_executor::LeafStep {
+                intent: crate::leaf_executor::LeafIntent::ManifestAction {
+                    action_id: a.as_str(),
+                },
+                postcondition: None,
+            })
+            .collect();
+        let mock = std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
+        let act = crate::safe_input_actuator::FailSafeInputActuator::new_with_backend(
+            mock,
+            crate::safe_input_actuator::SafeActuatorConfig::default(),
+        );
+        let lease = maelstrom_core::capability_token::InputLeaseToken::acquire(
+            1,
+            "mcp-seq-dry-run",
+            0,
+            5_000,
+        );
+        let ll = crate::ll_input_hooks::LlHookSharedState::new(0);
+        let empty = std::collections::BTreeMap::new();
+        let receipts = crate::leaf_executor::execute_verified_leaf_sequence(
+            &manifest, &steps, 1, &lease, &ll, &act, &empty, &empty, true, 1,
+        );
+        serde_json::json!({ "ok": true, "dry_run": true, "receipts": receipts }).to_string()
+    }
+
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
     async fn system_introspect(&self) -> String {
         serde_json::json!({
@@ -852,7 +1012,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 26);
+        assert_eq!(server.tool_router.list_all().len(), 31);
 
         let dry_receipt = server.leaf_dry_run_sync("minecraft", "MoveForward");
         assert!(dry_receipt.contains("rejected"));
