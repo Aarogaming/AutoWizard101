@@ -2212,198 +2212,219 @@ impl RustJobDeckHost {
                 })
                 .to_string()
             }
-            "card-stack-step" => {
-                use maelstrom_core::card_stack::{ActionCardSpec, GoalIntent, StackObservation};
-                let human_confirmed = parsed
-                    .get("human_confirmed")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                if parsed
-                    .get("refill_budget")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false)
-                {
-                    self.card_stack.refill_pip_budget();
-                }
-                if let Some(goal_val) = parsed.get("set_goal") {
-                    if let Ok(goal) = serde_json::from_value::<GoalIntent>(goal_val.clone()) {
-                        self.card_stack.set_goal(goal);
-                    }
-                }
-                if let Some(push_val) = parsed.get("push_card") {
-                    let card: ActionCardSpec = match serde_json::from_value(push_val.clone()) {
-                        Ok(c) => c,
-                        Err(e) => {
-                            return serde_json::json!({
-                                "ok": false,
-                                "error": format!("invalid ActionCardSpec: {e}")
-                            })
-                            .to_string()
-                        }
-                    };
-                    if let Err(err) = self.card_stack.push_card(card, human_confirmed) {
-                        return serde_json::json!({ "ok": false, "push_error": err }).to_string();
-                    }
-                }
-                let obs = StackObservation {
-                    ro_truth_bits: parsed
-                        .get("ro_truth_bits")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(0),
-                    observed_anchor_hash: parsed
-                        .get("observed_anchor_hash")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(0),
-                    postcondition_delta_mask: parsed
-                        .get("postcondition_delta_mask")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(0),
-                    delta_proper_ms: parsed
-                        .get("delta_proper_ms")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(16) as u32,
-                    human_confirmed,
-                };
-                let outcome = self.card_stack.step_top(obs);
-                serde_json::json!({
-                    "ok": true,
-                    "depth": self.card_stack.depth(),
-                    "remaining_pip_budget_ms": self.card_stack.remaining_pip_budget_ms(),
-                    "goal": self.card_stack.goal(),
-                    "outcome": outcome,
-                })
-                .to_string()
-            }
-            "hdc-som-classify" => {
-                use maelstrom_core::multi_radix_frame::{
-                    compute_jump_flood_sdf_64x64, sdf_escape_vector, SdfCell, TernaryBitPlane64x64,
-                    Trit, GRID_CELLS,
-                };
-                use maelstrom_core::ternary_hdc::encode_multimodal_frame;
-                let win_sig = parsed
-                    .get("window_signature")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0);
-                let audio_sig = parsed
-                    .get("audio_cue_hash")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0);
-                let act_sig = parsed
-                    .get("last_action_hash")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0);
-                let mut base_plane = TernaryBitPlane64x64::new();
-                if let Some(hazards) = parsed.get("hazard_cells").and_then(|v| v.as_array()) {
-                    for h in hazards {
-                        let gx = h.get("gx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                        let gy = h.get("gy").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                        base_plane.set(gx, gy, Trit::Neg);
-                    }
-                }
-                if let Some(targets) = parsed.get("target_cells").and_then(|v| v.as_array()) {
-                    for t in targets {
-                        let gx = t.get("gx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                        let gy = t.get("gy").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                        base_plane.set(gx, gy, Trit::Pos);
-                    }
-                }
-                if let Some(click) = parsed.get("stamp_click") {
-                    let gx = click.get("gx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                    let gy = click.get("gy").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                    let ticks = click.get("ticks").and_then(|v| v.as_u64()).unwrap_or(3) as u8;
-                    self.ca_grid.stamp_click_refractory(gx, gy, ticks);
-                }
-                self.ca_grid.step_3x3_ca(&base_plane);
-                let mut sdf = [SdfCell::unseeded(); GRID_CELLS];
-                let hazard_seeds =
-                    compute_jump_flood_sdf_64x64(&self.ca_grid.affordance_plane, &mut sdf);
-                let qx = parsed.get("query_gx").and_then(|v| v.as_u64()).unwrap_or(32) as usize;
-                let qy = parsed.get("query_gy").and_then(|v| v.as_u64()).unwrap_or(32) as usize;
-                let (dist_sq, esc_dx, esc_dy) = sdf_escape_vector(&sdf, qx, qy);
-
-                let hv = encode_multimodal_frame(
-                    win_sig,
-                    &self.ca_grid.affordance_plane,
-                    audio_sig,
-                    act_sig,
-                );
-                if let (Some(node), Some(deck_id)) = (
-                    parsed.get("pin_node").and_then(|v| v.as_u64()),
-                    parsed.get("pin_deck_id").and_then(|v| v.as_str()),
-                ) {
-                    let _ = self.ternary_som.pin_one_shot_prototype(node as usize, hv, deck_id);
-                }
-                let min_cos = parsed
-                    .get("min_cosine_permille")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(600) as i32;
-                let verdict = self.ternary_som.classify_screen(&hv, min_cos);
-                let freq = self.cms_sketch.observe(win_sig ^ act_sig);
-                serde_json::json!({
-                    "ok": true,
-                    "verdict": verdict,
-                    "cms_frequency_upper_bound": freq,
-                    "hazard_seeds": hazard_seeds,
-                    "sdf_escape": { "dist_sq": dist_sq, "dx": esc_dx, "dy": esc_dy },
-                })
-                .to_string()
-            }
-            "differential-lineage-eval" => {
-                use maelstrom_core::differential_lineage::{
-                    FactPredicateRule, HypotheticalFactDelta,
-                };
-                if let Some(rules) = parsed.get("register_rules").and_then(|v| v.as_array()) {
-                    for r in rules {
-                        if let Ok(rule) = serde_json::from_value::<FactPredicateRule>(r.clone()) {
-                            self.diff_lineage.register_rule(rule);
-                        }
-                    }
-                }
-                let mut flipped = Vec::new();
-                if let Some(facts) = parsed.get("upsert_facts").and_then(|v| v.as_array()) {
-                    for f in facts {
-                        let ts = f
-                            .get("revision_ts_ms")
-                            .and_then(|v| v.as_u64())
-                            .unwrap_or(now_ms);
-                        let obs_id = f
-                            .get("observation_id")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("obs");
-                        let key = f.get("fact_key").and_then(|v| v.as_str()).unwrap_or("");
-                        let val = f.get("value_q16").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                        if !key.is_empty() {
-                            flipped.extend(self.diff_lineage.upsert_fact(ts, obs_id, key, val));
-                        }
-                    }
-                }
-                let counterfactual = parsed
-                    .get("counterfactual_deltas")
-                    .and_then(|v| serde_json::from_value::<Vec<HypotheticalFactDelta>>(v.clone()).ok())
-                    .map(|deltas| self.diff_lineage.evaluate_counterfactual(&deltas));
-                let attribution = parsed
-                    .get("trace_rule_id")
-                    .and_then(|v| v.as_str())
-                    .and_then(|rid| {
-                        let before = parsed
-                            .get("at_or_before_ms")
-                            .and_then(|v| v.as_u64())
-                            .unwrap_or(now_ms);
-                        self.diff_lineage
-                            .trace_rule_flip_at_or_before(rid, before)
-                            .cloned()
-                    });
-                serde_json::json!({
-                    "ok": true,
-                    "flipped_rules": flipped,
-                    "counterfactual": counterfactual,
-                    "attribution": attribution,
-                    "delta_log_len": self.diff_lineage.delta_log_len(),
-                })
-                .to_string()
-            }
+            "card-stack-step" => self.handle_card_stack_step(&parsed),
+            "hdc-som-classify" => self.handle_hdc_som_classify(&parsed),
+            "differential-lineage-eval" => self.handle_differential_lineage_eval(&parsed, now_ms),
             _ => route_deck_command(request_json),
         }
+    }
+
+    #[inline(never)]
+    fn handle_card_stack_step(&mut self, parsed: &serde_json::Value) -> String {
+        use maelstrom_core::card_stack::{ActionCardSpec, GoalIntent, StackObservation};
+        let human_confirmed = parsed
+            .get("human_confirmed")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if parsed
+            .get("refill_budget")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            self.card_stack.refill_pip_budget();
+        }
+        if let Some(goal_val) = parsed.get("set_goal") {
+            if let Ok(goal) = serde_json::from_value::<GoalIntent>(goal_val.clone()) {
+                self.card_stack.set_goal(goal);
+            }
+        }
+        if let Some(push_val) = parsed.get("push_card") {
+            let card: ActionCardSpec = match serde_json::from_value(push_val.clone()) {
+                Ok(c) => c,
+                Err(e) => {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": format!("invalid ActionCardSpec: {e}")
+                    })
+                    .to_string()
+                }
+            };
+            if let Err(err) = self.card_stack.push_card(card, human_confirmed) {
+                return serde_json::json!({ "ok": false, "push_error": err }).to_string();
+            }
+        }
+        let obs = StackObservation {
+            ro_truth_bits: parsed
+                .get("ro_truth_bits")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+            observed_anchor_hash: parsed
+                .get("observed_anchor_hash")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+            postcondition_delta_mask: parsed
+                .get("postcondition_delta_mask")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+            delta_proper_ms: parsed
+                .get("delta_proper_ms")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(16) as u32,
+            human_confirmed,
+        };
+        let outcome = self.card_stack.step_top(obs);
+        serde_json::json!({
+            "ok": true,
+            "depth": self.card_stack.depth(),
+            "remaining_pip_budget_ms": self.card_stack.remaining_pip_budget_ms(),
+            "goal": self.card_stack.goal(),
+            "outcome": outcome,
+        })
+        .to_string()
+    }
+
+    #[inline(never)]
+    fn handle_hdc_som_classify(&mut self, parsed: &serde_json::Value) -> String {
+        use maelstrom_core::multi_radix_frame::{
+            compute_jump_flood_sdf_64x64, sdf_escape_vector, SdfCell, TernaryBitPlane64x64, Trit,
+            GRID_CELLS,
+        };
+        use maelstrom_core::ternary_hdc::encode_multimodal_frame;
+        let win_sig = parsed
+            .get("window_signature")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let audio_sig = parsed
+            .get("audio_cue_hash")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let act_sig = parsed
+            .get("last_action_hash")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let mut base_plane = Box::new(TernaryBitPlane64x64::new());
+        if let Some(hazards) = parsed.get("hazard_cells").and_then(|v| v.as_array()) {
+            for h in hazards {
+                let gx = h.get("gx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let gy = h.get("gy").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                base_plane.set(gx, gy, Trit::Neg);
+            }
+        }
+        if let Some(targets) = parsed.get("target_cells").and_then(|v| v.as_array()) {
+            for t in targets {
+                let gx = t.get("gx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let gy = t.get("gy").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                base_plane.set(gx, gy, Trit::Pos);
+            }
+        }
+        if let Some(click) = parsed.get("stamp_click") {
+            let gx = click.get("gx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let gy = click.get("gy").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let ticks = click.get("ticks").and_then(|v| v.as_u64()).unwrap_or(3) as u8;
+            self.ca_grid.stamp_click_refractory(gx, gy, ticks);
+        }
+        self.ca_grid.step_3x3_ca(&base_plane);
+        let mut sdf: Box<[SdfCell; GRID_CELLS]> = vec![SdfCell::unseeded(); GRID_CELLS]
+            .into_boxed_slice()
+            .try_into()
+            .unwrap_or_else(|_| Box::new([SdfCell::unseeded(); GRID_CELLS]));
+        let hazard_seeds = compute_jump_flood_sdf_64x64(&self.ca_grid.affordance_plane, &mut sdf);
+        let qx = parsed
+            .get("query_gx")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(32) as usize;
+        let qy = parsed
+            .get("query_gy")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(32) as usize;
+        let (dist_sq, esc_dx, esc_dy) = sdf_escape_vector(&sdf, qx, qy);
+
+        let hv = Box::new(encode_multimodal_frame(
+            win_sig,
+            &self.ca_grid.affordance_plane,
+            audio_sig,
+            act_sig,
+        ));
+        if let (Some(node), Some(deck_id)) = (
+            parsed.get("pin_node").and_then(|v| v.as_u64()),
+            parsed.get("pin_deck_id").and_then(|v| v.as_str()),
+        ) {
+            let _ = self
+                .ternary_som
+                .pin_one_shot_prototype(node as usize, *hv, deck_id);
+        }
+        let min_cos = parsed
+            .get("min_cosine_permille")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(600) as i32;
+        let verdict = self.ternary_som.classify_screen(&hv, min_cos);
+        let freq = self.cms_sketch.observe(win_sig ^ act_sig);
+        serde_json::json!({
+            "ok": true,
+            "verdict": verdict,
+            "cms_frequency_upper_bound": freq,
+            "hazard_seeds": hazard_seeds,
+            "sdf_escape": { "dist_sq": dist_sq, "dx": esc_dx, "dy": esc_dy },
+        })
+        .to_string()
+    }
+
+    #[inline(never)]
+    fn handle_differential_lineage_eval(
+        &mut self,
+        parsed: &serde_json::Value,
+        now_ms: u64,
+    ) -> String {
+        use maelstrom_core::differential_lineage::{FactPredicateRule, HypotheticalFactDelta};
+        if let Some(rules) = parsed.get("register_rules").and_then(|v| v.as_array()) {
+            for r in rules {
+                if let Ok(rule) = serde_json::from_value::<FactPredicateRule>(r.clone()) {
+                    self.diff_lineage.register_rule(rule);
+                }
+            }
+        }
+        let mut flipped = Vec::new();
+        if let Some(facts) = parsed.get("upsert_facts").and_then(|v| v.as_array()) {
+            for f in facts {
+                let ts = f
+                    .get("revision_ts_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(now_ms);
+                let obs_id = f
+                    .get("observation_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("obs");
+                let key = f.get("fact_key").and_then(|v| v.as_str()).unwrap_or("");
+                let val = f.get("value_q16").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                if !key.is_empty() {
+                    flipped.extend(self.diff_lineage.upsert_fact(ts, obs_id, key, val));
+                }
+            }
+        }
+        let counterfactual = parsed
+            .get("counterfactual_deltas")
+            .and_then(|v| serde_json::from_value::<Vec<HypotheticalFactDelta>>(v.clone()).ok())
+            .map(|deltas| self.diff_lineage.evaluate_counterfactual(&deltas));
+        let attribution = parsed
+            .get("trace_rule_id")
+            .and_then(|v| v.as_str())
+            .and_then(|rid| {
+                let before = parsed
+                    .get("at_or_before_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(now_ms);
+                self.diff_lineage
+                    .trace_rule_flip_at_or_before(rid, before)
+                    .cloned()
+            });
+        serde_json::json!({
+            "ok": true,
+            "flipped_rules": flipped,
+            "counterfactual": counterfactual,
+            "attribution": attribution,
+            "delta_log_len": self.diff_lineage.delta_log_len(),
+        })
+        .to_string()
     }
 
     /// Executes one bounded host tick:
@@ -2962,7 +2983,7 @@ mod tests {
 
         // Wait briefly for CreateNamedPipeW to listen.
         let mut client = None;
-        for _ in 0..40 {
+        for _ in 0..200 {
             if let Ok(f) = OpenOptions::new().read(true).write(true).open(&pipe) {
                 client = Some(f);
                 break;

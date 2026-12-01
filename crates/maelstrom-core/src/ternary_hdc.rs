@@ -21,6 +21,7 @@
 //!    transitions with zero memory growth over multi-hour soaks.
 
 use alloc::string::String;
+use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use crate::multi_radix_frame::{TernaryBitPlane64x64, BITMASK_WORDS};
@@ -378,7 +379,7 @@ pub enum SomRouteVerdict {
 /// `4×4` (`16`-node) Online Kohonen Self-Organizing Map over [`TernaryHv10k`] state vectors.
 #[derive(Debug, Clone)]
 pub struct OnlineTernarySom {
-    prototypes: [TernaryHv10k; SOM_NODES],
+    prototypes: Vec<TernaryHv10k>,
     deck_labels: [String; SOM_NODES],
     hit_counts: [u32; SOM_NODES],
     step_epoch: u64,
@@ -394,9 +395,14 @@ impl OnlineTernarySom {
     /// Initializes a `4×4` topological SOM with deterministic quasi-orthogonal seed prototypes.
     #[must_use]
     pub fn new(base_seed: u64) -> Self {
-        let prototypes = core::array::from_fn(|idx| {
-            TernaryHv10k::from_seed(splitmix64(base_seed ^ (idx as u64)))
-        });
+        let mut prototypes = Vec::with_capacity(SOM_NODES);
+        let mut idx = 0usize;
+        while idx < SOM_NODES {
+            prototypes.push(TernaryHv10k::from_seed(splitmix64(
+                base_seed ^ (idx as u64),
+            )));
+            idx += 1;
+        }
         let deck_labels = core::array::from_fn(|idx| {
             let mut s = String::from("island_");
             let hi = (idx / 10) as u8;

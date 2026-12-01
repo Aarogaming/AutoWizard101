@@ -915,13 +915,16 @@ mod tests {
         let server_pipe = pipe.clone();
         let server_dir = tmp.clone();
 
-        let handle = thread::spawn(move || {
-            let mut host = RustJobDeckHost::open(&server_dir, None, None, 10).expect("open host");
-            serve_single_named_pipe_request(&server_pipe, |req| host.handle_command(req, 11))
-        });
+        let mut host = RustJobDeckHost::open(&server_dir, None, None, 10).expect("open host");
+        let handle = thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || {
+                serve_single_named_pipe_request(&server_pipe, |req| host.handle_command(req, 11))
+            })
+            .expect("spawn server");
 
         let mut resp = Err("not connected".to_string());
-        for _ in 0..40 {
+        for _ in 0..200 {
             resp = StudioShellState::send_pipe_command(&pipe, r#"{"command":"capabilities"}"#);
             if resp.is_ok() {
                 break;
