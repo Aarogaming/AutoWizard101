@@ -38,6 +38,7 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
         | "build_knowledge_db"
         | "autofill_skeleton"
         | "onboard_attach_plan"
+        | "evaluate_function_request"
         | "plan_garden_circle"
         | "plan_daily_circuit"
         | "evaluate_combat_turn"
@@ -212,6 +213,15 @@ pub struct OnboardAttachPlanArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EvaluateFunctionRequestArgs {
+    pub slug: String,
+    pub envelope_json: String,
+    pub ratios: Option<std::collections::HashMap<String, f64>>,
+    pub texts: Option<std::collections::HashMap<String, String>>,
+    pub modal_flags: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ProbeWasmAdapterArgs {
     pub wat_source: String,
     pub arg: i32,
@@ -290,17 +300,25 @@ impl MaelstromMcpServer {
     }
 
     #[tool(description = "Inspect and validate a workspace manifest.json")]
-    async fn inspect_workspace(&self, Parameters(args): Parameters<InspectWorkspaceArgs>) -> String {
+    async fn inspect_workspace(
+        &self,
+        Parameters(args): Parameters<InspectWorkspaceArgs>,
+    ) -> String {
         self.inspect_workspace_sync(&args.slug)
     }
 
-    #[tool(description = "Query the SQLite WAL replay index by workspace and optional ACH hypothesis")]
+    #[tool(
+        description = "Query the SQLite WAL replay index by workspace and optional ACH hypothesis"
+    )]
     async fn query_replay_index(&self, Parameters(args): Parameters<QueryReplayArgs>) -> String {
         self.query_replay_index_sync(&args.workspace_slug, args.ach_hypothesis.as_deref())
     }
 
     #[tool(description = "Run sub-millisecond ACH failure diagnosis on watchdog sensor evidence")]
-    async fn diagnose_watchdog(&self, Parameters(args): Parameters<DiagnoseWatchdogArgs>) -> String {
+    async fn diagnose_watchdog(
+        &self,
+        Parameters(args): Parameters<DiagnoseWatchdogArgs>,
+    ) -> String {
         let hyp = diagnose_failure(&AchSensorEvidence {
             window_focused: args.window_focused,
             state_hash_surprise: args.state_hash_surprise,
@@ -316,8 +334,13 @@ impl MaelstromMcpServer {
         .to_string()
     }
 
-    #[tool(description = "Execute a sandboxed WAT/WASM adapter evaluate_tick probe under fuel metering")]
-    async fn probe_wasm_adapter(&self, Parameters(args): Parameters<ProbeWasmAdapterArgs>) -> String {
+    #[tool(
+        description = "Execute a sandboxed WAT/WASM adapter evaluate_tick probe under fuel metering"
+    )]
+    async fn probe_wasm_adapter(
+        &self,
+        Parameters(args): Parameters<ProbeWasmAdapterArgs>,
+    ) -> String {
         self.probe_wasm_adapter_sync(
             &args.wat_source,
             args.arg,
@@ -397,7 +420,9 @@ impl MaelstromMcpServer {
         .to_string()
     }
 
-    #[tool(description = "Evaluate a single Wizard101 combat turn candidate via CombatTurnEvaluator")]
+    #[tool(
+        description = "Evaluate a single Wizard101 combat turn candidate via CombatTurnEvaluator"
+    )]
     async fn evaluate_combat_turn(
         &self,
         Parameters(args): Parameters<EvaluateCombatTurnArgs>,
@@ -450,8 +475,9 @@ impl MaelstromMcpServer {
         &self,
         Parameters(args): Parameters<VerifyUserInstallArgs>,
     ) -> String {
-        match crate::rust_installer::verify_per_user_install(std::path::Path::new(&args.install_dir))
-        {
+        match crate::rust_installer::verify_per_user_install(std::path::Path::new(
+            &args.install_dir,
+        )) {
             Ok(m) => serde_json::json!({
                 "ok": true,
                 "app_name": m.app_name,
@@ -463,7 +489,9 @@ impl MaelstromMcpServer {
         }
     }
 
-    #[tool(description = "Evaluate normalized Goertzel audio-cue energy at target_hz over f32 PCM samples")]
+    #[tool(
+        description = "Evaluate normalized Goertzel audio-cue energy at target_hz over f32 PCM samples"
+    )]
     async fn probe_audio_cue(&self, Parameters(args): Parameters<ProbeAudioCueArgs>) -> String {
         match crate::wasapi_loopback::goertzel_cue_energy(
             &args.samples,
@@ -475,7 +503,9 @@ impl MaelstromMcpServer {
         }
     }
 
-    #[tool(description = "Send one 4-byte LE framed JSON command to a running RustJobDeckHost named pipe")]
+    #[tool(
+        description = "Send one 4-byte LE framed JSON command to a running RustJobDeckHost named pipe"
+    )]
     async fn send_deck_pipe_command(
         &self,
         Parameters(args): Parameters<SendDeckPipeCommandArgs>,
@@ -483,7 +513,9 @@ impl MaelstromMcpServer {
         self.send_deck_pipe_command_sync(&args.pipe_name, &args.command_json)
     }
 
-    #[tool(description = "Validate an adapter manifest (live fingerprint gate, skills, facts, and 3d-action keymap anomalies)")]
+    #[tool(
+        description = "Validate an adapter manifest (live fingerprint gate, skills, facts, and 3d-action keymap anomalies)"
+    )]
     async fn validate_adapter_manifest(
         &self,
         Parameters(args): Parameters<ValidateAdapterManifestArgs>,
@@ -512,7 +544,9 @@ impl MaelstromMcpServer {
         }
     }
 
-    #[tool(description = "Evaluate AdapterManifest BGRA8 sensors using hud-calib.json ROIs natively in Rust")]
+    #[tool(
+        description = "Evaluate AdapterManifest BGRA8 sensors using hud-calib.json ROIs natively in Rust"
+    )]
     async fn evaluate_adapter_sensors(
         &self,
         Parameters(args): Parameters<EvaluateAdapterSensorsArgs>,
@@ -540,7 +574,9 @@ impl MaelstromMcpServer {
         serde_json::json!({ "ok": true, "readings": readings }).to_string()
     }
 
-    #[tool(description = "Evaluate Wizard101 Pet Dance zero-waste exit policy (PromenadeWinOnly or MaxPetXp)")]
+    #[tool(
+        description = "Evaluate Wizard101 Pet Dance zero-waste exit policy (PromenadeWinOnly or MaxPetXp)"
+    )]
     async fn w101_pet_dance_exit_eval(
         &self,
         Parameters(args): Parameters<W101PetDanceExitArgs>,
@@ -561,7 +597,9 @@ impl MaelstromMcpServer {
         serde_json::json!({ "ok": true, "decision": format!("{dec:?}") }).to_string()
     }
 
-    #[tool(description = "Offline in-memory ScopedHookTransaction install + restore_and_verify dry-run")]
+    #[tool(
+        description = "Offline in-memory ScopedHookTransaction install + restore_and_verify dry-run"
+    )]
     async fn w101_scoped_hook_dryrun(
         &self,
         Parameters(args): Parameters<W101ScopedHookDryrunArgs>,
@@ -582,11 +620,14 @@ impl MaelstromMcpServer {
         }
     }
 
-    #[tool(description = "Inspect Wizard101 GardeningSessionOrchestrator phase and default energy reserve")]
+    #[tool(
+        description = "Inspect Wizard101 GardeningSessionOrchestrator phase and default energy reserve"
+    )]
     async fn w101_gardening_status(&self) -> String {
-        let orch = maelstrom_w101::gardening_session_orchestrator::GardeningSessionOrchestrator::new(
-            maelstrom_w101::gardening_session_orchestrator::GardeningConfig::default(),
-        );
+        let orch =
+            maelstrom_w101::gardening_session_orchestrator::GardeningSessionOrchestrator::new(
+                maelstrom_w101::gardening_session_orchestrator::GardeningConfig::default(),
+            );
         serde_json::json!({
             "ok": true,
             "phase": format!("{:?}", orch.phase()),
@@ -596,18 +637,21 @@ impl MaelstromMcpServer {
         .to_string()
     }
 
-    #[tool(description = "Evaluate one Wizard101 FishingSessionOrchestrator tick under DispatchSupervisor")]
+    #[tool(
+        description = "Evaluate one Wizard101 FishingSessionOrchestrator tick under DispatchSupervisor"
+    )]
     async fn w101_fishing_step(&self, Parameters(args): Parameters<W101FishingStepArgs>) -> String {
         if let Err(denied) = self.authorize_tool("w101_fishing_step") {
             return denied;
         }
         let max_energy = args.max_energy.unwrap_or(100);
         let verified = args.verified.unwrap_or(false);
-        let mut orch = maelstrom_w101::fishing_session_orchestrator::FishingSessionOrchestrator::new(
-            maelstrom_w101::fishing_session_orchestrator::FishingOrchestratorConfig::default(),
-            args.current_energy,
-            max_energy,
-        );
+        let mut orch =
+            maelstrom_w101::fishing_session_orchestrator::FishingSessionOrchestrator::new(
+                maelstrom_w101::fishing_session_orchestrator::FishingOrchestratorConfig::default(),
+                args.current_energy,
+                max_energy,
+            );
         orch.start(0.0);
         let sup = maelstrom_core::dispatch_supervisor::DispatchSupervisor::new(
             maelstrom_core::dispatch_supervisor::OperatingMode::Normal,
@@ -621,13 +665,18 @@ impl MaelstromMcpServer {
         .to_string()
     }
 
-    #[tool(description = "Decode Wizard101 ActorBody pose via Win32ReadOnlyMemoryReader or SparseMockMemory")]
+    #[tool(
+        description = "Decode Wizard101 ActorBody pose via Win32ReadOnlyMemoryReader or SparseMockMemory"
+    )]
     async fn w101_decode_pose(&self, Parameters(args): Parameters<W101MemoryDecodeArgs>) -> String {
         if let Some(bytes) = args.memory_bytes.as_deref() {
             let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
             mock.write_bytes(args.base_addr.unwrap_or(args.addr), bytes);
             match maelstrom_w101::memory_decoders::decode_actor_pose(&mut mock, args.addr) {
-                Ok(p) => serde_json::json!({ "ok": true, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw }).to_string(),
+                Ok(p) => {
+                    serde_json::json!({ "ok": true, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw })
+                        .to_string()
+                }
                 Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
             }
         } else {
@@ -647,7 +696,9 @@ impl MaelstromMcpServer {
         }
     }
 
-    #[tool(description = "Decode Wizard101 ClientZone path via Win32ReadOnlyMemoryReader or SparseMockMemory")]
+    #[tool(
+        description = "Decode Wizard101 ClientZone path via Win32ReadOnlyMemoryReader or SparseMockMemory"
+    )]
     async fn w101_decode_zone(&self, Parameters(args): Parameters<W101MemoryDecodeArgs>) -> String {
         if let Some(bytes) = args.memory_bytes.as_deref() {
             let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
@@ -659,10 +710,15 @@ impl MaelstromMcpServer {
         } else {
             #[cfg(windows)]
             {
-                match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(args.pid.unwrap_or(0))
-                    .and_then(|mut r| maelstrom_w101::memory_decoders::decode_client_zone(&mut r, args.addr))
-                {
-                    Ok(z) => serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string(),
+                match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(
+                    args.pid.unwrap_or(0),
+                )
+                .and_then(|mut r| {
+                    maelstrom_w101::memory_decoders::decode_client_zone(&mut r, args.addr)
+                }) {
+                    Ok(z) => {
+                        serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string()
+                    }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
@@ -673,7 +729,9 @@ impl MaelstromMcpServer {
         }
     }
 
-    #[tool(description = "Decode Wizard101 Duel struct via Win32ReadOnlyMemoryReader or SparseMockMemory")]
+    #[tool(
+        description = "Decode Wizard101 Duel struct via Win32ReadOnlyMemoryReader or SparseMockMemory"
+    )]
     async fn w101_decode_duel(&self, Parameters(args): Parameters<W101MemoryDecodeArgs>) -> String {
         if let Some(bytes) = args.memory_bytes.as_deref() {
             let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
@@ -699,7 +757,9 @@ impl MaelstromMcpServer {
         }
     }
 
-    #[tool(description = "Simulate an ordered sequence of GlassBox leaf intents via MockRawBackend (zero OS input)")]
+    #[tool(
+        description = "Simulate an ordered sequence of GlassBox leaf intents via MockRawBackend (zero OS input)"
+    )]
     async fn leaf_execute_sequence_dry_run(
         &self,
         Parameters(args): Parameters<LeafSequenceDryRunArgs>,
@@ -740,7 +800,9 @@ impl MaelstromMcpServer {
         serde_json::json!({ "ok": true, "dry_run": true, "receipts": receipts }).to_string()
     }
 
-    #[tool(description = "Generate Candidate-only skeleton bindings, sensors, decks, and digest-sealed VirtualPatchSet from a demo trace (zero manifest mutation)")]
+    #[tool(
+        description = "Generate Candidate-only skeleton bindings, sensors, decks, and digest-sealed VirtualPatchSet from a demo trace (zero manifest mutation)"
+    )]
     async fn autofill_skeleton(
         &self,
         Parameters(args): Parameters<AutofillSkeletonArgs>,
@@ -753,12 +815,24 @@ impl MaelstromMcpServer {
         )
     }
 
-    #[tool(description = "Evaluate a self-contained AttachPacket onboarding plan (Observe default, zero OS input) and return OnboardSessionReport")]
+    #[tool(
+        description = "Evaluate a self-contained AttachPacket onboarding plan (Observe default, zero OS input) and return OnboardSessionReport"
+    )]
     async fn onboard_attach_plan(
         &self,
         Parameters(args): Parameters<OnboardAttachPlanArgs>,
     ) -> String {
         self.onboard_attach_plan_sync(&args)
+    }
+
+    #[tool(
+        description = "Resolve an OperationEnvelopeV1 TypedFunctionRequest against workspace bindings and preconditions (zero OS input)"
+    )]
+    async fn evaluate_function_request(
+        &self,
+        Parameters(args): Parameters<EvaluateFunctionRequestArgs>,
+    ) -> String {
+        self.evaluate_function_request_sync(&args)
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -1132,7 +1206,9 @@ impl MaelstromMcpServer {
     ) -> String {
         let conn = match rusqlite::Connection::open(db_path) {
             Ok(c) => c,
-            Err(e) => return serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+            Err(e) => {
+                return serde_json::json!({ "ok": false, "error": e.to_string() }).to_string()
+            }
         };
         let term = format!("%{}%", search_term.unwrap_or(""));
         let mut stmt = match conn.prepare(
@@ -1150,7 +1226,9 @@ impl MaelstromMcpServer {
             }))
         }) {
             Ok(mapped) => mapped.filter_map(Result::ok).collect(),
-            Err(e) => return serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+            Err(e) => {
+                return serde_json::json!({ "ok": false, "error": e.to_string() }).to_string()
+            }
         };
         serde_json::json!({ "ok": true, "entities": rows }).to_string()
     }
@@ -1182,10 +1260,12 @@ impl MaelstromMcpServer {
             .unwrap_or("");
 
         let db_index = match knowledge_db_path.filter(|s| !s.trim().is_empty()) {
-            Some(p) => match build_knowledge_revision_index(std::path::Path::new(p), game_id, pack_rev) {
-                Ok(idx) => Some(idx),
-                Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
-            },
+            Some(p) => {
+                match build_knowledge_revision_index(std::path::Path::new(p), game_id, pack_rev) {
+                    Ok(idx) => Some(idx),
+                    Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
             None => None,
         };
 
@@ -1196,7 +1276,9 @@ impl MaelstromMcpServer {
             min_occurrences,
         ) {
             Ok(p) => p,
-            Err(e) => return serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+            Err(e) => {
+                return serde_json::json!({ "ok": false, "error": e.to_string() }).to_string()
+            }
         };
 
         let patch_set =
@@ -1255,8 +1337,45 @@ impl MaelstromMcpServer {
             args.knowledge_db_path.as_deref().map(std::path::Path::new),
             false,
         );
-        let ok = report.disposition != maelstrom_core::onboard_packet::OnboardTerminalDisposition::HardBlock;
+        let ok = report.disposition
+            != maelstrom_core::onboard_packet::OnboardTerminalDisposition::HardBlock;
         serde_json::json!({ "ok": ok, "report": report }).to_string()
+    }
+
+    pub fn evaluate_function_request_sync(&self, args: &EvaluateFunctionRequestArgs) -> String {
+        if let Err(denied) = self.authorize_tool("evaluate_function_request") {
+            return denied;
+        }
+        let manifest = match self.read_workspace_manifest(&args.slug) {
+            Ok(m) => m,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+        let env: maelstrom_core::operation_envelope::OperationEnvelopeV1<
+            maelstrom_core::operation_envelope::TypedFunctionRequest,
+        > = match serde_json::from_str(&args.envelope_json) {
+            Ok(parsed) => parsed,
+            Err(e) => {
+                return serde_json::json!({ "ok": false, "error": format!("invalid envelope: {e}") })
+                    .to_string()
+            }
+        };
+        let mut ctx = maelstrom_core::operation_envelope::FactEvaluationContext {
+            modal_flags: args.modal_flags.unwrap_or(0),
+            ..Default::default()
+        };
+        if let Some(ref rmap) = args.ratios {
+            for (k, v) in rmap {
+                ctx.ratios.insert(k.clone(), *v);
+            }
+        }
+        if let Some(ref tmap) = args.texts {
+            for (k, v) in tmap {
+                ctx.texts.insert(k.clone(), v.clone());
+            }
+        }
+        let mut router = maelstrom_core::operation_envelope::FunctionRequestRouter::new(16);
+        let receipt = router.resolve(&env, &manifest, &ctx, None);
+        serde_json::json!({ "ok": true, "receipt": receipt }).to_string()
     }
 }
 
@@ -1305,7 +1424,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 33);
+        assert_eq!(server.tool_router.list_all().len(), 34);
 
         let onboard_resp = server.onboard_attach_plan_sync(&OnboardAttachPlanArgs {
             slug: "minecraft".into(),
@@ -1325,7 +1444,9 @@ mod tests {
             None,
             2,
         );
-        assert!(autofill_resp.contains("\"ok\":true") && autofill_resp.contains("patch_set_digest"));
+        assert!(
+            autofill_resp.contains("\"ok\":true") && autofill_resp.contains("patch_set_digest")
+        );
 
         let dry_receipt = server.leaf_dry_run_sync("minecraft", "MoveForward");
         assert!(dry_receipt.contains("rejected"));
@@ -1342,7 +1463,9 @@ mod tests {
         });
         assert!(combat_res.contains("\"ok\":true"));
         assert_eq!(server.discover_workspaces(), vec!["minecraft"]);
-        assert!(server.inspect_workspace_sync("minecraft").contains("3d-action"));
+        assert!(server
+            .inspect_workspace_sync("minecraft")
+            .contains("3d-action"));
         assert!(server
             .query_replay_index_sync("minecraft", Some("H1_snag"))
             .contains("ep_42"));
@@ -1383,12 +1506,16 @@ mod tests {
             None,
             McpToolPrivilege::Observe,
         );
-        assert!(observe.leaf_dry_run_sync("w101", "MoveForward").contains("privilege_denied"));
-        assert!(observe.probe_wasm_adapter_sync("", 0, 10).contains("privilege_denied"));
+        assert!(observe
+            .leaf_dry_run_sync("w101", "MoveForward")
+            .contains("privilege_denied"));
+        assert!(observe
+            .probe_wasm_adapter_sync("", 0, 10)
+            .contains("privilege_denied"));
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 33);
+        assert_eq!(catalog.len(), 34);
         assert_eq!(
             catalog
                 .iter()
@@ -1401,7 +1528,7 @@ mod tests {
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
                 .count(),
-            13
+            14
         );
         assert_eq!(
             catalog

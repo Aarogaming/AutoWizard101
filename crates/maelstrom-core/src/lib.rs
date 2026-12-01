@@ -49,6 +49,7 @@ pub mod negative_contracts;
 pub mod normalized_interaction;
 pub mod onboard_packet;
 pub mod ontology;
+pub mod operation_envelope;
 #[cfg(feature = "std")]
 pub mod pack_store;
 pub mod permission_floor;

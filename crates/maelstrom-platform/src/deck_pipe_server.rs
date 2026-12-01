@@ -189,6 +189,7 @@ pub struct RustJobDeckHost {
     wgc_capturer: Option<crate::wgc_capture::WgcWindowCapturer>,
     active_onboard: Option<maelstrom_core::onboard_packet::OnboardSessionReport>,
     foveated_sensors: crate::adapter_sensors::FoveatedSensorSupervisor,
+    fn_router: maelstrom_core::operation_envelope::FunctionRequestRouter,
     paused: bool,
     stopped: bool,
     step_counter: u64,
@@ -224,6 +225,7 @@ impl RustJobDeckHost {
             wgc_capturer: None,
             active_onboard: None,
             foveated_sensors: crate::adapter_sensors::FoveatedSensorSupervisor::default(),
+            fn_router: maelstrom_core::operation_envelope::FunctionRequestRouter::default(),
             paused: false,
             stopped: false,
             step_counter: 0,
@@ -278,7 +280,7 @@ impl RustJobDeckHost {
                     "w101-pet-dance-exit-eval", "w101-scoped-hook-dryrun", "w101-fishing-step", "w101-gardening-status",
                     "leaf-execute-sequence", "autofill-skeleton",
                     "onboard-start", "onboard-status", "onboard-stop", "adapter-pin-fingerprint",
-                    "register-sensor-template"
+                    "register-sensor-template", "fn-request-eval", "ui-menu-traverse"
                 ]
             })
             .to_string(),
@@ -1628,6 +1630,109 @@ impl RustJobDeckHost {
                 {
                     Ok(()) => serde_json::json!({ "ok": true, "template_id": tpl_id }).to_string(),
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "fn-request-eval" => {
+                use maelstrom_core::operation_envelope::{
+                    FactEvaluationContext, OperationEnvelopeV1, TypedFunctionRequest,
+                };
+                let slug = parsed
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .or(self.selected_workspace.as_deref())
+                    .unwrap_or("");
+                let manifest = if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str())
+                {
+                    match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
+                        Ok(m) => m,
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
+                                .to_string()
+                        }
+                    }
+                } else {
+                    match self.mcp.read_workspace_manifest(slug) {
+                        Ok(m) => m,
+                        Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                };
+                let env_val = parsed.get("envelope").cloned().unwrap_or(serde_json::Value::Null);
+                let envelope: OperationEnvelopeV1<TypedFunctionRequest> =
+                    match serde_json::from_value(env_val) {
+                        Ok(e) => e,
+                        Err(err) => {
+                            return serde_json::json!({
+                                "ok": false,
+                                "error": format!("invalid OperationEnvelopeV1: {err}")
+                            })
+                            .to_string()
+                        }
+                    };
+                let mut ctx = FactEvaluationContext {
+                    modal_flags: parsed
+                        .get("modal_flags")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0) as u32,
+                    ..FactEvaluationContext::default()
+                };
+                if let Some(rmap) = parsed.get("ratios").and_then(|v| v.as_object()) {
+                    for (k, v) in rmap {
+                        if let Some(f) = v.as_f64() {
+                            ctx.ratios.insert(k.clone(), f);
+                        }
+                    }
+                }
+                if let Some(tmap) = parsed.get("texts").and_then(|v| v.as_object()) {
+                    for (k, v) in tmap {
+                        if let Some(s) = v.as_str() {
+                            ctx.texts.insert(k.clone(), s.to_string());
+                        }
+                    }
+                }
+                let receipt = self.fn_router.resolve(&envelope, &manifest, &ctx, None);
+                serde_json::json!({ "ok": true, "receipt": receipt }).to_string()
+            }
+            "ui-menu-traverse" => {
+                use maelstrom_core::ui_transaction::{
+                    execute_menu_path_with_observations, plan_menu_path, MenuGraphSpec,
+                    UiTxObservation,
+                };
+                let graph_val = parsed.get("graph").cloned().unwrap_or(serde_json::Value::Null);
+                let graph: MenuGraphSpec = match serde_json::from_value(graph_val) {
+                    Ok(g) => g,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": format!("invalid MenuGraphSpec: {e}")
+                        })
+                        .to_string()
+                    }
+                };
+                let start = parsed.get("start_node").and_then(|v| v.as_str()).unwrap_or("");
+                let goal = parsed.get("goal_node").and_then(|v| v.as_str()).unwrap_or("");
+                if let Some(hops_val) = parsed.get("hop_observations") {
+                    let hops: Vec<Vec<UiTxObservation>> = match serde_json::from_value(hops_val.clone())
+                    {
+                        Ok(h) => h,
+                        Err(e) => {
+                            return serde_json::json!({
+                                "ok": false,
+                                "error": format!("invalid hop_observations: {e}")
+                            })
+                            .to_string()
+                        }
+                    };
+                    match execute_menu_path_with_observations(&graph, start, goal, &hops) {
+                        Ok(receipts) => {
+                            serde_json::json!({ "ok": true, "committed_hops": receipts }).to_string()
+                        }
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                } else {
+                    match plan_menu_path(&graph, start, goal) {
+                        Ok(edges) => serde_json::json!({ "ok": true, "planned_edges": edges }).to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
                 }
             }
             _ => route_deck_command(request_json),
