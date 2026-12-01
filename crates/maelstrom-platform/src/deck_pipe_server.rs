@@ -258,7 +258,7 @@ impl RustJobDeckHost {
                     "os-capabilities", "workspaces", "inspect-workspace", "query-replay-index",
                     "adapter-list", "adapter-inspect", "adapter-select", "adapter-validate",
                     "adapter-pin", "adapter-promote", "adapter-test-sensor", "evaluate-sensors",
-                    "actuate-manifest-action", "actuate-relative-look", "cleanup-verify", "preflight-window",
+                    "actuate-manifest-action", "actuate-relative-look", "steer-relative-look", "cleanup-verify", "preflight-window",
                     "host-tick",
                     "deck-list", "deck-add", "deck-remove", "deck-clear",
                     "deck-encode", "deck-decode", "deck-plan-garden", "deck-plan-daily",
@@ -968,6 +968,45 @@ impl RustJobDeckHost {
                     Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
                 }
             }
+            // GlassBox: converts a pure-pursuit heading error to a signed mouse delta in
+            // leaf_executor, then forwards to `actuate-relative-look` so the same
+            // CursorLockGuard, lease, LL-hook and dry-run path remains the only
+            // dispatcher. This arm itself sends no input and owns no new state.
+            "steer-relative-look" => {
+                let angle_error_rad = parsed
+                    .get("angle_error_rad")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+                let px_per_deg = parsed.get("px_per_deg").and_then(|v| v.as_f64()).unwrap_or_else(
+                    || maelstrom_core::belief_state::PhysicsConstants::default().px_per_deg,
+                );
+                let max_step_px = parsed
+                    .get("max_step_px")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(120) as i32;
+                let dx = match crate::leaf_executor::steering_error_to_relative_look_dx(
+                    angle_error_rad,
+                    px_per_deg,
+                    max_step_px,
+                ) {
+                    Ok(dx) => dx,
+                    Err(err) => {
+                        return serde_json::json!({ "ok": false, "error": err }).to_string()
+                    }
+                };
+                let mut forwarded = parsed.clone();
+                let Some(obj) = forwarded.as_object_mut() else {
+                    return serde_json::json!({ "ok": false, "error": "request-must-be-object" })
+                        .to_string();
+                };
+                obj.insert(
+                    "command".into(),
+                    serde_json::Value::String("actuate-relative-look".into()),
+                );
+                obj.insert("dx".into(), serde_json::json!(dx));
+                obj.insert("dy".into(), serde_json::json!(0));
+                self.handle_command(&forwarded.to_string(), now_ms)
+            }
             "cleanup-verify" => {
                 let recovery_exists = self.data_root.join("input-recovery-required.txt").exists();
                 let lease_held = self.lease.is_some();
@@ -1482,6 +1521,19 @@ mod tests {
         assert!(host.handle_command(&act_req, 215).contains(r#""events":2"#));
         assert!(host.handle_command(r#"{"command":"actuate-relative-look","dx":25,"dy":0,"pointer_locked":false,"foreground_verified":true,"dry_run":true}"#, 216).contains(r#""ok":false"#));
         assert!(host.handle_command(r#"{"command":"actuate-relative-look","dx":25,"dy":0,"pointer_locked":true,"foreground_verified":true,"dry_run":true}"#, 217).contains(r#""dx":25"#));
+        // Steering error forwards through the same guarded relative-look path.
+        assert!(host
+            .handle_command(
+                r#"{"command":"steer-relative-look","angle_error_rad":1.0,"px_per_deg":6.5,"max_step_px":120,"pointer_locked":true,"foreground_verified":true,"dry_run":true}"#,
+                220
+            )
+            .contains(r#""dx":-120"#));
+        assert!(host
+            .handle_command(
+                r#"{"command":"steer-relative-look","angle_error_rad":1.0,"pointer_locked":false,"foreground_verified":true,"dry_run":true}"#,
+                221
+            )
+            .contains(r#""ok":false"#));
         assert!(host
             .handle_command(r#"{"command":"lease-release"}"#, 218)
             .contains(r#""held":false"#));

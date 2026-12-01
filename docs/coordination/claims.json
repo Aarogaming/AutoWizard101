@@ -8296,6 +8296,20 @@
         "docs/coordination/results/CORE-ONBOARD-PROPOSAL-01.md"
       ],
       "notes": "Append PROP-ONBOARD-ATTACH-01 and PROP-DEMO-TRACE-BRIDGE-01 to the register with duplication links. Documentation only; no code, build or live attach."
+    },
+    {
+      "task_id": "CORE-LOOK-WIRING-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "local-agent",
+      "state": "released",
+      "release_note": "cargo test -p maelstrom-platform leaf exit code 0 (3 passed); cargo test -p maelstrom-platform adapter exit code 0 (7 passed); rustfmt --check exit code 0. Clippy blocked by pre-existing lints outside the new code (see result doc). No live input, dependency or second actuator.",
+      "owned_paths": [
+        "crates/maelstrom-platform/src/leaf_executor.rs",
+        "crates/maelstrom-platform/src/deck_pipe_server.rs",
+        "docs/coordination/tasks/CORE-LOOK-WIRING-01.md",
+        "docs/coordination/results/CORE-LOOK-WIRING-01.md"
+      ],
+      "notes": "Wire pure-pursuit steering error to the existing guarded relative-look actuator via a pure converter and a steer-relative-look pipe command. No live input, no new dependency, no second actuator."
     }
   ]
 }

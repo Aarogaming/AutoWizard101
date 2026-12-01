@@ -109,8 +109,9 @@ pub fn execute_leaf_intent(
     }
 
     let dispatch_res = match intent {
-        LeafIntent::ManifestAction { action_id } => actuator
-            .dispatch_verified_manifest_action(manifest, action_id, hwnd, lease, now_ms),
+        LeafIntent::ManifestAction { action_id } => {
+            actuator.dispatch_verified_manifest_action(manifest, action_id, hwnd, lease, now_ms)
+        }
         LeafIntent::RelativeLook { dx, dy, guard } => actuator
             .dispatch_guarded_relative_look(hwnd, dx, dy, &guard, lease, now_ms)
             .map(|_| ()),
@@ -140,6 +141,39 @@ pub fn execute_leaf_intent(
             timestamp_ms: now_ms,
         },
     }
+}
+
+/// Converts a pure-pursuit heading error into a relative mouse X delta (`PROP-LOOK-01`).
+///
+/// Owns arithmetic only: it reads no frame, lease or host state and dispatches nothing.
+/// Sign convention: `angle_error_rad > 0` means the target lies to the left, so the
+/// mouse delta is negative (standard pointer-lock FPS camera direction).
+/// `px_per_deg` is a per-workspace calibration (`PhysicsConstants::px_per_deg`,
+/// default 6.5 px/deg as a spatial quantum), not a universal constant; it must
+/// be verified against the pinned game build before promotion.
+/// Fails closed on non-finite error, non-finite/non-positive gain, or step <= 0.
+/// Clamping to `max_step_px` prevents a single tick from spinning the camera.
+pub fn steering_error_to_relative_look_dx(
+    angle_error_rad: f64,
+    px_per_deg: f64,
+    max_step_px: i32,
+) -> Result<i32, String> {
+    if !angle_error_rad.is_finite() {
+        return Err("non-finite-angle-error".into());
+    }
+    if !px_per_deg.is_finite() || px_per_deg <= 0.0 {
+        return Err("invalid-px-per-deg".into());
+    }
+    if max_step_px <= 0 {
+        return Err("invalid-max-step-px".into());
+    }
+    let raw = -angle_error_rad.to_degrees() * px_per_deg;
+    let rounded = raw.round();
+    if !rounded.is_finite() {
+        return Err("non-finite-mouse-delta".into());
+    }
+    let limit = max_step_px as f64;
+    Ok(rounded.clamp(-limit, limit) as i32)
 }
 
 /// Expected sensor-fact transition proving a dispatched leaf action produced a real outcome
@@ -179,7 +213,9 @@ pub fn evaluate_leaf_postcondition(
                     if delta >= *min_abs_delta {
                         Ok(format!("verified-ratio-delta:{delta:.4}"))
                     } else {
-                        Err(format!("ratio-delta-too-small:{delta:.4}<{min_abs_delta:.4}"))
+                        Err(format!(
+                            "ratio-delta-too-small:{delta:.4}<{min_abs_delta:.4}"
+                        ))
                     }
                 }
                 _ => Err("non-ratio-fact".into()),
@@ -399,16 +435,13 @@ mod tests {
     #[test]
     fn postcondition_verification_promotes_only_when_sensor_confirms_change() {
         let mock = Arc::new(MockRawBackend::default());
-        let actuator =
-            FailSafeInputActuator::new_with_backend(mock, SafeActuatorConfig::default());
+        let actuator = FailSafeInputActuator::new_with_backend(mock, SafeActuatorConfig::default());
         let lease = InputLeaseToken::acquire(1, "post-test", 0, 1000);
         let ll = LlHookSharedState::new(0);
         let manifest = test_manifest("mc-1.21.4");
         let spec = PostconditionSpec {
             fact_id: "vital.hunger_ratio".into(),
-            rule: PostconditionRule::RatioChanged {
-                min_abs_delta: 0.1,
-            },
+            rule: PostconditionRule::RatioChanged { min_abs_delta: 0.1 },
         };
 
         let mut before = BTreeMap::new();
@@ -433,7 +466,9 @@ mod tests {
             200,
         );
         assert_eq!(r_unconfirmed.outcome, ReceiptOutcome::Dispatched);
-        assert!(r_unconfirmed.reason.starts_with("postcondition-unconfirmed:"));
+        assert!(r_unconfirmed
+            .reason
+            .starts_with("postcondition-unconfirmed:"));
 
         let mut after_changed = BTreeMap::new();
         after_changed.insert("vital.hunger_ratio".into(), SensorFactValue::Ratio(0.75));
@@ -490,5 +525,26 @@ mod tests {
         assert_eq!(receipts.len(), 2);
         assert_eq!(receipts[0].outcome, ReceiptOutcome::Simulated);
         assert_eq!(receipts[1].outcome, ReceiptOutcome::Rejected);
+    }
+
+    #[test]
+    fn steering_error_maps_to_signed_clamped_mouse_delta() {
+        assert_eq!(
+            steering_error_to_relative_look_dx(0.0, 6.5, 120).unwrap(),
+            0
+        );
+        // Positive error means target-left -> negative mouse X, clamped to one step.
+        assert_eq!(
+            steering_error_to_relative_look_dx(1.0, 6.5, 120).unwrap(),
+            -120
+        );
+        // Negative error means target-right -> positive mouse X.
+        assert_eq!(
+            steering_error_to_relative_look_dx(-0.1, 6.5, 120).unwrap(),
+            37
+        );
+        assert!(steering_error_to_relative_look_dx(f64::NAN, 6.5, 120).is_err());
+        assert!(steering_error_to_relative_look_dx(0.1, 0.0, 120).is_err());
+        assert!(steering_error_to_relative_look_dx(0.1, 6.5, 0).is_err());
     }
 }
