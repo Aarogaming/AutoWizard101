@@ -71,6 +71,7 @@ pub mod trace_context;
 pub mod trajectory_streamer;
 pub mod ui_transaction;
 pub mod viewport_grid;
+pub mod virtual_patch;
 pub mod windowed_watchdog;
 #[path = "../../../MaelstromNavigation/rust/core_waypoint_feedback.rs"]
 pub mod waypoint_feedback;

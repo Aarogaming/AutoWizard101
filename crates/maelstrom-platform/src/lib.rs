@@ -8,6 +8,7 @@
 //! 4. UI/visual operations remain independently usable as a fallback and ground truth.
 
 pub mod adapter_sensors;
+pub mod audit_chain;
 pub mod calibration;
 pub mod cli_dispatcher;
 pub mod cli_session;
