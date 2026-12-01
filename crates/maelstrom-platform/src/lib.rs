@@ -38,6 +38,7 @@ pub mod rust_installer;
 pub mod safe_input_actuator;
 pub mod scoped_hook;
 pub mod session_lifecycle;
+pub mod soak_harness;
 pub mod telemetry_oracle;
 pub mod tray_host;
 pub mod wasapi_loopback;

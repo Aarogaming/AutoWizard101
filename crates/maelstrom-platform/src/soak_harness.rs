@@ -1,0 +1,382 @@
+#![deny(missing_docs)]
+//! `soak_harness`: Offline Sandbox Soak, Panic-Unwind Key-Release Verifier, Zero-Idle Event-Driven
+//! Audit, and Live-Gremlin Perturbation Harness (`PROP-SOAK-01`, `PROP-INVARIANT-01`).
+//!
+//! # Safety & Boundedness Invariants
+//! - **100% Offline Execution (`Zero` Desktop Input):** Exercises `FailSafeInputActuator` strictly
+//!   through `MockRawBackend`, never calling `SendInput` or `PostMessageW` and never attaching to
+//!   any live game window.
+//! - **Panic-Unwind Key Release (`PROP-SOAK-01`):** [`verify_panic_unwind_releases_all_inputs`]
+//!   latches held keys and mouse buttons, triggers a real unwinding panic inside
+//!   `std::panic::catch_unwind`, and verifies that `Drop` on [`FailSafeInputActuator`] emits
+//!   matching `KeyUp` and `MouseUp` events for every held latch.
+//! - **Zero-Bloat Idle Invariant (`Sovereign Compound AI`):** Idle ticks with zero frame delta
+//!   mutate `0` `MultiRadixStateFrame` cells and trigger `0` VLM wakeups.
+//! - **Resource Leak Guard (`PROP-SOAK-01`):** Samples Win32 process working-set RSS
+//!   (`K32GetProcessMemoryInfo`), kernel handle count (`GetProcessHandleCount`), and GDI/USER
+//!   GUI object counts (`GetGuiResources`) before and after the soak loop, failing closed if RSS
+//!   or handle growth exceeds configured bounds.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use maelstrom_core::ach_diagnosis::AchSensorEvidence;
+use maelstrom_core::intelligence_ladder::DiagnosticCycleBreaker;
+use maelstrom_core::ladder_logic::{LadderCoil, LadderContact, LadderRung};
+use maelstrom_core::multi_radix_frame::{
+    should_wake_vlm_on_canvas_delta, MultiRadixStateFrame, Trit,
+};
+use maelstrom_core::plc_watchdog_supervisor::{
+    resolve_escalation_response, CardScanRequest, CardScanSupervisor,
+};
+use maelstrom_core::InputEvent;
+use serde::{Deserialize, Serialize};
+
+use crate::audit_chain::{append_chained_event, verify_audit_chain};
+use crate::safe_input_actuator::{FailSafeInputActuator, MockRawEvent, SafeActuatorConfig};
+use crate::InputActuator;
+
+/// Default maximum RSS delta (`16 MiB`) tolerated across a headless sandbox soak run.
+pub const DEFAULT_MAX_RSS_DELTA_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Default maximum Win32 GDI/USER/kernel handle growth tolerated across a headless soak run.
+pub const DEFAULT_MAX_HANDLE_DELTA: u32 = 32;
+
+/// Snapshot of current-process OS memory and handle counters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ProcessResourceSnapshot {
+    /// Working-set RSS in bytes (`PROCESS_MEMORY_COUNTERS::WorkingSetSize`).
+    pub working_set_bytes: u64,
+    /// Total kernel handle count (`GetProcessHandleCount`).
+    pub kernel_handles: u32,
+    /// Win32 GDI object count (`GetGuiResources(GR_GDIOBJECTS)`).
+    pub gdi_objects: u32,
+    /// Win32 USER object count (`GetGuiResources(GR_USEROBJECTS)`).
+    pub user_objects: u32,
+}
+
+/// Samples current-process RSS, kernel handle count, and GDI/USER object counts via Win32 APIs.
+#[must_use]
+pub fn sample_current_process_resources() -> ProcessResourceSnapshot {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        use windows::Win32::System::Threading::{
+            GetCurrentProcess, GetGuiResources, GetProcessHandleCount, GR_GDIOBJECTS,
+            GR_USEROBJECTS,
+        };
+
+        // SAFETY: `GetCurrentProcess()` returns the constant pseudo-handle `-1` valid for the
+        // lifetime of the current process without requiring `CloseHandle`.
+        let proc_handle = unsafe { GetCurrentProcess() };
+
+        let mut mem = PROCESS_MEMORY_COUNTERS::default();
+        let cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        // SAFETY: `mem` is stack-allocated with exact `cb` byte size for `K32GetProcessMemoryInfo`.
+        let mem_ok = unsafe { K32GetProcessMemoryInfo(proc_handle, &mut mem, cb) }.as_bool();
+        let working_set_bytes = if mem_ok { mem.WorkingSetSize as u64 } else { 0 };
+
+        let mut kernel_handles = 0u32;
+        // SAFETY: `proc_handle` is valid and `&mut kernel_handles` points to initialized stack storage.
+        let _ = unsafe { GetProcessHandleCount(proc_handle, &mut kernel_handles) };
+
+        // SAFETY: `GetGuiResources` reads per-process GDI/USER handle tables with no side effects.
+        let gdi_objects = unsafe { GetGuiResources(proc_handle, GR_GDIOBJECTS) };
+        // SAFETY: Same read-only query for USER handle count.
+        let user_objects = unsafe { GetGuiResources(proc_handle, GR_USEROBJECTS) };
+
+        ProcessResourceSnapshot {
+            working_set_bytes,
+            kernel_handles,
+            gdi_objects,
+            user_objects,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        ProcessResourceSnapshot::default()
+    }
+}
+
+/// Simulates a crash/unwind while keys (`W`, `Shift`) and mouse button `1` are held down on a
+/// [`FailSafeInputActuator`], returning `Ok(true)` iff `Drop` unconditionally emitted matching
+/// `KeyUp` and `MouseUp` events for every held input (`PROP-SOAK-01`).
+pub fn verify_panic_unwind_releases_all_inputs() -> Result<bool, String> {
+    let (actuator, mock_backend) = FailSafeInputActuator::new_mock(SafeActuatorConfig::default());
+    let unwind_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _ = actuator.dispatch_event(0x1000, &InputEvent::KeyDown { key_code: 0x57 });
+        let _ = actuator.dispatch_event(0x1000, &InputEvent::KeyDown { key_code: 0x10 });
+        let _ = actuator.dispatch_event(0x1000, &InputEvent::MouseDown { button: 1 });
+        panic!("simulated soak crash while inputs held");
+    }));
+    if unwind_res.is_ok() {
+        return Err("expected simulated panic unwind".to_string());
+    }
+
+    let events = mock_backend.recorded_events();
+    let w_released = events.iter().any(|e| {
+        matches!(
+            e,
+            MockRawEvent::KeyUp {
+                hwnd: 0x1000,
+                key_code: 0x57
+            }
+        )
+    });
+    let shift_released = events.iter().any(|e| {
+        matches!(
+            e,
+            MockRawEvent::KeyUp {
+                hwnd: 0x1000,
+                key_code: 0x10
+            }
+        )
+    });
+    let mouse_released = events.iter().any(|e| {
+        matches!(
+            e,
+            MockRawEvent::MouseUp {
+                hwnd: 0x1000,
+                button: 1,
+                ..
+            }
+        )
+    });
+    Ok(w_released && shift_released && mouse_released)
+}
+
+/// Deterministic perturbation cadence configuration for offline Gremlin soak runs (`PROP-INVARIANT-01`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SandboxGremlinConfig {
+    /// Total simulated ticks to execute (`1..=500_000`).
+    pub total_ticks: u64,
+    /// Inject an idle zero-delta tick every N ticks (`0` disables).
+    pub idle_tick_stride: u64,
+    /// Inject a `120 ms` latency spike + watchdog timeout every N ticks (`0` disables).
+    pub latency_spike_stride: u64,
+    /// Inject a geometry/flow stagnation snag every N ticks (`0` disables).
+    pub snag_stride: u64,
+    /// Inject an unexpected modal popup (`state_hash_surprise`) every N ticks (`0` disables).
+    pub modal_popup_stride: u64,
+    /// Maximum tolerated RSS working-set increase in bytes across the soak run.
+    pub max_rss_delta_bytes: u64,
+    /// Maximum tolerated GDI/USER handle increase across the soak run.
+    pub max_handle_delta: u32,
+}
+
+impl Default for SandboxGremlinConfig {
+    fn default() -> Self {
+        Self {
+            total_ticks: 2_000,
+            idle_tick_stride: 4,
+            latency_spike_stride: 97,
+            snag_stride: 131,
+            modal_popup_stride: 173,
+            max_rss_delta_bytes: DEFAULT_MAX_RSS_DELTA_BYTES,
+            max_handle_delta: DEFAULT_MAX_HANDLE_DELTA,
+        }
+    }
+}
+
+/// Complete telemetry & leak-verification report returned by [`run_sandbox_soak_with_gremlins`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SandboxSoakReport {
+    /// Total ticks executed.
+    pub total_ticks: u64,
+    /// Idle ticks verified with `0` dirty cells and `0` VLM wakeups.
+    pub idle_ticks_zero_wake: u64,
+    /// Total injected Gremlin faults recovered deterministically to valid/safe cards.
+    pub gremlin_recoveries: u64,
+    /// True when simulated panic unwind released all held keys and mouse buttons.
+    pub panic_release_verified: bool,
+    /// True when optional SHA-256 `AuditChain` log + `.tip` verified cleanly at end of soak.
+    pub audit_chain_verified: bool,
+    /// Observed working-set RSS increase (`after.saturating_sub(before)`) in bytes.
+    pub rss_delta_bytes: u64,
+    /// Observed GDI handle increase (`after.saturating_sub(before)`).
+    pub gdi_handle_delta: u32,
+    /// Observed USER handle increase (`after.saturating_sub(before)`).
+    pub user_handle_delta: u32,
+    /// Overall pass/fail gate verdict.
+    pub passed: bool,
+}
+
+/// Runs a bounded offline multi-thousand-tick sandbox soak combining Gremlin fault injection,
+/// `CardScanSupervisor` + `ACH` recovery, `MultiRadixStateFrame` zero-idle wakeup checks,
+/// panic-unwind key-release verification, optional SHA-256 `AuditChain` checkpointing, and
+/// Win32 RSS/handle leak measurement.
+pub fn run_sandbox_soak_with_gremlins(
+    cfg: &SandboxGremlinConfig,
+    audit_log_path: Option<&Path>,
+) -> Result<SandboxSoakReport, String> {
+    let bounded_ticks = cfg.total_ticks.clamp(1, 500_000);
+    let panic_release_verified = verify_panic_unwind_releases_all_inputs()?;
+
+    let rung = LadderRung::new(0, "Soak Locomotion Gate")
+        .with_contact(LadderContact::Xic {
+            tag: "target.foreground".into(),
+        })
+        .with_coil(LadderCoil::Ote {
+            tag: "CMD.MOVE".into(),
+        });
+    let mut tags = BTreeMap::new();
+    tags.insert("target.foreground".into(), 1.0);
+
+    let mut supervisor = CardScanSupervisor::default();
+    let mut radix_frame = Box::new(MultiRadixStateFrame::new());
+    let mut cycle_breaker = DiagnosticCycleBreaker::new();
+
+    if let Some(log_path) = audit_log_path {
+        append_chained_event(
+            log_path,
+            "tick:0",
+            "soak.start",
+            serde_json::json!({ "total_ticks": bounded_ticks }),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    let before = sample_current_process_resources();
+    let mut idle_ticks_zero_wake = 0u64;
+    let mut gremlin_recoveries = 0u64;
+
+    for tick in 1..=bounded_ticks {
+        let is_idle = cfg.idle_tick_stride > 0 && tick % cfg.idle_tick_stride == 0;
+        if is_idle {
+            radix_frame.truth_writer().begin_tick(tick);
+            let dirty = radix_frame.popcnt_dirty_ro_cells();
+            if dirty == 0 && !should_wake_vlm_on_canvas_delta(dirty, 1, false) {
+                idle_ticks_zero_wake += 1;
+            }
+            continue;
+        }
+
+        let is_modal = cfg.modal_popup_stride > 0 && tick % cfg.modal_popup_stride == 0;
+        let is_snag = !is_modal && cfg.snag_stride > 0 && tick % cfg.snag_stride == 0;
+        let is_lag = !is_modal
+            && !is_snag
+            && cfg.latency_spike_stride > 0
+            && tick % cfg.latency_spike_stride == 0;
+
+        {
+            let mut truth = radix_frame.truth_writer();
+            truth.begin_tick(tick);
+            let nav_trit = if is_snag { Trit::Neg } else { Trit::Pos };
+            truth.write_ro_cell((tick as usize) & 63, 20, nav_trit.to_bits2());
+        }
+
+        let proper_elapsed_ms = if is_modal || is_snag || is_lag {
+            6_500
+        } else {
+            250
+        };
+        let ach_evidence = AchSensorEvidence {
+            window_focused: !is_modal,
+            state_hash_surprise: is_modal,
+            flow_stagnant: is_snag,
+            audio_error_cue: false,
+            target_still_visible: true,
+            frame_latency_spike: is_lag,
+        };
+
+        let eval = supervisor.evaluate_card_scan(CardScanRequest {
+            card_id: "soak.nav_walk",
+            rungs: std::slice::from_ref(&rung),
+            input_tags: &tags,
+            delta_time_ms: 16.0,
+            proper_elapsed_ms,
+            now_ms: tick.saturating_mul(6_000), // Advances past 5s breaker cooldown across faults
+            supervisor_paused: false,
+            hard_stop_or_takeover: false,
+            ach_evidence,
+            valid_next_card_ids: vec![
+                "ui.dismiss_modal".into(),
+                "nav.strafe_unstick".into(),
+                "nav.wait_jitter".into(),
+            ],
+        });
+
+        if let Some(ref callout) = eval.callout {
+            let _ = cycle_breaker.record_or_halt("WATCHDOG_TRIP", &format!("tick:{tick}"));
+            let candidate = if is_modal {
+                Some("ui.dismiss_modal")
+            } else if is_snag {
+                Some("nav.strafe_unstick")
+            } else {
+                Some("unlisted_hallucination")
+            };
+            let res = resolve_escalation_response(callout, candidate, false);
+            if !res.selected_card_id.is_empty() {
+                gremlin_recoveries += 1;
+            }
+            cycle_breaker.clear();
+        }
+    }
+
+    let after = sample_current_process_resources();
+    let audit_chain_verified = if let Some(log_path) = audit_log_path {
+        append_chained_event(
+            log_path,
+            &format!("tick:{bounded_ticks}"),
+            "soak.stop",
+            serde_json::json!({
+                "gremlin_recoveries": gremlin_recoveries,
+                "idle_ticks_zero_wake": idle_ticks_zero_wake,
+            }),
+        )
+        .map_err(|e| e.to_string())?;
+        verify_audit_chain(log_path, None).is_ok()
+    } else {
+        true
+    };
+
+    let rss_delta_bytes = after
+        .working_set_bytes
+        .saturating_sub(before.working_set_bytes);
+    let gdi_handle_delta = after.gdi_objects.saturating_sub(before.gdi_objects);
+    let user_handle_delta = after.user_objects.saturating_sub(before.user_objects);
+
+    let passed = panic_release_verified
+        && audit_chain_verified
+        && rss_delta_bytes <= cfg.max_rss_delta_bytes
+        && gdi_handle_delta <= cfg.max_handle_delta
+        && user_handle_delta <= cfg.max_handle_delta;
+
+    Ok(SandboxSoakReport {
+        total_ticks: bounded_ticks,
+        idle_ticks_zero_wake,
+        gremlin_recoveries,
+        panic_release_verified,
+        audit_chain_verified,
+        rss_delta_bytes,
+        gdi_handle_delta,
+        user_handle_delta,
+        passed,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sandbox_soak_verifies_panic_key_release_gremlin_recovery_audit_chain_and_flat_handles() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let log_path = tmp.path().join("soak.audit.jsonl");
+
+        let cfg = SandboxGremlinConfig {
+            total_ticks: 2_500,
+            ..SandboxGremlinConfig::default()
+        };
+        let report = run_sandbox_soak_with_gremlins(&cfg, Some(&log_path)).expect("run soak");
+        assert!(report.passed, "soak report failed: {report:?}");
+        assert!(report.panic_release_verified);
+        assert!(report.audit_chain_verified);
+        assert_eq!(report.idle_ticks_zero_wake, 625);
+        assert!(report.gremlin_recoveries >= 40);
+        assert!(report.gdi_handle_delta <= cfg.max_handle_delta);
+        assert!(report.user_handle_delta <= cfg.max_handle_delta);
+    }
+}

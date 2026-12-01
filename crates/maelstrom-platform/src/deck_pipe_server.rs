@@ -293,7 +293,8 @@ impl RustJobDeckHost {
                     "register-sensor-template", "fn-request-eval", "ui-menu-traverse",
                     "plc-rung-dryrun", "watchdog-escalate",
                     "shadow-record", "evidence-chain-upsert", "evidence-chain-query",
-                    "multi-radix-canvas", "ai-utility-adjudicate"
+                    "multi-radix-canvas", "ai-utility-adjudicate",
+                    "soak-sandbox-run"
                 ]
             })
             .to_string(),
@@ -2082,6 +2083,18 @@ impl RustJobDeckHost {
                     "cycle_breaker_clear": cycle_breaker_clear,
                 })
                 .to_string()
+            }
+            "soak-sandbox-run" => {
+                let mut cfg = crate::soak_harness::SandboxGremlinConfig::default();
+                if let Some(ticks) = parsed.get("total_ticks").and_then(|v| v.as_u64()) {
+                    cfg.total_ticks = ticks.clamp(1, 50_000);
+                }
+                let audit_path = self.data_root.join("soak.audit.jsonl");
+                match crate::soak_harness::run_sandbox_soak_with_gremlins(&cfg, Some(&audit_path)) {
+                    Ok(report) => serde_json::json!({ "ok": report.passed, "report": report })
+                        .to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
             }
             _ => route_deck_command(request_json),
         }

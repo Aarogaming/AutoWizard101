@@ -6,6 +6,7 @@
 
 use alloc::format;
 use alloc::string::{String, ToString};
+#[cfg(test)]
 use alloc::vec;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};

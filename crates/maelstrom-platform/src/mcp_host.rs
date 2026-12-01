@@ -40,6 +40,7 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
         | "onboard_attach_plan"
         | "evaluate_function_request"
         | "plc_rung_dryrun"
+        | "run_sandbox_soak"
         | "plan_garden_circle"
         | "plan_daily_circuit"
         | "evaluate_combat_turn"
@@ -227,6 +228,11 @@ pub struct PlcRungDryRunArgs {
     pub rungs_json: String,
     pub tags: Option<std::collections::HashMap<String, f64>>,
     pub delta_time_ms: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RunSandboxSoakArgs {
+    pub total_ticks: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -871,6 +877,13 @@ impl MaelstromMcpServer {
         )
     }
 
+    #[tool(
+        description = "Execute an offline multi-thousand-tick Gremlin soak verifying panic key release, zero-idle wakeups, and RSS/handle bounds (zero OS input)"
+    )]
+    async fn run_sandbox_soak(&self, Parameters(args): Parameters<RunSandboxSoakArgs>) -> String {
+        self.run_sandbox_soak_sync(args.total_ticks.unwrap_or(1_000))
+    }
+
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
     async fn system_introspect(&self) -> String {
         let catalog = self.tool_privilege_catalog();
@@ -1481,6 +1494,20 @@ impl MaelstromMcpServer {
         })
         .to_string()
     }
+
+    pub fn run_sandbox_soak_sync(&self, total_ticks: u64) -> String {
+        if let Err(denied) = self.authorize_tool("run_sandbox_soak") {
+            return denied;
+        }
+        let cfg = crate::soak_harness::SandboxGremlinConfig {
+            total_ticks: total_ticks.clamp(1, 50_000),
+            ..crate::soak_harness::SandboxGremlinConfig::default()
+        };
+        match crate::soak_harness::run_sandbox_soak_with_gremlins(&cfg, None) {
+            Ok(report) => serde_json::json!({ "ok": report.passed, "report": report }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
 }
 
 #[tool_handler]
@@ -1528,7 +1555,10 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 36);
+        assert_eq!(server.tool_router.list_all().len(), 37);
+
+        let soak_resp = server.run_sandbox_soak_sync(200);
+        assert!(soak_resp.contains("\"ok\":true") && soak_resp.contains("panic_release_verified"));
 
         let ev_resp = server.query_evidence_chains_sync("minecraft", None, None);
         assert!(ev_resp.contains("\"ok\":true") && ev_resp.contains("evidence_chains"));
@@ -1629,7 +1659,7 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 36);
+        assert_eq!(catalog.len(), 37);
         assert_eq!(
             catalog
                 .iter()
@@ -1642,7 +1672,7 @@ mod tests {
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
                 .count(),
-            15
+            16
         );
         assert_eq!(
             catalog
