@@ -106,6 +106,35 @@ pub struct SendDeckPipeCommandArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ValidateAdapterManifestArgs {
+    pub slug: Option<String>,
+    pub manifest_json: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct W101PetDanceExitArgs {
+    pub rounds_won: u32,
+    pub goal: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct W101ScopedHookDryrunArgs {
+    pub name: String,
+    pub entry_addr: u64,
+    pub expected_original_bytes: Vec<u8>,
+    pub detour_bytes: Vec<u8>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EvaluateAdapterSensorsArgs {
+    pub slug: String,
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+    pub hud_calib_json: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ProbeWasmAdapterArgs {
     pub wat_source: String,
     pub arg: i32,
@@ -383,6 +412,113 @@ impl MaelstromMcpServer {
             let _ = args;
             serde_json::json!({ "ok": false, "error": "named-pipe-windows-only" }).to_string()
         }
+    }
+
+    #[tool(description = "Validate an adapter manifest (live fingerprint gate, skills, facts, and 3d-action keymap anomalies)")]
+    async fn validate_adapter_manifest(
+        &self,
+        Parameters(args): Parameters<ValidateAdapterManifestArgs>,
+    ) -> String {
+        let manifest_res = if let Some(raw) = args.manifest_json.as_deref() {
+            AdapterManifest::from_json(raw).map_err(|e| format!("{e:?}"))
+        } else if let Some(slug) = args.slug.as_deref() {
+            self.read_workspace_manifest(slug)
+        } else {
+            Err("provide either slug or manifest_json".into())
+        };
+        match manifest_res {
+            Ok(m) => {
+                let live_check = m.validate_live_qualification_ready();
+                serde_json::json!({
+                    "ok": true,
+                    "game_id": m.game_id,
+                    "live_ready": live_check.is_ok(),
+                    "live_error": live_check.err(),
+                    "fact_count": m.build_fact_definitions().len(),
+                    "keymap_warnings": m.detect_3d_action_keymap_anomalies(),
+                })
+                .to_string()
+            }
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
+    #[tool(description = "Evaluate AdapterManifest BGRA8 sensors using hud-calib.json ROIs natively in Rust")]
+    async fn evaluate_adapter_sensors(
+        &self,
+        Parameters(args): Parameters<EvaluateAdapterSensorsArgs>,
+    ) -> String {
+        let manifest = match self.read_workspace_manifest(&args.slug) {
+            Ok(m) => m,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+        let rois = match crate::adapter_sensors::parse_hud_calib_rois(
+            &args.hud_calib_json,
+            args.width,
+            args.height,
+            None,
+        ) {
+            Ok(r) => r,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+        let readings = crate::adapter_sensors::evaluate_manifest_sensors(
+            &manifest,
+            &rois,
+            &args.bgra,
+            args.width,
+            args.height,
+        );
+        serde_json::json!({ "ok": true, "readings": readings }).to_string()
+    }
+
+    #[tool(description = "Evaluate Wizard101 Pet Dance zero-waste exit policy (PromenadeWinOnly or MaxPetXp)")]
+    async fn w101_pet_dance_exit_eval(
+        &self,
+        Parameters(args): Parameters<W101PetDanceExitArgs>,
+    ) -> String {
+        let goal = if args
+            .goal
+            .as_deref()
+            .is_some_and(|g| g.eq_ignore_ascii_case("max_xp"))
+        {
+            maelstrom_w101::minigame_domain::PetGameGoal::MaxPetXp
+        } else {
+            maelstrom_w101::minigame_domain::PetGameGoal::PromenadeWinOnly
+        };
+        let dec = maelstrom_w101::minigame_domain::evaluate_dance_game_exit(args.rounds_won, goal);
+        serde_json::json!({ "ok": true, "decision": format!("{dec:?}") }).to_string()
+    }
+
+    #[tool(description = "Offline in-memory ScopedHookTransaction install + restore_and_verify dry-run")]
+    async fn w101_scoped_hook_dryrun(
+        &self,
+        Parameters(args): Parameters<W101ScopedHookDryrunArgs>,
+    ) -> String {
+        let initial = args.expected_original_bytes.clone();
+        let spec = crate::scoped_hook::ScopedHookSpec {
+            name: args.name,
+            entry_addr: args.entry_addr,
+            expected_original_bytes: args.expected_original_bytes,
+            detour_bytes: args.detour_bytes,
+        };
+        match crate::scoped_hook::dry_run_hook_roundtrip(spec, &initial) {
+            Ok(()) => serde_json::json!({ "ok": true, "verified_roundtrip": true }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
+    #[tool(description = "Inspect Wizard101 GardeningSessionOrchestrator phase and default energy reserve")]
+    async fn w101_gardening_status(&self) -> String {
+        let orch = maelstrom_w101::gardening_session_orchestrator::GardeningSessionOrchestrator::new(
+            maelstrom_w101::gardening_session_orchestrator::GardeningConfig::default(),
+        );
+        serde_json::json!({
+            "ok": true,
+            "phase": format!("{:?}", orch.phase()),
+            "plant_count": orch.plant_count(),
+            "min_energy_reserve": orch.config().policy.min_energy_reserve,
+        })
+        .to_string()
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -716,7 +852,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 21);
+        assert_eq!(server.tool_router.list_all().len(), 26);
 
         let dry_receipt = server.leaf_dry_run_sync("minecraft", "MoveForward");
         assert!(dry_receipt.contains("rejected"));
