@@ -46,7 +46,10 @@ pub enum StreamStep {
     /// Trajectory streaming is paused by the dispatch supervisor or safety loss.
     Paused { reason: &'static str },
     /// Trajectory execution successfully completed.
-    Completed { final_point: Point2D, total_elapsed_ms: f64 },
+    Completed {
+        final_point: Point2D,
+        total_elapsed_ms: f64,
+    },
     /// Trajectory was cancelled or aborted before completion.
     Cancelled,
 }
@@ -220,7 +223,10 @@ impl TrajectoryStreamer {
 
                 if self.elapsed_path_ms < self.plan.total_duration_ms {
                     let pt = self.sample_position(self.elapsed_path_ms);
-                    let last_discrete = (self.current_pos.x.round() as i32, self.current_pos.y.round() as i32);
+                    let last_discrete = (
+                        self.current_pos.x.round() as i32,
+                        self.current_pos.y.round() as i32,
+                    );
                     let new_discrete = (pt.x.round() as i32, pt.y.round() as i32);
 
                     if last_discrete != new_discrete {
@@ -234,7 +240,10 @@ impl TrajectoryStreamer {
                 } else {
                     // Path motion complete -> reach exact terminal waypoint
                     let target_pos = self.plan.end_point().unwrap_or(self.current_pos);
-                    let last_discrete = (self.current_pos.x.round() as i32, self.current_pos.y.round() as i32);
+                    let last_discrete = (
+                        self.current_pos.x.round() as i32,
+                        self.current_pos.y.round() as i32,
+                    );
                     let new_discrete = (target_pos.x.round() as i32, target_pos.y.round() as i32);
 
                     if last_discrete != new_discrete {
@@ -325,9 +334,7 @@ impl TrajectoryStreamer {
                 total_elapsed_ms: self.elapsed_path_ms + self.elapsed_dwell_ms,
             },
             StreamerPhase::Cancelled => StreamStep::Cancelled,
-            StreamerPhase::Paused => StreamStep::Paused {
-                reason: "paused",
-            },
+            StreamerPhase::Paused => StreamStep::Paused { reason: "paused" },
         }
     }
 
@@ -340,7 +347,7 @@ impl TrajectoryStreamer {
             return self.plan.points[0].to_point2d();
         }
         if elapsed_ms >= self.plan.total_duration_ms {
-            return self.plan.points.last().unwrap().to_point2d();
+            return self.plan.points[self.plan.points.len() - 1].to_point2d();
         }
 
         // Advance search index monotonically from last cached waypoint
@@ -353,7 +360,7 @@ impl TrajectoryStreamer {
         self.last_waypoint_index = idx;
 
         if idx + 1 >= n {
-            return self.plan.points.last().unwrap().to_point2d();
+            return self.plan.points[n - 1].to_point2d();
         }
 
         let p0 = &self.plan.points[idx];
@@ -525,13 +532,19 @@ mod tests {
         assert!(streamer.is_button_down());
 
         // At t = 30, user takes over (implicit pause triggered on supervisor)
-        supervisor.implicit_pause(crate::dispatch_supervisor::PauseTrigger::MouseActivity, 30.0);
+        supervisor.implicit_pause(
+            crate::dispatch_supervisor::PauseTrigger::MouseActivity,
+            30.0,
+        );
 
         // Stepping streamer while supervisor halts emits emergency MouseUp release!
         let halt_step = streamer.step(30.0, &supervisor, true, false);
         if let StreamStep::Events(events) = halt_step {
             assert!(events.contains(&InputEvent::MouseUp { button: 1 }));
-            assert!(!streamer.is_button_down(), "Button must be released on pause");
+            assert!(
+                !streamer.is_button_down(),
+                "Button must be released on pause"
+            );
             assert!(streamer.is_paused());
         } else {
             panic!("Expected release event on supervisor pause");

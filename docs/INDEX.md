@@ -5,7 +5,7 @@
 - [README](../README.md) — what the project is and where the current source lives.
 - [Operations guide](OPERATIONS_GUIDE.md) — day-to-day tray host (`--deck-tray`), CLI (`--cli lifecycle|record-start|record-stop|preflight`), read-only live analysis logging, and offline weight tuning (`tools/replay_decision_tuner.py` + `tools/replay_scorecard.py`).
 - [Worker manual](../WORKER_MANUAL.md) — one-page entry point for agents: claim, stay in scope, prove with evidence, hand back.
-- [Product charter](PRODUCT.md), [roadmap](ROADMAP.md), and [project organization](PROJECT_ORGANIZATION.md) — scope, order, and ownership.
+- [Product charter](PRODUCT.md), [roadmap](ROADMAP.md), [Rust migration progress](RUST_MIGRATION_PROGRESS.md), and [project organization](PROJECT_ORGANIZATION.md) — scope, order, canonical Rust host cutover status, and ownership.
 - [November 28 Maelstrom engineering report](MAELSTROM_UNIFIED_REPORT_20261128.md) — reconciled branch and installation evidence, performance, card and adapter contracts, operational risks, and milestone acceptance tests.
 - [Navigation core index](../MaelstromNavigation/docs/INDEX.md) — canonical navigation design; the matching `docs/` pages below are redirects or history.
 
@@ -43,7 +43,7 @@ Everything else in this index is either a focused component guide, a current wor
 - [Open issues: report and plan (2026-11-19)](OPEN_ISSUES_REPORT_AND_PLAN_20261119.md) — draft answer on patch discovery/recovery and each open issue, written in the who/what/when/where/why/how and before/during/after format.
 - [Legacy root files](history/legacy-root/README.md) — Aaroneous Automation Suite and Smart Trainer era documents moved out of the repository root; historical, not current policy.
 - [Project organization](PROJECT_ORGANIZATION.md) — current sources of truth, parallel lanes and evidence rules.
-- [Backend control plane](BACKEND_CONTROL_PLANE.md) — backend-first operation contract, CLI/API/MCP/UI coverage audit, a read-only Rust-to-C# named pipe snapshot client with offline decision logic (MaelstromAutonomyBridge; not yet wired back to the host), and staged parity plan.
+- [Backend control plane](BACKEND_CONTROL_PLANE.md) — backend-first operation contract, CLI/API/MCP/UI coverage audit, plus native Rust `RustJobDeckHost` (78 named-pipe commands) and `rmcp` `MaelstromMcpServer` (36 tools) alongside transitional C# `JobDeckHost` parity.
 - [Game workstreams](GAME_WORKSTREAMS.md) and [structured board](coordination/workstreams.json) — task inventory, ownership, dependencies and next actions.
 - [External-agent guide](coordination/EXTERNAL_AGENT_GUIDE.md) — bounded task briefs and shared-checkout coordination for Codex, Claude or Gemini.
 - [Shared routine graphs](ROUTINE_GRAPHS.md) — reusable transition runner, registered actions and offline rehearsal.

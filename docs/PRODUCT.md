@@ -1,8 +1,13 @@
 # Maelstrom product charter
 
 Maelstrom is a standalone Windows Desktop-Use Game-Player and assistance overlay,
-with a built-in Game Pack Workshop. This repository remains AutoWizard101; the
-existing C# shell and Python components are the recovery foundation.
+with a built-in Game Pack Workshop. This repository remains AutoWizard101; Rust
+(`crates/*`: `maelstrom-core`, `maelstrom-platform` `RustJobDeckHost` & native
+`rmcp` `MaelstromMcpServer`, `maelstrom-reflex`, `maelstrom-ide` Studio, and
+`MaelstromNavigation`) is the canonical runtime target, while the existing C#
+WinForms shell, C# `JobDeckHost`, and Python scripts serve as transitional
+shipped surfaces and offline tooling (`CORE-RUST-FIRST-DOCS-01`, see
+[RUST_MIGRATION_PROGRESS.md](RUST_MIGRATION_PROGRESS.md)).
 
 ## Intent consolidated from the project conversation
 

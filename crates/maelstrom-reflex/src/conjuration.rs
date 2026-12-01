@@ -78,7 +78,10 @@ pub unsafe extern "C" fn maelstrom_conjuration_same_v1(first: *const u8, second:
     if first.is_null() || second.is_null() {
         return 0;
     }
+    // SAFETY: Null pointers were rejected above, `[u8; LENGTH]` has alignment 1, and the caller
+    // guarantees `LENGTH` (3072) readable bytes at both `first` and `second`.
     let first = unsafe { &*first.cast::<[u8; LENGTH]>() };
+    // SAFETY: Same non-null, alignment-1, and 3072-byte readability invariant for `second`.
     let second = unsafe { &*second.cast::<[u8; LENGTH]>() };
     i32::from(same_appearance(first, second))
 }
@@ -93,7 +96,10 @@ pub unsafe extern "C" fn maelstrom_conjuration_group_v1(
     if first.is_null() || second.is_null() {
         return 0;
     }
+    // SAFETY: Null pointers were rejected above, `[u8; LENGTH]` has alignment 1, and the caller
+    // guarantees `LENGTH` (3072) readable bytes at `first`.
     let first = unsafe { &*first.cast::<[u8; LENGTH]>() };
+    // SAFETY: Same non-null, alignment-1, and 3072-byte readability invariant for `second`.
     let second = unsafe { &*second.cast::<[u8; LENGTH]>() };
     // Independently rasterized copies of the same artwork differ by slot.
     // Same-slot verification uses a separate, stricter bound.
@@ -176,8 +182,11 @@ pub unsafe extern "C" fn maelstrom_conjuration_descriptor_v1(
     if input.is_null() || output.is_null() {
         return -1;
     }
+    // SAFETY: `input` is non-null, `[u8; 2700]` has alignment 1, and caller guarantees 2700 readable bytes.
     let input = unsafe { &*input.cast::<[u8; PATCH_SIDE * PATCH_SIDE * CHANNELS]>() };
     let descriptor = descriptor(input);
+    // SAFETY: `descriptor` is a stack-local `[u8; 3072]` disjoint from caller `output`, which is non-null
+    // and guaranteed writable for `LENGTH` (3072) bytes.
     unsafe { std::ptr::copy_nonoverlapping(descriptor.as_ptr(), output, LENGTH) };
     0
 }
@@ -198,8 +207,12 @@ pub unsafe extern "C" fn maelstrom_conjuration_rank_v1(
     {
         return -1;
     }
+    // SAFETY: `sample` is non-null, alignment is 1, and caller guarantees `LENGTH` (3072) readable bytes.
     let sample = unsafe { &*sample.cast::<[u8; LENGTH]>() };
+    // SAFETY: `gallery` is non-null, `count <= MAX_REFERENCES` prevents overflow of `count * LENGTH`,
+    // and caller guarantees `count * LENGTH` readable bytes.
     let gallery = unsafe { std::slice::from_raw_parts(gallery, count * LENGTH) };
+    // SAFETY: `labels` is non-null and caller guarantees `count` readable label bytes.
     let labels = unsafe { std::slice::from_raw_parts(labels, count) };
     rank(sample, gallery, labels).map_or(-1, i32::from)
 }

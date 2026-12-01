@@ -117,6 +117,17 @@ impl GameplayPauseClock {
 
 impl Default for GameplayPauseClock {
     fn default() -> Self {
-        Self::new(45_000.0, 75_000.0).expect("valid fixed budgets")
+        Self {
+            pause_budget_ms: 45_000.0,
+            gameplay_budget_ms: 75_000.0,
+            last_wall_ms: 0.0,
+            advanced: false,
+            gameplay_observed: false,
+            started: false,
+            is_loading: false,
+            active_ms: 0.0,
+            paused_ms: 0.0,
+            stop_reason: None,
+        }
     }
 }

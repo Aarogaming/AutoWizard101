@@ -500,8 +500,9 @@ impl EntityTrackletRegistry {
             }
         }
 
-        if let Some(id) = best_id {
-            let prev = self.tracks.get(&id).expect("track exists");
+        if let Some((id, prev)) =
+            best_id.and_then(|id| self.tracks.get(&id).cloned().map(|p| (id, p)))
+        {
             let dt_sec = ((observed_ms - prev.last_seen_ms).max(1.0) / 1000.0) as f32;
             let (px, py) = prev.bounds.center();
             let vx = (cx - px) / dt_sec;

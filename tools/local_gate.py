@@ -450,23 +450,45 @@ def stamp(message_file):
     return 0
 
 
-def audit(revisions, since=None):
+# Exact immutable 40-char SHAs of the four historical commits recorded before blocking --audit
+# enforcement (documented in docs/coordination/PROPOSED_CHANGES.md Section B under PROP-GOV-01).
+# No new commit may be added to this set.
+HISTORICAL_UNSTAMPED_EXEMPTIONS = frozenset(
+    {
+        "b75d020af00671b636185d4451851685aaea4e7b",
+        "32ca640fcef0fa4bb1e015c39069ec4b62a3cc8d",
+        "ba2324a6d418ea6d89463b9a9a6c7b64dc124078",
+        "e8f18cd3d9943925874a98bee3f75d2d4507e0f6",
+    }
+)
+
+
+def audit(revisions, since=None, include_historical_exemptions=False, git_fn=None):
     """Commits in `revisions` (non-merge) without a Local-Gate trailer.
 
     `since` (a committer timestamp) drops older commits: a merge can bring in branch history
-    committed before the stamping hook existed, which no hook could have stamped."""
+    committed before the stamping hook existed, which no hook could have stamped. The four
+    documented pre-PROP-GOV-01 historical commits are exempted by exact 40-char SHA unless
+    `include_historical_exemptions=True`."""
+    fn = git_fn or git_output
     options = ["--no-merges"] + ([f"--since={since}"] if since else [])
-    lines = git_output(
+    lines = fn(
         "log",
         *options,
-        "--format=%h%x09%an%x09%(trailers:key=Local-Gate,valueonly,separator=;)%x09%s",
+        "--format=%H%x09%an%x09%(trailers:key=Local-Gate,valueonly,separator=;)%x09%s",
         revisions,
     ).splitlines()
     missing = []
     for line in lines:
         parts = line.split("\t", 3)
         if len(parts) == 4 and not parts[2].strip():
-            missing.append(dict(commit=parts[0], author=parts[1], subject=parts[3]))
+            full_sha, author, _, subject = parts
+            if (
+                not include_historical_exemptions
+                and full_sha in HISTORICAL_UNSTAMPED_EXEMPTIONS
+            ):
+                continue
+            missing.append(dict(commit=full_sha[:8], author=author, subject=subject))
     return missing
 
 
@@ -624,6 +646,11 @@ def main(argv=None):
         help="list commits without a Local-Gate stamp (default: since stamping was added)",
     )
     parser.add_argument(
+        "--strict-historical",
+        action="store_true",
+        help="with --audit: also report the 4 pre-PROP-GOV-01 historical exempted commits",
+    )
+    parser.add_argument(
         "--install-hooks",
         action="store_true",
         help="turn on the repository hooks for this checkout (core.hooksPath .githooks)",
@@ -661,9 +688,16 @@ def main(argv=None):
             if added:
                 since = git_output("show", "-s", "--format=%cI", added[-1]).strip()
             args.audit = f"{added[-1]}..HEAD" if added else "HEAD~1..HEAD"
-            missing = audit(args.audit, since=since)
+            missing = audit(
+                args.audit,
+                since=since,
+                include_historical_exemptions=args.strict_historical,
+            )
         else:
-            missing = audit(args.audit)
+            missing = audit(
+                args.audit,
+                include_historical_exemptions=args.strict_historical,
+            )
         for row in missing:
             print(f"UNGATED  {row['commit']}  {row['author']}  {row['subject']}")
         print(

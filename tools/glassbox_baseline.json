@@ -5,7 +5,7 @@
   "crates": {
     "maelstrom-core": {
       "profile": "kernel",
-      "unwrap_expect": 3,
+      "unwrap_expect": 0,
       "undocumented_unsafe": 0,
       "ambient_authority": 1
     },
@@ -41,8 +41,8 @@
     },
     "maelstrom-reflex": {
       "profile": "kernel",
-      "unwrap_expect": 1,
-      "undocumented_unsafe": 5,
+      "unwrap_expect": 0,
+      "undocumented_unsafe": 0,
       "ambient_authority": 0
     },
     "maelstrom-w101": {

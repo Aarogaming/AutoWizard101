@@ -69,8 +69,7 @@ jobs:
       - name: Replay scorecard gate
         run: python tools/replay_scorecard.py tools/fixtures/replay_scorecard_baseline.json
 
-      - name: Local-Gate stamp audit (advisory)
-        continue-on-error: true
+      - name: Local-Gate stamp audit
         run: python tools/local_gate.py --audit
 
       - name: Python syntax check

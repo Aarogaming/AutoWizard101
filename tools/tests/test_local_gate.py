@@ -470,6 +470,33 @@ class LocalGateTests(unittest.TestCase):
             ["rust", "encoding"], local_gate.area_checks(["native-policy.toml"])
         )
 
+    def test_audit_exempts_only_pinned_historical_commits_and_catches_new_unstamped(
+        self,
+    ):
+        exempt_sha = "b75d020af00671b636185d4451851685aaea4e7b"
+        new_bad_sha = "1111111111111111111111111111111111111111"
+        good_sha = "2222222222222222222222222222222222222222"
+
+        def fake_git(*args, **kwargs):
+            return "\n".join(
+                [
+                    f"{exempt_sha}\tAaron\t\tfix: historical commit",
+                    f"{new_bad_sha}\tDev\t\tfeat: bypassed hook",
+                    f"{good_sha}\tDev\tpassed (rust; affected)\tfeat: gated",
+                ]
+            )
+
+        blocking = local_gate.audit("HEAD~3..HEAD", git_fn=fake_git)
+        self.assertEqual(len(blocking), 1)
+        self.assertEqual(blocking[0]["commit"], "11111111")
+
+        strict_all = local_gate.audit(
+            "HEAD~3..HEAD",
+            include_historical_exemptions=True,
+            git_fn=fake_git,
+        )
+        self.assertEqual(len(strict_all), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
