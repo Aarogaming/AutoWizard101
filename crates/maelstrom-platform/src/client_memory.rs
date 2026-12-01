@@ -57,6 +57,7 @@ impl Win32ReadOnlyMemoryReader {
 #[cfg(windows)]
 impl Drop for Win32ReadOnlyMemoryReader {
     fn drop(&mut self) {
+        // SAFETY: `self.handle` was opened by `OpenProcess` in `open_pid` and is closed once on `Drop`.
         unsafe {
             let _ = windows::Win32::Foundation::CloseHandle(self.handle);
         }
@@ -72,6 +73,8 @@ impl MemoryReader for Win32ReadOnlyMemoryReader {
         }
         let mut buf = vec![0u8; len];
         let mut read = 0usize;
+        // SAFETY: `buf` is uniquely owned with capacity `len <= MAX_READ_BYTES_PER_CALL`, and
+        // `self.handle` has `PROCESS_VM_READ` only (strictly read-only).
         unsafe {
             ReadProcessMemory(
                 self.handle,

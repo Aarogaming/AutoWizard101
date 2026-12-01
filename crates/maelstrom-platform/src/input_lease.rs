@@ -134,6 +134,8 @@ fn lock_byte_zero(file: &File) -> Result<(), String> {
 
     let handle = HANDLE(file.as_raw_handle());
     let mut overlapped = OVERLAPPED::default();
+    // SAFETY: `handle` is borrowed from open `file`, `overlapped` is zeroed for byte offset 0,
+    // and we lock exactly 1 byte (`nNumberOfBytesToLockLow = 1`) exclusively without blocking.
     unsafe {
         LockFileEx(
             handle,
@@ -156,6 +158,7 @@ fn unlock_byte_zero(file: &File) -> Result<(), String> {
 
     let handle = HANDLE(file.as_raw_handle());
     let mut overlapped = OVERLAPPED::default();
+    // SAFETY: Matches the exact 1-byte range at offset 0 locked by `lock_byte_zero`.
     unsafe { UnlockFileEx(handle, Some(0), 1, 0, &mut overlapped).map_err(|e| format!("{e}")) }
 }
 

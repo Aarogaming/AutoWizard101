@@ -242,6 +242,64 @@ pub fn execute_verified_leaf_step(
     receipt
 }
 
+/// One step in a bounded `execute_verified_leaf_sequence` routine.
+#[derive(Debug, Clone, Copy)]
+pub struct LeafStep<'a> {
+    pub intent: LeafIntent<'a>,
+    pub postcondition: Option<&'a PostconditionSpec>,
+}
+
+/// Executes an ordered sequence of `LeafStep`s, halting fail-closed on the first `Rejected`
+/// step so unverified or interrupted routines never continue dispatching.
+pub fn execute_verified_leaf_sequence(
+    manifest: &AdapterManifest,
+    steps: &[LeafStep<'_>],
+    hwnd: u64,
+    lease: &InputLeaseToken,
+    ll_hook_state: &LlHookSharedState,
+    actuator: &FailSafeInputActuator,
+    before_facts: &BTreeMap<String, SensorFactValue>,
+    after_facts: &BTreeMap<String, SensorFactValue>,
+    is_dry_run: bool,
+    start_ms: u64,
+) -> Vec<LeafExecutionReceipt> {
+    let mut receipts = Vec::with_capacity(steps.len());
+    for (idx, step) in steps.iter().enumerate() {
+        let ts = start_ms.saturating_add(idx as u64);
+        let receipt = match step.postcondition {
+            Some(spec) => execute_verified_leaf_step(
+                manifest,
+                step.intent,
+                hwnd,
+                lease,
+                ll_hook_state,
+                actuator,
+                before_facts,
+                after_facts,
+                spec,
+                is_dry_run,
+                ts,
+            ),
+            None => execute_leaf_intent(
+                manifest,
+                step.intent,
+                hwnd,
+                lease,
+                ll_hook_state,
+                actuator,
+                is_dry_run,
+                ts,
+            ),
+        };
+        let rejected = receipt.outcome == ReceiptOutcome::Rejected;
+        receipts.push(receipt);
+        if rejected {
+            break;
+        }
+    }
+    receipts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,5 +453,42 @@ mod tests {
             201,
         );
         assert_eq!(r_verified.outcome, ReceiptOutcome::VerifiedOutcome);
+
+        // Sequence halts fail-closed on the first Rejected step (Attack is Candidate).
+        let seq = [
+            LeafStep {
+                intent: LeafIntent::ManifestAction {
+                    action_id: "MoveForward",
+                },
+                postcondition: None,
+            },
+            LeafStep {
+                intent: LeafIntent::ManifestAction {
+                    action_id: "Attack",
+                },
+                postcondition: None,
+            },
+            LeafStep {
+                intent: LeafIntent::ManifestAction {
+                    action_id: "MoveForward",
+                },
+                postcondition: None,
+            },
+        ];
+        let receipts = execute_verified_leaf_sequence(
+            &manifest,
+            &seq,
+            0x1001,
+            &lease,
+            &ll,
+            &actuator,
+            &before,
+            &after_changed,
+            true,
+            300,
+        );
+        assert_eq!(receipts.len(), 2);
+        assert_eq!(receipts[0].outcome, ReceiptOutcome::Simulated);
+        assert_eq!(receipts[1].outcome, ReceiptOutcome::Rejected);
     }
 }
