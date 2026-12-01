@@ -67,6 +67,8 @@ OPTIONS:
     --leaf-dry-run <GAMES_DIR> <SLUG> <ACTION>  Simulate one GlassBox leaf intent via MockRawBackend (zero OS input).
     --autofill-skeleton --trace <PATH> [--knowledge <PATH>] [--knowledge-db <PATH>] [--min-occurrences <N>] --output <PATH>
                                Generate Candidate-only skeleton patch JSON from a demo trace (never edits manifest).
+    --onboard --slug <ID> [--hwnd <H>] [--process <NAME>] [--mode Observe|Play] [--profile dry_run|guarded_impl|promotion_wave] [--record <PATH>] [--games-dir <DIR>] [--data-dir <DIR>]
+                               Execute self-contained AttachPacket onboarding chain with cleanup verification.
     --help                     Print this help message.
 
 EXAMPLES:
@@ -283,6 +285,68 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "unboundEntities": patch.knowledge.unbound.len(),
             })
         );
+        return Ok(());
+    }
+
+    if args.iter().any(|a| a == "--onboard") {
+        let get_flag = |flag: &str| -> Option<String> {
+            args.iter()
+                .position(|a| a == flag)
+                .and_then(|i| args.get(i + 1))
+                .cloned()
+        };
+        let Some(slug) = get_flag("--slug") else {
+            eprintln!("ERROR: --onboard requires --slug <ID>");
+            std::process::exit(2);
+        };
+        let hwnd = match get_flag("--hwnd") {
+            Some(s) => match s.parse::<u64>() {
+                Ok(h) if h > 0 => Some(h),
+                _ => {
+                    eprintln!("ERROR: --hwnd must be a positive integer");
+                    std::process::exit(2);
+                }
+            },
+            None => None,
+        };
+        let mode_str = get_flag("--mode").unwrap_or_else(|| "Observe".to_string());
+        let profile_str = get_flag("--profile").unwrap_or_else(|| "dry_run".to_string());
+        if let Err(e) = maelstrom_core::onboard_packet::OnboardPermissionMode::parse_str(&mode_str) {
+            eprintln!("ERROR: {e}");
+            std::process::exit(2);
+        }
+        if let Err(e) = maelstrom_core::onboard_packet::OnboardRunProfile::parse_str(&profile_str) {
+            eprintln!("ERROR: {e}");
+            std::process::exit(2);
+        }
+        let games_dir = get_flag("--games-dir")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                let d = std::path::PathBuf::from("games");
+                d.is_dir().then_some(d)
+            });
+        let data_dir = get_flag("--data-dir")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("maelstrom-onboard-session"));
+
+        let mut host =
+            maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(&data_dir, games_dir, None, 0)?;
+        let start_req = serde_json::json!({
+            "command": "onboard-start",
+            "slug": slug,
+            "hwnd": hwnd,
+            "process_name": get_flag("--process"),
+            "mode": mode_str,
+            "profile": profile_str,
+            "record_path": get_flag("--record"),
+        })
+        .to_string();
+        let start_resp = host.handle_command(&start_req, 1);
+        let stop_resp = host.handle_command(r#"{"command":"onboard-stop"}"#, 2);
+        println!("{stop_resp}");
+        if start_resp.contains(r#""ok":false"#) || stop_resp.contains(r#""ok":false"#) {
+            std::process::exit(1);
+        }
         return Ok(());
     }
 

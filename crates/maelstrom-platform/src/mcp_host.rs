@@ -37,6 +37,7 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
         | "encode_deck"
         | "build_knowledge_db"
         | "autofill_skeleton"
+        | "onboard_attach_plan"
         | "plan_garden_circle"
         | "plan_daily_circuit"
         | "evaluate_combat_turn"
@@ -196,6 +197,18 @@ pub struct AutofillSkeletonArgs {
     pub knowledge_json: Option<String>,
     pub knowledge_db_path: Option<String>,
     pub min_occurrences: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct OnboardAttachPlanArgs {
+    pub slug: String,
+    pub hwnd: Option<u64>,
+    pub process_name: Option<String>,
+    pub mode: Option<String>,
+    pub profile: Option<String>,
+    pub record_path: Option<String>,
+    pub demo_trace_json: Option<String>,
+    pub knowledge_db_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -740,6 +753,14 @@ impl MaelstromMcpServer {
         )
     }
 
+    #[tool(description = "Evaluate a self-contained AttachPacket onboarding plan (Observe default, zero OS input) and return OnboardSessionReport")]
+    async fn onboard_attach_plan(
+        &self,
+        Parameters(args): Parameters<OnboardAttachPlanArgs>,
+    ) -> String {
+        self.onboard_attach_plan_sync(&args)
+    }
+
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
     async fn system_introspect(&self) -> String {
         let catalog = self.tool_privilege_catalog();
@@ -759,6 +780,11 @@ impl MaelstromMcpServer {
 impl MaelstromMcpServer {
     pub fn privilege_ceiling(&self) -> McpToolPrivilege {
         self.privilege_ceiling
+    }
+
+    /// Borrows the configured `games/` workspace root if present.
+    pub fn games_dir(&self) -> Option<&std::path::Path> {
+        self.games_dir.as_deref()
     }
 
     /// Fails closed when a tool's required [`McpToolPrivilege`] exceeds this server's
@@ -1190,6 +1216,48 @@ impl MaelstromMcpServer {
         })
         .to_string()
     }
+
+    pub fn onboard_attach_plan_sync(&self, args: &OnboardAttachPlanArgs) -> String {
+        if let Err(denied) = self.authorize_tool("onboard_attach_plan") {
+            return denied;
+        }
+        let mode = match args.mode.as_deref() {
+            Some(m) => match maelstrom_core::onboard_packet::OnboardPermissionMode::parse_str(m) {
+                Ok(parsed) => parsed,
+                Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+            },
+            None => maelstrom_core::onboard_packet::OnboardPermissionMode::Observe,
+        };
+        let profile = match args.profile.as_deref() {
+            Some(p) => match maelstrom_core::onboard_packet::OnboardRunProfile::parse_str(p) {
+                Ok(parsed) => parsed,
+                Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+            },
+            None => maelstrom_core::onboard_packet::OnboardRunProfile::DryRun,
+        };
+        let pkt = maelstrom_core::onboard_packet::AttachPacket {
+            slug: args.slug.clone(),
+            hwnd: args.hwnd,
+            process_name: args.process_name.clone(),
+            mode,
+            profile,
+            record_path: args.record_path.clone(),
+            expected_build_fingerprint: None,
+            expected_image_sha256: None,
+        };
+        let probe = crate::client_probe::WindowsClientProcessProbe;
+        let report = crate::onboard_attach::evaluate_attach_packet(
+            self.games_dir.as_deref(),
+            &pkt,
+            false,
+            &probe,
+            args.demo_trace_json.as_deref(),
+            args.knowledge_db_path.as_deref().map(std::path::Path::new),
+            false,
+        );
+        let ok = report.disposition != maelstrom_core::onboard_packet::OnboardTerminalDisposition::HardBlock;
+        serde_json::json!({ "ok": ok, "report": report }).to_string()
+    }
 }
 
 #[tool_handler]
@@ -1237,7 +1305,19 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 32);
+        assert_eq!(server.tool_router.list_all().len(), 33);
+
+        let onboard_resp = server.onboard_attach_plan_sync(&OnboardAttachPlanArgs {
+            slug: "minecraft".into(),
+            hwnd: None,
+            process_name: None,
+            mode: Some("Observe".into()),
+            profile: Some("dry_run".into()),
+            record_path: None,
+            demo_trace_json: None,
+            knowledge_db_path: None,
+        });
+        assert!(onboard_resp.contains("\"ok\":true") && onboard_resp.contains("\"complete\""));
 
         let autofill_resp = server.autofill_skeleton_sync(
             r#"{"schemaVersion":1,"gameId":"minecraft","packRevision":"mc-0.2.0","samples":[{"tMs":10,"event":{"type":"keyDown","token":"SPACE","intent":"Jump"},"observation":{}}]}"#,
@@ -1308,7 +1388,7 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 32);
+        assert_eq!(catalog.len(), 33);
         assert_eq!(
             catalog
                 .iter()
@@ -1321,7 +1401,7 @@ mod tests {
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
                 .count(),
-            12
+            13
         );
         assert_eq!(
             catalog

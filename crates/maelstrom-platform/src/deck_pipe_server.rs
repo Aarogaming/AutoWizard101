@@ -187,6 +187,7 @@ pub struct RustJobDeckHost {
     lease: Option<crate::input_lease::OsGameInputLease>,
     #[cfg(windows)]
     wgc_capturer: Option<crate::wgc_capture::WgcWindowCapturer>,
+    active_onboard: Option<maelstrom_core::onboard_packet::OnboardSessionReport>,
     paused: bool,
     stopped: bool,
     step_counter: u64,
@@ -220,6 +221,7 @@ impl RustJobDeckHost {
             lease: None,
             #[cfg(windows)]
             wgc_capturer: None,
+            active_onboard: None,
             paused: false,
             stopped: false,
             step_counter: 0,
@@ -272,7 +274,8 @@ impl RustJobDeckHost {
                     "wasm-probe", "validate-decision-record", "combat-evaluate", "knowledge-query",
                     "w101-decode-pose", "w101-decode-zone", "w101-decode-duel", "w101-decode-registry-identity",
                     "w101-pet-dance-exit-eval", "w101-scoped-hook-dryrun", "w101-fishing-step", "w101-gardening-status",
-                    "leaf-execute-sequence", "autofill-skeleton"
+                    "leaf-execute-sequence", "autofill-skeleton",
+                    "onboard-start", "onboard-status", "onboard-stop"
                 ]
             })
             .to_string(),
@@ -1422,6 +1425,142 @@ impl RustJobDeckHost {
                     min_occ,
                 )
             }
+            "onboard-start" => {
+                use maelstrom_core::onboard_packet::{
+                    AttachPacket, OnboardPermissionMode, OnboardRunProfile,
+                    OnboardTerminalDisposition,
+                };
+                let pkt_res: Result<AttachPacket, String> = if let Some(p_val) = parsed.get("packet") {
+                    serde_json::from_value(p_val.clone()).map_err(|e| format!("invalid AttachPacket: {e}"))
+                } else {
+                    let slug = parsed.get("slug").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let mode_res = match parsed.get("mode").and_then(|v| v.as_str()) {
+                        Some(m) => OnboardPermissionMode::parse_str(m),
+                        None => Ok(OnboardPermissionMode::Observe),
+                    };
+                    let profile_res = match parsed.get("profile").and_then(|v| v.as_str()) {
+                        Some(p) => OnboardRunProfile::parse_str(p),
+                        None => Ok(OnboardRunProfile::DryRun),
+                    };
+                    match (mode_res, profile_res) {
+                        (Ok(mode), Ok(profile)) => Ok(AttachPacket {
+                            slug,
+                            hwnd: parsed.get("hwnd").and_then(|v| v.as_u64()),
+                            process_name: parsed.get("process_name").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                            mode,
+                            profile,
+                            record_path: parsed.get("record_path").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                            expected_build_fingerprint: parsed.get("expected_build_fingerprint").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                            expected_image_sha256: parsed.get("expected_image_sha256").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                        }),
+                        (Err(e), _) | (_, Err(e)) => Err(e),
+                    }
+                };
+                let pkt = match pkt_res {
+                    Ok(p) => p,
+                    Err(err) => return serde_json::json!({ "ok": false, "error": err }).to_string(),
+                };
+                let demo_trace = parsed.get("demo_trace_json").and_then(|v| v.as_str());
+                let kdb = parsed
+                    .get("knowledge_db_path")
+                    .and_then(|v| v.as_str())
+                    .map(Path::new);
+                let probe = crate::client_probe::WindowsClientProcessProbe;
+                let mut report = crate::onboard_attach::evaluate_attach_packet(
+                    self.mcp.games_dir(),
+                    &pkt,
+                    self.lease.is_some(),
+                    &probe,
+                    demo_trace,
+                    kdb,
+                    true,
+                );
+                if report.disposition != OnboardTerminalDisposition::HardBlock {
+                    self.selected_workspace = Some(pkt.slug.clone());
+                    self.connected_hwnd = report.resolved_hwnd;
+                    #[cfg(windows)]
+                    if parsed.get("open_wgc").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        if let Some(hwnd) = report.resolved_hwnd {
+                            if let Ok(cap) = crate::wgc_capture::WgcWindowCapturer::open_hwnd(hwnd) {
+                                self.wgc_capturer = Some(cap);
+                                report.wgc_capture_opened = true;
+                            }
+                        }
+                    }
+                }
+                let audit_log = self.data_root.join("onboard.audit.jsonl");
+                let ts_label = format!("tick_ms:{now_ms}");
+                if let Ok(rec) = crate::audit_chain::append_chained_event(
+                    &audit_log,
+                    &ts_label,
+                    "onboard.start",
+                    serde_json::json!({
+                        "slug": report.slug,
+                        "mode": report.mode,
+                        "profile": report.profile,
+                        "disposition": report.disposition,
+                    }),
+                ) {
+                    report.audit_tip_hash = Some(rec.hash);
+                }
+                let ok = report.disposition != OnboardTerminalDisposition::HardBlock;
+                self.active_onboard = Some(report.clone());
+                serde_json::json!({ "ok": ok, "report": report }).to_string()
+            }
+            "onboard-status" => serde_json::json!({
+                "ok": true,
+                "active": self.active_onboard.is_some(),
+                "report": self.active_onboard,
+            })
+            .to_string(),
+            "onboard-stop" => {
+                use maelstrom_core::onboard_packet::OnboardTerminalDisposition;
+                #[cfg(windows)]
+                {
+                    self.wgc_capturer = None;
+                }
+                if let Some(lease) = self.lease.take() {
+                    let _ = lease.release();
+                }
+                let recovery_exists = self.data_root.join("input-recovery-required.txt").exists();
+                let cleanup_ok = !recovery_exists && self.lease.is_none();
+                let cancelled = parsed.get("cancel").and_then(|v| v.as_bool()).unwrap_or(false);
+
+                let Some(mut report) = self.active_onboard.take() else {
+                    return serde_json::json!({
+                        "ok": cleanup_ok,
+                        "active": false,
+                        "cleanup_verified": cleanup_ok,
+                    })
+                    .to_string();
+                };
+                report.wgc_capture_opened = false;
+                report.cleanup_verified = cleanup_ok;
+                if !cleanup_ok {
+                    report.disposition = OnboardTerminalDisposition::HardBlock;
+                    report.block_reason = Some("cleanup-verify failed on onboard-stop".to_string());
+                } else if cancelled {
+                    report.disposition = OnboardTerminalDisposition::Cancelled;
+                } else if report.disposition != OnboardTerminalDisposition::HardBlock {
+                    report.disposition = OnboardTerminalDisposition::Complete;
+                }
+                let audit_log = self.data_root.join("onboard.audit.jsonl");
+                let ts_label = format!("tick_ms:{now_ms}");
+                if let Ok(rec) = crate::audit_chain::append_chained_event(
+                    &audit_log,
+                    &ts_label,
+                    "onboard.stop",
+                    serde_json::json!({
+                        "slug": report.slug,
+                        "disposition": report.disposition,
+                        "cleanup_verified": report.cleanup_verified,
+                    }),
+                ) {
+                    report.audit_tip_hash = Some(rec.hash);
+                }
+                let ok = cleanup_ok && report.disposition != OnboardTerminalDisposition::HardBlock;
+                serde_json::json!({ "ok": ok, "report": report }).to_string()
+            }
             _ => route_deck_command(request_json),
         }
     }
@@ -1777,6 +1916,22 @@ mod tests {
             228,
         );
         assert!(autofill_ok.contains(r#""ok":true"#) && autofill_ok.contains("MoveForward"));
+
+        // Release lease first, then run 1-command onboard-start -> onboard-status -> onboard-stop chain.
+        let _ = host.handle_command(r#"{"command":"lease-release"}"#, 229);
+        let onb_start = host.handle_command(
+            r#"{"command":"onboard-start","slug":"minecraft","mode":"Observe","profile":"dry_run"}"#,
+            230,
+        );
+        assert!(onb_start.contains(r#""ok":true"#) && onb_start.contains("in_progress"));
+        let onb_status = host.handle_command(r#"{"command":"onboard-status"}"#, 231);
+        assert!(onb_status.contains(r#""active":true"#));
+        let onb_stop = host.handle_command(r#"{"command":"onboard-stop"}"#, 232);
+        assert!(
+            onb_stop.contains(r#""ok":true"#)
+                && onb_stop.contains(r#""complete""#)
+                && onb_stop.contains(r#""cleanup_verified":true"#)
+        );
     }
 
     #[cfg(windows)]

@@ -104,6 +104,51 @@ impl OnboardingWizardState {
             other => other,
         };
     }
+
+    /// Builds a safe `Observe`-by-default [`maelstrom_core::onboard_packet::AttachPacket`]
+    /// from the current Studio wizard state (`PROP-ONBOARD-ATTACH-01`).
+    pub fn build_attach_packet(&self, slug: &str) -> maelstrom_core::onboard_packet::AttachPacket {
+        maelstrom_core::onboard_packet::AttachPacket {
+            slug: slug.to_string(),
+            hwnd: None,
+            process_name: self.attached_exe.clone(),
+            mode: maelstrom_core::onboard_packet::OnboardPermissionMode::Observe,
+            profile: maelstrom_core::onboard_packet::OnboardRunProfile::DryRun,
+            record_path: None,
+            expected_build_fingerprint: None,
+            expected_image_sha256: None,
+        }
+    }
+
+    /// Synchronizes wizard state directly from a host [`maelstrom_core::onboard_packet::OnboardSessionReport`].
+    pub fn sync_from_report(
+        &mut self,
+        report: &maelstrom_core::onboard_packet::OnboardSessionReport,
+    ) {
+        use maelstrom_core::onboard_packet::OnboardTerminalDisposition;
+        match report.disposition {
+            OnboardTerminalDisposition::HardBlock | OnboardTerminalDisposition::Cancelled => {
+                self.dry_run_passed = false;
+            }
+            OnboardTerminalDisposition::InProgress => {
+                if self.attached_exe.is_none() && report.resolved_hwnd.is_some() {
+                    self.attached_exe = Some(format!("hwnd:0x{:X}", report.resolved_hwnd.unwrap_or(0)));
+                }
+                if report.candidate_bindings > 0 {
+                    self.shadow_samples_collected = self
+                        .shadow_samples_collected
+                        .max((report.candidate_bindings as u32).saturating_mul(10));
+                }
+                self.stage = OnboardingStage::ShadowModeGrounding;
+            }
+            OnboardTerminalDisposition::Complete => {
+                if report.cleanup_verified {
+                    self.dry_run_passed = true;
+                    self.stage = OnboardingStage::Completed;
+                }
+            }
+        }
+    }
 }
 
 /// Pure-state model for the 4-zone Maelstrom Studio shell.
@@ -420,6 +465,32 @@ impl StudioShellState {
                     r#"{{"command":"adapter-select","slug":"{slug}"}}"#
                 ));
             }
+            if ui.button("Onboard Start (Observe)").clicked() {
+                let slug = self
+                    .active_workspace
+                    .clone()
+                    .unwrap_or_else(|| "minecraft".to_string());
+                let pkt = self.onboarding.build_attach_packet(&slug);
+                let cmd = maelstrom_platform::onboard_attach::format_onboard_start_request(&pkt);
+                self.dispatch_pipe_action(&cmd);
+                if let Some(ref raw) = self.last_pipe_response {
+                    if let Some(rep) =
+                        maelstrom_platform::onboard_attach::parse_onboard_response_report(raw)
+                    {
+                        self.onboarding.sync_from_report(&rep);
+                    }
+                }
+            }
+            if ui.button("Onboard Stop & Verify").clicked() {
+                self.dispatch_pipe_action(r#"{"command":"onboard-stop"}"#);
+                if let Some(ref raw) = self.last_pipe_response {
+                    if let Some(rep) =
+                        maelstrom_platform::onboard_attach::parse_onboard_response_report(raw)
+                    {
+                        self.onboarding.sync_from_report(&rep);
+                    }
+                }
+            }
             if ui.button("Acquire Lease").clicked() {
                 self.dispatch_pipe_action(
                     r#"{"command":"lease-acquire","owner":"maelstrom-studio"}"#,
@@ -584,6 +655,38 @@ mod tests {
         shell.onboarding.dry_run_passed = true;
         shell.onboarding.advance();
         assert_eq!(shell.onboarding.stage, OnboardingStage::Completed);
+
+        // AttachPacket & host report synchronization
+        let mut wiz = OnboardingWizardState::default();
+        wiz.attached_exe = Some("WizardGraphicalClient.exe".into());
+        let pkt = wiz.build_attach_packet("w101");
+        assert!(pkt.validate().is_ok());
+        assert_eq!(
+            pkt.mode,
+            maelstrom_core::onboard_packet::OnboardPermissionMode::Observe
+        );
+        let done_rep = maelstrom_core::onboard_packet::OnboardSessionReport {
+            slug: "w101".into(),
+            mode: maelstrom_core::onboard_packet::OnboardPermissionMode::Observe,
+            profile: maelstrom_core::onboard_packet::OnboardRunProfile::DryRun,
+            disposition: maelstrom_core::onboard_packet::OnboardTerminalDisposition::Complete,
+            resolved_hwnd: Some(0x1234),
+            resolved_pid: Some(777),
+            build_fingerprint: Some("w101-r13".into()),
+            live_ready: true,
+            wgc_capture_opened: false,
+            hud_roi_count: 2,
+            sensor_health_count: 2,
+            candidate_bindings: 1,
+            unbound_entities: Vec::new(),
+            autofill_patch_set_digest: Some("abcd".into()),
+            cleanup_verified: true,
+            audit_tip_hash: Some("tip".into()),
+            block_reason: None,
+        };
+        wiz.sync_from_report(&done_rep);
+        assert_eq!(wiz.stage, OnboardingStage::Completed);
+        assert!(wiz.dry_run_passed);
 
         let ok = StudioShellState::validate_pack_manifest_json(
             r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","archetype":"3d-action"}"#,

@@ -28,6 +28,7 @@ pub mod knowledge_db;
 pub mod leaf_executor;
 pub mod ll_input_hooks;
 pub mod mcp_host;
+pub mod onboard_attach;
 pub mod operation_scheduler;
 pub mod overlay_renderer;
 pub mod overlay_window;

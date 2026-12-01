@@ -47,6 +47,7 @@ pub mod mimicry;
 pub mod mission;
 pub mod negative_contracts;
 pub mod normalized_interaction;
+pub mod onboard_packet;
 pub mod ontology;
 #[cfg(feature = "std")]
 pub mod pack_store;
