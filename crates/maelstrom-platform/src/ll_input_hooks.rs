@@ -109,6 +109,7 @@ impl LlHookThreadGuard {
 
         unsafe extern "system" fn kb_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             if code >= 0 && lparam.0 != 0 {
+                // SAFETY: `code >= 0` guarantees `lparam` points to a valid `KBDLLHOOKSTRUCT` for `WH_KEYBOARD_LL`.
                 let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
                 if let Ok(guard) = GLOBAL_LL_HOOK_STATE.lock() {
                     if let Some(ref st) = *guard {
@@ -116,11 +117,13 @@ impl LlHookThreadGuard {
                     }
                 }
             }
+            // SAFETY: Always chain to the next hook in the Win32 LL hook chain.
             CallNextHookEx(None, code, wparam, lparam)
         }
 
         unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             if code >= 0 && lparam.0 != 0 {
+                // SAFETY: `code >= 0` guarantees `lparam` points to a valid `MOUSEHOOKSTRUCT` for `WH_MOUSE_LL`.
                 let ms = &*(lparam.0 as *const MOUSEHOOKSTRUCT);
                 if let Ok(guard) = GLOBAL_LL_HOOK_STATE.lock() {
                     if let Some(ref st) = *guard {
@@ -128,6 +131,7 @@ impl LlHookThreadGuard {
                     }
                 }
             }
+            // SAFETY: Always chain to the next hook in the Win32 LL hook chain.
             CallNextHookEx(None, code, wparam, lparam)
         }
 
@@ -140,26 +144,30 @@ impl LlHookThreadGuard {
         let (tx, rx) = mpsc::channel::<Result<u32, String>>();
         let join = std::thread::Builder::new()
             .name("maelstrom-ll-hooks".into())
-            .spawn(move || unsafe {
-                let tid = GetCurrentThreadId();
-                let hk_kb = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_proc), None, 0);
-                let hk_ms = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0);
-                match (hk_kb, hk_ms) {
-                    (Ok(kb), Ok(ms)) => {
-                        let _ = tx.send(Ok(tid));
-                        let mut msg = MSG::default();
-                        while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
-                        let _ = UnhookWindowsHookEx(kb);
-                        let _ = UnhookWindowsHookEx(ms);
-                    }
-                    (kb_res, ms_res) => {
-                        if let Ok(kb) = kb_res {
+            .spawn(move || {
+                // SAFETY: Dedicated hook thread owns `WH_KEYBOARD_LL` / `WH_MOUSE_LL`, pumps `GetMessageW`,
+                // and unhooks both handles before exiting.
+                unsafe {
+                    let tid = GetCurrentThreadId();
+                    let hk_kb = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_proc), None, 0);
+                    let hk_ms = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0);
+                    match (hk_kb, hk_ms) {
+                        (Ok(kb), Ok(ms)) => {
+                            let _ = tx.send(Ok(tid));
+                            let mut msg = MSG::default();
+                            while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
                             let _ = UnhookWindowsHookEx(kb);
-                        }
-                        if let Ok(ms) = ms_res {
                             let _ = UnhookWindowsHookEx(ms);
                         }
-                        let _ = tx.send(Err("SetWindowsHookExW failed".into()));
+                        (kb_res, ms_res) => {
+                            if let Ok(kb) = kb_res {
+                                let _ = UnhookWindowsHookEx(kb);
+                            }
+                            if let Ok(ms) = ms_res {
+                                let _ = UnhookWindowsHookEx(ms);
+                            }
+                            let _ = tx.send(Err("SetWindowsHookExW failed".into()));
+                        }
                     }
                 }
             })

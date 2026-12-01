@@ -133,6 +133,7 @@ impl WgcWindowCapturer {
             .map_err(|e| format!("GetInterface(ID3D11Texture2D): {e}"))?;
 
         let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: `texture` is a valid `ID3D11Texture2D` from the active WGC frame surface.
         unsafe { texture.GetDesc(&mut desc) };
         let width = desc.Width;
         let height = desc.Height;
@@ -144,6 +145,7 @@ impl WgcWindowCapturer {
         staging_desc.MiscFlags = 0;
 
         let mut staging: Option<ID3D11Texture2D> = None;
+        // SAFETY: `staging_desc` matches `texture` dimensions with `D3D11_USAGE_STAGING | D3D11_CPU_ACCESS_READ`.
         unsafe {
             self.d3d_device
                 .CreateTexture2D(&staging_desc, None, Some(&mut staging))
@@ -151,11 +153,13 @@ impl WgcWindowCapturer {
         .map_err(|e| format!("CreateTexture2D(staging): {e}"))?;
         let staging = staging.ok_or_else(|| "staging texture null".to_string())?;
 
+        // SAFETY: `staging` and `texture` share identical dimensions and BGRA8 format on `self.d3d_device`.
         unsafe {
             self.d3d_context.CopyResource(&staging, &texture);
         }
 
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: `staging` is `D3D11_USAGE_STAGING` with `CPU_ACCESS_READ`; unmapped immediately after row copy.
         unsafe {
             self.d3d_context
                 .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
@@ -169,6 +173,7 @@ impl WgcWindowCapturer {
         for y in 0..(height as usize) {
             let dst_off = y * row_bytes;
             let src_off = y * pitch;
+            // SAFETY: `src_ptr` is mapped for `height` rows of `pitch >= row_bytes`; `bgra` is non-overlapping.
             unsafe {
                 std::ptr::copy_nonoverlapping(
                     src_ptr.add(src_off),
@@ -177,6 +182,7 @@ impl WgcWindowCapturer {
                 );
             }
         }
+        // SAFETY: Balances the `Map` call above before `staging` is dropped.
         unsafe {
             self.d3d_context.Unmap(&staging, 0);
         }

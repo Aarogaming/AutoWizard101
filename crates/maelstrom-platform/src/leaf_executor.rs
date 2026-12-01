@@ -9,11 +9,14 @@
 //! 4. Receipts explicitly distinguish `Rejected`, `Simulated`, `Dispatched`, and `VerifiedOutcome`
 //!    so an accepted input dispatch is never conflated with a verified game-state outcome.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use maelstrom_core::adapter_manifest::AdapterManifest;
 use maelstrom_core::capability_token::InputLeaseToken;
 
+use crate::adapter_sensors::SensorFactValue;
 use crate::ll_input_hooks::LlHookSharedState;
 use crate::safe_input_actuator::{CursorLockGuard, FailSafeInputActuator};
 
@@ -139,6 +142,106 @@ pub fn execute_leaf_intent(
     }
 }
 
+/// Expected sensor-fact transition proving a dispatched leaf action produced a real outcome
+/// (`PROP-ACTUATION-01` + `PROP-FACTS-01`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PostconditionRule {
+    RatioChanged { min_abs_delta: f64 },
+    TextChanged,
+    TextContains { needle: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PostconditionSpec {
+    pub fact_id: String,
+    pub rule: PostconditionRule,
+}
+
+/// Evaluates whether `after` confirms `spec` relative to `before`, failing closed on `Unknown`
+/// or missing facts.
+pub fn evaluate_leaf_postcondition(
+    before: &BTreeMap<String, SensorFactValue>,
+    after: &BTreeMap<String, SensorFactValue>,
+    spec: &PostconditionSpec,
+) -> Result<String, String> {
+    let after_val = after
+        .get(&spec.fact_id)
+        .ok_or_else(|| format!("missing-after-fact:{}", spec.fact_id))?;
+    match &spec.rule {
+        PostconditionRule::RatioChanged { min_abs_delta } => {
+            let before_val = before
+                .get(&spec.fact_id)
+                .ok_or_else(|| format!("missing-before-fact:{}", spec.fact_id))?;
+            match (before_val, after_val) {
+                (SensorFactValue::Ratio(b), SensorFactValue::Ratio(a)) => {
+                    let delta = (a - b).abs();
+                    if delta >= *min_abs_delta {
+                        Ok(format!("verified-ratio-delta:{delta:.4}"))
+                    } else {
+                        Err(format!("ratio-delta-too-small:{delta:.4}<{min_abs_delta:.4}"))
+                    }
+                }
+                _ => Err("non-ratio-fact".into()),
+            }
+        }
+        PostconditionRule::TextChanged => match (before.get(&spec.fact_id), after_val) {
+            (Some(SensorFactValue::Text(b)), SensorFactValue::Text(a)) if b != a => {
+                Ok(format!("verified-text-changed:{a}"))
+            }
+            (None, SensorFactValue::Text(a)) if !a.is_empty() => {
+                Ok(format!("verified-text-appeared:{a}"))
+            }
+            _ => Err("text-unchanged-or-unknown".into()),
+        },
+        PostconditionRule::TextContains { needle } => match after_val {
+            SensorFactValue::Text(a) if a.contains(needle.as_str()) => {
+                Ok(format!("verified-text-contains:{needle}"))
+            }
+            _ => Err(format!("text-missing-needle:{needle}")),
+        },
+    }
+}
+
+/// Executes a leaf intent and only promotes `Dispatched` -> `VerifiedOutcome` when
+/// `evaluate_leaf_postcondition` confirms the expected sensor transition.
+pub fn execute_verified_leaf_step(
+    manifest: &AdapterManifest,
+    intent: LeafIntent<'_>,
+    hwnd: u64,
+    lease: &InputLeaseToken,
+    ll_hook_state: &LlHookSharedState,
+    actuator: &FailSafeInputActuator,
+    before_facts: &BTreeMap<String, SensorFactValue>,
+    after_facts: &BTreeMap<String, SensorFactValue>,
+    postcondition: &PostconditionSpec,
+    is_dry_run: bool,
+    now_ms: u64,
+) -> LeafExecutionReceipt {
+    let mut receipt = execute_leaf_intent(
+        manifest,
+        intent,
+        hwnd,
+        lease,
+        ll_hook_state,
+        actuator,
+        is_dry_run,
+        now_ms,
+    );
+    if receipt.outcome == ReceiptOutcome::Dispatched {
+        match evaluate_leaf_postcondition(before_facts, after_facts, postcondition) {
+            Ok(msg) => {
+                receipt.outcome = ReceiptOutcome::VerifiedOutcome;
+                receipt.reason = msg;
+            }
+            Err(why) => {
+                receipt.reason = format!("postcondition-unconfirmed:{why}");
+            }
+        }
+    }
+    receipt
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,5 +336,64 @@ mod tests {
         );
         assert_eq!(r_takeover.outcome, ReceiptOutcome::Rejected);
         assert_eq!(r_takeover.reason, "ll-hook-takeover-or-hard-stop");
+    }
+
+    #[test]
+    fn postcondition_verification_promotes_only_when_sensor_confirms_change() {
+        let mock = Arc::new(MockRawBackend::default());
+        let actuator =
+            FailSafeInputActuator::new_with_backend(mock, SafeActuatorConfig::default());
+        let lease = InputLeaseToken::acquire(1, "post-test", 0, 1000);
+        let ll = LlHookSharedState::new(0);
+        let manifest = test_manifest("mc-1.21.4");
+        let spec = PostconditionSpec {
+            fact_id: "vital.hunger_ratio".into(),
+            rule: PostconditionRule::RatioChanged {
+                min_abs_delta: 0.1,
+            },
+        };
+
+        let mut before = BTreeMap::new();
+        before.insert("vital.hunger_ratio".into(), SensorFactValue::Ratio(0.4));
+        let mut after_same = BTreeMap::new();
+        after_same.insert("vital.hunger_ratio".into(), SensorFactValue::Ratio(0.4));
+
+        // Unconfirmed postcondition stays Dispatched (never VerifiedOutcome).
+        let r_unconfirmed = execute_verified_leaf_step(
+            &manifest,
+            LeafIntent::ManifestAction {
+                action_id: "MoveForward",
+            },
+            0x1001,
+            &lease,
+            &ll,
+            &actuator,
+            &before,
+            &after_same,
+            &spec,
+            false,
+            200,
+        );
+        assert_eq!(r_unconfirmed.outcome, ReceiptOutcome::Dispatched);
+        assert!(r_unconfirmed.reason.starts_with("postcondition-unconfirmed:"));
+
+        let mut after_changed = BTreeMap::new();
+        after_changed.insert("vital.hunger_ratio".into(), SensorFactValue::Ratio(0.75));
+        let r_verified = execute_verified_leaf_step(
+            &manifest,
+            LeafIntent::ManifestAction {
+                action_id: "MoveForward",
+            },
+            0x1001,
+            &lease,
+            &ll,
+            &actuator,
+            &before,
+            &after_changed,
+            &spec,
+            false,
+            201,
+        );
+        assert_eq!(r_verified.outcome, ReceiptOutcome::VerifiedOutcome);
     }
 }
