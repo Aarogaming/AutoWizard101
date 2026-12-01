@@ -193,6 +193,11 @@ pub struct RustJobDeckHost {
     plc_supervisor: maelstrom_core::plc_watchdog_supervisor::CardScanSupervisor,
     shadow_observer: maelstrom_core::maelstrom_vm::ShadowObserver,
     multi_radix_frame: Box<maelstrom_core::multi_radix_frame::MultiRadixStateFrame>,
+    ca_grid: Box<maelstrom_core::multi_radix_frame::CaRefractoryGrid64x64>,
+    card_stack: maelstrom_core::card_stack::StackResolver,
+    ternary_som: Box<maelstrom_core::ternary_hdc::OnlineTernarySom>,
+    cms_sketch: Box<maelstrom_core::ternary_hdc::CountMinSketch4x256>,
+    diff_lineage: maelstrom_core::differential_lineage::DifferentialFactView,
     cycle_breaker: maelstrom_core::intelligence_ladder::DiagnosticCycleBreaker,
     content_gate_mode: maelstrom_core::privacy_gate::ContentGateMode,
     egress_policy: maelstrom_core::privacy_gate::EgressPolicy,
@@ -237,6 +242,11 @@ impl RustJobDeckHost {
             multi_radix_frame: Box::new(
                 maelstrom_core::multi_radix_frame::MultiRadixStateFrame::new(),
             ),
+            ca_grid: Box::new(maelstrom_core::multi_radix_frame::CaRefractoryGrid64x64::new()),
+            card_stack: maelstrom_core::card_stack::StackResolver::new(5_000),
+            ternary_som: Box::new(maelstrom_core::ternary_hdc::OnlineTernarySom::default()),
+            cms_sketch: Box::new(maelstrom_core::ternary_hdc::CountMinSketch4x256::new()),
+            diff_lineage: maelstrom_core::differential_lineage::DifferentialFactView::default(),
             cycle_breaker: maelstrom_core::intelligence_ladder::DiagnosticCycleBreaker::new(),
             content_gate_mode: maelstrom_core::privacy_gate::ContentGateMode::SfwStrict,
             egress_policy: maelstrom_core::privacy_gate::EgressPolicy::LocalOnly,
@@ -2168,6 +2178,8 @@ impl RustJobDeckHost {
                 self.lease = None;
                 self.active_onboard = None;
                 *self.multi_radix_frame = MultiRadixStateFrame::new();
+                *self.ca_grid = maelstrom_core::multi_radix_frame::CaRefractoryGrid64x64::new();
+                self.card_stack = maelstrom_core::card_stack::StackResolver::new(5_000);
                 self.cycle_breaker.clear();
                 if let Ok(mut ring) = self.audio_ring.lock() {
                     *ring = crate::wasapi_loopback::ProcessAudioRing::new(16_000, 4096);
@@ -2197,6 +2209,196 @@ impl RustJobDeckHost {
                     "host": host,
                     "egress_policy": self.egress_policy,
                     "permitted": permitted,
+                })
+                .to_string()
+            }
+            "card-stack-step" => {
+                use maelstrom_core::card_stack::{ActionCardSpec, GoalIntent, StackObservation};
+                let human_confirmed = parsed
+                    .get("human_confirmed")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if parsed
+                    .get("refill_budget")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                {
+                    self.card_stack.refill_pip_budget();
+                }
+                if let Some(goal_val) = parsed.get("set_goal") {
+                    if let Ok(goal) = serde_json::from_value::<GoalIntent>(goal_val.clone()) {
+                        self.card_stack.set_goal(goal);
+                    }
+                }
+                if let Some(push_val) = parsed.get("push_card") {
+                    let card: ActionCardSpec = match serde_json::from_value(push_val.clone()) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            return serde_json::json!({
+                                "ok": false,
+                                "error": format!("invalid ActionCardSpec: {e}")
+                            })
+                            .to_string()
+                        }
+                    };
+                    if let Err(err) = self.card_stack.push_card(card, human_confirmed) {
+                        return serde_json::json!({ "ok": false, "push_error": err }).to_string();
+                    }
+                }
+                let obs = StackObservation {
+                    ro_truth_bits: parsed
+                        .get("ro_truth_bits")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0),
+                    observed_anchor_hash: parsed
+                        .get("observed_anchor_hash")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0),
+                    postcondition_delta_mask: parsed
+                        .get("postcondition_delta_mask")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0),
+                    delta_proper_ms: parsed
+                        .get("delta_proper_ms")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(16) as u32,
+                    human_confirmed,
+                };
+                let outcome = self.card_stack.step_top(obs);
+                serde_json::json!({
+                    "ok": true,
+                    "depth": self.card_stack.depth(),
+                    "remaining_pip_budget_ms": self.card_stack.remaining_pip_budget_ms(),
+                    "goal": self.card_stack.goal(),
+                    "outcome": outcome,
+                })
+                .to_string()
+            }
+            "hdc-som-classify" => {
+                use maelstrom_core::multi_radix_frame::{
+                    compute_jump_flood_sdf_64x64, sdf_escape_vector, SdfCell, TernaryBitPlane64x64,
+                    Trit, GRID_CELLS,
+                };
+                use maelstrom_core::ternary_hdc::encode_multimodal_frame;
+                let win_sig = parsed
+                    .get("window_signature")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let audio_sig = parsed
+                    .get("audio_cue_hash")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let act_sig = parsed
+                    .get("last_action_hash")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let mut base_plane = TernaryBitPlane64x64::new();
+                if let Some(hazards) = parsed.get("hazard_cells").and_then(|v| v.as_array()) {
+                    for h in hazards {
+                        let gx = h.get("gx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                        let gy = h.get("gy").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                        base_plane.set(gx, gy, Trit::Neg);
+                    }
+                }
+                if let Some(targets) = parsed.get("target_cells").and_then(|v| v.as_array()) {
+                    for t in targets {
+                        let gx = t.get("gx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                        let gy = t.get("gy").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                        base_plane.set(gx, gy, Trit::Pos);
+                    }
+                }
+                if let Some(click) = parsed.get("stamp_click") {
+                    let gx = click.get("gx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    let gy = click.get("gy").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    let ticks = click.get("ticks").and_then(|v| v.as_u64()).unwrap_or(3) as u8;
+                    self.ca_grid.stamp_click_refractory(gx, gy, ticks);
+                }
+                self.ca_grid.step_3x3_ca(&base_plane);
+                let mut sdf = [SdfCell::unseeded(); GRID_CELLS];
+                let hazard_seeds =
+                    compute_jump_flood_sdf_64x64(&self.ca_grid.affordance_plane, &mut sdf);
+                let qx = parsed.get("query_gx").and_then(|v| v.as_u64()).unwrap_or(32) as usize;
+                let qy = parsed.get("query_gy").and_then(|v| v.as_u64()).unwrap_or(32) as usize;
+                let (dist_sq, esc_dx, esc_dy) = sdf_escape_vector(&sdf, qx, qy);
+
+                let hv = encode_multimodal_frame(
+                    win_sig,
+                    &self.ca_grid.affordance_plane,
+                    audio_sig,
+                    act_sig,
+                );
+                if let (Some(node), Some(deck_id)) = (
+                    parsed.get("pin_node").and_then(|v| v.as_u64()),
+                    parsed.get("pin_deck_id").and_then(|v| v.as_str()),
+                ) {
+                    let _ = self.ternary_som.pin_one_shot_prototype(node as usize, hv, deck_id);
+                }
+                let min_cos = parsed
+                    .get("min_cosine_permille")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(600) as i32;
+                let verdict = self.ternary_som.classify_screen(&hv, min_cos);
+                let freq = self.cms_sketch.observe(win_sig ^ act_sig);
+                serde_json::json!({
+                    "ok": true,
+                    "verdict": verdict,
+                    "cms_frequency_upper_bound": freq,
+                    "hazard_seeds": hazard_seeds,
+                    "sdf_escape": { "dist_sq": dist_sq, "dx": esc_dx, "dy": esc_dy },
+                })
+                .to_string()
+            }
+            "differential-lineage-eval" => {
+                use maelstrom_core::differential_lineage::{
+                    FactPredicateRule, HypotheticalFactDelta,
+                };
+                if let Some(rules) = parsed.get("register_rules").and_then(|v| v.as_array()) {
+                    for r in rules {
+                        if let Ok(rule) = serde_json::from_value::<FactPredicateRule>(r.clone()) {
+                            self.diff_lineage.register_rule(rule);
+                        }
+                    }
+                }
+                let mut flipped = Vec::new();
+                if let Some(facts) = parsed.get("upsert_facts").and_then(|v| v.as_array()) {
+                    for f in facts {
+                        let ts = f
+                            .get("revision_ts_ms")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(now_ms);
+                        let obs_id = f
+                            .get("observation_id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("obs");
+                        let key = f.get("fact_key").and_then(|v| v.as_str()).unwrap_or("");
+                        let val = f.get("value_q16").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                        if !key.is_empty() {
+                            flipped.extend(self.diff_lineage.upsert_fact(ts, obs_id, key, val));
+                        }
+                    }
+                }
+                let counterfactual = parsed
+                    .get("counterfactual_deltas")
+                    .and_then(|v| serde_json::from_value::<Vec<HypotheticalFactDelta>>(v.clone()).ok())
+                    .map(|deltas| self.diff_lineage.evaluate_counterfactual(&deltas));
+                let attribution = parsed
+                    .get("trace_rule_id")
+                    .and_then(|v| v.as_str())
+                    .and_then(|rid| {
+                        let before = parsed
+                            .get("at_or_before_ms")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(now_ms);
+                        self.diff_lineage
+                            .trace_rule_flip_at_or_before(rid, before)
+                            .cloned()
+                    });
+                serde_json::json!({
+                    "ok": true,
+                    "flipped_rules": flipped,
+                    "counterfactual": counterfactual,
+                    "attribution": attribution,
+                    "delta_log_len": self.diff_lineage.delta_log_len(),
                 })
                 .to_string()
             }
@@ -2715,8 +2917,31 @@ mod tests {
                 239
             )
             .contains(r#""permitted":false"#));
+
+        // LIFO StackResolver + 10k Ternary HDC/SOM/SDF + Differential Fact Lineage pipe roundtrips.
+        let stack_resp = host.handle_command(
+            r#"{"command":"card-stack-step","set_goal":{"goal_id":"g1","target_ro_mask":1,"target_ro_expected":1,"replan_count":0},"push_card":{"card_id":"c1","intent":"ui.confirm","header":{"card_id_hash":1,"ro_precondition_mask":1,"ro_precondition_expected":1,"postcondition_patch_mask":2,"pip_cost_ms":50,"watchdog_ms":400,"speed":0,"reversibility":0,"reserved":[0,0,0,0,0,0]},"anchor":null},"ro_truth_bits":1}"#,
+            240,
+        );
+        assert!(stack_resp.contains("ReadyToActuate") && stack_resp.contains("ui.confirm"));
+
+        let hdc_resp = host.handle_command(
+            r#"{"command":"hdc-som-classify","window_signature":777,"hazard_cells":[{"gx":10,"gy":10}],"query_gx":13,"query_gy":14,"pin_node":2,"pin_deck_id":"deck.inventory"}"#,
+            241,
+        );
+        assert!(hdc_resp.contains("deck.inventory") && hdc_resp.contains(r#""dist_sq":25"#));
+
+        let diff_resp = host.handle_command(
+            r#"{"command":"differential-lineage-eval","register_rules":[{"rule_id":"r.mana","fact_key":"vital.mana","min_q16":20000,"max_q16":65536}],"upsert_facts":[{"revision_ts_ms":242,"observation_id":"obs-9","fact_key":"vital.mana","value_q16":32768}],"counterfactual_deltas":[{"fact_key":"vital.mana","delta_q16":-20000}],"trace_rule_id":"r.mana","at_or_before_ms":300}"#,
+            242,
+        );
+        assert!(
+            diff_resp.contains("obs-9")
+                && diff_resp.contains(r#""newly_disabled_rules":["r.mana"]"#)
+        );
+
         assert!(host
-            .handle_command(r#"{"command":"boss-key-f12"}"#, 240)
+            .handle_command(r#"{"command":"boss-key-f12"}"#, 243)
             .contains("SfwStrict"));
         assert!(host.is_stopped());
     }

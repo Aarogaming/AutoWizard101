@@ -132,6 +132,7 @@ pub struct IdeState {
     pub discovered_workspaces: Vec<String>,
     pub target_exe_query: String,
     pub host_live_status: Option<maelstrom_platform::deck_pipe_server::HostStatusSummary>,
+    pub multi_radix_preview: Box<maelstrom_core::multi_radix_frame::MultiRadixStateFrame>,
 }
 
 impl Default for IdeState {
@@ -234,6 +235,9 @@ impl Default for IdeState {
             ),
             target_exe_query: "WizardGraphicalClient.exe".to_string(),
             host_live_status: None,
+            multi_radix_preview: Box::new(
+                maelstrom_core::multi_radix_frame::MultiRadixStateFrame::new(),
+            ),
         }
     }
 }
@@ -846,6 +850,84 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                         Color32::GRAY,
                         "RustJobDeckHost Pipe: unbound (set Host Pipe in Maelstrom Studio pane)",
                     );
+                }
+
+                ui.separator();
+                ui.heading("64×64 Patch-Aligned Multi-Radix Canvas (RO Truth / RW Proposals)");
+                ui.horizontal(|ui| {
+                    if ui.button("Sync Patch Canvas (Pipe)").clicked() {
+                        self.state.studio_shell.dispatch_pipe_action(
+                            r#"{"command":"multi-radix-canvas","vlm_wake_threshold":4}"#,
+                        );
+                        let next_tick = self.state.multi_radix_preview.tick_seq().saturating_add(1);
+                        let lease_bit = u16::from(
+                            self.state
+                                .host_live_status
+                                .as_ref()
+                                .is_some_and(|s| s.lease_owner.is_some()),
+                        );
+                        let mut writer = self.state.multi_radix_preview.truth_writer();
+                        writer.begin_tick(next_tick);
+                        writer.write_ro_cell(0, 0, lease_bit);
+                    }
+                    let haar =
+                        maelstrom_core::multi_radix_frame::compute_haar_wavelet_energy_64x64(
+                            self.state.multi_radix_preview.ro_cells(),
+                            64,
+                        );
+                    ui.label(format!(
+                        "Tick={} | DirtyRO={} | RwMask=0x{:X} | HaarPeakTile={}",
+                        self.state.multi_radix_preview.tick_seq(),
+                        self.state.multi_radix_preview.popcnt_dirty_ro_cells(),
+                        self.state.multi_radix_preview.rw_dirty_mask(),
+                        haar.peak_tile_index,
+                    ));
+                });
+                let cell_px = 3.0_f32;
+                let side_px = 64.0_f32 * cell_px;
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(side_px, side_px), egui::Sense::hover());
+                if ui.is_rect_visible(rect) {
+                    let painter = ui.painter_at(rect);
+                    let rw_mask = self.state.multi_radix_preview.rw_dirty_mask();
+                    for gy in 0..maelstrom_core::multi_radix_frame::GRID_SIDE {
+                        let zone =
+                            maelstrom_core::multi_radix_frame::SpatialCanvasZone::from_row(gy);
+                        for gx in 0..maelstrom_core::multi_radix_frame::GRID_SIDE {
+                            let word = self.state.multi_radix_preview.ro_cells()[gy * 64 + gx];
+                            let rw_pending = gy == 63 && (rw_mask & (1u64 << gx)) != 0;
+                            let color = if rw_pending {
+                                Color32::from_rgb(0xF3, 0x9C, 0x12)
+                            } else if self.state.multi_radix_preview.is_ro_cell_dirty(gx, gy) {
+                                Color32::from_rgb(0x00, 0xE5, 0xFF)
+                            } else if word != 0 {
+                                match maelstrom_core::multi_radix_frame::Trit::from_bits2(word) {
+                                    maelstrom_core::multi_radix_frame::Trit::Neg => {
+                                        Color32::from_rgb(0xE7, 0x4C, 0x3C)
+                                    }
+                                    maelstrom_core::multi_radix_frame::Trit::Pos => {
+                                        Color32::from_rgb(0x2E, 0xCC, 0x71)
+                                    }
+                                    maelstrom_core::multi_radix_frame::Trit::Zero => {
+                                        Color32::from_rgb(0x5D, 0x6D, 0x7E)
+                                    }
+                                }
+                            } else {
+                                match zone {
+                                    maelstrom_core::multi_radix_frame::SpatialCanvasZone::HypervisorAndLease => Color32::from_rgb(0x10, 0x16, 0x22),
+                                    maelstrom_core::multi_radix_frame::SpatialCanvasZone::NavigationAndCostmap => Color32::from_rgb(0x12, 0x1E, 0x1A),
+                                    maelstrom_core::multi_radix_frame::SpatialCanvasZone::SensorsAndMcpQueues => Color32::from_rgb(0x16, 0x16, 0x26),
+                                    maelstrom_core::multi_radix_frame::SpatialCanvasZone::PlcAndCandidateProposals => Color32::from_rgb(0x1E, 0x16, 0x1E),
+                                }
+                            };
+                            let min = egui::pos2(
+                                rect.min.x + (gx as f32) * cell_px,
+                                rect.min.y + (gy as f32) * cell_px,
+                            );
+                            let max = egui::pos2(min.x + cell_px, min.y + cell_px);
+                            painter.rect_filled(egui::Rect::from_min_max(min, max), 0.0, color);
+                        }
+                    }
                 }
             }
         }

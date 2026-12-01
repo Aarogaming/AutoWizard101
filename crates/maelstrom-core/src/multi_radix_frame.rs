@@ -616,6 +616,352 @@ const fn cell_fill_rgba(zone: SpatialCanvasZone, word: u16) -> [u8; 4] {
     }
 }
 
+/// Sentinel coordinate (`255`) indicating no `-1` hazard exists yet in [`SdfCell`].
+pub const SDF_NO_HAZARD_COORD: u8 = 255;
+
+/// `3×3` Cellular Automata (`CA`) grid managing temporal click-cooldown refractory decay (`-1 -> 0`)
+/// and spatial target/popup border halos (`+1` expansion) over the `64×64` canvas (`0` heap).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaRefractoryGrid64x64 {
+    /// Per-cell remaining refractory cooldown ticks (`> 0` forces `Trit::Neg` anti-double-click lock).
+    pub cooldown_ticks: [u8; GRID_CELLS],
+    /// Output Balanced-Ternary affordance plane (`-1` refractory/keep-out, `+1` target+halo, `0` neutral).
+    pub affordance_plane: TernaryBitPlane64x64,
+}
+
+impl Default for CaRefractoryGrid64x64 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CaRefractoryGrid64x64 {
+    /// Creates a zeroed `64×64` refractory & halo CA grid.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            cooldown_ticks: [0u8; GRID_CELLS],
+            affordance_plane: TernaryBitPlane64x64::new(),
+        }
+    }
+
+    /// hot_path
+    ///
+    /// Stamps a `3×3` refractory click-cooldown neighborhood around `(gx, gy)` for `ticks` frames
+    /// so Maelstrom physically cannot double-click a lagging UI button while waiting for its delta.
+    pub fn stamp_click_refractory(&mut self, gx: usize, gy: usize, ticks: u8) {
+        if gx >= GRID_SIDE || gy >= GRID_SIDE || ticks == 0 {
+            return;
+        }
+        let y0 = gy.saturating_sub(1);
+        let y1 = (gy + 1).min(GRID_SIDE - 1);
+        let x0 = gx.saturating_sub(1);
+        let x1 = (gx + 1).min(GRID_SIDE - 1);
+        let mut y = y0;
+        while y <= y1 {
+            let mut x = x0;
+            while x <= x1 {
+                let idx = y * GRID_SIDE + x;
+                if ticks > self.cooldown_ticks[idx] {
+                    self.cooldown_ticks[idx] = ticks;
+                }
+                self.affordance_plane.set(x, y, Trit::Neg);
+                x += 1;
+            }
+            y += 1;
+        }
+    }
+
+    /// hot_path
+    ///
+    /// Runs one deterministic `3×3` Cellular Automata pass:
+    /// 1. Decays every positive `cooldown_ticks` cell by `1` (`0` clears refractory lock).
+    /// 2. Dilates `base_plane` [`Trit::Pos`] (`+1`) targets by `1` cell (`3×3` Moore halo) via
+    ///    64-bit row word shifts (`1` `u64` per `64`-cell row!).
+    /// 3. Enforces hard safety precedence: any `base_plane` [`Trit::Neg`] keep-out or active
+    ///    refractory cell overrides `+1` halos with [`Trit::Neg`].
+    pub fn step_3x3_ca(&mut self, base_plane: &TernaryBitPlane64x64) {
+        // Since GRID_SIDE == 64, each row y (0..64) maps 1:1 to word y in pos_words / neg_words!
+        let mut dilated_pos = [0u64; BITMASK_WORDS];
+        let mut y = 0usize;
+        while y < GRID_SIDE {
+            let mut row_or = base_plane.pos_words[y];
+            if y > 0 {
+                row_or |= base_plane.pos_words[y - 1];
+            }
+            if y + 1 < GRID_SIDE {
+                row_or |= base_plane.pos_words[y + 1];
+            }
+            dilated_pos[y] = row_or | (row_or << 1) | (row_or >> 1);
+            y += 1;
+        }
+
+        let mut row = 0usize;
+        while row < GRID_SIDE {
+            let mut refractory_mask = 0u64;
+            let base = row * GRID_SIDE;
+            let mut col = 0usize;
+            while col < GRID_SIDE {
+                let c = self.cooldown_ticks[base + col];
+                if c > 0 {
+                    let next = c - 1;
+                    self.cooldown_ticks[base + col] = next;
+                    if next > 0 {
+                        refractory_mask |= 1u64 << col;
+                    }
+                }
+                col += 1;
+            }
+            let neg = base_plane.neg_words[row] | refractory_mask;
+            let pos = dilated_pos[row] & !neg;
+            self.affordance_plane.neg_words[row] = neg;
+            self.affordance_plane.pos_words[row] = pos;
+            row += 1;
+        }
+    }
+}
+
+/// Exact distance-squared and nearest-hazard coordinates for one cell of a `64×64` 2D SDF.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SdfCell {
+    /// Squared Euclidean grid distance (`dx² + dy²`) to nearest [`Trit::Neg`] hazard (`u16::MAX` if none).
+    pub dist_sq: u16,
+    /// Column (`0..64`, or [`SDF_NO_HAZARD_COORD`]) of the closest [`Trit::Neg`] cell.
+    pub nearest_hazard_gx: u8,
+    /// Row (`0..64`, or [`SDF_NO_HAZARD_COORD`]) of the closest [`Trit::Neg`] cell.
+    pub nearest_hazard_gy: u8,
+}
+
+impl Default for SdfCell {
+    fn default() -> Self {
+        Self::unseeded()
+    }
+}
+
+impl SdfCell {
+    /// Unseeded sentinel cell (`dist_sq = u16::MAX`).
+    #[must_use]
+    pub const fn unseeded() -> Self {
+        Self {
+            dist_sq: u16::MAX,
+            nearest_hazard_gx: SDF_NO_HAZARD_COORD,
+            nearest_hazard_gy: SDF_NO_HAZARD_COORD,
+        }
+    }
+}
+
+/// hot_path
+///
+/// Computes a `64×64` 2D Signed Distance Field over [`Trit::Neg`] keep-out/refractory hazards using
+/// Jump Flooding (`JFA+1`: steps `32, 16, 8, 4, 2, 1, 1`) with zero heap allocations.
+/// Returns the total number of seeded hazard cells.
+pub fn compute_jump_flood_sdf_64x64(
+    hazards: &TernaryBitPlane64x64,
+    out_sdf: &mut [SdfCell; GRID_CELLS],
+) -> u16 {
+    let mut seed_count = 0u16;
+    let mut gy = 0usize;
+    while gy < GRID_SIDE {
+        let neg_row = hazards.neg_words[gy];
+        let mut gx = 0usize;
+        while gx < GRID_SIDE {
+            let idx = gy * GRID_SIDE + gx;
+            if (neg_row & (1u64 << gx)) != 0 {
+                out_sdf[idx] = SdfCell {
+                    dist_sq: 0,
+                    nearest_hazard_gx: gx as u8,
+                    nearest_hazard_gy: gy as u8,
+                };
+                seed_count += 1;
+            } else {
+                out_sdf[idx] = SdfCell::unseeded();
+            }
+            gx += 1;
+        }
+        gy += 1;
+    }
+
+    if seed_count == 0 {
+        return 0;
+    }
+
+    const STEPS: [isize; 7] = [32, 16, 8, 4, 2, 1, 1];
+    let mut s_idx = 0usize;
+    while s_idx < STEPS.len() {
+        let step = STEPS[s_idx];
+        let mut y = 0isize;
+        while y < GRID_SIDE as isize {
+            let mut x = 0isize;
+            while x < GRID_SIDE as isize {
+                let idx = (y as usize) * GRID_SIDE + (x as usize);
+                let mut best = out_sdf[idx];
+                let mut dy = -step;
+                while dy <= step {
+                    let ny = y + dy;
+                    if ny >= 0 && ny < GRID_SIDE as isize {
+                        let mut dx = -step;
+                        while dx <= step {
+                            let nx = x + dx;
+                            if (dx != 0 || dy != 0) && nx >= 0 && nx < GRID_SIDE as isize {
+                                let ncell = out_sdf[(ny as usize) * GRID_SIDE + (nx as usize)];
+                                if ncell.nearest_hazard_gx != SDF_NO_HAZARD_COORD {
+                                    let hx = isize::from(ncell.nearest_hazard_gx);
+                                    let hy = isize::from(ncell.nearest_hazard_gy);
+                                    let ddx = x - hx;
+                                    let ddy = y - hy;
+                                    let d2 = (ddx * ddx + ddy * ddy) as u16;
+                                    if d2 < best.dist_sq {
+                                        best = SdfCell {
+                                            dist_sq: d2,
+                                            nearest_hazard_gx: ncell.nearest_hazard_gx,
+                                            nearest_hazard_gy: ncell.nearest_hazard_gy,
+                                        };
+                                    }
+                                }
+                            }
+                            dx += step;
+                        }
+                    }
+                    dy += step;
+                }
+                out_sdf[idx] = best;
+                x += 1;
+            }
+            y += 1;
+        }
+        s_idx += 1;
+    }
+
+    seed_count
+}
+
+/// hot_path
+///
+/// Queries `sdf` in `O(1)` at `(gx, gy)` (`0..64`), returning `(dist_sq, escape_dx, escape_dy)`
+/// pointing strictly *away* from the nearest `-1` UI/world hazard for reactive cursor/path dodging.
+#[inline]
+#[must_use]
+pub const fn sdf_escape_vector(
+    sdf: &[SdfCell; GRID_CELLS],
+    gx: usize,
+    gy: usize,
+) -> (u16, i16, i16) {
+    if gx >= GRID_SIDE || gy >= GRID_SIDE {
+        return (u16::MAX, 0, 0);
+    }
+    let cell = sdf[gy * GRID_SIDE + gx];
+    if cell.nearest_hazard_gx == SDF_NO_HAZARD_COORD {
+        return (u16::MAX, 0, 0);
+    }
+    let dx = (gx as i16) - (cell.nearest_hazard_gx as i16);
+    let dy = (gy as i16) - (cell.nearest_hazard_gy as i16);
+    (cell.dist_sq, dx, dy)
+}
+
+/// Coarse `4×4` (`16`-quadrant) multi-scale 2D Haar wavelet detail-energy summary over `64×64`
+/// `ro_cells` so event-gated VLMs inspect high-detail tiles without scanning uniform regions.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HaarWaveletSummary16 {
+    /// Accumulated `|LH| + |HL| + |HH|` Haar detail energy for each `16×16`-cell macro-quadrant.
+    pub tile_detail_energy: [u32; 16],
+    /// Index (`0..16`) of the macro-quadrant with peak wavelet detail energy.
+    pub peak_tile_index: u8,
+    /// Count of macro-quadrants whose detail energy met or exceeded `energy_floor`.
+    pub active_tiles_above_floor: u8,
+    /// Explicit alignment padding (`0`).
+    pub reserved: [u8; 2],
+}
+
+/// hot_path
+///
+/// Computes two-scale integer 2D Haar wavelet detail energy (`2×2` fine + `4×4` mid-band) across
+/// the `16` macro-quadrants (`4×4` layout, each `16×16` cells) of `ro_cells` with zero allocations.
+#[must_use]
+pub fn compute_haar_wavelet_energy_64x64(
+    ro_cells: &[u16; GRID_CELLS],
+    energy_floor: u32,
+) -> HaarWaveletSummary16 {
+    let mut energies = [0u32; 16];
+    let mut ty = 0usize;
+    while ty < 4 {
+        let mut tx = 0usize;
+        while tx < 4 {
+            let mut tile_e = 0u32;
+            let base_y = ty * 16;
+            let base_x = tx * 16;
+            // Level-1 (2x2 Haar detail) + Level-2 (4x4 pooled Haar detail) inside 16x16 quadrant
+            let mut by = 0usize;
+            while by < 16 {
+                let mut bx = 0usize;
+                while bx < 16 {
+                    let mut ll_2x2 = [0i32; 4];
+                    let mut sy = 0usize;
+                    while sy < 2 {
+                        let mut sx = 0usize;
+                        while sx < 2 {
+                            let y = base_y + by + sy * 2;
+                            let x = base_x + bx + sx * 2;
+                            let a = i32::from(ro_cells[y * GRID_SIDE + x]);
+                            let b = i32::from(ro_cells[y * GRID_SIDE + x + 1]);
+                            let c = i32::from(ro_cells[(y + 1) * GRID_SIDE + x]);
+                            let d = i32::from(ro_cells[(y + 1) * GRID_SIDE + x + 1]);
+                            let lh = (a + c) - (b + d);
+                            let hl = (a + b) - (c + d);
+                            let hh = (a + d) - (b + c);
+                            tile_e = tile_e.saturating_add(
+                                lh.unsigned_abs()
+                                    .saturating_add(hl.unsigned_abs())
+                                    .saturating_add(hh.unsigned_abs()),
+                            );
+                            ll_2x2[sy * 2 + sx] = (a + b + c + d) >> 2;
+                            sx += 1;
+                        }
+                        sy += 1;
+                    }
+                    let lh2 = (ll_2x2[0] + ll_2x2[2]) - (ll_2x2[1] + ll_2x2[3]);
+                    let hl2 = (ll_2x2[0] + ll_2x2[1]) - (ll_2x2[2] + ll_2x2[3]);
+                    let hh2 = (ll_2x2[0] + ll_2x2[3]) - (ll_2x2[1] + ll_2x2[2]);
+                    tile_e = tile_e.saturating_add(
+                        lh2.unsigned_abs()
+                            .saturating_add(hl2.unsigned_abs())
+                            .saturating_add(hh2.unsigned_abs()),
+                    );
+                    bx += 4;
+                }
+                by += 4;
+            }
+            energies[ty * 4 + tx] = tile_e;
+            tx += 1;
+        }
+        ty += 1;
+    }
+
+    let mut peak_idx = 0u8;
+    let mut peak_val = 0u32;
+    let mut active = 0u8;
+    let mut i = 0usize;
+    while i < 16 {
+        if energies[i] > peak_val {
+            peak_val = energies[i];
+            peak_idx = i as u8;
+        }
+        if energies[i] >= energy_floor && energies[i] > 0 {
+            active += 1;
+        }
+        i += 1;
+    }
+
+    HaarWaveletSummary16 {
+        tile_detail_energy: energies,
+        peak_tile_index: peak_idx,
+        active_tiles_above_floor: active,
+        reserved: [0; 2],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -712,5 +1058,43 @@ mod tests {
         assert_eq!(&rgba[border_idx..border_idx + 4], &[0x00, 0xE5, 0xFF, 0xFF]);
         let center_idx = ((20 * VIT_PATCH_14 + 7) * side + 7) * 4;
         assert_eq!(&rgba[center_idx..center_idx + 4], &[0xE7, 0x4C, 0x3C, 0xFF]);
+    }
+
+    #[test]
+    fn ca_refractory_decay_jump_flood_sdf_and_haar_wavelet_zoom_work_zero_alloc() {
+        let mut base = TernaryBitPlane64x64::new();
+        base.set(20, 20, Trit::Pos); // Clickable button target
+        base.set(10, 10, Trit::Neg); // Destructive Delete/Crown-Shop keep-out
+
+        let mut ca = CaRefractoryGrid64x64::new();
+        // Stamp 2-tick anti-double-click cooldown on (30, 30):
+        // after 1st step_3x3_ca -> 1 (still Neg); after 2nd step_3x3_ca -> 0 (released!).
+        ca.stamp_click_refractory(30, 30, 2);
+
+        ca.step_3x3_ca(&base);
+        // 3x3 halo around (20, 20) became +1, while (30, 30) stays -1 refractory!
+        assert_eq!(ca.affordance_plane.get(21, 21), Trit::Pos);
+        assert_eq!(ca.affordance_plane.get(30, 30), Trit::Neg);
+
+        // Compute Jump-Flooding SDF over combined hazards (10,10) and refractory (29..=31, 29..=31)
+        let mut sdf = [SdfCell::unseeded(); GRID_CELLS];
+        let seeds = compute_jump_flood_sdf_64x64(&ca.affordance_plane, &mut sdf);
+        assert_eq!(seeds, 1 + 9);
+
+        // Query at (13, 14): nearest hazard is (10, 10) -> dx = +3, dy = +4, dist_sq = 25!
+        let (d2, edx, edy) = sdf_escape_vector(&sdf, 13, 14);
+        assert_eq!((d2, edx, edy), (25, 3, 4));
+
+        // Second CA tick clears the 2-tick refractory lock at (30, 30).
+        ca.step_3x3_ca(&base);
+        assert_eq!(ca.affordance_plane.get(30, 30), Trit::Zero);
+
+        // Haar wavelet energy isolates quadrant (tx=2, ty=1 -> index 6) when a sharp detail edge appears.
+        let mut frame = MultiRadixStateFrame::new();
+        frame.truth_writer().begin_tick(2);
+        frame.truth_writer().write_ro_cell(34, 18, 0x0FF0);
+        let haar = compute_haar_wavelet_energy_64x64(frame.ro_cells(), 100);
+        assert_eq!(haar.peak_tile_index, 6);
+        assert_eq!(haar.active_tiles_above_floor, 1);
     }
 }

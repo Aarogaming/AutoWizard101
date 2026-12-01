@@ -162,9 +162,175 @@ pub fn mine_repeated_subdecks(trace: &[&str], min_frequency: usize) -> Vec<Mined
     rules
 }
 
+/// One verified `(Precondition -> Card -> Postcondition Delta)` execution step recorded during
+/// human shadowing or sandbox exploration (`PROP-DISTILL-01` Behavioral Cratification).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerifiedCardStepTrace {
+    /// `RO` precondition bitmask active when this card began.
+    pub ro_precondition_mask: u64,
+    /// Relative `16×16` patch signature anchor (`0` for non-spatial key-chord cards).
+    pub anchor_patch_hash: u64,
+    /// Symbolic card identifier (must not be a raw `(x, y)` coordinate literal).
+    pub card_id: String,
+    /// Observed postcondition patch-cluster delta bitmask (`0` if no verifiable flip occurred).
+    pub postcondition_delta_mask: u64,
+    /// Proper-time (`ms`) taken to observe the postcondition flip.
+    pub elapsed_ms: u32,
+    /// `true` only when the postcondition was deterministically verified.
+    pub verified_success: bool,
+}
+
+/// Compiled deterministic macro card distilled after `K` verified repetitions with zero fizzles.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CratifiedMacroCard {
+    /// Synthesized deterministic card ID (`cratified_macro_<n>`).
+    pub macro_card_id: String,
+    /// Ordered sequence of underlying primitive `card_id`s.
+    pub member_card_ids: Vec<String>,
+    /// Required entry `RO` precondition bitmask from the first primitive.
+    pub entry_ro_precondition_mask: u64,
+    /// Relative `16×16` patch signature anchor for the entry step.
+    pub entry_anchor_patch_hash: u64,
+    /// Net OR-accumulated postcondition delta bitmask that must flip for the compiled macro.
+    pub net_postcondition_mask: u64,
+    /// Bounded worst-case proper-time watchdog (`ms`) observed across verified runs (`+25%` guard).
+    pub recommended_watchdog_ms: u32,
+    /// Count of verified fault-free executions backing this cratified card.
+    pub verified_repetitions: usize,
+}
+
+fn looks_like_raw_coordinate_token(card_id: &str) -> bool {
+    let trimmed = card_id.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("click(")
+        || lower.starts_with("moveto(")
+        || (trimmed.contains(',') && trimmed.chars().any(|c| c.is_ascii_digit()))
+}
+
+/// Behavioral Cratification (`PROP-DISTILL-01` / `PROP-CLASSIC-ML-01`):
+/// Compresses contiguous `window_len` (`>= 2`) subsequences of [`VerifiedCardStepTrace`] into
+/// [`CratifiedMacroCard`] candidates *only* when the exact `(entry_precondition, anchor, cards,
+/// net_postcondition)` tuple succeeds at least `min_verified_runs` times with zero unverified steps
+/// and zero raw pixel-coordinate literals (Trap-1 guard).
+#[must_use]
+pub fn cratify_verified_card_sequences(
+    traces: &[VerifiedCardStepTrace],
+    window_len: usize,
+    min_verified_runs: usize,
+) -> Vec<CratifiedMacroCard> {
+    let win = window_len.max(2);
+    let min_runs = min_verified_runs.max(2);
+    if traces.len() < win {
+        return Vec::new();
+    }
+
+    type SigKey = (u64, u64, Vec<String>, u64);
+    let mut buckets: BTreeMap<SigKey, (usize, u32, bool)> = BTreeMap::new();
+    let mut i = 0usize;
+    while i + win <= traces.len() {
+        let slice = &traces[i..i + win];
+        let all_valid = slice.iter().all(|s| {
+            s.verified_success
+                && s.postcondition_delta_mask != 0
+                && !s.card_id.trim().is_empty()
+                && !looks_like_raw_coordinate_token(&s.card_id)
+        });
+        if !all_valid {
+            i += 1;
+            continue;
+        }
+        let entry_pre = slice[0].ro_precondition_mask;
+        let entry_anchor = slice[0].anchor_patch_hash;
+        let cards: Vec<String> = slice.iter().map(|s| s.card_id.clone()).collect();
+        let net_post = slice
+            .iter()
+            .fold(0u64, |acc, s| acc | s.postcondition_delta_mask);
+        let total_ms = slice
+            .iter()
+            .fold(0u32, |acc, s| acc.saturating_add(s.elapsed_ms));
+
+        let entry = buckets
+            .entry((entry_pre, entry_anchor, cards, net_post))
+            .or_insert((0, 0, true));
+        entry.0 += 1;
+        if total_ms > entry.1 {
+            entry.1 = total_ms;
+        }
+        // Advance non-overlapping when matched to avoid double-counting self-overlapping runs.
+        i += win;
+    }
+
+    let mut out = Vec::new();
+    let mut idx = 0usize;
+    for ((entry_pre, entry_anchor, cards, net_post), (count, max_ms, clean)) in buckets {
+        if clean && count >= min_runs && net_post != 0 {
+            idx += 1;
+            let guard_ms = max_ms.saturating_add((max_ms / 4).max(50));
+            out.push(CratifiedMacroCard {
+                macro_card_id: format!("cratified_macro_{idx}"),
+                member_card_ids: cards,
+                entry_ro_precondition_mask: entry_pre,
+                entry_anchor_patch_hash: entry_anchor,
+                net_postcondition_mask: net_post,
+                recommended_watchdog_ms: guard_ms,
+                verified_repetitions: count,
+            });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn behavioral_cratification_distills_verified_patch_anchored_sequences_and_rejects_raw_coords()
+    {
+        let good_a = VerifiedCardStepTrace {
+            ro_precondition_mask: 0b0011,
+            anchor_patch_hash: 0xCAFE_BABE_0000_1111,
+            card_id: "ui.open_bazaar_tab".to_string(),
+            postcondition_delta_mask: 0b0100,
+            elapsed_ms: 120,
+            verified_success: true,
+        };
+        let good_b = VerifiedCardStepTrace {
+            ro_precondition_mask: 0b0111,
+            anchor_patch_hash: 0xCAFE_BABE_0000_2222,
+            card_id: "ui.sort_by_price".to_string(),
+            postcondition_delta_mask: 0b1000,
+            elapsed_ms: 90,
+            verified_success: true,
+        };
+        let raw_coord = VerifiedCardStepTrace {
+            ro_precondition_mask: 1,
+            anchor_patch_hash: 0,
+            card_id: "Click(842, 419)".to_string(),
+            postcondition_delta_mask: 1,
+            elapsed_ms: 50,
+            verified_success: true,
+        };
+
+        let traces = alloc::vec![
+            good_a.clone(),
+            good_b.clone(),
+            raw_coord.clone(),
+            raw_coord.clone(),
+            good_a.clone(),
+            good_b.clone(),
+            good_a,
+            good_b,
+        ];
+        let macros = cratify_verified_card_sequences(&traces, 2, 3);
+        assert_eq!(macros.len(), 1);
+        assert_eq!(macros[0].verified_repetitions, 3);
+        assert_eq!(macros[0].net_postcondition_mask, 0b1100);
+        assert_eq!(
+            macros[0].member_card_ids,
+            alloc::vec!["ui.open_bazaar_tab", "ui.sort_by_price"]
+        );
+    }
 
     #[test]
     fn bandit_collapses_maybe_to_yes_and_no_and_selects_winner() {
@@ -188,11 +354,17 @@ mod tests {
     #[test]
     fn sequitur_miner_extracts_repeated_subdeck_skills() {
         let trace = [
-            "OpenInv", "ClickSlot", "CloseInv",
+            "OpenInv",
+            "ClickSlot",
+            "CloseInv",
             "Walk",
-            "OpenInv", "ClickSlot", "CloseInv",
+            "OpenInv",
+            "ClickSlot",
+            "CloseInv",
             "Walk",
-            "OpenInv", "ClickSlot", "CloseInv",
+            "OpenInv",
+            "ClickSlot",
+            "CloseInv",
         ];
         let rules = mine_repeated_subdecks(&trace, 2);
         assert!(rules.len() >= 2);

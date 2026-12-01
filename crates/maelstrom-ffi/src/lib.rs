@@ -57,6 +57,21 @@ impl RawInputBackend for FfiNoopBackend {
 pub struct MaelstromHandle {
     runner: PlatformRuntimeRunner,
     session: CliSessionExecutor,
+    multi_radix: Box<maelstrom_core::multi_radix_frame::MultiRadixStateFrame>,
+}
+
+/// Zero-JSON `#[repr(C)]` POD summary of `MultiRadixStateFrame` exported across C-ABI FFI.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MaelstromMultiRadixSummary {
+    pub tick_seq: u64,
+    pub rw_dirty_mask: u64,
+    pub ro_dirty_cells: u32,
+    pub haar_peak_tile: u8,
+    pub haar_active_tiles: u8,
+    pub reserved: u16,
+    pub ro_hypervisor_packed: u64,
+    pub rw_slots0_to_3_packed: u64,
 }
 
 /// Creates a new offline/mocked `MaelstromHandle` for host integration.
@@ -82,6 +97,7 @@ pub extern "C" fn maelstrom_create_offline() -> *mut MaelstromHandle {
     Box::into_raw(Box::new(MaelstromHandle {
         runner,
         session: CliSessionExecutor::new(),
+        multi_radix: Box::new(maelstrom_core::multi_radix_frame::MultiRadixStateFrame::new()),
     }))
 }
 
@@ -143,6 +159,7 @@ pub unsafe extern "C" fn maelstrom_create_live(
         Box::into_raw(Box::new(MaelstromHandle {
             runner,
             session: CliSessionExecutor::new(),
+            multi_radix: Box::new(maelstrom_core::multi_radix_frame::MultiRadixStateFrame::new()),
         }))
     }
     #[cfg(not(windows))]
@@ -2569,6 +2586,88 @@ pub unsafe extern "C" fn maelstrom_decision_record_validate_json(
     }
 }
 
+/// Writes a bounded `RW` utility proposal (`slot_index` in `0..64`) into `handle`'s
+/// `MultiRadixStateFrame` without JSON serialization. Returns `1` on success, `0` on invalid args.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer obtained from `maelstrom_create_offline` / `maelstrom_create_live`.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_propose_multi_radix_rw_slot(
+    handle: *mut MaelstromHandle,
+    slot_index: u32,
+    word: u16,
+) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: Non-null `handle` validated above; caller owns exclusive FFI access on this handle.
+    let h = &mut *handle;
+    match h
+        .multi_radix
+        .utility_view()
+        .propose_rw_slot(slot_index as usize, word)
+    {
+        Ok(()) => 1,
+        Err(_) => 0,
+    }
+}
+
+/// Synchronizes `RO` truth row `0` from `handle.runner` and exports a zero-JSON `#[repr(C)]`
+/// [`MaelstromMultiRadixSummary`] snapshot (including 2D Haar wavelet detail energy).
+/// Returns `1` on success, `0` on null pointer.
+///
+/// # Safety
+/// `handle` and `out_summary` must be null or valid, aligned, writable pointers.
+#[no_mangle]
+pub unsafe extern "C" fn maelstrom_read_multi_radix_summary(
+    handle: *mut MaelstromHandle,
+    out_summary: *mut MaelstromMultiRadixSummary,
+) -> i32 {
+    if handle.is_null() || out_summary.is_null() {
+        return 0;
+    }
+    // SAFETY: Both pointers are checked non-null above and follow C-ABI single-caller contract.
+    let h = &mut *handle;
+    let next_seq = h.multi_radix.tick_seq().saturating_add(1);
+    let is_clean = u16::from(h.runner.actuator().is_clean());
+    let bc = h.runner.last_broadcast();
+    let in_combat = u16::from(bc.in_combat);
+    let recovery = u16::from(bc.recovery_active);
+    {
+        let mut truth = h.multi_radix.truth_writer();
+        truth.begin_tick(next_seq);
+        truth.write_ro_cell(0, 0, is_clean);
+        truth.write_ro_cell(1, 0, in_combat);
+        truth.write_ro_cell(2, 0, recovery);
+    }
+    let haar = maelstrom_core::multi_radix_frame::compute_haar_wavelet_energy_64x64(
+        h.multi_radix.ro_cells(),
+        64,
+    );
+    let ro = h.multi_radix.ro_cells();
+    let ro_packed = u64::from(ro[0])
+        | (u64::from(ro[1]) << 16)
+        | (u64::from(ro[2]) << 32)
+        | (u64::from(ro[3]) << 48);
+    let rw = h.multi_radix.rw_proposals();
+    let rw_packed = u64::from(rw[0])
+        | (u64::from(rw[1]) << 16)
+        | (u64::from(rw[2]) << 32)
+        | (u64::from(rw[3]) << 48);
+    // SAFETY: `out_summary` is non-null and aligned for `#[repr(C)] MaelstromMultiRadixSummary`.
+    *out_summary = MaelstromMultiRadixSummary {
+        tick_seq: h.multi_radix.tick_seq(),
+        rw_dirty_mask: h.multi_radix.rw_dirty_mask(),
+        ro_dirty_cells: h.multi_radix.popcnt_dirty_ro_cells(),
+        haar_peak_tile: haar.peak_tile_index,
+        haar_active_tiles: haar.active_tiles_above_floor,
+        reserved: 0,
+        ro_hypervisor_packed: ro_packed,
+        rw_slots0_to_3_packed: rw_packed,
+    };
+    1
+}
+
 /// Destroys a `MaelstromHandle`.
 ///
 /// # Safety
@@ -3147,10 +3246,21 @@ mod tests {
             assert!(!lookup_ptr.is_null());
             let lookup_out = CStr::from_ptr(lookup_ptr).to_str().unwrap().to_owned();
             maelstrom_free_string(lookup_ptr);
-            assert!(lookup_out.contains("spell.meteor"), "expected spell.meteor: {lookup_out}");
+            assert!(
+                lookup_out.contains("spell.meteor"),
+                "expected spell.meteor: {lookup_out}"
+            );
 
             let bad_rec = CString::new(r#"{"schema_version":1,"decision_id":""}"#).unwrap();
             assert_eq!(maelstrom_decision_record_validate_json(bad_rec.as_ptr()), 0);
+
+            assert_eq!(maelstrom_propose_multi_radix_rw_slot(h, 2, 0x0BEE), 1);
+            assert_eq!(maelstrom_propose_multi_radix_rw_slot(h, 99, 1), 0);
+            let mut mr_sum = MaelstromMultiRadixSummary::default();
+            assert_eq!(maelstrom_read_multi_radix_summary(h, &mut mr_sum), 1);
+            assert_eq!(mr_sum.tick_seq, 1);
+            assert_eq!(mr_sum.rw_dirty_mask, 1u64 << 2);
+            assert_eq!((mr_sum.rw_slots0_to_3_packed >> 32) & 0xFFFF, 0x0BEE);
 
             maelstrom_destroy(h);
         }

@@ -20,6 +20,7 @@ pub mod belief_state;
 #[cfg(feature = "std")]
 pub mod binary_bus;
 pub mod capability_token;
+pub mod card_stack;
 pub mod causal_dag;
 pub mod classic_ml;
 pub mod combat_round;
@@ -31,6 +32,7 @@ pub mod data_hub;
 pub mod data_service;
 pub mod decision_record;
 pub mod delta_vision;
+pub mod differential_lineage;
 pub mod discrete_control;
 pub mod dispatch_supervisor;
 pub mod durable_scheduler;
@@ -72,6 +74,7 @@ pub mod spatial_index;
 pub mod spline_path;
 #[path = "../../../MaelstromNavigation/rust/core_steering.rs"]
 pub mod steering;
+pub mod ternary_hdc;
 pub mod trace_context;
 pub mod trajectory_streamer;
 pub mod ui_transaction;

@@ -64,6 +64,19 @@ namespace ProjectMaelstrom.Utilities
         public float MeanLuma;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MaelstromMultiRadixSummary
+    {
+        public ulong TickSeq;
+        public ulong RwDirtyMask;
+        public uint RoDirtyCells;
+        public byte HaarPeakTile;
+        public byte HaarActiveTiles;
+        public ushort Reserved;
+        public ulong RoHypervisorPacked;
+        public ulong RwSlots0To3Packed;
+    }
+
     public sealed class MaelstromRustBridge : IDisposable
     {
         private const string DllName = "maelstrom_ffi.dll";
@@ -1173,6 +1186,52 @@ namespace ProjectMaelstrom.Utilities
             catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
             {
                 return [];
+            }
+        }
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int maelstrom_propose_multi_radix_rw_slot(
+            IntPtr handle,
+            uint slotIndex,
+            ushort word);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int maelstrom_read_multi_radix_summary(
+            IntPtr handle,
+            out MaelstromMultiRadixSummary outSummary);
+
+        public bool TryProposeMultiRadixRwSlot(uint slotIndex, ushort word)
+        {
+            if (_handle == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            try
+            {
+                return maelstrom_propose_multi_radix_rw_slot(_handle, slotIndex, word) != 0;
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return false;
+            }
+        }
+
+        public bool TryReadMultiRadixSummary(out MaelstromMultiRadixSummary summary)
+        {
+            summary = default;
+            if (_handle == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            try
+            {
+                return maelstrom_read_multi_radix_summary(_handle, out summary) != 0;
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return false;
             }
         }
 
