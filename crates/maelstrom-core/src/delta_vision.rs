@@ -177,6 +177,60 @@ impl DeltaVisionGater {
     }
 }
 
+/// hot_path
+///
+/// Returns `true` if the pixel rectangle `(roi_x, roi_y, roi_w, roi_h)` intersects at least one
+/// active (`1`) sector in the 16×16 `packed_mask` for a `(frame_w, frame_h)` frame.
+/// Fails open (`true`) on degenerate dimensions so sensors never silently skip invalid geometry.
+#[must_use]
+pub const fn roi_overlaps_active_sector(
+    packed_mask: &[u64; 4],
+    frame_w: u32,
+    frame_h: u32,
+    roi_x: u32,
+    roi_y: u32,
+    roi_w: u32,
+    roi_h: u32,
+) -> bool {
+    if frame_w == 0 || frame_h == 0 || roi_w == 0 || roi_h == 0 {
+        return true;
+    }
+    let x_end = roi_x.saturating_add(roi_w).saturating_sub(1);
+    let y_end = roi_y.saturating_add(roi_h).saturating_sub(1);
+
+    let mut col0 = ((roi_x as u64) * (DELTA_GRID_COLS as u64) / (frame_w as u64)) as usize;
+    let mut col1 = ((x_end as u64) * (DELTA_GRID_COLS as u64) / (frame_w as u64)) as usize;
+    let mut row0 = ((roi_y as u64) * (DELTA_GRID_ROWS as u64) / (frame_h as u64)) as usize;
+    let mut row1 = ((y_end as u64) * (DELTA_GRID_ROWS as u64) / (frame_h as u64)) as usize;
+
+    if col0 >= DELTA_GRID_COLS {
+        col0 = DELTA_GRID_COLS - 1;
+    }
+    if col1 >= DELTA_GRID_COLS {
+        col1 = DELTA_GRID_COLS - 1;
+    }
+    if row0 >= DELTA_GRID_ROWS {
+        row0 = DELTA_GRID_ROWS - 1;
+    }
+    if row1 >= DELTA_GRID_ROWS {
+        row1 = DELTA_GRID_ROWS - 1;
+    }
+
+    let mut r = row0;
+    while r <= row1 {
+        let mut c = col0;
+        while c <= col1 {
+            let idx = r * DELTA_GRID_COLS + c;
+            if (packed_mask[idx >> 6] & (1u64 << (idx & 63))) != 0 {
+                return true;
+            }
+            c += 1;
+        }
+        r += 1;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

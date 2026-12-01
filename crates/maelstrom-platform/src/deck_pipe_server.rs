@@ -188,6 +188,7 @@ pub struct RustJobDeckHost {
     #[cfg(windows)]
     wgc_capturer: Option<crate::wgc_capture::WgcWindowCapturer>,
     active_onboard: Option<maelstrom_core::onboard_packet::OnboardSessionReport>,
+    foveated_sensors: crate::adapter_sensors::FoveatedSensorSupervisor,
     paused: bool,
     stopped: bool,
     step_counter: u64,
@@ -222,6 +223,7 @@ impl RustJobDeckHost {
             #[cfg(windows)]
             wgc_capturer: None,
             active_onboard: None,
+            foveated_sensors: crate::adapter_sensors::FoveatedSensorSupervisor::default(),
             paused: false,
             stopped: false,
             step_counter: 0,
@@ -275,7 +277,8 @@ impl RustJobDeckHost {
                     "w101-decode-pose", "w101-decode-zone", "w101-decode-duel", "w101-decode-registry-identity",
                     "w101-pet-dance-exit-eval", "w101-scoped-hook-dryrun", "w101-fishing-step", "w101-gardening-status",
                     "leaf-execute-sequence", "autofill-skeleton",
-                    "onboard-start", "onboard-status", "onboard-stop", "adapter-pin-fingerprint"
+                    "onboard-start", "onboard-status", "onboard-stop", "adapter-pin-fingerprint",
+                    "register-sensor-template"
                 ]
             })
             .to_string(),
@@ -1603,6 +1606,30 @@ impl RustJobDeckHost {
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
+            "register-sensor-template" => {
+                let tpl_id = parsed
+                    .get("template_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let width = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let height = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let bgra: Vec<u8> = parsed
+                    .get("bgra")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(|n| n.as_u64().map(|b| b as u8)).collect())
+                    .unwrap_or_default();
+                if tpl_id.trim().is_empty() {
+                    return serde_json::json!({ "ok": false, "error": "missing-template-id" })
+                        .to_string();
+                }
+                match self
+                    .foveated_sensors
+                    .register_template(tpl_id, width, height, bgra)
+                {
+                    Ok(()) => serde_json::json!({ "ok": true, "template_id": tpl_id }).to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
             _ => route_deck_command(request_json),
         }
     }
@@ -1634,12 +1661,13 @@ impl RustJobDeckHost {
             .to_string();
         }
 
-        let readings = if let Some(slug) = self.selected_workspace.as_deref() {
+        let tick_sensor_report = if let Some(slug) = self.selected_workspace.as_deref() {
             if let Ok(manifest) = self.mcp.read_workspace_manifest(slug) {
                 if let Some((bgra, w, h)) = frame_override {
-                    Some(crate::adapter_sensors::evaluate_manifest_sensors(
-                        &manifest, rois, bgra, w, h,
-                    ))
+                    Some(
+                        self.foveated_sensors
+                            .evaluate_tick(&manifest, rois, bgra, w, h, now_ms),
+                    )
                 } else {
                     #[cfg(windows)]
                     {
@@ -1647,8 +1675,8 @@ impl RustJobDeckHost {
                             .as_ref()
                             .and_then(|c| c.try_grab_frame().ok().flatten())
                             .map(|f| {
-                                crate::adapter_sensors::evaluate_manifest_sensors(
-                                    &manifest, rois, &f.bgra, f.width, f.height,
+                                self.foveated_sensors.evaluate_tick(
+                                    &manifest, rois, &f.bgra, f.width, f.height, now_ms,
                                 )
                             })
                     }
@@ -1663,6 +1691,7 @@ impl RustJobDeckHost {
         } else {
             None
         };
+        let readings = tick_sensor_report.as_ref().map(|r| &r.readings);
 
         self.step_counter += 1;
         let op_id = format!("tick-{}", self.step_counter);
@@ -1679,6 +1708,14 @@ impl RustJobDeckHost {
                 "state": state,
                 "audio_ring_len": audio_ring_len,
                 "readings": readings,
+                "foveated": tick_sensor_report.as_ref().map(|r| serde_json::json!({
+                    "active_sectors": r.active_sectors,
+                    "savings_permille": r.savings_permille,
+                    "roi_reads": r.roi_reads,
+                    "cached_reused": r.cached_reused,
+                    "budget_throttled": r.budget_throttled,
+                    "hysteresis_gates": r.hysteresis_gates,
+                })),
             })
             .to_string(),
             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),

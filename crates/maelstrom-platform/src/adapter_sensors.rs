@@ -12,6 +12,9 @@
 use std::collections::BTreeMap;
 
 use maelstrom_core::adapter_manifest::{AdapterManifest, SensorBinding};
+use maelstrom_core::data_hub::ContextBudget;
+use maelstrom_core::delta_vision::{roi_overlaps_active_sector, DeltaVisionGater};
+use maelstrom_core::signal_cv::{HysteresisConfig, HysteresisMonitor};
 use serde::{Deserialize, Serialize};
 
 /// Pixel-space rectangle inside one BGRA frame. Produced by `resolve_hud_roi`,
@@ -31,6 +34,7 @@ pub struct SensorRoiRect {
 pub enum SensorFactValue {
     Ratio(f64),
     Text(String),
+    Matched { matched: bool, confidence: f64 },
     Unknown(String),
 }
 
@@ -329,6 +333,280 @@ pub fn parse_hud_calib_rois(
     Ok(out)
 }
 
+/// Registered BGRA8 template image used by `SensorBinding::TemplateMatch` (`PROP-SENSOR-DEFAULT-01`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateAssetBgra {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+/// Per-tick telemetry and candidate facts emitted by [`FoveatedSensorSupervisor`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FoveatedSensorTickReport {
+    pub readings: BTreeMap<String, SensorFactValue>,
+    /// Low-bar / allostasis gates tripped on `BarGauge` facts (`fact_id -> gate_active`).
+    pub hysteresis_gates: BTreeMap<String, bool>,
+    pub active_sectors: u16,
+    pub savings_permille: u16,
+    pub roi_reads: usize,
+    pub cached_reused: usize,
+    pub budget_throttled: bool,
+}
+
+/// Stateful foveated sensor evaluator combining `DeltaVisionGater` ("Attention Saccades"),
+/// `ContextBudget` per-tick caps, `HysteresisMonitor` allostasis gates, `winrt_ocr`, and
+/// `maelstrom_reflex::template_finder::find_template_bgra` (`PROP-FACTS-01`,
+/// `PROP-SENSOR-DEFAULT-01`, `PROP-HYSTERESIS-01`).
+#[derive(Debug, Clone)]
+pub struct FoveatedSensorSupervisor {
+    delta_gater: DeltaVisionGater,
+    budget: ContextBudget,
+    hysteresis_cfg: HysteresisConfig,
+    templates: BTreeMap<String, TemplateAssetBgra>,
+    hysteresis_monitors: BTreeMap<String, HysteresisMonitor>,
+    cached_readings: BTreeMap<String, (u64, SensorFactValue)>,
+}
+
+impl Default for FoveatedSensorSupervisor {
+    fn default() -> Self {
+        Self::new(ContextBudget::default(), HysteresisConfig::default())
+    }
+}
+
+impl FoveatedSensorSupervisor {
+    pub fn new(budget: ContextBudget, hysteresis_cfg: HysteresisConfig) -> Self {
+        Self {
+            delta_gater: DeltaVisionGater::default(),
+            budget,
+            hysteresis_cfg,
+            templates: BTreeMap::new(),
+            hysteresis_monitors: BTreeMap::new(),
+            cached_readings: BTreeMap::new(),
+        }
+    }
+
+    /// Registers an in-memory BGRA8 template asset for `SensorBinding::TemplateMatch`.
+    pub fn register_template(
+        &mut self,
+        template_id: impl Into<String>,
+        width: u32,
+        height: u32,
+        bgra: Vec<u8>,
+    ) -> Result<(), String> {
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|px| px.checked_mul(4))
+            .ok_or_else(|| "template dimensions overflow".to_string())?;
+        if width < 4 || height < 4 || bgra.len() != expected {
+            return Err(format!(
+                "invalid template BGRA dimensions {width}x{height} (len={}, expected={expected})",
+                bgra.len()
+            ));
+        }
+        self.templates.insert(
+            template_id.into(),
+            TemplateAssetBgra {
+                width,
+                height,
+                bgra,
+            },
+        );
+        Ok(())
+    }
+
+    /// Evaluates manifest sensors on `bgra`, skipping dormant ROIs whose cached reading is still
+    /// within `ContextBudget::max_staleness_ms` and enforcing `max_roi_reads_per_tick`.
+    pub fn evaluate_tick(
+        &mut self,
+        manifest: &AdapterManifest,
+        rois: &BTreeMap<String, SensorRoiRect>,
+        bgra: &[u8],
+        frame_w: u32,
+        frame_h: u32,
+        now_ms: u64,
+    ) -> FoveatedSensorTickReport {
+        let gate = self
+            .delta_gater
+            .process_bgra(bgra, frame_w as usize, frame_h as usize);
+        let mut readings = BTreeMap::new();
+        let mut hysteresis_gates = BTreeMap::new();
+        let mut roi_reads = 0usize;
+        let mut cached_reused = 0usize;
+        let mut budget_throttled = false;
+
+        let max_age_ms = self.budget.max_staleness_ms.max(0.0) as u64;
+
+        for (idx, (fact_id, sensor)) in manifest.provides_data.iter().enumerate() {
+            if idx >= self.budget.max_facts_per_tick {
+                budget_throttled = true;
+                readings.insert(
+                    fact_id.clone(),
+                    SensorFactValue::Unknown("context-budget-facts-cap".into()),
+                );
+                continue;
+            }
+
+            let fresh_cached = self.cached_readings.get(fact_id).and_then(|(ts, val)| {
+                (now_ms.saturating_sub(*ts) <= max_age_ms).then(|| val.clone())
+            });
+
+            let val = match sensor {
+                SensorBinding::BarGauge { roi_key, .. } => match rois.get(roi_key) {
+                    Some(&roi) => {
+                        let sector_woke = roi_overlaps_active_sector(
+                            &gate.packed_mask,
+                            frame_w,
+                            frame_h,
+                            roi.x,
+                            roi.y,
+                            roi.width,
+                            roi.height,
+                        );
+                        if !sector_woke {
+                            if let Some(cached) = fresh_cached {
+                                cached_reused += 1;
+                                if let SensorFactValue::Ratio(r) = cached {
+                                    let mon = self
+                                        .hysteresis_monitors
+                                        .entry(fact_id.clone())
+                                        .or_insert_with(|| HysteresisMonitor::new(self.hysteresis_cfg));
+                                    hysteresis_gates
+                                        .insert(fact_id.clone(), mon.update(r, now_ms as f64));
+                                }
+                                readings.insert(fact_id.clone(), cached);
+                                continue;
+                            }
+                        }
+                        if roi_reads >= self.budget.max_roi_reads_per_tick {
+                            budget_throttled = true;
+                            fresh_cached.unwrap_or_else(|| {
+                                SensorFactValue::Unknown("context-budget-roi-cap".into())
+                            })
+                        } else {
+                            roi_reads += 1;
+                            match evaluate_bar_gauge_bgra(bgra, frame_w, frame_h, roi) {
+                                Ok(ratio) => {
+                                    let mon = self
+                                        .hysteresis_monitors
+                                        .entry(fact_id.clone())
+                                        .or_insert_with(|| HysteresisMonitor::new(self.hysteresis_cfg));
+                                    let tripped = mon.update(ratio, now_ms as f64);
+                                    hysteresis_gates.insert(fact_id.clone(), tripped);
+                                    let fv = SensorFactValue::Ratio(ratio);
+                                    self.cached_readings
+                                        .insert(fact_id.clone(), (now_ms, fv.clone()));
+                                    fv
+                                }
+                                Err(e) => SensorFactValue::Unknown(e),
+                            }
+                        }
+                    }
+                    None => SensorFactValue::Unknown(format!("missing-roi:{roi_key}")),
+                },
+                SensorBinding::OcrRegion { roi_key, .. } => match rois.get(roi_key) {
+                    Some(&roi) => {
+                        let sector_woke = roi_overlaps_active_sector(
+                            &gate.packed_mask,
+                            frame_w,
+                            frame_h,
+                            roi.x,
+                            roi.y,
+                            roi.width,
+                            roi.height,
+                        );
+                        if !sector_woke {
+                            if let Some(cached) = fresh_cached {
+                                cached_reused += 1;
+                                readings.insert(fact_id.clone(), cached);
+                                continue;
+                            }
+                        }
+                        if roi_reads >= self.budget.max_roi_reads_per_tick {
+                            budget_throttled = true;
+                            fresh_cached.unwrap_or_else(|| {
+                                SensorFactValue::Unknown("context-budget-roi-cap".into())
+                            })
+                        } else {
+                            roi_reads += 1;
+                            match evaluate_ocr_region_bgra(bgra, frame_w, frame_h, roi) {
+                                Ok(txt) => {
+                                    let fv = SensorFactValue::Text(txt);
+                                    self.cached_readings
+                                        .insert(fact_id.clone(), (now_ms, fv.clone()));
+                                    fv
+                                }
+                                Err(e) => SensorFactValue::Unknown(e),
+                            }
+                        }
+                    }
+                    None => SensorFactValue::Unknown(format!("missing-roi:{roi_key}")),
+                },
+                SensorBinding::TemplateMatch {
+                    template_id,
+                    min_confidence,
+                    ..
+                } => match self.templates.get(template_id) {
+                    Some(tpl) => {
+                        if gate.active_sectors == 0 {
+                            if let Some(cached) = fresh_cached {
+                                cached_reused += 1;
+                                readings.insert(fact_id.clone(), cached);
+                                continue;
+                            }
+                        }
+                        if roi_reads >= self.budget.max_roi_reads_per_tick {
+                            budget_throttled = true;
+                            fresh_cached.unwrap_or_else(|| {
+                                SensorFactValue::Unknown("context-budget-roi-cap".into())
+                            })
+                        } else {
+                            roi_reads += 1;
+                            let hit = maelstrom_reflex::template_finder::find_template_bgra(
+                                bgra,
+                                frame_w as usize,
+                                frame_h as usize,
+                                &tpl.bgra,
+                                tpl.width as usize,
+                                tpl.height as usize,
+                                &[1.0],
+                                *min_confidence,
+                            );
+                            let fv = match hit {
+                                Some(m) => SensorFactValue::Matched {
+                                    matched: true,
+                                    confidence: (m.confidence * 10_000.0).round() / 10_000.0,
+                                },
+                                None => SensorFactValue::Matched {
+                                    matched: false,
+                                    confidence: 0.0,
+                                },
+                            };
+                            self.cached_readings
+                                .insert(fact_id.clone(), (now_ms, fv.clone()));
+                            fv
+                        }
+                    }
+                    None => SensorFactValue::Unknown(format!("missing-template:{template_id}")),
+                },
+                _ => SensorFactValue::Unknown("unsupported-sensor-kind".into()),
+            };
+
+            readings.insert(fact_id.clone(), val);
+        }
+
+        FoveatedSensorTickReport {
+            readings,
+            hysteresis_gates,
+            active_sectors: gate.active_sectors,
+            savings_permille: gate.savings_permille,
+            roi_reads,
+            cached_reused,
+            budget_throttled,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,5 +737,98 @@ mod tests {
         bad_scale.scale_mode = "magic".into();
         assert!(resolve_hud_roi(&bad_scale, 1920, 1080, None).is_err());
         assert!(resolve_hud_roi(&minecraft_spec(), 0, 1080, None).is_err());
+    }
+
+    #[test]
+    fn foveated_supervisor_caches_dormant_rois_matches_templates_and_trips_allostasis_gate() {
+        let manifest = AdapterManifest::from_json(
+            r#"{
+                "schema_version": 1,
+                "game_id": "minecraft",
+                "pack_revision": "0.2.0",
+                "provides_data": {
+                    "vital.health_ratio": { "kind": "bar_gauge", "roi_key": "hud.hearts", "orientation": "horizontal" },
+                    "hud.chest_icon": { "kind": "template_match", "template_id": "chest", "min_confidence": 0.85 }
+                }
+            }"#,
+        )
+        .unwrap();
+
+        let (w, h) = (32u32, 32u32);
+        let mut frame = vec![20u8; (w * h * 4) as usize];
+        // Paint bright red health bar across top-left 16x4 ROI (full = 1.0).
+        for y in 0..4 {
+            for x in 0..16 {
+                let idx = ((y * w + x) * 4) as usize;
+                frame[idx] = 10;
+                frame[idx + 1] = 10;
+                frame[idx + 2] = 240;
+                frame[idx + 3] = 255;
+            }
+        }
+        // Paint 8x8 half-split icon template at (16, 16) (non-zero variance at stride 1 & 2).
+        let mut tpl = vec![0u8; 8 * 8 * 4];
+        for ty in 0..8u32 {
+            for tx in 0..8u32 {
+                let bright = if tx < 4 { 230u8 } else { 30u8 };
+                let tidx = ((ty * 8 + tx) * 4) as usize;
+                tpl[tidx] = bright;
+                tpl[tidx + 1] = bright;
+                tpl[tidx + 2] = bright;
+                tpl[tidx + 3] = 255;
+                let fidx = (((16 + ty) * w + (16 + tx)) * 4) as usize;
+                frame[fidx] = bright;
+                frame[fidx + 1] = bright;
+                frame[fidx + 2] = bright;
+                frame[fidx + 3] = 255;
+            }
+        }
+
+        let mut rois = BTreeMap::new();
+        rois.insert(
+            "hud.hearts".to_string(),
+            SensorRoiRect {
+                x: 0,
+                y: 0,
+                width: 16,
+                height: 4,
+            },
+        );
+
+        let mut sup = FoveatedSensorSupervisor::default();
+        sup.register_template("chest", 8, 8, tpl).unwrap();
+
+        // Tick 1 (t=100ms): cold start -> reads both sensors, full health (1.0), template matched.
+        let r1 = sup.evaluate_tick(&manifest, &rois, &frame, w, h, 100);
+        assert_eq!(r1.roi_reads, 2);
+        assert_eq!(r1.readings["vital.health_ratio"], SensorFactValue::Ratio(1.0));
+        assert!(matches!(
+            r1.readings["hud.chest_icon"],
+            SensorFactValue::Matched { matched: true, .. }
+        ));
+        assert_eq!(r1.hysteresis_gates["vital.health_ratio"], false);
+
+        // Ticks 2..=4 (static frame) -> after 3 static frames, all sectors sleep and cache is reused!
+        let _ = sup.evaluate_tick(&manifest, &rois, &frame, w, h, 116);
+        let _ = sup.evaluate_tick(&manifest, &rois, &frame, w, h, 132);
+        let r4 = sup.evaluate_tick(&manifest, &rois, &frame, w, h, 148);
+        assert_eq!(r4.active_sectors, 0);
+        assert_eq!(r4.savings_permille, 1000);
+        assert_eq!(r4.roi_reads, 0);
+        assert_eq!(r4.cached_reused, 2);
+
+        // Tick 5 (t=248ms): sudden drop to 0.0 health in top-left ROI wakes ONLY that ROI and trips allostasis!
+        for y in 0..4 {
+            for x in 0..16 {
+                let idx = ((y * w + x) * 4) as usize;
+                frame[idx] = 20;
+                frame[idx + 1] = 20;
+                frame[idx + 2] = 20;
+            }
+        }
+        let r5 = sup.evaluate_tick(&manifest, &rois, &frame, w, h, 248);
+        assert!(r5.active_sectors > 0 && r5.active_sectors < 256);
+        assert_eq!(r5.readings["vital.health_ratio"], SensorFactValue::Ratio(0.0));
+        assert_eq!(r5.hysteresis_gates["vital.health_ratio"], true);
     }
 }
