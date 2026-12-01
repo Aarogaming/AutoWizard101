@@ -758,6 +758,17 @@ impl StudioShellState {
                 );
             }
         }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(format!(
+                "Multi-Radix 64x64 Canvas: {}px ViT-16 (4 zones: Lease | Nav/Ternary | Sensors/MCP | PLC/Proposals)",
+                maelstrom_core::multi_radix_frame::GRID_SIDE
+                    * maelstrom_core::multi_radix_frame::VIT_PATCH_16
+            ));
+            if ui.button("Sync Multi-Radix Canvas").clicked() {
+                self.dispatch_pipe_action(r#"{"command":"multi-radix-canvas","patch_px":16}"#);
+            }
+        });
     }
 }
 

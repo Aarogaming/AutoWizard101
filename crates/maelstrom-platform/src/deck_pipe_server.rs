@@ -192,6 +192,8 @@ pub struct RustJobDeckHost {
     fn_router: maelstrom_core::operation_envelope::FunctionRequestRouter,
     plc_supervisor: maelstrom_core::plc_watchdog_supervisor::CardScanSupervisor,
     shadow_observer: maelstrom_core::maelstrom_vm::ShadowObserver,
+    multi_radix_frame: Box<maelstrom_core::multi_radix_frame::MultiRadixStateFrame>,
+    cycle_breaker: maelstrom_core::intelligence_ladder::DiagnosticCycleBreaker,
     paused: bool,
     stopped: bool,
     step_counter: u64,
@@ -230,6 +232,10 @@ impl RustJobDeckHost {
             fn_router: maelstrom_core::operation_envelope::FunctionRequestRouter::default(),
             plc_supervisor: maelstrom_core::plc_watchdog_supervisor::CardScanSupervisor::default(),
             shadow_observer: maelstrom_core::maelstrom_vm::ShadowObserver::default(),
+            multi_radix_frame: Box::new(
+                maelstrom_core::multi_radix_frame::MultiRadixStateFrame::new(),
+            ),
+            cycle_breaker: maelstrom_core::intelligence_ladder::DiagnosticCycleBreaker::new(),
             paused: false,
             stopped: false,
             step_counter: 0,
@@ -286,7 +292,8 @@ impl RustJobDeckHost {
                     "onboard-start", "onboard-status", "onboard-stop", "adapter-pin-fingerprint",
                     "register-sensor-template", "fn-request-eval", "ui-menu-traverse",
                     "plc-rung-dryrun", "watchdog-escalate",
-                    "shadow-record", "evidence-chain-upsert", "evidence-chain-query"
+                    "shadow-record", "evidence-chain-upsert", "evidence-chain-query",
+                    "multi-radix-canvas", "ai-utility-adjudicate"
                 ]
             })
             .to_string(),
@@ -1972,6 +1979,110 @@ impl RustJobDeckHost {
                 self.mcp
                     .query_evidence_chains_sync(slug, decision_id, episode_id)
             }
+            "multi-radix-canvas" => {
+                use maelstrom_core::multi_radix_frame::{
+                    should_wake_vlm_on_canvas_delta, MultiRadixCodec, VIT_PATCH_16,
+                };
+                self.step_counter += 1;
+                let tick = self.step_counter;
+                {
+                    let mut truth = self.multi_radix_frame.truth_writer();
+                    truth.begin_tick(tick);
+                    // Row 0: lease/pause/stop hypervisor state
+                    truth.write_ro_cell(0, 0, u16::from(self.lease.is_some()));
+                    truth.write_ro_cell(1, 0, u16::from(self.paused));
+                    truth.write_ro_cell(2, 0, u16::from(self.stopped));
+                    if let Some(ro_updates) = parsed.get("ro_updates").and_then(|v| v.as_array()) {
+                        for item in ro_updates {
+                            let gx = item.get("gx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                            let gy = item.get("gy").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                            let word =
+                                item.get("word").and_then(|v| v.as_u64()).unwrap_or(0) as u16;
+                            truth.write_ro_cell(gx, gy, word);
+                        }
+                    }
+                }
+                if let Some(rw_updates) = parsed.get("rw_proposals").and_then(|v| v.as_array()) {
+                    let mut util = self.multi_radix_frame.utility_view();
+                    for item in rw_updates {
+                        let slot = item.get("slot").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                        let word = item.get("word").and_then(|v| v.as_u64()).unwrap_or(0) as u16;
+                        let _ = util.propose_rw_slot(slot, word);
+                    }
+                }
+                let dirty_ro = self.multi_radix_frame.popcnt_dirty_ro_cells();
+                let min_dirty = parsed
+                    .get("vlm_wake_threshold")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(8) as u32;
+                let wake_vlm = should_wake_vlm_on_canvas_delta(dirty_ro, min_dirty, false);
+                let patch_px = parsed
+                    .get("patch_px")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(VIT_PATCH_16 as u64) as usize;
+                let mut b36 = [0u8; 7];
+                let tick_id = MultiRadixCodec::encode_base36_u32(tick as u32, &mut b36).to_string();
+                serde_json::json!({
+                    "ok": true,
+                    "tick_seq": tick,
+                    "tick_base36": tick_id,
+                    "dirty_ro_cells": dirty_ro,
+                    "rw_dirty_mask": self.multi_radix_frame.rw_dirty_mask(),
+                    "canvas_side_px": 64usize.saturating_mul(patch_px),
+                    "wake_vlm": wake_vlm,
+                })
+                .to_string()
+            }
+            "ai-utility-adjudicate" => {
+                use maelstrom_core::intelligence_ladder::{
+                    adjudicate_ai_utility_output, AiUtilityRole, TruthGateInput,
+                };
+                let role: AiUtilityRole = parsed
+                    .get("role")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or(AiUtilityRole::Diagnose);
+                let diag_code = parsed
+                    .get("diagnostic_code")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let target_span = parsed
+                    .get("target_span")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let cycle_breaker_clear = if !diag_code.is_empty() || !target_span.is_empty() {
+                    self.cycle_breaker
+                        .record_or_halt(diag_code, target_span)
+                        .is_ok()
+                } else {
+                    true
+                };
+                let verdict = adjudicate_ai_utility_output(&TruthGateInput {
+                    role,
+                    reported_model_confidence: parsed
+                        .get("reported_model_confidence")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0) as f32,
+                    schema_valid: parsed
+                        .get("schema_valid")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    checksum_verified: parsed
+                        .get("checksum_verified")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    conservation_bounds_ok: parsed
+                        .get("conservation_bounds_ok")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    cycle_breaker_clear,
+                });
+                serde_json::json!({
+                    "ok": true,
+                    "verdict": verdict,
+                    "cycle_breaker_clear": cycle_breaker_clear,
+                })
+                .to_string()
+            }
             _ => route_deck_command(request_json),
         }
     }
@@ -2458,6 +2569,19 @@ mod tests {
             235,
         );
         assert!(shadow_resp.contains(r#""ok":true"#) && shadow_resp.contains("bookmarks"));
+
+        // Sovereign Multi-Radix Canvas & AI-Utility Truth Gate (never gates on model confidence).
+        let mr_resp = host.handle_command(
+            r#"{"command":"multi-radix-canvas","ro_updates":[{"gx":2,"gy":18,"word":1}],"rw_proposals":[{"slot":3,"word":42}],"vlm_wake_threshold":1}"#,
+            236,
+        );
+        assert!(mr_resp.contains(r#""wake_vlm":true"#) && mr_resp.contains(r#""rw_dirty_mask":8"#));
+
+        let util_rej = host.handle_command(
+            r#"{"command":"ai-utility-adjudicate","role":"synthesize","reported_model_confidence":0.99,"schema_valid":false,"checksum_verified":true,"conservation_bounds_ok":true}"#,
+            237,
+        );
+        assert!(util_rej.contains("rejected_schema_invalid"));
     }
 
     #[cfg(windows)]
