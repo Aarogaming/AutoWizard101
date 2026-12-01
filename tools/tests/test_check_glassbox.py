@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -40,7 +42,7 @@ class CheckGlassboxTests(unittest.TestCase):
                     "files": {
                         "src/lib.rs": (
                             "/// hot_path\npub fn fast(a: u64, b: u64) -> u64 {\n"
-                            "    // vec![1, 2] in comment is allowed\n"
+                            "    // vec![1, 2] and x.lock() in comment are allowed\n"
                             "    a ^ b\n"
                             "}\n"
                             "#[cfg(test)]\nmod tests {\n"
@@ -63,12 +65,13 @@ class CheckGlassboxTests(unittest.TestCase):
         )
         base = root / "tools" / "glassbox_baseline.json"
         base.parent.mkdir(parents=True, exist_ok=True)
-        self.assertEqual(
-            0,
-            check_glassbox.main(
-                ["--root", str(root), "--baseline", str(base), "--update-baseline"]
-            ),
-        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                0,
+                check_glassbox.main(
+                    ["--root", str(root), "--baseline", str(base), "--update-baseline"]
+                ),
+            )
         ok, measured, errs, notices = check_glassbox.check_workspace(
             root, base, strict=True
         )
@@ -76,7 +79,7 @@ class CheckGlassboxTests(unittest.TestCase):
         self.assertEqual([], notices)
         self.assertEqual(0, measured["m-c"].ambient_authority)
 
-    def test_dependency_direction_violation_fails(self):
+    def test_dependency_direction_exact_set_ratchet_catches_new_and_stale_edges(self):
         root = self._make_workspace(
             {
                 "crates/k": {
@@ -96,7 +99,8 @@ class CheckGlassboxTests(unittest.TestCase):
         base.write_text(
             json.dumps(
                 {
-                    "schema_version": 1,
+                    "schema_version": 2,
+                    "dep_direction_violations": [],
                     "crates": {
                         "m-k": {
                             "profile": "kernel",
@@ -117,16 +121,56 @@ class CheckGlassboxTests(unittest.TestCase):
         )
         ok, _, errs, _ = check_glassbox.check_workspace(root, base, strict=True)
         self.assertFalse(ok)
-        self.assertTrue(any("dependency-direction" in e for e in errs), errs)
+        self.assertTrue(any("dependency-direction violation" in e for e in errs), errs)
 
-    def test_todo_macro_and_hot_path_heap_alloc_fail_hard(self):
+        # Remove the violating edge, but leave a stale baseline violation -> exact-set ratchet must fail!
+        (root / "crates/k/Cargo.toml").write_text(
+            '[package]\nname = "m-k"\n[package.metadata.maelstrom]\nprofile = "kernel"\n',
+            encoding="utf-8",
+        )
+        base.write_text(
+            json.dumps(
+                {
+                    "schema_version": 2,
+                    "dep_direction_violations": ["m-k (kernel) -> m-p (presentation)"],
+                    "crates": {
+                        "m-k": {
+                            "profile": "kernel",
+                            "unwrap_expect": 0,
+                            "undocumented_unsafe": 0,
+                            "ambient_authority": 0,
+                        },
+                        "m-p": {
+                            "profile": "presentation",
+                            "unwrap_expect": 0,
+                            "undocumented_unsafe": 0,
+                            "ambient_authority": 0,
+                        },
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        ok_stale, _, errs_stale, _ = check_glassbox.check_workspace(
+            root, base, strict=True
+        )
+        self.assertFalse(ok_stale)
+        self.assertTrue(
+            any(
+                "resolved dependency-direction baseline entry" in e for e in errs_stale
+            ),
+            errs_stale,
+        )
+
+    def test_todo_macro_and_hot_path_alloc_lock_clone_unwrap_fail_hard(self):
         root = self._make_workspace(
             {
                 "crates/k": {
                     "cargo": '[package]\nname = "m-k"\n[package.metadata.maelstrom]\nprofile = "kernel"\n',
                     "files": {
                         "src/lib.rs": (
-                            '/// hot_path\npub fn bad_hot(x: i32) -> String {\n    format!("{x}")\n}\n'
+                            '/// hot_path\npub fn bad_alloc(x: i32) -> String {\n    format!("{x}")\n}\n'
+                            "/// hot_path\npub fn bad_lock(m: &std::sync::Mutex<u32>) -> u32 {\n    *m.lock().unwrap()\n}\n"
                             "pub fn stubby() {\n    todo!()\n}\n"
                         )
                     },
@@ -137,11 +181,12 @@ class CheckGlassboxTests(unittest.TestCase):
         base.write_text(
             json.dumps(
                 {
-                    "schema_version": 1,
+                    "schema_version": 2,
+                    "dep_direction_violations": [],
                     "crates": {
                         "m-k": {
                             "profile": "kernel",
-                            "unwrap_expect": 0,
+                            "unwrap_expect": 10,
                             "undocumented_unsafe": 0,
                             "ambient_authority": 0,
                         }
@@ -152,8 +197,87 @@ class CheckGlassboxTests(unittest.TestCase):
         )
         ok, _, errs, _ = check_glassbox.check_workspace(root, base, strict=True)
         self.assertFalse(ok)
-        self.assertTrue(any("hot_path heap allocation" in e for e in errs), errs)
+        self.assertEqual(
+            2,
+            sum(1 for e in errs if "hot_path banned alloc/lock/unwrap" in e),
+            errs,
+        )
         self.assertTrue(any("stub forbidden" in e for e in errs), errs)
+
+    def test_native_policy_enforces_exact_version_owners_and_kernel_ban(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        root = Path(td.name)
+        meta = {
+            "x86_64-pc-windows-msvc": {
+                "workspace_members": ["m-plat 0.1.0", "m-core 0.1.0"],
+                "packages": [
+                    {
+                        "id": "m-plat 0.1.0",
+                        "name": "m-plat",
+                        "version": "0.1.0",
+                        "links": None,
+                        "dependencies": [{"name": "foo-sys"}],
+                    },
+                    {
+                        "id": "m-core 0.1.0",
+                        "name": "m-core",
+                        "version": "0.1.0",
+                        "links": None,
+                        "dependencies": [],
+                    },
+                    {
+                        "id": "foo-sys 1.2.3",
+                        "name": "foo-sys",
+                        "version": "1.2.3",
+                        "links": "foo",
+                        "dependencies": [],
+                    },
+                ],
+                "resolve": {
+                    "nodes": [
+                        {"id": "m-plat 0.1.0", "deps": [{"pkg": "foo-sys 1.2.3"}]},
+                        {"id": "m-core 0.1.0", "deps": []},
+                        {"id": "foo-sys 1.2.3", "deps": []},
+                    ]
+                },
+            }
+        }
+        policy = root / "native-policy.toml"
+        # 1. Valid policy passes
+        policy.write_text(
+            'targets = ["x86_64-pc-windows-msvc"]\n'
+            "[[allowed]]\n"
+            'name = "foo-sys"\nversion = "1.2.3"\n'
+            'justification = "Valid native adapter"\n'
+            'owning_adapter = ["m-plat"]\n',
+            encoding="utf-8",
+        )
+        self.assertEqual([], check_glassbox.check_native_policy(root, policy, meta))
+
+        # 2. Version drift fails
+        policy.write_text(
+            'targets = ["x86_64-pc-windows-msvc"]\n'
+            "[[allowed]]\n"
+            'name = "foo-sys"\nversion = "1.2.0"\n'
+            'justification = "Stale version"\n'
+            'owning_adapter = ["m-plat"]\n',
+            encoding="utf-8",
+        )
+        errs_ver = check_glassbox.check_native_policy(root, policy, meta)
+        self.assertTrue(any("undeclared package" in e for e in errs_ver), errs_ver)
+
+        # 3. Pure kernel crate listed in owning_adapter fails
+        policy.write_text(
+            'targets = ["x86_64-pc-windows-msvc"]\n'
+            "[[allowed]]\n"
+            'name = "foo-sys"\nversion = "1.2.3"\n'
+            'justification = "Bad kernel leak"\n'
+            'owning_adapter = ["maelstrom-core"]\n',
+            encoding="utf-8",
+        )
+        errs_kern = check_glassbox.check_native_policy(root, policy, meta)
+        self.assertTrue(any("pure kernel crate" in e for e in errs_kern), errs_kern)
 
     def test_ratchets_catch_unwrap_unsafe_and_ambient_regressions_while_honoring_escape_hatches(
         self,
@@ -177,18 +301,18 @@ class CheckGlassboxTests(unittest.TestCase):
             }
         )
         base = root / "base.json"
-        self.assertEqual(
-            0,
-            check_glassbox.main(
-                ["--root", str(root), "--baseline", str(base), "--update-baseline"]
-            ),
-        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                0,
+                check_glassbox.main(
+                    ["--root", str(root), "--baseline", str(base), "--update-baseline"]
+                ),
+            )
         ok, measured, errs, _ = check_glassbox.check_workspace(root, base, strict=True)
         self.assertTrue(ok, errs)
         self.assertEqual(0, measured["m-k"].unwrap_expect)
         self.assertEqual(0, measured["m-k"].undocumented_unsafe)
 
-        # Introduce one unannotated unwrap, one undocumented unsafe, and one ambient clock read
         (root / "crates/k/src/lib.rs").write_text(
             "pub fn regressed(v: Option<i32>, p: *const u8) -> i32 {\n"
             "    let a = v.unwrap();\n"
@@ -201,16 +325,17 @@ class CheckGlassboxTests(unittest.TestCase):
         ok2, _, errs2, _ = check_glassbox.check_workspace(root, base, strict=True)
         self.assertFalse(ok2)
         self.assertEqual(3, len(errs2), errs2)
-        # Updating baseline without --allow-increase must refuse regression
-        self.assertEqual(
-            1,
-            check_glassbox.main(
-                ["--root", str(root), "--baseline", str(base), "--update-baseline"]
-            ),
-        )
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                1,
+                check_glassbox.main(
+                    ["--root", str(root), "--baseline", str(base), "--update-baseline"]
+                ),
+            )
 
     def test_real_repository_passes_strict_glassbox_gate(self):
-        self.assertEqual(0, check_glassbox.main(["--strict"]))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(0, check_glassbox.main(["--strict"]))
 
 
 if __name__ == "__main__":

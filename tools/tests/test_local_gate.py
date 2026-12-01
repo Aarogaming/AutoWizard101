@@ -30,11 +30,14 @@ class LocalGateTests(unittest.TestCase):
     def test_build_mode_checks_and_full_mode_tests(self):
         out = Path("C:/tmp/gate")
         quick, env = local_gate.commands("rust", False, out)
-        self.assertEqual(quick[0][:2], ["cargo", "check"])
-        self.assertIn("--all-targets", quick[0])
+        self.assertEqual(
+            quick[0][1:], ["tools/check_glassbox.py", "--strict", "--root", "."]
+        )
+        self.assertEqual(quick[1][:2], ["cargo", "check"])
+        self.assertIn("--all-targets", quick[1])
         self.assertEqual(env["CARGO_BUILD_JOBS"], "2")
         full, _ = local_gate.commands("rust", True, out)
-        self.assertEqual(full[0][:2], ["cargo", "test"])
+        self.assertEqual(full[1][:2], ["cargo", "test"])
         build, _ = local_gate.commands("dotnet", False, out)
         self.assertIn("-warnaserror", build[0])
         self.assertTrue(any(arg.startswith("-p:BaseOutputPath=") for arg in build[0]))
@@ -393,7 +396,7 @@ class LocalGateTests(unittest.TestCase):
         rust, _ = local_gate.commands("rust", False, out, tests=["m-a", "m-b"])
         self.assertEqual(
             ["cargo", "test", "--offline", "--no-fail-fast", "-p", "m-a", "-p", "m-b"],
-            rust[0],
+            rust[1],
         )
         dotnet, _ = local_gate.commands("dotnet", False, out, tests=["PlannerTests"])
         self.assertIn("FullyQualifiedName~.PlannerTests.", dotnet[-1])
@@ -406,7 +409,7 @@ class LocalGateTests(unittest.TestCase):
         everything, _ = local_gate.commands(
             "rust", False, out, tests=local_gate.ALL_TESTS
         )
-        self.assertIn("--workspace", everything[0])
+        self.assertIn("--workspace", everything[1])
 
     def test_auto_needs_staged(self):
         with self.assertRaises(SystemExit):
@@ -457,11 +460,14 @@ class LocalGateTests(unittest.TestCase):
         self.assertEqual(lines[-1][:3], [sys.executable, "-m", "unittest"])
         self.assertEqual("target", env["CARGO_TARGET_DIR"])
 
-    def test_rust_check_also_runs_glassbox_gate(self):
+    def test_rust_check_runs_tier0_glassbox_gate_before_cargo(self):
         lines, _ = local_gate.commands("rust", False, Path("C:/tmp"))
         self.assertEqual(
             [sys.executable, "tools/check_glassbox.py", "--strict", "--root", "."],
-            lines[-1],
+            lines[0],
+        )
+        self.assertEqual(
+            ["rust", "encoding"], local_gate.area_checks(["native-policy.toml"])
         )
 
 

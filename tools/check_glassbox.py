@@ -1,37 +1,47 @@
 #!/usr/bin/env python
 """Mechanical GlassBox checker and ratchet gate for Maelstrom Rust crates (`PROP-GLASSBOX-01`).
 
-Enforces four mechanical invariants over Rust workspace members listed in `Cargo.toml`:
-1. Crate profiles & dependency direction: every crate declares `[package.metadata.maelstrom]`
-   `profile = "kernel" | "control" | "presentation" | "tooling"`, and no crate may depend
-   (in `[dependencies]` or `[build-dependencies]`) on a looser-ranked crate
-   (`kernel` < `control` < `presentation` == `tooling`).
-2. Zero stubs: non-test workspace Rust sources must contain zero `todo!()` or `unimplemented!()` calls.
-3. Hot-path no-heap invariant: functions tagged `/// hot_path` or `#[doc = "hot_path"]` must
-   contain zero heap allocation calls inside their bodies.
-4. Ratchet baselines (`tools/glassbox_baseline.json`): per-crate non-test counts for
+Enforces five mechanical invariants over Rust workspace members listed in `Cargo.toml`:
+1. Crate profiles & exact-set dependency-direction ratchet: every crate declares
+   `[package.metadata.maelstrom] profile = "kernel" | "control" | "presentation" | "tooling"`,
+   and `dep_direction_violations` in `tools/glassbox_baseline.json` is checked as an exact set
+   (`kernel` < `control` < `presentation` == `tooling`; new violations fail, resolved baseline
+   violations must be removed).
+2. Native dependency boundary (`native-policy.toml`): every resolved Cargo package declaring
+   `links` or depending directly on a native build-tool crate (`cc`, `cmake`, `pkg-config`,
+   `vcpkg`, `bindgen`) must be pinned at its exact version with `justification` and allowed
+   nearest-workspace `owning_adapter` crates (pure `kernel` crates `maelstrom-core`,
+   `maelstrom-w101`, `maelstrom-navigation` may not own C/FFI build dependencies).
+3. Zero stubs: non-test workspace Rust sources must contain zero `todo!()` or `unimplemented!()`.
+4. Hot-path zero-alloc & zero-lock invariant: functions tagged `/// hot_path` or
+   `#[doc = "hot_path"]` must contain zero heap allocations, clones, unwraps, or lock acquisitions
+   inside their bodies.
+5. Per-crate count ratchets (`tools/glassbox_baseline.json`): non-test counts for
    `.unwrap()` / `.expect()` (exempting `// INFALLIBLE:`), undocumented `unsafe`
    (paired with `// SAFETY:` or `/// # Safety`), and ambient clock/env/thread-spawn calls
    (exempting bootstrap entrypoints `main.rs`, `*_main.rs`, `build.rs`, `bin/*` or explicit
    `#[allow(ambient_authority)]` / `// ALLOWED_AMBIENT:`) may stay flat or shrink, never grow.
-
-Usage:
-    python tools/check_glassbox.py --strict
-    python tools/check_glassbox.py --update-baseline
 """
 
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict, deque
 from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE_REL = "tools/glassbox_baseline.json"
+NATIVE_POLICY_REL = "native-policy.toml"
+NATIVE_BUILD_TOOLS = frozenset({"cc", "cmake", "pkg-config", "vcpkg", "bindgen"})
+PURE_KERNEL_NO_NATIVE = frozenset(
+    {"maelstrom-core", "maelstrom-w101", "maelstrom-navigation"}
+)
 
 PROFILE_RANK = {
     "kernel": 0,
@@ -49,13 +59,13 @@ AMBIENT_RE = re.compile(
     r"|(?:std\s*::\s*)?env\s*::\s*(?:var|var_os|set_var|remove_var|temp_dir|current_dir)"
     r"|(?:std\s*::\s*)?thread\s*::\s*spawn)\b"
 )
-HEAP_ALLOC_RE = re.compile(
+HOT_PATH_BANNED_RE = re.compile(
     r"(?:\bvec\s*!"
     r"|\bVec\s*::\s*(?:new|with_capacity|from_elem)\b"
     r"|\bString\s*::\s*(?:new|from|with_capacity)\b"
     r"|\bformat\s*!"
-    r"|\.(?:to_string|to_owned)\s*\("
-    r"|\b(?:Box|Arc|Rc)\s*::\s*new\b"
+    r"|\.(?:to_string|to_owned|clone|into_boxed_slice|collect|unwrap|expect|lock|read|write)\s*\("
+    r"|\b(?:Box|Arc|Rc|Mutex|RwLock)\s*::\s*(?:new|pin)\b"
     r"|\b(?:HashMap|BTreeMap|HashSet|BTreeSet)\s*::\s*(?:new|with_capacity|from)\b)"
 )
 PATH_ATTR_RE = re.compile(r'#\[\s*path\s*=\s*"([^"]+)"\s*\]')
@@ -95,7 +105,6 @@ def mask_rust_code(text: str) -> str:
 
     while i < n:
         ch = text[i]
-        # Line comment // ...
         if ch == "/" and i + 1 < n and text[i + 1] == "/":
             start = i
             i += 2
@@ -104,7 +113,6 @@ def mask_rust_code(text: str) -> str:
             blank_range(start, i)
             continue
 
-        # Block comment /* ... */ (supports nesting)
         if ch == "/" and i + 1 < n and text[i + 1] == "*":
             start = i
             depth = 1
@@ -121,9 +129,7 @@ def mask_rust_code(text: str) -> str:
             blank_range(start, i)
             continue
 
-        # Raw strings r"..." / r#"..."# / br"..." / br#"..."#
         if ch == "r" or (ch == "b" and i + 1 < n and text[i + 1] == "r"):
-            # Must not be part of an identifier (e.g. `foo_r#` doesn't happen, check prev char)
             prev_is_ident = i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_")
             if not prev_is_ident:
                 prefix_end = i + (2 if ch == "b" else 1)
@@ -137,14 +143,10 @@ def mask_rust_code(text: str) -> str:
                     i = j + 1
                     closing = '"' + ("#" * hashes)
                     end_idx = text.find(closing, i)
-                    if end_idx == -1:
-                        i = n
-                    else:
-                        i = end_idx + len(closing)
+                    i = n if end_idx == -1 else end_idx + len(closing)
                     blank_range(start, i)
                     continue
 
-        # Byte or normal string b"..." / "..."
         if ch == '"' or (
             ch == "b"
             and i + 1 < n
@@ -164,7 +166,6 @@ def mask_rust_code(text: str) -> str:
             blank_range(start, i)
             continue
 
-        # Byte char literal b'...' or normal char literal '...' (avoid Rust lifetimes `'a`, `'static`)
         if ch == "'" or (
             ch == "b"
             and i + 1 < n
@@ -213,10 +214,8 @@ def mask_cfg_test_items(masked: str) -> str:
             break
         start = match.start()
         i = match.end()
-        # Skip subsequent attributes/whitespace until item delimiter `{` or `;`
         while i < n:
             if chars[i] == "#":
-                # Skip stacked attribute #[...]
                 br_start = masked.find("[", i)
                 if br_start == -1:
                     break
@@ -250,7 +249,6 @@ def mask_cfg_test_items(masked: str) -> str:
         else:
             pos = match.end()
 
-    # Fallback: standalone `mod tests { ... }` even if nested inside a test helper
     cur = "".join(chars)
     lines = cur.splitlines(keepends=True)
     if any(MOD_TEST_LINE_RE.match(line) for line in lines):
@@ -338,7 +336,8 @@ def load_workspace_crates(root: Path) -> tuple[list[CrateSpec], list[str]]:
     return crates, errors
 
 
-def check_dependency_directions(crates: list[CrateSpec]) -> list[str]:
+def compute_dep_direction_violations(crates: list[CrateSpec]) -> list[str]:
+    """Return sorted `from -> to` edges violating `kernel < control < presentation == tooling`."""
     by_name = {c.name: c for c in crates}
     violations: list[str] = []
     for crate in crates:
@@ -354,10 +353,149 @@ def check_dependency_directions(crates: list[CrateSpec]) -> list[str]:
                 continue
             if from_rank < to_rank:
                 violations.append(
-                    f"dependency-direction: {crate.name} (profile={crate.profile}) "
-                    f"cannot depend on {dep.name} (profile={dep.profile})"
+                    f"{crate.name} ({crate.profile}) -> {dep.name} ({dep.profile})"
                 )
-    return violations
+    return sorted(violations)
+
+
+def check_native_policy(
+    root: Path,
+    policy_path: Path | None = None,
+    metadata_by_target: dict[str, dict] | None = None,
+) -> list[str]:
+    """Audit `native-policy.toml` against resolved Cargo metadata for each configured target."""
+    p_path = policy_path or (root / NATIVE_POLICY_REL)
+    lock_exists = (root / "Cargo.lock").is_file()
+    if not p_path.is_file():
+        if lock_exists:
+            return [f"missing {NATIVE_POLICY_REL} while Cargo.lock is present"]
+        return []
+
+    policy = tomllib.loads(p_path.read_text(encoding="utf-8"))
+    targets = policy.get("targets") or ["x86_64-pc-windows-msvc"]
+    tooling_crates = set(policy.get("tooling_profile_crates") or [])
+    raw_allowed = policy.get("allowed") or []
+
+    errors: list[str] = []
+    allowed_map: dict[tuple[str, str, str | None], set[str]] = {}
+    for idx, entry in enumerate(raw_allowed):
+        name = str(entry.get("name", "")).strip()
+        version = str(entry.get("version", "")).strip()
+        just = str(entry.get("justification", "")).strip()
+        owners = entry.get("owning_adapter")
+        target = entry.get("target")
+        if not name or not version:
+            errors.append(
+                f"{NATIVE_POLICY_REL} [[allowed]][{idx}]: missing name/version"
+            )
+            continue
+        if not just:
+            errors.append(
+                f"{NATIVE_POLICY_REL} {name} {version}: missing non-empty justification"
+            )
+        if (
+            not isinstance(owners, list)
+            or not owners
+            or not all(isinstance(o, str) and o.strip() for o in owners)
+        ):
+            errors.append(
+                f"{NATIVE_POLICY_REL} {name} {version}: missing non-empty owning_adapter list"
+            )
+            continue
+        owner_set = {o.strip() for o in owners}
+        illegal_kernel = owner_set & PURE_KERNEL_NO_NATIVE
+        if illegal_kernel:
+            errors.append(
+                f"{NATIVE_POLICY_REL} {name} {version}: pure kernel crate(s) {sorted(illegal_kernel)} "
+                f"may not own native C/FFI dependencies"
+            )
+        allowed_map[(name, version, str(target) if target else None)] = owner_set
+
+    if errors:
+        return errors
+
+    for target in targets:
+        if metadata_by_target is not None and target in metadata_by_target:
+            meta = metadata_by_target[target]
+        else:
+            done = subprocess.run(
+                [
+                    "cargo",
+                    "metadata",
+                    "--offline",
+                    "--format-version=1",
+                    "--filter-platform",
+                    target,
+                ],
+                cwd=str(root),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if done.returncode != 0:
+                errors.append(
+                    f"cargo metadata failed for target {target}: {(done.stderr or '').strip()}"
+                )
+                continue
+            meta = json.loads(done.stdout)
+
+        pkgs = {p["id"]: p for p in meta.get("packages", [])}
+        ws_ids = set(meta.get("workspace_members", []))
+        rev: dict[str, set[str]] = defaultdict(set)
+        for node in meta.get("resolve", {}).get("nodes", []):
+            nid = node["id"]
+            for dep in node.get("deps", []):
+                rev[dep["pkg"]].add(nid)
+
+        def nearest_ws(start_id: str) -> list[str]:
+            found: set[str] = set()
+            seen = {start_id}
+            queue = deque([start_id])
+            while queue:
+                cur = queue.popleft()
+                if cur in ws_ids and cur != start_id:
+                    found.add(pkgs[cur]["name"])
+                    continue
+                for parent in rev.get(cur, ()):
+                    if parent not in seen:
+                        seen.add(parent)
+                        queue.append(parent)
+            return sorted(found)
+
+        for pid, pkg in sorted(
+            pkgs.items(), key=lambda kv: (kv[1]["name"], kv[1]["version"])
+        ):
+            if pid not in rev and pid not in ws_ids:
+                continue
+            dep_names = {d["name"] for d in pkg.get("dependencies", [])}
+            is_native = bool(pkg.get("links")) or bool(dep_names & NATIVE_BUILD_TOOLS)
+            if not is_native:
+                continue
+            name = pkg["name"]
+            version = pkg["version"]
+            owners = nearest_ws(pid)
+            if not owners:
+                continue
+            permitted = allowed_map.get((name, version, target)) or allowed_map.get(
+                (name, version, None)
+            )
+            if permitted is None:
+                errors.append(
+                    f"native-policy undeclared package on {target}: {name} {version} "
+                    f"(reached by {owners}); pin in {NATIVE_POLICY_REL} after 4-vector review"
+                )
+                continue
+            unauthorized = [
+                o for o in owners if o not in permitted and o not in tooling_crates
+            ]
+            if unauthorized:
+                errors.append(
+                    f"native-policy unauthorized reacher on {target}: {name} {version} "
+                    f"reached by {unauthorized} (allowed owning_adapter={sorted(permitted)})"
+                )
+
+    return errors
 
 
 def collect_crate_rust_files(root: Path, crate: CrateSpec) -> list[Path]:
@@ -407,7 +545,6 @@ def extract_hot_path_violations(
     if len(masked_lines) < len(orig_lines):
         masked_lines.extend([""] * (len(orig_lines) - len(masked_lines)))
 
-    # Precompute cumulative char offsets per line for body brace matching in prod_masked
     line_offsets: list[int] = []
     acc = 0
     for line in prod_masked.splitlines(keepends=True):
@@ -419,7 +556,6 @@ def extract_hot_path_violations(
     while idx < n_lines:
         stripped = orig_lines[idx].strip()
         if stripped == "/// hot_path" or stripped == '#[doc = "hot_path"]':
-            # Walk forward over doc/attr/blank lines to locate `fn`
             j = idx + 1
             while j < n_lines:
                 s = orig_lines[j].strip()
@@ -446,12 +582,12 @@ def extract_hot_path_violations(
                         depth -= 1
                     k += 1
                 body = prod_masked[brace_open:k]
-                alloc_match = HEAP_ALLOC_RE.search(body)
-                if alloc_match:
-                    rel_offset = body[: alloc_match.start()].count("\n")
+                banned_match = HOT_PATH_BANNED_RE.search(body)
+                if banned_match:
+                    rel_offset = body[: banned_match.start()].count("\n")
                     fn_line = j + 1 + rel_offset
                     violations.append(
-                        f"hot_path heap allocation in {rel_file}:{fn_line}: {alloc_match.group(0)}"
+                        f"hot_path banned alloc/lock/unwrap in {rel_file}:{fn_line}: {banned_match.group(0)}"
                     )
                 idx = j
                 break
@@ -463,7 +599,6 @@ def extract_hot_path_violations(
 def has_safety_comment(orig_lines: list[str], line_idx: int) -> bool:
     if "// SAFETY:" in orig_lines[line_idx]:
         return True
-    # Search upward up to 10 lines within the same block/signature context
     lower = max(0, line_idx - 10)
     for k in range(line_idx - 1, lower - 1, -1):
         line = orig_lines[k]
@@ -489,7 +624,6 @@ def scan_crate(root: Path, crate: CrateSpec) -> tuple[CrateMetrics, list[str]]:
         bootstrap = is_bootstrap_path(crate.root_dir, file_path)
         allow_file_ambient = "#![allow(ambient_authority)]" in original
 
-        # 1. Hot-path no-heap check
         hard_errors.extend(extract_hot_path_violations(rel, original, prod_masked))
 
         for idx in range(n):
@@ -497,14 +631,12 @@ def scan_crate(root: Path, crate: CrateSpec) -> tuple[CrateMetrics, list[str]]:
             if not code.strip():
                 continue
 
-            # 2. Hard floor: zero todo!() / unimplemented!()
             stub = STUB_RE.search(code)
             if stub:
                 hard_errors.append(
                     f"stub forbidden ({stub.group(0)}) at {rel}:{idx + 1}"
                 )
 
-            # 3. .unwrap() / .expect() ratchet (exempts // INFALLIBLE:)
             unwraps = UNWRAP_RE.findall(code)
             if unwraps:
                 prev_line = orig_lines[idx - 1] if idx > 0 else ""
@@ -514,12 +646,10 @@ def scan_crate(root: Path, crate: CrateSpec) -> tuple[CrateMetrics, list[str]]:
                 ):
                     metrics.unwrap_expect += len(unwraps)
 
-            # 4. Undocumented unsafe ratchet
             if UNSAFE_RE.search(code):
                 if not has_safety_comment(orig_lines, idx):
                     metrics.undocumented_unsafe += 1
 
-            # 5. Ambient authority ratchet
             if not bootstrap and not allow_file_ambient and AMBIENT_RE.search(code):
                 prev_lines = orig_lines[max(0, idx - 3) : idx + 1]
                 if not any(
@@ -542,12 +672,14 @@ def check_workspace(
     baseline_path: Path,
     strict: bool = True,
     exact_baseline: bool = False,
+    metadata_by_target: dict[str, dict] | None = None,
 ) -> tuple[bool, dict[str, CrateMetrics], list[str], list[str]]:
     crates, load_errors = load_workspace_crates(root)
     hard_errors = list(load_errors)
     notices: list[str] = []
 
-    hard_errors.extend(check_dependency_directions(crates))
+    dep_violations = set(compute_dep_direction_violations(crates))
+    hard_errors.extend(check_native_policy(root, metadata_by_target=metadata_by_target))
 
     measured: dict[str, CrateMetrics] = {}
     for crate in crates:
@@ -561,7 +693,21 @@ def check_workspace(
             hard_errors.append(
                 f"missing GlassBox baseline {baseline_path.as_posix()}; run --update-baseline"
             )
+        for edge in sorted(dep_violations):
+            hard_errors.append(f"dependency-direction violation: {edge}")
     else:
+        # 1. Exact-set ratchet on dependency-direction violations (must shrink, never drift or grow)
+        base_dep_violations = set(baseline.get("dep_direction_violations", []))
+        new_dep_edges = sorted(dep_violations - base_dep_violations)
+        stale_dep_edges = sorted(base_dep_violations - dep_violations)
+        for edge in new_dep_edges:
+            hard_errors.append(f"dependency-direction violation: {edge}")
+        for edge in stale_dep_edges:
+            hard_errors.append(
+                f"resolved dependency-direction baseline entry '{edge}' must be removed via --update-baseline"
+            )
+
+        # 2. Count-only non-increasing ratchets per crate
         crates_base = baseline.get("crates", {})
         for name, m in sorted(measured.items()):
             if name not in crates_base:
@@ -604,13 +750,25 @@ def write_baseline(
     baseline_path: Path,
     measured: dict[str, CrateMetrics],
     crates: list[CrateSpec],
+    dep_violations: list[str],
     allow_increase: bool = False,
 ) -> tuple[bool, list[str]]:
     existing = load_baseline(baseline_path)
     errors: list[str] = []
     by_name = {c.name: c for c in crates}
 
-    if existing and not allow_increase:
+    if existing is None and dep_violations and not allow_increase:
+        for edge in dep_violations:
+            errors.append(
+                f"dependency-direction violation present on fresh baseline: {edge}"
+            )
+    elif existing and not allow_increase:
+        prev_deps = set(existing.get("dep_direction_violations", []))
+        added_deps = sorted(set(dep_violations) - prev_deps)
+        for edge in added_deps:
+            errors.append(
+                f"refusing to add new dependency-direction violation '{edge}' without --allow-increase"
+            )
         prev_crates = existing.get("crates", {})
         for name, m in measured.items():
             if name in prev_crates:
@@ -629,11 +787,12 @@ def write_baseline(
         return False, errors
 
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
         "description": (
-            "GlassBox monotonically non-increasing baseline (PROP-GLASSBOX-01). "
-            "Counts cover non-test Rust sources per workspace crate and may only shrink."
+            "GlassBox baseline (PROP-GLASSBOX-01): exact-set ratchet on dep_direction_violations "
+            "and monotonically non-increasing per-crate counts."
         ),
+        "dep_direction_violations": sorted(dep_violations),
         "crates": {
             name: {
                 "profile": by_name[name].profile,
@@ -655,7 +814,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="fail on any profile, dependency-direction, stub, hot-path, or ratchet violation",
+        help="fail on any profile, dependency-direction, native-policy, stub, hot-path, or ratchet violation",
     )
     parser.add_argument(
         "--exact-baseline",
@@ -678,7 +837,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.update_baseline:
         crates, errs = load_workspace_crates(root)
-        errs.extend(check_dependency_directions(crates))
+        dep_violations = compute_dep_direction_violations(crates)
+        errs.extend(check_native_policy(root))
         measured: dict[str, CrateMetrics] = {}
         for c in crates:
             m, cerrs = scan_crate(root, c)
@@ -689,7 +849,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"ERROR: {e}", file=sys.stderr)
             return 1
         ok, up_errs = write_baseline(
-            baseline_path, measured, crates, allow_increase=args.allow_increase
+            baseline_path,
+            measured,
+            crates,
+            dep_violations,
+            allow_increase=args.allow_increase,
         )
         for e in up_errs:
             print(f"ERROR: {e}", file=sys.stderr)

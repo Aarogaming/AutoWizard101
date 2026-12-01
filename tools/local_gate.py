@@ -67,9 +67,10 @@ def commands(check, full, out_dir, restore=False, tests=None):
                 verb += ["-p", package]
         else:
             verb = ["check", "--workspace", "--offline", "--all-targets"]
+        # Tier 0 fast-fail preflight runs before slow Cargo compilation/tests.
         return [
-            ["cargo", *verb],
             [sys.executable, "tools/check_glassbox.py", "--strict", "--root", "."],
+            ["cargo", *verb],
         ], env
     if check == "dotnet":
         env = {"DOTNET_PROCESSOR_COUNT": "2"}
@@ -183,6 +184,7 @@ def area_checks(paths):
             "Cargo.toml",
             "Cargo.lock",
             "rust-toolchain.toml",
+            "native-policy.toml",
             "tools/check_glassbox.py",
             "tools/glassbox_baseline.json",
         )

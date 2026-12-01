@@ -336,9 +336,9 @@ impl SpatialFrameRing {
         }
     }
 
-    /// hot_path
-    ///
     /// Pushes a new frame into the next slot, overwriting the oldest slot if full.
+    /// Acquires the target slot's `RwLock` and delegates the zero-allocation copy to
+    /// `FrameSlot::write_pixels` (`/// hot_path`). Lock-free 60 Hz transport uses `kinetic_bus`.
     /// Returns the sequence number assigned to the frame.
     pub fn push_frame(
         &self,
@@ -396,9 +396,7 @@ impl SpatialFrameRing {
         Ok(seq)
     }
 
-    /// hot_path
-    ///
-    /// Reads the latest frame in the ring through a closure.
+    /// Reads the latest frame in the ring through a closure while holding the slot's read `RwLock`.
     pub fn read_latest<R>(&self, f: impl FnOnce(&FrameSlot) -> R) -> Result<R, FrameRingError> {
         let latest_seq = self.latest_sequence().ok_or(FrameRingError::RingEmpty)?;
         let slot_idx = (latest_seq as usize) % self.config.slot_count;

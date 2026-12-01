@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use maelstrom_core::ach_diagnosis::{diagnose_failure, AchSensorEvidence};
 use maelstrom_core::adapter_manifest::AdapterManifest;
 use maelstrom_core::decision_record::DecisionRecord;
+use maelstrom_core::permission_floor::{PermissionActor, PermissionPolicy, PermissionVerdict};
 use maelstrom_w101::deck_encoder::{DeckDefinition, DeckEncoder};
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -739,8 +740,16 @@ impl MaelstromMcpServer {
     }
 
     /// Fails closed when a tool's required [`McpToolPrivilege`] exceeds this server's
-    /// constructor-injected ceiling.
+    /// constructor-injected ceiling or targets an immutable [`PermissionPolicy`] floor-denied verb.
     pub fn authorize_tool(&self, tool_name: &str) -> Result<(), String> {
+        if PermissionPolicy::is_floor_denied(tool_name) {
+            return Err(serde_json::json!({
+                "ok": false,
+                "error": "floor_denied",
+                "tool": tool_name,
+            })
+            .to_string());
+        }
         let required = tool_privilege(tool_name);
         if required > self.privilege_ceiling {
             return Err(serde_json::json!({
@@ -753,6 +762,16 @@ impl MaelstromMcpServer {
             .to_string());
         }
         Ok(())
+    }
+
+    /// Evaluates a caller-scoped semantic action against the runtime `Deny > Ask > Allow` policy.
+    pub fn evaluate_action_policy(
+        &self,
+        actor: &PermissionActor,
+        action: &str,
+        policy: &PermissionPolicy,
+    ) -> PermissionVerdict {
+        policy.evaluate(actor, action)
     }
 
     /// Returns `(tool_name, required_privilege, permitted_under_ceiling)` for every registered tool.

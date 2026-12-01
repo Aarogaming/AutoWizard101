@@ -30,6 +30,7 @@ pub mod costmap_kinematics;
 pub mod data_hub;
 pub mod data_service;
 pub mod decision_record;
+pub mod delta_vision;
 pub mod discrete_control;
 pub mod dispatch_supervisor;
 pub mod durable_scheduler;
@@ -44,10 +45,12 @@ pub mod locomotion_streamer;
 pub mod maelstrom_vm;
 pub mod mimicry;
 pub mod mission;
+pub mod negative_contracts;
 pub mod normalized_interaction;
 pub mod ontology;
 #[cfg(feature = "std")]
 pub mod pack_store;
+pub mod permission_floor;
 pub mod predictive_rollout;
 pub mod primitives;
 pub mod privacy_gate;
@@ -55,6 +58,7 @@ pub mod repro_bundle;
 pub mod routine_graph;
 pub mod rubric_frame;
 pub mod safety_veto;
+pub mod scan_machine;
 pub mod signal_cv;
 pub mod state_hash;
 #[path = "../../../MaelstromNavigation/rust/core_spatial_index.rs"]

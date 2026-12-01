@@ -1,6 +1,7 @@
 {
-  "schema_version": 1,
-  "description": "GlassBox monotonically non-increasing baseline (PROP-GLASSBOX-01). Counts cover non-test Rust sources per workspace crate and may only shrink.",
+  "schema_version": 2,
+  "description": "GlassBox baseline (PROP-GLASSBOX-01): exact-set ratchet on dep_direction_violations and monotonically non-increasing per-crate counts.",
+  "dep_direction_violations": [],
   "crates": {
     "maelstrom-core": {
       "profile": "kernel",
