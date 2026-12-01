@@ -194,6 +194,8 @@ pub struct RustJobDeckHost {
     shadow_observer: maelstrom_core::maelstrom_vm::ShadowObserver,
     multi_radix_frame: Box<maelstrom_core::multi_radix_frame::MultiRadixStateFrame>,
     cycle_breaker: maelstrom_core::intelligence_ladder::DiagnosticCycleBreaker,
+    content_gate_mode: maelstrom_core::privacy_gate::ContentGateMode,
+    egress_policy: maelstrom_core::privacy_gate::EgressPolicy,
     paused: bool,
     stopped: bool,
     step_counter: u64,
@@ -236,6 +238,8 @@ impl RustJobDeckHost {
                 maelstrom_core::multi_radix_frame::MultiRadixStateFrame::new(),
             ),
             cycle_breaker: maelstrom_core::intelligence_ladder::DiagnosticCycleBreaker::new(),
+            content_gate_mode: maelstrom_core::privacy_gate::ContentGateMode::SfwStrict,
+            egress_policy: maelstrom_core::privacy_gate::EgressPolicy::LocalOnly,
             paused: false,
             stopped: false,
             step_counter: 0,
@@ -294,7 +298,7 @@ impl RustJobDeckHost {
                     "plc-rung-dryrun", "watchdog-escalate",
                     "shadow-record", "evidence-chain-upsert", "evidence-chain-query",
                     "multi-radix-canvas", "ai-utility-adjudicate",
-                    "soak-sandbox-run"
+                    "soak-sandbox-run", "scheduler-pacing-eval", "boss-key-f12", "egress-policy-check"
                 ]
             })
             .to_string(),
@@ -2096,6 +2100,106 @@ impl RustJobDeckHost {
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
+            "scheduler-pacing-eval" => {
+                use maelstrom_core::durable_scheduler::{
+                    MisfirePolicy, ScheduledDeadlineTask, SessionPacingEnvelope,
+                };
+                if let (Some(max_ms), Some(cool_ms)) = (
+                    parsed.get("max_continuous_ms").and_then(|v| v.as_u64()),
+                    parsed.get("cooldown_ms").and_then(|v| v.as_u64()),
+                ) {
+                    self.scheduler
+                        .configure_session_pacing(Some(SessionPacingEnvelope {
+                            max_continuous_ms: max_ms,
+                            cooldown_ms: cool_ms,
+                        }));
+                }
+                if let Some(delta_ms) = parsed.get("active_delta_ms").and_then(|v| v.as_u64()) {
+                    self.scheduler.record_active_runtime(delta_ms, now_ms);
+                }
+                let policy: MisfirePolicy = parsed
+                    .get("misfire_policy")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or(MisfirePolicy::Coalesce);
+                let missed = parsed
+                    .get("missed_count")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as u32;
+                let tasks: Vec<ScheduledDeadlineTask> = parsed
+                    .get("tasks")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let mut resume_step = None;
+                if let Some(wf_id) = parsed.get("workflow_id").and_then(|v| v.as_str()) {
+                    if let (Some(step_idx), Some(card_id)) = (
+                        parsed.get("commit_step_index").and_then(|v| v.as_u64()),
+                        parsed.get("commit_card_id").and_then(|v| v.as_str()),
+                    ) {
+                        match self.scheduler.commit_workflow_milestone(
+                            wf_id,
+                            step_idx as usize,
+                            card_id,
+                        ) {
+                            Ok(next) => resume_step = Some(next),
+                            Err(e) => {
+                                return serde_json::json!({ "ok": false, "error": e }).to_string()
+                            }
+                        }
+                    } else if let Ok(next) = self.scheduler.load_workflow_resume_step(wf_id) {
+                        resume_step = Some(next);
+                    }
+                }
+                let report = self
+                    .scheduler
+                    .evaluate_pacing_and_misfires(policy, missed, &tasks);
+                serde_json::json!({
+                    "ok": true,
+                    "pacing": report,
+                    "workflow_resume_step": resume_step,
+                })
+                .to_string()
+            }
+            "boss-key-f12" => {
+                use maelstrom_core::multi_radix_frame::MultiRadixStateFrame;
+                use maelstrom_core::privacy_gate::execute_boss_key_teardown;
+                let receipt = execute_boss_key_teardown(&mut self.content_gate_mode);
+                self.stopped = true;
+                self.paused = true;
+                self.lease = None;
+                self.active_onboard = None;
+                *self.multi_radix_frame = MultiRadixStateFrame::new();
+                self.cycle_breaker.clear();
+                if let Ok(mut ring) = self.audio_ring.lock() {
+                    *ring = crate::wasapi_loopback::ProcessAudioRing::new(16_000, 4096);
+                }
+                self.ll_hook_state
+                    .hard_stop
+                    .store(true, std::sync::atomic::Ordering::Release);
+                #[cfg(windows)]
+                {
+                    self.wgc_capturer = None;
+                    self.audio_pump = None;
+                }
+                serde_json::json!({
+                    "ok": true,
+                    "stopped": true,
+                    "receipt": receipt,
+                    "egress_policy": self.egress_policy,
+                })
+                .to_string()
+            }
+            "egress-policy-check" => {
+                use maelstrom_core::privacy_gate::is_egress_permitted;
+                let host = parsed.get("host").and_then(|v| v.as_str()).unwrap_or("");
+                let permitted = is_egress_permitted(self.egress_policy, host);
+                serde_json::json!({
+                    "ok": true,
+                    "host": host,
+                    "egress_policy": self.egress_policy,
+                    "permitted": permitted,
+                })
+                .to_string()
+            }
             _ => route_deck_command(request_json),
         }
     }
@@ -2595,6 +2699,26 @@ mod tests {
             237,
         );
         assert!(util_rej.contains("rejected_schema_invalid"));
+
+        // Tier-4 Scheduler pacing/EDF + LocalOnly egress + F12 Boss-Key atomic teardown.
+        let pace_resp = host.handle_command(
+            r#"{"command":"scheduler-pacing-eval","max_continuous_ms":3600000,"cooldown_ms":300000,"missed_count":3,"workflow_id":"wf1","commit_step_index":0,"commit_card_id":"step0"}"#,
+            238,
+        );
+        assert!(
+            pace_resp.contains(r#""resolved_misfires":1"#)
+                && pace_resp.contains(r#""workflow_resume_step":1"#)
+        );
+        assert!(host
+            .handle_command(
+                r#"{"command":"egress-policy-check","host":"api.openai.com"}"#,
+                239
+            )
+            .contains(r#""permitted":false"#));
+        assert!(host
+            .handle_command(r#"{"command":"boss-key-f12"}"#, 240)
+            .contains("SfwStrict"));
+        assert!(host.is_stopped());
     }
 
     #[cfg(windows)]

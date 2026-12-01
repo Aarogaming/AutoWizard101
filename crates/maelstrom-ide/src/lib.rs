@@ -376,18 +376,19 @@ impl IdeState {
         matches.len()
     }
 
-    /// Triggers immediate `F12` stop latch locally and dispatches `"stop"` to `RustJobDeckHost`
-    /// when `studio_shell.pipe_name` is bound (releasing any held OS input lease).
+    /// Triggers unified `F12` Boss-Key atomic teardown (`PROP-GATE-SFW-01`) locally and dispatches
+    /// `"boss-key-f12"` to `RustJobDeckHost` when `studio_shell.pipe_name` is bound (releasing any
+    /// held OS input lease, scrubbing ephemeral rings, and reverting to `SfwStrict`).
     pub fn trigger_panic_stop_f12(&mut self) {
         self.is_running = false;
         if self.studio_shell.pipe_name.trim().is_empty() {
             self.client_state_log
-                .push("[Safety] Stop latched locally (no host pipe configured)".to_string());
+                .push("[Safety] F12 Boss-Key latched locally (no host pipe configured)".to_string());
             return;
         }
         match studio_shell::StudioShellState::send_pipe_command(
             &self.studio_shell.pipe_name,
-            r#"{"command":"stop"}"#,
+            r#"{"command":"boss-key-f12"}"#,
         ) {
             Ok(resp) => {
                 self.studio_shell.last_pipe_response = Some(resp);
@@ -397,12 +398,13 @@ impl IdeState {
                     st.lease_owner = None;
                 }
                 self.client_state_log.push(
-                    "[Safety] Dispatched F12 stop & lease release to RustJobDeckHost".to_string(),
+                    "[Safety] Dispatched F12 Boss-Key teardown & lease release to RustJobDeckHost"
+                        .to_string(),
                 );
             }
             Err(err) => {
                 self.client_state_log
-                    .push(format!("[Safety] Pipe stop dispatch failed: {err}"));
+                    .push(format!("[Safety] Pipe boss-key-f12 dispatch failed: {err}"));
             }
         }
     }

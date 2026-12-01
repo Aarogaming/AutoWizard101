@@ -48,12 +48,24 @@ pub struct OperationJournalEntry {
     pub detail: String,
 }
 
+/// Summary returned by [`DurableOperationScheduler::evaluate_pacing_and_misfires`] (`PROP-DURABLE-SCHED-01`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchedulerPacingReport {
+    pub active_elapsed_ms: u64,
+    pub must_cooldown: bool,
+    pub resolved_misfires: u32,
+    pub next_edf_task_id: Option<String>,
+}
+
 /// Exclusive single-owner durable operation scheduler.
 pub struct DurableOperationScheduler {
     data_root: PathBuf,
     _lock_file: File,
     pending_count: usize,
     reconciled_interrupted: Vec<String>,
+    pacing_envelope: Option<maelstrom_core::durable_scheduler::SessionPacingEnvelope>,
+    active_elapsed_ms: u64,
+    cooldown_started_ms: Option<u64>,
 }
 
 impl DurableOperationScheduler {
@@ -75,6 +87,9 @@ impl DurableOperationScheduler {
             _lock_file: lock_file,
             pending_count: 0,
             reconciled_interrupted,
+            pacing_envelope: None,
+            active_elapsed_ms: 0,
+            cooldown_started_ms: None,
         })
     }
 
@@ -125,6 +140,35 @@ impl DurableOperationScheduler {
     {
         if self.pending_count >= MAX_QUEUE_CAPACITY {
             return Err("scheduler queue capacity (32) exceeded".into());
+        }
+        if let Some(env) = self.pacing_envelope {
+            if env.must_cooldown(self.active_elapsed_ms) {
+                if let Some(start_ms) = self.cooldown_started_ms {
+                    if now_ms.saturating_sub(start_ms) >= env.cooldown_ms {
+                        self.active_elapsed_ms = 0;
+                        self.cooldown_started_ms = None;
+                    } else {
+                        self.append_journal(
+                            operation_id,
+                            kind,
+                            OperationState::Failed,
+                            now_ms,
+                            "session-pacing-cooldown-required",
+                        )?;
+                        return Ok(OperationState::Failed);
+                    }
+                } else {
+                    self.cooldown_started_ms = Some(now_ms);
+                    self.append_journal(
+                        operation_id,
+                        kind,
+                        OperationState::Failed,
+                        now_ms,
+                        "session-pacing-cooldown-required",
+                    )?;
+                    return Ok(OperationState::Failed);
+                }
+            }
         }
         self.pending_count += 1;
         self.append_journal(operation_id, kind, OperationState::Queued, now_ms, "queued")?;
@@ -230,6 +274,116 @@ impl DurableOperationScheduler {
             outcome
         })?;
         Ok((state, eval_slot))
+    }
+
+    /// Configures or clears the per-workspace [`SessionPacingEnvelope`] (`PROP-DURABLE-SCHED-01`).
+    /// Strictly in-process — never uses Windows Task Scheduler (`schtasks`).
+    pub fn configure_session_pacing(
+        &mut self,
+        envelope: Option<maelstrom_core::durable_scheduler::SessionPacingEnvelope>,
+    ) {
+        self.pacing_envelope = envelope;
+        if envelope.is_none() {
+            self.cooldown_started_ms = None;
+        }
+    }
+
+    /// Accumulates active continuous runtime (`ms`) against any configured [`SessionPacingEnvelope`].
+    pub fn record_active_runtime(&mut self, delta_ms: u64, now_ms: u64) {
+        self.active_elapsed_ms = self.active_elapsed_ms.saturating_add(delta_ms);
+        if let Some(env) = self.pacing_envelope {
+            if env.must_cooldown(self.active_elapsed_ms) && self.cooldown_started_ms.is_none() {
+                self.cooldown_started_ms = Some(now_ms);
+            }
+        }
+    }
+
+    /// Evaluates [`SessionPacingEnvelope`], [`MisfirePolicy`], and Earliest Deadline First (`EDF`)
+    /// arbitration in one deterministic call.
+    pub fn evaluate_pacing_and_misfires(
+        &self,
+        policy: maelstrom_core::durable_scheduler::MisfirePolicy,
+        missed_count: u32,
+        tasks: &[maelstrom_core::durable_scheduler::ScheduledDeadlineTask],
+    ) -> SchedulerPacingReport {
+        use maelstrom_core::durable_scheduler::{pick_earliest_deadline, resolve_misfires};
+        let must_cooldown = self
+            .pacing_envelope
+            .is_some_and(|env| env.must_cooldown(self.active_elapsed_ms));
+        let resolved_misfires = if must_cooldown {
+            0
+        } else {
+            resolve_misfires(policy, missed_count)
+        };
+        let next_edf_task_id = if must_cooldown {
+            None
+        } else {
+            pick_earliest_deadline(tasks).map(|t| t.task_id.clone())
+        };
+        SchedulerPacingReport {
+            active_elapsed_ms: self.active_elapsed_ms,
+            must_cooldown,
+            resolved_misfires,
+            next_edf_task_id,
+        }
+    }
+
+    /// Persists a committed [`WorkflowEventLog`] milestone to disk (`sync_all`) and returns the
+    /// next step index (`resume_from_step()`) for crash-tolerant durable execution.
+    pub fn commit_workflow_milestone(
+        &self,
+        workflow_id: &str,
+        step_index: usize,
+        card_id: &str,
+    ) -> Result<usize, String> {
+        use maelstrom_core::durable_scheduler::WorkflowEventLog;
+        if workflow_id.trim().is_empty()
+            || workflow_id.contains("..")
+            || workflow_id.contains('/')
+            || workflow_id.contains('\\')
+        {
+            return Err("invalid workflow_id".to_string());
+        }
+        let dir = self.data_root.join("operations").join(workflow_id);
+        fs::create_dir_all(&dir).map_err(|e| format!("create workflow dir: {e}"))?;
+        let path = dir.join("workflow_milestones.json");
+        let mut log: WorkflowEventLog = if path.is_file() {
+            let raw = fs::read_to_string(&path).map_err(|e| format!("read milestones: {e}"))?;
+            serde_json::from_str(&raw).map_err(|e| format!("parse milestones: {e}"))?
+        } else {
+            WorkflowEventLog::default()
+        };
+        log.record_commit(step_index, card_id);
+        let next_step = log.resume_from_step();
+        let serialized =
+            serde_json::to_string(&log).map_err(|e| format!("serialize milestones: {e}"))?;
+        let mut f = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&path)
+            .map_err(|e| format!("open milestones: {e}"))?;
+        f.write_all(serialized.as_bytes())
+            .map_err(|e| format!("write milestones: {e}"))?;
+        f.sync_all().map_err(|e| format!("flush milestones: {e}"))?;
+        Ok(next_step)
+    }
+
+    /// Reads the durable resume step index (`0` when no milestones exist) for `workflow_id`.
+    pub fn load_workflow_resume_step(&self, workflow_id: &str) -> Result<usize, String> {
+        use maelstrom_core::durable_scheduler::WorkflowEventLog;
+        let path = self
+            .data_root
+            .join("operations")
+            .join(workflow_id)
+            .join("workflow_milestones.json");
+        if !path.is_file() {
+            return Ok(0);
+        }
+        let raw = fs::read_to_string(&path).map_err(|e| format!("read milestones: {e}"))?;
+        let log: WorkflowEventLog =
+            serde_json::from_str(&raw).map_err(|e| format!("parse milestones: {e}"))?;
+        Ok(log.resume_from_step())
     }
 }
 
@@ -424,5 +578,65 @@ mod tests {
             .expect("guarded scan escalated");
         assert_eq!(scan_esc, OperationState::Failed);
         assert!(eval_esc.expect("eval").callout.is_some());
+
+        // Tier-4 PROP-DURABLE-SCHED-01: SessionPacingEnvelope blocks unattended loops until cooldown,
+        // evaluates MisfirePolicy + EDF, and persists durable WorkflowEventLog milestones across restarts.
+        sched.configure_session_pacing(Some(
+            maelstrom_core::durable_scheduler::SessionPacingEnvelope {
+                max_continuous_ms: 1_000,
+                cooldown_ms: 500,
+            },
+        ));
+        sched.record_active_runtime(1_000, 1_000);
+        let paced_blocked = sched
+            .run_sequential("op-paced-6", "w101.farm", &cancel, 1_200, |_| {
+                panic!("must not run during mandatory pacing cooldown")
+            })
+            .expect("pacing check");
+        assert_eq!(paced_blocked, OperationState::Failed);
+
+        // After 500ms cooldown elapses (now_ms = 1_600), execution is permitted again.
+        let paced_resumed = sched
+            .run_sequential("op-paced-7", "w101.farm", &cancel, 1_600, |_| {
+                Ok("resumed-after-cooldown".into())
+            })
+            .expect("pacing resume");
+        assert_eq!(paced_resumed, OperationState::Succeeded);
+
+        let edf_rep = sched.evaluate_pacing_and_misfires(
+            maelstrom_core::durable_scheduler::MisfirePolicy::Coalesce,
+            5,
+            &[
+                maelstrom_core::durable_scheduler::ScheduledDeadlineTask {
+                    task_id: "garden".into(),
+                    deadline_ms: 9_000,
+                },
+                maelstrom_core::durable_scheduler::ScheduledDeadlineTask {
+                    task_id: "pet".into(),
+                    deadline_ms: 2_000,
+                },
+            ],
+        );
+        assert_eq!(edf_rep.resolved_misfires, 1);
+        assert_eq!(edf_rep.next_edf_task_id.as_deref(), Some("pet"));
+
+        assert_eq!(
+            sched
+                .commit_workflow_milestone("wf-route-1", 0, "enter_commons")
+                .expect("milestone 0"),
+            1
+        );
+        assert_eq!(
+            sched
+                .commit_workflow_milestone("wf-route-1", 1, "cross_ravenwood")
+                .expect("milestone 1"),
+            2
+        );
+        assert_eq!(
+            sched
+                .load_workflow_resume_step("wf-route-1")
+                .expect("load resume"),
+            2
+        );
     }
 }
