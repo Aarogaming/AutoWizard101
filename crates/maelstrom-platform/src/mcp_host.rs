@@ -39,6 +39,7 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
         | "autofill_skeleton"
         | "onboard_attach_plan"
         | "evaluate_function_request"
+        | "plc_rung_dryrun"
         | "plan_garden_circle"
         | "plan_daily_circuit"
         | "evaluate_combat_turn"
@@ -219,6 +220,13 @@ pub struct EvaluateFunctionRequestArgs {
     pub ratios: Option<std::collections::HashMap<String, f64>>,
     pub texts: Option<std::collections::HashMap<String, String>>,
     pub modal_flags: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PlcRungDryRunArgs {
+    pub rungs_json: String,
+    pub tags: Option<std::collections::HashMap<String, f64>>,
+    pub delta_time_ms: Option<f64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -835,6 +843,13 @@ impl MaelstromMcpServer {
         self.evaluate_function_request_sync(&args)
     }
 
+    #[tool(
+        description = "Dry-run IEC 61131-3 PLC ladder rungs against frozen input tags and surface exact blocked contacts and coil deltas (zero OS input)"
+    )]
+    async fn plc_rung_dryrun(&self, Parameters(args): Parameters<PlcRungDryRunArgs>) -> String {
+        self.plc_rung_dryrun_sync(&args)
+    }
+
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
     async fn system_introspect(&self) -> String {
         let catalog = self.tool_privilege_catalog();
@@ -1377,6 +1392,35 @@ impl MaelstromMcpServer {
         let receipt = router.resolve(&env, &manifest, &ctx, None);
         serde_json::json!({ "ok": true, "receipt": receipt }).to_string()
     }
+
+    pub fn plc_rung_dryrun_sync(&self, args: &PlcRungDryRunArgs) -> String {
+        if let Err(denied) = self.authorize_tool("plc_rung_dryrun") {
+            return denied;
+        }
+        let rungs: Vec<maelstrom_core::ladder_logic::LadderRung> =
+            match serde_json::from_str(&args.rungs_json) {
+                Ok(r) => r,
+                Err(e) => {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": format!("invalid rungs_json: {e}")
+                    })
+                    .to_string()
+                }
+            };
+        let mut tags = std::collections::BTreeMap::new();
+        if let Some(ref tmap) = args.tags {
+            for (k, v) in tmap {
+                tags.insert(k.clone(), *v);
+            }
+        }
+        let report = maelstrom_core::plc_watchdog_supervisor::dry_run_rungs_against_tags(
+            &rungs,
+            &tags,
+            args.delta_time_ms.unwrap_or(50.0),
+        );
+        serde_json::json!({ "ok": true, "report": report }).to_string()
+    }
 }
 
 #[tool_handler]
@@ -1424,7 +1468,14 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 34);
+        assert_eq!(server.tool_router.list_all().len(), 35);
+
+        let plc_resp = server.plc_rung_dryrun_sync(&PlcRungDryRunArgs {
+            rungs_json: r#"[{"rung_index":0,"comment":"Safety","contacts":[{"Xic":{"tag":"target.foreground"}}],"coils":[{"Ote":{"tag":"CMD.GO"}}]}]"#.into(),
+            tags: Some(std::collections::HashMap::from([("target.foreground".into(), 0.0)])),
+            delta_time_ms: Some(50.0),
+        });
+        assert!(plc_resp.contains("\"ok\":true") && plc_resp.contains("blocked_contacts"));
 
         let onboard_resp = server.onboard_attach_plan_sync(&OnboardAttachPlanArgs {
             slug: "minecraft".into(),
@@ -1515,7 +1566,7 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 34);
+        assert_eq!(catalog.len(), 35);
         assert_eq!(
             catalog
                 .iter()
@@ -1528,7 +1579,7 @@ mod tests {
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
                 .count(),
-            14
+            15
         );
         assert_eq!(
             catalog

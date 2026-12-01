@@ -23,11 +23,10 @@
 
 use std::collections::BTreeMap;
 
-use egui::{
-    pos2, vec2, Align2, Color32, FontId, Rect, Rounding, Sense, Stroke, Ui,
-};
+use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Rounding, Sense, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 
+use maelstrom_core::plc_watchdog_supervisor::{dry_run_rungs_against_tags, PlcScanDryRunReport};
 use maelstrom_w101::{
     CompareOp, LadderCoil, LadderContact, LadderRung, RungEvaluationResult, SpellbookCard,
 };
@@ -48,8 +47,14 @@ pub const COIL_FILL: Color32 = Color32::from_rgb(0x1A, 0x2C, 0x42);
 /// Identifies an individually selected instruction within a rung.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InstructionSelection {
-    Contact { rung_index: usize, contact_index: usize },
-    Coil { rung_index: usize, coil_index: usize },
+    Contact {
+        rung_index: usize,
+        contact_index: usize,
+    },
+    Coil {
+        rung_index: usize,
+        coil_index: usize,
+    },
 }
 
 /// Selector choice for inserting new contacts in the UI.
@@ -105,6 +110,8 @@ pub struct LadderLogicInspectorState {
     pub selected_instruction: Option<InstructionSelection>,
     /// Results of the most recent PLC scan cycle.
     pub last_scan_results: Vec<RungEvaluationResult>,
+    /// Blocked-contact and 3-phase committed coil-delta diagnostics (`PROP-PLC-01`).
+    pub last_dry_run_report: Option<PlcScanDryRunReport>,
     /// Whether continuous auto-scan is active on every UI frame.
     pub auto_scan: bool,
     /// Scratch comment for appending a new rung.
@@ -165,6 +172,7 @@ impl Default for LadderLogicInspectorState {
             selected_rung_index: Some(0),
             selected_instruction: None,
             last_scan_results: Vec::new(),
+            last_dry_run_report: None,
             auto_scan: false,
             new_rung_comment: "Tactical Execution Condition".into(),
             new_contact_tag: "target.foreground".into(),
@@ -186,12 +194,28 @@ impl Default for LadderLogicInspectorState {
 pub struct LadderLogicInspector;
 
 impl LadderLogicInspector {
+    /// Runs a 3-phase PLC dry-run against `state.simulated_tags`, storing blocked contacts and
+    /// committed coil deltas in `state.last_dry_run_report` before updating `state.simulated_tags`.
+    pub fn evaluate_dry_run_diagnostics(
+        state: &mut LadderLogicInspectorState,
+        card: &SpellbookCard,
+        delta_time_ms: f64,
+    ) -> PlcScanDryRunReport {
+        let report =
+            dry_run_rungs_against_tags(&card.ladder_rungs, &state.simulated_tags, delta_time_ms);
+        state.last_scan_results = report.rung_results.clone();
+        for (k, v) in &report.committed_coil_deltas {
+            state.simulated_tags.insert(k.clone(), *v);
+        }
+        state.last_dry_run_report = Some(report.clone());
+        report
+    }
+
     /// Renders the complete Ladder Logic Inspector UI inside an existing `egui::Ui`.
     pub fn ui(ui: &mut Ui, state: &mut LadderLogicInspectorState, card: &mut SpellbookCard) {
         // Run auto-scan cycle if enabled
         if state.auto_scan {
-            let scan_delta = 50.0;
-            state.last_scan_results = card.scan_ladder_logic(&mut state.simulated_tags, scan_delta);
+            let _ = Self::evaluate_dry_run_diagnostics(state, card, 50.0);
         }
 
         // Notification status banner
@@ -256,7 +280,11 @@ impl LadderLogicInspector {
 
         // Dark Blueprint background
         painter.rect_filled(rect, Rounding::same(4.0), BLUEPRINT_BG);
-        painter.rect_stroke(rect, Rounding::same(4.0), Stroke::new(1.5_f32, BLUEPRINT_GRID));
+        painter.rect_stroke(
+            rect,
+            Rounding::same(4.0),
+            Stroke::new(1.5_f32, BLUEPRINT_GRID),
+        );
 
         let rail_left_x = rect.min.x + 35.0;
         let rail_right_x = rect.max.x - 35.0;
@@ -265,7 +293,10 @@ impl LadderLogicInspector {
 
         // Left Power Rail L1 (24VDC Emerald)
         painter.line_segment(
-            [pos2(rail_left_x, content_top_y), pos2(rail_left_x, content_bot_y)],
+            [
+                pos2(rail_left_x, content_top_y),
+                pos2(rail_left_x, content_bot_y),
+            ],
             Stroke::new(3.5_f32, POWER_RAIL_LEFT),
         );
         painter.text(
@@ -278,7 +309,10 @@ impl LadderLogicInspector {
 
         // Right Return Rail L2 (COM Slate)
         painter.line_segment(
-            [pos2(rail_right_x, content_top_y), pos2(rail_right_x, content_bot_y)],
+            [
+                pos2(rail_right_x, content_top_y),
+                pos2(rail_right_x, content_bot_y),
+            ],
             Stroke::new(3.5_f32, RETURN_RAIL_RIGHT),
         );
         painter.text(
@@ -414,7 +448,11 @@ impl LadderLogicInspector {
                     contact_box,
                     Rounding::same(3.0),
                     Stroke::new(
-                        if is_selected_contact { 1.8_f32 } else { 1.0_f32 },
+                        if is_selected_contact {
+                            1.8_f32
+                        } else {
+                            1.0_f32
+                        },
                         contact_stroke_color,
                     ),
                 );
@@ -443,7 +481,11 @@ impl LadderLogicInspector {
                             Align2::CENTER_TOP,
                             if is_closed { "TRUE" } else { "FALSE" },
                             FontId::proportional(8.5),
-                            if is_closed { ENERGIZED_GREEN } else { Color32::GRAY },
+                            if is_closed {
+                                ENERGIZED_GREEN
+                            } else {
+                                Color32::GRAY
+                            },
                         );
                     }
                     LadderContact::Xio { tag } => {
@@ -473,7 +515,11 @@ impl LadderLogicInspector {
                             Align2::CENTER_TOP,
                             if is_closed { "CLOSED" } else { "OPEN" },
                             FontId::proportional(8.5),
-                            if is_closed { ENERGIZED_GREEN } else { Color32::GRAY },
+                            if is_closed {
+                                ENERGIZED_GREEN
+                            } else {
+                                Color32::GRAY
+                            },
                         );
                     }
                     LadderContact::Compare { tag, op, threshold } => {
@@ -499,7 +545,11 @@ impl LadderLogicInspector {
                             Align2::CENTER_TOP,
                             format!("val={val:.1} ({})", if is_closed { "T" } else { "F" }),
                             FontId::proportional(8.5),
-                            if is_closed { ENERGIZED_GREEN } else { Color32::GRAY },
+                            if is_closed {
+                                ENERGIZED_GREEN
+                            } else {
+                                Color32::GRAY
+                            },
                         );
                     }
                 }
@@ -508,7 +558,8 @@ impl LadderLogicInspector {
             // Draw coils along the right side of the rung
             let coil_spacing = 90.0;
             for (coil_idx, coil) in rung.coils.iter().enumerate() {
-                let coil_x = rail_right_x - 50.0 - ((rung.coils.len() - 1 - coil_idx) as f32 * coil_spacing);
+                let coil_x =
+                    rail_right_x - 50.0 - ((rung.coils.len() - 1 - coil_idx) as f32 * coil_spacing);
                 if coil_x < rail_left_x + 100.0 {
                     break;
                 }
@@ -569,7 +620,11 @@ impl LadderLogicInspector {
                             Align2::CENTER_TOP,
                             if is_energized { "ON" } else { "OFF" },
                             FontId::proportional(8.5),
-                            if is_energized { ENERGIZED_GREEN } else { Color32::GRAY },
+                            if is_energized {
+                                ENERGIZED_GREEN
+                            } else {
+                                Color32::GRAY
+                            },
                         );
                     }
                     LadderCoil::Otl { tag } => {
@@ -644,7 +699,10 @@ impl LadderLogicInspector {
                         painter.text(
                             pos2(coil_x, rung_y + 6.0),
                             Align2::CENTER_TOP,
-                            format!("{current_acc:.0}/{preset_ms:.0}ms (DN:{})", if dn { "1" } else { "0" }),
+                            format!(
+                                "{current_acc:.0}/{preset_ms:.0}ms (DN:{})",
+                                if dn { "1" } else { "0" }
+                            ),
                             FontId::proportional(8.5),
                             if dn { ENERGIZED_GREEN } else { Color32::GRAY },
                         );
@@ -688,7 +746,8 @@ impl LadderLogicInspector {
                         card.ladder_rungs.swap(rung_idx, rung_idx - 1);
                         state.selected_rung_index = Some(rung_idx - 1);
                     }
-                    if ui.button("▼ Move Down").clicked() && rung_idx + 1 < card.ladder_rungs.len() {
+                    if ui.button("▼ Move Down").clicked() && rung_idx + 1 < card.ladder_rungs.len()
+                    {
                         card.ladder_rungs.swap(rung_idx, rung_idx + 1);
                         state.selected_rung_index = Some(rung_idx + 1);
                     }
@@ -762,7 +821,9 @@ impl LadderLogicInspector {
                                     );
                                 });
                             ui.label("Threshold:");
-                            ui.add(egui::DragValue::new(&mut state.new_compare_threshold).speed(0.1));
+                            ui.add(
+                                egui::DragValue::new(&mut state.new_compare_threshold).speed(0.1),
+                            );
                         }
 
                         if ui.button("+ Insert Contact").clicked() {
@@ -780,10 +841,8 @@ impl LadderLogicInspector {
                                 },
                             };
                             card.ladder_rungs[rung_idx].contacts.push(contact);
-                            state.status_message = Some((
-                                format!("Added contact to Rung {}", rung_idx),
-                                false,
-                            ));
+                            state.status_message =
+                                Some((format!("Added contact to Rung {}", rung_idx), false));
                         }
                     });
                 });
@@ -836,10 +895,8 @@ impl LadderLogicInspector {
                                 },
                             };
                             card.ladder_rungs[rung_idx].coils.push(coil);
-                            state.status_message = Some((
-                                format!("Added coil to Rung {}", rung_idx),
-                                false,
-                            ));
+                            state.status_message =
+                                Some((format!("Added coil to Rung {}", rung_idx), false));
                         }
                     });
                 });
@@ -909,12 +966,13 @@ impl LadderLogicInspector {
     ) {
         ui.horizontal(|ui| {
             if ui.button("▶ Single Scan Cycle (50ms)").clicked() {
-                state.last_scan_results =
-                    card.scan_ladder_logic(&mut state.simulated_tags, 50.0);
+                let report = Self::evaluate_dry_run_diagnostics(state, card, 50.0);
                 state.status_message = Some((
                     format!(
-                        "Scan executed ({} rungs evaluated)",
-                        state.last_scan_results.len()
+                        "Scan executed ({} rungs, {} energized, {} blocked contacts)",
+                        report.rung_results.len(),
+                        report.energized_rung_count,
+                        report.blocked_contacts.len()
                     ),
                     false,
                 ));
@@ -930,6 +988,29 @@ impl LadderLogicInspector {
                 state.simulated_tags.clear();
             }
         });
+
+        if let Some(ref report) = state.last_dry_run_report {
+            ui.add_space(4.0);
+            if report.blocked_contacts.is_empty() {
+                ui.colored_label(
+                    ENERGIZED_GREEN,
+                    format!(
+                        "✓ All evaluated contacts conducted ({} coil delta(s) committed)",
+                        report.committed_coil_deltas.len()
+                    ),
+                );
+            } else {
+                for bc in &report.blocked_contacts {
+                    ui.colored_label(
+                        DE_ENERGIZED_RED,
+                        format!(
+                            "✗ Blocked Rung #{} Contact #{}: '{}' actual={:.2} (expected {})",
+                            bc.rung_index, bc.contact_index, bc.tag, bc.actual, bc.expected
+                        ),
+                    );
+                }
+            }
+        }
 
         ui.add_space(4.0);
 
@@ -1033,7 +1114,8 @@ impl LadderLogicInspector {
                 match Self::export_rungs_to_toml(&card.ladder_rungs) {
                     Ok(toml_str) => {
                         state.toml_buffer = toml_str;
-                        state.status_message = Some(("Exported rungs to TOML buffer".into(), false));
+                        state.status_message =
+                            Some(("Exported rungs to TOML buffer".into(), false));
                     }
                     Err(e) => {
                         state.status_message = Some((format!("Export failed: {e}"), true));
@@ -1158,8 +1240,10 @@ mod tests {
 
         // Now pause supervisor
         state.simulated_tags.insert("supervisor.paused".into(), 1.0);
-        let results2 = card.scan_ladder_logic(&mut state.simulated_tags, 50.0);
-        assert!(!results2[0].energized);
+        let diag = LadderLogicInspector::evaluate_dry_run_diagnostics(&mut state, &card, 50.0);
+        assert_eq!(diag.energized_rung_count, 0);
+        assert_eq!(diag.blocked_contacts.len(), 1);
+        assert_eq!(diag.blocked_contacts[0].tag, "supervisor.paused");
         assert_eq!(state.simulated_tags.get("CMD.CAST_AUTHORIZED"), Some(&0.0));
     }
 }

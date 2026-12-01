@@ -190,6 +190,7 @@ pub struct RustJobDeckHost {
     active_onboard: Option<maelstrom_core::onboard_packet::OnboardSessionReport>,
     foveated_sensors: crate::adapter_sensors::FoveatedSensorSupervisor,
     fn_router: maelstrom_core::operation_envelope::FunctionRequestRouter,
+    plc_supervisor: maelstrom_core::plc_watchdog_supervisor::CardScanSupervisor,
     paused: bool,
     stopped: bool,
     step_counter: u64,
@@ -226,6 +227,7 @@ impl RustJobDeckHost {
             active_onboard: None,
             foveated_sensors: crate::adapter_sensors::FoveatedSensorSupervisor::default(),
             fn_router: maelstrom_core::operation_envelope::FunctionRequestRouter::default(),
+            plc_supervisor: maelstrom_core::plc_watchdog_supervisor::CardScanSupervisor::default(),
             paused: false,
             stopped: false,
             step_counter: 0,
@@ -280,7 +282,8 @@ impl RustJobDeckHost {
                     "w101-pet-dance-exit-eval", "w101-scoped-hook-dryrun", "w101-fishing-step", "w101-gardening-status",
                     "leaf-execute-sequence", "autofill-skeleton",
                     "onboard-start", "onboard-status", "onboard-stop", "adapter-pin-fingerprint",
-                    "register-sensor-template", "fn-request-eval", "ui-menu-traverse"
+                    "register-sensor-template", "fn-request-eval", "ui-menu-traverse",
+                    "plc-rung-dryrun", "watchdog-escalate"
                 ]
             })
             .to_string(),
@@ -1735,6 +1738,142 @@ impl RustJobDeckHost {
                     }
                 }
             }
+            "plc-rung-dryrun" => {
+                use maelstrom_core::ladder_logic::LadderRung;
+                use maelstrom_core::plc_watchdog_supervisor::dry_run_rungs_against_tags;
+                let rungs_val = parsed.get("rungs").cloned().unwrap_or_else(|| serde_json::json!([]));
+                let rungs: Vec<LadderRung> = match serde_json::from_value(rungs_val) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": format!("invalid rungs: {e}")
+                        })
+                        .to_string()
+                    }
+                };
+                let mut tags = std::collections::BTreeMap::new();
+                if let Some(tmap) = parsed.get("tags").and_then(|v| v.as_object()) {
+                    for (k, v) in tmap {
+                        if let Some(f) = v.as_f64() {
+                            tags.insert(k.clone(), f);
+                        }
+                    }
+                }
+                let dt_ms = parsed
+                    .get("delta_time_ms")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(50.0);
+                let report = dry_run_rungs_against_tags(&rungs, &tags, dt_ms);
+                serde_json::json!({ "ok": true, "report": report }).to_string()
+            }
+            "watchdog-escalate" => {
+                use maelstrom_core::ach_diagnosis::AchSensorEvidence;
+                use maelstrom_core::ladder_logic::LadderRung;
+                use maelstrom_core::plc_watchdog_supervisor::{
+                    resolve_escalation_response, CardScanRequest,
+                };
+                let card_id = parsed
+                    .get("card_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("card.default");
+                if let (Some(min_ms), Some(max_ms)) = (
+                    parsed.get("min_duration_ms").and_then(|v| v.as_u64()),
+                    parsed.get("max_duration_ms").and_then(|v| v.as_u64()),
+                ) {
+                    self.plc_supervisor.set_watchdog_bounds(min_ms, max_ms);
+                }
+                if let Some(fallback) = parsed.get("safe_fallback_card_id").and_then(|v| v.as_str())
+                {
+                    if !fallback.trim().is_empty() {
+                        self.plc_supervisor.set_safe_fallback_card(fallback);
+                    }
+                }
+                if let Some(variance) = parsed.get("belief_variance").and_then(|v| v.as_f64()) {
+                    self.plc_supervisor.belief_mut().variance = variance.max(0.0);
+                }
+                let rungs: Vec<LadderRung> = parsed
+                    .get("rungs")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let mut tags = std::collections::BTreeMap::new();
+                if let Some(tmap) = parsed.get("tags").and_then(|v| v.as_object()) {
+                    for (k, v) in tmap {
+                        if let Some(f) = v.as_f64() {
+                            tags.insert(k.clone(), f);
+                        }
+                    }
+                }
+                let proper_elapsed_ms = parsed
+                    .get("proper_elapsed_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(200);
+                let ach_evidence: AchSensorEvidence = parsed
+                    .get("ach_evidence")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let valid_next_card_ids: Vec<String> = parsed
+                    .get("valid_next_card_ids")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let hard_stop_or_takeover = self
+                    .ll_hook_state
+                    .hard_stop
+                    .load(std::sync::atomic::Ordering::Acquire)
+                    || self
+                        .ll_hook_state
+                        .human_takeover
+                        .load(std::sync::atomic::Ordering::Acquire);
+                self.step_counter += 1;
+                let op_id = format!("scan-{}", self.step_counter);
+                let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let req = CardScanRequest {
+                    card_id,
+                    rungs: &rungs,
+                    input_tags: &tags,
+                    delta_time_ms: parsed
+                        .get("delta_time_ms")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(50.0),
+                    proper_elapsed_ms,
+                    now_ms,
+                    supervisor_paused: self.paused || self.stopped,
+                    hard_stop_or_takeover,
+                    ach_evidence,
+                    valid_next_card_ids,
+                };
+                match self
+                    .scheduler
+                    .run_guarded_card_scan(&op_id, &mut self.plc_supervisor, req, &cancel)
+                {
+                    Ok((op_state, Some(eval))) => {
+                        let resolution = eval.callout.as_ref().map(|callout| {
+                            let cand = parsed.get("candidate_card_id").and_then(|v| v.as_str());
+                            let timed_out = parsed
+                                .get("timed_out")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false);
+                            resolve_escalation_response(callout, cand, timed_out)
+                        });
+                        serde_json::json!({
+                            "ok": true,
+                            "operation_id": op_id,
+                            "operation_state": op_state,
+                            "evaluation": eval,
+                            "resolution": resolution,
+                        })
+                        .to_string()
+                    }
+                    Ok((op_state, None)) => serde_json::json!({
+                        "ok": false,
+                        "operation_id": op_id,
+                        "operation_state": op_state,
+                        "error": "scan-not-executed",
+                    })
+                    .to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
             _ => route_deck_command(request_json),
         }
     }
@@ -2115,6 +2254,24 @@ mod tests {
             onb_stop.contains(r#""ok":true"#)
                 && onb_stop.contains(r#""complete""#)
                 && onb_stop.contains(r#""cleanup_verified":true"#)
+        );
+
+        // Bundle 2C: PLC rung dry-run pinpoints blocked contacts; watchdog-escalate enforces card whitelist.
+        let plc_dry = host.handle_command(
+            r#"{"command":"plc-rung-dryrun","rungs":[{"rung_index":0,"comment":"Gate","contacts":[{"Xic":{"tag":"target.foreground"}},{"Compare":{"tag":"COMBAT.PIPS","op":"GreaterEqual","threshold":4.0}}],"coils":[{"Ote":{"tag":"CMD.CAST"}}]}],"tags":{"target.foreground":1.0,"COMBAT.PIPS":2.0}}"#,
+            233,
+        );
+        assert!(plc_dry.contains(r#""ok":true"#) && plc_dry.contains("COMBAT.PIPS"));
+
+        let wd_esc = host.handle_command(
+            r#"{"command":"watchdog-escalate","card_id":"nav.walk","proper_elapsed_ms":8000,"ach_evidence":{"window_focused":true,"state_hash_surprise":false,"flow_stagnant":true,"audio_error_cue":false,"target_still_visible":true,"frame_latency_spike":false},"valid_next_card_ids":["nav.strafe"],"safe_fallback_card_id":"safe.idle","candidate_card_id":"raw_vk_87"}"#,
+            234,
+        );
+        assert!(
+            wd_esc.contains(r#""ok":true"#)
+                && wd_esc.contains("GeometrySnag")
+                && wd_esc.contains("safe.idle")
+                && wd_esc.contains(r#""used_safe_fallback":true"#)
         );
     }
 

@@ -184,7 +184,52 @@ impl DurableOperationScheduler {
     }
 
     pub fn read_journal(&self, operation_id: &str) -> Result<Vec<OperationJournalEntry>, String> {
-        read_journal_file(&self.data_root.join("operations").join(operation_id).join("journal.jsonl"))
+        read_journal_file(
+            &self
+                .data_root
+                .join("operations")
+                .join(operation_id)
+                .join("journal.jsonl"),
+        )
+    }
+
+    /// Evaluates one PLC card scan + `WindowedWatchdog` + `<1 ms` `ACH` cycle inside the durable
+    /// sequential journal (`PROP-PLC-01` + `PROP-WATCHDOG-01`), recording committed cycle counts
+    /// on nominal runs and structured abort/escalation diagnostics on veto or watchdog trip.
+    pub fn run_guarded_card_scan(
+        &mut self,
+        operation_id: &str,
+        supervisor: &mut maelstrom_core::plc_watchdog_supervisor::CardScanSupervisor,
+        req: maelstrom_core::plc_watchdog_supervisor::CardScanRequest<'_>,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<
+        (
+            OperationState,
+            Option<maelstrom_core::plc_watchdog_supervisor::CardScanEvaluation>,
+        ),
+        String,
+    > {
+        let now_ms = req.now_ms;
+        let kind = format!("plc.scan.{}", req.card_id);
+        let mut eval_slot: Option<maelstrom_core::plc_watchdog_supervisor::CardScanEvaluation> =
+            None;
+        let state = self.run_sequential(operation_id, &kind, cancel, now_ms, |_| {
+            let eval = supervisor.evaluate_card_scan(req);
+            let outcome = match (&eval.committed_cycle, &eval.callout) {
+                (Err(abort), _) => Err(format!("scan-aborted:{abort:?}")),
+                (Ok(cycle), Some(callout)) => Err(format!(
+                    "scan-escalated:cycle={cycle}:reason={:?}:ach={:?}",
+                    callout.reason, callout.ach_hypothesis
+                )),
+                (Ok(cycle), None) => Ok(format!(
+                    "scan-committed:cycle={cycle}:energized={}",
+                    eval.dry_run.energized_rung_count
+                )),
+            };
+            eval_slot = Some(eval);
+            outcome
+        })?;
+        Ok((state, eval_slot))
     }
 }
 
@@ -298,7 +343,12 @@ mod tests {
         let mut sched = DurableOperationScheduler::open(tmp.path(), 500).expect("open");
         assert_eq!(sched.reconciled_interrupted(), &["op-crashed-1"]);
         assert_eq!(
-            sched.read_journal("op-crashed-1").unwrap().last().unwrap().state,
+            sched
+                .read_journal("op-crashed-1")
+                .unwrap()
+                .last()
+                .unwrap()
+                .state,
             OperationState::Interrupted
         );
 
@@ -323,5 +373,56 @@ mod tests {
             })
             .expect("cancel");
         assert_eq!(st2, OperationState::Cancelled);
+
+        // Guarded PLC card scan journals Succeeded on nominal window and Failed on watchdog timeout.
+        let mut sup = maelstrom_core::plc_watchdog_supervisor::CardScanSupervisor::default();
+        let tags = std::collections::BTreeMap::new();
+        let (scan_ok, eval_ok) = sched
+            .run_guarded_card_scan(
+                "op-scan-4",
+                &mut sup,
+                maelstrom_core::plc_watchdog_supervisor::CardScanRequest {
+                    card_id: "nav.walk",
+                    rungs: &[],
+                    input_tags: &tags,
+                    delta_time_ms: 16.0,
+                    proper_elapsed_ms: 200,
+                    now_ms: 800,
+                    supervisor_paused: false,
+                    hard_stop_or_takeover: false,
+                    ach_evidence: maelstrom_core::ach_diagnosis::AchSensorEvidence::default(),
+                    valid_next_card_ids: vec!["safe.idle_recover".into()],
+                },
+                &cancel,
+            )
+            .expect("guarded scan ok");
+        assert_eq!(scan_ok, OperationState::Succeeded);
+        assert_eq!(eval_ok.expect("eval").committed_cycle, Ok(1));
+
+        let (scan_esc, eval_esc) = sched
+            .run_guarded_card_scan(
+                "op-scan-5",
+                &mut sup,
+                maelstrom_core::plc_watchdog_supervisor::CardScanRequest {
+                    card_id: "nav.walk",
+                    rungs: &[],
+                    input_tags: &tags,
+                    delta_time_ms: 16.0,
+                    proper_elapsed_ms: 9_000,
+                    now_ms: 900,
+                    supervisor_paused: false,
+                    hard_stop_or_takeover: false,
+                    ach_evidence: maelstrom_core::ach_diagnosis::AchSensorEvidence {
+                        window_focused: true,
+                        flow_stagnant: true,
+                        ..Default::default()
+                    },
+                    valid_next_card_ids: vec!["nav.strafe".into()],
+                },
+                &cancel,
+            )
+            .expect("guarded scan escalated");
+        assert_eq!(scan_esc, OperationState::Failed);
+        assert!(eval_esc.expect("eval").callout.is_some());
     }
 }
