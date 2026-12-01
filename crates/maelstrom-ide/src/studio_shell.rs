@@ -446,6 +446,18 @@ impl StudioShellState {
                     r#"{{"command":"evaluate-sensors","slug":"{slug}"}}"#
                 ));
             }
+            if ui.button("Host Tick").clicked() {
+                self.dispatch_pipe_action(r#"{"command":"host-tick"}"#);
+            }
+            if ui.button("Leaf Dry-Run").clicked() {
+                let slug = self.active_workspace.as_deref().unwrap_or("minecraft");
+                self.dispatch_pipe_action(&format!(
+                    r#"{{"command":"leaf-execute-sequence","slug":"{slug}","actions":["MoveForward"],"dry_run":true}}"#
+                ));
+            }
+            if ui.button("W101 Garden Status").clicked() {
+                self.dispatch_pipe_action(r#"{"command":"w101-gardening-status"}"#);
+            }
             if let Some(ref resp) = self.last_pipe_response {
                 ui.label(resp);
             }
@@ -603,5 +615,41 @@ mod tests {
             StudioShellState::derive_tray_status(false, false, false, true),
             TrayStatus::Observing
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn studio_shell_talks_to_rust_job_deck_host_over_windows_named_pipe() {
+        use maelstrom_platform::deck_pipe_server::{
+            serve_single_named_pipe_request, RustJobDeckHost,
+        };
+        use std::thread;
+
+        let tmp = std::env::temp_dir().join(format!("maelstrom-ide-pipe-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let pipe = format!(r"\\.\pipe\maelstrom-ide-e2e-{}", std::process::id());
+        let server_pipe = pipe.clone();
+        let server_dir = tmp.clone();
+
+        let handle = thread::spawn(move || {
+            let mut host = RustJobDeckHost::open(&server_dir, None, None, 10).expect("open host");
+            serve_single_named_pipe_request(&server_pipe, |req| host.handle_command(req, 11))
+        });
+
+        let mut resp = Err("not connected".to_string());
+        for _ in 0..40 {
+            resp = StudioShellState::send_pipe_command(&pipe, r#"{"command":"capabilities"}"#);
+            if resp.is_ok() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let body = resp.expect("studio pipe response");
+        assert!(body.contains("rust-job-deck-host"));
+        assert!(body.contains("leaf-execute-sequence"));
+        assert!(body.contains("w101-fishing-step"));
+
+        handle.join().unwrap().expect("server ok");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
