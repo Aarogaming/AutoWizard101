@@ -65,6 +65,8 @@ OPTIONS:
     --verify-install <DIR>     Verify per-user install manifest and SHA-256 digests in <DIR>.
     --uninstall-user <DIR>     Verify and remove per-user installed payload from <DIR> (preserves data/).
     --leaf-dry-run <GAMES_DIR> <SLUG> <ACTION>  Simulate one GlassBox leaf intent via MockRawBackend (zero OS input).
+    --autofill-skeleton --trace <PATH> [--knowledge <PATH>] [--knowledge-db <PATH>] [--min-occurrences <N>] --output <PATH>
+                               Generate Candidate-only skeleton patch JSON from a demo trace (never edits manifest).
     --help                     Print this help message.
 
 EXAMPLES:
@@ -173,6 +175,113 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "{}",
             serde_json::to_string_pretty(&names).unwrap_or_else(|_| "[]".to_string())
+        );
+        return Ok(());
+    }
+
+    if args.iter().any(|a| a == "--autofill-skeleton") {
+        let get_flag = |flag: &str| -> Option<String> {
+            args.iter()
+                .position(|a| a == flag)
+                .and_then(|i| args.get(i + 1))
+                .cloned()
+        };
+        let Some(trace_path) = get_flag("--trace") else {
+            eprintln!("ERROR: --autofill-skeleton requires --trace <PATH>");
+            std::process::exit(2);
+        };
+        let Some(out_path) = get_flag("--output") else {
+            eprintln!("ERROR: --autofill-skeleton requires --output <PATH>");
+            std::process::exit(2);
+        };
+        let min_occ: usize = match get_flag("--min-occurrences") {
+            Some(s) => match s.parse::<usize>() {
+                Ok(n) if n >= 1 => n,
+                _ => {
+                    eprintln!("ERROR: --min-occurrences must be >= 1");
+                    std::process::exit(2);
+                }
+            },
+            None => 2,
+        };
+        let trace_json = match std::fs::read_to_string(&trace_path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("ERROR: unreadable trace: {e}");
+                std::process::exit(2);
+            }
+        };
+        let knowledge_json = match get_flag("--knowledge") {
+            Some(kp) => match std::fs::read_to_string(&kp) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    eprintln!("ERROR: unreadable knowledge snapshot: {e}");
+                    std::process::exit(2);
+                }
+            },
+            None => None,
+        };
+        let db_index = match get_flag("--knowledge-db") {
+            Some(dbp) => {
+                let root_v: serde_json::Value =
+                    serde_json::from_str(&trace_json).unwrap_or(serde_json::Value::Null);
+                let gid = root_v.get("gameId").and_then(|v| v.as_str()).unwrap_or("");
+                let rev = root_v
+                    .get("packRevision")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                match maelstrom_platform::knowledge_db::build_knowledge_revision_index(
+                    Path::new(&dbp),
+                    gid,
+                    rev,
+                ) {
+                    Ok(idx) => Some(idx),
+                    Err(e) => {
+                        eprintln!("ERROR: {e}");
+                        std::process::exit(2);
+                    }
+                }
+            }
+            None => None,
+        };
+
+        let patch = match maelstrom_core::skeleton_autofill::build_autofill_patch_from_json(
+            &trace_json,
+            knowledge_json.as_deref(),
+            db_index.as_ref(),
+            min_occ,
+        ) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("ERROR: {e}");
+                std::process::exit(2);
+            }
+        };
+        let out_file = Path::new(&out_path);
+        if let Some(parent) = out_file.parent() {
+            if !parent.as_os_str().is_empty() {
+                if let Err(e) = std::fs::create_dir_all(parent) {
+                    eprintln!("ERROR: {e}");
+                    std::process::exit(2);
+                }
+            }
+        }
+        let formatted = serde_json::to_string_pretty(&patch).unwrap_or_else(|_| "{}".to_string());
+        if let Err(e) = std::fs::write(out_file, format!("{formatted}\n")) {
+            eprintln!("ERROR: {e}");
+            std::process::exit(2);
+        }
+        println!(
+            "{}",
+            serde_json::json!({
+                "ok": true,
+                "gameId": patch.game_id,
+                "bindings": patch.candidates.bindings.len(),
+                "sensors": patch.candidates.sensors.len(),
+                "decks": patch.candidates.decks.len(),
+                "knowledgeEntities": patch.knowledge.entities.len(),
+                "unboundEntities": patch.knowledge.unbound.len(),
+            })
         );
         return Ok(());
     }

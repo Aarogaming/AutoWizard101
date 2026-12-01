@@ -1,10 +1,14 @@
 //! `knowledge_db`: Native Rust SQLite compiler for `research/game_knowledge_schema.sql`
 //! using `rusqlite` (replaces `tools/build_knowledge_db.py` in desktop packaging).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use rusqlite::Connection;
+use maelstrom_core::knowledge_index::{
+    KnowledgeEntityRecord, KnowledgeRelationshipRecord, KnowledgeRevisionIndex,
+};
+use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -83,13 +87,100 @@ pub fn build_knowledge_db(
     })
 }
 
+/// Loads all entities and outgoing relationships for `game_id` from a compiled SQLite
+/// knowledge database (`research/game_knowledge_schema.sql`) into an immutable in-memory
+/// [`KnowledgeRevisionIndex`] (`PROP-AUTOFILL-RUST-01`, `PROP-KNOWLEDGE-BIND-01`).
+///
+/// Opens `db_path` strictly read-only (`SQLITE_OPEN_READ_ONLY`). Accepts either bare slugs
+/// (`"minecraft"`) or canonical `maelstrom.game.<slug>` IDs.
+pub fn build_knowledge_revision_index(
+    db_path: &Path,
+    game_id: &str,
+    pack_revision: &str,
+) -> Result<KnowledgeRevisionIndex, String> {
+    let trimmed_game = game_id.trim();
+    if trimmed_game.is_empty() {
+        return Err("game_id must be non-empty".to_string());
+    }
+    let trimmed_rev = pack_revision.trim();
+    if trimmed_rev.is_empty() {
+        return Err("pack_revision must be non-empty".to_string());
+    }
+    if !db_path.is_file() {
+        return Err(format!("knowledge database not found: {}", db_path.display()));
+    }
+
+    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| format!("sqlite read-only open {}: {e}", db_path.display()))?;
+    let qualified_game = if trimmed_game.starts_with("maelstrom.game.") {
+        trimmed_game.to_string()
+    } else {
+        format!("maelstrom.game.{trimmed_game}")
+    };
+
+    let mut ent_stmt = conn
+        .prepare(
+            "SELECT entity_id, domain_id, kind, display_name, identity_note
+             FROM entities
+             WHERE game_id = ?1 OR game_id = ?2
+             ORDER BY entity_id;",
+        )
+        .map_err(|e| format!("sqlite prepare entities: {e}"))?;
+    let entities = ent_stmt
+        .query_map([trimmed_game, qualified_game.as_str()], |row| {
+            let note: String = row.get(4)?;
+            let mut attributes = BTreeMap::new();
+            if !note.is_empty() {
+                attributes.insert("identity_note".to_string(), note);
+            }
+            Ok(KnowledgeEntityRecord {
+                entity_id: row.get(0)?,
+                domain_id: row.get(1)?,
+                kind: row.get(2)?,
+                display_name: row.get(3)?,
+                attributes,
+            })
+        })
+        .map_err(|e| format!("sqlite query entities: {e}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("sqlite collect entities: {e}"))?;
+
+    let mut rel_stmt = conn
+        .prepare(
+            "SELECT relationship_id, subject_entity_id, type_id, object_entity_id
+             FROM relationships
+             WHERE game_id = ?1 OR game_id = ?2
+             ORDER BY relationship_id;",
+        )
+        .map_err(|e| format!("sqlite prepare relationships: {e}"))?;
+    let relationships = rel_stmt
+        .query_map([trimmed_game, qualified_game.as_str()], |row| {
+            Ok(KnowledgeRelationshipRecord {
+                relationship_id: row.get(0)?,
+                subject_entity_id: row.get(1)?,
+                relation_type: row.get(2)?,
+                object_entity_id: row.get(3)?,
+            })
+        })
+        .map_err(|e| format!("sqlite query relationships: {e}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("sqlite collect relationships: {e}"))?;
+
+    Ok(KnowledgeRevisionIndex::build(
+        trimmed_game,
+        trimmed_rev,
+        entities,
+        relationships,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
 
     #[test]
-    fn compiles_repo_game_knowledge_schema_with_integrity_ok() {
+    fn compiles_repo_game_knowledge_schema_and_builds_revision_index() {
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let schema = manifest_dir
             .join("..")
@@ -105,5 +196,26 @@ mod tests {
         assert!(summary.relationship_types >= 7);
         assert!(summary.tables.iter().any(|t| t == "entities"));
         assert!(summary.tables.iter().any(|t| t == "knowledge_schema"));
+
+        let conn = Connection::open(&db_path).expect("open rw");
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             INSERT INTO games(game_id, title) VALUES ('maelstrom.game.minecraft', 'Minecraft');
+             INSERT INTO domains(game_id, domain_id, title) VALUES ('maelstrom.game.minecraft', 'mobs', 'Mobs');
+             INSERT INTO entities(entity_id, game_id, domain_id, kind, display_name)
+               VALUES ('maelstrom.entity.creeper', 'maelstrom.game.minecraft', 'mobs', 'enemy', 'Creeper'),
+                      ('maelstrom.entity.gunpowder', 'maelstrom.game.minecraft', 'mobs', 'item', 'Gunpowder');
+             INSERT INTO relationships(relationship_id, game_id, subject_entity_id, type_id, object_entity_id)
+               VALUES ('maelstrom.relationship.creeper_drop', 'maelstrom.game.minecraft',
+                       'maelstrom.entity.creeper', 'rewards', 'maelstrom.entity.gunpowder');",
+        )
+        .expect("seed entities");
+        drop(conn);
+
+        let index =
+            build_knowledge_revision_index(&db_path, "minecraft", "mc-0.2.0").expect("build index");
+        let ent = index.borrow_by_name("creeper").expect("creeper lookup");
+        assert_eq!(ent.entity_id, "maelstrom.entity.creeper");
+        assert_eq!(index.borrow_outgoing(&ent.entity_id).len(), 1);
     }
 }

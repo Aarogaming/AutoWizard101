@@ -60,6 +60,7 @@ pub mod rubric_frame;
 pub mod safety_veto;
 pub mod scan_machine;
 pub mod signal_cv;
+pub mod skeleton_autofill;
 pub mod state_hash;
 #[path = "../../../MaelstromNavigation/rust/core_spatial_index.rs"]
 pub mod spatial_index;

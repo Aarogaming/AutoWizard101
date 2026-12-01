@@ -272,7 +272,7 @@ impl RustJobDeckHost {
                     "wasm-probe", "validate-decision-record", "combat-evaluate", "knowledge-query",
                     "w101-decode-pose", "w101-decode-zone", "w101-decode-duel", "w101-decode-registry-identity",
                     "w101-pet-dance-exit-eval", "w101-scoped-hook-dryrun", "w101-fishing-step", "w101-gardening-status",
-                    "leaf-execute-sequence"
+                    "leaf-execute-sequence", "autofill-skeleton"
                 ]
             })
             .to_string(),
@@ -1393,6 +1393,35 @@ impl RustJobDeckHost {
                 let arg = parsed.get("arg").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
                 self.mcp.probe_wasm_adapter_sync(wat, arg, 10_000)
             }
+            "autofill-skeleton" => {
+                let trace_json = match parsed.get("trace") {
+                    Some(v) if v.is_string() => v.as_str().unwrap_or("").to_string(),
+                    Some(v) => v.to_string(),
+                    None => parsed
+                        .get("trace_json")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                };
+                let knowledge_json = parsed.get("knowledge").map(|v| {
+                    if let Some(s) = v.as_str() {
+                        s.to_string()
+                    } else {
+                        v.to_string()
+                    }
+                });
+                let knowledge_db_path = parsed.get("knowledge_db_path").and_then(|v| v.as_str());
+                let min_occ = parsed
+                    .get("min_occurrences")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(2) as usize;
+                self.mcp.autofill_skeleton_sync(
+                    &trace_json,
+                    knowledge_json.as_deref(),
+                    knowledge_db_path,
+                    min_occ,
+                )
+            }
             _ => route_deck_command(request_json),
         }
     }
@@ -1742,6 +1771,12 @@ mod tests {
             227,
         );
         assert!(hook_ok.contains(r#""verified_roundtrip":true"#));
+
+        let autofill_ok = host.handle_command(
+            r#"{"command":"autofill-skeleton","trace":{"schemaVersion":1,"gameId":"minecraft","packRevision":"mc-0.2.0","samples":[{"tMs":10,"event":{"type":"keyDown","token":"W"},"observation":{"pose":{"x":0.0,"y":0.0}}},{"tMs":500,"event":{"type":"keyUp","token":"W"},"observation":{"pose":{"x":4.0,"y":0.0}}}]}}"#,
+            228,
+        );
+        assert!(autofill_ok.contains(r#""ok":true"#) && autofill_ok.contains("MoveForward"));
     }
 
     #[cfg(windows)]

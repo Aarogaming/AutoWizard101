@@ -36,6 +36,7 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
         "probe_wasm_adapter"
         | "encode_deck"
         | "build_knowledge_db"
+        | "autofill_skeleton"
         | "plan_garden_circle"
         | "plan_daily_circuit"
         | "evaluate_combat_turn"
@@ -48,7 +49,7 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
     }
 }
 
-use crate::knowledge_db::build_knowledge_db;
+use crate::knowledge_db::{build_knowledge_db, build_knowledge_revision_index};
 use crate::replay_index::ReplayIndexStore;
 use crate::wasm_adapter::WasmAdapterHost;
 
@@ -187,6 +188,14 @@ pub struct W101MemoryDecodeArgs {
 pub struct LeafSequenceDryRunArgs {
     pub slug: String,
     pub actions: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct AutofillSkeletonArgs {
+    pub trace_json: String,
+    pub knowledge_json: Option<String>,
+    pub knowledge_db_path: Option<String>,
+    pub min_occurrences: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -718,6 +727,19 @@ impl MaelstromMcpServer {
         serde_json::json!({ "ok": true, "dry_run": true, "receipts": receipts }).to_string()
     }
 
+    #[tool(description = "Generate Candidate-only skeleton bindings, sensors, decks, and digest-sealed VirtualPatchSet from a demo trace (zero manifest mutation)")]
+    async fn autofill_skeleton(
+        &self,
+        Parameters(args): Parameters<AutofillSkeletonArgs>,
+    ) -> String {
+        self.autofill_skeleton_sync(
+            &args.trace_json,
+            args.knowledge_json.as_deref(),
+            args.knowledge_db_path.as_deref(),
+            args.min_occurrences.unwrap_or(2),
+        )
+    }
+
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
     async fn system_introspect(&self) -> String {
         let catalog = self.tool_privilege_catalog();
@@ -1106,6 +1128,68 @@ impl MaelstromMcpServer {
         };
         serde_json::json!({ "ok": true, "entities": rows }).to_string()
     }
+
+    pub fn autofill_skeleton_sync(
+        &self,
+        trace_json: &str,
+        knowledge_json: Option<&str>,
+        knowledge_db_path: Option<&str>,
+        min_occurrences: usize,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("autofill_skeleton") {
+            return denied;
+        }
+        let root_val: serde_json::Value = match serde_json::from_str(trace_json) {
+            Ok(v) => v,
+            Err(e) => {
+                return serde_json::json!({ "ok": false, "error": format!("unreadable trace: {e}") })
+                    .to_string()
+            }
+        };
+        let game_id = root_val
+            .get("gameId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let pack_rev = root_val
+            .get("packRevision")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+
+        let db_index = match knowledge_db_path.filter(|s| !s.trim().is_empty()) {
+            Some(p) => match build_knowledge_revision_index(std::path::Path::new(p), game_id, pack_rev) {
+                Ok(idx) => Some(idx),
+                Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+            },
+            None => None,
+        };
+
+        let patch = match maelstrom_core::skeleton_autofill::build_autofill_patch_from_json(
+            trace_json,
+            knowledge_json,
+            db_index.as_ref(),
+            min_occurrences,
+        ) {
+            Ok(p) => p,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+        };
+
+        let patch_set =
+            match maelstrom_core::skeleton_autofill::stage_autofill_as_virtual_patch_set(&patch) {
+                Ok(ps) => ps,
+                Err(e) => {
+                    return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
+                        .to_string()
+                }
+            };
+
+        serde_json::json!({
+            "ok": true,
+            "patch": patch,
+            "patch_set_digest": patch_set.patch_set_digest,
+            "staged_file": patch_set.hunks.first().map(|h| h.file_path.as_str()).unwrap_or(""),
+        })
+        .to_string()
+    }
 }
 
 #[tool_handler]
@@ -1153,7 +1237,15 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 31);
+        assert_eq!(server.tool_router.list_all().len(), 32);
+
+        let autofill_resp = server.autofill_skeleton_sync(
+            r#"{"schemaVersion":1,"gameId":"minecraft","packRevision":"mc-0.2.0","samples":[{"tMs":10,"event":{"type":"keyDown","token":"SPACE","intent":"Jump"},"observation":{}}]}"#,
+            None,
+            None,
+            2,
+        );
+        assert!(autofill_resp.contains("\"ok\":true") && autofill_resp.contains("patch_set_digest"));
 
         let dry_receipt = server.leaf_dry_run_sync("minecraft", "MoveForward");
         assert!(dry_receipt.contains("rejected"));
@@ -1216,7 +1308,7 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 31);
+        assert_eq!(catalog.len(), 32);
         assert_eq!(
             catalog
                 .iter()
@@ -1229,7 +1321,7 @@ mod tests {
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
                 .count(),
-            11
+            12
         );
         assert_eq!(
             catalog
