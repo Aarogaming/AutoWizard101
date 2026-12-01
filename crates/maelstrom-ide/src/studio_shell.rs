@@ -442,17 +442,36 @@ impl StudioShellState {
     }
 
     /// Sends one 4-byte LE framed JSON command to a `RustJobDeckHost` named pipe.
+    ///
+    /// Retries briefly across transient single-instance `CreateNamedPipeW` reopen gaps
+    /// (`NotFound` / Win32 `ERROR_PIPE_BUSY` = `231`) so back-to-back UI commands succeed reliably.
     pub fn send_pipe_command(pipe_name: &str, command_json: &str) -> Result<String, String> {
         if pipe_name.trim().is_empty() {
             return Err("pipe_name is empty".into());
         }
         #[cfg(windows)]
         {
-            let mut pipe = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(pipe_name)
-                .map_err(|e| format!("open pipe {pipe_name}: {e}"))?;
+            let mut last_err = String::new();
+            let mut pipe_opt = None;
+            for attempt in 0..15 {
+                match std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(pipe_name)
+                {
+                    Ok(p) => {
+                        pipe_opt = Some(p);
+                        break;
+                    }
+                    Err(e) => {
+                        last_err = format!("open pipe {pipe_name}: {e}");
+                        if attempt < 14 {
+                            std::thread::sleep(std::time::Duration::from_millis(5));
+                        }
+                    }
+                }
+            }
+            let mut pipe = pipe_opt.ok_or(last_err)?;
             maelstrom_platform::deck_pipe_server::write_frame(&mut pipe, command_json.as_bytes())?;
             let resp = maelstrom_platform::deck_pipe_server::read_frame(&mut pipe)?;
             String::from_utf8(resp).map_err(|e| format!("utf8 pipe response: {e}"))

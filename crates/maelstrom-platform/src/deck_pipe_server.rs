@@ -2065,6 +2065,86 @@ impl RustJobDeckHost {
     }
 }
 
+/// Parsed typed summary of a `RustJobDeckHost` `"status"` / `"state"` JSON response (`PROP-RUST-UI-01`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct HostStatusSummary {
+    pub ok: bool,
+    pub mode: String,
+    pub connected_hwnd: Option<u64>,
+    pub selected_workspace: Option<String>,
+    pub lease_owner: Option<String>,
+    pub paused: bool,
+    pub stopped: bool,
+    pub deck_len: usize,
+    pub steps_executed: u64,
+}
+
+/// Parses a `RustJobDeckHost` `"status"` JSON response without requiring callers (such as `maelstrom-ide`)
+/// to depend directly on `serde_json`.
+pub fn parse_host_status_response(raw_json: &str) -> Option<HostStatusSummary> {
+    let v: serde_json::Value = serde_json::from_str(raw_json).ok()?;
+    let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
+    if !ok {
+        return None;
+    }
+    Some(HostStatusSummary {
+        ok,
+        mode: v
+            .get("mode")
+            .and_then(|s| s.as_str())
+            .unwrap_or("observe")
+            .to_string(),
+        connected_hwnd: v.get("connected_hwnd").and_then(|h| h.as_u64()),
+        selected_workspace: v
+            .get("selected_workspace")
+            .and_then(|s| s.as_str())
+            .map(ToString::to_string),
+        lease_owner: v
+            .get("lease_owner")
+            .and_then(|s| s.as_str())
+            .map(ToString::to_string),
+        paused: v.get("paused").and_then(|b| b.as_bool()).unwrap_or(false),
+        stopped: v.get("stopped").and_then(|b| b.as_bool()).unwrap_or(false),
+        deck_len: v.get("deck_len").and_then(|n| n.as_u64()).unwrap_or(0) as usize,
+        steps_executed: v
+            .get("steps_executed")
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0),
+    })
+}
+
+/// Extracts workspace slugs from a `RustJobDeckHost` `"workspaces"` JSON response.
+pub fn parse_host_workspaces_response(raw_json: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(raw_json) else {
+        return Vec::new();
+    };
+    v.get("workspaces")
+        .and_then(|arr| arr.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(ToString::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Discovers local game workspaces (`<games_dir>/<slug>/manifest.json`) sorted alphabetically.
+pub fn discover_local_workspaces(games_dir: &Path) -> Vec<String> {
+    let mut slugs = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(games_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() && p.join("manifest.json").is_file() {
+                if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                    slugs.push(name.to_string());
+                }
+            }
+        }
+    }
+    slugs.sort();
+    slugs
+}
+
 /// Routes a read-only `JobDeckWire` JSON command (`capabilities`, `state`, `snapshot`, `catalog`, `ping`).
 pub fn route_deck_command(request_json: &str) -> String {
     let parsed: serde_json::Value = match serde_json::from_str(request_json) {

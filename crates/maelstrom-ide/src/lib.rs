@@ -129,6 +129,9 @@ pub struct IdeState {
     pub duel_circle_arena: DuelCircleArenaState,
     pub ladder_inspector: LadderLogicInspectorState,
     pub studio_shell: studio_shell::StudioShellState,
+    pub discovered_workspaces: Vec<String>,
+    pub target_exe_query: String,
+    pub host_live_status: Option<maelstrom_platform::deck_pipe_server::HostStatusSummary>,
 }
 
 impl Default for IdeState {
@@ -210,7 +213,7 @@ impl Default for IdeState {
             card_library: sample_cards,
             selected_card_id: None,
             selected_card_string_id: None,
-            attached_client_title: "Simulated Wizard101 workspace (not connected)".to_string(),
+            attached_client_title: "Observe / Disconnected (no host pipe bound)".to_string(),
             is_running: false,
             confidence_score: 0.94,
             arbitration_mode: "Fast Reflex (Local)".to_string(),
@@ -226,6 +229,11 @@ impl Default for IdeState {
             duel_circle_arena: DuelCircleArenaState::default(),
             ladder_inspector: LadderLogicInspectorState::default(),
             studio_shell: studio_shell::StudioShellState::default(),
+            discovered_workspaces: maelstrom_platform::deck_pipe_server::discover_local_workspaces(
+                Path::new("games"),
+            ),
+            target_exe_query: "WizardGraphicalClient.exe".to_string(),
+            host_live_status: None,
         }
     }
 }
@@ -273,6 +281,131 @@ impl IdeState {
                 .drain(..self.client_state_log.len() - 100);
         }
     }
+
+    /// Refreshes `discovered_workspaces` from local `games/*/manifest.json` and merges any
+    /// workspaces reported by `RustJobDeckHost` when `studio_shell.pipe_name` is configured.
+    pub fn refresh_workspaces(&mut self, games_dir: &Path) {
+        let mut slugs = maelstrom_platform::deck_pipe_server::discover_local_workspaces(games_dir);
+        if !self.studio_shell.pipe_name.trim().is_empty() {
+            if let Ok(raw) = studio_shell::StudioShellState::send_pipe_command(
+                &self.studio_shell.pipe_name,
+                r#"{"command":"workspaces"}"#,
+            ) {
+                for ws in maelstrom_platform::deck_pipe_server::parse_host_workspaces_response(&raw)
+                {
+                    if !slugs.iter().any(|s| s == &ws) {
+                        slugs.push(ws);
+                    }
+                }
+            }
+        }
+        slugs.sort();
+        self.discovered_workspaces = slugs;
+    }
+
+    /// Queries `RustJobDeckHost` `"status"` over `studio_shell.pipe_name` and updates
+    /// `host_live_status`, `attached_client_title`, and `is_running`.
+    pub fn refresh_arbiter_from_pipe(
+        &mut self,
+    ) -> Result<maelstrom_platform::deck_pipe_server::HostStatusSummary, String> {
+        let raw = studio_shell::StudioShellState::send_pipe_command(
+            &self.studio_shell.pipe_name,
+            r#"{"command":"status"}"#,
+        )?;
+        let summary = maelstrom_platform::deck_pipe_server::parse_host_status_response(&raw)
+            .ok_or_else(|| format!("host status rejected: {raw}"))?;
+        self.attached_client_title = format!(
+            "Host: workspace={} | mode={} | hwnd={:?}",
+            summary.selected_workspace.as_deref().unwrap_or("none"),
+            summary.mode,
+            summary.connected_hwnd
+        );
+        self.is_running = !summary.stopped && !summary.paused;
+        if let Some(ref ws) = summary.selected_workspace {
+            self.studio_shell.active_workspace = Some(ws.clone());
+        }
+        self.host_live_status = Some(summary.clone());
+        Ok(summary)
+    }
+
+    /// Selects a workspace locally and, when `studio_shell.pipe_name` is bound, synchronizes
+    /// `"adapter-select"` + `"status"` against the live `RustJobDeckHost`.
+    pub fn select_workspace_live_or_local(&mut self, slug: &str) {
+        self.studio_shell.active_workspace = Some(slug.to_string());
+        if self.studio_shell.pipe_name.trim().is_empty() {
+            self.attached_client_title = format!("Local Workspace: {slug} (Observe / offline)");
+            self.client_state_log.push(format!(
+                "[Workspace] Selected local pack '{slug}' (no pipe bound)"
+            ));
+            return;
+        }
+        let cmd = format!(r#"{{"command":"adapter-select","slug":"{slug}"}}"#);
+        match studio_shell::StudioShellState::send_pipe_command(&self.studio_shell.pipe_name, &cmd)
+        {
+            Ok(resp) => {
+                self.studio_shell.last_pipe_response = Some(resp);
+                let _ = self.refresh_arbiter_from_pipe();
+                self.client_state_log.push(format!(
+                    "[HostPipe] Selected workspace '{slug}' on RustJobDeckHost"
+                ));
+            }
+            Err(err) => {
+                self.client_state_log
+                    .push(format!("[HostPipe] adapter-select '{slug}' failed: {err}"));
+            }
+        }
+    }
+
+    /// Read-only Win32 process-image window probe (`Observe` safe, zero OS input).
+    pub fn probe_client_windows_for_image(&mut self, exe_name: &str) -> usize {
+        let matches =
+            maelstrom_platform::onboard_attach::enumerate_windows_by_process_image(exe_name);
+        if let Some(&(hwnd, pid)) = matches.first() {
+            self.studio_shell.onboarding.attached_exe = Some(exe_name.to_string());
+            self.attached_client_title =
+                format!("{exe_name} (hwnd=0x{hwnd:X}, pid={pid}, Observe)");
+            self.client_state_log.push(format!(
+                "[Win32Probe] Found {} window(s) for {exe_name} (first hwnd=0x{hwnd:X}, pid={pid})",
+                matches.len()
+            ));
+        } else {
+            self.client_state_log.push(format!(
+                "[Win32Probe] 0 visible windows matched '{exe_name}'"
+            ));
+        }
+        matches.len()
+    }
+
+    /// Triggers immediate `F12` stop latch locally and dispatches `"stop"` to `RustJobDeckHost`
+    /// when `studio_shell.pipe_name` is bound (releasing any held OS input lease).
+    pub fn trigger_panic_stop_f12(&mut self) {
+        self.is_running = false;
+        if self.studio_shell.pipe_name.trim().is_empty() {
+            self.client_state_log
+                .push("[Safety] Stop latched locally (no host pipe configured)".to_string());
+            return;
+        }
+        match studio_shell::StudioShellState::send_pipe_command(
+            &self.studio_shell.pipe_name,
+            r#"{"command":"stop"}"#,
+        ) {
+            Ok(resp) => {
+                self.studio_shell.last_pipe_response = Some(resp);
+                if let Some(ref mut st) = self.host_live_status {
+                    st.stopped = true;
+                    st.paused = true;
+                    st.lease_owner = None;
+                }
+                self.client_state_log.push(
+                    "[Safety] Dispatched F12 stop & lease release to RustJobDeckHost".to_string(),
+                );
+            }
+            Err(err) => {
+                self.client_state_log
+                    .push(format!("[Safety] Pipe stop dispatch failed: {err}"));
+            }
+        }
+    }
 }
 
 /// Behavior implementation rendering the 5 Spellbook IDE panes.
@@ -285,23 +418,44 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
         match pane {
             IdePane::GameSwitcher => {
                 ui.heading("Activity & Client Workspace");
-                ui.label("Prototype workspace controls below are simulations; use native host observations for verified state.");
-                ui.separator();
                 ui.label(format!(
-                    "Attached Client: {}",
+                    "Target Status: {}",
                     self.state.attached_client_title
                 ));
-                ui.label("Workspace Profile: Wizard101.toml");
+                ui.horizontal(|ui| {
+                    ui.label("Process Image:");
+                    ui.text_edit_singleline(&mut self.state.target_exe_query);
+                    if ui.button("Probe Windows (Observe)").clicked() {
+                        let exe = self.state.target_exe_query.clone();
+                        let _ = self.state.probe_client_windows_for_image(&exe);
+                    }
+                    if ui.button("Refresh Workspaces").clicked() {
+                        self.state.refresh_workspaces(Path::new("games"));
+                    }
+                });
                 ui.separator();
-                if ui.button("Attach to WizardGraphicalClient.exe").clicked() {
-                    self.state.attached_client_title =
-                        "Simulated Wizard101 workspace (not connected)".to_string();
-                    self.state.client_state_log.push(
-                        "[Simulation] Workspace preview selected; no game attachment".to_string(),
-                    );
+                ui.label("Discovered Game Workspaces (games/*/manifest.json + Host Pipe):");
+                let slugs = self.state.discovered_workspaces.clone();
+                if slugs.is_empty() {
+                    ui.label("No local workspaces discovered yet.");
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        for slug in slugs {
+                            let active = self.state.studio_shell.active_workspace.as_deref()
+                                == Some(slug.as_str());
+                            let label = if active {
+                                format!("● {slug}")
+                            } else {
+                                slug.clone()
+                            };
+                            if ui.button(label).clicked() {
+                                self.state.select_workspace_live_or_local(&slug);
+                            }
+                        }
+                    });
                 }
                 ui.separator();
-                ui.label("Client Translator Telemetry Log:");
+                ui.label("Workspace & Pipe Activity Log:");
                 for line in self.state.client_state_log.iter().rev().take(6) {
                     ui.label(line);
                 }
@@ -340,11 +494,8 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                         avail_rect.min,
                         egui::vec2(avail_rect.width(), arena_h),
                     );
-                    let duel_res = DuelCirclePainter::paint(
-                        ui,
-                        &mut self.state.duel_circle_arena,
-                        arena_rect,
-                    );
+                    let duel_res =
+                        DuelCirclePainter::paint(ui, &mut self.state.duel_circle_arena, arena_rect);
                     if let Some(card_idx) = duel_res.card_clicked_index {
                         self.state
                             .client_state_log
@@ -652,23 +803,47 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                 }
 
                 ui.separator();
-                if self.state.is_running {
-                    ui.colored_label(Color32::GREEN, "SIMULATION: RUNNING");
-                    if ui.button("PANIC STOP (F12)").clicked() {
-                        self.state.is_running = false;
-                        self.state.client_state_log.push(
-                            "[Simulation] Preview stopped; no game connection changed.".to_string(),
-                        );
+                ui.horizontal(|ui| {
+                    if ui.button("Sync RustJobDeckHost Pipe").clicked() {
+                        match self.state.refresh_arbiter_from_pipe() {
+                            Ok(st) => self.state.client_state_log.push(format!(
+                                "[HostPipe] mode={} steps={} deck={}",
+                                st.mode, st.steps_executed, st.deck_len
+                            )),
+                            Err(err) => self
+                                .state
+                                .client_state_log
+                                .push(format!("[HostPipe] status error: {err}")),
+                        }
                     }
+                    if ui.button("PANIC STOP / RELEASE LEASE (F12)").clicked() {
+                        self.state.trigger_panic_stop_f12();
+                    }
+                });
+                if let Some(ref live) = self.state.host_live_status {
+                    let badge_color = if live.stopped {
+                        Color32::RED
+                    } else if live.paused {
+                        Color32::YELLOW
+                    } else {
+                        Color32::GREEN
+                    };
+                    ui.colored_label(
+                        badge_color,
+                        format!(
+                            "RustJobDeckHost: mode={} | lease={:?} | paused={} | stopped={} | steps={}",
+                            live.mode,
+                            live.lease_owner,
+                            live.paused,
+                            live.stopped,
+                            live.steps_executed
+                        ),
+                    );
                 } else {
-                    ui.colored_label(Color32::YELLOW, "SIMULATION: STOPPED");
-                    if ui.button("Preview Deck Runner").clicked() {
-                        self.state.is_running = true;
-                        self.state.client_state_log.push(
-                            "[Simulation] Preview started; no control lease or game inputs."
-                                .to_string(),
-                        );
-                    }
+                    ui.colored_label(
+                        Color32::GRAY,
+                        "RustJobDeckHost Pipe: unbound (set Host Pipe in Maelstrom Studio pane)",
+                    );
                 }
             }
         }
@@ -936,7 +1111,11 @@ mod tests {
         let first_card_id = app.state.spellbook_folio.cards[0].id.clone();
 
         app.state.selected_card_string_id = Some(first_card_id.clone());
-        assert!(app.state.ladder_inspector.simulated_tags.contains_key("target.foreground"));
+        assert!(app
+            .state
+            .ladder_inspector
+            .simulated_tags
+            .contains_key("target.foreground"));
 
         let card = app
             .state
@@ -964,11 +1143,7 @@ mod tests {
         assert!(app.state.duel_circle_arena.committed_action.is_none());
 
         // Queue card cast from slot 0 to enemy pedestal 0
-        let res = CombatQueueSequencer::queue_card_cast(
-            &mut app.state.duel_circle_arena,
-            0,
-            0,
-        );
+        let res = CombatQueueSequencer::queue_card_cast(&mut app.state.duel_circle_arena, 0, 0);
         assert!(res.is_ok());
         assert!(app.state.duel_circle_arena.committed_action.is_some());
         assert_eq!(app.state.duel_circle_arena.targeted_pedestal, Some(0));
@@ -979,5 +1154,68 @@ mod tests {
         assert_eq!(receipt.round, 1);
         assert_eq!(app.state.duel_circle_arena.round, 2);
         assert_eq!(app.state.duel_circle_arena.action_history.len(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn game_switcher_and_arbiter_panes_sync_with_live_rust_job_deck_host_pipe() {
+        use maelstrom_platform::deck_pipe_server::RustJobDeckHost;
+        use std::thread;
+
+        let tmp = std::env::temp_dir().join(format!("maelstrom-ide-panes-{}", std::process::id()));
+        let games_dir = tmp.join("games");
+        let _ = std::fs::create_dir_all(games_dir.join("minecraft"));
+        std::fs::write(
+            games_dir.join("minecraft").join("manifest.json"),
+            r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0"}"#,
+        )
+        .expect("write manifest");
+
+        let pipe = format!(r"\\.\pipe\maelstrom-ide-panes-{}", std::process::id());
+        let server_pipe = pipe.clone();
+        let server_dir = tmp.clone();
+        let server_games = games_dir.clone();
+
+        // Run the persistent named-pipe server loop until trigger_panic_stop_f12 stops the host.
+        let handle = thread::spawn(move || {
+            let mut host =
+                RustJobDeckHost::open(&server_dir, Some(server_games), None, 50).expect("open");
+            maelstrom_platform::deck_pipe_server::serve_named_pipe_loop(
+                &server_pipe,
+                None,
+                &mut host,
+            )
+            .expect("serve_named_pipe_loop");
+            assert!(host.is_stopped());
+        });
+
+        let mut app = MaelstromIdeApp::new();
+        app.state.refresh_workspaces(&games_dir);
+        assert!(app
+            .state
+            .discovered_workspaces
+            .contains(&"minecraft".to_string()));
+        app.state.studio_shell.pipe_name = pipe;
+
+        for _ in 0..30 {
+            app.state.select_workspace_live_or_local("minecraft");
+            if app.state.host_live_status.is_some() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let st = app
+            .state
+            .host_live_status
+            .clone()
+            .expect("live host status");
+        assert_eq!(st.selected_workspace.as_deref(), Some("minecraft"));
+        assert!(!st.stopped);
+
+        app.state.trigger_panic_stop_f12();
+        assert!(app.state.host_live_status.as_ref().unwrap().stopped);
+
+        handle.join().unwrap();
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
