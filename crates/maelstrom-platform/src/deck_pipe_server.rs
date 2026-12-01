@@ -59,6 +59,37 @@ pub fn read_frame<R: Read>(reader: &mut R) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
+/// Resolves sensor ROIs from an explicit `rois` map or a `hud_calib` JSON document.
+///
+/// Owns request-to-ROI interpretation for sensor evaluation only. It does not
+/// capture frames, evaluate sensors or grant input authority. Explicit ROIs win;
+/// calibration entries fill gaps using the supplied frame dimensions. Malformed
+/// calibration fails closed with `Err` so the caller never evaluates against a
+/// silently guessed rectangle.
+pub fn sensor_rois_from_request(
+    request: &serde_json::Value,
+    width: u32,
+    height: u32,
+) -> Result<std::collections::BTreeMap<String, crate::adapter_sensors::SensorRoiRect>, String> {
+    let mut rois: std::collections::BTreeMap<String, crate::adapter_sensors::SensorRoiRect> =
+        request
+            .get("rois")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+    if let Some(calib) = request.get("hud_calib").and_then(|v| v.as_str()) {
+        let explicit_scale = request
+            .get("ui_scale")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as u32);
+        let resolved =
+            crate::adapter_sensors::parse_hud_calib_rois(calib, width, height, explicit_scale)?;
+        for (key, roi) in resolved {
+            rois.entry(key).or_insert(roi);
+        }
+    }
+    Ok(rois)
+}
+
 /// Handles a single framed request on an in-process or OS pipe server using `handler`.
 pub fn serve_one_frame<S: Read + Write, F: FnMut(&str) -> String>(
     stream: &mut S,
@@ -170,7 +201,8 @@ impl RustJobDeckHost {
     ) -> Result<Self, String> {
         let scheduler =
             crate::operation_scheduler::DurableOperationScheduler::open(data_root, now_ms)?;
-        let mcp = crate::mcp_host::MaelstromMcpServer::with_paths(vec![], games_dir, replay_db_path);
+        let mcp =
+            crate::mcp_host::MaelstromMcpServer::with_paths(vec![], games_dir, replay_db_path);
         Ok(Self {
             data_root: data_root.to_path_buf(),
             scheduler,
@@ -237,7 +269,8 @@ impl RustJobDeckHost {
                     "audio-loopback-config", "audio-loopback-status", "audio-loopback-start", "audio-loopback-stop",
                     "audio-cue-probe", "audio-ring-push",
                     "wgc-supported", "ocr-available", "ui-inspect", "preflight-exe",
-                    "wasm-probe", "validate-decision-record", "combat-evaluate", "knowledge-query"
+                    "wasm-probe", "validate-decision-record", "combat-evaluate", "knowledge-query",
+                    "w101-decode-pose", "w101-decode-zone", "w101-decode-duel", "w101-pet-dance-exit-eval"
                 ]
             })
             .to_string(),
@@ -479,12 +512,6 @@ impl RustJobDeckHost {
                         Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
                     }
                 };
-                let rois: std::collections::BTreeMap<String, crate::adapter_sensors::SensorRoiRect> =
-                    parsed
-                        .get("rois")
-                        .and_then(|v| serde_json::from_value(v.clone()).ok())
-                        .unwrap_or_default();
-
                 if let Some(bgra_arr) = parsed.get("bgra").and_then(|v| v.as_array()) {
                     let width = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
                     let height = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
@@ -492,6 +519,12 @@ impl RustJobDeckHost {
                         .iter()
                         .filter_map(|n| n.as_u64().map(|b| b as u8))
                         .collect();
+                    let rois = match sensor_rois_from_request(&parsed, width, height) {
+                        Ok(rois) => rois,
+                        Err(err) => {
+                            return serde_json::json!({ "ok": false, "error": err }).to_string()
+                        }
+                    };
                     let readings = crate::adapter_sensors::evaluate_manifest_sensors(
                         &manifest, &rois, &bgra, width, height,
                     );
@@ -502,6 +535,17 @@ impl RustJobDeckHost {
                 if let Some(capturer) = self.wgc_capturer.as_ref() {
                     match capturer.try_grab_frame() {
                         Ok(Some(frame)) => {
+                            let rois = match sensor_rois_from_request(
+                                &parsed,
+                                frame.width,
+                                frame.height,
+                            ) {
+                                Ok(rois) => rois,
+                                Err(err) => {
+                                    return serde_json::json!({ "ok": false, "error": err })
+                                        .to_string()
+                                }
+                            };
                             let readings = crate::adapter_sensors::evaluate_manifest_sensors(
                                 &manifest,
                                 &rois,
@@ -996,19 +1040,119 @@ impl RustJobDeckHost {
                 }
             }
             "host-tick" => {
-                let rois: std::collections::BTreeMap<String, crate::adapter_sensors::SensorRoiRect> =
-                    parsed
-                        .get("rois")
-                        .and_then(|v| serde_json::from_value(v.clone()).ok())
-                        .unwrap_or_default();
                 let inline_bgra: Option<Vec<u8>> = parsed
                     .get("bgra")
                     .and_then(|v| v.as_array())
                     .map(|arr| arr.iter().filter_map(|n| n.as_u64().map(|b| b as u8)).collect());
                 let width = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
                 let height = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let rois = match sensor_rois_from_request(&parsed, width, height) {
+                    Ok(rois) => rois,
+                    Err(err) => {
+                        return serde_json::json!({ "ok": false, "error": err }).to_string()
+                    }
+                };
                 let frame_override = inline_bgra.as_deref().map(|b| (b, width, height));
                 self.run_bounded_tick(&rois, frame_override, now_ms)
+            }
+            "w101-decode-pose" => {
+                let addr = parsed.get("addr").and_then(|v| v.as_u64()).unwrap_or(0);
+                let pid = parsed.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                if let Some(mem_arr) = parsed.get("memory_bytes").and_then(|v| v.as_array()) {
+                    let base = parsed.get("base_addr").and_then(|v| v.as_u64()).unwrap_or(addr);
+                    let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
+                    let bytes: Vec<u8> = mem_arr.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect();
+                    mock.write_bytes(base, &bytes);
+                    match maelstrom_w101::memory_decoders::decode_actor_pose(&mut mock, addr) {
+                        Ok(p) => serde_json::json!({ "ok": true, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw }).to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                } else {
+                    #[cfg(windows)]
+                    {
+                        match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(pid)
+                            .and_then(|mut r| maelstrom_w101::memory_decoders::decode_actor_pose(&mut r, addr))
+                        {
+                            Ok(p) => serde_json::json!({ "ok": true, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw }).to_string(),
+                            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        let _ = pid;
+                        serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+                    }
+                }
+            }
+            "w101-decode-zone" => {
+                let addr = parsed.get("addr").and_then(|v| v.as_u64()).unwrap_or(0);
+                let pid = parsed.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                if let Some(mem_arr) = parsed.get("memory_bytes").and_then(|v| v.as_array()) {
+                    let base = parsed.get("base_addr").and_then(|v| v.as_u64()).unwrap_or(addr);
+                    let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
+                    let bytes: Vec<u8> = mem_arr.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect();
+                    mock.write_bytes(base, &bytes);
+                    match maelstrom_w101::memory_decoders::decode_client_zone(&mut mock, addr) {
+                        Ok(z) => serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                } else {
+                    #[cfg(windows)]
+                    {
+                        match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(pid)
+                            .and_then(|mut r| maelstrom_w101::memory_decoders::decode_client_zone(&mut r, addr))
+                        {
+                            Ok(z) => serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string(),
+                            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        let _ = pid;
+                        serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+                    }
+                }
+            }
+            "w101-decode-duel" => {
+                let addr = parsed.get("addr").and_then(|v| v.as_u64()).unwrap_or(0);
+                let pid = parsed.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let expected = parsed.get("expected_duel_id").and_then(|v| v.as_u64());
+                if let Some(mem_arr) = parsed.get("memory_bytes").and_then(|v| v.as_array()) {
+                    let base = parsed.get("base_addr").and_then(|v| v.as_u64()).unwrap_or(addr);
+                    let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
+                    let bytes: Vec<u8> = mem_arr.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect();
+                    mock.write_bytes(base, &bytes);
+                    match maelstrom_w101::memory_decoders::decode_duel_struct(&mut mock, addr, expected) {
+                        Ok(d) => serde_json::json!({ "ok": true, "duel_id": d.duel_id, "round": d.round_number, "phase": format!("{:?}", d.phase), "participants": d.participant_owner_ids.len() }).to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                } else {
+                    #[cfg(windows)]
+                    {
+                        match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(pid)
+                            .and_then(|mut r| maelstrom_w101::memory_decoders::decode_duel_struct(&mut r, addr, expected))
+                        {
+                            Ok(d) => serde_json::json!({ "ok": true, "duel_id": d.duel_id, "round": d.round_number, "phase": format!("{:?}", d.phase), "participants": d.participant_owner_ids.len() }).to_string(),
+                            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        let _ = pid;
+                        serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+                    }
+                }
+            }
+            "w101-pet-dance-exit-eval" => {
+                let rounds_won = parsed.get("rounds_won").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let goal_str = parsed.get("goal").and_then(|v| v.as_str()).unwrap_or("promenade");
+                let goal = if goal_str.eq_ignore_ascii_case("max_xp") {
+                    maelstrom_w101::minigame_domain::PetGameGoal::MaxPetXp
+                } else {
+                    maelstrom_w101::minigame_domain::PetGameGoal::PromenadeWinOnly
+                };
+                let dec = maelstrom_w101::minigame_domain::evaluate_dance_game_exit(rounds_won, goal);
+                serde_json::json!({ "ok": true, "decision": format!("{dec:?}") }).to_string()
             }
             "query-replay-index" => {
                 let ws = parsed
@@ -1150,7 +1294,10 @@ impl RustJobDeckHost {
 pub fn route_deck_command(request_json: &str) -> String {
     let parsed: serde_json::Value = match serde_json::from_str(request_json) {
         Ok(v) => v,
-        Err(e) => return serde_json::json!({ "ok": false, "error": format!("invalid-json: {e}") }).to_string(),
+        Err(e) => {
+            return serde_json::json!({ "ok": false, "error": format!("invalid-json: {e}") })
+                .to_string()
+        }
     };
     let cmd = parsed
         .get("command")
@@ -1158,7 +1305,8 @@ pub fn route_deck_command(request_json: &str) -> String {
         .unwrap_or("")
         .to_ascii_lowercase();
     match cmd.as_str() {
-        "ping" => serde_json::json!({ "ok": true, "pong": true, "host": "maelstrom-platform" }).to_string(),
+        "ping" => serde_json::json!({ "ok": true, "pong": true, "host": "maelstrom-platform" })
+            .to_string(),
         "capabilities" => serde_json::json!({
             "ok": true,
             "host": "maelstrom-platform",
@@ -1181,7 +1329,8 @@ pub fn route_deck_command(request_json: &str) -> String {
             "cards": []
         })
         .to_string(),
-        _ => serde_json::json!({ "ok": false, "error": format!("unsupported-command:{cmd}") }).to_string(),
+        _ => serde_json::json!({ "ok": false, "error": format!("unsupported-command:{cmd}") })
+            .to_string(),
     }
 }
 
@@ -1226,9 +1375,15 @@ mod tests {
         assert!(journal.contains("observe-step-complete"));
 
         // Explicit stop latch blocks resume and subsequent steps.
-        assert!(host.handle_command(r#"{"command":"stop"}"#, 105).contains(r#""stopped":true"#));
-        assert!(host.handle_command(r#"{"command":"resume"}"#, 106).contains("stopped-latch-active"));
-        assert!(host.handle_command(r#"{"command":"step"}"#, 107).contains("host-paused-or-stopped"));
+        assert!(host
+            .handle_command(r#"{"command":"stop"}"#, 105)
+            .contains(r#""stopped":true"#));
+        assert!(host
+            .handle_command(r#"{"command":"resume"}"#, 106)
+            .contains("stopped-latch-active"));
+        assert!(host
+            .handle_command(r#"{"command":"step"}"#, 107)
+            .contains("host-paused-or-stopped"));
     }
 
     #[test]
@@ -1284,20 +1439,38 @@ mod tests {
         assert!(rel.contains(r#""held":false"#));
 
         // LL hook human takeover / hard-stop Escape blocks step until reset.
-        host.ll_hook_state().record_keyboard(crate::ll_input_hooks::VK_ESCAPE, 0);
+        host.ll_hook_state()
+            .record_keyboard(crate::ll_input_hooks::VK_ESCAPE, 0);
         let blocked = host.handle_command(r#"{"command":"step"}"#, 207);
         assert!(blocked.contains("ll-hook-takeover-or-hard-stop"));
-        assert!(host.handle_command(r#"{"command":"ll-hook-reset"}"#, 208).contains(r#""reset":true"#));
-        assert!(host.handle_command(r#"{"command":"step"}"#, 209).contains(r#""ok":true"#));
+        assert!(host
+            .handle_command(r#"{"command":"ll-hook-reset"}"#, 208)
+            .contains(r#""reset":true"#));
+        assert!(host
+            .handle_command(r#"{"command":"step"}"#, 209)
+            .contains(r#""ok":true"#));
 
         // Audio loopback rejects PID 0 and accepts non-zero PID; capture-open rejects HWND 0.
-        assert!(host.handle_command(r#"{"command":"audio-loopback-config","target_pid":0}"#, 210).contains(r#""ok":false"#));
-        assert!(host.handle_command(r#"{"command":"audio-loopback-config","target_pid":1234}"#, 211).contains(r#""ok":true"#));
-        assert!(host.handle_command(r#"{"command":"capture-open","hwnd":0}"#, 212).contains(r#""ok":false"#));
+        assert!(host
+            .handle_command(r#"{"command":"audio-loopback-config","target_pid":0}"#, 210)
+            .contains(r#""ok":false"#));
+        assert!(host
+            .handle_command(
+                r#"{"command":"audio-loopback-config","target_pid":1234}"#,
+                211
+            )
+            .contains(r#""ok":true"#));
+        assert!(host
+            .handle_command(r#"{"command":"capture-open","hwnd":0}"#, 212)
+            .contains(r#""ok":false"#));
 
         // Actuation commands require lease + pinned fingerprint + pointer_locked.
-        assert!(host.handle_command(r#"{"command":"lease-acquire","owner":"act-test"}"#, 213).contains(r#""ok":true"#));
-        assert!(host.handle_command(r#"{"command":"connect","hwnd":4096}"#, 214).contains(r#""ok":true"#));
+        assert!(host
+            .handle_command(r#"{"command":"lease-acquire","owner":"act-test"}"#, 213)
+            .contains(r#""ok":true"#));
+        assert!(host
+            .handle_command(r#"{"command":"connect","hwnd":4096}"#, 214)
+            .contains(r#""ok":true"#));
         let pinned_manifest = r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","game_build_fingerprint":"mc-1.21.4","requires_functions":{"MoveForward":{"trigger":{"Key":87},"revision":1,"status":"Verified","provenance":"ManualSeed"}}}"#;
         let act_req = serde_json::json!({
             "command": "actuate-manifest-action",
@@ -1309,8 +1482,12 @@ mod tests {
         assert!(host.handle_command(&act_req, 215).contains(r#""events":2"#));
         assert!(host.handle_command(r#"{"command":"actuate-relative-look","dx":25,"dy":0,"pointer_locked":false,"foreground_verified":true,"dry_run":true}"#, 216).contains(r#""ok":false"#));
         assert!(host.handle_command(r#"{"command":"actuate-relative-look","dx":25,"dy":0,"pointer_locked":true,"foreground_verified":true,"dry_run":true}"#, 217).contains(r#""dx":25"#));
-        assert!(host.handle_command(r#"{"command":"lease-release"}"#, 218).contains(r#""held":false"#));
-        assert!(host.handle_command(r#"{"command":"cleanup-verify"}"#, 219).contains(r#""ok":true"#));
+        assert!(host
+            .handle_command(r#"{"command":"lease-release"}"#, 218)
+            .contains(r#""held":false"#));
+        assert!(host
+            .handle_command(r#"{"command":"cleanup-verify"}"#, 219)
+            .contains(r#""ok":true"#));
 
         // host-tick evaluates sensors and journals tick-N; LL takeover releases any held lease.
         let tick_req = serde_json::json!({
@@ -1322,11 +1499,23 @@ mod tests {
         })
         .to_string();
         let tick_resp = host.handle_command(&tick_req, 220);
-        assert!(tick_resp.contains(r#""ok":true"#) && tick_resp.contains("tick-") && tick_resp.contains("vital.health_ratio"));
-        assert!(host.handle_command(r#"{"command":"lease-acquire","owner":"tick-test"}"#, 221).contains(r#""ok":true"#));
+        assert!(
+            tick_resp.contains(r#""ok":true"#)
+                && tick_resp.contains("tick-")
+                && tick_resp.contains("vital.health_ratio")
+        );
+        assert!(host
+            .handle_command(r#"{"command":"lease-acquire","owner":"tick-test"}"#, 221)
+            .contains(r#""ok":true"#));
         host.ll_hook_state().record_mouse(0);
         let halted = host.handle_command(r#"{"command":"host-tick"}"#, 222);
         assert!(halted.contains(r#""halted":true"#) && halted.contains(r#""lease_released":true"#));
+
+        let pet_eval = host.handle_command(
+            r#"{"command":"w101-pet-dance-exit-eval","rounds_won":3,"goal":"promenade"}"#,
+            223,
+        );
+        assert!(pet_eval.contains(r#""ok":true"#) && pet_eval.contains("ExitImmediately"));
     }
 
     #[cfg(windows)]
@@ -1335,10 +1524,7 @@ mod tests {
         use std::fs::OpenOptions;
         use std::thread;
 
-        let pipe = format!(
-            r"\\.\pipe\maelstrom-test-{}",
-            std::process::id()
-        );
+        let pipe = format!(r"\\.\pipe\maelstrom-test-{}", std::process::id());
         let server_pipe = pipe.clone();
         let handle = thread::spawn(move || {
             serve_single_named_pipe_request(&server_pipe, |req| {

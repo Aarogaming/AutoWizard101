@@ -8274,7 +8274,8 @@
       "task_id": "CORE-ADAPTER-QUAL-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "local-agent",
-      "state": "active",
+      "state": "released",
+      "release_note": "python tools/local_gate.py --staged --auto --affected exit code 0 for rust, board, claims, response and encoding after correction. cargo test -p maelstrom-platform adapter exit code 0 (7 passed, 0 failed); rustfmt --check exit code 0. Clippy blocked by 18 pre-existing lints outside the owned paths (see result doc). No live attach, fingerprint fabrication or new dependency.",
       "owned_paths": [
         "crates/maelstrom-platform/src/adapter_sensors.rs",
         "crates/maelstrom-platform/src/deck_pipe_server.rs",
