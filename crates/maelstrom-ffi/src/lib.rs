@@ -22,7 +22,7 @@ use maelstrom_platform::safe_input_actuator::{
 };
 use maelstrom_platform::PlatformError;
 #[cfg(windows)]
-use maelstrom_platform::{WinScreenCapturer, WinWindowTracker, WindowsFocusController};
+use maelstrom_platform::{WgcOrGdiScreenCapturer, WinWindowTracker, WindowsFocusController};
 use maelstrom_w101::autonomous_game_engine::AutonomousEngineConfig;
 use maelstrom_w101::combat_deck_builder::{CombatDeckBuilder, SpellInventoryEntry};
 use maelstrom_w101::combat_turn_evaluator::{
@@ -85,10 +85,10 @@ pub extern "C" fn maelstrom_create_offline() -> *mut MaelstromHandle {
     }))
 }
 
-/// Creates a live Windows `MaelstromHandle` tracking `target_title` with native GDI/Win32
-/// screen capture, `WindowsRawBackend` input actuation, always-active `FocusSupervisor`,
-/// `RecoveryMonitor`, and read-only `WindowsClientProcessProbe` memory validation.
-/// On non-Windows hosts this falls back cleanly to the offline handle.
+/// Creates a live Windows `MaelstromHandle` tracking `target_title` with WGC-first
+/// (`WgcOrGdiScreenCapturer`, GDI fallback) screen capture, `WindowsRawBackend` input actuation,
+/// always-active `FocusSupervisor`, `RecoveryMonitor`, and read-only `WindowsClientProcessProbe`
+/// memory validation. On non-Windows hosts this falls back cleanly to the offline handle.
 ///
 /// # Safety
 /// `target_title` may be null (defaults to `"WizardGraphicalClient"`) or a valid UTF-8 C string.
@@ -114,7 +114,7 @@ pub unsafe extern "C" fn maelstrom_create_live(
     #[cfg(windows)]
     {
         let wt = Arc::new(WinWindowTracker);
-        let cap = Arc::new(WinScreenCapturer);
+        let cap = Arc::new(WgcOrGdiScreenCapturer::new());
         let act = Arc::new(FailSafeInputActuator::new_native(
             SafeActuatorConfig::default(),
         ));

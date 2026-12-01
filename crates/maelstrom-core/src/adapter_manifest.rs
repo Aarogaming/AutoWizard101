@@ -331,27 +331,51 @@ impl AdapterManifest {
         Ok(())
     }
 
+    /// Pins `game_build_fingerprint` to `<edition_tag>-sha256:<16hex>` from a verified read-only
+    /// executable SHA-256 digest (`PROP-ATTACH-01`), without promoting any `Candidate` slots.
+    pub fn pin_build_fingerprint(
+        &mut self,
+        edition_tag: &str,
+        exe_sha256_hex: &str,
+    ) -> Result<String, String> {
+        let edition = edition_tag.trim();
+        if edition.is_empty() || edition.eq_ignore_ascii_case("auto") {
+            return Err("edition_tag must be a non-empty non-'auto' identifier".into());
+        }
+        let sha = exe_sha256_hex.trim();
+        if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("exe_sha256_hex must be a 64-character hex SHA-256 digest".into());
+        }
+        let pinned = alloc::format!("{edition}-sha256:{}", &sha.to_ascii_lowercase()[..16]);
+        self.game_build_fingerprint = Some(pinned.clone());
+        self.validate_live_qualification_ready()?;
+        Ok(pinned)
+    }
+
     /// Detects common `3d-action` keymap anomalies (`PROP-KEYMAP-01`), such as inverted
-    /// `Sprint` (`LCtrl`/162) vs `Sneak` (`LShift`/160) or missing `TurnCamera`.
+    /// `Sprint` (`LCtrl`/162) vs `Sneak` (`LShift`/160) across `requires_functions` or
+    /// `skeleton_slots`, or missing `TurnCamera`.
     pub fn detect_3d_action_keymap_anomalies(&self) -> Vec<String> {
         let mut warnings = Vec::new();
         if self.archetype.as_deref() != Some("3d-action") {
             return warnings;
         }
-        let sprint_key = self
-            .requires_functions
-            .get("Sprint")
-            .and_then(|b| match b.trigger {
-                BindingTrigger::Key(k) => Some(k),
-                _ => None,
-            });
-        let sneak_key = self
-            .requires_functions
-            .get("Sneak")
-            .and_then(|b| match b.trigger {
-                BindingTrigger::Key(k) => Some(k),
-                _ => None,
-            });
+        let lookup_key_trigger = |intent: &str| -> Option<u32> {
+            self.requires_functions
+                .get(intent)
+                .map(|b| b.trigger)
+                .or_else(|| {
+                    self.skeleton_slots
+                        .get(intent)
+                        .and_then(|s| s.active_trigger)
+                })
+                .and_then(|trig| match trig {
+                    BindingTrigger::Key(k) => Some(k),
+                    _ => None,
+                })
+        };
+        let sprint_key = lookup_key_trigger("Sprint");
+        let sneak_key = lookup_key_trigger("Sneak");
         if sprint_key == Some(162) && sneak_key == Some(160) {
             warnings.push(
                 "Sprint (Key 162/LCtrl) and Sneak (Key 160/LShift) look inverted for standard 3d-action; verify edition before promotion".into(),
@@ -488,6 +512,36 @@ mod tests {
     #[test]
     fn normalizes_tokens_resolves_skills_and_builds_3d_action_keymap() {
         assert_eq!(normalize_input_token("key", "87"), Some("W"));
+
+        // Verify skeleton_slots Sprint(162)/Sneak(160) anomaly detection & fingerprint pinning.
+        let mut mc = AdapterManifest::from_json(
+            r#"{
+                "schema_version": 1,
+                "game_id": "minecraft",
+                "pack_revision": "mc-0.2.0",
+                "archetype": "3d-action",
+                "game_build_fingerprint": "auto",
+                "skeleton_slots": {
+                    "Sprint": { "slot_kind": "control_binding", "status": "Candidate", "active_revision": 1, "active_trigger": { "Key": 162 }, "provenance": "EmpiricalLiveObservation" },
+                    "Sneak": { "slot_kind": "control_binding", "status": "Candidate", "active_revision": 1, "active_trigger": { "Key": 160 }, "provenance": "ManualSeed" }
+                }
+            }"#,
+        )
+        .unwrap();
+        let anomalies = mc.detect_3d_action_keymap_anomalies();
+        assert_eq!(anomalies.len(), 2);
+        assert!(anomalies.iter().any(|w| w.contains("Sprint (Key 162/LCtrl)")));
+        assert!(mc.validate_live_qualification_ready().is_err());
+
+        let pinned = mc
+            .pin_build_fingerprint(
+                "mc-java-1.21.4",
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            )
+            .unwrap();
+        assert_eq!(pinned, "mc-java-1.21.4-sha256:ba7816bf8f01cfea");
+        assert!(mc.validate_live_qualification_ready().is_ok());
+
         assert_eq!(normalize_input_token("MouseButton", "2"), Some("MOUSE_RIGHT"));
         assert_eq!(normalize_input_token("key", "999"), None);
 

@@ -43,6 +43,7 @@ pub mod tray_host;
 pub mod wasapi_loopback;
 pub mod wasm_adapter;
 pub mod wgc_capture;
+pub mod win_edge_guards;
 pub mod winrt_ocr;
 
 pub use deckbook_overlay::{
@@ -68,6 +69,8 @@ pub use platform_runner::{
 };
 #[cfg(windows)]
 pub use safe_input_actuator::WindowsRawBackend;
+#[cfg(windows)]
+pub use wgc_capture::WgcOrGdiScreenCapturer;
 pub use safe_input_actuator::{
     FailSafeInputActuator, MockRawBackend, MockRawEvent, RawInputBackend, SafeActuatorConfig,
 };

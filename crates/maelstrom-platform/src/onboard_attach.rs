@@ -205,6 +205,14 @@ pub fn evaluate_attach_packet(
     }
 
     if let Some(hwnd) = resolved_hwnd {
+        if packet.mode == OnboardPermissionMode::Play {
+            let edge = crate::win_edge_guards::inspect_window_edge_guards(hwnd);
+            if edge.uipi_blocked {
+                return make_hard_block(
+                    "UIPI privilege mismatch: target window is elevated (Administrator) while Maelstrom is running un-elevated; SendInput would be dropped".to_string(),
+                );
+            }
+        }
         if let Some(ref expected_fp) = packet.expected_build_fingerprint {
             let rule = TargetIdentityRule {
                 expected_build_fingerprint: expected_fp.clone(),

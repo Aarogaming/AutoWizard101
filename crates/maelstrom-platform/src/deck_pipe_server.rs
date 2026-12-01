@@ -275,7 +275,7 @@ impl RustJobDeckHost {
                     "w101-decode-pose", "w101-decode-zone", "w101-decode-duel", "w101-decode-registry-identity",
                     "w101-pet-dance-exit-eval", "w101-scoped-hook-dryrun", "w101-fishing-step", "w101-gardening-status",
                     "leaf-execute-sequence", "autofill-skeleton",
-                    "onboard-start", "onboard-status", "onboard-stop"
+                    "onboard-start", "onboard-status", "onboard-stop", "adapter-pin-fingerprint"
                 ]
             })
             .to_string(),
@@ -1035,6 +1035,7 @@ impl RustJobDeckHost {
                     self.mcp.read_workspace_manifest(slug)
                 };
                 let ui_count = crate::desktop_uia::inspect_child_controls(hwnd, 8).len();
+                let edge_guards = crate::win_edge_guards::inspect_window_edge_guards(hwnd);
                 match manifest_res {
                     Ok(m) => {
                         if let Some(expected_fp) = parsed.get("expected_build_fingerprint").and_then(|v| v.as_str()) {
@@ -1048,17 +1049,19 @@ impl RustJobDeckHost {
                             let probe = crate::client_probe::WindowsClientProcessProbe;
                             match crate::client_probe::verify_target_identity(&probe, hwnd, &m, &rule) {
                                 Ok(sample) => serde_json::json!({
-                                    "ok": true,
+                                    "ok": !edge_guards.uipi_blocked,
                                     "hwnd": hwnd,
                                     "pid": sample.process_id,
                                     "image_hash": sample.image_hash,
                                     "ui_control_count": ui_count,
+                                    "edge_guards": edge_guards,
                                 })
                                 .to_string(),
                                 Err(err) => serde_json::json!({
                                     "ok": false,
                                     "hwnd": hwnd,
                                     "ui_control_count": ui_count,
+                                    "edge_guards": edge_guards,
                                     "error": err,
                                 })
                                 .to_string(),
@@ -1066,9 +1069,10 @@ impl RustJobDeckHost {
                         } else {
                             let live_ready = m.validate_live_qualification_ready();
                             serde_json::json!({
-                                "ok": live_ready.is_ok(),
+                                "ok": live_ready.is_ok() && !edge_guards.uipi_blocked,
                                 "hwnd": hwnd,
                                 "ui_control_count": ui_count,
+                                "edge_guards": edge_guards,
                                 "error": live_ready.err(),
                             })
                             .to_string()
@@ -1560,6 +1564,44 @@ impl RustJobDeckHost {
                 }
                 let ok = cleanup_ok && report.disposition != OnboardTerminalDisposition::HardBlock;
                 serde_json::json!({ "ok": ok, "report": report }).to_string()
+            }
+            "adapter-pin-fingerprint" => {
+                let exe_path = parsed.get("exe_path").and_then(|v| v.as_str()).unwrap_or("");
+                let edition_tag = parsed
+                    .get("edition_tag")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let manifest_raw_res: Result<String, String> =
+                    if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+                        Ok(raw.to_string())
+                    } else {
+                        let slug = parsed
+                            .get("slug")
+                            .and_then(|v| v.as_str())
+                            .or(self.selected_workspace.as_deref())
+                            .unwrap_or("");
+                        match self.mcp.games_dir() {
+                            Some(gdir) => std::fs::read_to_string(gdir.join(slug).join("manifest.json"))
+                                .map_err(|_| format!("manifest.json not found for '{slug}'")),
+                            None => Err("games_dir not configured".to_string()),
+                        }
+                    };
+                match manifest_raw_res.and_then(|raw| {
+                    crate::client_preflight::pin_manifest_from_executable(
+                        &raw,
+                        Path::new(exe_path),
+                        edition_tag,
+                    )
+                }) {
+                    Ok((pinned, exe_sha256, updated_manifest_json)) => serde_json::json!({
+                        "ok": true,
+                        "pinned_fingerprint": pinned,
+                        "exe_sha256": exe_sha256,
+                        "updated_manifest_json": updated_manifest_json,
+                    })
+                    .to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
             }
             _ => route_deck_command(request_json),
         }

@@ -204,6 +204,65 @@ impl Drop for WgcWindowCapturer {
     }
 }
 
+/// WGC-primary, GDI-fallback [`crate::ScreenCapturer`] unifying the live FFI handle
+/// (`maelstrom_create_live`) onto `Windows.Graphics.Capture` (`PROP-WIN-EDGE-01`, `PROP-CAPTURE-01`).
+///
+/// Automatically recreates the WGC session when `hwnd` swaps (borderless/fullscreen recreate)
+/// or when D3D11 reports device-lost, and falls back to [`crate::WinScreenCapturer`] when the
+/// initial asynchronous WGC frame has not yet arrived.
+#[cfg(windows)]
+pub struct WgcOrGdiScreenCapturer {
+    session_cache: std::sync::Mutex<Option<(u64, WgcWindowCapturer)>>,
+    gdi_fallback: crate::WinScreenCapturer,
+}
+
+#[cfg(windows)]
+impl Default for WgcOrGdiScreenCapturer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(windows)]
+impl WgcOrGdiScreenCapturer {
+    /// Creates an idle WGC-first capturer that binds lazily on first `capture_client_area(hwnd)`.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            session_cache: std::sync::Mutex::new(None),
+            gdi_fallback: crate::WinScreenCapturer,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl crate::ScreenCapturer for WgcOrGdiScreenCapturer {
+    fn capture_client_area(&self, hwnd: u64) -> Result<Vec<u8>, crate::PlatformError> {
+        if hwnd != 0 && is_wgc_supported() {
+            if let Ok(mut guard) = self.session_cache.lock() {
+                let needs_open = match guard.as_ref() {
+                    Some((cached_hwnd, _)) => *cached_hwnd != hwnd,
+                    None => true,
+                };
+                if needs_open {
+                    *guard = WgcWindowCapturer::open_hwnd(hwnd).ok().map(|c| (hwnd, c));
+                }
+                if let Some((_, ref capturer)) = *guard {
+                    match capturer.try_grab_frame() {
+                        Ok(Some(frame)) => return Ok(frame.bgra),
+                        Ok(None) => {}
+                        Err(_) => {
+                            // Device-lost or closed window: drop cached pool so next tick recreates cleanly.
+                            *guard = None;
+                        }
+                    }
+                }
+            }
+        }
+        self.gdi_fallback.capture_client_area(hwnd)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
