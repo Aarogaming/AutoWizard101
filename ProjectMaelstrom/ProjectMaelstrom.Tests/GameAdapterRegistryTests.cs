@@ -46,61 +46,66 @@ public sealed class GameAdapterRegistryTests
     [Fact]
     public async Task SelectForwardsFrameSourceAndLeafExecutorToActiveRoutines()
     {
-        var registry = new GameAdapterRegistry();
-        Assert.True(registry.Discover(FindGamesDirectory()) >= 2);
-
-        using var hub = new MaelstromDataHub(seedDefaultW101Packs: false);
-        var capRegistry = new MaelstromCapabilityRegistry();
-        byte[] syntheticBgra = new byte[200 * 100 * 4];
-        for (int i = 0; i < syntheticBgra.Length; i += 4)
-        {
-            syntheticBgra[i] = 10;     // B
-            syntheticBgra[i + 1] = 10; // G
-            syntheticBgra[i + 2] = 225;// R
-            syntheticBgra[i + 3] = 255;// A
-        }
-
-        int executedLeaves = 0;
-        registry.Select(
-            "minecraft",
-            hub,
-            capRegistry,
-            frameSource: () => (syntheticBgra, 200, 100),
-            leafExecutor: (entry, _, _) =>
-            {
-                Interlocked.Increment(ref executedLeaves);
-                return Task.FromResult(entry.CostUnits);
-            });
-
-        var refresh = capRegistry.CreateCardRefresh(hub, () => DateTime.UtcNow);
-        var card = new JobCardSpec(
-            Id: "card-eat",
-            RoutineId: "deck.survival_eat",
-            Title: "Eat",
-            DataRequests: ["vital.health_ratio"]);
-        var defs = new[]
-        {
-            new JobFactDefinition(
-                Id: "vital.health_ratio",
-                Kind: "number",
-                Unit: "ratio",
-                Producer: "skeleton-sensors",
-                ProducerAvailable: true,
-                Description: "Minecraft health ratio")
-        };
-        var plan = refresh.Plan(card, "minecraft", "live-frame-test", defs);
-        Assert.True(plan.Needed);
-        Assert.True(await plan.ReadAsync(CancellationToken.None));
-        Assert.True(hub.Borrow().LatestFacts!.Values.ContainsKey("vital.health_ratio"));
-
-        var routines = registry.BuildRoutinesForActive();
-        var eatRoutine = Assert.Single(routines, r => r.Info.Id == "deck.survival_eat");
-        Assert.True(eatRoutine.Info.WritesGame);
-
         string tempRoot = Path.Combine(Path.GetTempPath(), "maelstrom-leaf-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempRoot);
+        string tempGames = Path.Combine(tempRoot, "games");
+        string mcDir = Path.Combine(tempGames, "minecraft");
+        Directory.CreateDirectory(mcDir);
         try
         {
+            foreach (var file in Directory.GetFiles(Path.Combine(FindGamesDirectory(), "minecraft")))
+                File.Copy(file, Path.Combine(mcDir, Path.GetFileName(file)));
+
+            var registry = new GameAdapterRegistry();
+            Assert.Equal(1, registry.Discover(tempGames));
+
+            using var hub = new MaelstromDataHub(seedDefaultW101Packs: false);
+            var capRegistry = new MaelstromCapabilityRegistry();
+            byte[] syntheticBgra = new byte[200 * 100 * 4];
+            for (int i = 0; i < syntheticBgra.Length; i += 4)
+            {
+                syntheticBgra[i] = 10;     // B
+                syntheticBgra[i + 1] = 10; // G
+                syntheticBgra[i + 2] = 225;// R
+                syntheticBgra[i + 3] = 255;// A
+            }
+
+            int executedLeaves = 0;
+            registry.Select(
+                "minecraft",
+                hub,
+                capRegistry,
+                frameSource: () => (syntheticBgra, 200, 100),
+                leafExecutor: (entry, _, _) =>
+                {
+                    Interlocked.Increment(ref executedLeaves);
+                    return Task.FromResult(entry.CostUnits);
+                });
+
+            var refresh = capRegistry.CreateCardRefresh(hub, () => DateTime.UtcNow);
+            var card = new JobCardSpec(
+                Id: "card-eat",
+                RoutineId: "deck.survival_eat",
+                Title: "Eat",
+                DataRequests: ["vital.health_ratio"]);
+            var defs = new[]
+            {
+                new JobFactDefinition(
+                    Id: "vital.health_ratio",
+                    Kind: "number",
+                    Unit: "ratio",
+                    Producer: "skeleton-sensors",
+                    ProducerAvailable: true,
+                    Description: "Minecraft health ratio")
+            };
+            var plan = refresh.Plan(card, "minecraft", "live-frame-test", defs);
+            Assert.True(plan.Needed);
+            Assert.True(await plan.ReadAsync(CancellationToken.None));
+            Assert.True(hub.Borrow().LatestFacts!.Values.ContainsKey("vital.health_ratio"));
+
+            var routines = registry.BuildRoutinesForActive();
+            var eatRoutine = Assert.Single(routines, r => r.Info.Id == "deck.survival_eat");
+            Assert.True(eatRoutine.Info.WritesGame);
+
             await using var scheduler = new OperationScheduler(tempRoot);
             var job = eatRoutine.Prepare(card, null);
             var receipt = await scheduler.Submit(job.Request, job.Execute).Completion;
