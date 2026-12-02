@@ -10,8 +10,10 @@
 //!    - Yields immediately upon sustained user takeover.
 
 use std::env;
+#[cfg(feature = "w101-builtin")]
 use std::io::{self, BufRead, Write};
 use std::path::Path;
+#[cfg(feature = "w101-builtin")]
 use std::sync::Arc;
 
 use maelstrom_core::dispatch_supervisor::OperatingMode;

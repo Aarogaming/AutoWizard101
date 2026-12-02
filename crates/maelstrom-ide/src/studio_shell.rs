@@ -259,6 +259,16 @@ impl Default for StudioShellState {
                     label: "Verify & Inspect MPCK Cartridge (.mpck)".into(),
                     shortcut: Some("Ctrl+Shift+M".into()),
                 },
+                StudioCommand {
+                    id: "mpck.inspect_routines".into(),
+                    label: "Inspect Cartridge BuildSpecs & Tables (.mpck)".into(),
+                    shortcut: None,
+                },
+                StudioCommand {
+                    id: "mpck.invoke_wasm".into(),
+                    label: "Invoke Sandboxed Game WASM Sidecar (.mpck)".into(),
+                    shortcut: None,
+                },
             ],
             input_roll: Vec::new(),
             selected_frame: 0,
@@ -311,6 +321,41 @@ impl StudioShellState {
         self.health_telemetry.pool_dropped_frames = parsed.pool_dropped_frames;
         self.health_telemetry.pool_high_water_bytes = parsed.pool_high_water_bytes;
         true
+    }
+
+    /// Inspects embedded `BuildSpec`s and SHA-256-pinned domain tables inside `mpck_path` offline.
+    pub fn inspect_mpck_routines_offline(&mut self, mpck_path: &str) -> Result<String, String> {
+        let routines = maelstrom_platform::mpck_tools::mpck_inspect_routines_file(
+            std::path::Path::new(mpck_path),
+        )?;
+        let line = format!(
+            "MPCK Routines OK: build_specs={}, data_tables={}, affordances={}",
+            routines.build_specs.len(),
+            routines.data_table_digests.len(),
+            routines.affordance_rules.len(),
+        );
+        self.mpck_status_line = Some(line.clone());
+        Ok(line)
+    }
+
+    /// Executes a SHA-256-verified `.mpck` external WASM sidecar strictly offline via `WasmAdapterHost`.
+    pub fn invoke_mpck_wasm_offline(
+        &mut self,
+        mpck_path: &str,
+        workspace_dir: &str,
+        blob_id: &str,
+        payload: &str,
+    ) -> Result<String, String> {
+        let out = maelstrom_platform::mpck_tools::mpck_invoke_wasm_sidecar(
+            std::path::Path::new(mpck_path),
+            std::path::Path::new(workspace_dir),
+            blob_id,
+            payload.as_bytes(),
+            50_000,
+        )?;
+        let text = String::from_utf8_lossy(&out).into_owned();
+        self.mpck_status_line = Some(format!("WASM {blob_id}: {text}"));
+        Ok(text)
     }
 
     pub fn apply_preset(&mut self, preset: WorkloadPreset) {
@@ -916,8 +961,10 @@ mod tests {
 
         shell.command_query = "mpck".into();
         let mpck_hits = shell.filtered_commands();
-        assert_eq!(mpck_hits.len(), 1);
+        assert_eq!(mpck_hits.len(), 3);
         assert_eq!(mpck_hits[0].id, "mpck.verify");
+        assert_eq!(mpck_hits[1].id, "mpck.inspect_routines");
+        assert_eq!(mpck_hits[2].id, "mpck.invoke_wasm");
 
         shell.push_input_roll(InputRollEntry {
             frame_index: 42,
@@ -1031,6 +1078,45 @@ mod tests {
             StudioShellState::derive_tray_status(false, false, false, true),
             TrayStatus::Observing
         );
+
+        // Studio inspects real games/w101 BuildSpecs and invokes sandboxed WASM sidecars offline.
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("repo root");
+        let games_dir = repo_root.join("games");
+        let studio_tmp = std::env::temp_dir().join(format!("maelstrom-ide-mpck-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&studio_tmp);
+        let w101_mpck = studio_tmp.join("studio_w101.mpck");
+        maelstrom_platform::mpck_tools::compile_workspace_to_mpck_file(
+            &games_dir,
+            "w101",
+            &maelstrom_platform::mpck_tools::WorkspaceMpckCompileSpec {
+                pack_id: "studio-w101".into(),
+                external_sidecars: vec![maelstrom_platform::mpck_tools::WorkspaceSidecarInput {
+                    blob_id: "wasm.w101_minigame".into(),
+                    relative_path: "sidecars/w101_minigame_adapter.wat".into(),
+                    license_spdx: "MIT".into(),
+                }],
+                ..Default::default()
+            },
+            &w101_mpck,
+        )
+        .expect("compile studio w101 mpck");
+        let routines_summary = shell
+            .inspect_mpck_routines_offline(&w101_mpck.to_string_lossy())
+            .expect("inspect routines");
+        assert!(routines_summary.contains("build_specs=2"));
+        let wasm_out = shell
+            .invoke_mpck_wasm_offline(
+                &w101_mpck.to_string_lossy(),
+                &games_dir.join("w101").to_string_lossy(),
+                "wasm.w101_minigame",
+                "4",
+            )
+            .expect("invoke w101 wasm from Studio");
+        assert!(wasm_out.contains("ExitAfterMaxXp"));
+        let _ = std::fs::remove_dir_all(&studio_tmp);
     }
 
     #[cfg(windows)]

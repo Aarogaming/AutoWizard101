@@ -3415,6 +3415,27 @@ pub fn parse_host_tick_health_response(raw_json: &str) -> Option<HostRuntimeHeal
     Some(out)
 }
 
+/// Parses a `RustJobDeckHost` `"mpck-inspect-routines"` JSON response into typed counts
+/// (`(build_spec_count, pinned_table_count)`) for `maelstrom-ide` without adding `serde_json`.
+pub fn parse_mpck_routines_summary(raw_json: &str) -> Option<(usize, usize)> {
+    let v: serde_json::Value = serde_json::from_str(raw_json).ok()?;
+    if !v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
+        return None;
+    }
+    let routines = v.get("routines")?;
+    let specs = routines
+        .get("build_specs")
+        .and_then(|a| a.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
+    let tables = routines
+        .get("data_table_digests")
+        .and_then(|o| o.as_object())
+        .map(|o| o.len())
+        .unwrap_or(0);
+    Some((specs, tables))
+}
+
 /// Parsed typed summary of a `RustJobDeckHost` `"status"` / `"state"` JSON response (`PROP-RUST-UI-01`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct HostStatusSummary {

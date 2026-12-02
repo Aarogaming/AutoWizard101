@@ -430,4 +430,73 @@ fn universal_goal_build_spec_and_portfolio_eval_work_over_pipe_and_observe_mcp()
     );
     assert!(mc_ok.contains(r#""ok":true"#));
     assert!(mc_ok.contains("FlushWater"));
+
+    // Verify all 3 real game packs (incl. W101 gardening + Dodge survival lane WASM sidecars)
+    // execute end-to-end strictly through `.mpck` + `WasmAdapterHost` with zero W101 crate deps.
+    let w101_garden_mpck = tmp.join("w101_garden_wasm.mpck");
+    maelstrom_platform::mpck_tools::compile_workspace_to_mpck_file(
+        &games_dir,
+        "w101",
+        &maelstrom_platform::mpck_tools::WorkspaceMpckCompileSpec {
+            pack_id: "w101-garden-wasm-e2e".into(),
+            external_sidecars: vec![maelstrom_platform::mpck_tools::WorkspaceSidecarInput {
+                blob_id: "wasm.w101_gardening".into(),
+                relative_path: "sidecars/w101_gardening_adapter.wat".into(),
+                license_spdx: "MIT".into(),
+            }],
+            ..Default::default()
+        },
+        &w101_garden_mpck,
+    )
+    .expect("compile w101 garden wat");
+    let g_cast = propose_mcp.mpck_invoke_wasm_sync(
+        &w101_garden_mpck.to_string_lossy(),
+        &w101_dir.to_string_lossy(),
+        "wasm.w101_gardening",
+        "5",
+        50_000,
+    );
+    assert!(g_cast.contains("CastGardenAoE"));
+    let g_hold = propose_mcp.mpck_invoke_wasm_sync(
+        &w101_garden_mpck.to_string_lossy(),
+        &w101_dir.to_string_lossy(),
+        "wasm.w101_gardening",
+        "1",
+        50_000,
+    );
+    assert!(g_hold.contains("HoldInsufficientEnergy"));
+
+    let dodge_dir = games_dir.join("dodge");
+    let dodge_mpck = tmp.join("dodge_wasm.mpck");
+    maelstrom_platform::mpck_tools::compile_workspace_to_mpck_file(
+        &games_dir,
+        "dodge",
+        &maelstrom_platform::mpck_tools::WorkspaceMpckCompileSpec {
+            pack_id: "dodge-wasm-e2e".into(),
+            external_sidecars: vec![maelstrom_platform::mpck_tools::WorkspaceSidecarInput {
+                blob_id: "wasm.dodge_lane".into(),
+                relative_path: "sidecars/dodge_lane_adapter.wat".into(),
+                license_spdx: "MIT".into(),
+            }],
+            ..Default::default()
+        },
+        &dodge_mpck,
+    )
+    .expect("compile dodge wat");
+    let d_right = propose_mcp.mpck_invoke_wasm_sync(
+        &dodge_mpck.to_string_lossy(),
+        &dodge_dir.to_string_lossy(),
+        "wasm.dodge_lane",
+        "L",
+        50_000,
+    );
+    assert!(d_right.contains("MoveRight"));
+    let d_left = propose_mcp.mpck_invoke_wasm_sync(
+        &dodge_mpck.to_string_lossy(),
+        &dodge_dir.to_string_lossy(),
+        "wasm.dodge_lane",
+        "R",
+        50_000,
+    );
+    assert!(d_left.contains("MoveLeft"));
 }

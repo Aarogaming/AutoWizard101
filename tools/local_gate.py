@@ -68,10 +68,24 @@ def commands(check, full, out_dir, restore=False, tests=None):
         else:
             verb = ["check", "--workspace", "--offline", "--all-targets"]
         # Tier 0 fast-fail preflight runs before slow Cargo compilation/tests.
-        return [
+        cmds = [
             [sys.executable, "tools/check_glassbox.py", "--strict", "--root", "."],
             ["cargo", *verb],
-        ], env
+        ]
+        if full:
+            cmds.append(
+                [
+                    "cargo",
+                    "test",
+                    "-p",
+                    "maelstrom-platform",
+                    "--no-default-features",
+                    "--offline",
+                    "--test",
+                    "pure_rust_host_e2e",
+                ]
+            )
+        return cmds, env
     if check == "dotnet":
         env = {"DOTNET_PROCESSOR_COUNT": "2"}
         common = [
