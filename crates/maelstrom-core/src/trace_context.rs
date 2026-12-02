@@ -3,7 +3,6 @@
 
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 static COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -52,16 +51,10 @@ pub struct TraceContext {
     pub started_ms: u64,
 }
 
-fn now_nanos() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(1)
-}
-
-fn ids() -> (TraceId, SpanId) {
+fn ids(started_ms: u64) -> (TraceId, SpanId) {
     let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let a = now_nanos() ^ sequence.wrapping_mul(0x9e3779b97f4a7c15);
+    let a = started_ms.wrapping_mul(0xBF58_476D_1CE4_E5B9)
+        ^ sequence.wrapping_mul(0x9e3779b97f4a7c15);
     let b = a.rotate_left(29) ^ sequence;
     let mut trace = [0u8; 16];
     trace[..8].copy_from_slice(&a.to_le_bytes());
@@ -76,7 +69,7 @@ impl TraceContext {
         if operation_id.trim().is_empty() || source.trim().is_empty() || started_ms == 0 {
             return Err("a trace root needs an operation, source and clock".into());
         }
-        let (trace_id, span_id) = ids();
+        let (trace_id, span_id) = ids(started_ms);
         Ok(Self {
             trace_id,
             span_id,
@@ -91,7 +84,7 @@ impl TraceContext {
         if source.trim().is_empty() || started_ms == 0 {
             return Err("a child span needs a source and clock".into());
         }
-        let (_, span_id) = ids();
+        let (_, span_id) = ids(started_ms);
         Ok(Self {
             trace_id: self.trace_id,
             span_id,

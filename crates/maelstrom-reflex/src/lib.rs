@@ -15,6 +15,7 @@ pub mod pane_signature;
 pub mod pane_subscription;
 pub mod reflex_coordinator;
 pub mod replay_ring;
+pub mod simd_hdc;
 pub mod target_tracker;
 pub mod template_finder;
 pub mod visual_reflex;

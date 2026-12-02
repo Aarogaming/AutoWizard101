@@ -860,7 +860,7 @@ mod tests {
             String::from("propose_only"),
         ];
 
-        for slug in ["w101", "minecraft"] {
+        for slug in ["w101", "minecraft", "dodge"] {
             let out_path = tmp.path().join(format!("{slug}.mpck"));
             let spec = WorkspaceMpckCompileSpec {
                 pack_id: format!("{slug}-golden"),
