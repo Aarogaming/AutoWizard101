@@ -3,11 +3,30 @@
 ## Mission
 Maelstrom is a lightweight desktop game-player and experiment workbench: users select a game workspace, record and teach reusable game packs, and run bounded routines whose outcomes are verified from observations. A game pack supplies game-specific knowledge; shared capture, action ownership, transitions and replay remain reusable across games.
 
+## Authority model
+
+The owner is the architect and employer. Agents are specialist contractors.
+
+The owner defines mission, non-negotiable boundaries, resource limits, authorization scope, and acceptance criteria. Agents own all reversible technical decisions inside that scope: decomposition, crate selection, schema design, module layout, test strategy, and implementation order.
+
+Agents must decide, record rationale, verify, and proceed. Do not ask the owner to choose between routine technical alternatives unless the choice changes the mission, crosses a hard boundary, exceeds a budget, or requires new external authorization.
+
+## Escalation rule
+
+Escalate to the owner only when:
+- the requested work is outside the task brief or changes the mission;
+- a hard runtime or security boundary would be crossed;
+- live actuation, installation, external account action, or irreversible work is not already in scope;
+- two claimed lanes conflict and the agents/coordinator cannot resolve the boundary;
+- the acceptance criteria cannot be met without changing the mission or owner-owned constraints.
+
+Do not escalate for ordinary engineering, schema, refactor, or routine dependency choices.
+
 ## Golden rules
 - Make the smallest safe change that solves the task.
 - Prefer adding/adjusting tests over “just changing code”.
 - Never commit secrets. Don’t print secrets in logs.
-- If a requirement is ambiguous, propose 2-3 options and ask the user (me) which to choose.
+- If the mission, scope, or a hard boundary is genuinely ambiguous, propose 2–3 options and ask the owner which to choose; for routine technical alternatives inside scope, decide and proceed.
 
 ## Agent replies & Maelstrom 5W1H+BDA telemetry
 - **Coding agents**: Reply concisely in normal prose/markdown with exact file paths, commands, and observed results. Do **not** wrap chat replies in a `Who / What / When / Where / Why / How / Before / During / After` template.
@@ -30,7 +49,7 @@ Maelstrom is a lightweight desktop game-player and experiment workbench: users s
 - Report the workstream status and evidence when completing a task. The coordinator updates the central board and `docs/coordination/claims.json` unless that file is explicitly assigned to another agent. Do not mark a whole game complete because one component passes.
 
 ## How to run the project
-Run from this repository root in PowerShell. No new production dependencies without approval.
+Run from this repository root in PowerShell. Routine dependency additions inside a claimed task follow the 4-Vector Dependency Admission Rubric below.
 
 - Native build: `$env:DOTNET_PROCESSOR_COUNT='2'; dotnet build ProjectMaelstrom/ProjectMaelstrom/ProjectMaelstrom.csproj -c Release --no-restore -m:1 -p:UseSharedCompilation=false -warnaserror`
 - Native tests: `$env:DOTNET_PROCESSOR_COUNT='2'; dotnet test ProjectMaelstrom/ProjectMaelstrom.Tests/ProjectMaelstrom.Tests.csproj -c Release --no-restore -m:1 -p:UseSharedCompilation=false -warnaserror` (use a relevant `--filter` during implementation; the coordinator runs the complete suite).
@@ -53,7 +72,7 @@ Run from this repository root in PowerShell. No new production dependencies with
 
 ## Coding standards
 - Follow existing patterns in this repo (naming, folder structure, error handling).
-- **No new production dependencies without asking first.** Any candidate third-party Rust crate must first pass the **4-Vector Dependency Admission Rubric** (`alloc`, `ambient`, `abi`, `safety`, each scored `0–4` from the caller's view) with an explicit verdict (**Admit**, **Admit with conditions**, **Extract pattern**, or **Reject**) in `docs/coordination/PROPOSED_CHANGES.md`; `kernel` crates require `0` on all vectors.
+- **4-Vector Dependency Admission Rubric (agent-decided inside claimed scope):** No new production dependency may be added without a recorded 4-vector verdict in `docs/coordination/PROPOSED_CHANGES.md` (`alloc`, `ambient`, `abi`, `safety`, each scored `0–4` from the caller's perspective, with an explicit verdict: **Admit**, **Admit with conditions**, **Extract pattern**, or **Reject**). `kernel` crates require `0/0/0/0`. Agents may approve and add dependencies inside a claimed task when the verdict passes; if the verdict fails, redesign or extract the pattern. Owner pre-approval is not required for routine dependency choices.
 - **One-way crate profiles & constructor injection:** Every Rust crate declares `[package.metadata.maelstrom] profile = "kernel" | "control" | "presentation"` (`kernel < control < presentation < tools/` tooling). Lower rings must never depend on higher rings, `tools/` never becomes a runtime dependency, and library code receives config, paths, and collaborators via constructor injection (no silent service construction; ambient clocks/env/threads belong only in bootstrap entrypoints/tests/benches).
 - Keep public interfaces documented (README / docs / inline docstrings as appropriate).
 - **GlassBox commentation standard (no black boxes) & mechanical ratchet (`python tools/check_glassbox.py --strict`):** Every non-trivial module, state machine, safety gate, IPC/wire protocol, OS hook, or heuristic must make its intent and invariants explicit in code comments/docstrings:
