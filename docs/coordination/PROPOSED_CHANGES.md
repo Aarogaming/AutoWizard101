@@ -634,6 +634,16 @@ At HEAD `63c7056d`, the register had grown to **84 `PROP-*` entries** while the 
 - Duplication: **MERGE CANDIDATE / folded_into `PROP-AUTOFILL-RUST-01`** (`SkeletonAutofillMeta` + JSONL compatibility loader in `skeleton_autofill.rs`).
 - Status: folded into `PROP-AUTOFILL-RUST-01` (2026-12-01 audit).
 
+**PROP-MPCK-CARTRIDGE-01 — Maelstrom Pack Cartridge (`.mpck`) v1 container, 7-stage typestate admission & strict `.si` v3 converter**
+- Layer: pack container / provenance / admission. Extends `crates/maelstrom-core/src/{mpck.rs,mpck_si_bridge.rs,pack_store.rs,adapter_manifest.rs,virtual_patch.rs,permission_floor.rs,decision_record.rs}` and `crates/maelstrom-platform/src/{mpck_tools.rs,audit_chain.rs,runner_main.rs,deck_pipe_server.rs,mcp_host.rs}` (consolidating `PROP-PACK-ENVELOPE-01`, `PROP-TYPESTATE-ADMISSION-01`, `PROP-PROTECTED-REPLAY-01`, and `PROP-PACK-TOOLS-01`).
+- Intent: define a versioned, zero-dependency, SHA-256-sealed portable `.mpck` v1 cartridge (`256`-byte little-endian `MpckHeader` with `0xA0..0xB8` manifest bootstrap framing and full 32-byte `0xB8..0xD8` canonical header SHA-256, plus 6 `deny_unknown_fields` JSON blocks: `identity`, `frozen`, `overlay`, `routines`, `evidence`, `audit`) where **competence travels together, but authority never does**:
+  1. **7-Stage Zero-Cost Typestate (`Raw → IntegrityVerified → SchemaVerified → CapabilityVerified → ReplayVerified → Admitted → Active`):** Zero `execute_tick()` on any stage (`Active` exposes read-only typed getters only; `can_self_enable_play() == false`); `FLOOR_DENIED_ACTIONS` and `requested ⊆ granted ∩ PermissionPolicy::Allow` gate capabilities; raw OS tokens (`vk_`, `scancode`, `sendinput`, `click(`) are banned in `frozen`; `ReplayVerified` counts *only* `OutcomeLabel::ObservedVerified` records backed by complete `EvidenceChain` links; `Admitted` requires an explicit human/coordinator `MpckAdmissionRecord` and `ReviewDisposition::Approved` on overlay hunks.
+  2. **Report-First Tooling & Workspace Compiler:** CLI (`--mpck inspect|verify|diff|replay|admit|pack|convert-si`), `RustJobDeckHost` (`mpck-inspect`, `mpck-verify`, `mpck-diff`, `mpck-pack-workspace`, `mpck-convert-si`), native `rmcp` tools (`mpck_inspect`, `mpck_verify`, `mpck_diff`, `mpck_pack_workspace`, `mpck_convert_si`), and Studio `mpck.verify` inspector.
+  3. **Strict One-Way Aaroneous `.si` v3 Converter (`mpck_si_bridge.rs`):** Converts `SINT` v3 (rejecting legacy `v2` ambiguity), strips unmeasured `zero_allocation_verified`/`self_test` flags as non-evidence (`Candidate`/`Observe` only), keeps Block 1 SSM weights external as SPDX-tagged sidecar `MpckExternalBlobRef`s, and audits optional native sidecars against x86_64/AArch64 privileged opcodes (`syscall`, `sysenter`, `int 0x80`, `cli`, `sti`, `hlt`, `wrmsr`, `SVC`, `HVC`, `SMC`, `BRK`).
+- Evidence gate: 7-stage typestate unit tests proving 1-bit tamper rejection, `FLOOR_DENIED_ACTIONS` rejection, raw-token-in-frozen rejection, `.si` v2 rejection & self-test stripping, and workspace `pack -> verify -> admit -> diff` roundtrip across CLI/pipe/MCP.
+- Duplication: packages existing `PROP-ADAPTER-01`, `PROP-AUTOFILL-RUST-01`, `PROP-SCORE-01`, `PROP-SOAK-01`, and `PROP-SEC-01` contracts into one sealed file without creating a second runtime executor or permission engine; absorbs `PROP-PACK-ENVELOPE-01`, `PROP-TYPESTATE-ADMISSION-01`, `PROP-PROTECTED-REPLAY-01`, and `PROP-PACK-TOOLS-01`.
+- Status: implementing (`mpck.rs`, `mpck_si_bridge.rs`, `mpck_tools.rs`, CLI `--mpck`, pipe `mpck-*`, MCP `mpck_*`, and Studio `mpck.verify` landed in `3ece1abd`; Build 5 optional ONNX/WASM runtime sidecar loader parked Tier 4).
+
 ### C2 — Control and perception
 
 **PROP-STEER-01 — filtered discrete-time controller behind `SteeringCommand`**
@@ -770,6 +780,7 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 | `PROP-WATCHDOG-01` | `PROP-CALLOUT-01`, `PROP-BELIEF-01` | Consolidated in C0.5: `escalation.request` payload & entropy trigger folded into `PROP-WATCHDOG-01`. |
 | `PROP-SOAK-01` | `PROP-QOS-GOV-01`, `audit_chain.rs` | Consolidated in C0.5: `ResourceGovernor` + hash-chained session audit log verified under 4-hr soak. |
 | `PROP-GATE-SFW-01` | `PROP-VAULT-ENC-01`, `PROP-SINK-MATURE-01` | Consolidated in C0.5: opt-in mature vault/sinks parked behind `PROP-GATE-SFW-01` Tier 4 feature gates. |
+| `PROP-MPCK-CARTRIDGE-01` | `PROP-ADAPTER-01`, `PROP-DISTILL-01`, `pack_store.rs`, Aaroneous `.si` | Sealed 6-block `.mpck` container + 7-stage typestate admission + `.si` v3 converter; folds `PROP-PACK-ENVELOPE-01`, `PROP-TYPESTATE-ADMISSION-01`, `PROP-PROTECTED-REPLAY-01`, and `PROP-PACK-TOOLS-01` with zero `execute_tick`. |
 
 ## E. Parked or rejected
 
