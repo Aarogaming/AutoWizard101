@@ -47,7 +47,7 @@ Claude revision: `12b13423`
 - Help text and runbook corrected.
 - Tests added for the fail-closed cases and the normalized ROIs in `games/w101/hud-calib.json`.
 
-Second revision, the commit after `63086a2f`:
+Second revision, `0d96bb88`:
 - The `evaluate-sensors` step sent no ROIs, so every sensor read `missing-roi` and the step still passed. It now sends the workspace's `hud-calib.json`.
 - The step fails when no sensor resolves. Sensors without an ROI are listed in `unresolved_sensors`.
 - W101's `vital.energy_ratio` (ROI `fishing.energyOrb`) is not in `hud-calib.json` and is expected to be listed there.
@@ -55,7 +55,7 @@ Second revision, the commit after `63086a2f`:
 `63086a2f` also removed a flaky soak test that had blocked the gate.
 
 Live test request:
-- Build: HEAD at or after the second revision. Release runner per [BUNDLE_3D1_OBSERVE_RUNBOOK.md](../BUNDLE_3D1_OBSERVE_RUNBOOK.md).
+- Build: HEAD at or after `0d96bb88`. Release runner per [BUNDLE_3D1_OBSERVE_RUNBOOK.md](../BUNDLE_3D1_OBSERVE_RUNBOOK.md).
 - Target and scope: W101 client window on `WinSta0\Default`, Observe only. No input, focus changes or hooks.
 - Run:
   1. `.\target\release\maelstrom-runner.exe --qualify-pack --slug all --out logs\qualify` (offline).
