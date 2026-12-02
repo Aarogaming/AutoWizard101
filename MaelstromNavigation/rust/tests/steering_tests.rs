@@ -145,3 +145,20 @@ fn test_integration_native_mob_avoidance_steers_around_patrol() {
         "Native mob avoidance must deflect heading away from corridor threat"
     );
 }
+
+#[test]
+fn test_integration_moving_target_lead_steers_ahead_of_lateral_velocity() {
+    let controller = PurePursuitController::new(30.0, 3.0, 10.0).with_heading_tolerance(0.05);
+    let pose = Pose2D::new(0.0, 0.0, 0.0);
+
+    // Target at (60, 0) moving North (+Y) at 120 units/s; 0.15 s lead places intercept at (60, 18).
+    let raw_cmd = controller.compute_steering_moving_target(&pose, 60.0, 0.0, 0.0, 120.0, 0.0);
+    assert_eq!(raw_cmd.turn_left_pulse_ms, 0);
+
+    let lead_cmd = controller.compute_steering_moving_target(&pose, 60.0, 0.0, 0.0, 120.0, 0.15);
+    assert!(
+        lead_cmd.turn_left_pulse_ms > 0,
+        "Lead prediction must pulse left turn toward future target intercept"
+    );
+    assert_eq!(lead_cmd.turn_right_pulse_ms, 0);
+}

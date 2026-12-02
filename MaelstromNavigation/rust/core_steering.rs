@@ -504,6 +504,26 @@ impl PurePursuitController {
 
         self.compute_steering(pose, path)
     }
+
+    /// Computes a `SteeringCommand` toward a Kalman-tracked moving target `(x, y, vx, vy)` predicted
+    /// `lead_time_s` ahead (`PROP-TRACK-01`), clamped to `[0.0, 0.25]` seconds and routed through
+    /// the existing `PurePursuitController::compute_steering` contract (no separate actuator).
+    pub fn compute_steering_moving_target(
+        &self,
+        pose: &Pose2D,
+        x: f64,
+        y: f64,
+        vx: f64,
+        vy: f64,
+        lead_time_s: f64,
+    ) -> SteeringCommand {
+        if ![x, y, vx, vy, lead_time_s].iter().all(|v| v.is_finite()) {
+            return SteeringCommand::idle();
+        }
+        let dt = lead_time_s.clamp(0.0, 0.25);
+        let intercept = [Vec2D::new(x + vx * dt, y + vy * dt)];
+        self.compute_steering(pose, &intercept)
+    }
 }
 
 /// Native mob avoidance model extracted from Wizard101 client `AutobotMobAvoidance::AvoidNearestMob` (0x1418064b0).
@@ -1059,7 +1079,8 @@ impl FilteredPid {
         self.filtered_deriv = self.filtered_deriv + alpha * (raw_deriv - self.filtered_deriv);
 
         let tentative_integral = self.integral + error * dt_s;
-        let unclamped = self.kp * error + self.ki * tentative_integral + self.kd * self.filtered_deriv;
+        let unclamped =
+            self.kp * error + self.ki * tentative_integral + self.kd * self.filtered_deriv;
         let clamped = unclamped.clamp(self.output_min, self.output_max);
         // Causal anti-windup: only commit integral if output is not saturated in the error direction.
         if (unclamped - clamped).abs() < 1e-9 || error * unclamped <= 0.0 {
@@ -1105,7 +1126,12 @@ impl DriveSupervisor {
         self.mode
     }
 
-    pub fn update(&mut self, flow_magnitude: f64, flow_divergence: f64, lethal_threat: bool) -> DriveMode {
+    pub fn update(
+        &mut self,
+        flow_magnitude: f64,
+        flow_divergence: f64,
+        lethal_threat: bool,
+    ) -> DriveMode {
         if lethal_threat {
             self.mode = DriveMode::Escape;
             return self.mode;

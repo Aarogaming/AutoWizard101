@@ -298,6 +298,12 @@ pub struct MpckConvertSiArgs {
     pub game_id: Option<String>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EvaluateTargetTrackingArgs {
+    pub samples_json: String,
+    pub target_class_id: Option<usize>,
+}
+
 #[derive(Debug, Clone)]
 pub struct MaelstromMcpServer {
     pub tool_router: ToolRouter<Self>,
@@ -948,6 +954,19 @@ impl MaelstromMcpServer {
     )]
     async fn mpck_convert_si(&self, Parameters(args): Parameters<MpckConvertSiArgs>) -> String {
         self.mpck_convert_si_sync(&args)
+    }
+
+    #[tool(
+        description = "Evaluate ByteTrack + 2D Kalman moving-target occlusion and latency-jitter replay vs raw centroid chasing"
+    )]
+    async fn evaluate_target_tracking_replay(
+        &self,
+        Parameters(args): Parameters<EvaluateTargetTrackingArgs>,
+    ) -> String {
+        self.evaluate_target_tracking_replay_sync(
+            &args.samples_json,
+            args.target_class_id.unwrap_or(0),
+        )
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -1667,6 +1686,85 @@ impl MaelstromMcpServer {
             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
         }
     }
+
+    pub fn evaluate_target_tracking_replay_sync(
+        &self,
+        samples_json: &str,
+        target_class_id: usize,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("evaluate_target_tracking_replay") {
+            return denied;
+        }
+        let parsed: serde_json::Value = match serde_json::from_str(samples_json) {
+            Ok(v) => v,
+            Err(e) => {
+                return serde_json::json!({
+                    "ok": false,
+                    "error": format!("invalid samples_json: {e}")
+                })
+                .to_string()
+            }
+        };
+        let Some(arr) = parsed.as_array() else {
+            return serde_json::json!({
+                "ok": false,
+                "error": "samples_json must be a JSON array"
+            })
+            .to_string();
+        };
+        let mut samples = Vec::with_capacity(arr.len());
+        for item in arr {
+            let dt_s = item
+                .get("dt_s")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(1.0 / 60.0);
+            let latency_s = item
+                .get("capture_to_input_latency_s")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(2.0 / 60.0);
+            let tx = item.get("truth_x").and_then(|v| v.as_f64()).unwrap_or(0.5);
+            let ty = item.get("truth_y").and_then(|v| v.as_f64()).unwrap_or(0.5);
+            let dets = item
+                .get("detections")
+                .and_then(|v| v.as_array())
+                .map(|d_arr| {
+                    d_arr
+                        .iter()
+                        .map(|d| maelstrom_reflex::onnx_detector::UiDetectionBox {
+                            class_id: d.get("class_id").and_then(|v| v.as_u64()).unwrap_or(0)
+                                as usize,
+                            cx: d.get("cx").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                            cy: d.get("cy").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                            width: d.get("width").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                            height: d.get("height").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                            confidence: d.get("confidence").and_then(|v| v.as_f64()).unwrap_or(0.0)
+                                as f32,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            samples.push(maelstrom_reflex::TrackingReplaySample {
+                dt_s,
+                capture_to_input_latency_s: latency_s,
+                truth_at_actuation: (tx, ty),
+                detections: dets,
+            });
+        }
+        let rep = maelstrom_reflex::evaluate_tracking_replay(
+            &samples,
+            target_class_id,
+            maelstrom_reflex::ByteTrackConfig::default(),
+        );
+        serde_json::json!({
+            "ok": true,
+            "total_frames": rep.total_frames,
+            "raw_drop_frames": rep.raw_drop_frames,
+            "kalman_drop_frames": rep.kalman_drop_frames,
+            "raw_rmse": rep.raw_rmse,
+            "kalman_rmse": rep.kalman_rmse,
+        })
+        .to_string()
+    }
 }
 
 #[tool_handler]
@@ -1714,7 +1812,13 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 42);
+        assert_eq!(server.tool_router.list_all().len(), 43);
+
+        let trk_resp = server.evaluate_target_tracking_replay_sync(
+            r#"[{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.22,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.20,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.24,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.22,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.26,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.24,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.25}]}]"#,
+            1,
+        );
+        assert!(trk_resp.contains("\"ok\":true") && trk_resp.contains("\"raw_drop_frames\":1"));
 
         let mpck_out = tmp.path().join("minecraft.mpck");
         let pack_resp = server.mpck_pack_workspace_sync(&MpckPackWorkspaceArgs {
@@ -1829,13 +1933,13 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 42);
+        assert_eq!(catalog.len(), 43);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            23
+            24
         );
         assert_eq!(
             catalog

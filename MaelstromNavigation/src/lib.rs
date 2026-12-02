@@ -26,5 +26,5 @@ pub use location::{join_location, CurrentLocation, ZoneFact};
 pub use planner::{choose_connector, route_legs, visited_zones, ConnectorCandidate, ZoneGraph};
 pub use prompt::{PromptDefinition, PromptRegistry};
 pub use qualification::{qualify, ConnectorEvidence, ConnectorQualification};
-pub use steering::{Pose2D, PurePursuit, SteeringCommand};
+pub use steering::{MovingTargetState, Pose2D, PurePursuit, SteeringCommand, MAX_MOVING_TARGET_LEAD_S};
 pub use world::{build_influences, AttractionTarget, WorldInfluenceInput};

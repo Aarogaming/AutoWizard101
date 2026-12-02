@@ -201,6 +201,8 @@ pub struct RustJobDeckHost {
     shadow_observer: maelstrom_core::maelstrom_vm::ShadowObserver,
     multi_radix_frame: Box<maelstrom_core::multi_radix_frame::MultiRadixStateFrame>,
     ca_grid: Box<maelstrom_core::multi_radix_frame::CaRefractoryGrid64x64>,
+    aer_tracker: Box<maelstrom_core::delta_vision::AerVisionTracker>,
+    target_tracker: maelstrom_reflex::ByteTrackAssociator,
     card_stack: maelstrom_core::card_stack::StackResolver,
     ternary_som: Box<maelstrom_core::ternary_hdc::OnlineTernarySom>,
     cms_sketch: Box<maelstrom_core::ternary_hdc::CountMinSketch4x256>,
@@ -250,6 +252,8 @@ impl RustJobDeckHost {
                 maelstrom_core::multi_radix_frame::MultiRadixStateFrame::new(),
             ),
             ca_grid: Box::new(maelstrom_core::multi_radix_frame::CaRefractoryGrid64x64::new()),
+            aer_tracker: Box::new(maelstrom_core::delta_vision::AerVisionTracker::default()),
+            target_tracker: maelstrom_reflex::ByteTrackAssociator::default(),
             card_stack: maelstrom_core::card_stack::StackResolver::new(5_000),
             ternary_som: Box::new(maelstrom_core::ternary_hdc::OnlineTernarySom::default()),
             cms_sketch: Box::new(maelstrom_core::ternary_hdc::CountMinSketch4x256::new()),
@@ -315,7 +319,10 @@ impl RustJobDeckHost {
                     "plc-rung-dryrun", "watchdog-escalate",
                     "shadow-record", "evidence-chain-upsert", "evidence-chain-query",
                     "multi-radix-canvas", "ai-utility-adjudicate",
-                    "soak-sandbox-run", "scheduler-pacing-eval", "boss-key-f12", "egress-policy-check"
+                    "soak-sandbox-run", "scheduler-pacing-eval", "boss-key-f12", "egress-policy-check",
+                    "card-stack-step", "hdc-som-classify", "differential-lineage-eval",
+                    "target-track-step",
+                    "mpck-inspect", "mpck-verify", "mpck-diff", "mpck-pack-workspace", "mpck-convert-si"
                 ]
             })
             .to_string(),
@@ -2186,6 +2193,8 @@ impl RustJobDeckHost {
                 self.active_onboard = None;
                 *self.multi_radix_frame = MultiRadixStateFrame::new();
                 *self.ca_grid = maelstrom_core::multi_radix_frame::CaRefractoryGrid64x64::new();
+                *self.aer_tracker = maelstrom_core::delta_vision::AerVisionTracker::default();
+                self.target_tracker.clear();
                 self.card_stack = maelstrom_core::card_stack::StackResolver::new(5_000);
                 self.cycle_breaker.clear();
                 if let Ok(mut ring) = self.audio_ring.lock() {
@@ -2222,6 +2231,7 @@ impl RustJobDeckHost {
             "card-stack-step" => self.handle_card_stack_step(&parsed),
             "hdc-som-classify" => self.handle_hdc_som_classify(&parsed),
             "differential-lineage-eval" => self.handle_differential_lineage_eval(&parsed, now_ms),
+            "target-track-step" => self.handle_target_track_step(&parsed),
             "mpck-inspect"
             | "mpck-verify"
             | "mpck-diff"
@@ -2538,10 +2548,219 @@ impl RustJobDeckHost {
         .to_string()
     }
 
+    #[inline(never)]
+    fn handle_target_track_step(&mut self, parsed: &serde_json::Value) -> String {
+        use maelstrom_reflex::onnx_detector::UiDetectionBox;
+        use maelstrom_reflex::{evaluate_tracking_replay, ByteTrackConfig, TrackingReplaySample};
+
+        if parsed
+            .get("clear")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            self.target_tracker.clear();
+        }
+
+        // Offline occlusion & latency-jitter replay benchmark mode (`PROP-TRACK-01` evidence gate).
+        if let Some(samples_arr) = parsed.get("replay_samples").and_then(|v| v.as_array()) {
+            let target_class = parsed
+                .get("target_class_id")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as usize;
+            let mut samples = Vec::with_capacity(samples_arr.len());
+            for item in samples_arr {
+                let dt_s = item
+                    .get("dt_s")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(1.0 / 60.0);
+                let latency_s = item
+                    .get("capture_to_input_latency_s")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(2.0 / 60.0);
+                let tx = item.get("truth_x").and_then(|v| v.as_f64()).unwrap_or(0.5);
+                let ty = item.get("truth_y").and_then(|v| v.as_f64()).unwrap_or(0.5);
+                let dets = parse_ui_detection_boxes(item.get("detections"));
+                samples.push(TrackingReplaySample {
+                    dt_s,
+                    capture_to_input_latency_s: latency_s,
+                    truth_at_actuation: (tx, ty),
+                    detections: dets,
+                });
+            }
+            let report =
+                evaluate_tracking_replay(&samples, target_class, ByteTrackConfig::default());
+            return serde_json::json!({
+                "ok": true,
+                "mode": "replay_benchmark",
+                "total_frames": report.total_frames,
+                "raw_drop_frames": report.raw_drop_frames,
+                "kalman_drop_frames": report.kalman_drop_frames,
+                "raw_rmse": report.raw_rmse,
+                "kalman_rmse": report.kalman_rmse,
+            })
+            .to_string();
+        }
+
+        let dt_s = parsed
+            .get("dt_s")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(1.0 / 60.0);
+        let lead_s = parsed
+            .get("lead_s")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(2.0 / 60.0);
+        let class_filter = parsed
+            .get("class_filter")
+            .and_then(|v| v.as_u64())
+            .map(|c| c as usize);
+        let dets: Vec<UiDetectionBox> = parse_ui_detection_boxes(parsed.get("detections"));
+        let all_tracks = self.target_tracker.update(&dets, dt_s);
+        let primary = self.target_tracker.primary_target(class_filter).map(|t| {
+            let (lx, ly) = t.lead_position(lead_s);
+            serde_json::json!({
+                "track_id": t.track_id,
+                "class_id": t.class_id,
+                "lifecycle": format!("{:?}", t.lifecycle),
+                "x": t.x,
+                "y": t.y,
+                "vx": t.vx,
+                "vy": t.vy,
+                "lead_x": lx,
+                "lead_y": ly,
+                "confidence": t.confidence,
+                "hits": t.hits,
+                "coast_frames": t.coast_frames,
+            })
+        });
+        serde_json::json!({
+            "ok": true,
+            "active_track_count": all_tracks.len(),
+            "confirmed_or_coasting_count": self.target_tracker.confirmed_or_coasting_targets().len(),
+            "primary_target": primary,
+        })
+        .to_string()
+    }
+
+    #[inline(never)]
+    fn step_closed_loop_organs(
+        &mut self,
+        frame: Option<(&[u8], u32, u32)>,
+        audio_ring_len: usize,
+        now_ms: u64,
+    ) -> serde_json::Value {
+        use maelstrom_core::card_stack::StackObservation;
+        use maelstrom_core::multi_radix_frame::{
+            compute_jump_flood_sdf_64x64, SdfCell, TernaryBitPlane64x64, GRID_CELLS,
+        };
+        use maelstrom_core::ternary_hdc::encode_multimodal_frame;
+
+        let mut aer_plane = Box::new(TernaryBitPlane64x64::new());
+        let aer_stats = frame.map(|(bgra, w, h)| {
+            self.aer_tracker
+                .process_bgra_aer(bgra, w as usize, h as usize, &mut aer_plane)
+        });
+
+        self.ca_grid.step_3x3_ca(&aer_plane);
+        let mut sdf: Box<[SdfCell; GRID_CELLS]> = vec![SdfCell::unseeded(); GRID_CELLS]
+            .into_boxed_slice()
+            .try_into()
+            .unwrap_or_else(|_| Box::new([SdfCell::unseeded(); GRID_CELLS]));
+        let hazard_seeds = compute_jump_flood_sdf_64x64(&self.ca_grid.affordance_plane, &mut sdf);
+
+        let win_sig = self.connected_hwnd.unwrap_or(0);
+        let hv = Box::new(encode_multimodal_frame(
+            win_sig,
+            &self.ca_grid.affordance_plane,
+            audio_ring_len as u64,
+            self.step_counter,
+        ));
+        let som_verdict = self.ternary_som.classify_screen(&hv, 600);
+        let cms_freq = self.cms_sketch.observe(win_sig ^ self.step_counter);
+
+        let _ = self.target_tracker.update(&[], 1.0 / 60.0);
+        let primary_target = self.target_tracker.primary_target(None);
+
+        let aer_events = aer_stats
+            .map(|s| s.pos_events.saturating_add(s.neg_events))
+            .unwrap_or(0);
+        {
+            let mut truth = self.multi_radix_frame.truth_writer();
+            truth.begin_tick(self.step_counter);
+            truth.write_ro_cell(0, 0, u16::from(self.lease.is_some()));
+            truth.write_ro_cell(1, 0, u16::from(self.paused));
+            truth.write_ro_cell(2, 0, u16::from(self.stopped));
+            truth.write_ro_cell(3, 0, aer_events);
+            truth.write_ro_cell(4, 0, u16::from(primary_target.is_some()));
+        }
+        let dirty_ro_cells = self.multi_radix_frame.popcnt_dirty_ro_cells();
+
+        let ro_bits = u64::from(self.lease.is_some())
+            | (u64::from(!self.paused) << 1)
+            | (u64::from(aer_events > 0) << 2)
+            | (u64::from(primary_target.is_some()) << 3);
+        let stack_outcome = if self.card_stack.depth() > 0 {
+            Some(self.card_stack.step_top(StackObservation {
+                ro_truth_bits: ro_bits,
+                observed_anchor_hash: win_sig,
+                postcondition_delta_mask: u64::from(aer_events > 0),
+                delta_proper_ms: 16,
+                human_confirmed: false,
+            }))
+        } else {
+            None
+        };
+
+        let obs_tag = format!("tick-{}", self.step_counter);
+        let mut flipped_rules = Vec::new();
+        flipped_rules.extend(self.diff_lineage.upsert_fact(
+            now_ms,
+            &obs_tag,
+            "tick.aer_events",
+            i32::from(aer_events),
+        ));
+        flipped_rules.extend(self.diff_lineage.upsert_fact(
+            now_ms,
+            &obs_tag,
+            "tick.hazard_seeds",
+            hazard_seeds as i32,
+        ));
+        flipped_rules.extend(self.diff_lineage.upsert_fact(
+            now_ms,
+            &obs_tag,
+            "tick.tracker_active",
+            i32::from(primary_target.is_some()),
+        ));
+
+        serde_json::json!({
+            "aer": aer_stats,
+            "hazard_seeds": hazard_seeds,
+            "som_verdict": som_verdict,
+            "cms_frequency_upper_bound": cms_freq,
+            "dirty_ro_cells": dirty_ro_cells,
+            "primary_target": primary_target.map(|t| {
+                let (lx, ly) = t.lead_position(2.0 / 60.0);
+                serde_json::json!({
+                    "track_id": t.track_id,
+                    "class_id": t.class_id,
+                    "lifecycle": format!("{:?}", t.lifecycle),
+                    "x": t.x,
+                    "y": t.y,
+                    "lead_x": lx,
+                    "lead_y": ly,
+                    "coast_frames": t.coast_frames,
+                })
+            }),
+            "stack_depth": self.card_stack.depth(),
+            "stack_outcome": stack_outcome,
+            "flipped_rules": flipped_rules,
+        })
+    }
+
     /// Executes one bounded host tick:
     /// 1. Enforces pause/stop/LL-hook takeover; if triggered, releases any held OS lease immediately.
     /// 2. Evaluates selected workspace manifest sensors from `frame_override` or live WGC capture.
-    /// 3. Journals the tick in `DurableOperationScheduler`.
+    /// 3. Steps the unified closed-loop perception/HDC/tracker/card-stack/lineage organs.
+    /// 4. Journals the tick in `DurableOperationScheduler`.
     pub fn run_bounded_tick(
         &mut self,
         rois: &std::collections::BTreeMap<String, crate::adapter_sensors::SensorRoiRect>,
@@ -2565,30 +2784,36 @@ impl RustJobDeckHost {
             .to_string();
         }
 
+        #[cfg(windows)]
+        let grabbed_wgc_frame = if frame_override.is_none() {
+            self.wgc_capturer
+                .as_ref()
+                .and_then(|c| c.try_grab_frame().ok().flatten())
+        } else {
+            None
+        };
+
+        let active_frame: Option<(&[u8], u32, u32)> = if let Some(ov) = frame_override {
+            Some(ov)
+        } else {
+            #[cfg(windows)]
+            {
+                grabbed_wgc_frame
+                    .as_ref()
+                    .map(|f| (f.bgra.as_slice(), f.width, f.height))
+            }
+            #[cfg(not(windows))]
+            {
+                None
+            }
+        };
+
         let tick_sensor_report = if let Some(slug) = self.selected_workspace.as_deref() {
             if let Ok(manifest) = self.mcp.read_workspace_manifest(slug) {
-                if let Some((bgra, w, h)) = frame_override {
-                    Some(
-                        self.foveated_sensors
-                            .evaluate_tick(&manifest, rois, bgra, w, h, now_ms),
-                    )
-                } else {
-                    #[cfg(windows)]
-                    {
-                        self.wgc_capturer
-                            .as_ref()
-                            .and_then(|c| c.try_grab_frame().ok().flatten())
-                            .map(|f| {
-                                self.foveated_sensors.evaluate_tick(
-                                    &manifest, rois, &f.bgra, f.width, f.height, now_ms,
-                                )
-                            })
-                    }
-                    #[cfg(not(windows))]
-                    {
-                        None
-                    }
-                }
+                active_frame.map(|(bgra, w, h)| {
+                    self.foveated_sensors
+                        .evaluate_tick(&manifest, rois, bgra, w, h, now_ms)
+                })
             } else {
                 None
             }
@@ -2601,6 +2826,7 @@ impl RustJobDeckHost {
         let op_id = format!("tick-{}", self.step_counter);
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let audio_ring_len = self.audio_ring.lock().map(|g| g.len()).unwrap_or(0);
+        let closed_loop = self.step_closed_loop_organs(active_frame, audio_ring_len, now_ms);
         match self
             .scheduler
             .run_sequential(&op_id, "host.tick", &cancel, now_ms, |_| {
@@ -2620,11 +2846,30 @@ impl RustJobDeckHost {
                     "budget_throttled": r.budget_throttled,
                     "hysteresis_gates": r.hysteresis_gates,
                 })),
+                "closed_loop": closed_loop,
             })
             .to_string(),
             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
         }
     }
+}
+
+fn parse_ui_detection_boxes(
+    raw: Option<&serde_json::Value>,
+) -> Vec<maelstrom_reflex::onnx_detector::UiDetectionBox> {
+    let Some(arr) = raw.and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .map(|d| maelstrom_reflex::onnx_detector::UiDetectionBox {
+            class_id: d.get("class_id").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+            cx: d.get("cx").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+            cy: d.get("cy").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+            width: d.get("width").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+            height: d.get("height").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+            confidence: d.get("confidence").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+        })
+        .collect()
 }
 
 /// Parsed typed summary of a `RustJobDeckHost` `"status"` / `"state"` JSON response (`PROP-RUST-UI-01`).
@@ -3089,8 +3334,27 @@ mod tests {
         let ver_resp = host.handle_command(&ver_req, 244);
         assert!(ver_resp.contains("CapabilityVerified"));
 
+        // PROP-TRACK-01 + closed-loop host-tick stitch: confirm a target track across 2 ticks,
+        // then verify `host-tick` steps AER/CA/SOM/Tracker/CardStack/DiffLineage in one unified pass.
+        let _ = host.handle_command(
+            r#"{"command":"target-track-step","detections":[{"class_id":3,"cx":0.30,"cy":0.40,"width":0.08,"height":0.08,"confidence":0.92}],"dt_s":0.0166}"#,
+            245,
+        );
+        let trk_resp = host.handle_command(
+            r#"{"command":"target-track-step","detections":[{"class_id":3,"cx":0.32,"cy":0.40,"width":0.08,"height":0.08,"confidence":0.88}],"dt_s":0.0166,"lead_s":0.033}"#,
+            246,
+        );
+        assert!(trk_resp.contains("Confirmed") && trk_resp.contains("lead_x"));
+
+        let stitched_tick = host.handle_command(&tick_req, 247);
+        assert!(
+            stitched_tick.contains(r#""closed_loop":"#)
+                && stitched_tick.contains(r#""som_verdict":"#)
+                && stitched_tick.contains(r#""coast_frames":1"#)
+        );
+
         assert!(host
-            .handle_command(r#"{"command":"boss-key-f12"}"#, 245)
+            .handle_command(r#"{"command":"boss-key-f12"}"#, 248)
             .contains("SfwStrict"));
         assert!(host.is_stopped());
     }

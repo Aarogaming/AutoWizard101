@@ -14,6 +14,7 @@ pub mod pane_signature;
 pub mod pane_subscription;
 pub mod reflex_coordinator;
 pub mod replay_ring;
+pub mod target_tracker;
 pub mod template_finder;
 pub mod visual_reflex;
 
@@ -30,6 +31,10 @@ pub use pane_subscription::{
 pub use reflex_coordinator::{ReflexCoordinator, ReflexCoordinatorConfig, ReflexCycleOutput};
 pub use replay_ring::{
     InterventionReason, PolicyTransition, ReplayError, ReplayMetrics, TakeoverReplayRing,
+};
+pub use target_tracker::{
+    evaluate_tracking_replay, ByteTrackAssociator, ByteTrackConfig, KalmanCv2D, TrackLifecycle,
+    TrackedTarget, TrackingReplayReport, TrackingReplaySample,
 };
 pub use visual_reflex::{
     rgb_to_luminance, sample_slice_rgb, CombatUiDetector, CombatVisualState, DialogueVisualState,

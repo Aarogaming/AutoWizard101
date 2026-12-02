@@ -156,7 +156,10 @@ fn planner_and_connectors_fail_closed() {
         grade: EvidenceGrade::Candidate,
         cost: 3.0,
     };
-    assert_eq!(choose_connector(&[candidate.clone()]).unwrap(), Some("c1".into()));
+    assert_eq!(
+        choose_connector(&[candidate.clone()]).unwrap(),
+        Some("c1".into())
+    );
     let repeatable = ConnectorCandidate {
         id: "r1".into(),
         grade: EvidenceGrade::Repeatable,
@@ -174,5 +177,46 @@ fn planner_and_connectors_fail_closed() {
     assert_eq!(
         choose_connector(&[unknown]),
         Err("connector candidate is not qualified")
+    );
+}
+
+#[test]
+fn moving_target_steering_leads_kalman_velocity_and_clamps_corridor() {
+    let pose = Pose2D {
+        x: 0.0,
+        y: 0.0,
+        yaw_rad: 0.0,
+        speed: 0.0,
+    };
+    // Target currently straight ahead at (80, 0) but moving +Y at 200 units/s.
+    let target = MovingTargetState {
+        x: 80.0,
+        y: 0.0,
+        vx: 0.0,
+        vy: 200.0,
+        confidence: 0.90,
+    };
+    let zero_lead = PurePursuit::default()
+        .update_moving_target(pose, target, 0.0, 25.0)
+        .unwrap();
+    assert!(zero_lead.turn.abs() < 1e-6);
+
+    let two_frame_lead = PurePursuit::default()
+        .update_moving_target(pose, target, 0.10, 25.0)
+        .unwrap();
+    assert!(
+        two_frame_lead.turn > 0.15,
+        "2-frame lead must steer left toward predicted +Y intercept, got {}",
+        two_frame_lead.turn
+    );
+    assert!(two_frame_lead.speed <= 24.75);
+
+    let bad = MovingTargetState {
+        confidence: 1.5,
+        ..target
+    };
+    assert_eq!(
+        PurePursuit::default().update_moving_target(pose, bad, 0.05, 25.0),
+        Err("invalid moving target state")
     );
 }
