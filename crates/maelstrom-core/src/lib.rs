@@ -47,6 +47,8 @@ pub mod locomotion_streamer;
 pub mod maelstrom_vm;
 pub mod mimicry;
 pub mod mission;
+pub mod mpck;
+pub mod mpck_si_bridge;
 pub mod multi_radix_frame;
 pub mod negative_contracts;
 pub mod normalized_interaction;

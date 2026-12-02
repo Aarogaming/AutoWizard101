@@ -41,6 +41,8 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
         | "evaluate_function_request"
         | "plc_rung_dryrun"
         | "run_sandbox_soak"
+        | "mpck_pack_workspace"
+        | "mpck_convert_si"
         | "plan_garden_circle"
         | "plan_daily_circuit"
         | "evaluate_combat_turn"
@@ -268,6 +270,32 @@ pub struct DiagnoseWatchdogArgs {
     pub audio_error_cue: bool,
     pub target_still_visible: bool,
     pub frame_latency_spike: bool,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MpckPathArgs {
+    pub path: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MpckDiffArgs {
+    pub left_path: String,
+    pub right_path: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MpckPackWorkspaceArgs {
+    pub slug: String,
+    pub output_path: String,
+    pub decision_records_jsonl_path: Option<String>,
+    pub audit_log_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MpckConvertSiArgs {
+    pub si_path: String,
+    pub output_path: String,
+    pub game_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -882,6 +910,44 @@ impl MaelstromMcpServer {
     )]
     async fn run_sandbox_soak(&self, Parameters(args): Parameters<RunSandboxSoakArgs>) -> String {
         self.run_sandbox_soak_sync(args.total_ticks.unwrap_or(1_000))
+    }
+
+    #[tool(
+        description = "Inspect a Maelstrom Pack Cartridge (.mpck) v1 header, SHA-256 block table, and admission metadata (Observe, zero mutation)"
+    )]
+    async fn mpck_inspect(&self, Parameters(args): Parameters<MpckPathArgs>) -> String {
+        self.mpck_inspect_sync(&args.path)
+    }
+
+    #[tool(
+        description = "Verify a Maelstrom Pack Cartridge (.mpck) across Integrity, Schema, Capability, Replay, and Admission typestates (Observe, report-first)"
+    )]
+    async fn mpck_verify(&self, Parameters(args): Parameters<MpckPathArgs>) -> String {
+        self.mpck_verify_sync(&args.path)
+    }
+
+    #[tool(
+        description = "Diff two Maelstrom Pack Cartridges (.mpck) across all 6 SHA-256 blocks, capabilities, and audit tips (Observe)"
+    )]
+    async fn mpck_diff(&self, Parameters(args): Parameters<MpckDiffArgs>) -> String {
+        self.mpck_diff_sync(&args.left_path, &args.right_path)
+    }
+
+    #[tool(
+        description = "Compile a workspace directory (games/<slug> + optional decision_record.jsonl & audit chain) into a sealed .mpck v1 cartridge (Propose)"
+    )]
+    async fn mpck_pack_workspace(
+        &self,
+        Parameters(args): Parameters<MpckPackWorkspaceArgs>,
+    ) -> String {
+        self.mpck_pack_workspace_sync(&args)
+    }
+
+    #[tool(
+        description = "Convert an Aaroneous SINT v3 (.si) file into a Maelstrom Candidate .mpck cartridge, rejecting v2 and stripping unmeasured self-test flags (Propose)"
+    )]
+    async fn mpck_convert_si(&self, Parameters(args): Parameters<MpckConvertSiArgs>) -> String {
+        self.mpck_convert_si_sync(&args)
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -1508,6 +1574,99 @@ impl MaelstromMcpServer {
             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
         }
     }
+
+    pub fn mpck_inspect_sync(&self, path: &str) -> String {
+        if let Err(denied) = self.authorize_tool("mpck_inspect") {
+            return denied;
+        }
+        match crate::mpck_tools::mpck_inspect_file(std::path::Path::new(path)) {
+            Ok(rep) => serde_json::json!({ "ok": true, "report": rep }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
+    pub fn mpck_verify_sync(&self, path: &str) -> String {
+        if let Err(denied) = self.authorize_tool("mpck_verify") {
+            return denied;
+        }
+        let allowed = vec![
+            String::from("skeleton_read"),
+            String::from("fact_publish"),
+            String::from("propose_only"),
+        ];
+        match crate::mpck_tools::mpck_verify_file(std::path::Path::new(path), &allowed) {
+            Ok(rep) => serde_json::json!({ "ok": true, "report": rep }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
+    pub fn mpck_diff_sync(&self, left_path: &str, right_path: &str) -> String {
+        if let Err(denied) = self.authorize_tool("mpck_diff") {
+            return denied;
+        }
+        match crate::mpck_tools::mpck_diff_files(
+            std::path::Path::new(left_path),
+            std::path::Path::new(right_path),
+        ) {
+            Ok(rep) => serde_json::json!({ "ok": true, "report": rep }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
+    pub fn mpck_pack_workspace_sync(&self, args: &MpckPackWorkspaceArgs) -> String {
+        if let Err(denied) = self.authorize_tool("mpck_pack_workspace") {
+            return denied;
+        }
+        let Some(ref games_dir) = self.games_dir else {
+            return serde_json::json!({ "ok": false, "error": "games_dir not bound" }).to_string();
+        };
+        let spec = crate::mpck_tools::WorkspaceMpckCompileSpec {
+            pack_id: format!("{}-cartridge", args.slug),
+            decision_records_jsonl_path: args.decision_records_jsonl_path.clone(),
+            audit_log_path: args.audit_log_path.clone(),
+            ..Default::default()
+        };
+        match crate::mpck_tools::compile_workspace_to_mpck_file(
+            games_dir,
+            &args.slug,
+            &spec,
+            std::path::Path::new(&args.output_path),
+        ) {
+            Ok(rep) => serde_json::json!({ "ok": true, "report": rep }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
+    pub fn mpck_convert_si_sync(&self, args: &MpckConvertSiArgs) -> String {
+        if let Err(denied) = self.authorize_tool("mpck_convert_si") {
+            return denied;
+        }
+        let game_id = args.game_id.as_deref().unwrap_or("dodge");
+        let pol = maelstrom_core::mpck_si_bridge::SiConversionPolicy {
+            pack_id: format!("{game_id}-si-v3"),
+            game_id: game_id.to_string(),
+            pack_revision: String::from("0.1.0-si-conv"),
+            archetype: String::from("3d-action"),
+            external_weights_rel_path: format!("sidecars/{game_id}.si_b1"),
+            weights_license_spdx: String::from("Apache-2.0"),
+            requested_capabilities: vec![String::from("skeleton_read")],
+            host_granted_capabilities: vec![
+                String::from("skeleton_read"),
+                String::from("fact_publish"),
+                String::from("propose_only"),
+            ],
+            keep_out_semantics: vec![String::from("volume_change")],
+            created_at_utc: String::from("2026-12-01T00:00:00Z"),
+        };
+        match crate::mpck_tools::mpck_convert_si_file(
+            std::path::Path::new(&args.si_path),
+            std::path::Path::new(&args.output_path),
+            &pol,
+        ) {
+            Ok(rep) => serde_json::json!({ "ok": true, "report": rep }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
 }
 
 #[tool_handler]
@@ -1555,7 +1714,18 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 37);
+        assert_eq!(server.tool_router.list_all().len(), 42);
+
+        let mpck_out = tmp.path().join("minecraft.mpck");
+        let pack_resp = server.mpck_pack_workspace_sync(&MpckPackWorkspaceArgs {
+            slug: "minecraft".into(),
+            output_path: mpck_out.to_string_lossy().into_owned(),
+            decision_records_jsonl_path: None,
+            audit_log_path: None,
+        });
+        assert!(pack_resp.contains("\"ok\":true") && pack_resp.contains("minecraft-cartridge"));
+        let ver_resp = server.mpck_verify_sync(&mpck_out.to_string_lossy());
+        assert!(ver_resp.contains("\"ok\":true") && ver_resp.contains("CapabilityVerified"));
 
         let soak_resp = server.run_sandbox_soak_sync(200);
         assert!(soak_resp.contains("\"ok\":true") && soak_resp.contains("panic_release_verified"));
@@ -1659,20 +1829,20 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 37);
+        assert_eq!(catalog.len(), 42);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            20
+            23
         );
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
                 .count(),
-            16
+            18
         );
         assert_eq!(
             catalog

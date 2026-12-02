@@ -2222,7 +2222,111 @@ impl RustJobDeckHost {
             "card-stack-step" => self.handle_card_stack_step(&parsed),
             "hdc-som-classify" => self.handle_hdc_som_classify(&parsed),
             "differential-lineage-eval" => self.handle_differential_lineage_eval(&parsed, now_ms),
+            "mpck-inspect"
+            | "mpck-verify"
+            | "mpck-diff"
+            | "mpck-pack-workspace"
+            | "mpck-convert-si" => self.handle_mpck_command(&cmd, &parsed),
             _ => route_deck_command(request_json),
+        }
+    }
+
+    #[inline(never)]
+    fn handle_mpck_command(&self, cmd: &str, parsed: &serde_json::Value) -> String {
+        let default_caps = vec![
+            String::from("skeleton_read"),
+            String::from("fact_publish"),
+            String::from("propose_only"),
+        ];
+        match cmd {
+            "mpck-inspect" => {
+                let p = parsed.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                match crate::mpck_tools::mpck_inspect_file(Path::new(p)) {
+                    Ok(rep) => serde_json::json!({ "ok": true, "report": rep }).to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "mpck-verify" => {
+                let p = parsed.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                match crate::mpck_tools::mpck_verify_file(Path::new(p), &default_caps) {
+                    Ok(rep) => serde_json::json!({ "ok": true, "report": rep }).to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "mpck-diff" => {
+                let a = parsed
+                    .get("left_path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let b = parsed
+                    .get("right_path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                match crate::mpck_tools::mpck_diff_files(Path::new(a), Path::new(b)) {
+                    Ok(rep) => serde_json::json!({ "ok": true, "report": rep }).to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "mpck-pack-workspace" => {
+                let slug = parsed
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .or(self.selected_workspace.as_deref())
+                    .unwrap_or("minecraft");
+                let out_path = parsed
+                    .get("output_path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let Some(games_dir) = self.mcp.games_dir() else {
+                    return serde_json::json!({ "ok": false, "error": "games_dir not bound" })
+                        .to_string();
+                };
+                let spec = crate::mpck_tools::WorkspaceMpckCompileSpec {
+                    pack_id: format!("{slug}-cartridge"),
+                    ..Default::default()
+                };
+                match crate::mpck_tools::compile_workspace_to_mpck_file(
+                    games_dir,
+                    slug,
+                    &spec,
+                    Path::new(out_path),
+                ) {
+                    Ok(rep) => serde_json::json!({ "ok": true, "report": rep }).to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "mpck-convert-si" => {
+                let si_path = parsed.get("si_path").and_then(|v| v.as_str()).unwrap_or("");
+                let out_path = parsed
+                    .get("output_path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let game_id = parsed
+                    .get("game_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("dodge");
+                let pol = maelstrom_core::mpck_si_bridge::SiConversionPolicy {
+                    pack_id: format!("{game_id}-si-v3"),
+                    game_id: game_id.to_string(),
+                    pack_revision: String::from("0.1.0-si-conv"),
+                    archetype: String::from("3d-action"),
+                    external_weights_rel_path: format!("sidecars/{game_id}.si_b1"),
+                    weights_license_spdx: String::from("Apache-2.0"),
+                    requested_capabilities: vec![String::from("skeleton_read")],
+                    host_granted_capabilities: default_caps,
+                    keep_out_semantics: vec![String::from("volume_change")],
+                    created_at_utc: String::from("2026-12-01T00:00:00Z"),
+                };
+                match crate::mpck_tools::mpck_convert_si_file(
+                    Path::new(si_path),
+                    Path::new(out_path),
+                    &pol,
+                ) {
+                    Ok(rep) => serde_json::json!({ "ok": true, "report": rep }).to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            _ => serde_json::json!({ "ok": false, "error": "unknown-mpck-cmd" }).to_string(),
         }
     }
 
@@ -2968,8 +3072,25 @@ mod tests {
                 && diff_resp.contains(r#""newly_disabled_rules":["r.mana"]"#)
         );
 
+        let mpck_out = tmp.path().join("minecraft.mpck");
+        let pack_req = serde_json::json!({
+            "command": "mpck-pack-workspace",
+            "slug": "minecraft",
+            "output_path": mpck_out.to_string_lossy(),
+        })
+        .to_string();
+        let pack_resp = host.handle_command(&pack_req, 243);
+        assert!(pack_resp.contains(r#""ok":true"#) && pack_resp.contains("minecraft-cartridge"));
+        let ver_req = serde_json::json!({
+            "command": "mpck-verify",
+            "path": mpck_out.to_string_lossy(),
+        })
+        .to_string();
+        let ver_resp = host.handle_command(&ver_req, 244);
+        assert!(ver_resp.contains("CapabilityVerified"));
+
         assert!(host
-            .handle_command(r#"{"command":"boss-key-f12"}"#, 243)
+            .handle_command(r#"{"command":"boss-key-f12"}"#, 245)
             .contains("SfwStrict"));
         assert!(host.is_stopped());
     }

@@ -183,6 +183,8 @@ pub struct StudioShellState {
     pub pipe_name: String,
     pub last_pipe_response: Option<String>,
     pub install_dir_input: String,
+    pub mpck_path_input: String,
+    pub mpck_status_line: Option<String>,
 }
 
 impl Default for StudioShellState {
@@ -217,6 +219,11 @@ impl Default for StudioShellState {
                     label: "Emergency Stop / Release Lease".into(),
                     shortcut: Some("F12".into()),
                 },
+                StudioCommand {
+                    id: "mpck.verify".into(),
+                    label: "Verify & Inspect MPCK Cartridge (.mpck)".into(),
+                    shortcut: Some("Ctrl+Shift+M".into()),
+                },
             ],
             input_roll: Vec::new(),
             selected_frame: 0,
@@ -227,6 +234,8 @@ impl Default for StudioShellState {
             pipe_name: String::new(),
             last_pipe_response: None,
             install_dir_input: "dist/maelstrom-user".to_string(),
+            mpck_path_input: "dist/minecraft.mpck".to_string(),
+            mpck_status_line: None,
         }
     }
 }
@@ -774,6 +783,47 @@ impl StudioShellState {
                 self.dispatch_pipe_action(r#"{"command":"multi-radix-canvas","patch_px":16}"#);
             }
         });
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("MPCK Cartridge (.mpck):");
+            ui.text_edit_singleline(&mut self.mpck_path_input);
+            if ui.button("Verify .mpck").clicked() {
+                let allowed = vec![
+                    String::from("skeleton_read"),
+                    String::from("fact_publish"),
+                    String::from("propose_only"),
+                ];
+                self.mpck_status_line = Some(
+                    match maelstrom_platform::mpck_tools::mpck_verify_file(
+                        std::path::Path::new(&self.mpck_path_input),
+                        &allowed,
+                    ) {
+                        Ok(rep) => format!(
+                            "OK {}@{} stage={} blocks={}",
+                            rep.inspection.pack_id,
+                            rep.inspection.pack_revision,
+                            rep.highest_stage_reached,
+                            rep.inspection.blocks.len()
+                        ),
+                        Err(e) => format!("ERR: {e}"),
+                    },
+                );
+            }
+            if ui.button("Pack Workspace .mpck (Pipe)").clicked() {
+                let slug = self.active_workspace.as_deref().unwrap_or("minecraft");
+                let escaped_out = self
+                    .mpck_path_input
+                    .replace('\\', "\\\\")
+                    .replace('"', "\\\"");
+                let cmd = format!(
+                    r#"{{"command":"mpck-pack-workspace","slug":"{slug}","output_path":"{escaped_out}"}}"#
+                );
+                self.dispatch_pipe_action(&cmd);
+            }
+        });
+        if let Some(ref st) = self.mpck_status_line {
+            ui.label(st);
+        }
     }
 }
 
@@ -791,6 +841,11 @@ mod tests {
         let hits = shell.filtered_commands();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, "mode.shadow");
+
+        shell.command_query = "mpck".into();
+        let mpck_hits = shell.filtered_commands();
+        assert_eq!(mpck_hits.len(), 1);
+        assert_eq!(mpck_hits[0].id, "mpck.verify");
 
         shell.push_input_roll(InputRollEntry {
             frame_index: 42,

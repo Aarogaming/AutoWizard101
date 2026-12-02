@@ -69,6 +69,8 @@ OPTIONS:
                                Generate Candidate-only skeleton patch JSON from a demo trace (never edits manifest).
     --onboard --slug <ID> [--hwnd <H>] [--process <NAME>] [--mode Observe|Play] [--profile dry_run|guarded_impl|promotion_wave] [--record <PATH>] [--games-dir <DIR>] [--data-dir <DIR>]
                                Execute self-contained AttachPacket onboarding chain with cleanup verification.
+    --mpck <inspect|verify|diff|replay|admit|pack|convert-si> ...
+                               Report-first Maelstrom Pack Cartridge (.mpck) inspector, verifier, compiler & .si v3 converter.
     --help                     Print this help message.
 
 EXAMPLES:
@@ -311,7 +313,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         };
         let mode_str = get_flag("--mode").unwrap_or_else(|| "Observe".to_string());
         let profile_str = get_flag("--profile").unwrap_or_else(|| "dry_run".to_string());
-        if let Err(e) = maelstrom_core::onboard_packet::OnboardPermissionMode::parse_str(&mode_str) {
+        if let Err(e) = maelstrom_core::onboard_packet::OnboardPermissionMode::parse_str(&mode_str)
+        {
             eprintln!("ERROR: {e}");
             std::process::exit(2);
         }
@@ -329,8 +332,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::env::temp_dir().join("maelstrom-onboard-session"));
 
-        let mut host =
-            maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(&data_dir, games_dir, None, 0)?;
+        let mut host = maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(
+            &data_dir, games_dir, None, 0,
+        )?;
         let start_req = serde_json::json!({
             "command": "onboard-start",
             "slug": slug,
@@ -376,12 +380,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .ok_or("Missing data root directory for --serve-pipe-once")?,
         );
         let pipe = maelstrom_platform::deck_pipe_server::pipe_name_for_root(dir);
-        let mut host = maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(
-            dir,
-            None,
-            None,
-            0,
-        )?;
+        let mut host =
+            maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, None, None, 0)?;
         println!("deck_pipe_server: listening on {pipe}");
         maelstrom_platform::deck_pipe_server::serve_single_named_pipe_request(&pipe, |req| {
             host.handle_command(req, 0)
@@ -419,11 +419,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             None
         };
         println!("deck_pipe_server: persistent host listening on {pipe}");
-        let serve_res =
-            maelstrom_platform::deck_pipe_server::serve_named_pipe_loop(&pipe, stop_file, &mut host);
-        let cleanup_act = maelstrom_platform::safe_input_actuator::FailSafeInputActuator::new_native(
-            maelstrom_platform::safe_input_actuator::SafeActuatorConfig::default(),
+        let serve_res = maelstrom_platform::deck_pipe_server::serve_named_pipe_loop(
+            &pipe, stop_file, &mut host,
         );
+        let cleanup_act =
+            maelstrom_platform::safe_input_actuator::FailSafeInputActuator::new_native(
+                maelstrom_platform::safe_input_actuator::SafeActuatorConfig::default(),
+            );
         let _cleanup = cleanup_act.verify_os_cleanup(&[]);
         serve_res?;
         return Ok(());
@@ -496,7 +498,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         };
         #[cfg(not(windows))]
         let _ = with_ll_hooks;
-        let f12_guard = maelstrom_platform::focus_supervisor::HardStopHotkeyGuard::register(1, 0, 0x7B).ok();
+        let f12_guard =
+            maelstrom_platform::focus_supervisor::HardStopHotkeyGuard::register(1, 0, 0x7B).ok();
         let rois = std::collections::BTreeMap::new();
         for i in 0..ticks {
             let now_ms = (i + 1) * tick_ms;
@@ -512,9 +515,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             std::thread::sleep(std::time::Duration::from_millis(tick_ms));
         }
-        let cleanup_act = maelstrom_platform::safe_input_actuator::FailSafeInputActuator::new_native(
-            maelstrom_platform::safe_input_actuator::SafeActuatorConfig::default(),
-        );
+        let cleanup_act =
+            maelstrom_platform::safe_input_actuator::FailSafeInputActuator::new_native(
+                maelstrom_platform::safe_input_actuator::SafeActuatorConfig::default(),
+            );
         cleanup_act
             .verify_os_cleanup(&[])
             .map_err(|e| format!("cleanup verification failed: {e:?}"))?;
@@ -526,8 +530,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             args.get(position + 1)
                 .ok_or("Missing target directory for --install-user")?,
         );
-        let self_exe = std::env::current_exe()
-            .map_err(|e| format!("resolve current_exe: {e}"))?;
+        let self_exe = std::env::current_exe().map_err(|e| format!("resolve current_exe: {e}"))?;
         let mut owned_sources: Vec<(std::path::PathBuf, String)> =
             vec![(self_exe.clone(), "bin/maelstrom-runner.exe".to_string())];
         if let Some(exe_dir) = self_exe.parent() {
@@ -612,12 +615,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|e| format!("read manifest for '{slug}': {e}"))?;
         let manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(&raw)
             .map_err(|e| format!("parse manifest: {e:?}"))?;
-        let mock = std::sync::Arc::new(maelstrom_platform::safe_input_actuator::MockRawBackend::default());
-        let actuator = maelstrom_platform::safe_input_actuator::FailSafeInputActuator::new_with_backend(
-            mock,
-            maelstrom_platform::safe_input_actuator::SafeActuatorConfig::default(),
-        );
-        let lease = maelstrom_core::capability_token::InputLeaseToken::acquire(1, "leaf-dry-run", 0, 5_000);
+        let mock =
+            std::sync::Arc::new(maelstrom_platform::safe_input_actuator::MockRawBackend::default());
+        let actuator =
+            maelstrom_platform::safe_input_actuator::FailSafeInputActuator::new_with_backend(
+                mock,
+                maelstrom_platform::safe_input_actuator::SafeActuatorConfig::default(),
+            );
+        let lease =
+            maelstrom_core::capability_token::InputLeaseToken::acquire(1, "leaf-dry-run", 0, 5_000);
         let ll = maelstrom_platform::ll_input_hooks::LlHookSharedState::new(0);
         let receipt = maelstrom_platform::leaf_executor::execute_leaf_intent(
             &manifest,
@@ -659,6 +665,147 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    if let Some(position) = args.iter().position(|a| a == "--mpck") {
+        let sub = args
+            .get(position + 1)
+            .ok_or(
+                "Missing subcommand for --mpck (inspect|verify|diff|replay|admit|pack|convert-si)",
+            )?
+            .as_str();
+        let default_caps = vec![
+            String::from("skeleton_read"),
+            String::from("fact_publish"),
+            String::from("propose_only"),
+        ];
+        match sub {
+            "inspect" => {
+                let p = Path::new(
+                    args.get(position + 2)
+                        .ok_or("Missing <path> for --mpck inspect")?,
+                );
+                let rep = maelstrom_platform::mpck_tools::mpck_inspect_file(p)?;
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            }
+            "verify" => {
+                let p = Path::new(
+                    args.get(position + 2)
+                        .ok_or("Missing <path> for --mpck verify")?,
+                );
+                let rep = maelstrom_platform::mpck_tools::mpck_verify_file(p, &default_caps)?;
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            }
+            "diff" => {
+                let a = Path::new(
+                    args.get(position + 2)
+                        .ok_or("Missing <left> for --mpck diff")?,
+                );
+                let b = Path::new(
+                    args.get(position + 3)
+                        .ok_or("Missing <right> for --mpck diff")?,
+                );
+                let rep = maelstrom_platform::mpck_tools::mpck_diff_files(a, b)?;
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            }
+            "replay" => {
+                let p = Path::new(
+                    args.get(position + 2)
+                        .ok_or("Missing <path> for --mpck replay")?,
+                );
+                let rep = maelstrom_platform::mpck_tools::mpck_replay_gate_file(
+                    p,
+                    &default_caps,
+                    None,
+                    None,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            }
+            "admit" => {
+                let inp = Path::new(
+                    args.get(position + 2)
+                        .ok_or("Missing <in> for --mpck admit")?,
+                );
+                let outp = Path::new(
+                    args.get(position + 3)
+                        .ok_or("Missing <out> for --mpck admit")?,
+                );
+                let reviewer = args
+                    .iter()
+                    .position(|a| a == "--reviewer")
+                    .and_then(|idx| args.get(idx + 1))
+                    .map(String::as_str)
+                    .unwrap_or("coordinator");
+                let review_sha = args
+                    .iter()
+                    .position(|a| a == "--review")
+                    .and_then(|idx| args.get(idx + 1))
+                    .ok_or("Missing --review <64-hex-sha256> for --mpck admit")?;
+                let rep = maelstrom_platform::mpck_tools::mpck_admit_file(
+                    inp,
+                    outp,
+                    reviewer,
+                    review_sha,
+                    "2026-12-01T00:00:00Z",
+                    "CLI explicit human admission",
+                    &default_caps,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            }
+            "pack" => {
+                let games_dir = Path::new(
+                    args.get(position + 2)
+                        .ok_or("Missing <games_dir> for --mpck pack")?,
+                );
+                let slug = args
+                    .get(position + 3)
+                    .ok_or("Missing <slug> for --mpck pack")?;
+                let outp = Path::new(
+                    args.get(position + 4)
+                        .ok_or("Missing <out.mpck> for --mpck pack")?,
+                );
+                let spec = maelstrom_platform::mpck_tools::WorkspaceMpckCompileSpec {
+                    pack_id: format!("{slug}-cartridge"),
+                    ..Default::default()
+                };
+                let rep = maelstrom_platform::mpck_tools::compile_workspace_to_mpck_file(
+                    games_dir, slug, &spec, outp,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            }
+            "convert-si" => {
+                let si_p = Path::new(
+                    args.get(position + 2)
+                        .ok_or("Missing <in.si> for --mpck convert-si")?,
+                );
+                let outp = Path::new(
+                    args.get(position + 3)
+                        .ok_or("Missing <out.mpck> for --mpck convert-si")?,
+                );
+                let slug = args
+                    .iter()
+                    .position(|a| a == "--game")
+                    .and_then(|idx| args.get(idx + 1))
+                    .map(String::as_str)
+                    .unwrap_or("dodge");
+                let pol = maelstrom_core::mpck_si_bridge::SiConversionPolicy {
+                    pack_id: format!("{slug}-si-v3"),
+                    game_id: slug.to_string(),
+                    pack_revision: String::from("0.1.0-si-conv"),
+                    archetype: String::from("3d-action"),
+                    external_weights_rel_path: format!("sidecars/{slug}.si_b1"),
+                    weights_license_spdx: String::from("Apache-2.0"),
+                    requested_capabilities: vec![String::from("skeleton_read")],
+                    host_granted_capabilities: default_caps,
+                    keep_out_semantics: vec![String::from("volume_change")],
+                    created_at_utc: String::from("2026-12-01T00:00:00Z"),
+                };
+                let rep = maelstrom_platform::mpck_tools::mpck_convert_si_file(si_p, outp, &pol)?;
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            }
+            other => return Err(format!("Unknown --mpck subcommand '{other}'").into()),
+        }
+        return Ok(());
+    }
+
     if let Some(position) = args.iter().position(|a| a == "--snapshot-file") {
         let snapshot = Path::new(
             args.get(position + 1)
@@ -670,7 +817,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|index| args.get(index + 1))
             .map(Path::new)
             .unwrap_or_else(|| snapshot.parent().unwrap_or_else(|| Path::new(".")));
-        let telemetry = maelstrom_platform::host_telemetry::from_snapshot_file(host_root, snapshot)?;
+        let telemetry =
+            maelstrom_platform::host_telemetry::from_snapshot_file(host_root, snapshot)?;
         println!("host telemetry: {telemetry:?}");
         return Ok(());
     }
@@ -824,7 +972,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if !repl_mode {
             runner.start(0.0);
         }
-        run_runner_session(&mut runner, repl_mode, combat_farm, max_ticks, tick_ms, true)?;
+        run_runner_session(
+            &mut runner,
+            repl_mode,
+            combat_farm,
+            max_ticks,
+            tick_ms,
+            true,
+        )?;
         println!(
             "[MaelstromRunner] Dry-run complete. Actuator clean: {}",
             actuator.is_clean()
@@ -886,7 +1041,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        run_runner_session(&mut runner, repl_mode, combat_farm, max_ticks, tick_ms, false)?;
+        run_runner_session(
+            &mut runner,
+            repl_mode,
+            combat_farm,
+            max_ticks,
+            tick_ms,
+            false,
+        )?;
         println!("[MaelstromRunner] Execution finished.");
         Ok(())
     }
