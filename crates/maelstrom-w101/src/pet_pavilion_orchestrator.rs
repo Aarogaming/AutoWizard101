@@ -114,6 +114,76 @@ impl PetSnack {
             quantity: 1,
         }
     }
+}
+
+/// Dance arrow keybinding entry for externalized `pet_and_chest_catalog.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DanceArrowBinding {
+    pub arrow: DanceArrow,
+    pub vk_code: u32,
+}
+
+/// Snack affinity XP bonus entry for externalized `pet_and_chest_catalog.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnackAffinityBonus {
+    pub affinity: SnackAffinity,
+    pub bonus_xp: u32,
+}
+
+/// Externalizable W101 Pet Pavilion & Silver Chest policy catalog (`games/w101/pet_and_chest_catalog.json`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PetAndChestCatalogPack {
+    pub schema_version: u32,
+    pub workspace_id: String,
+    pub dance_arrows: Vec<DanceArrowBinding>,
+    pub affinity_bonuses: Vec<SnackAffinityBonus>,
+    pub silver_chest_policy: crate::minigame_domain::SilverChestPolicy,
+}
+
+impl PetAndChestCatalogPack {
+    /// Builds the canonical W101 Pet Pavilion & Silver Chest catalog from static defaults.
+    pub fn w101_default() -> Self {
+        Self {
+            schema_version: 1,
+            workspace_id: String::from("w101"),
+            dance_arrows: vec![
+                DanceArrowBinding {
+                    arrow: DanceArrow::Up,
+                    vk_code: DanceArrow::Up.key_code(),
+                },
+                DanceArrowBinding {
+                    arrow: DanceArrow::Down,
+                    vk_code: DanceArrow::Down.key_code(),
+                },
+                DanceArrowBinding {
+                    arrow: DanceArrow::Left,
+                    vk_code: DanceArrow::Left.key_code(),
+                },
+                DanceArrowBinding {
+                    arrow: DanceArrow::Right,
+                    vk_code: DanceArrow::Right.key_code(),
+                },
+            ],
+            affinity_bonuses: vec![
+                SnackAffinityBonus {
+                    affinity: SnackAffinity::Loved,
+                    bonus_xp: SnackAffinity::Loved.bonus_xp(),
+                },
+                SnackAffinityBonus {
+                    affinity: SnackAffinity::Liked,
+                    bonus_xp: SnackAffinity::Liked.bonus_xp(),
+                },
+                SnackAffinityBonus {
+                    affinity: SnackAffinity::Indifferent,
+                    bonus_xp: SnackAffinity::Indifferent.bonus_xp(),
+                },
+            ],
+            silver_chest_policy: crate::minigame_domain::SilverChestPolicy::default(),
+        }
+    }
+}
+
+impl PetSnack {
 
     pub fn with_boost(mut self, stat: PetStatType, amount: u32) -> Self {
         self.stat_boosts.push((stat, amount));

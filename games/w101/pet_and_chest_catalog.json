@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "workspace_id": "w101",
+  "dance_arrows": [
+    {
+      "arrow": "Up",
+      "vk_code": 38
+    },
+    {
+      "arrow": "Down",
+      "vk_code": 40
+    },
+    {
+      "arrow": "Left",
+      "vk_code": 37
+    },
+    {
+      "arrow": "Right",
+      "vk_code": 39
+    }
+  ],
+  "affinity_bonuses": [
+    {
+      "affinity": "Loved",
+      "bonus_xp": 2
+    },
+    {
+      "affinity": "Liked",
+      "bonus_xp": 1
+    },
+    {
+      "affinity": "Indifferent",
+      "bonus_xp": 0
+    }
+  ],
+  "silver_chest_policy": {
+    "max_retries": 2,
+    "current_attempts": 0,
+    "cooldown_ttl_seconds": 300
+  }
+}

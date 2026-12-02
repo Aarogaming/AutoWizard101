@@ -530,6 +530,24 @@ impl StudioShellState {
         Ok(count)
     }
 
+    /// Dynamically loads workspace knowledge packs (`world_topology`, `combat_knowledge`,
+    /// `quest_anchors`, `activity_catalog`, `fishing_catalog`, `pet_and_chest_catalog`) over the
+    /// `RustJobDeckHost` named pipe without any compile-time game crate dependency.
+    pub fn load_workspace_knowledge_over_pipe(
+        &mut self,
+        pipe_name: &str,
+        game_id: &str,
+        workspace_dir: &str,
+    ) -> Result<String, String> {
+        let escaped_dir = workspace_dir.replace('\\', "\\\\").replace('"', "\\\"");
+        let req = format!(
+            r#"{{"command":"data-load-workspace-knowledge","game_id":"{game_id}","workspace_dir":"{escaped_dir}"}}"#
+        );
+        let resp = Self::send_pipe_command(pipe_name, &req)?;
+        self.last_pipe_response = Some(resp.clone());
+        Ok(resp)
+    }
+
     pub fn apply_preset(&mut self, preset: WorkloadPreset) {
         self.preset = preset;
         let (lat, det, nov) = preset.defaults();
@@ -1579,6 +1597,67 @@ mod tests {
             shell.episode_timeline.selected_episode_id.as_deref(),
             Some("ep_studio_e2e")
         );
+        handle.join().unwrap().expect("server ok");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn studio_shell_loads_w101_knowledge_packs_dynamically_over_named_pipe() {
+        use maelstrom_platform::deck_pipe_server::{
+            serve_single_named_pipe_request, RustJobDeckHost,
+        };
+        use std::thread;
+
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo root");
+        let w101_dir = repo_root.join("games").join("w101");
+
+        let tmp = std::env::temp_dir().join(format!(
+            "maelstrom-ide-knowledge-pipe-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&tmp);
+        let pipe = format!(r"\\.\pipe\maelstrom-ide-kn-{}", std::process::id());
+        let server_pipe = pipe.clone();
+        let server_dir = tmp.clone();
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let handle = thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || {
+                let mut host =
+                    RustJobDeckHost::open(&server_dir, None, None, 10).expect("open host");
+                let _ = ready_tx.send(());
+                serve_single_named_pipe_request(&server_pipe, |req| host.handle_command(req, 13))
+            })
+            .expect("spawn server");
+        ready_rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("kn pipe server ready");
+
+        let mut shell = StudioShellState::default();
+        let mut resp = Err("not connected".to_string());
+        for _ in 0..100 {
+            resp = shell.load_workspace_knowledge_over_pipe(
+                &pipe,
+                "w101",
+                &w101_dir.to_string_lossy(),
+            );
+            if resp.is_ok() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let body = resp.expect("knowledge load response");
+        assert!(body.contains(r#""ok":true"#), "body={body}");
+        assert!(body.contains(r#""loaded_world_topology":true"#));
+        assert!(body.contains(r#""loaded_combat_knowledge":true"#));
+        assert!(body.contains(r#""loaded_quest_anchors":true"#));
+        assert!(body.contains(r#""loaded_activity_catalog":true"#));
         handle.join().unwrap().expect("server ok");
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -326,6 +326,7 @@ pub fn compile_workspace_to_mpck_file(
         "quest_anchors.json",
         "activity_catalog.json",
         "fishing_catalog.json",
+        "pet_and_chest_catalog.json",
     ] {
         let p = ws_dir.join(table_file);
         if let Ok(bytes) = fs::read(&p) {
@@ -943,6 +944,16 @@ pub fn export_w101_default_domain_tables(w101_dir: &Path) -> Result<(usize, usiz
     )
     .map_err(|e| format!("write fishing_catalog.json: {e}"))?;
 
+    let pet_chest =
+        maelstrom_w101::pet_pavilion_orchestrator::PetAndChestCatalogPack::w101_default();
+    let pet_chest_json = serde_json::to_string_pretty(&pet_chest)
+        .map_err(|e| format!("serialize PetAndChestCatalogPack: {e}"))?;
+    fs::write(
+        w101_dir.join("pet_and_chest_catalog.json"),
+        pet_chest_json.as_bytes(),
+    )
+    .map_err(|e| format!("write pet_and_chest_catalog.json: {e}"))?;
+
     Ok((combat_json.len(), topo_json.len()))
 }
 
@@ -1227,6 +1238,9 @@ mod tests {
         assert!(routines
             .data_table_digests
             .contains_key("fishing_catalog.json"));
+        assert!(routines
+            .data_table_digests
+            .contains_key("pet_and_chest_catalog.json"));
 
         // Round-trip parity check: externalized JSON tables must match Rust defaults exactly.
         #[cfg(feature = "w101-builtin")]
@@ -1284,6 +1298,16 @@ mod tests {
             assert_eq!(
                 fishing_parsed,
                 maelstrom_w101::fishing_domain::FishingCatalogPack::w101_default()
+            );
+
+            let pet_raw =
+                fs::read_to_string(games_dir.join("w101").join("pet_and_chest_catalog.json"))
+                    .expect("read pet_and_chest_catalog.json");
+            let pet_parsed: maelstrom_w101::pet_pavilion_orchestrator::PetAndChestCatalogPack =
+                serde_json::from_str(&pet_raw).expect("parse pet_and_chest_catalog.json");
+            assert_eq!(
+                pet_parsed,
+                maelstrom_w101::pet_pavilion_orchestrator::PetAndChestCatalogPack::w101_default()
             );
         }
     }
