@@ -955,8 +955,31 @@ fn idle_dodge_hits(world_ticks: u32, life_seed: impl Fn(u32) -> u64) -> u32 {
 mod tests {
     use super::*;
 
+    /// Set in the child process that performs the measured soak run.
+    const SOAK_CHILD_ENV: &str = "MAELSTROM_SOAK_ISOLATED_CHILD";
+    const SOAK_TEST_PATH: &str = "soak_harness::tests::sandbox_soak_verifies_panic_key_release_gremlin_recovery_audit_chain_and_flat_handles";
+
     #[test]
     fn sandbox_soak_verifies_panic_key_release_gremlin_recovery_audit_chain_and_flat_handles() {
+        // The RSS and GDI/USER deltas are process-wide, and other tests in this binary run in
+        // parallel threads. In the gate's three-package run they pushed the working-set delta to
+        // 21.6 MB, over the 16 MiB cap, with no leak in the soak itself (2026-12-02). So the parent
+        // re-runs only this test in a child process and requires that it actually ran and passed.
+        if std::env::var_os(SOAK_CHILD_ENV).is_none() {
+            let exe = std::env::current_exe().expect("test binary path");
+            let out = std::process::Command::new(exe)
+                .args([SOAK_TEST_PATH, "--exact", "--test-threads=1", "--nocapture"])
+                .env(SOAK_CHILD_ENV, "1")
+                .output()
+                .expect("spawn isolated soak child");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && stdout.contains("1 passed"),
+                "isolated soak child failed or did not run:\n{stdout}\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        }
         let tmp = tempfile::tempdir().expect("tempdir");
         let log_path = tmp.path().join("soak.audit.jsonl");
 
