@@ -40,9 +40,11 @@ use crate::bazaar_and_crafting_orchestrator::{
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::InputEvent;
 
-/// Qualified plant growth-stage timings and like boosts sourced from `plant-facts.json`.
+/// Plant growth-stage timings, like boosts and cast order from the legacy gardening bot's
+/// configuration, kept equal to `ProjectMaelstrom.Tests/TestData/Gardening/plant-facts.json` by
+/// `tests/catalog_provenance_tests.rs`. These are the teacher's settings, not qualified facts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct QualifiedPlantFact {
+pub struct LegacyPlantFact {
     pub name: String,
     pub seedling_hours: f64,
     pub young_hours: f64,
@@ -62,9 +64,14 @@ pub struct GardeningAndBazaarCatalogPack {
     pub schema_version: u32,
     pub gardening_policy: GardeningPolicy,
     pub bazaar_policy: BazaarPolicy,
-    pub qualified_plant_facts: Vec<QualifiedPlantFact>,
+    /// Read from older exports under the misleading name `qualified_plant_facts`.
+    #[serde(alias = "qualified_plant_facts")]
+    pub legacy_plant_facts: Vec<LegacyPlantFact>,
     pub default_spells: Vec<GardeningSpell>,
     pub default_recipes: Vec<CraftingRecipe>,
+    /// Where each field comes from (see `crate::catalog_provenance`).
+    #[serde(default)]
+    pub provenance: crate::catalog_provenance::CatalogProvenance,
 }
 
 impl GardeningAndBazaarCatalogPack {
@@ -82,7 +89,7 @@ impl GardeningAndBazaarCatalogPack {
             schema_version: 1,
             gardening_policy: GardeningPolicy::default(),
             bazaar_policy: BazaarPolicy::default(),
-            qualified_plant_facts: vec![QualifiedPlantFact {
+            legacy_plant_facts: vec![LegacyPlantFact {
                 name: "Couch Potatoes".to_string(),
                 seedling_hours: 13.0,
                 young_hours: 29.0,
@@ -143,6 +150,16 @@ impl GardeningAndBazaarCatalogPack {
                     is_transmute: true,
                 },
             ],
+            provenance: crate::catalog_provenance::CatalogProvenance::unverified()
+                .source(
+                    "legacy-gardening-bot",
+                    "gardening-bot-main.zip (SHA-256 ff395a786a86419614ac2c8f34ee322eefd6b4cdae9483a8bca2544cd904937a)                      config/plant_info.json and config/orderings.json; mirrored with per-value                      sources in ProjectMaelstrom.Tests/TestData/Gardening/plant-facts.json",
+                )
+                .field("gardening_policy", crate::catalog_provenance::MAELSTROM_POLICY)
+                .field("bazaar_policy", crate::catalog_provenance::MAELSTROM_POLICY)
+                .field("legacy_plant_facts", "legacy-gardening-bot")
+                .field("default_spells", crate::catalog_provenance::UNSOURCED)
+                .field("default_recipes", crate::catalog_provenance::UNSOURCED),
         }
     }
 }
@@ -1221,7 +1238,7 @@ mod tests {
         let pack = GardeningAndBazaarCatalogPack::w101_default();
         assert_eq!(pack.default_spells.len(), 14);
         assert_eq!(pack.default_recipes.len(), 3);
-        assert_eq!(pack.qualified_plant_facts[0].name, "Couch Potatoes");
+        assert_eq!(pack.legacy_plant_facts[0].name, "Couch Potatoes");
         let raw = serde_json::to_string_pretty(&pack).expect("serialize catalog pack");
         let decoded: GardeningAndBazaarCatalogPack =
             serde_json::from_str(&raw).expect("deserialize catalog pack");

@@ -37,5 +37,17 @@
     "max_retries": 2,
     "current_attempts": 0,
     "cooldown_ttl_seconds": 300
+  },
+  "provenance": {
+    "status": "unverified",
+    "sources": {
+      "maelstrom-policy": "setting chosen by Maelstrom's authors; not a claim about the game",
+      "win32-virtual-keys": "Windows virtual-key codes for the arrow keys (VK_LEFT..VK_DOWN, 0x25-0x28);                      that the dance game reads the arrow keys is an assumption"
+    },
+    "fields": {
+      "affinity_bonuses": "unsourced",
+      "dance_arrows": "win32-virtual-keys",
+      "silver_chest_policy": "maelstrom-policy"
+    }
   }
 }

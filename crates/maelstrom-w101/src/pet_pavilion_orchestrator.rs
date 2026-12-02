@@ -138,6 +138,9 @@ pub struct PetAndChestCatalogPack {
     pub dance_arrows: Vec<DanceArrowBinding>,
     pub affinity_bonuses: Vec<SnackAffinityBonus>,
     pub silver_chest_policy: crate::minigame_domain::SilverChestPolicy,
+    /// Where each field comes from (see `crate::catalog_provenance`).
+    #[serde(default)]
+    pub provenance: crate::catalog_provenance::CatalogProvenance,
 }
 
 impl PetAndChestCatalogPack {
@@ -179,6 +182,14 @@ impl PetAndChestCatalogPack {
                 },
             ],
             silver_chest_policy: crate::minigame_domain::SilverChestPolicy::default(),
+            provenance: crate::catalog_provenance::CatalogProvenance::unverified()
+                .source(
+                    "win32-virtual-keys",
+                    "Windows virtual-key codes for the arrow keys (VK_LEFT..VK_DOWN, 0x25-0x28);                      that the dance game reads the arrow keys is an assumption",
+                )
+                .field("dance_arrows", "win32-virtual-keys")
+                .field("affinity_bonuses", crate::catalog_provenance::UNSOURCED)
+                .field("silver_chest_policy", crate::catalog_provenance::MAELSTROM_POLICY),
         }
     }
 }

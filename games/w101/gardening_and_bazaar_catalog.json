@@ -15,7 +15,7 @@
     "max_reagent_stockpile": 150,
     "max_batch_size": 100
   },
-  "qualified_plant_facts": [
+  "legacy_plant_facts": [
     {
       "name": "Couch Potatoes",
       "seedling_hours": 13.0,
@@ -231,5 +231,19 @@
       "cooldown_duration_ms": 0.0,
       "is_transmute": true
     }
-  ]
+  ],
+  "provenance": {
+    "status": "unverified",
+    "sources": {
+      "legacy-gardening-bot": "gardening-bot-main.zip (SHA-256 ff395a786a86419614ac2c8f34ee322eefd6b4cdae9483a8bca2544cd904937a)                      config/plant_info.json and config/orderings.json; mirrored with per-value                      sources in ProjectMaelstrom.Tests/TestData/Gardening/plant-facts.json",
+      "maelstrom-policy": "setting chosen by Maelstrom's authors; not a claim about the game"
+    },
+    "fields": {
+      "bazaar_policy": "maelstrom-policy",
+      "default_recipes": "unsourced",
+      "default_spells": "unsourced",
+      "gardening_policy": "maelstrom-policy",
+      "legacy_plant_facts": "legacy-gardening-bot"
+    }
+  }
 }

@@ -321,5 +321,14 @@
       "kind": "BanishSentinels",
       "energy_cost": 8
     }
-  ]
+  ],
+  "provenance": {
+    "status": "unverified",
+    "sources": {
+      "maelstrom-policy": "setting chosen by Maelstrom's authors; not a claim about the game"
+    },
+    "fields": {
+      "spells": "unsourced"
+    }
+  }
 }

@@ -18,6 +18,7 @@ pub mod behavior_tree_w101;
 pub use behavior_tree_w101 as behavior_tree;
 pub mod castle_housing_and_plot_engine;
 pub mod castle_magic_and_estate_orchestrator;
+pub mod catalog_provenance;
 pub mod combat_coach;
 pub mod combat_deck_builder;
 pub mod combat_farming_loop;

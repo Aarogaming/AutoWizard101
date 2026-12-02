@@ -173,6 +173,9 @@ pub struct FishingCatalogPack {
     pub schema_version: u32,
     pub workspace_id: String,
     pub spells: alloc::vec::Vec<FishingSpell>,
+    /// Where each field comes from (see `crate::catalog_provenance`).
+    #[serde(default)]
+    pub provenance: crate::catalog_provenance::CatalogProvenance,
 }
 
 impl FishingCatalogPack {
@@ -216,6 +219,9 @@ impl FishingCatalogPack {
             schema_version: 1,
             workspace_id: String::from("w101"),
             spells,
+            // Spell names, kinds and energy costs have no recorded source.
+            provenance: crate::catalog_provenance::CatalogProvenance::unverified()
+                .field("spells", crate::catalog_provenance::UNSOURCED),
         }
     }
 }
