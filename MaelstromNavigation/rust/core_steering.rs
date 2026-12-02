@@ -212,39 +212,70 @@ impl PurePursuitController {
         self
     }
 
-    /// Selects the target lookahead point along the path from current pose.
-    /// Finds the closest waypoint along the path and searches forward to prevent
-    /// mistakenly locking onto already-traversed waypoints behind the character.
+    /// Selects the pure-pursuit lookahead point: the first point on the path, ahead of the
+    /// pose's projection, that lies `lookahead_distance` from the pose.
+    ///
+    /// The pose is projected onto its nearest path *segment*, not its nearest vertex. The old
+    /// nearest-vertex search returned the vertex just passed whenever it was still at least
+    /// `lookahead_distance` away. On any leg longer than twice the lookahead, that turned the
+    /// avatar back toward the start (found by the `PROP-STEER-01` paired trace on the recorded
+    /// Bastion approach). Interpolating along the segment also makes small cross-track drift
+    /// produce a correction, which aiming at a distant vertex did not.
+    ///
+    /// Returns the final waypoint when no point ahead is far enough away, and `None` for an
+    /// empty path. Allocation-free and `no_std`-safe: bisection uses only [`Pose2D::distance_to`].
     pub fn select_lookahead_point(&self, pose: &Pose2D, path: &[Vec2D]) -> Option<Vec2D> {
-        if path.is_empty() {
-            return None;
+        let final_wp = *path.last()?;
+        if path.len() == 1 || pose.distance_to(&final_wp) <= self.arrival_threshold {
+            return Some(final_wp);
         }
 
-        // If at the end of the path and within arrival distance
-        let final_wp = path.last()?;
-        if pose.distance_to(final_wp) <= self.arrival_threshold {
-            return Some(*final_wp);
-        }
-
-        // Find index of closest waypoint to current pose
-        let mut closest_idx = 0;
-        let mut min_d = f64::INFINITY;
-        for (i, wp) in path.iter().enumerate() {
-            let d = pose.distance_to(wp);
-            if d < min_d {
-                min_d = d;
-                closest_idx = i;
+        // Nearest segment by squared distance to the pose's clamped projection.
+        let (mut seg, mut seg_t, mut best) = (0usize, 0.0f64, f64::INFINITY);
+        for (i, w) in path.windows(2).enumerate() {
+            let (dx, dy) = (w[1].x - w[0].x, w[1].y - w[0].y);
+            let len2 = dx * dx + dy * dy;
+            let t = if len2 > 0.0 {
+                (((pose.x - w[0].x) * dx + (pose.y - w[0].y) * dy) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let (px, py) = (w[0].x + t * dx - pose.x, w[0].y + t * dy - pose.y);
+            let d2 = px * px + py * py;
+            if d2 < best {
+                (seg, seg_t, best) = (i, t, d2);
             }
         }
 
-        // Search FORWARD from closest waypoint for first waypoint at least lookahead_distance away
-        for wp in &path[closest_idx..] {
-            if pose.distance_to(wp) >= self.lookahead_distance {
-                return Some(*wp);
+        // Walk forward from the projection; on the first segment whose end is at least the
+        // lookahead away, bisect for the crossing point (start of that span is inside).
+        for j in seg..path.len() - 1 {
+            let (a0, b) = (path[j], path[j + 1]);
+            let a = if j == seg {
+                Vec2D::new(a0.x + seg_t * (b.x - a0.x), a0.y + seg_t * (b.y - a0.y))
+            } else {
+                a0
+            };
+            if pose.distance_to(&b) < self.lookahead_distance {
+                continue;
             }
+            if pose.distance_to(&a) >= self.lookahead_distance {
+                return Some(a);
+            }
+            let (mut lo, mut hi) = (0.0f64, 1.0f64);
+            for _ in 0..24 {
+                let mid = 0.5 * (lo + hi);
+                let p = Vec2D::new(a.x + mid * (b.x - a.x), a.y + mid * (b.y - a.y));
+                if pose.distance_to(&p) >= self.lookahead_distance {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            return Some(Vec2D::new(a.x + hi * (b.x - a.x), a.y + hi * (b.y - a.y)));
         }
 
-        Some(*final_wp)
+        Some(final_wp)
     }
 
     /// Computes steering command for current pose against global path waypoints.
@@ -1088,6 +1119,121 @@ impl FilteredPid {
         }
         self.prev_error = error;
         clamped
+    }
+}
+
+/// `PROP-STEER-01`: filtered heading control behind the existing pure-pursuit
+/// [`SteeringCommand`] contract.
+///
+/// **Owns:** one [`FilteredPid`]'s state across ticks. [`PurePursuitController`] stays stateless
+/// and still chooses the lookahead target, arrival and turn-in-place. This wrapper replaces only
+/// the proportional `|alpha| / turn_rate` turn pulse while driving. The derivative low-pass
+/// damps sample-to-sample heading jitter, which otherwise flips A/D on noisy pose feeds.
+///
+/// **Invariants:** proposals only; it sends no input. Arrived or idle commands pass through
+/// unchanged and reset the filter, so a new route never inherits an old integral. Turn
+/// pulses never exceed the forward cadence. A [`KinematicProfile::TurnRadius`] profile caps
+/// the per-pulse yaw so the implied radius stays at or above `min_turn_radius`. With
+/// `requires_forward_throttle`, it also converts turn-in-place into a forward arc, because
+/// those avatars cannot pivot.
+///
+/// **Fails closed:** a non-finite or non-positive `dt_s`, an invalid speed or turn rate, or a
+/// non-finite error yields no turn (the [`FilteredPid::step`] guard) rather than a guessed one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilteredPursuit {
+    /// Stateless geometry: lookahead target, arrival and turn-in-place decisions.
+    pub controller: PurePursuitController,
+    /// Kinematic capability of the avatar or vehicle being steered.
+    pub profile: KinematicProfile,
+    /// Forward speed in units per second while forward is held. Only the turn-radius cap uses it.
+    pub forward_speed: f64,
+    pid: FilteredPid,
+}
+
+impl FilteredPursuit {
+    pub fn new(
+        controller: PurePursuitController,
+        pid: FilteredPid,
+        profile: KinematicProfile,
+        forward_speed: f64,
+    ) -> Self {
+        Self {
+            controller,
+            profile,
+            forward_speed,
+            pid,
+        }
+    }
+
+    /// Clears the filter, for example after a pause, a teleport or a new route.
+    pub fn reset(&mut self) {
+        self.pid.reset();
+    }
+
+    /// Longest turn pulse (ms) inside a `forward_ms` pulse that keeps the implied radius
+    /// `v * T / (omega * t)` at or above `min_turn_radius`; `u32::MAX` when unconstrained.
+    fn radius_cap_ms(&self, forward_ms: u32) -> u32 {
+        match self.profile {
+            KinematicProfile::TurnRadius {
+                min_turn_radius, ..
+            } if min_turn_radius > 0.0
+                && self.forward_speed.is_finite()
+                && self.forward_speed > 0.0
+                && self.controller.turn_rate_rad_per_sec > 0.0 =>
+            {
+                let distance = self.forward_speed * forward_ms as f64 / 1000.0;
+                let yaw = distance / min_turn_radius;
+                ((yaw / self.controller.turn_rate_rad_per_sec) * 1000.0) as u32
+            }
+            _ => u32::MAX,
+        }
+    }
+
+    /// hot_path
+    ///
+    /// One control tick of `dt_s` seconds since the previous call. Allocation-free.
+    pub fn step(&mut self, pose: &Pose2D, path: &[Vec2D], dt_s: f64) -> SteeringCommand {
+        let base = self.controller.compute_steering(pose, path);
+        let idle = base.forward_pulse_ms == 0
+            && base.turn_left_pulse_ms == 0
+            && base.turn_right_pulse_ms == 0;
+        if base.is_arrived || idle {
+            self.pid.reset();
+            return base;
+        }
+        let pivoting = base.forward_pulse_ms == 0;
+        let must_throttle = matches!(
+            self.profile,
+            KinematicProfile::TurnRadius {
+                requires_forward_throttle: true,
+                ..
+            }
+        );
+        if pivoting && !must_throttle {
+            // Large errors keep the controller's bounded turn-in-place; the filter restarts
+            // once driving resumes so the pivot's large error does not wind up the integral.
+            self.pid.reset();
+            return base;
+        }
+        let forward_ms = self.controller.forward_cadence_ms;
+        let u = self.pid.step(base.angle_error_rad, dt_s);
+        let magnitude = u.abs();
+        let mut turn_ms = 0u32;
+        if magnitude > self.controller.heading_tolerance_rad
+            && self.controller.turn_rate_rad_per_sec > 0.0
+        {
+            turn_ms = ((magnitude / self.controller.turn_rate_rad_per_sec) * 1000.0) as u32;
+            turn_ms = turn_ms.min(forward_ms).min(self.radius_cap_ms(forward_ms));
+        }
+        SteeringCommand {
+            forward_pulse_ms: forward_ms,
+            turn_left_pulse_ms: if u > 0.0 { turn_ms } else { 0 },
+            turn_right_pulse_ms: if u < 0.0 { turn_ms } else { 0 },
+            reverse_pulse_ms: 0,
+            curvature: base.curvature,
+            angle_error_rad: base.angle_error_rad,
+            is_arrived: false,
+        }
     }
 }
 
