@@ -66,6 +66,20 @@ impl StageTimingProfile {
     }
 }
 
+/// Explicit GlassBox outcome for an optional anytime refinement stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AnytimeStageOutcome {
+    /// Admitted within slack and completed before `total_budget_us`; caller may adopt refinement.
+    AdmittedOnTime,
+    /// Admitted predictively, but actual runtime exceeded `total_budget_us`; discard refinement
+    /// and preserve the already-committed safe baseline.
+    CompletedLateDiscardRefinement,
+    /// Skipped before execution because `estimated_p99_us` exceeded remaining slack.
+    SkippedInsufficientSlack,
+    /// Skipped because the mandatory safe reflex baseline had not yet been committed.
+    SkippedBaselineUncommitted,
+}
+
 /// Explicit per-tick audit decision for an optional anytime refinement stage.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnytimeStageDecision {
@@ -73,10 +87,14 @@ pub struct AnytimeStageDecision {
     pub stage_id: String,
     /// Estimated `p99_us` consulted by PGS.
     pub estimated_p99_us: u32,
-    /// Whether the stage was admitted within remaining slack.
+    /// Whether the stage's refined output is usable (`true` iff `AdmittedOnTime`).
     pub admitted: bool,
+    /// Explicit GlassBox outcome including late-overrun discard.
+    pub outcome: AnytimeStageOutcome,
     /// Actual microseconds spent (`0` if skipped).
     pub actual_us: u32,
+    /// Microseconds past `total_budget_us` (`0` unless `CompletedLateDiscardRefinement`).
+    pub overrun_us: u32,
 }
 
 /// Per-tick Anytime Computation budget tracker.
@@ -88,7 +106,9 @@ pub struct AnytimeTickBudget {
     pub elapsed_us: u32,
     /// Whether the mandatory safe baseline has been committed.
     pub baseline_committed: bool,
-    /// Ordered GlassBox log of optional stage admission/skip decisions.
+    /// Count of stages whose late refinement was discarded to protect the tick deadline.
+    pub late_discards: usize,
+    /// Ordered GlassBox log of optional stage admission/skip/late-discard decisions.
     pub decisions: Vec<AnytimeStageDecision>,
 }
 
@@ -100,6 +120,7 @@ impl AnytimeTickBudget {
             total_budget_us: total_budget_us.max(500),
             elapsed_us: 0,
             baseline_committed: false,
+            late_discards: 0,
             decisions: Vec::new(),
         }
     }
@@ -122,31 +143,64 @@ impl AnytimeTickBudget {
         self.baseline_committed && estimated_p99_us <= self.remaining_slack_us()
     }
 
-    /// Evaluates whether an optional refinement stage fits in remaining slack, recording either
-    /// admission (with `actual_us`) or deterministic skip (`0` us).
+    /// Evaluates whether an optional refinement stage fits in remaining slack and verifies that
+    /// its actual completion time did not overrun `total_budget_us`.
+    ///
+    /// Returns `true` **only** on [`AnytimeStageOutcome::AdmittedOnTime`]; late overruns are
+    /// flagged [`AnytimeStageOutcome::CompletedLateDiscardRefinement`] so the caller keeps the
+    /// safe baseline.
     pub fn evaluate_stage(
         &mut self,
         stage_id: &str,
         estimated_p99_us: u32,
         actual_us_if_run: u32,
     ) -> bool {
-        if self.can_admit_stage(estimated_p99_us) {
-            self.elapsed_us = self.elapsed_us.saturating_add(actual_us_if_run);
-            self.decisions.push(AnytimeStageDecision {
-                stage_id: stage_id.to_string(),
-                estimated_p99_us,
-                admitted: true,
-                actual_us: actual_us_if_run,
-            });
-            true
-        } else {
+        if !self.baseline_committed {
             self.decisions.push(AnytimeStageDecision {
                 stage_id: stage_id.to_string(),
                 estimated_p99_us,
                 admitted: false,
+                outcome: AnytimeStageOutcome::SkippedBaselineUncommitted,
                 actual_us: 0,
+                overrun_us: 0,
+            });
+            return false;
+        }
+        if estimated_p99_us > self.remaining_slack_us() {
+            self.decisions.push(AnytimeStageDecision {
+                stage_id: stage_id.to_string(),
+                estimated_p99_us,
+                admitted: false,
+                outcome: AnytimeStageOutcome::SkippedInsufficientSlack,
+                actual_us: 0,
+                overrun_us: 0,
+            });
+            return false;
+        }
+
+        self.elapsed_us = self.elapsed_us.saturating_add(actual_us_if_run);
+        if self.elapsed_us > self.total_budget_us {
+            let overrun_us = self.elapsed_us.saturating_sub(self.total_budget_us);
+            self.late_discards = self.late_discards.saturating_add(1);
+            self.decisions.push(AnytimeStageDecision {
+                stage_id: stage_id.to_string(),
+                estimated_p99_us,
+                admitted: false,
+                outcome: AnytimeStageOutcome::CompletedLateDiscardRefinement,
+                actual_us: actual_us_if_run,
+                overrun_us,
             });
             false
+        } else {
+            self.decisions.push(AnytimeStageDecision {
+                stage_id: stage_id.to_string(),
+                estimated_p99_us,
+                admitted: true,
+                outcome: AnytimeStageOutcome::AdmittedOnTime,
+                actual_us: actual_us_if_run,
+                overrun_us: 0,
+            });
+            true
         }
     }
 }
@@ -156,7 +210,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn anytime_budget_enforces_baseline_first_and_skips_stages_exceeding_pgs_slack() {
+    fn anytime_budget_enforces_baseline_first_skips_slack_and_discards_late_overruns() {
         let mut prof = StageTimingProfile::new("goap");
         for i in 1..=64u32 {
             prof.record_us(i * 100);
@@ -166,18 +220,36 @@ mod tests {
         let mut tick = AnytimeTickBudget::new(10_000);
         // Optional stages cannot run before safe baseline is committed.
         assert!(!tick.evaluate_stage("bytetrack", 800, 750));
+        assert_eq!(
+            tick.decisions[0].outcome,
+            AnytimeStageOutcome::SkippedBaselineUncommitted
+        );
 
         tick.commit_safe_baseline(1_200);
         assert_eq!(tick.remaining_slack_us(), 8_800);
 
-        // Fits in slack -> admitted.
+        // Fits in slack and finishes on time -> admitted.
         assert!(tick.evaluate_stage("bytetrack", 1_000, 900));
+        assert_eq!(tick.decisions[1].outcome, AnytimeStageOutcome::AdmittedOnTime);
         assert_eq!(tick.remaining_slack_us(), 7_900);
 
-        // Exceeds remaining slack -> deterministically skipped, safe baseline preserved.
+        // Exceeds remaining slack -> deterministically skipped.
         assert!(!tick.evaluate_stage("heavy_rollout", 9_000, 9_000));
-        assert_eq!(tick.remaining_slack_us(), 7_900);
-        assert_eq!(tick.decisions.len(), 3);
-        assert!(!tick.decisions[2].admitted);
+        assert_eq!(
+            tick.decisions[2].outcome,
+            AnytimeStageOutcome::SkippedInsufficientSlack
+        );
+
+        // Regression for AUDIT.md probe: budget=1000, baseline=200, est=700, actual=1600 ->
+        // must discard late refinement and preserve safe baseline.
+        let mut late_tick = AnytimeTickBudget::new(1_000);
+        late_tick.commit_safe_baseline(200);
+        assert!(!late_tick.evaluate_stage("ocr", 700, 1_600));
+        assert_eq!(late_tick.late_discards, 1);
+        assert_eq!(
+            late_tick.decisions[0].outcome,
+            AnytimeStageOutcome::CompletedLateDiscardRefinement
+        );
+        assert_eq!(late_tick.decisions[0].overrun_us, 800);
     }
 }

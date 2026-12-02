@@ -49,6 +49,39 @@ pub struct SensorViewObservation {
     pub value_label: String,
     /// Monotonic fact revision number.
     pub revision: u64,
+    /// Optional session identifier; views from different sessions can never confirm each other.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// Optional capture timestamp (`ms`) for cross-modality freshness checks.
+    #[serde(default)]
+    pub capture_ms: Option<u64>,
+    /// Optional upstream frame/observation ID to detect two views derived from one stale frame.
+    #[serde(default)]
+    pub source_observation_id: Option<String>,
+}
+
+/// Explicit freshness and independence policy for [`evaluate_multiview_agreement_with_policy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MultiViewAgreementPolicy {
+    /// Minimum distinct modalities required for `Confirmed`.
+    pub min_distinct_views: usize,
+    /// Maximum allowed revision spread (`max_rev - min_rev`) across agreeing views.
+    pub max_revision_skew: u64,
+    /// Maximum allowed `capture_ms` spread (`max_ms - min_ms`) when timestamps are present.
+    pub max_capture_skew_ms: u64,
+    /// When `true`, views sharing an identical `source_observation_id` count as one source.
+    pub require_distinct_source_observations: bool,
+}
+
+impl Default for MultiViewAgreementPolicy {
+    fn default() -> Self {
+        Self {
+            min_distinct_views: 2,
+            max_revision_skew: 4,
+            max_capture_skew_ms: 250,
+            require_distinct_source_observations: false,
+        }
+    }
 }
 
 /// First-class `UQ-DAAAM` agreement verdict (`Confirmed` vs explicit `Unknown`).
@@ -61,7 +94,7 @@ pub enum MultiViewVerdict {
         /// Number of distinct agreeing modalities.
         agreeing_views: usize,
     },
-    /// Insufficient distinct views or conflicting labels — fail closed as explicit `Unknown`.
+    /// Insufficient distinct views, stale skew, or conflicting labels — fail closed as `Unknown`.
     Unknown {
         /// Human-readable reason for uncertainty.
         reason: String,
@@ -70,18 +103,61 @@ pub enum MultiViewVerdict {
     },
 }
 
-/// Evaluates independent sensor views for agreement without trusting raw neural confidence.
+/// Evaluates independent sensor views for agreement using default freshness bounds
+/// (`max_revision_skew = 4`, `max_capture_skew_ms = 250`).
 #[must_use]
 pub fn evaluate_multiview_agreement(
     views: &[SensorViewObservation],
     min_distinct_views: usize,
 ) -> MultiViewVerdict {
-    let required = min_distinct_views.max(1);
+    evaluate_multiview_agreement_with_policy(
+        views,
+        &MultiViewAgreementPolicy {
+            min_distinct_views,
+            ..MultiViewAgreementPolicy::default()
+        },
+    )
+}
+
+/// Evaluates independent sensor views under an explicit [`MultiViewAgreementPolicy`] without
+/// trusting raw neural confidence.
+#[must_use]
+pub fn evaluate_multiview_agreement_with_policy(
+    views: &[SensorViewObservation],
+    policy: &MultiViewAgreementPolicy,
+) -> MultiViewVerdict {
+    let required = policy.min_distinct_views.max(1);
     let mut by_label: BTreeMap<String, BTreeSet<SensorViewKind>> = BTreeMap::new();
+    let mut sessions: BTreeSet<&str> = BTreeSet::new();
+    let mut min_rev: Option<u64> = None;
+    let mut max_rev: Option<u64> = None;
+    let mut min_cap_ms: Option<u64> = None;
+    let mut max_cap_ms: Option<u64> = None;
+    let mut distinct_sources: BTreeSet<&str> = BTreeSet::new();
+    let mut source_tagged_count = 0usize;
+
     for obs in views {
         let label = obs.value_label.trim();
         if label.is_empty() {
             continue;
+        }
+        if let Some(sid) = obs.session_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            sessions.insert(sid);
+        }
+        min_rev = Some(min_rev.map_or(obs.revision, |m| m.min(obs.revision)));
+        max_rev = Some(max_rev.map_or(obs.revision, |m| m.max(obs.revision)));
+        if let Some(ts) = obs.capture_ms {
+            min_cap_ms = Some(min_cap_ms.map_or(ts, |m| m.min(ts)));
+            max_cap_ms = Some(max_cap_ms.map_or(ts, |m| m.max(ts)));
+        }
+        if let Some(src) = obs
+            .source_observation_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            distinct_sources.insert(src);
+            source_tagged_count += 1;
         }
         by_label
             .entry(label.to_string())
@@ -97,6 +173,49 @@ pub fn evaluate_multiview_agreement(
     }
 
     let distinct_labels: Vec<String> = by_label.keys().cloned().collect();
+    if sessions.len() > 1 {
+        return MultiViewVerdict::Unknown {
+            reason: format!("session_id mismatch across {} sessions", sessions.len()),
+            distinct_labels,
+        };
+    }
+    if let (Some(lo), Some(hi)) = (min_rev, max_rev) {
+        let skew = hi.saturating_sub(lo);
+        if skew > policy.max_revision_skew {
+            return MultiViewVerdict::Unknown {
+                reason: format!(
+                    "revision skew {skew} exceeds max_revision_skew {}",
+                    policy.max_revision_skew
+                ),
+                distinct_labels,
+            };
+        }
+    }
+    if let (Some(lo), Some(hi)) = (min_cap_ms, max_cap_ms) {
+        let skew = hi.saturating_sub(lo);
+        if skew > policy.max_capture_skew_ms {
+            return MultiViewVerdict::Unknown {
+                reason: format!(
+                    "capture_ms skew {skew} exceeds max_capture_skew_ms {}",
+                    policy.max_capture_skew_ms
+                ),
+                distinct_labels,
+            };
+        }
+    }
+    if policy.require_distinct_source_observations
+        && source_tagged_count >= required
+        && distinct_sources.len() < required
+    {
+        return MultiViewVerdict::Unknown {
+            reason: format!(
+                "only {} distinct source observation(s); {} independent sources required",
+                distinct_sources.len(),
+                required
+            ),
+            distinct_labels,
+        };
+    }
     if by_label.len() > 1 {
         return MultiViewVerdict::Unknown {
             reason: format!(
@@ -221,17 +340,17 @@ mod tests {
 
     #[test]
     fn multiview_agreement_confirms_consensus_and_marks_conflicts_or_singletons_unknown() {
+        let obs = |view, label: &str, rev| SensorViewObservation {
+            view,
+            value_label: label.into(),
+            revision: rev,
+            session_id: Some("sess-1".into()),
+            capture_ms: Some(1_000),
+            source_observation_id: None,
+        };
         let agree = alloc::vec![
-            SensorViewObservation {
-                view: SensorViewKind::Ocr,
-                value_label: "combat_ready".into(),
-                revision: 1,
-            },
-            SensorViewObservation {
-                view: SensorViewKind::Template,
-                value_label: "combat_ready".into(),
-                revision: 1,
-            },
+            obs(SensorViewKind::Ocr, "combat_ready", 7),
+            obs(SensorViewKind::Template, "combat_ready", 7),
         ];
         assert_eq!(
             evaluate_multiview_agreement(&agree, 2),
@@ -241,17 +360,40 @@ mod tests {
             }
         );
 
+        // Regression for AUDIT.md probe: revision 7 vs 900 must NOT confirm stale agreement.
+        let skewed = alloc::vec![
+            obs(SensorViewKind::Ocr, "Continue", 7),
+            obs(SensorViewKind::UiTree, "Continue", 900),
+        ];
+        assert!(matches!(
+            evaluate_multiview_agreement(&skewed, 2),
+            MultiViewVerdict::Unknown { ref reason, .. } if reason.contains("revision skew")
+        ));
+
+        // Mismatched session_id must fail closed as Unknown.
+        let mut cross_sess = agree.clone();
+        cross_sess[1].session_id = Some("sess-2".into());
+        assert!(matches!(
+            evaluate_multiview_agreement(&cross_sess, 2),
+            MultiViewVerdict::Unknown { ref reason, .. } if reason.contains("session_id mismatch")
+        ));
+
+        // Same source_observation_id when distinct sources are required must fail closed.
+        let mut same_frame = agree.clone();
+        same_frame[0].source_observation_id = Some("frame-42".into());
+        same_frame[1].source_observation_id = Some("frame-42".into());
+        let strict_pol = MultiViewAgreementPolicy {
+            require_distinct_source_observations: true,
+            ..MultiViewAgreementPolicy::default()
+        };
+        assert!(matches!(
+            evaluate_multiview_agreement_with_policy(&same_frame, &strict_pol),
+            MultiViewVerdict::Unknown { ref reason, .. } if reason.contains("distinct source")
+        ));
+
         let conflict = alloc::vec![
-            SensorViewObservation {
-                view: SensorViewKind::Ocr,
-                value_label: "combat_ready".into(),
-                revision: 2,
-            },
-            SensorViewObservation {
-                view: SensorViewKind::Template,
-                value_label: "modal_popup".into(),
-                revision: 2,
-            },
+            obs(SensorViewKind::Ocr, "combat_ready", 2),
+            obs(SensorViewKind::Template, "modal_popup", 2),
         ];
         assert!(matches!(
             evaluate_multiview_agreement(&conflict, 2),
