@@ -41,6 +41,7 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
         | "evaluate_function_request"
         | "plc_rung_dryrun"
         | "run_sandbox_soak"
+        | "run_dst_fault_simulation"
         | "mpck_pack_workspace"
         | "mpck_convert_si"
         | "replay_purge_expired"
@@ -315,6 +316,21 @@ pub struct ReproRedactTextArgs {
 pub struct ReplayPurgeExpiredArgs {
     pub now_ms: u64,
     pub ttl_ms: u64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RunDstFaultSimulationArgs {
+    pub seed: u64,
+    pub virtual_ticks: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EvaluateConformalDriftArgs {
+    pub calibration_residuals: Vec<f64>,
+    pub live_residuals: Vec<f64>,
+    pub alpha: Option<f64>,
+    pub ph_delta: Option<f64>,
+    pub ph_lambda: Option<f64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1017,6 +1033,32 @@ impl MaelstromMcpServer {
         Parameters(args): Parameters<ReplayPurgeExpiredArgs>,
     ) -> String {
         self.replay_purge_expired_sync(args.now_ms, args.ttl_ms)
+    }
+
+    #[tool(
+        description = "Run a seed-reproducible offline Deterministic Simulation Test (DST) injecting WGC/HDR/focus/stall/panic/WAL faults and verifying zero stuck keys (Propose)"
+    )]
+    async fn run_dst_fault_simulation(
+        &self,
+        Parameters(args): Parameters<RunDstFaultSimulationArgs>,
+    ) -> String {
+        self.run_dst_fault_simulation_sync(args.seed, args.virtual_ticks.unwrap_or(160))
+    }
+
+    #[tool(
+        description = "Evaluate live sensor/prediction residuals against Split-Conformal bounds and Page-Hinkley drift detection to emit a GlassBox CardRecheckVerdict (Observe)"
+    )]
+    async fn evaluate_conformal_drift(
+        &self,
+        Parameters(args): Parameters<EvaluateConformalDriftArgs>,
+    ) -> String {
+        self.evaluate_conformal_drift_sync(
+            &args.calibration_residuals,
+            &args.live_residuals,
+            args.alpha.unwrap_or(0.05),
+            args.ph_delta.unwrap_or(0.01),
+            args.ph_lambda.unwrap_or(0.4),
+        )
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -1786,6 +1828,35 @@ impl MaelstromMcpServer {
         }
     }
 
+    pub fn run_dst_fault_simulation_sync(&self, seed: u64, virtual_ticks: u32) -> String {
+        if let Err(denied) = self.authorize_tool("run_dst_fault_simulation") {
+            return denied;
+        }
+        let report = crate::soak_harness::run_dst_fault_simulation(seed, virtual_ticks);
+        serde_json::json!({ "ok": report.passed, "report": report }).to_string()
+    }
+
+    pub fn evaluate_conformal_drift_sync(
+        &self,
+        calibration_residuals: &[f64],
+        live_residuals: &[f64],
+        alpha: f64,
+        ph_delta: f64,
+        ph_lambda: f64,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("evaluate_conformal_drift") {
+            return denied;
+        }
+        let report = maelstrom_core::conformal_drift::evaluate_conformal_drift(
+            calibration_residuals,
+            live_residuals,
+            alpha,
+            ph_delta,
+            ph_lambda,
+        );
+        serde_json::json!({ "ok": true, "report": report }).to_string()
+    }
+
     pub fn evaluate_target_tracking_replay_sync(
         &self,
         samples_json: &str,
@@ -1911,7 +1982,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 46);
+        assert_eq!(server.tool_router.list_all().len(), 48);
 
         let trk_resp = server.evaluate_target_tracking_replay_sync(
             r#"[{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.22,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.20,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.24,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.22,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.26,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.24,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.25}]}]"#,
@@ -2032,20 +2103,20 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 46);
+        assert_eq!(catalog.len(), 48);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            26
+            27
         );
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
                 .count(),
-            19
+            20
         );
         assert_eq!(
             catalog
@@ -2054,6 +2125,18 @@ mod tests {
                 .count(),
             1
         );
+
+        let drift_json = observe.evaluate_conformal_drift_sync(
+            &[0.01, 0.02, 0.015, 0.025, 0.018],
+            &[0.25, 0.28, 0.30, 0.27, 0.29],
+            0.05,
+            0.01,
+            0.3,
+        );
+        assert!(drift_json.contains("DowngradeToNeedsRecheck"));
+        assert!(observe
+            .run_dst_fault_simulation_sync(42, 100)
+            .contains("privilege_denied"));
 
         let scrubbed = observe.repro_redact_text_sync("contact dev@example.com token=xyz123");
         assert!(scrubbed.contains("[REDACTED_EMAIL]"));

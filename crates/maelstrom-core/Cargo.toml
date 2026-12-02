@@ -33,3 +33,6 @@ path = "../../MaelstromNavigation/rust/tests/waypoint_parity.rs"
 [[test]]
 name = "costmap_tests"
 path = "../../MaelstromNavigation/rust/tests/costmap_tests.rs"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

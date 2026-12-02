@@ -962,6 +962,33 @@ pub fn compute_haar_wavelet_energy_64x64(
     }
 }
 
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    /// Formal proof: `AiUtilityFrameView::propose_rw_slot` for any symbolic slot/value
+    /// can never mutate `RO` cell memory or the `RO` dirty bitmask.
+    #[kani::proof]
+    fn prove_ai_utility_view_cannot_mutate_ro_truth() {
+        let mut frame = MultiRadixStateFrame::new();
+        let gx: usize = kani::any();
+        let gy: usize = kani::any();
+        let word: u16 = kani::any();
+        kani::assume(gx < GRID_SIDE && gy < GRID_SIDE);
+        frame.truth_writer().write_ro_cell(gx, gy, word);
+
+        let before_cell = frame.ro_cells[gy * GRID_SIDE + gx];
+        let before_dirty = frame.popcnt_dirty_ro_cells();
+
+        let slot: usize = kani::any();
+        let val: u16 = kani::any();
+        let _ = frame.utility_view().propose_rw_slot(slot, val);
+
+        assert_eq!(frame.ro_cells[gy * GRID_SIDE + gx], before_cell);
+        assert_eq!(frame.popcnt_dirty_ro_cells(), before_dirty);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

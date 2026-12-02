@@ -24,6 +24,7 @@ pub mod card_stack;
 pub mod causal_dag;
 pub mod classic_ml;
 pub mod combat_round;
+pub mod conformal_drift;
 #[path = "../../../MaelstromNavigation/rust/core_costmap.rs"]
 pub mod costmap;
 #[path = "../../../MaelstromNavigation/rust/core_costmap_kinematics.rs"]

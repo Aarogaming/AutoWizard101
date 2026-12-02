@@ -228,3 +228,23 @@ mod tests {
         );
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    /// Formal proof: for every banned action in `FLOOR_DENIED_ACTIONS`, even a policy with
+    /// wildcard `allow * *` evaluates strictly to `PermissionVerdict::Deny`.
+    #[kani::proof]
+    fn prove_floor_denied_actions_never_allowed() {
+        let idx: usize = kani::any();
+        kani::assume(idx < FLOOR_DENIED_ACTIONS.len());
+        let banned = FLOOR_DENIED_ACTIONS[idx];
+        let mut policy = PermissionPolicy::default();
+        let _ = policy.add_rule_str("allow * *");
+        assert_eq!(
+            policy.evaluate(&PermissionActor::Human, banned),
+            PermissionVerdict::Deny
+        );
+    }
+}

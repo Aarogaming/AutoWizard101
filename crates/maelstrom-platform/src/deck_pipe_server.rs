@@ -326,7 +326,7 @@ impl RustJobDeckHost {
                     "card-stack-step", "hdc-som-classify", "differential-lineage-eval",
                     "target-track-step",
                     "mpck-inspect", "mpck-verify", "mpck-verify-sidecars", "mpck-diff", "mpck-pack-workspace", "mpck-convert-si",
-                    "repro-redact-text", "replay-purge-expired"
+                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval"
                 ]
             })
             .to_string(),
@@ -2271,6 +2271,34 @@ impl RustJobDeckHost {
                         Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                     }
                 }
+            }
+            "dst-soak-replay" => {
+                let seed = parsed.get("seed").and_then(|v| v.as_u64()).unwrap_or(42);
+                let ticks = parsed
+                    .get("virtual_ticks")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(160) as u32;
+                let report = crate::soak_harness::run_dst_fault_simulation(seed, ticks);
+                serde_json::json!({ "ok": report.passed, "report": report }).to_string()
+            }
+            "conformal-drift-eval" => {
+                let calib: Vec<f64> = parsed
+                    .get("calibration_residuals")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_f64()).collect())
+                    .unwrap_or_default();
+                let live: Vec<f64> = parsed
+                    .get("live_residuals")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_f64()).collect())
+                    .unwrap_or_default();
+                let alpha = parsed.get("alpha").and_then(|v| v.as_f64()).unwrap_or(0.05);
+                let ph_delta = parsed.get("ph_delta").and_then(|v| v.as_f64()).unwrap_or(0.01);
+                let ph_lambda = parsed.get("ph_lambda").and_then(|v| v.as_f64()).unwrap_or(0.4);
+                let report = maelstrom_core::conformal_drift::evaluate_conformal_drift(
+                    &calib, &live, alpha, ph_delta, ph_lambda,
+                );
+                serde_json::json!({ "ok": true, "report": report }).to_string()
             }
             _ => route_deck_command(request_json),
         }

@@ -2,26 +2,36 @@
 //! using `wasmtime` with fuel metering and zero Win32/FS/network host imports.
 
 use maelstrom_core::virtual_patch::sha256_hex;
-use wasmtime::{Config, Engine, Module, Store};
+use wasmtime::{Config, Engine, Module, Store, StoreLimits, StoreLimitsBuilder};
+
+/// Default per-instance linear memory ceiling (`16 MiB`) enforced by `StoreLimitsBuilder`.
+pub const DEFAULT_MAX_WASM_MEMORY_BYTES: usize = 16 * 1024 * 1024;
 
 pub struct WasmAdapterHost {
     engine: Engine,
     fuel_budget: u64,
+    max_memory_bytes: usize,
 }
 
 impl WasmAdapterHost {
     pub fn new(fuel_budget: u64) -> Result<Self, String> {
+        Self::with_limits(fuel_budget, DEFAULT_MAX_WASM_MEMORY_BYTES)
+    }
+
+    /// Creates a sandboxed WASM host with explicit fuel and linear-memory byte ceilings.
+    pub fn with_limits(fuel_budget: u64, max_memory_bytes: usize) -> Result<Self, String> {
         let mut cfg = Config::new();
         cfg.consume_fuel(true);
         let engine = Engine::new(&cfg).map_err(|e| format!("wasmtime engine: {e}"))?;
         Ok(Self {
             engine,
             fuel_budget,
+            max_memory_bytes: max_memory_bytes.max(64 * 1024),
         })
     }
 
     /// Loads and executes a sandboxed WASM/WAT adapter module's `evaluate_tick(i32) -> i32`
-    /// under a strict fuel budget. Traps cleanly on infinite loops.
+    /// under strict fuel and linear-memory limits. Traps cleanly on infinite loops or OOM.
     pub fn run_evaluate_tick(&self, wasm_or_wat: &[u8], arg: i32) -> Result<i32, String> {
         let module = Module::new(&self.engine, wasm_or_wat)
             .map_err(|e| format!("wasmtime module: {e}"))?;
@@ -29,7 +39,14 @@ impl WasmAdapterHost {
     }
 
     fn run_loaded_module(&self, module: &Module, arg: i32) -> Result<i32, String> {
-        let mut store = Store::new(&self.engine, ());
+        let limits: StoreLimits = StoreLimitsBuilder::new()
+            .memory_size(self.max_memory_bytes)
+            .instances(1)
+            .tables(2)
+            .memories(1)
+            .build();
+        let mut store = Store::new(&self.engine, limits);
+        store.limiter(|state| state);
         store
             .set_fuel(self.fuel_budget)
             .map_err(|e| format!("wasmtime fuel: {e}"))?;
@@ -169,5 +186,23 @@ mod tests {
         assert!(slot.reload_if_changed(wat_v2, None).expect("load v2"));
         assert_eq!(slot.reload_count(), 2);
         assert_eq!(slot.evaluate_tick(5).expect("eval v2"), 15);
+    }
+
+    #[test]
+    fn wasmtime_store_limits_reject_excessive_linear_memory_allocation() {
+        // 128 KiB ceiling (2 pages of 64 KiB) must reject a 4-page (256 KiB) module.
+        let host = WasmAdapterHost::with_limits(10_000, 128 * 1024).expect("host");
+        let oom_wat = br#"(module
+            (memory 4)
+            (func (export "evaluate_tick") (param i32) (result i32)
+                local.get 0)
+        )"#;
+        let err = host
+            .run_evaluate_tick(oom_wat, 1)
+            .expect_err("memory ceiling must reject 256 KiB module");
+        assert!(
+            err.contains("instantiate"),
+            "expected instantiation memory limit error, got: {err}"
+        );
     }
 }
