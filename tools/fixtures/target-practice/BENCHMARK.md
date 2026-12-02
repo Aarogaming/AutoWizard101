@@ -119,3 +119,46 @@ Mismatches by action: {'explore-second': 156}.
 Full per-frame receipt: `.local/signal-drills/1796242186248140500/sessions.jsonl`, SHA-256 `9a8c2669f5c51c37105a1d1941232679934f37844b88721f3e6585d45862ce8d`.
 
 Build with `cargo build --release --offline --locked -p maelstrom-reflex --example signal_drills`. Repeat the measured course with `python tools/fixtures/target-practice/drill_benchmark.py --passes 4 --seeds 1 235141880 2599143541 2228998520 2739786937 1847178317 2029663550 3741540351 1241055283 3521005937 3738957696 3699833505 3255154868`. Eight additional runs on seed 1 and 2739786937 validated explicit per-frame mismatch labels and bounded edge sampling. These results cover the two drill layouts, their existing palette and the three stated faults. Skin changes, arbitrary occlusion, long-duration resource growth and live-game performance remain unmeasured.
+
+## Three-hour visual endurance experiment, December 2 (complete)
+
+The unmodified Rust player runs both drills in classic, ember and paper skins at 80%, 100% and 125% board zoom. Twenty-one seeds include the thirteen from the previous endurance run and eight new OS-generated seeds. Rotating the matrix assignment across passes makes each seed eligible for every condition. A single headless Edge process and Rust player serve the entire run. Every minute the driver records private bytes and resident memory for the player, Python adapter and browser process tree. A missing board for ten consecutive observations ends that deal; all other unfinished deals have a 64-frame limit. Fault injections continue on alternate passes. Expected game failures produce a nonzero driver exit after writing finished.json.
+
+Run folder: `.local/signal-drills/1796243386196316300`. settings.json lists all seeds and PIDs. sessions.jsonl records attempts and per-frame observations. memory.jsonl contains the memory series. REPORT.md is refreshed by the read-only reporter. Reproduce with `python tools/fixtures/target-practice/drill_benchmark.py --skin-soak-hours 3 --holdouts 8` after building the release example. The harness uses the locally available psutil package only for memory instrumentation. Use soak_report.py on the run folder to recompute the report.
+
+# Signal drills skin/scale soak (Complete)
+
+Last recorded deal at 3.000 hours. Original and new seed results: {'original': {'deals': 10790, 'passed': 2399}, 'new': {'deals': 6629, 'passed': 1472}}.
+
+| Drill | Skin | Scale | Pass/deals | Board missing at stop | Other unfinished | Wrong swipe | Bad recall | Exploration mismatch |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| pairs | classic | 80% | 0/968 | 0 | 968 | 0 | 27618 | 138 |
+| pairs | classic | 100% | 968/968 | 0 | 0 | 0 | 0 | 2995 |
+| pairs | classic | 125% | 0/968 | 0 | 968 | 0 | 29963 | 0 |
+| pairs | ember | 80% | 0/968 | 968 | 0 | 0 | 0 | 0 |
+| pairs | ember | 100% | 0/968 | 968 | 0 | 0 | 0 | 0 |
+| pairs | ember | 125% | 0/967 | 967 | 0 | 0 | 0 | 0 |
+| pairs | paper | 80% | 0/968 | 968 | 0 | 0 | 0 | 0 |
+| pairs | paper | 100% | 0/968 | 968 | 0 | 0 | 0 | 0 |
+| pairs | paper | 125% | 0/967 | 967 | 0 | 0 | 0 | 0 |
+| relay | classic | 80% | 968/968 | 0 | 0 | 0 | 0 | 0 |
+| relay | classic | 100% | 968/968 | 0 | 0 | 0 | 0 | 0 |
+| relay | classic | 125% | 967/967 | 0 | 0 | 0 | 0 | 0 |
+| relay | ember | 80% | 0/968 | 968 | 0 | 0 | 0 | 0 |
+| relay | ember | 100% | 0/968 | 968 | 0 | 0 | 0 | 0 |
+| relay | ember | 125% | 0/967 | 967 | 0 | 0 | 0 | 0 |
+| relay | paper | 80% | 0/968 | 968 | 0 | 0 | 0 | 0 |
+| relay | paper | 100% | 0/968 | 968 | 0 | 0 | 0 | 0 |
+| relay | paper | 125% | 0/967 | 967 | 0 | 0 | 0 | 0 |
+
+### Memory
+
+179 samples through 180.0 minutes. MiB, sampled about once per minute. Edge sums its process tree; summed RSS includes shared pages. Warm drift compares median private bytes during minutes 5 to 15 with the last ten minutes. A drift estimate alone cannot establish a leak.
+
+| Process | Private first / last / sampled peak | RSS first / last / sampled peak | Warm private drift |
+|---|---:|---:|---:|
+| rust | 0.7 / 4.9 / 4.9 | 3.8 / 7.9 / 7.9 | +0.2 |
+| driver | 768.6 / 780.3 / 780.5 | 45.9 / 19.6 / 57.3 | +1.9 |
+| edge | 302.9 / 318.4 / 335.0 | 611.7 / 362.4 / 611.7 | +4.5 |
+
+Verified 10,800.437 seconds, 17,419 terminal deals, monotonic memory samples, maximum sampling interval 62.66 seconds, and empty driver stderr.

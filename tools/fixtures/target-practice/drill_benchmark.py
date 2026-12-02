@@ -35,10 +35,47 @@ def classify(mode, before, after):
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("--holdouts", type=int, default=8)
+    cli.add_argument(
+        "--matrix",
+        action="store_true",
+        help="Rotate skins and board scales on bounded passes.",
+    )
+    cli.add_argument("--player", default="target/release/examples/signal_drills.exe")
     cli.add_argument("--passes", type=int, default=2)
     cli.add_argument("--seeds", type=int, nargs="+")
+    cli.add_argument(
+        "--skin-soak-hours",
+        type=float,
+        default=0,
+        help="Repeat old and new seeds across a balanced skin/scale matrix for this wall time.",
+    )
     args = cli.parse_args()
+    if not 0 <= args.skin_soak_hours <= 24 or args.passes < 1 or args.holdouts < 0:
+        cli.error("Invalid duration, passes or holdout count")
     seeds = args.seeds or [1] + [secrets.randbits(32) for _ in range(args.holdouts)]
+    if args.skin_soak_hours:
+        import psutil
+
+        previous = args.seeds or [
+            1,
+            235141880,
+            2599143541,
+            2228998520,
+            2739786937,
+            1847178317,
+            2029663550,
+            3741540351,
+            1241055283,
+            3521005937,
+            3738957696,
+            3699833505,
+            3255154868,
+        ]
+        seeds = list(dict.fromkeys(previous))
+        while len(seeds) < len(set(previous)) + args.holdouts:
+            candidate = secrets.randbits(32)
+            if candidate not in seeds:
+                seeds.append(candidate)
     root = Path(".local/signal-drills") / str(time.time_ns())
     root.mkdir(parents=True)
     print(root, flush=True)
@@ -62,7 +99,7 @@ def main():
             stderr=subprocess.DEVNULL,
         )
         policy = subprocess.Popen(
-            ["target/release/examples/signal_drills.exe"],
+            [args.player],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
         )
@@ -104,7 +141,56 @@ def main():
                     if evaluate("!!document.querySelector('#deal')"):
                         break
                     time.sleep(0.05)
-                for cycle in range(args.passes):
+                started = time.monotonic()
+                stats = {"deals": 0, "passed": 0}
+                last_memory = -60
+                samples_saved = set()
+                if args.skin_soak_hours:
+                    (root / "settings.json").write_text(
+                        json.dumps(
+                            dict(
+                                seeds=seeds,
+                                previous=previous,
+                                hours=args.skin_soak_hours,
+                                browser_pid=browser.pid,
+                                player_pid=policy.pid,
+                                driver_pid=os.getpid(),
+                                started_unix=time.time(),
+                            )
+                        )
+                    )
+
+                def memory(elapsed):
+                    groups = {
+                        "rust": [psutil.Process(policy.pid)],
+                        "driver": [psutil.Process()],
+                        "edge": [
+                            psutil.Process(browser.pid),
+                            *psutil.Process(browser.pid).children(recursive=True),
+                        ],
+                    }
+                    row = {"seconds": round(elapsed, 2), "deals": stats["deals"]}
+                    for label, processes in groups.items():
+                        private = rss = count = 0
+                        for proc in processes:
+                            try:
+                                info = proc.memory_info()
+                            except psutil.NoSuchProcess:
+                                continue
+                            private += info.private
+                            rss += info.rss
+                            count += 1
+                        row[label] = dict(private=private, rss=rss, count=count)
+                    with (root / "memory.jsonl").open("a") as f:
+                        f.write(json.dumps(row) + "\n")
+
+                cycle = 0
+                while cycle < args.passes or args.skin_soak_hours:
+                    if (
+                        args.skin_soak_hours
+                        and time.monotonic() - started >= args.skin_soak_hours * 3600
+                    ):
+                        break
                     width, height = (900, 800) if cycle % 2 == 0 else (700, 900)
                     rpc(
                         "Emulation.setDeviceMetricsOverride",
@@ -113,11 +199,28 @@ def main():
                         deviceScaleFactor=1,
                         mobile=False,
                     )
-                    for seed in seeds:
+                    for seed_index, seed in enumerate(seeds):
                         for mode, label in [
                             ("pairs", "Signal pairs"),
                             ("relay", "Signal relay"),
                         ]:
+                            elapsed = time.monotonic() - started
+                            if (
+                                args.skin_soak_hours
+                                and elapsed >= args.skin_soak_hours * 3600
+                            ):
+                                break
+                            skin, scale = "classic", "1"
+                            if args.skin_soak_hours or args.matrix:
+                                cell = (cycle + seed_index) % 9
+                                skin = ("classic", "ember", "paper")[cell % 3]
+                                scale = ("1", ".8", "1.25")[cell // 3]
+                                evaluate(
+                                    f'for(const [id,v] of [["skin","{skin}"],["scale","{scale}"]]){{let e=document.getElementById(id);e.value=v;e.dispatchEvent(new Event("change"))}}'
+                                )
+                                if args.skin_soak_hours and elapsed - last_memory >= 60:
+                                    memory(elapsed)
+                                    last_memory = elapsed
                             # Only setup and the independent scorer access the page. Player stdin is pixels.
                             evaluate(
                                 f'document.querySelector("#mode").value="{label}";document.querySelector("#seed").value="{seed}";document.querySelector("#deal").click()'
@@ -203,14 +306,30 @@ def main():
                                 )
                                 log[-1]["outcome"] = classify(mode, before, status)
                                 before = status
+                                if (
+                                    args.skin_soak_hours
+                                    and len(log) >= 10
+                                    and all(
+                                        e["action"] == "wait board" for e in log[-10:]
+                                    )
+                                ):
+                                    break
                                 if action == "done":
                                     break
                             passed = action == "done" and status.startswith(
                                 ("All six pairs found", "Relay complete")
                             )
-                            if not passed:
+                            key = (skin, scale, mode, action)
+                            if not passed and (
+                                not args.skin_soak_hours or key not in samples_saved
+                            ):
+                                samples_saved.add(key)
                                 (root / f"{cycle}-{seed}-{mode}.png").write_bytes(data)
                             receipt = dict(
+                                skin=skin,
+                                scale=scale,
+                                seconds=round(time.monotonic() - started, 3),
+                                viewport=[width, height],
                                 seed=seed,
                                 mode=mode,
                                 cycle=cycle,
@@ -219,6 +338,10 @@ def main():
                             )
                             with (root / "sessions.jsonl").open("a") as f:
                                 f.write(json.dumps(receipt) + "\n")
+                            stats["deals"] += 1
+                            stats["passed"] += int(passed)
+                            if args.skin_soak_hours and stats["deals"] % 100:
+                                continue
                             print(
                                 cycle,
                                 seed,
@@ -229,15 +352,18 @@ def main():
                                 action,
                                 flush=True,
                             )
+                    cycle += 1
+                if args.skin_soak_hours:
+                    memory(time.monotonic() - started)
+                    (root / "finished.json").write_text(
+                        json.dumps(dict(**stats, seconds=time.monotonic() - started))
+                    )
         finally:
             policy.stdin.close()
             policy.wait(timeout=5)
             browser.terminate()
             browser.wait(timeout=10)
-    results = [
-        json.loads(line) for line in (root / "sessions.jsonl").read_text().splitlines()
-    ]
-    if not all(r["passed"] for r in results):
+    if stats["passed"] != stats["deals"]:
         raise SystemExit(1)
 
 

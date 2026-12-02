@@ -7,9 +7,14 @@ a{color:#7edbcc}button,select,input{font:inherit;padding:.4rem}input{width:8rem}
 #board{display:grid;grid-template-columns:repeat(4,1fr);gap:.5rem;touch-action:none;margin:1rem 0}
 #board button{aspect-ratio:1.6;border:2px solid #628091;border-radius:.45rem;background:#264052;color:white;font-size:2rem}
 #board button:disabled{opacity:.55}output{display:block}
+body[data-skin="ember"]{background:#282026;color:#fff0d9}body[data-skin="ember"] #board button{background:#663747;border-color:#ffb86c;color:#fff0d9;border-radius:1rem}
+body[data-skin="paper"]{background:#f3eee3;color:#172538}body[data-skin="paper"] #board button{background:#d3e5ce;border-color:#435553;color:#162d27;border-radius:.1rem}
+#board{zoom:var(--board-scale,1)}
 </style>
 <a href="index.html">Target practice</a><h1>Skill drills</h1>
 <header><select id="mode" aria-label="Drill"><option>Signal pairs</option><option>Signal relay</option></select>
+<label>Skin <select id="skin"><option value="classic">Classic</option><option value="ember">Ember</option><option value="paper">Paper</option></select></label>
+<label>Board scale <select id="scale"><option value=".8">80%</option><option value="1" selected>100%</option><option value="1.25">125%</option></select></label>
 <label>Seed <input id="seed" type="number" min="0" max="4294967295" value="1" required></label><button id="deal">Deal</button></header>
 <p id="rule"></p><div id="board"></div><output id="state" aria-live="polite"></output>
 <script src="session.js"></script><script>
@@ -54,5 +59,7 @@ board.onpointerup=e=>{
   turns++;if(startTile===route[leg]&&end&&Number(end.dataset.i)===route[leg+1])leg++;
   startTile=null;show();
 };
+document.querySelector("#skin").onchange=e=>{document.body.dataset.skin=e.target.value};
+document.querySelector("#scale").onchange=e=>{document.body.style.setProperty("--board-scale",e.target.value)};
 document.querySelector("#deal").onclick=mode.onchange=deal;deal();
 </script></html>
