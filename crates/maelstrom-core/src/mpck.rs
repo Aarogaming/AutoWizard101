@@ -1160,8 +1160,15 @@ impl MpckReader<IntegrityVerified> {
         }
 
         // Validate every embedded declarative BuildSpec fail-closed (`PROP-UNIVERSAL-GOAL-01`).
+        // When the manifest declares bound functions (`affordance_rules`) or sensors
+        // (`fact_definitions`), every step's `adapter_capability_id` must bind to one of them.
+        let mut bound_caps: Vec<String> = Vec::with_capacity(
+            routines.affordance_rules.len() + routines.fact_definitions.len(),
+        );
+        bound_caps.extend(routines.affordance_rules.iter().cloned());
+        bound_caps.extend(routines.fact_definitions.iter().cloned());
         for spec in &routines.build_specs {
-            let report = spec.validate(&[]);
+            let report = spec.validate(&bound_caps);
             if !report.ok {
                 return Err(MpckError::SchemaParseFailed {
                     section: String::from("routines.build_specs"),

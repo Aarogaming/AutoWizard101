@@ -288,6 +288,13 @@ pub fn compile_workspace_to_mpck_file(
         MpckQualificationState::Candidate
     };
 
+    let fact_definitions: Vec<String> = manifest.provides_data.keys().cloned().collect();
+    let affordance_rules: Vec<String> = manifest.requires_functions.keys().cloned().collect();
+    let mut bound_caps: Vec<String> =
+        Vec::with_capacity(fact_definitions.len() + affordance_rules.len());
+    bound_caps.extend(affordance_rules.iter().cloned());
+    bound_caps.extend(fact_definitions.iter().cloned());
+
     let mut build_specs: Vec<maelstrom_core::universal_goal::BuildSpec> = Vec::new();
     let build_specs_path = ws_dir.join("build-specs.json");
     if build_specs_path.exists() {
@@ -297,7 +304,7 @@ pub fn compile_workspace_to_mpck_file(
             serde_json::from_str(&raw)
                 .map_err(|e| format!("parse games/{slug}/build-specs.json: {e}"))?;
         for bs in &parsed_specs {
-            let rep = bs.validate(&[]);
+            let rep = bs.validate(&bound_caps);
             if !rep.ok {
                 return Err(format!(
                     "games/{slug}/build-specs.json spec '{}' invalid: {}",
@@ -314,17 +321,14 @@ pub fn compile_workspace_to_mpck_file(
         "navigation-destinations.json",
         "primitives.json",
         "intents.json",
-        "combat-knowledge.json",
-        "world-topology.json",
+        "combat_knowledge.json",
+        "world_topology.json",
     ] {
         let p = ws_dir.join(table_file);
         if let Ok(bytes) = fs::read(&p) {
             data_table_digests.insert(String::from(table_file), sha256_hex(&bytes));
         }
     }
-
-    let fact_definitions: Vec<String> = manifest.provides_data.keys().cloned().collect();
-    let affordance_rules: Vec<String> = manifest.requires_functions.keys().cloned().collect();
 
     let scorecard_summary = MpckScorecardSummary {
         total_samples: decision_samples.len(),
@@ -756,6 +760,24 @@ pub fn mpck_preflight_external_sidecars(
     })
 }
 
+/// Exports canonical `combat_knowledge.json` and `world_topology.json` tables from the Rust
+/// `maelstrom-w101` default packs into `w101_dir` (Stage 2b of `maelstrom-w101` extraction).
+pub fn export_w101_default_domain_tables(w101_dir: &Path) -> Result<(usize, usize), String> {
+    let combat = maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack::w101_default();
+    let combat_json = serde_json::to_string_pretty(&combat)
+        .map_err(|e| format!("serialize CombatKnowledgePack: {e}"))?;
+    fs::write(w101_dir.join("combat_knowledge.json"), combat_json.as_bytes())
+        .map_err(|e| format!("write combat_knowledge.json: {e}"))?;
+
+    let topo = maelstrom_w101::world_topology_pack::WorldTopologyPack::w101_default();
+    let topo_json = serde_json::to_string_pretty(&topo)
+        .map_err(|e| format!("serialize WorldTopologyPack: {e}"))?;
+    fs::write(w101_dir.join("world_topology.json"), topo_json.as_bytes())
+        .map_err(|e| format!("write world_topology.json: {e}"))?;
+
+    Ok((combat_json.len(), topo_json.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1022,5 +1044,45 @@ mod tests {
             .data_table_digests
             .contains_key("navigation-destinations.json"));
         assert!(routines.data_table_digests.contains_key("primitives.json"));
+        assert!(routines
+            .data_table_digests
+            .contains_key("combat_knowledge.json"));
+        assert!(routines
+            .data_table_digests
+            .contains_key("world_topology.json"));
+
+        // Round-trip parity check: externalized JSON tables must match Rust defaults exactly.
+        let combat_raw =
+            fs::read_to_string(games_dir.join("w101").join("combat_knowledge.json"))
+                .expect("read combat_knowledge.json");
+        let combat_parsed: maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack =
+            serde_json::from_str(&combat_raw).expect("parse combat_knowledge.json");
+        assert_eq!(
+            combat_parsed,
+            maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack::w101_default()
+        );
+
+        let topo_raw = fs::read_to_string(games_dir.join("w101").join("world_topology.json"))
+            .expect("read world_topology.json");
+        let topo_parsed: maelstrom_w101::world_topology_pack::WorldTopologyPack =
+            serde_json::from_str(&topo_raw).expect("parse world_topology.json");
+        assert_eq!(
+            topo_parsed,
+            maelstrom_w101::world_topology_pack::WorldTopologyPack::w101_default()
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn export_w101_domain_tables_to_repo() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo root");
+        let w101_dir = repo_root.join("games").join("w101");
+        let (c_bytes, t_bytes) =
+            export_w101_default_domain_tables(&w101_dir).expect("export domain tables");
+        assert!(c_bytes > 1000 && t_bytes > 1000);
     }
 }

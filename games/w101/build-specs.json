@@ -21,7 +21,7 @@
         "steps": [
           {
             "verb": "Observe",
-            "adapter_capability_id": "w101.observe_hud",
+            "adapter_capability_id": "vital.energy_ratio",
             "target_label": "energy_bar"
           }
         ],
@@ -33,17 +33,17 @@
         "steps": [
           {
             "verb": "Navigate",
-            "adapter_capability_id": "w101.soft_path",
+            "adapter_capability_id": "MoveForward",
             "target_label": "Red Barn Farm"
           },
           {
             "verb": "Manipulate",
-            "adapter_capability_id": "w101.cast_garden_aoe",
+            "adapter_capability_id": "Interact",
             "target_label": "stacked_69_plot"
           },
           {
             "verb": "Verify",
-            "adapter_capability_id": "w101.verify_garden_needs",
+            "adapter_capability_id": "hud.prompt_text",
             "target_label": "stacked_69_plot"
           }
         ],
@@ -77,17 +77,17 @@
         "steps": [
           {
             "verb": "Navigate",
-            "adapter_capability_id": "w101.soft_path",
+            "adapter_capability_id": "MoveForward",
             "target_label": "amber_zone"
           },
           {
             "verb": "Acquire",
-            "adapter_capability_id": "w101.collect_amber",
+            "adapter_capability_id": "Interact",
             "target_label": "amber"
           },
           {
             "verb": "Verify",
-            "adapter_capability_id": "w101.verify_inventory_delta",
+            "adapter_capability_id": "quest.objective",
             "target_label": "amber"
           }
         ],
