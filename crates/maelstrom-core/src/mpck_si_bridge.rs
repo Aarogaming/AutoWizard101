@@ -401,6 +401,8 @@ pub fn convert_si_v3_to_mpck(
             fact_definitions: Vec::new(),
             affordance_rules: Vec::new(),
             postconditions,
+            build_specs: Vec::new(),
+            data_table_digests: BTreeMap::new(),
         },
         evidence: MpckEvidenceBlock {
             decision_samples: Vec::new(),

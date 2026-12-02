@@ -653,6 +653,12 @@ pub struct MpckRoutinesBlock {
     pub affordance_rules: Vec<String>,
     /// Required postcondition descriptions/masks keyed by card or routine ID.
     pub postconditions: BTreeMap<String, String>,
+    /// Versioned declarative `BuildSpec` definitions (`PROP-UNIVERSAL-GOAL-01`).
+    #[serde(default)]
+    pub build_specs: Vec<crate::universal_goal::BuildSpec>,
+    /// SHA-256 digests pinning companion domain JSON tables (`filename -> sha256`).
+    #[serde(default)]
+    pub data_table_digests: BTreeMap<String, String>,
 }
 
 /// Aggregated replay scorecard metrics stored inside [`MpckEvidenceBlock`].
@@ -1150,6 +1156,21 @@ impl MpckReader<IntegrityVerified> {
         for key in frozen.rule_weights.keys() {
             if contains_prohibited_frozen_token(key) {
                 return Err(MpckError::RawInputTokenInFrozenBlock(key.clone()));
+            }
+        }
+
+        // Validate every embedded declarative BuildSpec fail-closed (`PROP-UNIVERSAL-GOAL-01`).
+        for spec in &routines.build_specs {
+            let report = spec.validate(&[]);
+            if !report.ok {
+                return Err(MpckError::SchemaParseFailed {
+                    section: String::from("routines.build_specs"),
+                    reason: format!(
+                        "build_spec '{}' failed validation: {}",
+                        spec.spec_id,
+                        report.errors.join("; ")
+                    ),
+                });
             }
         }
 
@@ -1715,6 +1736,8 @@ mod tests {
                 fact_definitions: alloc::vec![String::from("vital.health_ratio")],
                 affordance_rules: alloc::vec![String::from("card.meteor.castable")],
                 postconditions: BTreeMap::new(),
+                build_specs: Vec::new(),
+                data_table_digests: BTreeMap::new(),
             },
             evidence: MpckEvidenceBlock {
                 decision_samples: alloc::vec![rec],

@@ -288,6 +288,41 @@ pub fn compile_workspace_to_mpck_file(
         MpckQualificationState::Candidate
     };
 
+    let mut build_specs: Vec<maelstrom_core::universal_goal::BuildSpec> = Vec::new();
+    let build_specs_path = ws_dir.join("build-specs.json");
+    if build_specs_path.exists() {
+        let raw = fs::read_to_string(&build_specs_path)
+            .map_err(|e| format!("read games/{slug}/build-specs.json: {e}"))?;
+        let parsed_specs: Vec<maelstrom_core::universal_goal::BuildSpec> =
+            serde_json::from_str(&raw)
+                .map_err(|e| format!("parse games/{slug}/build-specs.json: {e}"))?;
+        for bs in &parsed_specs {
+            let rep = bs.validate(&[]);
+            if !rep.ok {
+                return Err(format!(
+                    "games/{slug}/build-specs.json spec '{}' invalid: {}",
+                    bs.spec_id,
+                    rep.errors.join("; ")
+                ));
+            }
+        }
+        build_specs = parsed_specs;
+    }
+
+    let mut data_table_digests = BTreeMap::new();
+    for table_file in [
+        "navigation-destinations.json",
+        "primitives.json",
+        "intents.json",
+        "combat-knowledge.json",
+        "world-topology.json",
+    ] {
+        let p = ws_dir.join(table_file);
+        if let Ok(bytes) = fs::read(&p) {
+            data_table_digests.insert(String::from(table_file), sha256_hex(&bytes));
+        }
+    }
+
     let fact_definitions: Vec<String> = manifest.provides_data.keys().cloned().collect();
     let affordance_rules: Vec<String> = manifest.requires_functions.keys().cloned().collect();
 
@@ -370,6 +405,8 @@ pub fn compile_workspace_to_mpck_file(
             fact_definitions,
             affordance_rules,
             postconditions: BTreeMap::new(),
+            build_specs,
+            data_table_digests,
         },
         evidence: MpckEvidenceBlock {
             decision_samples,
@@ -939,5 +976,51 @@ mod tests {
         let opcode_err = mpck_preflight_external_sidecars(&bad_mpck, &ws_dir, 10_000)
             .expect_err("syscall opcode must be rejected");
         assert!(opcode_err.contains("syscall"));
+    }
+
+    #[test]
+    fn golden_w101_mpck_embeds_build_specs_and_pins_domain_tables() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo root");
+        let games_dir = repo_root.join("games");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let out_mpck = tmp.path().join("w101_stage2.mpck");
+
+        let spec = WorkspaceMpckCompileSpec {
+            pack_id: String::from("w101-stage2-golden"),
+            ..WorkspaceMpckCompileSpec::default()
+        };
+        compile_workspace_to_mpck_file(&games_dir, "w101", &spec, &out_mpck)
+            .expect("compile games/w101 to mpck");
+
+        let bytes = fs::read(&out_mpck).expect("read mpck");
+        let _verified = MpckReader::from_bytes(bytes.clone())
+            .verify_integrity()
+            .expect("verify integrity")
+            .verify_schema()
+            .expect("verify schema including BuildSpecs");
+        let hdr_arr: &[u8; 256] = bytes[..256].try_into().expect("256-byte header");
+        let hdr = maelstrom_core::mpck::MpckHeader::from_le_bytes(hdr_arr).expect("decode hdr");
+        let manifest: maelstrom_core::mpck::MpckManifest = serde_json::from_slice(
+            &bytes[hdr.manifest_offset as usize..(hdr.manifest_offset + hdr.manifest_len) as usize],
+        )
+        .expect("decode manifest");
+        let b3 = &manifest.blocks[3];
+        let routines: MpckRoutinesBlock =
+            serde_json::from_slice(&bytes[b3.offset as usize..(b3.offset + b3.length) as usize])
+                .expect("decode routines block");
+        assert_eq!(routines.build_specs.len(), 2);
+        assert!(routines
+            .build_specs
+            .iter()
+            .any(|b| b.spec_id == "w101.stacked_garden_69.v1"));
+        assert!(routines.data_table_digests.contains_key("intents.json"));
+        assert!(routines
+            .data_table_digests
+            .contains_key("navigation-destinations.json"));
+        assert!(routines.data_table_digests.contains_key("primitives.json"));
     }
 }
