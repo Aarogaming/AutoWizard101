@@ -325,7 +325,8 @@ impl RustJobDeckHost {
                     "soak-sandbox-run", "scheduler-pacing-eval", "boss-key-f12", "egress-policy-check",
                     "card-stack-step", "hdc-som-classify", "differential-lineage-eval",
                     "target-track-step",
-                    "mpck-inspect", "mpck-verify", "mpck-verify-sidecars", "mpck-diff", "mpck-pack-workspace", "mpck-convert-si"
+                    "mpck-inspect", "mpck-verify", "mpck-verify-sidecars", "mpck-diff", "mpck-pack-workspace", "mpck-convert-si",
+                    "repro-redact-text", "replay-purge-expired"
                 ]
             })
             .to_string(),
@@ -2241,6 +2242,36 @@ impl RustJobDeckHost {
             | "mpck-diff"
             | "mpck-pack-workspace"
             | "mpck-convert-si" => self.handle_mpck_command(&cmd, &parsed),
+            "repro-redact-text" => {
+                let text = parsed.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                let (redacted_text, redactions) =
+                    maelstrom_core::repro_bundle::redact_sensitive_text(text);
+                serde_json::json!({
+                    "ok": true,
+                    "redacted_text": redacted_text,
+                    "redactions": redactions,
+                })
+                .to_string()
+            }
+            "replay-purge-expired" => {
+                let db_path = parsed.get("db_path").and_then(|v| v.as_str()).unwrap_or("");
+                let now_ms = parsed.get("now_ms").and_then(|v| v.as_u64()).unwrap_or(0);
+                let ttl_ms = parsed.get("ttl_ms").and_then(|v| v.as_u64()).unwrap_or(0);
+                if db_path.trim().is_empty() {
+                    serde_json::json!({ "ok": false, "error": "db_path required" }).to_string()
+                } else {
+                    match crate::replay_index::ReplayIndexStore::open(Path::new(db_path))
+                        .and_then(|store| store.purge_expired_episodes(now_ms, ttl_ms))
+                    {
+                        Ok(purged) => serde_json::json!({
+                            "ok": true,
+                            "purged": purged,
+                        })
+                        .to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                }
+            }
             _ => route_deck_command(request_json),
         }
     }

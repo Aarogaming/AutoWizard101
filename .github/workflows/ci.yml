@@ -95,6 +95,11 @@ jobs:
       - name: Rust tests
         run: cargo test --workspace --locked
 
+      - name: Supply-chain license & advisory check (deny.toml)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses bans sources advisories
+
   node-tests:
     runs-on: windows-latest
     steps:

@@ -1,4 +1,10 @@
-"""Maelstrom Model Context Protocol (MCP) Server.
+"""Maelstrom Model Context Protocol (MCP) Server (Transitional — Stage R0 Frozen).
+
+DEPRECATION NOTICE (docs/LEGACY_SURFACE_RETIREMENT_PLAN.md):
+    This Python stdio MCP server is a transitional shipped surface frozen at
+    Stage R0. The canonical MCP runtime is the native Rust `rmcp` server
+    (`crates/maelstrom-platform/src/mcp_host.rs`, launched via
+    `maelstrom-runner --serve-mcp`).
 
 Provides a standard JSON-RPC 2.0 stdio MCP server for agentic interaction with
 Project Maelstrom: game pack discovery, routine graph validation, combat damage

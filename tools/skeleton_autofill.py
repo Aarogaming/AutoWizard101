@@ -1,5 +1,11 @@
 #!/usr/bin/env python
-"""skeleton_autofill.py — offline demo-to-skeleton Candidate generator.
+"""skeleton_autofill.py — offline demo-to-skeleton Candidate generator (Stage R0 Parity Oracle).
+
+DEPRECATION NOTICE (docs/LEGACY_SURFACE_RETIREMENT_PLAN.md):
+    This Python tool is retained strictly as an offline parity oracle at Stage R0.
+    The canonical implementation is pure Rust (`crates/maelstrom-core/src/skeleton_autofill.rs`,
+    exposed via `maelstrom-runner --autofill-skeleton`, pipe `autofill-skeleton`, and MCP
+    `autofill_skeleton`).
 
 Reads a synchronized demonstration trace plus an optional compiled knowledge
 snapshot and emits a *candidate patch* JSON. It never edits games/*/manifest.json,

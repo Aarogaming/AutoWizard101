@@ -43,6 +43,7 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
         | "run_sandbox_soak"
         | "mpck_pack_workspace"
         | "mpck_convert_si"
+        | "replay_purge_expired"
         | "plan_garden_circle"
         | "plan_daily_circuit"
         | "evaluate_combat_turn"
@@ -303,6 +304,17 @@ pub struct MpckVerifySidecarsArgs {
     pub mpck_path: String,
     pub sidecar_root: String,
     pub fuel_budget: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ReproRedactTextArgs {
+    pub text: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ReplayPurgeExpiredArgs {
+    pub now_ms: u64,
+    pub ttl_ms: u64,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -988,6 +1000,23 @@ impl MaelstromMcpServer {
             &args.samples_json,
             args.target_class_id.unwrap_or(0),
         )
+    }
+
+    #[tool(
+        description = "Scrub PII, secrets, non-loopback IPs, and Windows user paths from repro/log text (PROP-SEC-01, Observe)"
+    )]
+    async fn repro_redact_text(&self, Parameters(args): Parameters<ReproRedactTextArgs>) -> String {
+        self.repro_redact_text_sync(&args.text)
+    }
+
+    #[tool(
+        description = "Auto-purge unpinned expired episodes and cascaded shadow bookmarks from the SQLite WAL replay index while preserving pinned golden fixtures (PROP-SEC-01, Propose)"
+    )]
+    async fn replay_purge_expired(
+        &self,
+        Parameters(args): Parameters<ReplayPurgeExpiredArgs>,
+    ) -> String {
+        self.replay_purge_expired_sync(args.now_ms, args.ttl_ms)
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -1727,6 +1756,36 @@ impl MaelstromMcpServer {
         }
     }
 
+    pub fn repro_redact_text_sync(&self, text: &str) -> String {
+        if let Err(denied) = self.authorize_tool("repro_redact_text") {
+            return denied;
+        }
+        let (redacted_text, redactions) =
+            maelstrom_core::repro_bundle::redact_sensitive_text(text);
+        serde_json::json!({
+            "ok": true,
+            "redacted_text": redacted_text,
+            "redactions": redactions,
+        })
+        .to_string()
+    }
+
+    pub fn replay_purge_expired_sync(&self, now_ms: u64, ttl_ms: u64) -> String {
+        if let Err(denied) = self.authorize_tool("replay_purge_expired") {
+            return denied;
+        }
+        let Some(db_path) = &self.replay_db_path else {
+            return serde_json::json!({ "ok": false, "error": "replay_db_path not configured" })
+                .to_string();
+        };
+        match ReplayIndexStore::open(db_path)
+            .and_then(|store| store.purge_expired_episodes(now_ms, ttl_ms))
+        {
+            Ok(purged) => serde_json::json!({ "ok": true, "purged": purged }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
     pub fn evaluate_target_tracking_replay_sync(
         &self,
         samples_json: &str,
@@ -1852,7 +1911,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 44);
+        assert_eq!(server.tool_router.list_all().len(), 46);
 
         let trk_resp = server.evaluate_target_tracking_replay_sync(
             r#"[{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.22,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.20,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.24,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.22,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.26,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.24,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.25}]}]"#,
@@ -1973,20 +2032,20 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 44);
+        assert_eq!(catalog.len(), 46);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            25
+            26
         );
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
                 .count(),
-            18
+            19
         );
         assert_eq!(
             catalog
@@ -1995,5 +2054,12 @@ mod tests {
                 .count(),
             1
         );
+
+        let scrubbed = observe.repro_redact_text_sync("contact dev@example.com token=xyz123");
+        assert!(scrubbed.contains("[REDACTED_EMAIL]"));
+        assert!(scrubbed.contains("[REDACTED_SECRET]"));
+        assert!(observe
+            .replay_purge_expired_sync(10_000, 5_000)
+            .contains("privilege_denied"));
     }
 }
