@@ -5,7 +5,7 @@ use std::path::Path;
 
 use maelstrom_core::decision_record::EvidenceChain;
 use maelstrom_core::maelstrom_vm::ShadowDisagreementBookmark;
-use maelstrom_core::repro_bundle::{EpisodeOutcome, EpisodeProvenanceHeader};
+use maelstrom_core::repro_bundle::{EpisodeOutcome, EpisodeProvenanceHeader, ReproBundle};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
@@ -310,6 +310,44 @@ impl ReplayIndexStore {
         }
         Ok(out)
     }
+
+    /// Persists a `ReproBundle` only after scrubbing PII, secrets, and user profile paths
+    /// (`PROP-SEC-01`). Returns the number of redactions applied.
+    pub fn upsert_redacted_repro_bundle(&self, bundle: &ReproBundle) -> Result<usize, String> {
+        let (safe, redactions) = bundle.redacted_for_export();
+        self.upsert_episode(
+            &safe.workspace_slug,
+            &safe.provenance,
+            safe.ach_hypothesis.as_deref(),
+        )?;
+        Ok(redactions)
+    }
+
+    /// Auto-purges unpinned (`pinned_golden = 0`) episodes older than `ttl_ms` relative to
+    /// `now_ms`, cascading to their `shadow_bookmarks` (`PROP-SEC-01`). Pinned golden fixtures
+    /// are never deleted.
+    pub fn purge_expired_episodes(&self, now_ms: u64, ttl_ms: u64) -> Result<usize, String> {
+        let cutoff = now_ms.saturating_sub(ttl_ms) as i64;
+        self.conn
+            .execute(
+                "DELETE FROM shadow_bookmarks
+                 WHERE episode_id IN (
+                     SELECT episode_id FROM episodes
+                     WHERE pinned_golden = 0 AND last_accessed_ms < ?1
+                 )",
+                params![cutoff],
+            )
+            .map_err(|e| format!("sqlite ttl cascade shadow_bookmarks: {e}"))?;
+        let deleted = self
+            .conn
+            .execute(
+                "DELETE FROM episodes
+                 WHERE pinned_golden = 0 AND last_accessed_ms < ?1",
+                params![cutoff],
+            )
+            .map_err(|e| format!("sqlite ttl purge episodes: {e}"))?;
+        Ok(deleted)
+    }
 }
 
 #[cfg(test)]
@@ -379,5 +417,89 @@ mod tests {
             .expect("query shadow");
         assert_eq!(bms.len(), 1);
         assert_eq!(bms[0].bookmark, bm);
+    }
+
+    #[test]
+    fn replay_index_redacts_repro_bundle_and_purges_expired_unpinned_episodes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = ReplayIndexStore::open(&dir.path().join("sec_ttl.sqlite")).expect("open");
+
+        let bundle = ReproBundle {
+            bundle_id: "b-sec".into(),
+            workspace_slug: "minecraft".into(),
+            provenance: EpisodeProvenanceHeader {
+                episode_id: "ep_expired".into(),
+                pack_version: "0.1.0".into(),
+                game_build: "1.21".into(),
+                lighting_regime: "day".into(),
+                p99_latency_ms: 12.0,
+                outcome: EpisodeOutcome::Snag,
+                bytes: 2048,
+                last_accessed_ms: 1_000,
+                pinned_golden: false,
+            },
+            ach_hypothesis: Some("api_key=supersecret for alice@example.com".into()),
+            audit_notes: vec!["C:\\Users\\aarog\\Desktop\\dump.txt".into()],
+        };
+        let redactions = store
+            .upsert_redacted_repro_bundle(&bundle)
+            .expect("upsert redacted");
+        assert!(redactions >= 3);
+
+        let rows = store
+            .query_by_workspace_and_hypothesis("minecraft", None)
+            .expect("query");
+        assert_eq!(rows.len(), 1);
+        let hyp = rows[0].ach_hypothesis.as_deref().unwrap_or_default();
+        assert!(!hyp.contains("supersecret"));
+        assert!(!hyp.contains("alice@example.com"));
+        assert!(hyp.contains("[REDACTED_SECRET]"));
+        assert!(hyp.contains("[REDACTED_EMAIL]"));
+
+        // Add a shadow bookmark on ep_expired and a pinned golden episode at the same old timestamp.
+        store
+            .upsert_shadow_bookmarks(
+                "minecraft",
+                "ep_expired",
+                &[ShadowDisagreementBookmark {
+                    timestamp_ms: 50.0,
+                    predicted_heading_rad: 0.0,
+                    human_heading_rad: 0.5,
+                    angular_error_deg: 28.6,
+                }],
+            )
+            .expect("upsert shadow");
+        store
+            .upsert_episode(
+                "minecraft",
+                &EpisodeProvenanceHeader {
+                    episode_id: "ep_golden".into(),
+                    pack_version: "0.1.0".into(),
+                    game_build: "1.21".into(),
+                    lighting_regime: "day".into(),
+                    p99_latency_ms: 10.0,
+                    outcome: EpisodeOutcome::Success,
+                    bytes: 1024,
+                    last_accessed_ms: 1_000,
+                    pinned_golden: true,
+                },
+                None,
+            )
+            .expect("upsert golden");
+
+        // Purge with now_ms=10_000, ttl_ms=5_000 (cutoff=5_000): deletes ep_expired + its bookmarks, keeps ep_golden.
+        let purged = store
+            .purge_expired_episodes(10_000, 5_000)
+            .expect("ttl purge");
+        assert_eq!(purged, 1);
+        let remaining = store
+            .query_by_workspace_and_hypothesis("minecraft", None)
+            .expect("query after purge");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].episode_id, "ep_golden");
+        let bms = store
+            .query_shadow_bookmarks("minecraft", Some("ep_expired"))
+            .expect("query cascaded bookmarks");
+        assert!(bms.is_empty());
     }
 }

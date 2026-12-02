@@ -280,6 +280,103 @@ pub fn cratify_verified_card_sequences(
     out
 }
 
+/// Zero-dependency Balanced-Ternary (`{-1, 0, +1}`) Echo-State Reservoir (`PROP-CLASSIC-ML-01`).
+///
+/// Uses sparse deterministic ternary recurrent weights so temporal state updates require zero
+/// floating-point multiplications on the recurrent connectivity matrix and zero heap allocation
+/// inside `step`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TernaryEchoStateReservoir {
+    size: usize,
+    leak_rate: f32,
+    /// Input ternary weights (`-1`, `0`, or `+1`) of length `size`.
+    input_trits: Vec<i8>,
+    /// Fixed fan-in (3 neighbors per unit) stored as `(src_idx, trit)` pairs of length `size * 3`.
+    recurrent_edges: Vec<(usize, i8)>,
+    state: Vec<f32>,
+    scratch: Vec<f32>,
+}
+
+impl TernaryEchoStateReservoir {
+    fn splitmix64(state: &mut u64) -> u64 {
+        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// Creates a deterministic sparse Balanced-Ternary reservoir of `size` units (`>= 4`).
+    pub fn new(size: usize, seed: u64, leak_rate: f32) -> Self {
+        let n = size.max(4);
+        let alpha = leak_rate.clamp(0.05, 1.0);
+        let mut rng = seed ^ 0xA5A5_5A5A_1234_5678;
+        let mut input_trits = Vec::with_capacity(n);
+        let mut recurrent_edges = Vec::with_capacity(n * 3);
+        for _ in 0..n {
+            let r = Self::splitmix64(&mut rng);
+            let in_trit = match r % 3 {
+                0 => -1i8,
+                1 => 0i8,
+                _ => 1i8,
+            };
+            input_trits.push(in_trit);
+            for _ in 0..3 {
+                let e = Self::splitmix64(&mut rng);
+                let src = (e as usize) % n;
+                let trit = if ((e >> 16) & 1) == 0 { 1i8 } else { -1i8 };
+                recurrent_edges.push((src, trit));
+            }
+        }
+        Self {
+            size: n,
+            leak_rate: alpha,
+            input_trits,
+            recurrent_edges,
+            state: alloc::vec![0.0f32; n],
+            scratch: alloc::vec![0.0f32; n],
+        }
+    }
+
+    /// Advances the reservoir by one scalar temporal observation with zero heap allocations.
+    pub fn step(&mut self, input: f32) -> &[f32] {
+        // Spectral scaling factor for 3-fan-in ternary edges keeps the echo-state property (< 1.0).
+        const REC_SCALE: f32 = 0.25;
+        for i in 0..self.size {
+            let mut acc = match self.input_trits[i] {
+                1 => input,
+                -1 => -input,
+                _ => 0.0,
+            };
+            let base = i * 3;
+            for k in 0..3 {
+                let (src, trit) = self.recurrent_edges[base + k];
+                let s = self.state[src];
+                if trit > 0 {
+                    acc += s * REC_SCALE;
+                } else if trit < 0 {
+                    acc -= s * REC_SCALE;
+                }
+            }
+            // Fast smooth bounded activation in (-1, 1) without requiring `libm` in `no_std`:
+            // x / (1 + |x|) is C1-smooth at 0 and strictly bounded.
+            let act = acc / (1.0 + acc.abs());
+            self.scratch[i] = (1.0 - self.leak_rate) * self.state[i] + self.leak_rate * act;
+        }
+        self.state.copy_from_slice(&self.scratch);
+        &self.state
+    }
+
+    /// Evaluates a linear readout vector against the current reservoir state.
+    pub fn predict_linear(&self, readout_weights: &[f32]) -> f32 {
+        self.state
+            .iter()
+            .zip(readout_weights.iter())
+            .map(|(s, w)| s * w)
+            .sum()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,5 +466,36 @@ mod tests {
         let rules = mine_repeated_subdecks(&trace, 2);
         assert!(rules.len() >= 2);
         assert_eq!(rules[0].frequency, 3);
+    }
+
+    #[test]
+    fn ternary_echo_state_reservoir_separates_temporal_sequences_deterministically() {
+        let mut esn_a = TernaryEchoStateReservoir::new(16, 42, 0.35);
+        let mut esn_b = TernaryEchoStateReservoir::new(16, 42, 0.35);
+
+        let mut last_a = alloc::vec![0.0f32; 16];
+        let mut last_b = alloc::vec![0.0f32; 16];
+        for step in 0..8 {
+            let in_a = 1.0f32;
+            let in_b = if step % 2 == 0 { 1.0f32 } else { -1.0f32 };
+            last_a.copy_from_slice(esn_a.step(in_a));
+            last_b.copy_from_slice(esn_b.step(in_b));
+        }
+
+        assert!(last_a.iter().all(|v| v.is_finite() && v.abs() < 1.0));
+        assert!(last_b.iter().all(|v| v.is_finite() && v.abs() < 1.0));
+        let l1_diff: f32 = last_a
+            .iter()
+            .zip(last_b.iter())
+            .map(|(a, b)| (a - b).abs())
+            .sum();
+        assert!(
+            l1_diff > 0.5,
+            "distinct temporal streams must separate in reservoir state, got diff={l1_diff}"
+        );
+
+        let weights = alloc::vec![0.5f32; 16];
+        let pred = esn_a.predict_linear(&weights);
+        assert!(pred.is_finite());
     }
 }

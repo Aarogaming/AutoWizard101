@@ -5,7 +5,7 @@
 - [README](../README.md) — what the project is and where the current source lives.
 - [Operations guide](OPERATIONS_GUIDE.md) — day-to-day tray host (`--deck-tray`), CLI (`--cli lifecycle|record-start|record-stop|preflight`), read-only live analysis logging, and offline weight tuning (`tools/replay_decision_tuner.py` + `tools/replay_scorecard.py`).
 - [Worker manual](../WORKER_MANUAL.md) — one-page entry point for agents: claim, stay in scope, prove with evidence, hand back.
-- [Product charter](PRODUCT.md), [roadmap](ROADMAP.md), [Rust migration progress](RUST_MIGRATION_PROGRESS.md), and [project organization](PROJECT_ORGANIZATION.md) — scope, order, canonical Rust host cutover status, and ownership.
+- [Product charter](PRODUCT.md), [roadmap](ROADMAP.md), [Rust migration progress](RUST_MIGRATION_PROGRESS.md), [legacy surface retirement plan](LEGACY_SURFACE_RETIREMENT_PLAN.md), and [project organization](PROJECT_ORGANIZATION.md) — scope, order, canonical Rust host cutover status, staged C#/Python retirement gates, and ownership.
 - [November 28 Maelstrom engineering report](MAELSTROM_UNIFIED_REPORT_20261128.md) — reconciled branch and installation evidence, performance, card and adapter contracts, operational risks, and milestone acceptance tests.
 - [Navigation core index](../MaelstromNavigation/docs/INDEX.md) — canonical navigation design; the matching `docs/` pages below are redirects or history.
 

@@ -6,12 +6,45 @@ use optical_flow_lk::{
     TrackStatus, DEFAULT_FB_THRESHOLD,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowMotionClass {
+    /// Sufficient tracked corners with displacement >= threshold.
+    Moving,
+    /// Sufficient tracked corners with near-zero displacement (true wall/snag stagnation).
+    StuckHighTexture,
+    /// Too few trackable corners (flat sky/fog/solid surface) — never false-classify as wall-stuck.
+    LowTextureUncertain,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpticalFlowEstimate {
     pub mean_dx: f32,
     pub mean_dy: f32,
     pub tracked_count: usize,
     pub stagnant: bool,
+}
+
+/// Classifies sparse Lucas-Kanade optical flow into `Moving`, `StuckHighTexture`, or
+/// `LowTextureUncertain` (`PROP-DRIVE-01`), preventing flat/foggy frames from false-triggering
+/// wall-stuck recovery.
+pub fn classify_luma_flow(
+    prev_luma: &[f32],
+    next_luma: &[f32],
+    width: u32,
+    height: u32,
+    stagnant_threshold_px: f32,
+    min_tracked_features: usize,
+) -> Result<(OpticalFlowEstimate, FlowMotionClass), String> {
+    let est = estimate_luma_flow(prev_luma, next_luma, width, height, stagnant_threshold_px)?;
+    let min_feats = min_tracked_features.max(1);
+    let class = if est.tracked_count < min_feats {
+        FlowMotionClass::LowTextureUncertain
+    } else if est.stagnant {
+        FlowMotionClass::StuckHighTexture
+    } else {
+        FlowMotionClass::Moving
+    };
+    Ok((est, class))
 }
 
 /// Estimates sparse Lucas-Kanade optical flow between two `width x height` f32 luma frames.
@@ -118,5 +151,36 @@ mod tests {
             "expected positive dx shift, got {}",
             moved_est.mean_dx
         );
+    }
+
+    #[test]
+    fn flow_classifier_separates_stuck_high_texture_from_low_texture_fog() {
+        let (w, h) = (32u32, 32u32);
+        let mut textured = vec![0.0f32; (w * h) as usize];
+        let mut shifted = vec![0.0f32; (w * h) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let fx = x as f32;
+                let fy = y as f32;
+                textured[(y * w + x) as usize] =
+                    (-((fx - 14.0).powi(2) + (fy - 14.0).powi(2)) / 8.0).exp();
+                shifted[(y * w + x) as usize] =
+                    (-((fx - 16.0).powi(2) + (fy - 14.0).powi(2)) / 8.0).exp();
+            }
+        }
+        let flat_fog = vec![0.42f32; (w * h) as usize];
+
+        let (_, stuck_cls) =
+            classify_luma_flow(&textured, &textured, w, h, 0.25, 1).expect("stuck");
+        assert_eq!(stuck_cls, FlowMotionClass::StuckHighTexture);
+
+        let (_, moving_cls) =
+            classify_luma_flow(&textured, &shifted, w, h, 0.25, 1).expect("moving");
+        assert_eq!(moving_cls, FlowMotionClass::Moving);
+
+        let (fog_est, fog_cls) =
+            classify_luma_flow(&flat_fog, &flat_fog, w, h, 0.25, 1).expect("fog");
+        assert_eq!(fog_est.tracked_count, 0);
+        assert_eq!(fog_cls, FlowMotionClass::LowTextureUncertain);
     }
 }
