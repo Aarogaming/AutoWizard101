@@ -80,6 +80,7 @@ OPTIONS:
                                Execute self-contained AttachPacket onboarding chain with cleanup verification.
     --mpck <inspect|verify|diff|replay|admit|pack|convert-si> ...
                                Report-first Maelstrom Pack Cartridge (.mpck) inspector, verifier, compiler & .si v3 converter.
+    --scorecard <REPORT_JSON>  Evaluate a replay-scorecard-v1 JSON report in pure Rust (exit 0=Pass, 2=Hold).
     --help                     Print this help message.
 
 EXAMPLES:
@@ -815,6 +816,24 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    if let Some(position) = args.iter().position(|a| a == "--scorecard") {
+        let report_path = Path::new(
+            args.get(position + 1)
+                .ok_or("Missing <REPORT_JSON> argument for --scorecard")?,
+        );
+        let raw = std::fs::read_to_string(report_path)?;
+        let res = maelstrom_core::replay_scorecard::score_replay_report_json(
+            &raw,
+            maelstrom_core::replay_scorecard::ReplayScorecardThresholds::default(),
+        )
+        .map_err(std::io::Error::other)?;
+        println!("{}", serde_json::to_string_pretty(&res)?);
+        if res.status != maelstrom_core::replay_scorecard::ReplayGateStatus::Pass {
+            std::process::exit(2);
+        }
+        return Ok(());
+    }
+
     if let Some(position) = args.iter().position(|a| a == "--snapshot-file") {
         #[cfg(feature = "w101-builtin")]
         {
@@ -1253,5 +1272,29 @@ mod tests {
     #[test]
     fn test_print_help_does_not_panic() {
         print_help();
+    }
+
+    #[test]
+    fn test_pure_rust_scorecard_passes_repo_baseline_fixture() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo root");
+        let fixture = repo_root
+            .join("tools")
+            .join("fixtures")
+            .join("replay_scorecard_baseline.json");
+        let raw = std::fs::read_to_string(&fixture).expect("read baseline fixture");
+        let res = maelstrom_core::replay_scorecard::score_replay_report_json(
+            &raw,
+            maelstrom_core::replay_scorecard::ReplayScorecardThresholds::default(),
+        )
+        .expect("score baseline fixture");
+        assert_eq!(
+            res.status,
+            maelstrom_core::replay_scorecard::ReplayGateStatus::Pass
+        );
+        assert!(res.observed_cases >= 20);
     }
 }

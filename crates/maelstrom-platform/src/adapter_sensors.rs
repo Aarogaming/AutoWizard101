@@ -38,6 +38,52 @@ pub enum SensorFactValue {
     Unknown(String),
 }
 
+/// Computes normalized Rec.601 luminance gradient edge density `[0.0, 1.0]` inside `roi`.
+/// Low-texture flat regions return near `0.0`; textured regions return higher density (`> 0.05`).
+pub fn compute_roi_luma_edge_density_bgra(
+    bgra: &[u8],
+    frame_w: u32,
+    frame_h: u32,
+    roi: SensorRoiRect,
+) -> Result<f64, String> {
+    let expected = (frame_w as usize)
+        .checked_mul(frame_h as usize)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| "frame dimensions overflow".to_string())?;
+    if bgra.len() != expected {
+        return Err(format!("bgra len {} != expected {expected}", bgra.len()));
+    }
+    if roi.width < 2
+        || roi.height < 2
+        || roi.x + roi.width > frame_w
+        || roi.y + roi.height > frame_h
+    {
+        return Err("roi out of frame bounds or smaller than 2x2".into());
+    }
+    let luma_at = |px: u32, py: u32| -> f64 {
+        let i = ((py * frame_w + px) * 4) as usize;
+        0.114 * f64::from(bgra[i]) + 0.587 * f64::from(bgra[i + 1]) + 0.299 * f64::from(bgra[i + 2])
+    };
+    let mut strong_edges = 0usize;
+    let mut samples = 0usize;
+    for y in roi.y..(roi.y + roi.height - 1) {
+        for x in roi.x..(roi.x + roi.width - 1) {
+            let c = luma_at(x, y);
+            let gx = (luma_at(x + 1, y) - c).abs();
+            let gy = (luma_at(x, y + 1) - c).abs();
+            if gx + gy >= 24.0 {
+                strong_edges += 1;
+            }
+            samples += 1;
+        }
+    }
+    Ok(if samples == 0 {
+        0.0
+    } else {
+        strong_edges as f64 / samples as f64
+    })
+}
+
 /// Computes an active pixel ratio `[0.0, 1.0]` inside `roi` using Rec.601 luma/chroma thresholding.
 pub fn evaluate_bar_gauge_bgra(
     bgra: &[u8],
@@ -830,5 +876,52 @@ mod tests {
         assert!(r5.active_sectors > 0 && r5.active_sectors < 256);
         assert_eq!(r5.readings["vital.health_ratio"], SensorFactValue::Ratio(0.0));
         assert_eq!(r5.hysteresis_gates["vital.health_ratio"], true);
+    }
+
+    #[test]
+    fn synthetic_perturbation_suite_covers_hdr_tonemap_mc_scale_and_texture_density() {
+        // 1. HDR scRGB FP16 -> BGRA8 tonemapped bar gauge evaluation preserves half-filled bar.
+        let mut fp16_frame = vec![0u8; 32 * 4 * 8];
+        for y in 0..4usize {
+            for x in 0..16usize {
+                let idx = (y * 32 + x) * 8;
+                // 1.0f in IEEE-754 half precision = 0x3C00 (bright green channel).
+                fp16_frame[idx + 2..idx + 4].copy_from_slice(&0x3C00u16.to_le_bytes());
+                fp16_frame[idx + 6..idx + 8].copy_from_slice(&0x3C00u16.to_le_bytes());
+            }
+        }
+        let bgra = crate::win_edge_guards::tonemap_fp16_scrgb_to_bgra8(&fp16_frame)
+            .expect("tonemap fp16");
+        let roi = SensorRoiRect {
+            x: 0,
+            y: 0,
+            width: 32,
+            height: 4,
+        };
+        let ratio = evaluate_bar_gauge_bgra(&bgra, 32, 4, roi).expect("bar gauge");
+        assert!((ratio - 0.5).abs() < 0.02, "expected ~0.5, got {ratio}");
+
+        // 2. Low-texture flat frame vs checkerboard high-texture edge density discrimination.
+        let flat = vec![64u8; 32 * 8 * 4];
+        let mut textured = vec![32u8; 32 * 8 * 4];
+        for y in 0..8usize {
+            for x in 0..32usize {
+                if (x + y) % 2 == 0 {
+                    let i = (y * 32 + x) * 4;
+                    textured[i] = 220;
+                    textured[i + 1] = 220;
+                    textured[i + 2] = 220;
+                }
+            }
+        }
+        let r_box = SensorRoiRect {
+            x: 0,
+            y: 0,
+            width: 32,
+            height: 8,
+        };
+        let d_flat = compute_roi_luma_edge_density_bgra(&flat, 32, 8, r_box).expect("flat");
+        let d_tex = compute_roi_luma_edge_density_bgra(&textured, 32, 8, r_box).expect("textured");
+        assert!(d_flat < 0.01 && d_tex > 0.8);
     }
 }

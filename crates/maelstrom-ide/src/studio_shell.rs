@@ -220,6 +220,51 @@ pub struct StudioShellState {
     pub mpck_path_input: String,
     pub mpck_status_line: Option<String>,
     pub health_telemetry: RuntimeHealthTelemetry,
+    pub workshop: PackWorkshopState,
+    pub build_spec_view: BuildSpecVisualizerState,
+    pub episode_timeline: EpisodeTimelineState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackWorkshopState {
+    pub diff_target_path_input: String,
+    pub wasm_blob_id_input: String,
+    pub wasm_payload_input: String,
+    pub last_diff_summary: Option<String>,
+}
+
+impl Default for PackWorkshopState {
+    fn default() -> Self {
+        Self {
+            diff_target_path_input: "dist/w101.mpck".to_string(),
+            wasm_blob_id_input: "w101_minigame_adapter".to_string(),
+            wasm_payload_input: "4".to_string(),
+            last_diff_summary: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct BuildSpecVisualizerState {
+    pub loaded_specs: Vec<maelstrom_core::universal_goal::BuildSpec>,
+    pub selected_spec_id: Option<String>,
+    pub last_portfolio_summary: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EpisodeTimelineItem {
+    pub episode_id: String,
+    pub workspace_slug: String,
+    pub outcome: String,
+    pub ach_hypothesis: Option<String>,
+    pub pinned_golden: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct EpisodeTimelineState {
+    pub episodes: Vec<EpisodeTimelineItem>,
+    pub selected_episode_id: Option<String>,
+    pub ghost_ab_divergences: usize,
 }
 
 impl Default for StudioShellState {
@@ -282,6 +327,9 @@ impl Default for StudioShellState {
             mpck_path_input: "dist/minecraft.mpck".to_string(),
             mpck_status_line: None,
             health_telemetry: RuntimeHealthTelemetry::default(),
+            workshop: PackWorkshopState::default(),
+            build_spec_view: BuildSpecVisualizerState::default(),
+            episode_timeline: EpisodeTimelineState::default(),
         }
     }
 }
@@ -356,6 +404,77 @@ impl StudioShellState {
         let text = String::from_utf8_lossy(&out).into_owned();
         self.mpck_status_line = Some(format!("WASM {blob_id}: {text}"));
         Ok(text)
+    }
+
+    /// Compares two `.mpck` cartridges offline and records a concise summary in `workshop.last_diff_summary` (O3.1).
+    pub fn diff_mpck_offline(&mut self, left_path: &str, right_path: &str) -> Result<String, String> {
+        let diff = maelstrom_platform::mpck_tools::mpck_diff_files(
+            std::path::Path::new(left_path),
+            std::path::Path::new(right_path),
+        )?;
+        let changed_count = [
+            diff.identity_changed,
+            diff.frozen_changed,
+            diff.overlay_changed,
+            diff.routines_changed,
+            diff.evidence_changed,
+            diff.audit_changed,
+        ]
+        .into_iter()
+        .filter(|b| *b)
+        .count();
+        let summary = format!(
+            "MPCK Diff: {} vs {} | changed_blocks={changed_count}",
+            diff.left_pack, diff.right_pack,
+        );
+        self.workshop.last_diff_summary = Some(summary.clone());
+        self.mpck_status_line = Some(summary.clone());
+        Ok(summary)
+    }
+
+    /// Loads `build-specs.json` into `build_spec_view` for interactive phase/step inspection (O3.2).
+    pub fn load_build_specs_from_file(&mut self, path: &std::path::Path) -> Result<usize, String> {
+        let specs = maelstrom_platform::mpck_tools::load_build_specs_file(path)?;
+        let count = specs.len();
+        self.build_spec_view.selected_spec_id = specs.first().map(|s| s.spec_id.clone());
+        self.build_spec_view.loaded_specs = specs;
+        Ok(count)
+    }
+
+    /// Evaluates a `WorkspacePortfolioScheduler` preview in Studio without touching live input (O3.2).
+    pub fn evaluate_portfolio_preview(
+        &mut self,
+        ctx: &maelstrom_core::universal_goal::PortfolioEvalContext,
+        candidates: &[maelstrom_core::universal_goal::PortfolioCandidate],
+    ) -> String {
+        let res = maelstrom_core::universal_goal::WorkspacePortfolioScheduler::evaluate(
+            candidates, ctx,
+        );
+        let summary = match res.selected_goal_id {
+            Some(ref gid) => format!(
+                "Selected: {gid} ({}) | evaluated={}",
+                res.selected_workspace_id.as_deref().unwrap_or("-"),
+                res.ranked.len()
+            ),
+            None => format!("All {} candidates vetoed", res.ranked.len()),
+        };
+        self.build_spec_view.last_portfolio_summary = Some(summary.clone());
+        summary
+    }
+
+    /// Populates `episode_timeline` and computes Ghost A/B divergence count (O3.3).
+    pub fn load_episode_timeline_preview(
+        &mut self,
+        items: Vec<EpisodeTimelineItem>,
+        baseline_roll: &[InputRollEntry],
+        candidate_roll: &[InputRollEntry],
+    ) -> usize {
+        self.episode_timeline.selected_episode_id = items.first().map(|e| e.episode_id.clone());
+        self.episode_timeline.episodes = items;
+        let diff = Self::diff_input_rolls(baseline_roll, candidate_roll);
+        let div_count = diff.iter().filter(|d| d.diverged).count();
+        self.episode_timeline.ghost_ab_divergences = div_count;
+        div_count
     }
 
     pub fn apply_preset(&mut self, preset: WorkloadPreset) {
@@ -941,6 +1060,37 @@ impl StudioShellState {
         if let Some(ref st) = self.mpck_status_line {
             ui.label(st);
         }
+        ui.separator();
+        ui.collapsing("Pack Workshop, BuildSpec & Episode Timeline (O3)", |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Diff Target (.mpck):");
+                ui.text_edit_singleline(&mut self.workshop.diff_target_path_input);
+                if ui.button("Diff .mpck").clicked() {
+                    let left = self.mpck_path_input.clone();
+                    let right = self.workshop.diff_target_path_input.clone();
+                    let _ = self.diff_mpck_offline(&left, &right);
+                }
+            });
+            if let Some(ref summary) = self.workshop.last_diff_summary {
+                ui.label(summary);
+            }
+            ui.label(format!(
+                "Loaded BuildSpecs: {} | Selected: {}",
+                self.build_spec_view.loaded_specs.len(),
+                self.build_spec_view
+                    .selected_spec_id
+                    .as_deref()
+                    .unwrap_or("none"),
+            ));
+            if let Some(ref p) = self.build_spec_view.last_portfolio_summary {
+                ui.label(p);
+            }
+            ui.label(format!(
+                "Episode Timeline: {} episodes | Ghost A/B divergences: {}",
+                self.episode_timeline.episodes.len(),
+                self.episode_timeline.ghost_ab_divergences,
+            ));
+        });
     }
 }
 
@@ -1164,5 +1314,93 @@ mod tests {
 
         handle.join().unwrap().expect("server ok");
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn studio_workshop_buildspec_and_episode_timeline_work_offline() {
+        let mut shell = StudioShellState::default();
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo root");
+
+        // O3.2: Load real games/minecraft/build-specs.json and evaluate a preview portfolio.
+        let mc_specs_path = repo_root
+            .join("games")
+            .join("minecraft")
+            .join("build-specs.json");
+        let loaded = shell
+            .load_build_specs_from_file(&mc_specs_path)
+            .expect("load mc build-specs");
+        assert_eq!(loaded, 1);
+        assert_eq!(
+            shell.build_spec_view.selected_spec_id.as_deref(),
+            Some("mc.redstone_wheat_farm.v1")
+        );
+
+        let portfolio_msg = shell.evaluate_portfolio_preview(
+            &maelstrom_core::universal_goal::PortfolioEvalContext {
+                now_ms: 1_000,
+                active_lease_owner: None,
+                safety_veto_active: false,
+                recovery_hold_active: false,
+            },
+            &[],
+        );
+        assert!(portfolio_msg.contains("0 candidates vetoed"));
+
+        // O3.1: Pack two real cartridges and diff them offline from Studio.
+        let tmp = std::env::temp_dir().join(format!("maelstrom-o3-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let mc_mpck = tmp.join("mc.mpck");
+        let dodge_mpck = tmp.join("dodge.mpck");
+        let games_dir = repo_root.join("games");
+        maelstrom_platform::mpck_tools::compile_workspace_to_mpck_file(
+            &games_dir,
+            "minecraft",
+            &maelstrom_platform::mpck_tools::WorkspaceMpckCompileSpec::default(),
+            &mc_mpck,
+        )
+        .expect("pack mc");
+        maelstrom_platform::mpck_tools::compile_workspace_to_mpck_file(
+            &games_dir,
+            "dodge",
+            &maelstrom_platform::mpck_tools::WorkspaceMpckCompileSpec::default(),
+            &dodge_mpck,
+        )
+        .expect("pack dodge");
+        let diff_msg = shell
+            .diff_mpck_offline(&mc_mpck.to_string_lossy(), &dodge_mpck.to_string_lossy())
+            .expect("diff mpck");
+        assert!(diff_msg.contains("mc-starter-v0.2.0"));
+        assert!(diff_msg.contains("dodge-starter-v0.1.0"));
+        assert!(diff_msg.contains("changed_blocks="));
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        // O3.3: Populate Episode Timeline + Ghost A/B diff count.
+        let base = vec![InputRollEntry {
+            frame_index: 1,
+            timestamp_ms: 16,
+            input_summary: "W".into(),
+            drive_mode: "Go".into(),
+            active_card_id: "mc.walk".into(),
+            shadow_disagreement: false,
+        }];
+        let mut cand = base.clone();
+        cand[0].input_summary = "A".into();
+        let divs = shell.load_episode_timeline_preview(
+            vec![EpisodeTimelineItem {
+                episode_id: "ep_o3".into(),
+                workspace_slug: "minecraft".into(),
+                outcome: "Success".into(),
+                ach_hypothesis: None,
+                pinned_golden: true,
+            }],
+            &base,
+            &cand,
+        );
+        assert_eq!(divs, 1);
+        assert_eq!(shell.episode_timeline.episodes.len(), 1);
     }
 }

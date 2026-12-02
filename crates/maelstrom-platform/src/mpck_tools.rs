@@ -853,6 +853,14 @@ pub fn mpck_inspect_routines_file(path: &Path) -> Result<MpckRoutinesBlock, Stri
     serde_json::from_slice(r_slice).map_err(|e| format!("decode routines block: {e}"))
 }
 
+/// Parses a `build-specs.json` file into typed [`maelstrom_core::universal_goal::BuildSpec`] records.
+pub fn load_build_specs_file(
+    path: &Path,
+) -> Result<Vec<maelstrom_core::universal_goal::BuildSpec>, String> {
+    let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))
+}
+
 /// Exports canonical `combat_knowledge.json` and `world_topology.json` tables from the Rust
 /// `maelstrom-w101` default packs into `w101_dir` (Stage 2b of `maelstrom-w101` extraction).
 #[cfg(feature = "w101-builtin")]

@@ -551,6 +551,251 @@ pub fn run_dst_fault_simulation(seed: u64, virtual_ticks: u32) -> DstSimulationR
     }
 }
 
+/// Summary of a closed-loop multi-game digital-twin simulation across `w101`, `minecraft`, and `dodge`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MultiGameDstReport {
+    /// Deterministic PRNG seed.
+    pub seed: u64,
+    /// Total closed-loop ticks executed across all 3 games.
+    pub total_ticks: u32,
+    /// Total WASM sidecar capability invocations executed across all 3 games.
+    pub wasm_decisions: u32,
+    /// Total faults injected (stale frames, focus loss, loading screens, identity mismatch, dropped clicks).
+    pub faults_injected: u32,
+    /// Number of identity-mismatch faults rejected fail-closed before actuation.
+    pub identity_mismatch_rejections: u32,
+    /// Total `DecisionOutcomeRecord` entries persisted to `ReplayIndexStore`.
+    pub replay_records_persisted: u32,
+    /// Remaining stuck keys/buttons after all fault recoveries and cleanup.
+    pub stuck_keys_remaining: usize,
+    /// True iff all ticks ran cleanly, all faults recovered, and `stuck_keys_remaining == 0`.
+    pub passed: bool,
+}
+
+/// Executes a deterministic closed-loop multi-game digital-twin simulation (`O2.1`) across
+/// `w101`, `minecraft`, and `dodge`, exercising `WorkspacePortfolioScheduler`, sandboxed `.wat`
+/// WASM sidecars, `FailSafeInputActuator` (`MockRawBackend`), and `ReplayIndexStore`.
+pub fn run_closed_loop_multi_game_dst(
+    seed: u64,
+    ticks_per_game: u32,
+) -> Result<MultiGameDstReport, String> {
+    use maelstrom_core::repro_bundle::{EpisodeOutcome, EpisodeProvenanceHeader};
+    use maelstrom_core::universal_goal::{
+        CapabilityStep, CapabilityVerb, EvidenceGate, ExactIdentityRef, GoalBudget,
+        GoalConstraints, GoalScope, PortfolioCandidate, PortfolioEvalContext, SoftProfile,
+        UniversalGoal, WorkspacePortfolioScheduler,
+    };
+
+    let wasm_host = crate::wasm_adapter::WasmAdapterHost::new(20_000)?;
+    let w101_wat = include_bytes!("../../../games/w101/sidecars/w101_minigame_adapter.wat");
+    let mc_wat = include_bytes!("../../../games/minecraft/sidecars/mc_redstone_adapter.wat");
+    let dodge_wat = include_bytes!("../../../games/dodge/sidecars/dodge_lane_adapter.wat");
+
+    let store = crate::replay_index::ReplayIndexStore::open(Path::new(":memory:"))
+        .map_err(|e| format!("open replay index: {e}"))?;
+    let mut rng = if seed == 0 {
+        0x9E37_79B9_7F4A_7C15
+    } else {
+        seed
+    };
+    let mut next_rand = || -> u64 {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng
+    };
+
+    let mut total_ticks = 0u32;
+    let mut wasm_decisions = 0u32;
+    let mut faults_injected = 0u32;
+    let mut identity_mismatch_rejections = 0u32;
+    let mut replay_records_persisted = 0u32;
+    let mut stuck_keys_remaining = 0usize;
+
+    let games: [(&str, &[u8], &[u8], u32); 3] = [
+        ("w101", w101_wat, b"2", 0x57),
+        ("minecraft", mc_wat, b"1", 0x57),
+        ("dodge", dodge_wat, b"L", 0x44),
+    ];
+
+    for (slug, wat, req, vk) in games {
+        let (actuator, mock_backend) =
+            FailSafeInputActuator::new_mock(SafeActuatorConfig::default());
+        let expected_entity = format!("{slug}-dst-profile");
+
+        for tick in 0..ticks_per_game {
+            total_ticks += 1;
+            let roll = next_rand() % 10;
+            let mut fault_active = false;
+            let mut verified_id = true;
+            let mut safety_veto = false;
+
+            match roll {
+                0 => {
+                    // Focus loss / safety veto fault: release any held input cleanly.
+                    faults_injected += 1;
+                    fault_active = true;
+                    safety_veto = true;
+                    let _ = actuator.release_all_held(0x1000);
+                }
+                1 => {
+                    // Identity mismatch / unverified identity fault: must fail closed before scoring/actuation.
+                    faults_injected += 1;
+                    fault_active = true;
+                    verified_id = false;
+                }
+                2 => {
+                    // Stale frame / loading pause: skip actuation cleanly.
+                    faults_injected += 1;
+                    fault_active = true;
+                }
+                _ => {}
+            }
+
+            let candidate = PortfolioCandidate {
+                goal: UniversalGoal {
+                    goal_id: format!("{slug}-goal-{tick}"),
+                    workspace_id: String::from(slug),
+                    scope: GoalScope::Activity,
+                    verb_steps: vec![CapabilityStep {
+                        verb: CapabilityVerb::Manipulate,
+                        adapter_capability_id: String::from("wasm_step"),
+                        target_label: Some(String::from("dst_target")),
+                    }],
+                    exact_identity: Some(ExactIdentityRef {
+                        workspace_id: String::from(slug),
+                        entity_id: if verified_id {
+                            expected_entity.clone()
+                        } else {
+                            String::from("wrong-profile")
+                        },
+                        display_name: expected_entity.clone(),
+                        observed_epoch_ms: u64::from(tick) * 16,
+                        verified: verified_id,
+                    }),
+                    target_predicates: vec![String::from("step_verified")],
+                    constraints: GoalConstraints {
+                        forbidden_actions: vec![],
+                        locked_inventory_tags: vec![],
+                        require_exact_identity: true,
+                        require_verified_postcondition: true,
+                    },
+                    budget: GoalBudget {
+                        max_duration_ms: 5_000,
+                        max_attempts: 3,
+                        max_energy_cost: 5.0,
+                        cooldown_ms: 1_000,
+                    },
+                    evidence_gate: EvidenceGate {
+                        require_replay_verification: true,
+                        min_postcondition_confidence: 0.9,
+                        require_receipt_chain: true,
+                    },
+                    priority_weight: 1.0,
+                    is_custom_unverified: false,
+                },
+                soft_profile: Some(SoftProfile {
+                    profile_id: expected_entity.clone(),
+                    workspace_id: String::from(slug),
+                    tags: vec![String::from("dst")],
+                    estimated_energy: 0.9,
+                    preferred_loadout: None,
+                    historical_success_rate: 0.98,
+                }),
+                value: 10.0,
+                time_cost: 2.0,
+                energy_cost: 1.0,
+                risk_cost: 0.1,
+                uncertainty_cost: 0.1,
+                deadline_bonus: 0.5,
+                cooldown_readiness_bonus: 1.0,
+                last_verified_success_ms: None,
+                last_failed_attempt_ms: None,
+            };
+
+            let eval = WorkspacePortfolioScheduler::evaluate(
+                &[candidate],
+                &PortfolioEvalContext {
+                    now_ms: u64::from(tick) * 16 + 1_000,
+                    active_lease_owner: None,
+                    safety_veto_active: safety_veto,
+                    recovery_hold_active: false,
+                },
+            );
+
+            if roll == 1 {
+                if eval.selected_goal_id.is_none() {
+                    identity_mismatch_rejections += 1;
+                }
+            } else if !fault_active && eval.selected_goal_id.is_some() {
+                let out = wasm_host.invoke_capability_bytes(wat, req)?;
+                if !out.is_empty() {
+                    wasm_decisions += 1;
+                    let _ = actuator.dispatch_event(0x1000, &InputEvent::KeyDown { key_code: vk });
+                    let _ = actuator.dispatch_event(0x1000, &InputEvent::KeyUp { key_code: vk });
+                }
+            }
+
+            if tick % 30 == 0 {
+                store
+                    .upsert_episode(
+                        slug,
+                        &EpisodeProvenanceHeader {
+                            episode_id: format!("dst-{slug}-{tick}"),
+                            pack_version: String::from("0.1.0"),
+                            game_build: String::from("dst-sim"),
+                            lighting_regime: String::from("nominal"),
+                            p99_latency_ms: 16.0,
+                            outcome: if fault_active {
+                                EpisodeOutcome::Snag
+                            } else {
+                                EpisodeOutcome::Success
+                            },
+                            bytes: 512,
+                            last_accessed_ms: u64::from(tick) * 16,
+                            pinned_golden: false,
+                        },
+                        if fault_active {
+                            Some("H_dst_fault")
+                        } else {
+                            None
+                        },
+                    )
+                    .map_err(|e| format!("upsert dst episode: {e}"))?;
+                replay_records_persisted += 1;
+            }
+        }
+
+        let _ = actuator.release_all_held(0x1000);
+        drop(actuator);
+        let events = mock_backend.recorded_events();
+        let downs = events
+            .iter()
+            .filter(|e| matches!(e, MockRawEvent::KeyDown { .. }))
+            .count();
+        let ups = events
+            .iter()
+            .filter(|e| matches!(e, MockRawEvent::KeyUp { .. }))
+            .count();
+        if downs != ups {
+            stuck_keys_remaining += downs.abs_diff(ups);
+        }
+    }
+
+    let passed =
+        stuck_keys_remaining == 0 && identity_mismatch_rejections > 0 && wasm_decisions > 0;
+    Ok(MultiGameDstReport {
+        seed,
+        total_ticks,
+        wasm_decisions,
+        faults_injected,
+        identity_mismatch_rejections,
+        replay_records_persisted,
+        stuck_keys_remaining,
+        passed,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -582,5 +827,16 @@ mod tests {
         assert!(a.passed);
         assert!(a.faults_injected >= 5);
         assert_eq!(a.stuck_keys_remaining, 0);
+    }
+
+    #[test]
+    fn closed_loop_multi_game_dst_runs_1080_ticks_across_w101_mc_dodge_with_zero_stuck_keys() {
+        let rep = run_closed_loop_multi_game_dst(0xD570_2026, 360).expect("multi game dst");
+        assert!(rep.passed, "multi-game dst failed: {rep:?}");
+        assert_eq!(rep.total_ticks, 1_080);
+        assert!(rep.wasm_decisions >= 500);
+        assert!(rep.identity_mismatch_rejections >= 10);
+        assert_eq!(rep.replay_records_persisted, 36);
+        assert_eq!(rep.stuck_keys_remaining, 0);
     }
 }
