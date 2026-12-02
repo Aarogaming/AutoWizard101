@@ -1,6 +1,6 @@
 # Rust-canonical runtime and autofill direction
 
-Status: direction document originally drafted at `18a9dd80`/`f553fb94`; canonical Rust autofill (`crates/maelstrom-core/src/skeleton_autofill.rs`, `f3fe1cf4`), `.mpck` pack cartridges (`3ece1abd`, `dcd7426d`), `PROP-TRACK-01` (`0f4f8207`), **93** `RustJobDeckHost` pipe commands, **43** native `rmcp` tools, and workspace-wide `0/0` GlassBox ratchets have since landed (see `docs/RUST_MIGRATION_PROGRESS.md` for live cutover gates).
+Status: direction document originally drafted at `18a9dd80`/`f553fb94`; canonical Rust autofill (`crates/maelstrom-core/src/skeleton_autofill.rs`, `f3fe1cf4`), `.mpck` pack cartridges Builds 1–5 (`3ece1abd`, `dcd7426d`), `PROP-TRACK-01` (`0f4f8207`), **94** `RustJobDeckHost` pipe commands, **44** native `rmcp` tools, and workspace-wide `0/0` GlassBox ratchets (`890c6193`) have since landed (see `docs/RUST_MIGRATION_PROGRESS.md` for live cutover gates).
 
 ## 1. Architecture statement
 
@@ -66,7 +66,7 @@ Its genuinely new pieces are:
 ## 5. Drift resolution status
 
 - `docs/PRODUCT.md`, `docs/INDEX.md`, `docs/ADR_MAELSTROM_INDEPENDENT.md` and `docs/coordination/results/RUST-PORT-AUDIT-30.md` now frame Rust as canonical and C#/Python interactive hosts as transitional surfaces.
-- `docs/coordination/PROPOSED_CHANGES.md` and `docs/RUST_MIGRATION_PROGRESS.md` are synced to **93** `RustJobDeckHost` commands and **43** `rmcp` tools.
+- `docs/coordination/PROPOSED_CHANGES.md` and `docs/RUST_MIGRATION_PROGRESS.md` are synced to **94** `RustJobDeckHost` commands and **44** `rmcp` tools.
 - `python tools/local_gate.py --audit` passes with `0` unstamped commits, and `tools/glassbox_baseline.json` is ratcheted to `unwrap_expect = 0` and `undocumented_unsafe = 0` across all 8 workspace crates.
 - Studio `GameSwitcher` and `ArbiterTelemetry` panes sync live over `RustJobDeckHost` (`83e15dd2`), and `maelstrom_create_live` uses `WgcOrGdiScreenCapturer` (`e1b3261b`); live W101 Gap 4 qualification remains gated on owner-authorized `WinSta0\Default` runs.
 

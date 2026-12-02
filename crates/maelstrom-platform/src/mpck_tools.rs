@@ -13,12 +13,13 @@ use maelstrom_core::card_stack::CardReversibility;
 use maelstrom_core::decision_record::{DecisionRecord, EvidenceChain, OutcomeLabel};
 use maelstrom_core::mpck::{
     diff_mpck_bytes, inspect_mpck_bytes, MpckAdmissionRecord, MpckAuditBlock, MpckDiffReport,
-    MpckEvidenceBlock, MpckFrozenBlock, MpckIdentityBlock, MpckInspectionReport, MpckOverlayBlock,
-    MpckPackInput, MpckQualificationState, MpckReader, MpckRoutinesBlock, MpckRuntimeTier,
-    MpckScorecardRef, MpckScorecardSummary, MpckWriter,
+    MpckEvidenceBlock, MpckExternalBlobRef, MpckFrozenBlock, MpckIdentityBlock,
+    MpckInspectionReport, MpckOverlayBlock, MpckPackInput, MpckQualificationState, MpckReader,
+    MpckRoutinesBlock, MpckRuntimeTier, MpckScorecardRef, MpckScorecardSummary, MpckWriter,
 };
 use maelstrom_core::mpck_si_bridge::{
-    convert_si_v3_to_mpck, SiConversionPolicy, SiConversionReport,
+    audit_native_code_slice, convert_si_v3_to_mpck, NativeAuditArch, SiConversionPolicy,
+    SiConversionReport,
 };
 use maelstrom_core::permission_floor::{PermissionActor, PermissionPolicy};
 use maelstrom_core::routine_graph::RoutineGraph;
@@ -26,6 +27,18 @@ use maelstrom_core::virtual_patch::sha256_hex;
 use serde::{Deserialize, Serialize};
 
 use crate::audit_chain::{verify_audit_chain, AUDIT_CHAIN_GENESIS};
+use crate::wasm_adapter::WasmAdapterHost;
+
+/// External sidecar declaration bound by SHA-256 into an `.mpck` manifest (`PROP-MPCK-CARTRIDGE-01` Build 5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceSidecarInput {
+    /// Symbolic sidecar ID (`"wasm.mc_inventory"`).
+    pub blob_id: String,
+    /// Workspace-relative path (`"sidecars/mc_inventory.wat"`). Must not traverse `..` or use a root prefix.
+    pub relative_path: String,
+    /// Mandatory SPDX license identifier (`"Apache-2.0"`, `"MIT"`).
+    pub license_spdx: String,
+}
 
 /// Options controlling how a workspace directory (`games/<slug>`) is compiled into an `.mpck`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -46,6 +59,9 @@ pub struct WorkspaceMpckCompileSpec {
     pub min_accuracy: f64,
     /// ISO-8601 UTC timestamp string supplied by caller.
     pub created_at_utc: String,
+    /// Optional external WASM/ONNX/weight sidecar files under `games/<slug>/` to pin by SHA-256.
+    #[serde(default)]
+    pub external_sidecars: Vec<WorkspaceSidecarInput>,
 }
 
 impl Default for WorkspaceMpckCompileSpec {
@@ -66,8 +82,66 @@ impl Default for WorkspaceMpckCompileSpec {
             min_labeled_coverage: 0.5,
             min_accuracy: 0.9,
             created_at_utc: String::from("2026-12-01T00:00:00Z"),
+            external_sidecars: Vec::new(),
         }
     }
+}
+
+/// Per-blob verification entry emitted by [`mpck_preflight_external_sidecars`] (`PROP-MPCK-CARTRIDGE-01` Build 5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MpckSidecarEntryReport {
+    /// Symbolic blob ID from the `.mpck` manifest.
+    pub blob_id: String,
+    /// Validated workspace-relative sidecar path.
+    pub relative_path: String,
+    /// Verified lowercase 64-char SHA-256 hex digest.
+    pub sha256: String,
+    /// SPDX license identifier recorded in the `.mpck` manifest.
+    pub license_spdx: String,
+    /// Sidecar kind (`"wasm"`, `"onnx"`, `"native_code_x86_64"`, `"native_code_aarch64"`, `"weights_blob"`).
+    pub kind: String,
+    /// Whether sandbox/opcode/runtime preflight succeeded cleanly.
+    pub runtime_ready: bool,
+    /// Optional diagnostic or probe output (e.g., WASM `evaluate_tick(0)` return value).
+    pub detail: String,
+}
+
+/// Summary report returned by [`mpck_preflight_external_sidecars`] (`PROP-MPCK-CARTRIDGE-01` Build 5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MpckSidecarPreflightReport {
+    /// Cartridge identifier (`pack_id`).
+    pub pack_id: String,
+    /// Canonical game workspace slug (`game_id`).
+    pub game_id: String,
+    /// Verified sidecar entries (`0` if the cartridge is pure data with no external sidecars).
+    pub sidecars: Vec<MpckSidecarEntryReport>,
+}
+
+fn validate_relative_sidecar_path(rel: &str) -> Result<(), String> {
+    let trimmed = rel.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed.contains(':')
+    {
+        return Err(format!(
+            "external sidecar path '{rel}' must be a non-empty relative path without drive/root prefix"
+        ));
+    }
+    let p = Path::new(trimmed);
+    for comp in p.components() {
+        if matches!(
+            comp,
+            std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_)
+        ) {
+            return Err(format!(
+                "external sidecar path '{rel}' contains prohibited traversal component"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Report returned by report-first `mpck_verify_file` (`Raw -> CapabilityVerified` + optional `ReplayVerified` / `Admitted`).
@@ -226,6 +300,29 @@ pub fn compile_workspace_to_mpck_file(
     let scorecard_bytes =
         serde_json::to_vec(&scorecard_summary).map_err(|e| format!("scorecard json: {e}"))?;
 
+    let mut external_blobs = Vec::with_capacity(spec.external_sidecars.len());
+    for sc in &spec.external_sidecars {
+        if sc.blob_id.trim().is_empty() {
+            return Err(String::from("external sidecar blob_id must not be empty"));
+        }
+        if sc.license_spdx.trim().is_empty() {
+            return Err(format!(
+                "external sidecar '{}' must declare a non-empty license_spdx",
+                sc.blob_id
+            ));
+        }
+        validate_relative_sidecar_path(&sc.relative_path)?;
+        let sc_path = ws_dir.join(&sc.relative_path);
+        let sc_bytes =
+            fs::read(&sc_path).map_err(|e| format!("read sidecar '{}': {e}", sc_path.display()))?;
+        external_blobs.push(MpckExternalBlobRef {
+            blob_id: sc.blob_id.clone(),
+            relative_path: sc.relative_path.clone(),
+            sha256: sha256_hex(&sc_bytes),
+            license_spdx: sc.license_spdx.clone(),
+        });
+    }
+
     let input = MpckPackInput {
         pack_id: spec.pack_id.clone(),
         capability_flags: 0,
@@ -233,7 +330,7 @@ pub fn compile_workspace_to_mpck_file(
         runtime_tier: MpckRuntimeTier::Observe,
         requested_capabilities: spec.requested_capabilities.clone(),
         granted_capabilities: spec.granted_capabilities.clone(),
-        external_blobs: Vec::new(),
+        external_blobs,
         scorecard_ref: MpckScorecardRef {
             sha256: sha256_hex(&scorecard_bytes),
             min_labeled_coverage: spec.min_labeled_coverage,
@@ -508,6 +605,120 @@ pub fn mpck_convert_si_file(
     Ok(report)
 }
 
+/// Verifies every external sidecar referenced by `mpck_path` against `sidecar_root` (`PROP-MPCK-CARTRIDGE-01` Build 5):
+/// 1. Validates `.mpck` Stages 1–2 (`Integrity` + `Schema`).
+/// 2. Rejects traversal paths (`..`), empty SPDX licenses, missing files, or SHA-256 digest mismatches.
+/// 3. Executes fuel-bounded `WasmAdapterHost` dry-run (`evaluate_tick(0)`) for `.wasm`/`.wat` sidecars,
+///    `audit_native_code_slice` privileged-opcode checks for `.x86_64`/`.aarch64`/`.code` slices, and
+///    ONNX header + `is_onnx_runtime_available()` probing for `.onnx` sidecars.
+pub fn mpck_preflight_external_sidecars(
+    mpck_path: &Path,
+    sidecar_root: &Path,
+    fuel_budget: u64,
+) -> Result<MpckSidecarPreflightReport, String> {
+    let raw = fs::read(mpck_path).map_err(|e| format!("read '{}': {e}", mpck_path.display()))?;
+    let _schema_ok = MpckReader::from_bytes(raw.clone())
+        .verify_integrity()
+        .map_err(|e| format!("Stage 1 Integrity failed: {e:?}"))?
+        .verify_schema()
+        .map_err(|e| format!("Stage 2 Schema failed: {e:?}"))?;
+
+    let mut hdr_arr = [0u8; 256];
+    hdr_arr.copy_from_slice(&raw[..256]);
+    let hdr =
+        maelstrom_core::mpck::MpckHeader::from_le_bytes(&hdr_arr).map_err(|e| format!("{e:?}"))?;
+    let m_slice =
+        &raw[hdr.manifest_offset as usize..(hdr.manifest_offset + hdr.manifest_len) as usize];
+    let manifest: maelstrom_core::mpck::MpckManifest =
+        serde_json::from_slice(m_slice).map_err(|e| format!("manifest json: {e}"))?;
+
+    let mut entries = Vec::with_capacity(manifest.external_blobs.len());
+    for blob in &manifest.external_blobs {
+        if blob.license_spdx.trim().is_empty() {
+            return Err(format!(
+                "sidecar '{}' missing mandatory SPDX license",
+                blob.blob_id
+            ));
+        }
+        validate_relative_sidecar_path(&blob.relative_path)?;
+        let full_path = sidecar_root.join(&blob.relative_path);
+        let bytes = fs::read(&full_path)
+            .map_err(|e| format!("read sidecar '{}': {e}", full_path.display()))?;
+        let actual_sha = sha256_hex(&bytes);
+        if !actual_sha.eq_ignore_ascii_case(&blob.sha256) {
+            return Err(format!(
+                "sidecar '{}' SHA-256 mismatch: expected {}, got {}",
+                blob.blob_id, blob.sha256, actual_sha
+            ));
+        }
+
+        let lower = blob.relative_path.to_ascii_lowercase();
+        let (kind, runtime_ready, detail) = if lower.ends_with(".wasm") || lower.ends_with(".wat") {
+            let host = WasmAdapterHost::new(fuel_budget.max(1_000))?;
+            let tick_val = host
+                .run_evaluate_tick(&bytes, 0)
+                .map_err(|e| format!("sidecar '{}' WASM preflight failed: {e}", blob.blob_id))?;
+            (
+                String::from("wasm"),
+                true,
+                format!("evaluate_tick(0)={tick_val}"),
+            )
+        } else if lower.ends_with(".onnx") {
+            if bytes.len() < 4 {
+                return Err(format!(
+                    "sidecar '{}' truncated ONNX file ({} bytes)",
+                    blob.blob_id,
+                    bytes.len()
+                ));
+            }
+            let ort_ok = maelstrom_reflex::onnx_detector::is_onnx_runtime_available();
+            (
+                String::from("onnx"),
+                ort_ok,
+                format!("bytes={}, ort_available={ort_ok}", bytes.len()),
+            )
+        } else if lower.ends_with(".x86_64") || lower.ends_with(".code") {
+            audit_native_code_slice(NativeAuditArch::X86_64, &bytes)
+                .map_err(|e| format!("sidecar '{}' opcode audit failed: {e:?}", blob.blob_id))?;
+            (
+                String::from("native_code_x86_64"),
+                true,
+                format!("audited {} bytes clean", bytes.len()),
+            )
+        } else if lower.ends_with(".aarch64") {
+            audit_native_code_slice(NativeAuditArch::AArch64, &bytes)
+                .map_err(|e| format!("sidecar '{}' opcode audit failed: {e:?}", blob.blob_id))?;
+            (
+                String::from("native_code_aarch64"),
+                true,
+                format!("audited {} bytes clean", bytes.len()),
+            )
+        } else {
+            (
+                String::from("weights_blob"),
+                true,
+                format!("verified {} bytes", bytes.len()),
+            )
+        };
+
+        entries.push(MpckSidecarEntryReport {
+            blob_id: blob.blob_id.clone(),
+            relative_path: blob.relative_path.clone(),
+            sha256: actual_sha,
+            license_spdx: blob.license_spdx.clone(),
+            kind,
+            runtime_ready,
+            detail,
+        });
+    }
+
+    Ok(MpckSidecarPreflightReport {
+        pack_id: manifest.pack_id,
+        game_id: manifest.game_id,
+        sidecars: entries,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -633,5 +844,100 @@ mod tests {
         assert!(!diff.identity_changed);
         assert!(!diff.frozen_changed);
         assert!(diff.audit_changed);
+    }
+
+    #[test]
+    fn real_repo_w101_and_minecraft_workspaces_compile_and_verify_cleanly() {
+        let repo_games = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("repo root")
+            .join("games");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let allowed = vec![
+            String::from("skeleton_read"),
+            String::from("fact_publish"),
+            String::from("propose_only"),
+        ];
+
+        for slug in ["w101", "minecraft"] {
+            let out_path = tmp.path().join(format!("{slug}.mpck"));
+            let spec = WorkspaceMpckCompileSpec {
+                pack_id: format!("{slug}-golden"),
+                ..WorkspaceMpckCompileSpec::default()
+            };
+            let insp = compile_workspace_to_mpck_file(&repo_games, slug, &spec, &out_path)
+                .expect("compile real workspace");
+            assert_eq!(insp.game_id, slug);
+            assert_eq!(insp.blocks.len(), 6);
+            assert_eq!(insp.runtime_tier, MpckRuntimeTier::Observe);
+
+            let ver = mpck_verify_file(&out_path, &allowed).expect("verify real workspace");
+            assert_eq!(ver.highest_stage_reached, "CapabilityVerified");
+        }
+    }
+
+    #[test]
+    fn build5_external_sidecar_loader_verifies_wasm_rejects_tampering_and_audits_opcodes() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let games_dir = tmp.path().join("games");
+        let ws_dir = games_dir.join("dodge");
+        let sc_dir = ws_dir.join("sidecars");
+        fs::create_dir_all(&sc_dir).expect("mkdir sidecars");
+
+        fs::write(
+            ws_dir.join("manifest.json"),
+            r#"{"schema_version":1,"game_id":"dodge","pack_revision":"0.1.0","archetype":"macro-ui"}"#,
+        )
+        .expect("write manifest");
+
+        let wat_bytes =
+            br#"(module (func (export "evaluate_tick") (param i32) (result i32) i32.const 77))"#;
+        fs::write(sc_dir.join("policy.wat"), wat_bytes).expect("write wat");
+        // Benign x86_64 ret (`0xC3`).
+        fs::write(sc_dir.join("clean.code"), [0x90u8, 0xC3]).expect("write clean code");
+
+        let out_mpck = tmp.path().join("dodge.mpck");
+        let spec = WorkspaceMpckCompileSpec {
+            pack_id: String::from("dodge-b5"),
+            external_sidecars: vec![
+                WorkspaceSidecarInput {
+                    blob_id: String::from("wasm.policy"),
+                    relative_path: String::from("sidecars/policy.wat"),
+                    license_spdx: String::from("Apache-2.0"),
+                },
+                WorkspaceSidecarInput {
+                    blob_id: String::from("code.clean"),
+                    relative_path: String::from("sidecars/clean.code"),
+                    license_spdx: String::from("MIT"),
+                },
+            ],
+            ..WorkspaceMpckCompileSpec::default()
+        };
+        compile_workspace_to_mpck_file(&games_dir, "dodge", &spec, &out_mpck)
+            .expect("compile with sidecars");
+
+        let report = mpck_preflight_external_sidecars(&out_mpck, &ws_dir, 10_000)
+            .expect("preflight valid sidecars");
+        assert_eq!(report.sidecars.len(), 2);
+        assert_eq!(report.sidecars[0].kind, "wasm");
+        assert_eq!(report.sidecars[0].detail, "evaluate_tick(0)=77");
+        assert_eq!(report.sidecars[1].kind, "native_code_x86_64");
+
+        // Tampering 1 byte of the WASM sidecar must fail SHA-256 verification closed!
+        fs::write(sc_dir.join("policy.wat"), b"(module)").expect("tamper wat");
+        let tamper_err = mpck_preflight_external_sidecars(&out_mpck, &ws_dir, 10_000)
+            .expect_err("tampered sidecar must fail");
+        assert!(tamper_err.contains("SHA-256 mismatch"));
+
+        // Prohibited `syscall` (`0x0F 0x05`) in a `.code` sidecar pinned into a fresh `.mpck` must fail opcode audit!
+        fs::write(sc_dir.join("policy.wat"), wat_bytes).expect("restore wat");
+        fs::write(sc_dir.join("clean.code"), [0x0Fu8, 0x05]).expect("write syscall");
+        let bad_mpck = tmp.path().join("dodge_bad.mpck");
+        compile_workspace_to_mpck_file(&games_dir, "dodge", &spec, &bad_mpck)
+            .expect("compile bad code");
+        let opcode_err = mpck_preflight_external_sidecars(&bad_mpck, &ws_dir, 10_000)
+            .expect_err("syscall opcode must be rejected");
+        assert!(opcode_err.contains("syscall"));
     }
 }

@@ -27,6 +27,7 @@ internal sealed class GameAdapterRegistry
 {
     private readonly Dictionary<string, GameAdapterSkeleton> _adapters = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _errors = new(StringComparer.OrdinalIgnoreCase);
+    private Func<SubDeckEntry, AdapterControlBinding, CancellationToken, Task<int>>? _activeLeafExecutor;
 
     internal string? GamesDirectory { get; private set; }
     internal string? ActiveGameId { get; private set; }
@@ -102,7 +103,12 @@ internal sealed class GameAdapterRegistry
     internal AdapterSummary Select(
         string gameId,
         MaelstromDataHub hub,
-        MaelstromCapabilityRegistry registry)
+        MaelstromCapabilityRegistry registry,
+        Func<(byte[] Bgra, int Width, int Height)?>? frameSource = null,
+        Func<string, byte[], int, int, RectangleF, double>? barGaugeReader = null,
+        Func<string, byte[], int, int, RectangleF, string?>? ocrReader = null,
+        Func<byte, byte, byte, bool>? defaultBarPredicate = null,
+        Func<SubDeckEntry, AdapterControlBinding, CancellationToken, Task<int>>? leafExecutor = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gameId);
         ArgumentNullException.ThrowIfNull(hub);
@@ -111,14 +117,16 @@ internal sealed class GameAdapterRegistry
         if (!_adapters.TryGetValue(gameId, out var skeleton))
             throw new KeyNotFoundException($"Game adapter '{gameId}' was not discovered in '{GamesDirectory ?? "<none>"}'.");
 
-        skeleton.AttachToHost(hub, registry);
+        skeleton.AttachToHost(hub, registry, frameSource, barGaugeReader, ocrReader, defaultBarPredicate);
         ActiveGameId = skeleton.GameId;
+        _activeLeafExecutor = leafExecutor;
         return ToSummary(skeleton);
     }
 
-    internal JobRoutine[] BuildRoutinesForActive() =>
+    internal JobRoutine[] BuildRoutinesForActive(
+        Func<SubDeckEntry, AdapterControlBinding, CancellationToken, Task<int>>? leafExecutor = null) =>
         ActiveGameId is not null && _adapters.TryGetValue(ActiveGameId, out var skeleton)
-            ? skeleton.BuildJobRoutines()
+            ? skeleton.BuildJobRoutines(leafExecutor ?? _activeLeafExecutor)
             : [];
 
     internal object Inspect(string? gameId = null)

@@ -2,7 +2,7 @@
 
 Task: RUST-PORT-AUDIT-30. Owner: root/rust_audit. Status: needs-integration-review. Parent: CORE-REFERENCES; related CORE-DELIVERY, CORE-ASSETS and W101-DANCE.
 
-> **Historical snapshot (2026-11-12):** Preserved as dated audit evidence at commit `b15e5dcb`. Rust (`crates/*` + `MaelstromNavigation`, 8 crates) is now the canonical runtime target with `RustJobDeckHost` (**93** commands), native `rmcp` `MaelstromMcpServer` (**43** tools), `maelstrom-ide` Studio, and `56` C-ABI exports; see [RUST_MIGRATION_PROGRESS.md](../../RUST_MIGRATION_PROGRESS.md) for current status.
+> **Historical snapshot (2026-11-12):** Preserved as dated audit evidence at commit `b15e5dcb`. Rust (`crates/*` + `MaelstromNavigation`, 8 crates) is now the canonical runtime target with `RustJobDeckHost` (**94** commands), native `rmcp` `MaelstromMcpServer` (**44** tools), `maelstrom-ide` Studio, and `56` C-ABI exports; see [RUST_MIGRATION_PROGRESS.md](../../RUST_MIGRATION_PROGRESS.md) for current status.
 
 Maelstrom has a five-crate Rust scaffold and several translated utilities. It does not yet have a usable Rust game player, Rust desktop application, or a Rust replacement connected to the current C# execution owner. The best immediate reuse is offline contract and utility comparison. Preserve the existing C#/Python application while qualifying individual replacements.
 

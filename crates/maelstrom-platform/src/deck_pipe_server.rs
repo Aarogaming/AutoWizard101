@@ -325,7 +325,7 @@ impl RustJobDeckHost {
                     "soak-sandbox-run", "scheduler-pacing-eval", "boss-key-f12", "egress-policy-check",
                     "card-stack-step", "hdc-som-classify", "differential-lineage-eval",
                     "target-track-step",
-                    "mpck-inspect", "mpck-verify", "mpck-diff", "mpck-pack-workspace", "mpck-convert-si"
+                    "mpck-inspect", "mpck-verify", "mpck-verify-sidecars", "mpck-diff", "mpck-pack-workspace", "mpck-convert-si"
                 ]
             })
             .to_string(),
@@ -2237,6 +2237,7 @@ impl RustJobDeckHost {
             "target-track-step" => self.handle_target_track_step(&parsed),
             "mpck-inspect"
             | "mpck-verify"
+            | "mpck-verify-sidecars"
             | "mpck-diff"
             | "mpck-pack-workspace"
             | "mpck-convert-si" => self.handle_mpck_command(&cmd, &parsed),
@@ -2262,6 +2263,25 @@ impl RustJobDeckHost {
             "mpck-verify" => {
                 let p = parsed.get("path").and_then(|v| v.as_str()).unwrap_or("");
                 match crate::mpck_tools::mpck_verify_file(Path::new(p), &default_caps) {
+                    Ok(rep) => serde_json::json!({ "ok": true, "report": rep }).to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "mpck-verify-sidecars" => {
+                let p = parsed.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                let root = parsed
+                    .get("sidecar_root")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(".");
+                let fuel = parsed
+                    .get("fuel_budget")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(10_000);
+                match crate::mpck_tools::mpck_preflight_external_sidecars(
+                    Path::new(p),
+                    Path::new(root),
+                    fuel,
+                ) {
                     Ok(rep) => serde_json::json!({ "ok": true, "report": rep }).to_string(),
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }

@@ -444,7 +444,7 @@ internal sealed class GameAdapterSkeleton
                 GameId: GameId,
                 Qualification: availability,
                 Available: allVerified,
-                WritesGame: false,
+                WritesGame: leafExecutor is not null,
                 Options: [],
                 Description: deck.Title);
 

@@ -299,6 +299,13 @@ pub struct MpckConvertSiArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MpckVerifySidecarsArgs {
+    pub mpck_path: String,
+    pub sidecar_root: String,
+    pub fuel_budget: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct EvaluateTargetTrackingArgs {
     pub samples_json: String,
     pub target_class_id: Option<usize>,
@@ -954,6 +961,20 @@ impl MaelstromMcpServer {
     )]
     async fn mpck_convert_si(&self, Parameters(args): Parameters<MpckConvertSiArgs>) -> String {
         self.mpck_convert_si_sync(&args)
+    }
+
+    #[tool(
+        description = "Verify SHA-256 digests, SPDX licenses, fuel-bounded WASM dry-run, and native opcode safety of external sidecars referenced by an .mpck cartridge"
+    )]
+    async fn mpck_verify_sidecars(
+        &self,
+        Parameters(args): Parameters<MpckVerifySidecarsArgs>,
+    ) -> String {
+        self.mpck_verify_sidecars_sync(
+            &args.mpck_path,
+            &args.sidecar_root,
+            args.fuel_budget.unwrap_or(10_000),
+        )
     }
 
     #[tool(
@@ -1687,6 +1708,25 @@ impl MaelstromMcpServer {
         }
     }
 
+    pub fn mpck_verify_sidecars_sync(
+        &self,
+        mpck_path: &str,
+        sidecar_root: &str,
+        fuel_budget: u64,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("mpck_verify_sidecars") {
+            return denied;
+        }
+        match crate::mpck_tools::mpck_preflight_external_sidecars(
+            std::path::Path::new(mpck_path),
+            std::path::Path::new(sidecar_root),
+            fuel_budget,
+        ) {
+            Ok(rep) => serde_json::json!({ "ok": true, "report": rep }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
     pub fn evaluate_target_tracking_replay_sync(
         &self,
         samples_json: &str,
@@ -1812,7 +1852,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 43);
+        assert_eq!(server.tool_router.list_all().len(), 44);
 
         let trk_resp = server.evaluate_target_tracking_replay_sync(
             r#"[{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.22,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.20,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.24,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.22,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.26,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.24,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.25}]}]"#,
@@ -1933,13 +1973,13 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 43);
+        assert_eq!(catalog.len(), 44);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            24
+            25
         );
         assert_eq!(
             catalog
