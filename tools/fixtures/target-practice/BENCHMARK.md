@@ -89,3 +89,16 @@ Reproduce with `python tools/fixtures/target-practice/benchmark.py --rounds 160 
 | Holdout: November 22 Diego frame 265 and November 27 full wizard sheet | Windows OCR at (323,55) | Reference template at (53,146); OCR missed |
 
 Run the opt-in Release test with `MAELSTROM_RECORDING_ROOT` set to the local archive directory. One test passed with four verified fixture clicks. This qualifies the two crop pairs on a live desktop UI. Full-scene distractors, other render scales and live gameplay clicks require separate evidence.
+
+## Full recorded scenes, December 2
+
+The per-monitor-aware disposable window painted the complete held-out Diego frame (2544 x 1372, November 22) and wizard sheet (1282 x 759, November 27). Both earlier-run templates were unchanged. Sampled RGB values across the capture had to match the source before recognition. An initial attempt using implicit bitmap sizing misplaced the wizard sheet. Explicit physical-pixel rendering corrected the fixture.
+
+| Complete scene | Continue request | Graphical X request |
+|---|---|---|
+| Diego Rewards | Windows OCR, click (1273, 423) inside the recorded button | No click |
+| Wizard sheet | No click | Template, click (1070, 698) inside the close button |
+
+The form verified the received mouse-down against hand-labeled bounds. On the wizard sheet a raw OCR search for X found an unrelated word box at (324,124). ResolveRecordedControlAsync requires artwork for graphical symbols. The text route checks exact recognized text before template fallback. All three Windows fixture tests passed in Release. Scope is two full scenes and earlier references; no game received input.
+
+Generate reusable practice pages with `python tools/fixtures/target-practice/recorded_buttons.py`. The tool verifies reference-frame SHA-256 hashes and writes X.html and Continue.html under .local/target-practice/recorded-buttons. Both presets loaded and started in disposable Edge. The original Signal pairs and Signal relay drills open from drills.html. A browser smoke check completed six pairs using fixture-known matches and eight pointer swipes on the visible relay board. These verify drill mechanics; planner skill remains unmeasured.

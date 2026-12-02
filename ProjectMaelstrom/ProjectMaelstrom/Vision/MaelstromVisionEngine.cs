@@ -168,6 +168,27 @@ internal sealed class MaelstromVisionEngine
             w.Text.Contains(labelText, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// Resolves a recorded text label by OCR with an artwork fallback. Graphical symbols
+    /// such as a close icon require a matching template because their names can occur in prose.
+    internal async Task<ResolvedControlTarget?> ResolveRecordedControlAsync(
+        Bitmap frame, string label, Bitmap reference, string context, long transitionEpoch,
+        bool graphicalSymbol, CancellationToken token = default)
+    {
+        if (!graphicalSymbol && Options.EnableOcrFallback && Ocr.IsAvailable &&
+            await FindControlByLabelAsync(frame, label, token: token).ConfigureAwait(false) is { } word &&
+            string.Equals(word.Text.Trim(), label.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            var box = word.PixelBounds;
+            return new(label, "tier2-windows-ocr",
+                new PointF((box.X + box.Width / 2f) / frame.Width, (box.Y + box.Height / 2f) / frame.Height),
+                box, 0.90);
+        }
+        token.ThrowIfCancellationRequested();
+        return ResolveAnchor(context, label, frame, reference, transitionEpoch) is { } match
+            ? new(label, "tier2-template-anchor", match.NormalizedCenter, match.PixelBounds, match.Confidence)
+            : null;
+    }
+
     // ---- Route: Unified Tiered Control Resolution (UIA -> Anchors -> OCR -> VLM) ----
 
     internal async Task<ResolvedControlTarget?> ResolveControlAsync(

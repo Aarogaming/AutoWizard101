@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maelstrom skill drills</title>
+<style>
+*{box-sizing:border-box}body{background:#101d29;color:#edf4fa;font:1.1rem system-ui;margin:2rem auto;padding:0 1rem;max-width:44rem}
+a{color:#7edbcc}button,select,input{font:inherit;padding:.4rem}input{width:8rem}header{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center}
+#board{display:grid;grid-template-columns:repeat(4,1fr);gap:.5rem;touch-action:none;margin:1rem 0}
+#board button{aspect-ratio:1.6;border:2px solid #628091;border-radius:.45rem;background:#264052;color:white;font-size:2rem}
+#board button:disabled{opacity:.55}output{display:block}
+</style>
+<a href="index.html">Target practice</a><h1>Skill drills</h1>
+<header><select id="mode" aria-label="Drill"><option>Signal pairs</option><option>Signal relay</option></select>
+<label>Seed <input id="seed" type="number" min="0" max="4294967295" value="1" required></label><button id="deal">Deal</button></header>
+<p id="rule"></p><div id="board"></div><output id="state" aria-live="polite"></output>
+<script src="session.js"></script><script>
+const board=document.querySelector("#board"),mode=document.querySelector("#mode"),state=document.querySelector("#state");
+let deck,open,solved,turns,leg,route,startTile;
+function show(){
+  const pairs=mode.value==="Signal pairs";
+  for(const [i,cell] of Array.from(board.children).entries()){
+    cell.textContent=pairs?(solved.has(i)||open.includes(i)?deck[i]:"?"):(i===route[leg]?"●":i===route[leg+1]?"◎":"·");
+    cell.disabled=pairs?solved.has(i):leg===8;
+  }
+  state.textContent=pairs?(solved.size===12?"All six pairs found":"Pairs "+solved.size/2+" / 6"):(leg===8?"Relay complete":"Relay "+leg+" / 8");
+  state.textContent+=" · Attempts "+turns;
+}
+function deal(){
+  const seed=document.querySelector("#seed");if(!seed.reportValidity())return;
+  const rng=new PracticeSession(Number(seed.value));deck=Array.from("ABCDEFABCDEF");
+  for(let i=11;i>0;i--){const j=Math.floor(rng.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]]}
+  route=[Math.floor(rng.random()*12)];
+  while(route.length<9){const a=route.at(-1),opts=[a-4,a+4,a%4?a-1:-1,a%4<3?a+1:-1].filter(i=>i>=0&&i<12);route.push(opts[Math.floor(rng.random()*opts.length)])}
+  open=[];solved=new Set();turns=leg=0;startTile=null;board.replaceChildren();
+  for(let i=0;i<12;i++){const b=document.createElement("button");b.dataset.i=i;board.append(b)}
+  document.querySelector("#rule").textContent=mode.value==="Signal pairs"?"Reveal two tiles to find a pair. A mismatch stays visible until the next choice.":"Swipe from the solid dot to the neighboring ring. Complete eight connections.";
+  show();
+}
+board.onclick=e=>{
+  if(mode.value!=="Signal pairs"||!e.target.matches("button"))return;
+  const i=Number(e.target.dataset.i);if(open.length===2)open=[];
+  if(open.includes(i)||solved.has(i))return;open.push(i);
+  if(open.length===2){turns++;if(deck[open[0]]===deck[i]){open.forEach(n=>solved.add(n));open=[]}}
+  show();
+};
+board.onpointerdown=e=>{
+  if(mode.value==="Signal relay"&&e.isPrimary&&e.button===0&&leg<8&&e.target.matches("button")){
+    startTile=Number(e.target.dataset.i);board.setPointerCapture(e.pointerId);
+  }
+};
+board.onpointercancel=()=>{startTile=null};
+board.onpointerup=e=>{
+  if(!e.isPrimary||startTile===null)return;
+  const end=document.elementFromPoint(e.clientX,e.clientY)?.closest("#board button");
+  turns++;if(startTile===route[leg]&&end&&Number(end.dataset.i)===route[leg+1])leg++;
+  startTile=null;show();
+};
+document.querySelector("#deal").onclick=mode.onchange=deal;deal();
+</script></html>

@@ -163,6 +163,60 @@ public sealed class PixelWindowSwitchTests(ITestOutputHelper output)
         }
     }
 
+    [RecordingFact]
+    public void ClicksOnlyTheRequestedControlOnFullRecordedScenes()
+    {
+        var previous = SetThreadDpiAwarenessContext(-4);
+        Assert.NotEqual(0, previous);
+        try { FullSceneReplay(); }
+        finally { SetThreadDpiAwarenessContext(previous); }
+    }
+
+    private void FullSceneReplay()
+    {
+        var root = Environment.GetEnvironmentVariable("MAELSTROM_RECORDING_ROOT")!;
+        using var continueSource = new Bitmap(Path.Combine(root, "diego-reward-ocr-probe-20261121/continue-color-2x.png"));
+        using var closeSource = new Bitmap(Path.Combine(root, "inspect-current-wizard-20261124/live-deck-04/deck-root/operations/8748e00067314e8da1defa0dfb029f42/character-sheet.png"));
+        using var continueRef = continueSource.Clone(new Rectangle(15, 36, 178, 44), PixelFormat.Format32bppArgb);
+        using var closeRef = closeSource.Clone(new Rectangle(1721, 1015, 48, 43), PixelFormat.Format32bppArgb);
+        var vision = new MaelstromVisionEngine();
+        using var window = Open(false);
+        Point? received = null;
+        window.MouseDown += (_, e) => received = e.Location;
+        foreach (var (file, expected, truth) in new[] {
+            ("diego-guided-result-20261122-211727/frame-265.png", "Continue", new Rectangle(1189, 403, 165, 41)),
+            ("full-native-20261127-145018/operations/4e17806c1b87451ba96d75cc4197ed89/character-sheet.png", "X", new Rectangle(1047, 679, 44, 38)) })
+        {
+            using var scene = new Bitmap(Path.Combine(root, file));
+            window.ClientSize = scene.Size;
+            Assert.Equal(scene.Size, window.ClientSize);
+            window.RecordedScene = g => g.DrawImage(scene, new Rectangle(Point.Empty, scene.Size), 0, 0, scene.Width, scene.Height, GraphicsUnit.Pixel);
+            window.Refresh();
+            using var frame = window.CapturePixels();
+            for (int y = 37; y < scene.Height; y += 113)
+                for (int x = 41; x < scene.Width; x += 139)
+                    Assert.Equal(scene.GetPixel(x, y).ToArgb() & 0xffffff, frame.GetPixel(x, y).ToArgb() & 0xffffff);
+            foreach (var (label, reference) in new[] { ("Continue", continueRef), ("X", closeRef) })
+            {
+                received = null;
+                var ocr = Task.Run(() => vision.ResolveControlAsync(0, frame, label, allowVlm: false)).GetAwaiter().GetResult();
+                var hit = Task.Run(() => vision.ResolveRecordedControlAsync(frame, label, reference,
+                    file, 1, graphicalSymbol: label == "X")).GetAwaiter().GetResult();
+                output.WriteLine($"{expected} scene, requested {label}, OCR={ocr?.PixelBounds}, resolved={hit?.TierRoute} {hit?.PixelBounds}");
+                if (hit?.PixelBounds is Rectangle box)
+                {
+                    var center = new Point(box.Left + box.Width / 2, box.Top + box.Height / 2);
+                    var location = (nint)((center.Y << 16) | center.X);
+                    SendMessageW(window.Handle, 0x0201, 1, location);
+                    SendMessageW(window.Handle, 0x0202, 0, location);
+                }
+                if (label == expected) Assert.True(received.HasValue && truth.Contains(received.Value));
+                else Assert.Null(received);
+            }
+            window.RecordedScene = null;
+        }
+    }
+
     private static PanelWindow Open(bool alternate)
     {
         var window = new PanelWindow(alternate)

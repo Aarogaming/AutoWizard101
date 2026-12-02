@@ -4,20 +4,29 @@
 <style>
 *{box-sizing:border-box}body{margin:2rem auto;padding:0 1rem;max-width:58rem;background:#111926;color:#edf2f5;font:1rem system-ui}h1{font-size:1.6rem}header{display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;margin-bottom:1rem}button,input{font:inherit;padding:.4rem .6rem}input{width:8rem}canvas{display:block;width:100%;background:#203141;touch-action:none}output{display:block;margin-top:.7rem}
 </style>
-<h1>Target practice</h1>
+<h1>Target practice</h1><a href="drills.html">Swipe and memory drills</a>
 <p>Click the center of each shape. Four center hits in five trials shorten the next window. Two or fewer give you more time. Choose 75 trials to exercise the full speed ladder.</p>
 <header><label>Seed <input id="seed" type="number" min="0" max="4294967295" step="1" value="1"></label><label>Positions <select id="mode"><option>Seeded</option><option>Random</option></select></label><label>Button crop <input type="file" id="crop" accept="image/png,image/jpeg"></label><label>Trials <select id="rounds"><option>30</option><option>75</option><option value="160">160 (stress)</option></select></label><button id="start">Start session</button><button id="save" disabled>Save results</button></header>
 <canvas id="field" width="800" height="420" aria-label="Target practice field"></canvas>
 <output id="status">Ready</output>
+<script id="recorded-preset" type="application/json">null</script>
 <script src="session.js"></script><script>
 const field = document.querySelector("#field"), ctx = field.getContext("2d");
 const start = document.querySelector("#start"), save = document.querySelector("#save");
 const seed = document.querySelector("#seed"), statusLine = document.querySelector("#status");
 const mode = document.querySelector("#mode"), crop = document.querySelector("#crop");
 let session, running = false, sprite;
+const preset = JSON.parse(document.querySelector("#recorded-preset").textContent);
+if (preset) {
+  start.disabled = crop.disabled = true;
+  const image = new Image();
+  image.onload = () => { sprite = image; start.disabled = false; statusLine.textContent = "Ready: " + preset.label; };
+  image.onerror = () => { statusLine.textContent = "Recorded button failed to load"; };
+  image.src = "data:image/png;base64," + preset.png;
+}
 crop.onchange = async () => {
   start.disabled = true;
-  try { sprite?.close(); sprite = crop.files[0] ? await createImageBitmap(crop.files[0]) : null; }
+  try { sprite?.close?.(); sprite = crop.files[0] ? await createImageBitmap(crop.files[0]) : null; }
   finally { start.disabled = false; }
 };
 // A corner barcode is receipt metadata only. The policy receives this strip masked.
@@ -29,6 +38,7 @@ function frame(now) {
   ctx.clearRect(0, 0, field.width, field.height);
   if (!t) {
     running = false; start.disabled = seed.disabled = crop.disabled = mode.disabled = false; save.disabled = false;
+    crop.disabled = Boolean(preset);
     const hits = session.results.filter(r => r.result === "center").length;
     statusLine.textContent = hits + " / " + session.rounds + " center hits"; return;
   }
@@ -67,7 +77,7 @@ field.onpointerdown = e => {
   session.observe(performance.now(), {x:(e.clientX-b.left)*800/b.width,y:(e.clientY-b.top)*420/b.height});
 };
 save.onclick = () => {
-  const receipt = {schema:1,seed:session.seed,positionMode:mode.value,crop:crop.files[0]?.name ?? null,clock:"performance.now (ms)",viewport:[800,420],results:session.results};
+  const receipt = {schema:1,seed:session.seed,positionMode:mode.value,crop:crop.files[0]?.name ?? preset?.label ?? null,sourceSha256:preset?.sourceSha256 ?? null,clock:"performance.now (ms)",viewport:[800,420],results:session.results};
   const url = URL.createObjectURL(new Blob([JSON.stringify(receipt,null,2)],{type:"application/json"}));
   const a = document.createElement("a"); a.href=url; a.download="target-practice-"+session.seed+".json"; a.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
