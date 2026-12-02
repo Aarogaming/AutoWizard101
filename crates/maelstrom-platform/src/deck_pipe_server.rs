@@ -90,6 +90,41 @@ pub fn sensor_rois_from_request(
     Ok(rois)
 }
 
+/// `evaluate-sensors` request for qualify-pack. Without ROIs every manifest sensor reads
+/// `missing-roi`, so the workspace's `hud-calib.json` is sent when present.
+fn sensor_qualification_request(slug: &str, ws_dir: &Path) -> serde_json::Value {
+    let mut req = serde_json::json!({ "command": "evaluate-sensors", "slug": slug });
+    if let Ok(calib) = std::fs::read_to_string(ws_dir.join("hud-calib.json")) {
+        req["hud_calib"] = serde_json::json!(calib);
+    }
+    req
+}
+
+/// Lists sensors whose ROI never resolved (`missing-roi`) under `unresolved_sensors`, and fails a
+/// passing `evaluate-sensors` step when no sensor was measured at all. A partly calibrated pack
+/// (W101's `vital.energy_ratio` uses `fishing.energyOrb`, absent from `hud-calib.json`) still
+/// passes for the sensors it can read, with the gap listed in the receipt.
+fn fail_step_on_missing_rois(step: &mut serde_json::Value) {
+    if step["ok"] != serde_json::json!(true) {
+        return;
+    }
+    let Some(readings) = step["detail"]["readings"].as_object() else {
+        step["ok"] = serde_json::json!(false);
+        step["error"] = serde_json::json!("no sensor readings");
+        return;
+    };
+    let unresolved: Vec<String> = readings
+        .iter()
+        .filter(|(_, v)| v.to_string().contains("missing-roi:"))
+        .map(|(k, _)| k.clone())
+        .collect();
+    if unresolved.len() == readings.len() {
+        step["ok"] = serde_json::json!(false);
+        step["error"] = serde_json::json!("no sensor ROI resolved; nothing was measured");
+    }
+    step["unresolved_sensors"] = serde_json::json!(unresolved);
+}
+
 /// Handles a single framed request on an in-process or OS pipe server using `handler`.
 pub fn serve_one_frame<S: Read + Write, F: FnMut(&str) -> String>(
     stream: &mut S,
@@ -469,8 +504,11 @@ impl RustJobDeckHost {
                     self,
                     &mut steps,
                     "evaluate-sensors",
-                    serde_json::json!({ "command": "evaluate-sensors", "slug": slug }),
+                    sensor_qualification_request(slug, &ws_dir),
                 );
+                if let Some(step) = steps.last_mut() {
+                    fail_step_on_missing_rois(step);
+                }
                 run_step(
                     self,
                     &mut steps,
@@ -4961,5 +4999,44 @@ mod tests {
             .unwrap()
             .iter()
             .all(|s| s["step"] != "evaluate-sensors"));
+    }
+
+    /// qualify-pack's sensor step sends the workspace hud-calib, so W101's HUD sensors resolve;
+    /// with no calibration every sensor is `missing-roi` and the step fails.
+    #[test]
+    fn qualify_pack_sensor_step_uses_hud_calib_and_fails_when_nothing_resolves() {
+        let games_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut host =
+            RustJobDeckHost::open(tmp.path(), Some(games_dir.clone()), None, 0).expect("open host");
+        let (w, h) = (1280u32, 720u32);
+        let frame = vec![0u8; (w * h * 4) as usize];
+        let evaluate = |host: &mut RustJobDeckHost, mut req: serde_json::Value| {
+            req["width"] = serde_json::json!(w);
+            req["height"] = serde_json::json!(h);
+            req["bgra"] = serde_json::json!(frame);
+            let detail: serde_json::Value =
+                serde_json::from_str(&host.handle_command(&req.to_string(), 1)).expect("json");
+            let mut step = serde_json::json!({ "step": "evaluate-sensors", "ok": detail["ok"], "detail": detail });
+            fail_step_on_missing_rois(&mut step);
+            step
+        };
+
+        let calibrated = evaluate(
+            &mut host,
+            sensor_qualification_request("w101", &games_dir.join("w101")),
+        );
+        assert_eq!(calibrated["ok"], true, "{calibrated}");
+        assert_eq!(
+            calibrated["unresolved_sensors"],
+            serde_json::json!(["vital.energy_ratio"]),
+            "{calibrated}"
+        );
+
+        let uncalibrated = evaluate(
+            &mut host,
+            serde_json::json!({ "command": "evaluate-sensors", "slug": "w101" }),
+        );
+        assert_eq!(uncalibrated["ok"], false, "{uncalibrated}");
     }
 }

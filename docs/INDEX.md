@@ -46,6 +46,7 @@ Everything else in this index is either a focused component guide, a current wor
 - [Backend control plane](BACKEND_CONTROL_PLANE.md) — backend-first operation contract, CLI/API/MCP/UI coverage audit, plus native Rust `RustJobDeckHost` (94 named-pipe commands) and `rmcp` `MaelstromMcpServer` (44 tools) alongside transitional C# `JobDeckHost` parity.
 - [Game workstreams](GAME_WORKSTREAMS.md) and [structured board](coordination/workstreams.json) — task inventory, ownership, dependencies and next actions.
 - [External-agent guide](coordination/EXTERNAL_AGENT_GUIDE.md) — bounded task briefs and shared-checkout coordination for Codex, Claude or Gemini.
+- [Draft → revision → live loop](coordination/PIPELINE.md) — Gemini drafts, Claude grounds each Gemini commit, Codex qualifies live and returns proposed changes.
 - [Shared routine graphs](ROUTINE_GRAPHS.md) — reusable transition runner, registered actions and offline rehearsal.
 - [Reusable modules](REUSABLE_MODULES.md) — versioned navigation, sigil, menu and Auto-Idle contracts, composition and saved bundle replay.
 - [Screen/scheduler integration](MODULE_SCREEN_INTEGRATION_20261110.md) — actual saved pixels through OCR, module decisions, ordinary job receipts and the existing Dance cleanup source.
