@@ -1,11 +1,12 @@
 // Offline fixture. All positions are in the canvas's logical coordinate space.
 "use strict";
 class PracticeSession {
-  constructor(seed, rounds = 30) {
+  constructor(seed, rounds = 30, maxLevel = 9) {
     this.seed = seed >>> 0;
     this.state = this.seed;
     this.rounds = rounds;
     this.level = 0;
+    this.maxLevel = maxLevel;
     this.results = [];
     this.active = null;
   }
@@ -35,7 +36,7 @@ class PracticeSession {
     this.active = null;
     if (this.results.length % 5 === 0) {
       const hits = this.results.slice(-5).filter(r => r.result === "center").length;
-      if (hits >= 4) this.level = Math.min(9, this.level + 1);
+      if (hits >= 4) this.level = Math.min(this.maxLevel, this.level + 1);
       if (hits <= 2) this.level = Math.max(0, this.level - 1);
     }
   }
