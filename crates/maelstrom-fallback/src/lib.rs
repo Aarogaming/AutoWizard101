@@ -273,18 +273,27 @@ impl DeckRunner {
     /// Create a DeckRunner backed by a pre-populated `DeckCatalog`.
     pub fn with_catalog(catalog: DeckCatalog) -> Self {
         let runner = Self::new();
-        *runner.catalog.lock().expect("catalog lock") = catalog;
+        *runner
+            .catalog
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = catalog;
         runner
     }
 
     /// Register a callable child deck for `SubDeck` resolution through `run()`.
     pub fn register_deck(&self, deck: Deck) {
-        self.catalog.lock().expect("catalog lock").insert(deck);
+        self.catalog
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(deck);
     }
 
     /// Expose current runner state.
     pub fn state(&self) -> RunnerState {
-        self.state.lock().unwrap().clone()
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     /// Expose telemetry sender.
@@ -405,7 +414,9 @@ impl DeckRunner {
         })?;
 
         if top.card_index >= deck.cards.len() {
-            let popped = cursor.frames.pop().expect("frame present");
+            let Some(popped) = cursor.frames.pop() else {
+                return Ok(SubDeckStepOutcome::CompletedRoot);
+            };
             if cursor.frames.is_empty() {
                 cursor.completed_invocations.insert(popped.invocation_id);
                 return Ok(SubDeckStepOutcome::CompletedRoot);
@@ -512,7 +523,11 @@ impl DeckRunner {
             .iter()
             .any(|c| matches!(c.payload, CardPayload::SubDeck { .. }));
         if has_subdeck {
-            let mut catalog = self.catalog.lock().expect("catalog lock").clone();
+            let mut catalog = self
+                .catalog
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
             catalog.insert(deck.clone());
             let mut cursor = SubDeckCursor::start(deck.id);
             Self::run_cursor_with_catalog(&mut cursor, &catalog, |card| {
@@ -522,7 +537,10 @@ impl DeckRunner {
                 } = &card.payload
                 {
                     let out = McpCardDispatcher::execute_tool(tool_name, arguments_json)?;
-                    self.state.lock().expect("state lock").last_mcp_output = Some(out);
+                    self.state
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .last_mcp_output = Some(out);
                     return Ok(card.pip_cost as u64);
                 }
                 Self::execute_card(card)?;

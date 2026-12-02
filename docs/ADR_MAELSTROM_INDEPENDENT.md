@@ -61,9 +61,10 @@ Current assignment under this rule (direction, not a completed migration):
 | Facts store, GOAP, quest interpreter, routine replay | Rust | Pure, frequently run, replayable logic. |
 | In-game overlay/HUD | Rust (`egui`) | Per-frame redraw beside the Rust loop; `egui` is already used by `maelstrom-ide`. |
 | Model training, vision experiments, data analysis | Python | NumPy/OpenCV are native underneath; fastest iteration. |
-| Repo gates, offline tooling, MCP server, wiki/data scripts | Python | Rarely run; authoring speed dominates. |
-| Desktop forms (settings, workshop and other WinForms screens) | C# for now | Most efficient path for form-heavy Windows UI; not performance-critical. Revisit if a Rust UI covers them. |
-| Installer | C# | No performance stake. |
+| Repo gates, offline parity oracles, wiki/data scripts | Python | Rarely run; authoring speed dominates (`tools/local_gate.py`, `tools/check_glassbox.py`, `tools/skeleton_autofill.py`). |
+| Native MCP server | Rust (`rmcp`) | `MaelstromMcpServer` (`43` tools in `maelstrom-platform`); `tools/maelstrom_mcp_server.py` is transitional until live cutover. |
+| Desktop Studio IDE & transitional forms | Rust (`eframe`/`egui_tiles`) / C# transitional | `maelstrom-ide` Studio shell is the canonical target; WinForms (`MaelstromHomeForm`) remains transitional until Gap 4 live signoff. |
+| Installer | Rust (`rust_installer.rs`) / C# transitional | Per-user SHA-256 `rust_installer.rs` + `scripts/build_desktop_rust.ps1` is canonical; `MaelstromSetup.exe` remains transitional. |
 
 Conversion constraints (unchanged safety rules from `AGENTS.md`):
 

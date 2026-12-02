@@ -34,7 +34,12 @@ pub trait RawInputBackend: Send + Sync {
     fn post_mouse_move(&self, hwnd: u64, x: i32, y: i32) -> Result<(), PlatformError>;
     fn post_mouse_down(&self, hwnd: u64, button: u8, x: i32, y: i32) -> Result<(), PlatformError>;
     fn post_mouse_up(&self, hwnd: u64, button: u8, x: i32, y: i32) -> Result<(), PlatformError>;
-    fn post_relative_mouse_delta(&self, _hwnd: u64, _dx: i32, _dy: i32) -> Result<(), PlatformError> {
+    fn post_relative_mouse_delta(
+        &self,
+        _hwnd: u64,
+        _dx: i32,
+        _dy: i32,
+    ) -> Result<(), PlatformError> {
         Err(PlatformError::ActuationFailed(
             "relative mouse delta not supported by this RawInputBackend".into(),
         ))
@@ -61,37 +66,37 @@ pub struct ScanCodeDescriptor {
 /// Maps common Win32 Virtual-Key codes to Set-1 hardware scan codes and extended flags.
 pub fn vk_to_scancode(vk: u32) -> Option<ScanCodeDescriptor> {
     let (scancode, extended) = match vk {
-        0x1B => (0x01, false), // Escape
-        0x31 => (0x02, false), // 1
-        0x32 => (0x03, false), // 2
-        0x33 => (0x04, false), // 3
-        0x34 => (0x05, false), // 4
-        0x09 => (0x0F, false), // Tab
-        0x51 => (0x10, false), // Q
-        0x57 => (0x11, false), // W
-        0x45 => (0x12, false), // E
-        0x52 => (0x13, false), // R
-        0x0D => (0x1C, false), // Enter
+        0x1B => (0x01, false),        // Escape
+        0x31 => (0x02, false),        // 1
+        0x32 => (0x03, false),        // 2
+        0x33 => (0x04, false),        // 3
+        0x34 => (0x05, false),        // 4
+        0x09 => (0x0F, false),        // Tab
+        0x51 => (0x10, false),        // Q
+        0x57 => (0x11, false),        // W
+        0x45 => (0x12, false),        // E
+        0x52 => (0x13, false),        // R
+        0x0D => (0x1C, false),        // Enter
         0xA2 | 0x11 => (0x1D, false), // LCtrl
-        0xA3 => (0x1D, true),  // RCtrl
-        0x41 => (0x1E, false), // A
-        0x53 => (0x1F, false), // S
-        0x44 => (0x20, false), // D
-        0x46 => (0x21, false), // F
+        0xA3 => (0x1D, true),         // RCtrl
+        0x41 => (0x1E, false),        // A
+        0x53 => (0x1F, false),        // S
+        0x44 => (0x20, false),        // D
+        0x46 => (0x21, false),        // F
         0xA0 | 0x10 => (0x2A, false), // LShift
-        0xA1 => (0x36, false), // RShift
-        0x58 => (0x2D, false), // X
+        0xA1 => (0x36, false),        // RShift
+        0x58 => (0x2D, false),        // X
         0xA4 | 0x12 => (0x38, false), // LAlt
-        0xA5 => (0x38, true),  // RAlt
-        0x20 => (0x39, false), // Space
-        0x26 => (0x48, true),  // Up
-        0x25 => (0x4B, true),  // Left
-        0x27 => (0x4D, true),  // Right
-        0x28 => (0x50, true),  // Down
-        0x2D => (0x52, true),  // Insert
-        0x2E => (0x53, true),  // Delete
-        0x24 => (0x47, true),  // Home
-        0x23 => (0x4F, true),  // End
+        0xA5 => (0x38, true),         // RAlt
+        0x20 => (0x39, false),        // Space
+        0x26 => (0x48, true),         // Up
+        0x25 => (0x4B, true),         // Left
+        0x27 => (0x4D, true),         // Right
+        0x28 => (0x50, true),         // Down
+        0x2D => (0x52, true),         // Insert
+        0x2E => (0x53, true),         // Delete
+        0x24 => (0x47, true),         // Home
+        0x23 => (0x4F, true),         // End
         _ => return None,
     };
     Some(ScanCodeDescriptor { scancode, extended })
@@ -265,6 +270,7 @@ pub struct WindowsRawBackend;
 impl RawInputBackend for WindowsRawBackend {
     fn post_key_down(&self, hwnd: u64, key_code: u32) -> Result<(), PlatformError> {
         let hwnd_val = HWND(hwnd as usize as _);
+        // SAFETY: Value-encoded `WM_KEYDOWN` posted asynchronously to `hwnd_val` without pointer aliasing.
         unsafe {
             PostMessageW(
                 Some(hwnd_val),
@@ -279,6 +285,7 @@ impl RawInputBackend for WindowsRawBackend {
 
     fn post_key_up(&self, hwnd: u64, key_code: u32) -> Result<(), PlatformError> {
         let hwnd_val = HWND(hwnd as usize as _);
+        // SAFETY: Value-encoded `WM_KEYUP` (`0xC0000001` transition+prev flags) posted to `hwnd_val`.
         unsafe {
             PostMessageW(
                 Some(hwnd_val),
@@ -294,6 +301,7 @@ impl RawInputBackend for WindowsRawBackend {
     fn post_mouse_move(&self, hwnd: u64, x: i32, y: i32) -> Result<(), PlatformError> {
         let hwnd_val = HWND(hwnd as usize as _);
         let lparam = ((y as isize) << 16) | ((x as isize) & 0xFFFF);
+        // SAFETY: Value-encoded client `(x, y)` posted via `PostMessageW`.
         unsafe {
             PostMessageW(Some(hwnd_val), WM_MOUSEMOVE, WPARAM(0), LPARAM(lparam)).map_err(|e| {
                 PlatformError::ActuationFailed(format!("PostMessageW WM_MOUSEMOVE: {e}"))
@@ -306,10 +314,11 @@ impl RawInputBackend for WindowsRawBackend {
         let hwnd_val = HWND(hwnd as usize as _);
         let lparam = ((y as isize) << 16) | ((x as isize) & 0xFFFF);
         let (msg, wparam) = match button {
-            2 => (WM_RBUTTONDOWN, 0x0002usize),  // 1-based Right -> MK_RBUTTON
-            3 => (WM_MBUTTONDOWN, 0x0010usize),  // 1-based Middle -> MK_MBUTTON
-            _ => (WM_LBUTTONDOWN, 0x0001usize),  // 0 or 1 -> Left (MK_LBUTTON)
+            2 => (WM_RBUTTONDOWN, 0x0002usize), // 1-based Right -> MK_RBUTTON
+            3 => (WM_MBUTTONDOWN, 0x0010usize), // 1-based Middle -> MK_MBUTTON
+            _ => (WM_LBUTTONDOWN, 0x0001usize), // 0 or 1 -> Left (MK_LBUTTON)
         };
+        // SAFETY: Value-encoded mouse button down posted via `PostMessageW`.
         unsafe {
             PostMessageW(Some(hwnd_val), msg, WPARAM(wparam), LPARAM(lparam)).map_err(|e| {
                 PlatformError::ActuationFailed(format!("PostMessageW mouse down: {e}"))
@@ -326,6 +335,7 @@ impl RawInputBackend for WindowsRawBackend {
             3 => WM_MBUTTONUP,
             _ => WM_LBUTTONUP,
         };
+        // SAFETY: Value-encoded mouse button up posted via `PostMessageW`.
         unsafe {
             PostMessageW(Some(hwnd_val), msg, WPARAM(0), LPARAM(lparam)).map_err(|e| {
                 PlatformError::ActuationFailed(format!("PostMessageW mouse up: {e}"))
@@ -390,23 +400,38 @@ impl MockRawBackend {
     }
 
     pub fn set_foreground(&self, hwnd: Option<u64>) {
-        *self.foreground_hwnd.lock().unwrap() = hwnd;
+        *self
+            .foreground_hwnd
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = hwnd;
     }
 
     pub fn set_fail_next(&self, fail: bool) {
-        *self.fail_next_dispatch.lock().unwrap() = fail;
+        *self
+            .fail_next_dispatch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = fail;
     }
 
     pub fn recorded_events(&self) -> Vec<MockRawEvent> {
-        self.events.lock().unwrap().clone()
+        self.events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn clear_events(&self) {
-        self.events.lock().unwrap().clear();
+        self.events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     fn check_failure(&self) -> Result<(), PlatformError> {
-        let mut fail_lock = self.fail_next_dispatch.lock().unwrap();
+        let mut fail_lock = self
+            .fail_next_dispatch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if *fail_lock {
             *fail_lock = false;
             Err(PlatformError::ActuationFailed(
@@ -423,7 +448,7 @@ impl RawInputBackend for MockRawBackend {
         self.check_failure()?;
         self.events
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .push(MockRawEvent::KeyDown { hwnd, key_code });
         Ok(())
     }
@@ -432,7 +457,7 @@ impl RawInputBackend for MockRawBackend {
         self.check_failure()?;
         self.events
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .push(MockRawEvent::KeyUp { hwnd, key_code });
         Ok(())
     }
@@ -441,7 +466,7 @@ impl RawInputBackend for MockRawBackend {
         self.check_failure()?;
         self.events
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .push(MockRawEvent::MouseMove { hwnd, x, y });
         Ok(())
     }
@@ -450,7 +475,7 @@ impl RawInputBackend for MockRawBackend {
         self.check_failure()?;
         self.events
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .push(MockRawEvent::MouseDown { hwnd, button, x, y });
         Ok(())
     }
@@ -459,7 +484,7 @@ impl RawInputBackend for MockRawBackend {
         self.check_failure()?;
         self.events
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .push(MockRawEvent::MouseUp { hwnd, button, x, y });
         Ok(())
     }
@@ -468,7 +493,7 @@ impl RawInputBackend for MockRawBackend {
         self.check_failure()?;
         self.events
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .push(MockRawEvent::RelativeMouseMove { hwnd, dx, dy });
         Ok(())
     }
@@ -476,7 +501,7 @@ impl RawInputBackend for MockRawBackend {
     fn is_window_foreground(&self, hwnd: u64) -> bool {
         self.foreground_hwnd
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .map_or(true, |f| f == hwnd)
     }
 }
@@ -549,25 +574,33 @@ impl FailSafeInputActuator {
 
     /// Returns `true` if and only if zero physical keys and zero mouse buttons are held down.
     pub fn is_clean(&self) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.held_keys.is_empty() && state.held_mouse_buttons.is_empty()
     }
 
     /// Returns the number of currently latched keyboard keys.
     pub fn held_key_count(&self) -> usize {
-        self.state.lock().unwrap().held_keys.len()
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .held_keys
+            .len()
     }
 
     /// Returns the number of currently latched mouse buttons.
     pub fn held_button_count(&self) -> usize {
-        self.state.lock().unwrap().held_mouse_buttons.len()
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .held_mouse_buttons
+            .len()
     }
 
     /// Returns a snapshot of all currently latched virtual key codes.
     pub fn held_keys(&self) -> Vec<u32> {
         self.state
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .held_keys
             .iter()
             .copied()
@@ -578,7 +611,7 @@ impl FailSafeInputActuator {
     pub fn held_buttons(&self) -> Vec<u8> {
         self.state
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .held_mouse_buttons
             .iter()
             .copied()
@@ -587,22 +620,31 @@ impl FailSafeInputActuator {
 
     /// Returns the last known cursor client position.
     pub fn cursor_pos(&self) -> (i32, i32) {
-        self.state.lock().unwrap().cursor_pos
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cursor_pos
     }
 
     /// Returns total successful event dispatches.
     pub fn total_dispatched(&self) -> u64 {
-        self.state.lock().unwrap().total_dispatched
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .total_dispatched
     }
 
     /// Returns total emergency release invocations.
     pub fn total_emergency_releases(&self) -> u64 {
-        self.state.lock().unwrap().emergency_releases_count
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .emergency_releases_count
     }
 
     /// Verifies that no keys or mouse buttons remain held; returns an error if unclean.
     pub fn verify_cleanup(&self) -> Result<(), PlatformError> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.held_keys.is_empty() && state.held_mouse_buttons.is_empty() {
             Ok(())
         } else {
@@ -643,7 +685,7 @@ impl FailSafeInputActuator {
     ///
     /// Guaranteed to leave the actuator in a clean state (`is_clean() == true`).
     pub fn release_all_held(&self, hwnd: u64) -> Result<usize, PlatformError> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut released_count = 0;
         let cursor = state.cursor_pos;
 
@@ -755,7 +797,12 @@ impl FailSafeInputActuator {
         }
         match binding.trigger {
             BindingTrigger::Key(vk) => {
-                self.dispatch_with_lease(hwnd, &InputEvent::KeyDown { key_code: vk }, lease, now_ms)?;
+                self.dispatch_with_lease(
+                    hwnd,
+                    &InputEvent::KeyDown { key_code: vk },
+                    lease,
+                    now_ms,
+                )?;
                 self.dispatch_with_lease(hwnd, &InputEvent::KeyUp { key_code: vk }, lease, now_ms)
             }
             BindingTrigger::MouseButton(btn) => {
@@ -823,7 +870,7 @@ impl InputActuator for FailSafeInputActuator {
         // 2. Dispatch event with latch tracking
         let result = match event {
             InputEvent::KeyDown { key_code } => {
-                let mut state = self.state.lock().unwrap();
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 state.last_target_hwnd = Some(hwnd);
                 state.held_keys.insert(*key_code);
                 drop(state);
@@ -831,7 +878,7 @@ impl InputActuator for FailSafeInputActuator {
                 self.backend.post_key_down(hwnd, *key_code)
             }
             InputEvent::KeyUp { key_code } => {
-                let mut state = self.state.lock().unwrap();
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 state.last_target_hwnd = Some(hwnd);
                 state.held_keys.remove(key_code);
                 drop(state);
@@ -839,13 +886,13 @@ impl InputActuator for FailSafeInputActuator {
                 self.backend.post_key_up(hwnd, *key_code)
             }
             InputEvent::KeyPress { key_code } => {
-                let mut state = self.state.lock().unwrap();
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 state.last_target_hwnd = Some(hwnd);
                 state.held_keys.insert(*key_code);
                 drop(state);
 
                 let res_down = self.backend.post_key_down(hwnd, *key_code);
-                let mut state = self.state.lock().unwrap();
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 state.held_keys.remove(key_code);
                 drop(state);
 
@@ -853,7 +900,7 @@ impl InputActuator for FailSafeInputActuator {
                 res_down.and(res_up)
             }
             InputEvent::MouseDown { button } => {
-                let mut state = self.state.lock().unwrap();
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 state.last_target_hwnd = Some(hwnd);
                 state.held_mouse_buttons.insert(*button);
                 let (cx, cy) = state.cursor_pos;
@@ -862,7 +909,7 @@ impl InputActuator for FailSafeInputActuator {
                 self.backend.post_mouse_down(hwnd, *button, cx, cy)
             }
             InputEvent::MouseUp { button } => {
-                let mut state = self.state.lock().unwrap();
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 state.last_target_hwnd = Some(hwnd);
                 state.held_mouse_buttons.remove(button);
                 let (cx, cy) = state.cursor_pos;
@@ -871,7 +918,7 @@ impl InputActuator for FailSafeInputActuator {
                 self.backend.post_mouse_up(hwnd, *button, cx, cy)
             }
             InputEvent::MouseClick { x, y, button } => {
-                let mut state = self.state.lock().unwrap();
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 state.last_target_hwnd = Some(hwnd);
                 state.cursor_pos = (*x, *y);
                 state.held_mouse_buttons.insert(*button);
@@ -880,7 +927,7 @@ impl InputActuator for FailSafeInputActuator {
                 let _ = self.backend.post_mouse_move(hwnd, *x, *y);
                 let res_down = self.backend.post_mouse_down(hwnd, *button, *x, *y);
 
-                let mut state = self.state.lock().unwrap();
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 state.held_mouse_buttons.remove(button);
                 drop(state);
 
@@ -888,7 +935,7 @@ impl InputActuator for FailSafeInputActuator {
                 res_down.and(res_up)
             }
             InputEvent::MouseMove { x, y } => {
-                let mut state = self.state.lock().unwrap();
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 state.last_target_hwnd = Some(hwnd);
                 state.cursor_pos = (*x, *y);
                 drop(state);
@@ -911,12 +958,20 @@ impl InputActuator for FailSafeInputActuator {
             )));
         }
 
-        self.state.lock().unwrap().total_dispatched += 1;
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .total_dispatched += 1;
         Ok(())
     }
 
     fn release_all_keys(&self) -> Result<(), PlatformError> {
-        let hwnd = self.state.lock().unwrap().last_target_hwnd.unwrap_or(0);
+        let hwnd = self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last_target_hwnd
+            .unwrap_or(0);
         let _ = self.release_all_held(hwnd);
         Ok(())
     }
@@ -925,7 +980,12 @@ impl InputActuator for FailSafeInputActuator {
 impl Drop for FailSafeInputActuator {
     fn drop(&mut self) {
         if !self.is_clean() {
-            let hwnd = self.state.lock().unwrap().last_target_hwnd.unwrap_or(0);
+            let hwnd = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .last_target_hwnd
+                .unwrap_or(0);
             let _ = self.release_all_held(hwnd);
         }
     }
@@ -1232,7 +1292,11 @@ mod tests {
         assert_eq!((up_arrow.scancode, up_arrow.extended), (0x48, true));
 
         let lp_down = lparam_for_key(0x26, false) as usize;
-        assert_ne!(lp_down & (1 << 24), 0, "extended bit must be set for arrows");
+        assert_ne!(
+            lp_down & (1 << 24),
+            0,
+            "extended bit must be set for arrows"
+        );
         assert_eq!((lp_down >> 16) & 0xFF, 0x48);
 
         let leaked = PreLeaseModifierState {
@@ -1276,7 +1340,11 @@ mod tests {
             .expect("relative look");
         assert!(matches!(
             mock.recorded_events().last(),
-            Some(MockRawEvent::RelativeMouseMove { hwnd: 0x1001, dx: 45, dy: -10 })
+            Some(MockRawEvent::RelativeMouseMove {
+                hwnd: 0x1001,
+                dx: 45,
+                dy: -10
+            })
         ));
 
         let unlocked = CursorLockGuard {

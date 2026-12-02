@@ -11,7 +11,7 @@
     },
     "maelstrom-fallback": {
       "profile": "control",
-      "unwrap_expect": 16,
+      "unwrap_expect": 0,
       "undocumented_unsafe": 0,
       "ambient_authority": 6
     },
@@ -35,8 +35,8 @@
     },
     "maelstrom-platform": {
       "profile": "control",
-      "unwrap_expect": 58,
-      "undocumented_unsafe": 68,
+      "unwrap_expect": 0,
+      "undocumented_unsafe": 0,
       "ambient_authority": 1
     },
     "maelstrom-reflex": {

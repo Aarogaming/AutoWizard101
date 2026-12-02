@@ -188,8 +188,9 @@ fn replay(read: &Read, samples: &[Sample]) -> Result<Value> {
                         amount: m.base_damage as u32,
                     });
                     if let Some(dot) = &m.periodic_damage {
+                        let inst = instance.ok_or("Missing card instance ID")?;
                         effects.push(RoundEffect::Schedule(ScheduledDamage {
-                            id: format!("{}-{}", instance.unwrap(), t.owner_id),
+                            id: format!("{inst}-{}", t.owner_id),
                             target: t.owner_id.clone(),
                             total_remaining: dot.total,
                             ticks_remaining: dot.rounds.try_into()?,
@@ -388,9 +389,13 @@ mod tests {
         assert_eq!(report["survival"]["scores"][0]["actFirst"], 0);
         assert_eq!(report["survival"]["scores"][0]["actSecond"], 0);
         for (field, value) in [
-            ("SchoolId", json!(2343174)), ("EffectType", json!(29)),
-            ("Rounds", json!(3)), ("Cloaked", Value::Null),
-            ("ParameterPerRound", Value::Null), ("Parameter", json!(50)), ("Target", json!(8)),
+            ("SchoolId", json!(2343174)),
+            ("EffectType", json!(29)),
+            ("Rounds", json!(3)),
+            ("Cloaked", Value::Null),
+            ("ParameterPerRound", Value::Null),
+            ("Parameter", json!(50)),
+            ("Target", json!(8)),
         ] {
             let mut changed = raw.clone();
             changed["CombatContext"]["FieldCandidates"]["Cards"][0]["Effects"][0][field] = value;

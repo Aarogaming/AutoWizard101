@@ -244,7 +244,7 @@ impl PetDanceSequence {
                         fade_of,
                         DanceCue::Up | DanceCue::Down | DanceCue::Left | DanceCue::Right
                     )
-                    || fade_of.as_str() != self.cues.last().unwrap()
+                    || self.cues.last().map(String::as_str) != Some(fade_of.as_str())
                     || !opacity.is_finite()
                     || !(0.0..0.7).contains(&opacity)
                 {

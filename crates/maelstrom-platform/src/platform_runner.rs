@@ -98,12 +98,21 @@ impl MockWindowTracker {
     }
 
     pub fn register_window(&self, title: &str, hwnd: u64, bounds: (i32, i32, u32, u32)) {
-        self.windows.lock().unwrap().insert(title.to_string(), hwnd);
-        self.bounds.lock().unwrap().insert(hwnd, bounds);
+        self.windows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(title.to_string(), hwnd);
+        self.bounds
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(hwnd, bounds);
     }
 
     pub fn set_foreground(&self, hwnd: Option<u64>) {
-        *self.foreground_hwnd.lock().unwrap() = hwnd;
+        *self
+            .foreground_hwnd
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = hwnd;
     }
 }
 
@@ -111,7 +120,7 @@ impl WindowTracker for MockWindowTracker {
     fn find_window(&self, title_or_class: &str) -> Result<u64, PlatformError> {
         self.windows
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(title_or_class)
             .copied()
             .ok_or_else(|| PlatformError::WindowNotFound(title_or_class.to_string()))
@@ -120,7 +129,7 @@ impl WindowTracker for MockWindowTracker {
     fn get_client_bounds(&self, hwnd: u64) -> Result<(i32, i32, u32, u32), PlatformError> {
         self.bounds
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(&hwnd)
             .copied()
             .ok_or_else(|| PlatformError::Generic(format!("HWND 0x{:X} bounds not found", hwnd)))
@@ -129,7 +138,7 @@ impl WindowTracker for MockWindowTracker {
     fn is_in_foreground(&self, hwnd: u64) -> bool {
         self.foreground_hwnd
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .map_or(true, |f| f == hwnd)
     }
 }
@@ -138,17 +147,23 @@ impl WindowFocusController for MockWindowTracker {
     fn is_foreground(&self, hwnd: u64) -> bool {
         self.foreground_hwnd
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .map_or(true, |f| f == hwnd)
     }
 
     fn snap_foreground(&self, hwnd: u64) -> Result<bool, PlatformError> {
-        *self.foreground_hwnd.lock().unwrap() = Some(hwnd);
+        *self
+            .foreground_hwnd
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(hwnd);
         Ok(true)
     }
 
     fn is_valid_window(&self, hwnd: u64) -> bool {
-        self.bounds.lock().unwrap().contains_key(&hwnd)
+        self.bounds
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&hwnd)
     }
 }
 
@@ -167,9 +182,9 @@ impl MockScreenCapturer {
     }
 
     pub fn set_frame(&self, width: u32, height: u32, buffer: Vec<u8>) {
-        *self.width.lock().unwrap() = width;
-        *self.height.lock().unwrap() = height;
-        *self.buffer.lock().unwrap() = buffer;
+        *self.width.lock().unwrap_or_else(|e| e.into_inner()) = width;
+        *self.height.lock().unwrap_or_else(|e| e.into_inner()) = height;
+        *self.buffer.lock().unwrap_or_else(|e| e.into_inner()) = buffer;
     }
 
     pub fn set_solid_color(&self, width: u32, height: u32, r: u8, g: u8, b: u8) {
@@ -317,7 +332,7 @@ impl MockScreenCapturer {
     }
 
     pub fn set_fail_capture(&self, fail: bool) {
-        *self.fail_capture.lock().unwrap() = fail;
+        *self.fail_capture.lock().unwrap_or_else(|e| e.into_inner()) = fail;
     }
 
     /// Sets up a synthetic frame configuring combat deck presence, loading screen, and vitals.
@@ -394,12 +409,16 @@ impl MockScreenCapturer {
 
 impl ScreenCapturer for MockScreenCapturer {
     fn capture_client_area(&self, _hwnd: u64) -> Result<Vec<u8>, PlatformError> {
-        if *self.fail_capture.lock().unwrap() {
+        if *self.fail_capture.lock().unwrap_or_else(|e| e.into_inner()) {
             return Err(PlatformError::CaptureFailed(
                 "Injected mock capture failure".into(),
             ));
         }
-        Ok(self.buffer.lock().unwrap().clone())
+        Ok(self
+            .buffer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone())
     }
 }
 
@@ -544,8 +563,11 @@ impl Drop for PlatformRuntimeRunner {
         }
         let mut cleanup_events = Vec::new();
         let mut dummy_latches = maelstrom_core::maelstrom_vm::InputLatchTracker::new();
-        self.recovery_monitor
-            .request_safe_stop("runner-dropped-while-active", &mut dummy_latches, &mut cleanup_events);
+        self.recovery_monitor.request_safe_stop(
+            "runner-dropped-while-active",
+            &mut dummy_latches,
+            &mut cleanup_events,
+        );
     }
 }
 
@@ -860,7 +882,11 @@ impl PlatformRuntimeRunner {
             raw_waypoints.into_iter().skip(1).collect()
         };
 
-        let ep_id = format!("ep-{}-{}", self.cycle_counter, self.completed_episodes.len() + 1);
+        let ep_id = format!(
+            "ep-{}-{}",
+            self.cycle_counter,
+            self.completed_episodes.len() + 1
+        );
         self.active_episode = Some(EpisodeRecorder::start(
             ep_id,
             prof.version,
@@ -961,7 +987,11 @@ impl PlatformRuntimeRunner {
     }
 
     pub fn authorize_interaction(&self, channel: InteractionChannel) -> InteractionDecision {
-        let build_matched = self.data_server.memory_registry.observed_candidate.is_none();
+        let build_matched = self
+            .data_server
+            .memory_registry
+            .observed_candidate
+            .is_none();
         InteractionLayer::authorize(channel, &self.interaction_policy, build_matched)
     }
 
@@ -983,7 +1013,9 @@ impl PlatformRuntimeRunner {
     }
 
     pub fn accept_build_hash(&mut self, approved_hash: impl Into<String>) {
-        self.data_server.memory_registry.accept_build_hash(approved_hash);
+        self.data_server
+            .memory_registry
+            .accept_build_hash(approved_hash);
     }
 
     /// Ingests live UI-tree and passive read-only hook/diagnostic KV observations,
@@ -1035,8 +1067,10 @@ impl PlatformRuntimeRunner {
             let _ = self.actuator.release_all_held(hwnd);
         }
         if !self.flight_recorder.is_empty() {
-            self.incident_dumps
-                .push((reason.to_string(), self.flight_recorder.dump_snapshot(reason)));
+            self.incident_dumps.push((
+                reason.to_string(),
+                self.flight_recorder.dump_snapshot(reason),
+            ));
         }
         self.engine.supervisor_mut().explicit_pause(now_ms);
         let mut events = Vec::new();
@@ -1499,8 +1533,7 @@ impl PlatformRuntimeRunner {
 
         let health_ratio =
             (health_reading.confidence >= 0.5).then_some(health_reading.fill_ratio as f64);
-        let mana_ratio =
-            (mana_reading.confidence >= 0.5).then_some(mana_reading.fill_ratio as f64);
+        let mana_ratio = (mana_reading.confidence >= 0.5).then_some(mana_reading.fill_ratio as f64);
 
         VisualReflexInput::new(
             in_combat,
@@ -1581,7 +1614,10 @@ impl PlatformRuntimeRunner {
                 }
 
                 let mut offline_facts = self.w101_timers.to_broadcast_kv(now_ms);
-                offline_facts.insert("truth_provider".to_string(), "data_service_first".to_string());
+                offline_facts.insert(
+                    "truth_provider".to_string(),
+                    "data_service_first".to_string(),
+                );
                 offline_facts.insert("engine_state".to_string(), format!("{:?}", output.state));
                 let _ = self.data_server.publish_tick(
                     now_ms,
@@ -1727,20 +1763,22 @@ impl PlatformRuntimeRunner {
                     PixelFormat::Bgra8,
                     (now_ms.max(0.0) * 1000.0) as u64,
                 );
-                let any_dirty = bundle
-                    .as_ref()
-                    .map_or(true, |b| b.grid_panes.is_empty() || b.grid_panes.iter().any(|p| p.dirty));
+                let any_dirty = bundle.as_ref().map_or(true, |b| {
+                    b.grid_panes.is_empty() || b.grid_panes.iter().any(|p| p.dirty)
+                });
                 let v = if !any_dirty {
                     if let Some(cached) = self.last_visual_reflex {
                         self.reflex_skips += 1;
                         cached
                     } else {
-                        let computed = self.extract_visual_observation_from_bundle(buf, w, h, bundle.as_ref());
+                        let computed =
+                            self.extract_visual_observation_from_bundle(buf, w, h, bundle.as_ref());
                         self.last_visual_reflex = Some(computed);
                         computed
                     }
                 } else {
-                    let computed = self.extract_visual_observation_from_bundle(buf, w, h, bundle.as_ref());
+                    let computed =
+                        self.extract_visual_observation_from_bundle(buf, w, h, bundle.as_ref());
                     self.last_visual_reflex = Some(computed);
                     computed
                 };
@@ -1867,10 +1905,17 @@ impl PlatformRuntimeRunner {
             self.last_ui_tree.as_ref(),
             candidate_hash.as_deref(),
         );
-        self.w101_timers
-            .record_vitals(now_ms, visual.health_ratio, visual.mana_ratio, visual.in_combat);
+        self.w101_timers.record_vitals(
+            now_ms,
+            visual.health_ratio,
+            visual.mana_ratio,
+            visual.in_combat,
+        );
         let mut pre_truth_facts = std::collections::BTreeMap::new();
-        pre_truth_facts.insert("truth_provider".to_string(), "data_service_first".to_string());
+        pre_truth_facts.insert(
+            "truth_provider".to_string(),
+            "data_service_first".to_string(),
+        );
         pre_truth_facts.insert("is_loading".to_string(), visual.is_loading.to_string());
         pre_truth_facts.insert(
             "continuous_data_supply".to_string(),
@@ -1901,7 +1946,10 @@ impl PlatformRuntimeRunner {
         } else {
             WrapperCyclePhase::Idle
         };
-        let pre_dest = self.active_route_plan.as_ref().map(|r| r.destination.clone());
+        let pre_dest = self
+            .active_route_plan
+            .as_ref()
+            .map(|r| r.destination.clone());
         let pre_pos = current_pose.map(|p| [p.x, p.y, p.yaw_rad]);
         let _ = self.data_server.publish_tick(
             now_ms,
@@ -2022,18 +2070,23 @@ impl PlatformRuntimeRunner {
         if let Some(ref plan) = self.active_route_plan {
             if self.route_hop_cursor < plan.hops.len() {
                 let hop = &plan.hops[self.route_hop_cursor];
-                let resolved_zone = self.data_server.router.resolve_node(self.engine.current_zone());
+                let resolved_zone = self
+                    .data_server
+                    .router
+                    .resolve_node(self.engine.current_zone());
                 let hop_arrived = resolved_zone.eq_ignore_ascii_case(&hop.to)
                     || (output.is_arrived && self.route_hop_cursor + 1 == plan.hops.len());
                 if hop_arrived {
                     let dur = (now_ms - self.route_hop_started_ms).max(50.0);
-                    self.data_server.router.record_training_sample(MotionTrainingSample {
-                        from: hop.from.clone(),
-                        to: hop.to.clone(),
-                        observed_duration_ms: dur,
-                        arrival_error_units: 0.0,
-                        succeeded: true,
-                    });
+                    self.data_server
+                        .router
+                        .record_training_sample(MotionTrainingSample {
+                            from: hop.from.clone(),
+                            to: hop.to.clone(),
+                            observed_duration_ms: dur,
+                            arrival_error_units: 0.0,
+                            succeeded: true,
+                        });
                     self.route_hop_cursor += 1;
                     self.route_hop_started_ms = now_ms;
                     if self.route_hop_cursor >= plan.hops.len() {
@@ -2104,7 +2157,10 @@ impl PlatformRuntimeRunner {
         // 7b. Delta-only post-executive DataService update (skip duplicate publish when unchanged)
         if dispatched_count > 0 || completed_route || output.is_arrived {
             let mut broadcast_facts = std::collections::BTreeMap::new();
-            broadcast_facts.insert("truth_provider".to_string(), "data_service_post".to_string());
+            broadcast_facts.insert(
+                "truth_provider".to_string(),
+                "data_service_post".to_string(),
+            );
             broadcast_facts.insert("engine_state".to_string(), format!("{:?}", output.state));
             broadcast_facts.insert("is_loading".to_string(), visual.is_loading.to_string());
             for (k, v) in self.w101_timers.to_broadcast_kv(now_ms) {
@@ -3647,12 +3703,7 @@ mod tests {
                 process_id: 4242,
                 image_hash: "build-live-test".into(),
                 module_base: 0x7FF6_1234_0000,
-                observed_blocks: vec![(
-                    "w101.ui_tree_root".into(),
-                    0x7FF6_1234_0000,
-                    0x44,
-                    true,
-                )],
+                observed_blocks: vec![("w101.ui_tree_root".into(), 0x7FF6_1234_0000, 0x44, true)],
             },
         });
         let (mut runner, _) = build_test_runner(window_tracker, capturer);
@@ -3668,7 +3719,17 @@ mod tests {
         runner.route_to("Ravenwood", 10.0).unwrap();
         let pose = Pose2D::new(0.0, 0.0, 0.0);
         let hazard = MobHazard::new(15.0, 10.0, 8.0);
-        let _rep1 = runner.tick(50.0, Some(&pose), &[hazard], None, None, None, None, false, true);
+        let _rep1 = runner.tick(
+            50.0,
+            Some(&pose),
+            &[hazard],
+            None,
+            None,
+            None,
+            None,
+            false,
+            true,
+        );
 
         // Zero-copy PanesOnly bundle populated without raw full-frame duplication
         let bundle = runner.last_appropriated_capture().unwrap();

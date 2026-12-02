@@ -68,7 +68,13 @@ pub fn sha256_hex(data: &[u8]) -> String {
     for chunk in msg.chunks_exact(64) {
         let mut w = [0u32; 64];
         for (i, w_val) in w.iter_mut().take(16).enumerate() {
-            *w_val = u32::from_be_bytes(chunk[i * 4..i * 4 + 4].try_into().unwrap());
+            let base = i * 4;
+            *w_val = u32::from_be_bytes([
+                chunk[base],
+                chunk[base + 1],
+                chunk[base + 2],
+                chunk[base + 3],
+            ]);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
@@ -240,8 +246,9 @@ pub fn verify_routine_structure_file<P1: AsRef<Path>, P2: AsRef<Path>>(
     report_path: P2,
 ) -> Result<bool, RoutineReplayError> {
     let graph_bytes = read_bounded_file(graph_path, 65_536)?;
-    let graph_str = String::from_utf8(graph_bytes)
-        .map_err(|e| RoutineReplayError::InvalidData(format!("Invalid UTF-8 in routine graph: {e}")))?;
+    let graph_str = String::from_utf8(graph_bytes).map_err(|e| {
+        RoutineReplayError::InvalidData(format!("Invalid UTF-8 in routine graph: {e}"))
+    })?;
 
     let report = verify_routine_structure(&graph_str);
     let valid = report.valid;
@@ -304,8 +311,9 @@ pub fn replay_routine_in_memory(
             )));
         }
 
-        let event: SessionEvent = serde_json::from_str(trimmed)
-            .map_err(|e| RoutineReplayError::InvalidData(format!("Invalid session event JSON: {e}")))?;
+        let event: SessionEvent = serde_json::from_str(trimmed).map_err(|e| {
+            RoutineReplayError::InvalidData(format!("Invalid session event JSON: {e}"))
+        })?;
 
         if event.event_id.trim().is_empty() {
             return Err(RoutineReplayError::InvalidData("Empty event_id".into()));
@@ -336,51 +344,59 @@ pub fn replay_routine_in_memory(
 
         let payload = &event.payload;
         if !payload.is_object() {
-            return Err(RoutineReplayError::InvalidData("Event payload must be a JSON object".into()));
+            return Err(RoutineReplayError::InvalidData(
+                "Event payload must be a JSON object".into(),
+            ));
         }
 
-        if (event.kind == "observation" || event.kind == "outcome")
-            && payload.get("routine_observation").is_some()
-        {
-            let mut obs: RoutineObservation = serde_json::from_value(
-                payload.get("routine_observation").unwrap().clone(),
-            )
-            .map_err(|e| RoutineReplayError::InvalidData(format!("Invalid routine_observation: {e}")))?;
+        if event.kind == "observation" || event.kind == "outcome" {
+            if let Some(raw_obs) = payload.get("routine_observation") {
+                let mut obs: RoutineObservation =
+                    serde_json::from_value(raw_obs.clone()).map_err(|e| {
+                        RoutineReplayError::InvalidData(format!("Invalid routine_observation: {e}"))
+                    })?;
 
-            obs.time_ms = event.time_ms;
-            let decision = runner.observe(&obs);
+                obs.time_ms = event.time_ms;
+                let decision = runner.observe(&obs);
 
-            if decision.is_proposal() {
-                proposal_count += 1;
-            }
-
-            trace.push(serde_json::json!({
-                "event_id": event.event_id,
-                "time_ms": event.time_ms,
-                "scene": obs.scene,
-                "decision": decision,
-            }));
-        } else if event.kind == "action_receipt" && payload.get("routine_receipt").is_some() {
-            let mut rec: RoutineReceipt = serde_json::from_value(
-                payload.get("routine_receipt").unwrap().clone(),
-            )
-            .map_err(|e| RoutineReplayError::InvalidData(format!("Invalid routine_receipt: {e}")))?;
-
-            rec.time_ms = event.time_ms;
-            runner.record_receipt(&rec);
-            receipt_count += 1;
-
-            trace.push(serde_json::json!({
-                "event_id": event.event_id,
-                "time_ms": event.time_ms,
-                "receipt": rec,
-                "status": {
-                    "node_id": runner.current_node(),
-                    "completed": runner.is_completed(),
-                    "stopped": runner.is_stopped(),
-                    "reason": runner.stop_reason(),
+                if decision.is_proposal() {
+                    proposal_count += 1;
                 }
-            }));
+
+                trace.push(serde_json::json!({
+                    "event_id": event.event_id,
+                    "time_ms": event.time_ms,
+                    "scene": obs.scene,
+                    "decision": decision,
+                }));
+            } else {
+                ignored_events += 1;
+            }
+        } else if event.kind == "action_receipt" {
+            if let Some(raw_rec) = payload.get("routine_receipt") {
+                let mut rec: RoutineReceipt =
+                    serde_json::from_value(raw_rec.clone()).map_err(|e| {
+                        RoutineReplayError::InvalidData(format!("Invalid routine_receipt: {e}"))
+                    })?;
+
+                rec.time_ms = event.time_ms;
+                runner.record_receipt(&rec);
+                receipt_count += 1;
+
+                trace.push(serde_json::json!({
+                    "event_id": event.event_id,
+                    "time_ms": event.time_ms,
+                    "receipt": rec,
+                    "status": {
+                        "node_id": runner.current_node(),
+                        "completed": runner.is_completed(),
+                        "stopped": runner.is_stopped(),
+                        "reason": runner.stop_reason(),
+                    }
+                }));
+            } else {
+                ignored_events += 1;
+            }
         } else {
             ignored_events += 1;
         }

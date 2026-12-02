@@ -1,6 +1,6 @@
 # Rust-canonical runtime and autofill direction
 
-Status: direction document based on read-only audits at HEAD `18a9dd80`, with the current tree at `f553fb94`. It is not a claim, an approval, a build order or a statement that the cutover is finished.
+Status: direction document originally drafted at `18a9dd80`/`f553fb94`; canonical Rust autofill (`crates/maelstrom-core/src/skeleton_autofill.rs`, `f3fe1cf4`), `.mpck` pack cartridges (`3ece1abd`, `dcd7426d`), `PROP-TRACK-01` (`0f4f8207`), **93** `RustJobDeckHost` pipe commands, **43** native `rmcp` tools, and workspace-wide `0/0` GlassBox ratchets have since landed (see `docs/RUST_MIGRATION_PROGRESS.md` for live cutover gates).
 
 ## 1. Architecture statement
 
@@ -63,16 +63,12 @@ Its genuinely new pieces are:
 
 9. **Keep Python tools as test oracles.** `tools/skeleton_autofill.py`, `tools/game_knowledge_index.py`, `tools/game_knowledge_db.py` and `tools/game_knowledge_query.py` remain useful for schema/behavior comparison until the Rust module and DB→index builder pass parity fixtures.
 
-## 5. Drift the coordinator should resolve
+## 5. Drift resolution status
 
-- `docs/PRODUCT.md`, `docs/INDEX.md`, `docs/ADR_MAELSTROM_INDEPENDENT.md` and `docs/coordination/results/RUST-PORT-AUDIT-30.md` still describe C#/Python as the foundation and Rust as a future port.
-- `docs/coordination/PROPOSED_CHANGES.md` snapshots and several `PROP-*` statuses are behind the Rust commits.
-- `docs/RUST_MIGRATION_PROGRESS.md` at the audited HEAD said 55 commands; code advertised 61.
-- `.github/workflows/ci.yml` runs `local_gate.py --audit` with `continue-on-error: true`; four historical commits remain unstamped.
-- Studio GameSwitcher and Arbiter Telemetry panes are simulation-only; `w101_ui_tree` live loops remain deferred.
-- `maelstrom_create_live` still constructs GDI `WinScreenCapturer` while the Rust host uses WGC — document the dual path.
-
-These are coordinator-owned corrections; this document records them rather than editing those files.
+- `docs/PRODUCT.md`, `docs/INDEX.md`, `docs/ADR_MAELSTROM_INDEPENDENT.md` and `docs/coordination/results/RUST-PORT-AUDIT-30.md` now frame Rust as canonical and C#/Python interactive hosts as transitional surfaces.
+- `docs/coordination/PROPOSED_CHANGES.md` and `docs/RUST_MIGRATION_PROGRESS.md` are synced to **93** `RustJobDeckHost` commands and **43** `rmcp` tools.
+- `python tools/local_gate.py --audit` passes with `0` unstamped commits, and `tools/glassbox_baseline.json` is ratcheted to `unwrap_expect = 0` and `undocumented_unsafe = 0` across all 8 workspace crates.
+- Studio `GameSwitcher` and `ArbiterTelemetry` panes sync live over `RustJobDeckHost` (`83e15dd2`), and `maelstrom_create_live` uses `WgcOrGdiScreenCapturer` (`e1b3261b`); live W101 Gap 4 qualification remains gated on owner-authorized `WinSta0\Default` runs.
 
 ## 6. Gate for the future Rust module
 

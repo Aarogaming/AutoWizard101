@@ -51,9 +51,7 @@ pub struct Win32TrayIcon {
 impl Win32TrayIcon {
     pub fn register(hwnd: u64, uid: u32, status: TrayStatus) -> Result<Self, String> {
         use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::Shell::{
-            Shell_NotifyIconW, NIF_TIP, NIM_ADD, NOTIFYICONDATAW,
-        };
+        use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIF_TIP, NIM_ADD, NOTIFYICONDATAW};
 
         if hwnd == 0 {
             return Err("tray icon requires a non-zero owner HWND".into());
@@ -79,9 +77,7 @@ impl Win32TrayIcon {
     }
 
     pub fn update_status(&self, status: TrayStatus) -> Result<(), String> {
-        use windows::Win32::UI::Shell::{
-            Shell_NotifyIconW, NIF_TIP, NIM_MODIFY, NOTIFYICONDATAW,
-        };
+        use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIF_TIP, NIM_MODIFY, NOTIFYICONDATAW};
         let data = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: self.hwnd,
@@ -109,6 +105,7 @@ impl Drop for Win32TrayIcon {
                 uID: self.uid,
                 ..Default::default()
             };
+            // SAFETY: Stack-allocated `NOTIFYICONDATAW` with exact `cbSize` removes our registered tray icon on `Drop`.
             let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
         }
     }

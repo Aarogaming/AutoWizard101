@@ -13,7 +13,9 @@ pub struct ProcessLoopbackConfig {
 impl ProcessLoopbackConfig {
     pub fn validate(&self) -> Result<(), String> {
         if self.target_pid == 0 {
-            return Err("process loopback requires a non-zero target PID (no mic/default fallback)".into());
+            return Err(
+                "process loopback requires a non-zero target PID (no mic/default fallback)".into(),
+            );
         }
         Ok(())
     }
@@ -135,6 +137,7 @@ pub struct WasapiLoopbackPump {
     join: Option<std::thread::JoinHandle<()>>,
 }
 
+// SAFETY: Exact `#[repr(C)]` COM vtable layout for `IActivateAudioInterfaceCompletionHandler` (`IUnknown` + `ActivateCompleted`).
 #[cfg(windows)]
 #[repr(C)]
 struct LoopbackHandlerVtbl {
@@ -145,6 +148,7 @@ struct LoopbackHandlerVtbl {
     ) -> windows::core::HRESULT,
     add_ref: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32,
     release: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32,
+    // SAFETY: COM `IActivateAudioInterfaceCompletionHandler::ActivateCompleted` vtable slot.
     activate_completed: unsafe extern "system" fn(
         *mut std::ffi::c_void,
         *mut std::ffi::c_void,
@@ -180,11 +184,14 @@ impl LoopbackCompletionHandler {
             tx: std::sync::Mutex::new(Some(tx)),
         });
         let raw = Box::into_raw(boxed) as *mut std::ffi::c_void;
+        // SAFETY: `LoopbackCompletionHandler` begins with `&Self::VTBL` matching `IActivateAudioInterfaceCompletionHandler`
+        // ABI and starts at `ref_count = 1`, transferring ownership to COM `Release`.
         unsafe {
             windows::Win32::Media::Audio::IActivateAudioInterfaceCompletionHandler::from_raw(raw)
         }
     }
 
+    // SAFETY: COM `IUnknown::QueryInterface` implementation checking null pointers before reading `iid` or writing `out`.
     unsafe extern "system" fn qi(
         this: *mut std::ffi::c_void,
         iid: *const windows::core::GUID,
@@ -208,14 +215,20 @@ impl LoopbackCompletionHandler {
         }
     }
 
+    // SAFETY: `this` points to a heap-allocated `LoopbackCompletionHandler` with atomic `ref_count >= 1`.
     unsafe extern "system" fn add_ref(this: *mut std::ffi::c_void) -> u32 {
         let me = &*(this as *const Self);
-        me.ref_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+        me.ref_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1
     }
 
+    // SAFETY: Atomic Release/Acquire refcount decrement reclaiming `Box::from_raw` iff `prev == 1`.
     unsafe extern "system" fn release(this: *mut std::ffi::c_void) -> u32 {
         let me = &*(this as *const Self);
-        let prev = me.ref_count.fetch_sub(1, std::sync::atomic::Ordering::Release);
+        let prev = me
+            .ref_count
+            .fetch_sub(1, std::sync::atomic::Ordering::Release);
         if prev == 1 {
             std::sync::atomic::fence(std::sync::atomic::Ordering::Acquire);
             drop(Box::from_raw(this as *mut Self));
@@ -223,14 +236,13 @@ impl LoopbackCompletionHandler {
         prev - 1
     }
 
+    // SAFETY: Invoked by WASAPI MTA completion thread while `this` holds an active COM reference; `op_raw` is null-checked.
     unsafe extern "system" fn activate_completed(
         this: *mut std::ffi::c_void,
         op_raw: *mut std::ffi::c_void,
     ) -> windows::core::HRESULT {
         use windows::core::Interface;
-        use windows::Win32::Media::Audio::{
-            IActivateAudioInterfaceAsyncOperation, IAudioClient,
-        };
+        use windows::Win32::Media::Audio::{IActivateAudioInterfaceAsyncOperation, IAudioClient};
         let me = &*(this as *const Self);
         let res = (|| -> Result<IAudioClient, String> {
             if op_raw.is_null() {
@@ -286,73 +298,77 @@ impl WasapiLoopbackPump {
                 let co_hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
                 let co_init_ok = co_hr.is_ok();
 
-                let setup = (|| -> Result<(IAudioClient, IAudioCaptureClient, u16, u16), String> {
-                    let mut params = build_activation_params(cfg)?;
-                    let mut pv = PROPVARIANT::default();
-                    // SAFETY: `params` outlives `ActivateAudioInterfaceAsync` (blocks until `act_rx` resolves).
-                    unsafe {
-                        // VT_BLOB = 65
-                        (*pv.Anonymous.Anonymous).vt = windows::Win32::System::Variant::VT_BLOB;
-                        (*pv.Anonymous.Anonymous).Anonymous.blob = BLOB {
-                            cbSize: std::mem::size_of_val(&params) as u32,
-                            pBlobData: (&mut params as *mut _) as *mut u8,
-                        };
-                    }
-                    let (act_tx, act_rx) = std::sync::mpsc::channel();
-                    let handler: IActivateAudioInterfaceCompletionHandler =
-                        LoopbackCompletionHandler::into_interface(act_tx);
-                    // SAFETY: `pv` and `handler` are valid COM/PROPVARIANT inputs for `VAD\Process_Loopback`.
-                    let _op = unsafe {
-                        ActivateAudioInterfaceAsync(
-                            w!("VAD\\Process_Loopback"),
-                            &<IAudioClient as windows::core::Interface>::IID,
-                            Some(&pv),
-                            &handler,
-                        )
-                    }
-                    .map_err(|e| format!("ActivateAudioInterfaceAsync: {e}"))?;
+                let setup =
+                    (|| -> Result<(IAudioClient, IAudioCaptureClient, u16, u16), String> {
+                        let mut params = build_activation_params(cfg)?;
+                        let mut pv = PROPVARIANT::default();
+                        // SAFETY: `params` outlives `ActivateAudioInterfaceAsync` (blocks until `act_rx` resolves).
+                        unsafe {
+                            // VT_BLOB = 65
+                            (*pv.Anonymous.Anonymous).vt = windows::Win32::System::Variant::VT_BLOB;
+                            (*pv.Anonymous.Anonymous).Anonymous.blob = BLOB {
+                                cbSize: std::mem::size_of_val(&params) as u32,
+                                pBlobData: (&mut params as *mut _) as *mut u8,
+                            };
+                        }
+                        let (act_tx, act_rx) = std::sync::mpsc::channel();
+                        let handler: IActivateAudioInterfaceCompletionHandler =
+                            LoopbackCompletionHandler::into_interface(act_tx);
+                        // SAFETY: `pv` and `handler` are valid COM/PROPVARIANT inputs for `VAD\Process_Loopback`.
+                        let _op = unsafe {
+                            ActivateAudioInterfaceAsync(
+                                w!("VAD\\Process_Loopback"),
+                                &<IAudioClient as windows::core::Interface>::IID,
+                                Some(&pv),
+                                &handler,
+                            )
+                        }
+                        .map_err(|e| format!("ActivateAudioInterfaceAsync: {e}"))?;
 
-                    let client = act_rx
-                        .recv_timeout(std::time::Duration::from_secs(3))
-                        .map_err(|e| format!("WASAPI activation timeout: {e}"))??;
+                        let client = act_rx
+                            .recv_timeout(std::time::Duration::from_secs(3))
+                            .map_err(|e| format!("WASAPI activation timeout: {e}"))??;
 
-                    // Request device mix format and free the COM-allocated WAVEFORMATEX via CoTaskMemFree.
-                    // SAFETY: `fmt_ptr` is non-null on `Ok` and freed once after `Initialize`.
-                    let fmt_ptr = unsafe { client.GetMixFormat() }
-                        .map_err(|e| format!("GetMixFormat: {e}"))?;
-                    let fmt: WAVEFORMATEX = unsafe { *fmt_ptr };
-                    let channels = fmt.nChannels.max(1);
-                    let bits = fmt.wBitsPerSample;
+                        // Request device mix format and free the COM-allocated WAVEFORMATEX via CoTaskMemFree.
+                        // SAFETY: `fmt_ptr` is non-null on `Ok` and freed once after `Initialize`.
+                        let fmt_ptr = unsafe { client.GetMixFormat() }
+                            .map_err(|e| format!("GetMixFormat: {e}"))?;
+                        let fmt: WAVEFORMATEX = unsafe { *fmt_ptr };
+                        let channels = fmt.nChannels.max(1);
+                        let bits = fmt.wBitsPerSample;
 
-                    // SAFETY: `fmt_ptr` is valid; 10_000_000 = 1s ring in 100ns Win32 REFERENCE_TIME units.
-                    unsafe {
-                        client.Initialize(
-                            AUDCLNT_SHAREMODE_SHARED,
-                            AUDCLNT_STREAMFLAGS_LOOPBACK,
-                            10_000_000,
-                            0,
-                            fmt_ptr,
-                            None,
-                        )
-                    }
-                    .map_err(|e| format!("IAudioClient::Initialize: {e}"))?;
-                    // SAFETY: `fmt_ptr` was allocated by `GetMixFormat` and is no longer dereferenced.
-                    unsafe {
-                        windows::Win32::System::Com::CoTaskMemFree(Some(fmt_ptr as *const _));
-                    }
+                        // SAFETY: `fmt_ptr` is valid; 10_000_000 = 1s ring in 100ns Win32 REFERENCE_TIME units.
+                        unsafe {
+                            client.Initialize(
+                                AUDCLNT_SHAREMODE_SHARED,
+                                AUDCLNT_STREAMFLAGS_LOOPBACK,
+                                10_000_000,
+                                0,
+                                fmt_ptr,
+                                None,
+                            )
+                        }
+                        .map_err(|e| format!("IAudioClient::Initialize: {e}"))?;
+                        // SAFETY: `fmt_ptr` was allocated by `GetMixFormat` and is no longer dereferenced.
+                        unsafe {
+                            windows::Win32::System::Com::CoTaskMemFree(Some(fmt_ptr as *const _));
+                        }
 
-                    let capture: IAudioCaptureClient = unsafe { client.GetService() }
-                        .map_err(|e| format!("GetService(IAudioCaptureClient): {e}"))?;
-                    unsafe { client.Start() }
-                        .map_err(|e| format!("IAudioClient::Start: {e}"))?;
-                    Ok((client, capture, channels, bits))
-                })();
+                        let capture: IAudioCaptureClient = unsafe { client.GetService() }
+                            .map_err(|e| format!("GetService(IAudioCaptureClient): {e}"))?;
+                        unsafe { client.Start() }
+                            .map_err(|e| format!("IAudioClient::Start: {e}"))?;
+                        Ok((client, capture, channels, bits))
+                    })();
 
                 match setup {
                     Ok((client, capture, channels, bits)) => {
                         let _ = init_tx.send(Ok(()));
                         while !stop_bg.load(Ordering::Acquire) {
-                            let mut packet_len = unsafe { capture.GetNextPacketSize() }.unwrap_or(0);
+                            // SAFETY: `capture` is an active `IAudioCaptureClient` on this COM MTA worker thread;
+                            // `GetBuffer` slice is read only when `bits == 32 && !data_ptr.is_null()` before `ReleaseBuffer`.
+                            let mut packet_len =
+                                unsafe { capture.GetNextPacketSize() }.unwrap_or(0);
                             while packet_len > 0 {
                                 let mut data_ptr: *mut u8 = std::ptr::null_mut();
                                 let mut num_frames: u32 = 0;
@@ -370,6 +386,7 @@ impl WasapiLoopbackPump {
                                 {
                                     if !data_ptr.is_null() && num_frames > 0 && bits == 32 {
                                         let ch = channels as usize;
+                                        // SAFETY: `data_ptr` holds `num_frames * channels` 32-bit float PCM samples until `ReleaseBuffer`.
                                         let floats = unsafe {
                                             std::slice::from_raw_parts(
                                                 data_ptr as *const f32,
@@ -384,12 +401,14 @@ impl WasapiLoopbackPump {
                                             guard.push_samples(&mono);
                                         }
                                     }
+                                    // SAFETY: Releases the active WASAPI packet acquired by `GetBuffer` above, then queries next size.
                                     let _ = unsafe { capture.ReleaseBuffer(num_frames) };
                                 }
                                 packet_len = unsafe { capture.GetNextPacketSize() }.unwrap_or(0);
                             }
                             std::thread::sleep(std::time::Duration::from_millis(10));
                         }
+                        // SAFETY: Stops the owned `IAudioClient` stream before COM teardown.
                         let _ = unsafe { client.Stop() };
                     }
                     Err(e) => {
@@ -398,6 +417,7 @@ impl WasapiLoopbackPump {
                 }
 
                 if co_init_ok {
+                    // SAFETY: Balances the successful `CoInitializeEx(COINIT_MULTITHREADED)` on this worker thread.
                     unsafe { CoUninitialize() };
                 }
             })
@@ -470,7 +490,10 @@ mod tests {
         let on_tone = goertzel_cue_energy(&samples, sr, 1000.0).expect("on tone");
         let off_tone = goertzel_cue_energy(&samples, sr, 3500.0).expect("off tone");
         assert!(on_tone > 0.7, "expected high on-tone energy, got {on_tone}");
-        assert!(off_tone < 0.05, "expected low off-tone energy, got {off_tone}");
+        assert!(
+            off_tone < 0.05,
+            "expected low off-tone energy, got {off_tone}"
+        );
 
         let mut ring = ProcessAudioRing::new(sr, 1024);
         ring.push_samples(&samples);

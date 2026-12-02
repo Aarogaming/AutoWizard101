@@ -103,10 +103,11 @@ impl LlHookThreadGuard {
         use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
         use windows::Win32::System::Threading::GetCurrentThreadId;
         use windows::Win32::UI::WindowsAndMessaging::{
-            CallNextHookEx, GetMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
-            KBDLLHOOKSTRUCT, MOUSEHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WH_MOUSE_LL,
+            CallNextHookEx, GetMessageW, SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT,
+            MOUSEHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WH_MOUSE_LL,
         };
 
+        // SAFETY: Win32 `WH_KEYBOARD_LL` callback ABI; `lparam` is dereferenced only when `code >= 0 && lparam.0 != 0`.
         unsafe extern "system" fn kb_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             if code >= 0 && lparam.0 != 0 {
                 // SAFETY: `code >= 0` guarantees `lparam` points to a valid `KBDLLHOOKSTRUCT` for `WH_KEYBOARD_LL`.
@@ -137,7 +138,9 @@ impl LlHookThreadGuard {
 
         let state = LlHookSharedState::new(exempt_tag);
         {
-            let mut slot = GLOBAL_LL_HOOK_STATE.lock().map_err(|_| "ll hook mutex poisoned")?;
+            let mut slot = GLOBAL_LL_HOOK_STATE
+                .lock()
+                .map_err(|_| "ll hook mutex poisoned")?;
             *slot = Some(Arc::clone(&state));
         }
 
@@ -193,6 +196,7 @@ impl Drop for LlHookThreadGuard {
     fn drop(&mut self) {
         use windows::Win32::Foundation::{LPARAM, WPARAM};
         use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
+        // SAFETY: Posts `WM_QUIT` to the dedicated hook thread ID captured at `start()`, waking `GetMessageW` cleanly.
         unsafe {
             let _ = PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0));
         }

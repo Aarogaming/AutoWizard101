@@ -43,7 +43,7 @@ Everything else in this index is either a focused component guide, a current wor
 - [Open issues: report and plan (2026-11-19)](OPEN_ISSUES_REPORT_AND_PLAN_20261119.md) — draft answer on patch discovery/recovery and each open issue, written in the who/what/when/where/why/how and before/during/after format.
 - [Legacy root files](history/legacy-root/README.md) — Aaroneous Automation Suite and Smart Trainer era documents moved out of the repository root; historical, not current policy.
 - [Project organization](PROJECT_ORGANIZATION.md) — current sources of truth, parallel lanes and evidence rules.
-- [Backend control plane](BACKEND_CONTROL_PLANE.md) — backend-first operation contract, CLI/API/MCP/UI coverage audit, plus native Rust `RustJobDeckHost` (78 named-pipe commands) and `rmcp` `MaelstromMcpServer` (36 tools) alongside transitional C# `JobDeckHost` parity.
+- [Backend control plane](BACKEND_CONTROL_PLANE.md) — backend-first operation contract, CLI/API/MCP/UI coverage audit, plus native Rust `RustJobDeckHost` (93 named-pipe commands) and `rmcp` `MaelstromMcpServer` (43 tools) alongside transitional C# `JobDeckHost` parity.
 - [Game workstreams](GAME_WORKSTREAMS.md) and [structured board](coordination/workstreams.json) — task inventory, ownership, dependencies and next actions.
 - [External-agent guide](coordination/EXTERNAL_AGENT_GUIDE.md) — bounded task briefs and shared-checkout coordination for Codex, Claude or Gemini.
 - [Shared routine graphs](ROUTINE_GRAPHS.md) — reusable transition runner, registered actions and offline rehearsal.

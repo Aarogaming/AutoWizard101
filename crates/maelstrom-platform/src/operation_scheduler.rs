@@ -452,6 +452,7 @@ fn lock_scheduler_file(file: &File) -> Result<(), String> {
     use windows::Win32::System::IO::OVERLAPPED;
 
     let mut overlapped = OVERLAPPED::default();
+    // SAFETY: `file` is a live open lockfile handle and `overlapped` is a zeroed stack struct valid for the non-blocking `LockFileEx` call.
     unsafe {
         LockFileEx(
             HANDLE(file.as_raw_handle()),

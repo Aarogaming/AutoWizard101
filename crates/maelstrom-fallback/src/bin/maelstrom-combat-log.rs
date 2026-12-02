@@ -237,6 +237,7 @@ impl Read {
             .participants
             .iter()
             .find(|p| p.is_player)
+            // INFALLIBLE: parse_read rejects any Read where reviewed_party_actor.is_none() && players != 1.
             .expect("validated planning roster")
     }
 
@@ -569,14 +570,22 @@ fn candidate_receipt(read: &Read, slot: usize, card: &Card) -> Value {
     }
     let effects = match model.card_type {
         SpellCardType::DamageSingle | SpellCardType::DamageOverTime | SpellCardType::DamageAoE => {
-            let enemies = ctx.field_candidates.participants.iter().filter(|p| {
-                p.team_id != actor.team_id && p.visible_health().is_some_and(|hp| hp > 0)
-            });
             let impact = model.base_damage as u32;
-            let targets = enemies.map(|p| json!({
-                "subjectId": p.owner_id, "baseImmediateHpLoss": impact.min(p.health.unwrap()),
-                "baseHealthAfterHit": p.health.unwrap().saturating_sub(impact)
-            })).collect::<Vec<_>>();
+            let targets = ctx
+                .field_candidates
+                .participants
+                .iter()
+                .filter(|p| p.team_id != actor.team_id)
+                .filter_map(|p| {
+                    p.visible_health().filter(|&hp| hp > 0).map(|hp| {
+                        json!({
+                            "subjectId": p.owner_id,
+                            "baseImmediateHpLoss": impact.min(hp),
+                            "baseHealthAfterHit": hp.saturating_sub(impact)
+                        })
+                    })
+                })
+                .collect::<Vec<_>>();
             let delayed = model.periodic_damage.as_ref().map(|e|json!({"baseTotalPerTarget": e.total, "rounds": e.rounds, "observedTicks": null}));
             json!({"targetMode": if model.card_type == SpellCardType::DamageAoE {"all-enemies"} else {"one-enemy"},
                 "targets": targets, "delayedDamage": delayed})
@@ -847,10 +856,9 @@ fn choose(
     } else {
         baseline
     };
-    let chosen = hand
-        .iter()
-        .find(|c| c.subject_id == advice.card_subject_id)
-        .expect("coach selected the supplied hand");
+    let Some(chosen) = hand.iter().find(|c| c.subject_id == advice.card_subject_id) else {
+        return wait("coach-card-not-in-hand");
+    };
     let target = match &advice.target {
         CombatCoachTarget::AllEnemies => {
             json!({"kind":"all-enemies", "subjects": enemies.iter()

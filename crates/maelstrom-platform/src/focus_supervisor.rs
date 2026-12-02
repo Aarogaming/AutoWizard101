@@ -61,6 +61,7 @@ impl OsHumanActivityProbe {
             use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
             let mut pt = POINT::default();
+            // SAFETY: `pt` is a valid stack `POINT` out-parameter; `GetAsyncKeyState(VK_ESCAPE)` is a read-only OS poll.
             let moved = if unsafe { GetCursorPos(&mut pt) }.is_ok() {
                 let prev = self.last_cursor.replace((pt.x, pt.y));
                 prev.is_some_and(|(px, py)| {
@@ -92,6 +93,7 @@ impl HardStopHotkeyGuard {
         #[cfg(windows)]
         {
             use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, HOT_KEY_MODIFIERS};
+            // SAFETY: Thread-scoped hotkey registration (`None` HWND); balanced by `UnregisterHotKey` in `Drop`.
             unsafe { RegisterHotKey(None, id, HOT_KEY_MODIFIERS(modifiers), vk) }
                 .map_err(|e| format!("RegisterHotKey(id={id}, vk=0x{vk:X}): {e}"))?;
             Ok(Self {
@@ -171,6 +173,7 @@ impl WindowFocusController for WindowsFocusController {
 
         let target_hwnd = HWND(hwnd as isize as *mut std::ffi::c_void);
 
+        // SAFETY: Standard Win32 foreground query/request on an opaque `HWND` value; invalid handles return false/no-op.
         unsafe {
             let fg_hwnd = GetForegroundWindow();
             if fg_hwnd.0 as usize as u64 == hwnd {
@@ -188,6 +191,7 @@ impl WindowFocusController for WindowsFocusController {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::IsWindow;
         let target_hwnd = HWND(hwnd as isize as *mut std::ffi::c_void);
+        // SAFETY: `IsWindow` safely validates any arbitrary `HWND` value without dereferencing user pointers.
         unsafe { IsWindow(Some(target_hwnd)).as_bool() }
     }
 }
@@ -226,39 +230,55 @@ impl MockFocusController {
     }
 
     pub fn set_foreground(&self, hwnd: u64) {
-        *self.current_foreground.lock().unwrap() = hwnd;
+        *self
+            .current_foreground
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = hwnd;
     }
 
     pub fn set_snap_success(&self, success: bool) {
-        *self.snap_success.lock().unwrap() = success;
+        *self.snap_success.lock().unwrap_or_else(|e| e.into_inner()) = success;
     }
 
     pub fn set_valid_window(&self, valid: bool) {
-        *self.valid_window.lock().unwrap() = valid;
+        *self.valid_window.lock().unwrap_or_else(|e| e.into_inner()) = valid;
     }
 
     pub fn snap_calls(&self) -> usize {
-        *self.snap_call_count.lock().unwrap()
+        *self
+            .snap_call_count
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 }
 
 impl WindowFocusController for MockFocusController {
     fn is_foreground(&self, hwnd: u64) -> bool {
-        *self.current_foreground.lock().unwrap() == hwnd
+        *self
+            .current_foreground
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            == hwnd
     }
 
     fn snap_foreground(&self, hwnd: u64) -> Result<bool, PlatformError> {
-        let mut count = self.snap_call_count.lock().unwrap();
+        let mut count = self
+            .snap_call_count
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         *count += 1;
-        let success = *self.snap_success.lock().unwrap();
+        let success = *self.snap_success.lock().unwrap_or_else(|e| e.into_inner());
         if success {
-            *self.current_foreground.lock().unwrap() = hwnd;
+            *self
+                .current_foreground
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = hwnd;
         }
         Ok(success)
     }
 
     fn is_valid_window(&self, _hwnd: u64) -> bool {
-        *self.valid_window.lock().unwrap()
+        *self.valid_window.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 

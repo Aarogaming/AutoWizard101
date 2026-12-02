@@ -55,6 +55,7 @@ impl WgcWindowCapturer {
 
         let mut d3d_device: Option<ID3D11Device> = None;
         let mut d3d_context: Option<ID3D11DeviceContext> = None;
+        // SAFETY: Creates a hardware `ID3D11Device` + `ID3D11DeviceContext` with `BGRA_SUPPORT` into stack `Option` out-pointers.
         unsafe {
             D3D11CreateDevice(
                 None,
@@ -70,11 +71,14 @@ impl WgcWindowCapturer {
         }
         .map_err(|e| format!("D3D11CreateDevice: {e}"))?;
 
-        let d3d_device = d3d_device.ok_or_else(|| "D3D11CreateDevice returned null device".to_string())?;
-        let d3d_context = d3d_context.ok_or_else(|| "D3D11CreateDevice returned null context".to_string())?;
+        let d3d_device =
+            d3d_device.ok_or_else(|| "D3D11CreateDevice returned null device".to_string())?;
+        let d3d_context =
+            d3d_context.ok_or_else(|| "D3D11CreateDevice returned null context".to_string())?;
         let dxgi_device: IDXGIDevice = d3d_device
             .cast()
             .map_err(|e| format!("IDXGIDevice cast: {e}"))?;
+        // SAFETY: `dxgi_device` is a valid COM interface cast from `d3d_device`.
         let inspectable = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi_device) }
             .map_err(|e| format!("CreateDirect3D11DeviceFromDXGIDevice: {e}"))?;
         let winrt_device: IDirect3DDevice = inspectable
@@ -83,10 +87,10 @@ impl WgcWindowCapturer {
 
         let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
             .map_err(|e| format!("IGraphicsCaptureItemInterop factory: {e}"))?;
-        let item: GraphicsCaptureItem = unsafe {
-            interop.CreateForWindow(HWND(hwnd as usize as *mut std::ffi::c_void))
-        }
-        .map_err(|e| format!("CreateForWindow(0x{hwnd:X}): {e}"))?;
+        // SAFETY: `hwnd` is non-zero; `CreateForWindow` returns a WinRT `HRESULT` error if `hwnd` is not a capturable top-level window.
+        let item: GraphicsCaptureItem =
+            unsafe { interop.CreateForWindow(HWND(hwnd as usize as *mut std::ffi::c_void)) }
+                .map_err(|e| format!("CreateForWindow(0x{hwnd:X}): {e}"))?;
 
         let size = item.Size().map_err(|e| format!("item.Size: {e}"))?;
         let frame_pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
@@ -129,6 +133,7 @@ impl WgcWindowCapturer {
         let access: IDirect3DDxgiInterfaceAccess = surface
             .cast()
             .map_err(|e| format!("IDirect3DDxgiInterfaceAccess cast: {e}"))?;
+        // SAFETY: `GetInterface::<ID3D11Texture2D>` queries the typed COM IID backing `surface`.
         let texture: ID3D11Texture2D = unsafe { access.GetInterface() }
             .map_err(|e| format!("GetInterface(ID3D11Texture2D): {e}"))?;
 

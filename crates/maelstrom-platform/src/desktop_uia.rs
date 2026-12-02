@@ -34,6 +34,7 @@ pub fn inspect_child_controls(parent_hwnd: u64, max_controls: usize) -> Vec<Desk
     }
     let parent = HWND(parent_hwnd as usize as *mut std::ffi::c_void);
     let mut parent_rect = RECT::default();
+    // SAFETY: `parent_rect` is a valid stack `RECT` out-parameter; invalid `parent` returns `Err`.
     if unsafe { GetWindowRect(parent, &mut parent_rect) }.is_err() {
         return Vec::new();
     }
@@ -45,6 +46,8 @@ pub fn inspect_child_controls(parent_hwnd: u64, max_controls: usize) -> Vec<Desk
         parent_top: i32,
     }
 
+    // SAFETY: Synchronous `EnumChildWindows` callback; `lparam` points exclusively to stack-allocated `state`
+    // for the duration of `EnumChildWindows`, and fixed UTF-16 stack buffers bound `GetWindowTextW`/`GetClassNameW`.
     unsafe extern "system" fn callback(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let state = &mut *(lparam.0 as *mut EnumState);
         if state.controls.len() >= state.max_controls {
@@ -97,6 +100,7 @@ pub fn inspect_child_controls(parent_hwnd: u64, max_controls: usize) -> Vec<Desk
         parent_left: parent_rect.left,
         parent_top: parent_rect.top,
     };
+    // SAFETY: `EnumChildWindows` invokes `callback` synchronously on the current thread while `state` is live.
     unsafe {
         let _ = EnumChildWindows(
             Some(parent),

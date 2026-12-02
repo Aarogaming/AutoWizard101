@@ -158,6 +158,8 @@ mod windows_job {
 
     impl JobObjectGuard {
         pub fn new() -> Result<Self, PlatformError> {
+            // SAFETY: Creates an anonymous Win32 Job Object and configures `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
+            // using a stack-initialized `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` of exact `size_of` length.
             unsafe {
                 let job = CreateJobObjectW(None, PCWSTR::null())
                     .map_err(|e| PlatformError::JobObjectError(e.to_string()))?;
@@ -179,6 +181,7 @@ mod windows_job {
             }
         }
         pub fn assign(&self, process_handle: HANDLE) -> Result<(), PlatformError> {
+            // SAFETY: `self.job_handle` is a valid open Job Object handle owned by `self`.
             unsafe {
                 AssignProcessToJobObject(self.job_handle, process_handle)
                     .map_err(|e| PlatformError::JobObjectError(e.to_string()))
@@ -187,6 +190,7 @@ mod windows_job {
     }
     impl Drop for JobObjectGuard {
         fn drop(&mut self) {
+            // SAFETY: `self.job_handle` was created in `new()` and is closed exactly once on `Drop`.
             unsafe {
                 let _ = CloseHandle(self.job_handle);
             }
@@ -267,6 +271,7 @@ mod windows_impl {
                 .chain(once(0))
                 .collect();
             let pcw = PCWSTR::from_raw(wide.as_ptr());
+            // SAFETY: `wide` is NUL-terminated UTF-16 and outlives `FindWindowW`.
             let hwnd = unsafe { FindWindowW(None, pcw) }
                 .map_err(|_| PlatformError::WindowNotFound(title_or_class.into()))?;
             if hwnd.0.is_null() {
@@ -278,6 +283,7 @@ mod windows_impl {
         fn get_client_bounds(&self, hwnd: u64) -> Result<(i32, i32, u32, u32), PlatformError> {
             let hwnd = HWND(hwnd as isize as *mut std::ffi::c_void);
             let mut rect = RECT::default();
+            // SAFETY: `rect` is a valid stack `RECT` out-parameter; invalid `hwnd` returns an error.
             unsafe {
                 GetClientRect(hwnd, &mut rect)
                     .map_err(|e| PlatformError::Generic(format!("GetClientRect failed: {}", e)))?;
@@ -287,6 +293,7 @@ mod windows_impl {
             Ok((rect.left, rect.top, width, height))
         }
         fn is_in_foreground(&self, hwnd: u64) -> bool {
+            // SAFETY: Read-only Win32 foreground window query.
             let current = unsafe { GetForegroundWindow() };
             current.0 as usize as u64 == hwnd
         }
@@ -294,12 +301,14 @@ mod windows_impl {
 
     impl WindowFocusController for WinWindowTracker {
         fn is_foreground(&self, hwnd: u64) -> bool {
+            // SAFETY: Read-only Win32 foreground window query.
             let current = unsafe { GetForegroundWindow() };
             current.0 as usize as u64 == hwnd
         }
 
         fn snap_foreground(&self, hwnd: u64) -> Result<bool, PlatformError> {
             let target_hwnd = HWND(hwnd as isize as *mut std::ffi::c_void);
+            // SAFETY: Standard Win32 focus request on an opaque `HWND`; invalid handles fail closed with `false`.
             unsafe {
                 let _ = BringWindowToTop(target_hwnd);
                 let set_result = SetForegroundWindow(target_hwnd);
@@ -309,6 +318,7 @@ mod windows_impl {
 
         fn is_valid_window(&self, hwnd: u64) -> bool {
             let target_hwnd = HWND(hwnd as isize as *mut std::ffi::c_void);
+            // SAFETY: `IsWindow` safely checks handle table membership without dereferencing pointers.
             unsafe { IsWindow(Some(target_hwnd)).as_bool() }
         }
     }
@@ -318,6 +328,7 @@ mod windows_impl {
         fn capture_client_area(&self, hwnd: u64) -> Result<Vec<u8>, PlatformError> {
             let hwnd_val = HWND(hwnd as isize as *mut std::ffi::c_void);
             let mut rect = RECT::default();
+            // SAFETY: `rect` is a valid stack `RECT` out-parameter.
             unsafe {
                 GetClientRect(hwnd_val, &mut rect)
                     .map_err(|e| PlatformError::CaptureFailed(format!("GetClientRect: {}", e)))?;
@@ -325,6 +336,8 @@ mod windows_impl {
             let width = (rect.right - rect.left).max(1);
             let height = (rect.bottom - rect.top).max(1);
 
+            // SAFETY: GDI DC/bitmap handles are checked and deterministically restored/deleted/released
+            // on both error and success paths; `buffer` has exact `width * height * 4` byte capacity for 32-bpp `BI_RGB`.
             unsafe {
                 let hdc_window = GetDC(Some(hwnd_val));
                 if hdc_window.is_invalid() {
@@ -409,6 +422,7 @@ mod windows_impl {
                         ),
                         _ => (WM_LBUTTONDOWN, WM_LBUTTONUP, 0x0001usize),
                     };
+                    // SAFETY: `PostMessageW` posts value-encoded `WPARAM`/`LPARAM` messages to `hwnd` without pointer aliasing.
                     unsafe {
                         let _ = PostMessageW(
                             Some(hwnd),
@@ -427,6 +441,7 @@ mod windows_impl {
                 }
                 InputEvent::MouseMove { x, y } => {
                     let lparam = (*y << 16) | (*x & 0xFFFF);
+                    // SAFETY: Value-encoded client `(x, y)` posted via `PostMessageW`.
                     unsafe {
                         let _ = PostMessageW(
                             Some(hwnd),
@@ -438,6 +453,7 @@ mod windows_impl {
                     Ok(())
                 }
                 InputEvent::MouseDown { button } => {
+                    // SAFETY: Value-encoded button mask posted via `PostMessageW`.
                     unsafe {
                         let _ = PostMessageW(
                             Some(hwnd),
@@ -449,6 +465,7 @@ mod windows_impl {
                     Ok(())
                 }
                 InputEvent::MouseUp { button } => {
+                    // SAFETY: Value-encoded button mask posted via `PostMessageW`.
                     unsafe {
                         let _ = PostMessageW(
                             Some(hwnd),
@@ -460,6 +477,7 @@ mod windows_impl {
                     Ok(())
                 }
                 InputEvent::KeyPress { key_code } => {
+                    // SAFETY: Value-encoded virtual-key down/up posted via `PostMessageW`.
                     unsafe {
                         let _ = PostMessageW(
                             Some(hwnd),
@@ -477,6 +495,7 @@ mod windows_impl {
                     Ok(())
                 }
                 InputEvent::KeyDown { key_code } => {
+                    // SAFETY: Value-encoded virtual-key down posted via `PostMessageW`.
                     unsafe {
                         let _ = PostMessageW(
                             Some(hwnd),
@@ -488,6 +507,7 @@ mod windows_impl {
                     Ok(())
                 }
                 InputEvent::KeyUp { key_code } => {
+                    // SAFETY: Value-encoded virtual-key up posted via `PostMessageW`.
                     unsafe {
                         let _ = PostMessageW(
                             Some(hwnd),

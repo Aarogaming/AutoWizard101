@@ -43,8 +43,14 @@ impl Win32ReadOnlyMemoryReader {
         use windows::Win32::System::Threading::{
             OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
         };
+        // SAFETY: `OpenProcess` requests strictly read-only rights (`PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION`)
+        // with `bInheritHandle = false`; any invalid handle is rejected below and closed on `Drop`.
         let handle = unsafe {
-            OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+            OpenProcess(
+                PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION,
+                false,
+                pid,
+            )
         }
         .map_err(|e| format!("OpenProcess(pid={pid}): {e}"))?;
         if handle.is_invalid() {
@@ -69,7 +75,9 @@ impl MemoryReader for Win32ReadOnlyMemoryReader {
     fn read_bytes(&mut self, addr: u64, len: usize) -> Result<Vec<u8>, String> {
         use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
         if len == 0 || len > MAX_READ_BYTES_PER_CALL {
-            return Err(format!("read_bytes len {len} outside 1..={MAX_READ_BYTES_PER_CALL}"));
+            return Err(format!(
+                "read_bytes len {len} outside 1..={MAX_READ_BYTES_PER_CALL}"
+            ));
         }
         let mut buf = vec![0u8; len];
         let mut read = 0usize;

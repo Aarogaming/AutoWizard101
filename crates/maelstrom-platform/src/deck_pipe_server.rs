@@ -120,6 +120,7 @@ pub fn serve_single_named_pipe_request<F: FnMut(&str) -> String>(
     };
 
     let wide: Vec<u16> = pipe_name.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: `wide` is a NUL-terminated UTF-16 buffer valid for the duration of `CreateNamedPipeW`.
     let handle = unsafe {
         CreateNamedPipeW(
             PCWSTR(wide.as_ptr()),
@@ -137,6 +138,8 @@ pub fn serve_single_named_pipe_request<F: FnMut(&str) -> String>(
     }
 
     // Bind `File` ownership immediately so `CloseHandle` always runs even if `ConnectNamedPipe` errors.
+    // SAFETY: `handle` is verified valid and non-null above; `File` assumes sole RAII ownership of `CloseHandle`
+    // while `ConnectNamedPipe` performs a synchronous accept on the live pipe handle.
     let mut file = unsafe { File::from_raw_handle(handle.0) };
 
     if let Err(e) = unsafe { ConnectNamedPipe(handle, None) } {

@@ -219,7 +219,11 @@ impl<'a> DeckRehearsal<'a> {
             ));
         }
         self.pending = None;
-        let frame = self.stack.last_mut().expect("pending leaf owns a frame");
+        let Some(frame) = self.stack.last_mut() else {
+            return Err(RunnerError::ExecutionFailed(
+                "Pending leaf missing active stack frame".into(),
+            ));
+        };
         let Err(error) = outcome else {
             frame.slot += 1;
             return Ok(());

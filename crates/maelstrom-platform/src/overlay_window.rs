@@ -101,6 +101,8 @@ pub struct Win32LayeredWindow {
     allocated_size: (u32, u32),
 }
 
+// SAFETY: Win32 `HWND`/`HDC`/`HBITMAP` handles inside `Win32LayeredWindow` are exclusively accessed
+// through `&mut self` (or `Drop`) and Win32 User32/GDI handle values are process-global tokens.
 #[cfg(windows)]
 unsafe impl Send for Win32LayeredWindow {}
 #[cfg(windows)]
@@ -121,6 +123,7 @@ impl Win32LayeredWindow {
 
         let class_name = w!("MaelstromDeckbookOverlayClass");
 
+        // SAFETY: Standard Win32 `WNDPROC` forwarding all window messages to `DefWindowProcW`.
         unsafe extern "system" fn overlay_wndproc(
             hwnd: HWND,
             msg: u32,
@@ -130,6 +133,8 @@ impl Win32LayeredWindow {
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
 
+        // SAFETY: Registers a static UTF-16 class literal and creates a non-activating `WS_EX_LAYERED`
+        // popup window + memory DC owned by `Self` and torn down on `Drop`.
         unsafe {
             let hinstance = GetModuleHandleW(None)
                 .map_err(|e| PlatformError::Generic(format!("GetModuleHandleW failed: {}", e)))?;
@@ -196,6 +201,8 @@ impl Win32LayeredWindow {
             }
         };
 
+        // SAFETY: Deselects/deletes any prior GDI DIB section before allocating a new 32-bpp top-down DIB
+        // on `hdc_mem` with a valid stack `BITMAPINFO` header.
         unsafe {
             // Clean up previous bitmap if allocated
             if let Some(old_obj) = self.old_hbitmap.take() {
@@ -259,6 +266,7 @@ impl OverlayWindowBackend for Win32LayeredWindow {
         self.bounds = bounds;
         self.visible = true;
 
+        // SAFETY: `hwnd` is a live owned layered popup window; `SWP_NOACTIVATE` shows without stealing focus.
         unsafe {
             let _ = SetWindowPos(
                 hwnd,
@@ -286,6 +294,7 @@ impl OverlayWindowBackend for Win32LayeredWindow {
 
         self.visible = false;
 
+        // SAFETY: Hides the owned layered popup window via `SWP_HIDEWINDOW | SWP_NOACTIVATE`.
         unsafe {
             let _ = SetWindowPos(
                 hwnd,
@@ -347,6 +356,8 @@ impl OverlayWindowBackend for Win32LayeredWindow {
             ..Default::default()
         };
 
+        // SAFETY: `ensure_surface_size(w, h)` allocated `hbitmap` matching `framebuffer` `(w, h)` BGRA8 dimensions;
+        // `SetDIBits`, `UpdateLayeredWindow`, and `SetWindowPos` read stack-live structs without stealing focus.
         unsafe {
             let _ = SetDIBits(
                 Some(hdc_mem),
@@ -411,6 +422,7 @@ impl Drop for Win32LayeredWindow {
         use windows::Win32::Graphics::Gdi::{DeleteDC, DeleteObject, SelectObject};
         use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
+        // SAFETY: Restores original `HGDIOBJ`, deletes owned `HDC`/`HBITMAP`, and destroys `hwnd` once on `Drop`.
         unsafe {
             if let Some(hdc) = self.hdc_mem.take() {
                 if let Some(old_obj) = self.old_hbitmap.take() {
