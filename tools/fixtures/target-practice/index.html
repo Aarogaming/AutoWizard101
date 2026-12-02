@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maelstrom Target Practice</title>
+<style>
+*{box-sizing:border-box}body{margin:2rem auto;padding:0 1rem;max-width:58rem;background:#111926;color:#edf2f5;font:1rem system-ui}h1{font-size:1.6rem}header{display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;margin-bottom:1rem}button,input{font:inherit;padding:.4rem .6rem}input{width:8rem}canvas{display:block;width:100%;background:#203141;touch-action:none}output{display:block;margin-top:.7rem}
+</style>
+<h1>Target practice</h1>
+<p>Click the center of each shape. Four center hits in five trials shorten the next window. Two or fewer give you more time. Each session lasts 30 targets.</p>
+<header><label>Seed <input id="seed" type="number" min="0" max="4294967295" step="1" value="1"></label><button id="start">Start session</button><button id="save" disabled>Save results</button></header>
+<canvas id="field" width="800" height="420" aria-label="Target practice field"></canvas>
+<output id="status">Ready</output>
+<script src="session.js"></script><script>
+const field = document.querySelector("#field"), ctx = field.getContext("2d");
+const start = document.querySelector("#start"), save = document.querySelector("#save");
+const seed = document.querySelector("#seed"), statusLine = document.querySelector("#status");
+let session, running = false;
+function frame(now) {
+  if (!running) return;
+  session.observe(now);
+  const t = session.next(now);
+  ctx.clearRect(0, 0, field.width, field.height);
+  if (!t) {
+    running = false; start.disabled = seed.disabled = false; save.disabled = false;
+    const hits = session.results.filter(r => r.result === "center").length;
+    statusLine.textContent = hits + " / 30 center hits"; return;
+  }
+  ctx.fillStyle = "#ffcf66"; ctx.beginPath();
+  if (t.shape === "disk") ctx.arc(t.x,t.y,t.radius,0,2*Math.PI);
+  if (t.shape === "button") ctx.roundRect(t.x-28,t.y-18,56,36,6);
+  if (t.shape === "diamond") {
+    ctx.moveTo(t.x,t.y-28);ctx.lineTo(t.x+28,t.y);ctx.lineTo(t.x,t.y+28);ctx.lineTo(t.x-28,t.y);ctx.closePath();
+  }
+  ctx.fill();
+  statusLine.textContent = "Target " + (session.results.length+1) + " / 30  ·  " + t.budget + " ms";
+  requestAnimationFrame(frame);
+}
+start.onclick = () => {
+  if (!seed.reportValidity()) return;
+  session = new PracticeSession(Number(seed.value)); running = true;
+  start.disabled = seed.disabled = save.disabled = true; requestAnimationFrame(frame);
+};
+field.onpointerdown = e => {
+  if (!running || e.button !== 0 || !e.isPrimary) return;
+  const b = field.getBoundingClientRect();
+  session.observe(performance.now(), {x:(e.clientX-b.left)*800/b.width,y:(e.clientY-b.top)*420/b.height});
+};
+save.onclick = () => {
+  const receipt = {schema:1,seed:session.seed,clock:"performance.now (ms)",viewport:[800,420],results:session.results};
+  const url = URL.createObjectURL(new Blob([JSON.stringify(receipt,null,2)],{type:"application/json"}));
+  const a = document.createElement("a"); a.href=url; a.download="target-practice-"+session.seed+".json"; a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+</script></html>
