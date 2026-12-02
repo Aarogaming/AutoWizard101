@@ -4,9 +4,17 @@
 //! reported, never resolved by invention. No process access, input or live capture here:
 //! the caller supplies a bounded BGRA8 frame already captured by the single owner.
 
+use std::collections::BTreeMap;
+
+use maelstrom_core::recording_env::{
+    ClockAlignment, FieldProvenance, LegalActionCandidate, NeutralRecordedObservation,
+    ObservationBinding, PartyVitalEntry, RecordedEncounterProvider, ReplayModalityMask,
+    ReplayNamespace, ReplayProviderMode, UiTreeNodeRef,
+};
 use maelstrom_core::viewport_grid::NormalizedRect;
 use maelstrom_reflex::combat_hand_vision::{inspect_combat_hand_slots, HandSlotObservation};
 
+use crate::data_server::MaelstromDataServer;
 use crate::host_telemetry::HostTelemetry;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +56,100 @@ pub fn fuse(
         conflict,
         qualification: "host-observed+visual-candidate",
     }
+}
+
+/// Projects a W101 host telemetry snapshot, pixel `FusedObservation`, and captured UI-tree nodes
+/// into a game-neutral [`NeutralRecordedObservation`] under an explicit non-dispatchable
+/// `replay::*` namespace (`PROP-RECORDING-ENV-01`).
+pub fn map_fused_w101_to_recorded_observation(
+    namespace: ReplayNamespace,
+    binding: ObservationBinding,
+    clock: ClockAlignment,
+    host: &HostTelemetry,
+    fused: &FusedObservation,
+    ui_tree_nodes: Vec<UiTreeNodeRef>,
+) -> NeutralRecordedObservation {
+    let mut field_provenance = BTreeMap::new();
+    field_provenance.insert(
+        "in_combat".to_string(),
+        FieldProvenance {
+            source: fused.qualification.to_string(),
+            age_ms: clock.uncertainty_ms,
+            confidence: if host.in_combat.is_some() { 1.0 } else { 0.0 },
+            missing: host.in_combat.is_none(),
+            conflict: fused.conflict.map(str::to_string),
+        },
+    );
+
+    let mut party_vitals = Vec::new();
+    if let Some(hp_pct) = host.health_pct {
+        let hp = (hp_pct.clamp(0.0, 1.0) * 1000.0).round() as u32;
+        party_vitals.push(PartyVitalEntry {
+            actor_id: binding.actor_id.clone(),
+            is_self: true,
+            hp,
+            max_hp: 1000,
+            incoming_pressure: 0.0,
+            provenance: FieldProvenance::observed("host-telemetry", clock.uncertainty_ms, 1.0),
+        });
+    }
+
+    let mut legal_action_candidates = Vec::new();
+    for (idx, slot) in fused.visual_slots.iter().enumerate() {
+        legal_action_candidates.push(LegalActionCandidate {
+            action_id: format!("slot:{idx}"),
+            label: format!("HandSlot{idx}"),
+            card_instance_id: None,
+            target_actor_id: None,
+            legal: slot.is_occupied && slot.is_castable,
+            provenance: FieldProvenance::observed(
+                "pixel-hand-vision",
+                clock.uncertainty_ms,
+                if slot.is_occupied { 0.85 } else { 0.50 },
+            ),
+        });
+    }
+
+    NeutralRecordedObservation {
+        replay_namespace: namespace,
+        binding,
+        clock,
+        modalities: ReplayModalityMask {
+            pixels: !fused.visual_slots.is_empty(),
+            ui_tree: !ui_tree_nodes.is_empty(),
+            telemetry: host.connected || host.in_combat.is_some(),
+        },
+        in_combat: host.in_combat,
+        entities: Vec::new(),
+        party_vitals,
+        ordered_interrupts: Vec::new(),
+        mitigation_expiries: Vec::new(),
+        legal_action_candidates,
+        ui_tree_nodes,
+        events: fused
+            .conflict
+            .map(|c| vec![format!("conflict:{c}")])
+            .unwrap_or_default(),
+        field_provenance,
+        raw_unknown_fields: BTreeMap::new(),
+    }
+}
+
+/// Publishes one deterministic virtual-time observation from a [`RecordedEncounterProvider`]
+/// through `MaelstromDataServer`'s normal `CategorizedDataStore` subscriptions while locking
+/// physical OS input dispatch off (`GovernanceDomainState::may_dispatch == false`).
+pub fn publish_recorded_tick_to_data_server(
+    provider: &mut RecordedEncounterProvider,
+    server: &mut MaelstromDataServer,
+    decision_time_ms: u64,
+    mode: ReplayProviderMode,
+) -> Result<(u64, NeutralRecordedObservation), String> {
+    provider.seek(decision_time_ms);
+    let obs = provider
+        .observe_up_to(decision_time_ms, mode)
+        .map_err(|e| format!("observe_up_to({decision_time_ms}): {e:?}"))?;
+    let rev = server.categorized.publish_recorded_observation(&obs)?;
+    Ok((rev, obs))
 }
 
 #[cfg(test)]
@@ -144,5 +246,113 @@ mod tests {
         let black = [0u8, 0, 0, 255].repeat(4);
         let empty = fuse(&host(Some(true), None), &black, 2, 2, &rects);
         assert_eq!(empty.conflict, Some("host-in-combat-but-no-visual-slots"));
+    }
+
+    #[test]
+    fn recorded_encounter_publishes_synchronized_modalities_into_data_server_without_dispatch() {
+        use maelstrom_core::recording_env::{
+            RecordedAssetKind, RecordedAssetRef, RecordedFrameRecord, RecordingManifest,
+            ViewportMetadata,
+        };
+
+        let ns = ReplayNamespace::new("w101-night-orb-01").expect("ns");
+        let binding = ObservationBinding {
+            target_session_id: "w101-night-orb-01".to_string(),
+            target_window_id: "hwnd-12345".to_string(),
+            encounter_id: "night-orb-raid-1".to_string(),
+            actor_id: "wizard-1".to_string(),
+            round: Some(1),
+            revision: 1,
+            card_instance_id: None,
+        };
+        let clock = ClockAlignment {
+            source_clock_ms: 5000,
+            virtual_time_ms: 5000,
+            uncertainty_ms: 4,
+            gap_ms: 0,
+        };
+        let rects = [NormalizedRect::new(0.0, 0.0, 1.0, 1.0)];
+        let h = host(Some(true), Some(false));
+        let fused = fuse(&h, &red_frame(), 2, 2, &rects);
+        let obs = map_fused_w101_to_recorded_observation(
+            ns,
+            binding.clone(),
+            clock,
+            &h,
+            &fused,
+            vec![UiTreeNodeRef {
+                node_id: "hand-slot-0".to_string(),
+                parent_id: None,
+                name: "SpellSlot0".to_string(),
+                kind: "SpellButton".to_string(),
+                visible: true,
+                enabled: true,
+            }],
+        );
+        let digest = "a".repeat(64);
+        let mut hashes = BTreeMap::new();
+        hashes.insert("frame-5000".to_string(), digest.clone());
+
+        let manifest = RecordingManifest {
+            schema_version: 1,
+            session_id: "w101-night-orb-01".to_string(),
+            target_window_id: "hwnd-12345".to_string(),
+            game_id: "wizard101".to_string(),
+            viewport: ViewportMetadata {
+                width: 1280,
+                height: 720,
+                dpi: 96,
+                build_id: "w101-fixture".to_string(),
+                schema_version: 1,
+            },
+            assets: vec![RecordedAssetRef {
+                asset_id: "frame-5000".to_string(),
+                relative_path: "5000.png".to_string(),
+                sha256: digest,
+                kind: RecordedAssetKind::VideoChunk,
+                byte_len: 16,
+            }],
+            frames: vec![RecordedFrameRecord {
+                frame_id: "f-5000".to_string(),
+                clock,
+                binding,
+                asset_ids: vec!["frame-5000".to_string()],
+                pixel_observation: Some(obs.clone()),
+                ui_tree_observation: Some(obs.clone()),
+                telemetry_observation: Some(obs),
+                raw_unknown_fields: BTreeMap::new(),
+                scorer_truth: None,
+            }],
+        };
+
+        let mut provider = RecordedEncounterProvider::import(manifest, &hashes).expect("import");
+        let mut server = MaelstromDataServer::new("wizard101");
+        let (rev, published) = publish_recorded_tick_to_data_server(
+            &mut provider,
+            &mut server,
+            5000,
+            ReplayProviderMode::FusedAll,
+        )
+        .expect("publish recorded tick");
+
+        assert!(rev >= 1);
+        assert_eq!(
+            published.replay_namespace.as_str(),
+            "replay::w101-night-orb-01"
+        );
+        assert!(
+            published.modalities.pixels
+                && published.modalities.ui_tree
+                && published.modalities.telemetry
+        );
+        let ctx = server.categorized.context();
+        assert_eq!(
+            ctx.replay_namespace.as_deref(),
+            Some("replay::w101-night-orb-01")
+        );
+        assert!(ctx.recorded_observation_json.is_some());
+        let gov = server.categorized.governance();
+        assert_eq!(gov.operating_mode, "ReplayReadOnly");
+        assert!(!gov.may_dispatch);
     }
 }

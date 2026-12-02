@@ -254,6 +254,7 @@ pub struct RustJobDeckHost {
     content_gate_mode: maelstrom_core::privacy_gate::ContentGateMode,
     egress_policy: maelstrom_core::privacy_gate::EgressPolicy,
     data_server: crate::data_server::MaelstromDataServer,
+    recording_provider: Option<maelstrom_core::recording_env::RecordedEncounterProvider>,
     paused: bool,
     stopped: bool,
     step_counter: u64,
@@ -318,6 +319,7 @@ impl RustJobDeckHost {
             content_gate_mode: maelstrom_core::privacy_gate::ContentGateMode::SfwStrict,
             egress_policy: maelstrom_core::privacy_gate::EgressPolicy::LocalOnly,
             data_server: crate::data_server::MaelstromDataServer::new("wizard101"),
+            recording_provider: None,
             paused: false,
             stopped: false,
             step_counter: 0,
@@ -751,6 +753,9 @@ impl RustJobDeckHost {
                     "data-load-workspace-knowledge",
                     "data-knowledge-summary",
                     "qualify-pack",
+                    "recording-env-import",
+                    "recording-env-publish",
+                    "recording-env-dispatch",
                     "mpck-invoke-wasm",
                 ];
                 serde_json::json!({
@@ -3382,6 +3387,158 @@ impl RustJobDeckHost {
                     )
                 }
             }
+            "recording-env-import" => {
+                use maelstrom_core::recording_env::{RecordedEncounterProvider, RecordingManifest};
+                use std::collections::BTreeMap;
+
+                let manifest_res: Result<RecordingManifest, String> = if let Some(m_val) =
+                    parsed.get("manifest")
+                {
+                    serde_json::from_value(m_val.clone())
+                        .map_err(|e| format!("parse manifest: {e}"))
+                } else if let Some(m_path) = parsed.get("manifest_path").and_then(|v| v.as_str()) {
+                    std::fs::read_to_string(m_path)
+                        .map_err(|e| format!("read '{m_path}': {e}"))
+                        .and_then(|raw| {
+                            serde_json::from_str(&raw).map_err(|e| format!("parse '{m_path}': {e}"))
+                        })
+                } else {
+                    Err("manifest or manifest_path required".to_string())
+                };
+                match manifest_res {
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    Ok(manifest) => {
+                        let mut hashes: BTreeMap<String, String> = parsed
+                            .get("verified_hashes")
+                            .and_then(|v| serde_json::from_value(v.clone()).ok())
+                            .unwrap_or_default();
+                        if let Some(dir_str) = parsed.get("recording_dir").and_then(|v| v.as_str())
+                        {
+                            let dir = Path::new(dir_str);
+                            for asset in &manifest.assets {
+                                if !hashes.contains_key(&asset.asset_id) {
+                                    let p = dir.join(&asset.relative_path);
+                                    if let Ok(bytes) = std::fs::read(&p) {
+                                        hashes.insert(
+                                            asset.asset_id.clone(),
+                                            maelstrom_core::virtual_patch::sha256_hex(&bytes),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        match RecordedEncounterProvider::import(manifest, &hashes) {
+                            Ok(provider) => {
+                                let ns = provider.namespace().as_str().to_string();
+                                let frames = provider.manifest().frames.len();
+                                let start_ms = provider.virtual_time_ms();
+                                self.recording_provider = Some(provider);
+                                serde_json::json!({
+                                    "ok": true,
+                                    "replay_namespace": ns,
+                                    "frame_count": frames,
+                                    "virtual_time_ms": start_ms,
+                                    "physical_dispatch_allowed": false,
+                                })
+                                .to_string()
+                            }
+                            Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:?}") })
+                                .to_string(),
+                        }
+                    }
+                }
+            }
+            "recording-env-publish" => {
+                use maelstrom_core::recording_env::ReplayProviderMode;
+
+                let mode = match parsed
+                    .get("mode")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("fused_all")
+                {
+                    "pixels_only" => ReplayProviderMode::PixelsOnly,
+                    "ui_tree_only" => ReplayProviderMode::UiTreeOnly,
+                    "telemetry_only" => ReplayProviderMode::TelemetryOnly,
+                    "fused_all" => ReplayProviderMode::FusedAll,
+                    other => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": format!("unsupported replay mode '{other}'")
+                        })
+                        .to_string();
+                    }
+                };
+                let Some(ref mut provider) = self.recording_provider else {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "no recording provider imported"
+                    })
+                    .to_string();
+                };
+                let decision_time_ms = parsed
+                    .get("decision_time_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or_else(|| provider.virtual_time_ms());
+                provider.seek(decision_time_ms);
+                match provider
+                    .observe_up_to(decision_time_ms, mode)
+                    .map_err(|e| format!("observe_up_to({decision_time_ms}): {e:?}"))
+                    .and_then(|obs| {
+                        self.data_server
+                            .categorized
+                            .publish_recorded_observation(&obs)
+                            .map(|rev| (rev, obs))
+                    }) {
+                    Ok((rev, obs)) => serde_json::json!({
+                        "ok": true,
+                        "replay_namespace": obs.replay_namespace.as_str(),
+                        "context_revision": rev,
+                        "virtual_time_ms": obs.clock.virtual_time_ms,
+                        "modalities": obs.modalities,
+                        "may_dispatch": self.data_server.categorized.governance().may_dispatch,
+                    })
+                    .to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "recording-env-dispatch" => {
+                use maelstrom_core::recording_env::ReplayProviderMode;
+
+                let Some(ref mut provider) = self.recording_provider else {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "no recording provider imported"
+                    })
+                    .to_string();
+                };
+                let decision_time_ms = parsed
+                    .get("decision_time_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or_else(|| provider.virtual_time_ms());
+                let action_id = parsed
+                    .get("action_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let target_actor_id = parsed
+                    .get("target_actor_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+                match provider.record_virtual_dispatch(
+                    decision_time_ms,
+                    ReplayProviderMode::FusedAll,
+                    action_id,
+                    target_actor_id,
+                ) {
+                    Ok(receipt) => serde_json::json!({
+                        "ok": true,
+                        "receipt": receipt,
+                    })
+                    .to_string(),
+                    Err(e) => {
+                        serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string()
+                    }
+                }
+            }
             "mpck-invoke-wasm" => {
                 let mpck_path = parsed
                     .get("mpck_path")
@@ -5038,5 +5195,133 @@ mod tests {
             serde_json::json!({ "command": "evaluate-sensors", "slug": "w101" }),
         );
         assert_eq!(uncalibrated["ok"], false, "{uncalibrated}");
+    }
+
+    #[test]
+    fn recording_env_pipe_import_publish_and_exactly_once_virtual_dispatch() {
+        use maelstrom_core::recording_env::{
+            ClockAlignment, FieldProvenance, LegalActionCandidate, NeutralRecordedObservation,
+            ObservationBinding, RecordedAssetKind, RecordedAssetRef, RecordedFrameRecord,
+            RecordingManifest, ReplayModalityMask, ReplayNamespace, ViewportMetadata,
+        };
+        use std::collections::BTreeMap;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut host = RustJobDeckHost::open(tmp.path(), None, None, 100).expect("open host");
+
+        let ns = ReplayNamespace::new("pipe-rec-01").expect("ns");
+        let binding = ObservationBinding {
+            target_session_id: "pipe-rec-01".to_string(),
+            target_window_id: "hwnd-42".to_string(),
+            encounter_id: "enc-1".to_string(),
+            actor_id: "wiz-1".to_string(),
+            round: Some(1),
+            revision: 1,
+            card_instance_id: Some("card-1".to_string()),
+        };
+        let clock = ClockAlignment {
+            source_clock_ms: 1000,
+            virtual_time_ms: 1000,
+            uncertainty_ms: 2,
+            gap_ms: 0,
+        };
+        let obs = NeutralRecordedObservation {
+            replay_namespace: ns,
+            binding: binding.clone(),
+            clock,
+            modalities: ReplayModalityMask {
+                pixels: false,
+                ui_tree: false,
+                telemetry: true,
+            },
+            in_combat: Some(true),
+            entities: Vec::new(),
+            party_vitals: Vec::new(),
+            ordered_interrupts: Vec::new(),
+            mitigation_expiries: Vec::new(),
+            legal_action_candidates: vec![LegalActionCandidate {
+                action_id: "strike:boss".to_string(),
+                label: "Strike".to_string(),
+                card_instance_id: Some("card-1".to_string()),
+                target_actor_id: Some("boss".to_string()),
+                legal: true,
+                provenance: FieldProvenance::observed("telemetry", 0, 1.0),
+            }],
+            ui_tree_nodes: Vec::new(),
+            events: Vec::new(),
+            field_provenance: BTreeMap::new(),
+            raw_unknown_fields: BTreeMap::new(),
+        };
+        let digest = "c".repeat(64);
+        let manifest = RecordingManifest {
+            schema_version: 1,
+            session_id: "pipe-rec-01".to_string(),
+            target_window_id: "hwnd-42".to_string(),
+            game_id: "wizard101".to_string(),
+            viewport: ViewportMetadata {
+                width: 1280,
+                height: 720,
+                dpi: 96,
+                build_id: "w101-pipe".to_string(),
+                schema_version: 1,
+            },
+            assets: vec![RecordedAssetRef {
+                asset_id: "a0".to_string(),
+                relative_path: "a0.json".to_string(),
+                sha256: digest.clone(),
+                kind: RecordedAssetKind::TelemetrySnapshot,
+                byte_len: 10,
+            }],
+            frames: vec![RecordedFrameRecord {
+                frame_id: "f0".to_string(),
+                clock,
+                binding,
+                asset_ids: vec!["a0".to_string()],
+                pixel_observation: None,
+                ui_tree_observation: None,
+                telemetry_observation: Some(obs),
+                raw_unknown_fields: BTreeMap::new(),
+                scorer_truth: None,
+            }],
+        };
+
+        let import_req = serde_json::json!({
+            "command": "recording-env-import",
+            "manifest": manifest,
+            "verified_hashes": { "a0": digest },
+        });
+        let import_resp: serde_json::Value =
+            serde_json::from_str(&host.handle_command(&import_req.to_string(), 101))
+                .expect("import resp");
+        assert_eq!(import_resp["ok"], true, "{import_resp}");
+        assert_eq!(import_resp["physical_dispatch_allowed"], false);
+
+        let pub_req = serde_json::json!({
+            "command": "recording-env-publish",
+            "decision_time_ms": 1000,
+            "mode": "telemetry_only",
+        });
+        let pub_resp: serde_json::Value =
+            serde_json::from_str(&host.handle_command(&pub_req.to_string(), 102))
+                .expect("publish resp");
+        assert_eq!(pub_resp["ok"], true, "{pub_resp}");
+        assert_eq!(pub_resp["may_dispatch"], false);
+        assert_eq!(pub_resp["replay_namespace"], "replay::pipe-rec-01");
+
+        let disp_req = serde_json::json!({
+            "command": "recording-env-dispatch",
+            "decision_time_ms": 1000,
+            "action_id": "strike:boss",
+            "target_actor_id": "boss",
+        });
+        let disp_1: serde_json::Value =
+            serde_json::from_str(&host.handle_command(&disp_req.to_string(), 103)).expect("disp 1");
+        assert_eq!(disp_1["ok"], true, "{disp_1}");
+        assert_eq!(disp_1["receipt"]["physical_input_dispatched"], false);
+
+        // Duplicate dispatch at the same decision_time_ms & revision must fail closed.
+        let disp_2: serde_json::Value =
+            serde_json::from_str(&host.handle_command(&disp_req.to_string(), 104)).expect("disp 2");
+        assert_eq!(disp_2["ok"], false, "{disp_2}");
     }
 }

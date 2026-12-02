@@ -84,6 +84,12 @@ pub struct ContextDomainState {
     #[serde(default, deserialize_with = "null_as_default")]
     pub meta_tags: Vec<String>,
     pub sensor_vote_state: Option<String>,
+    /// Non-empty `replay::<session_id>` namespace when facts originate from a recorded encounter.
+    #[serde(default)]
+    pub replay_namespace: Option<String>,
+    /// Serialized [`crate::recording_env::NeutralRecordedObservation`] payload for replay subscribers.
+    #[serde(default)]
+    pub recorded_observation_json: Option<String>,
 }
 
 impl Default for ContextDomainState {
@@ -107,6 +113,8 @@ impl Default for ContextDomainState {
             fishing_pond_active: false,
             meta_tags: Vec::new(),
             sensor_vote_state: None,
+            replay_namespace: None,
+            recorded_observation_json: None,
         }
     }
 }
@@ -405,6 +413,40 @@ impl CategorizedDataStore {
         let rev = next.revision;
         self.context = next;
         rev
+    }
+
+    /// Publishes a synchronized [`crate::recording_env::NeutralRecordedObservation`] through
+    /// normal `DataTopic::Context` subscriptions while locking `GovernanceDomainState` to
+    /// read-only replay (`may_dispatch = false`) so replay facts can never dispatch physical input.
+    pub fn publish_recorded_observation(
+        &mut self,
+        obs: &crate::recording_env::NeutralRecordedObservation,
+    ) -> Result<u64, String> {
+        let ns = obs.replay_namespace.as_str();
+        if !ns.starts_with(crate::recording_env::REPLAY_NAMESPACE_PREFIX)
+            || obs.replay_namespace.allows_physical_dispatch()
+        {
+            return Err(
+                "recorded observation must carry a non-dispatchable replay:: namespace".to_string(),
+            );
+        }
+        let encoded = serde_json::to_string(obs)
+            .map_err(|e| alloc::format!("serialize NeutralRecordedObservation: {e}"))?;
+        let mut next_ctx = self.context.clone();
+        next_ctx.observed_ms = obs.clock.virtual_time_ms as f64;
+        next_ctx.in_combat = obs.in_combat.unwrap_or(false);
+        next_ctx.replay_namespace = Some(ns.to_string());
+        next_ctx.recorded_observation_json = Some(encoded);
+        let rev = self.publish_context(next_ctx);
+
+        let mut next_gov = self.governance.clone();
+        next_gov.operating_mode = "ReplayReadOnly".to_string();
+        next_gov.dispatch_state = "ReplayBlocked".to_string();
+        next_gov.may_dispatch = false;
+        self.sequence = self.sequence.saturating_add(1);
+        next_gov.revision = self.governance.revision.saturating_add(1);
+        self.governance = next_gov;
+        Ok(rev)
     }
 
     pub fn publish_knowledge(&mut self, mut next: KnowledgeDomainState) -> u64 {

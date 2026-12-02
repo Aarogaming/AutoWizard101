@@ -16,7 +16,8 @@ use maelstrom_w101::combat_coach::{
     CombatCoachParticipant, CombatCoachTarget, CombatCoachView,
 };
 use maelstrom_w101::combat_turn_evaluator::{
-    CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState, MagicSchool, PeriodicEffect, SpellCardType,
+    CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState, MagicSchool,
+    PeriodicEffect, SpellCardType,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -181,7 +182,12 @@ fn parse_with_review(value: &Value, evidence: Option<&party::Evidence>) -> Resul
         .iter()
         .map(|p| p.owner_id.clone())
         .collect();
-    let players = ctx.field_candidates.participants.iter().filter(|p| p.is_player).count();
+    let players = ctx
+        .field_candidates
+        .participants
+        .iter()
+        .filter(|p| p.is_player)
+        .count();
     if !read.cleanup_confirmed
         || !ctx.planning_visible
         || !ctx.hand_visible
@@ -225,7 +231,9 @@ impl Read {
     }
 
     fn numbered_round(&self) -> Result<u32> {
-        self.duel().round.ok_or_else(|| "Round number required for chronological replay".into())
+        self.duel()
+            .round
+            .ok_or_else(|| "Round number required for chronological replay".into())
     }
 
     fn player(&self) -> &Participant {
@@ -280,16 +288,27 @@ impl Context {
         let mut displayed = BTreeSet::new();
         for control in &self.controls {
             let card_control = control.kind.as_deref() == Some("hand-descendant")
-                && control.name.as_deref().and_then(|name| name.strip_prefix("Card"))
-                    .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
-            if card_control && control.visible != Some(false)
-                && (control.visible.is_none() || !displayed.insert(control.index)) {
+                && control
+                    .name
+                    .as_deref()
+                    .and_then(|name| name.strip_prefix("Card"))
+                    .is_some_and(|number| {
+                        !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+                    });
+            if card_control
+                && control.visible != Some(false)
+                && (control.visible.is_none() || !displayed.insert(control.index))
+            {
                 return false;
             }
         }
         let decoded: BTreeSet<_> = fields.cards.iter().map(|card| card.control_index).collect();
-        decoded.len() == fields.cards.len() && decoded == displayed
-            && fields.cards.iter().all(|card| card.spell_id > 0 && card.template_id > 0)
+        decoded.len() == fields.cards.len()
+            && decoded == displayed
+            && fields
+                .cards
+                .iter()
+                .all(|card| card.spell_id > 0 && card.template_id > 0)
     }
 }
 
@@ -403,8 +422,10 @@ impl Card {
                     && effect.parameter_per_round == Some(0)
                     && effect.cloaked == Some(false)
                 {
-                    return Some(model(SpellCardType::ShieldSelf)
-                        .with_buff(f64::from(-effect.parameter) / 100.0));
+                    return Some(
+                        model(SpellCardType::ShieldSelf)
+                            .with_buff(f64::from(-effect.parameter) / 100.0),
+                    );
                 }
             }
             return None;
@@ -412,23 +433,37 @@ impl Card {
         if let Some(heal) = self.direct_friendly_heal() {
             return Some(model(SpellCardType::HealSelf).with_heal(f64::from(heal.parameter)));
         }
-        if effects.iter().any(|e| matches!(e.effect_type, 1 | 3 | 76 | 77)) {
+        if effects
+            .iter()
+            .any(|e| matches!(e.effect_type, 1 | 3 | 76 | 77))
+        {
             let mut attack = None;
             let mut card = model(SpellCardType::HealSelf);
             for e in effects {
                 let total = u32::try_from(e.parameter).ok().filter(|x| *x > 0)?;
-                if e.parameter_per_round.unwrap_or(0) != 0 { return None; }
+                if e.parameter_per_round.unwrap_or(0) != 0 {
+                    return None;
+                }
                 match (e.effect_type, e.target, e.rounds) {
-                    (1 | 76, target @ (5 | 8), rounds) if e.school_id == self.school_id
-                        && attack.is_none_or(|previous| previous == target) => {
+                    (1 | 76, target @ (5 | 8), rounds)
+                        if e.school_id == self.school_id
+                            && attack.is_none_or(|previous| previous == target) =>
+                    {
                         attack = Some(target);
                         if e.effect_type == 1 && rounds == 0 && card.base_damage == 0.0 {
                             card.base_damage = f64::from(total);
-                        } else if e.effect_type == 76 && rounds > 0 && card.periodic_damage.is_none() {
+                        } else if e.effect_type == 76
+                            && rounds > 0
+                            && card.periodic_damage.is_none()
+                        {
                             card.periodic_damage = Some(PeriodicEffect { total, rounds });
-                        } else { return None; }
+                        } else {
+                            return None;
+                        }
                     }
-                    (3, 9 | 11, 0) if (e.target == 11 || effects.len() == 1) && card.heal_amount == 0.0 => {
+                    (3, 9 | 11, 0)
+                        if (e.target == 11 || effects.len() == 1) && card.heal_amount == 0.0 =>
+                    {
                         card.heal_amount = f64::from(total);
                     }
                     (77, 11, rounds) if rounds > 0 && card.periodic_self_heal.is_none() => {
@@ -492,7 +527,8 @@ fn forecast_with_survival(
         "observedUtcTicks": read.observed_utc_ticks.to_string()
     });
     receipt["dispatchAuthorized"] = json!(false);
-    receipt["healPipReserve"] = json!("unknown: numeric card costs and the post-cast pip pool are unverified");
+    receipt["healPipReserve"] =
+        json!("unknown: numeric card costs and the post-cast pip pool are unverified");
     if hand_issue.is_some() {
         receipt["candidates"] = json!([]);
         return receipt;
@@ -771,7 +807,13 @@ fn choose(
     };
     let evaluator = CombatTurnEvaluator::new(player.model.school, 0.0);
     let evaluator = match profile {
-        Some((p, mode)) => match p.for_observed_hand(&evaluator, &context.wizard_id, &hand, read.gear_id.as_deref(), mode) {
+        Some((p, mode)) => match p.for_observed_hand(
+            &evaluator,
+            &context.wizard_id,
+            &hand,
+            read.gear_id.as_deref(),
+            mode,
+        ) {
             Ok(evaluator) => evaluator,
             Err(reason) => return wait(reason),
         },
@@ -828,11 +870,15 @@ fn choose(
         };
         evidence["baselineCard"] = json!(baseline.card_subject_id);
         survival = evidence;
-        eligible_hand = hand.iter()
+        eligible_hand = hand
+            .iter()
             .filter(|c| slots.contains(&c.model.slot_index))
             .cloned()
             .collect::<Vec<_>>();
-        CombatCoachView { hand: &eligible_hand, ..view }
+        CombatCoachView {
+            hand: &eligible_hand,
+            ..view
+        }
     } else {
         view
     };
@@ -848,7 +894,9 @@ fn choose(
                 estimated_damage: 0.0,
                 modeled_finisher: false,
                 context: context.clone(),
-                rationale: String::from("Selected lifesaving self-heal from independent survival history"),
+                rationale: String::from(
+                    "Selected lifesaving self-heal from independent survival history",
+                ),
             }
         } else {
             return wait("no-supported-survival-play");
@@ -1076,7 +1124,10 @@ fn observed_pass(turn: &Value, before: &Read, snapshot: &Value) -> bool {
         && snapshot["Target"] == before.target
         && snapshot["EncounterId"] == before.duel().id
         && snapshot["PlayerSubjectId"] == before.player().owner_id
-        && before.duel().round.is_some_and(|round| snapshot["Round"] == round)
+        && before
+            .duel()
+            .round
+            .is_some_and(|round| snapshot["Round"] == round)
         && snapshot["Phase"] == 2
         && snapshot["CleanupConfirmed"] == true
         && snapshot["SelectedCardSubjectId"].is_null()
@@ -1168,6 +1219,220 @@ fn reconcile_cast(
     Ok((release["receipt"].clone(), json!(damage_over_time)))
 }
 
+fn project_read_to_recording_manifest(
+    value: &Value,
+    raw_bytes: &[u8],
+    relative_path: &str,
+) -> Result<maelstrom_core::recording_env::RecordingManifest> {
+    use maelstrom_core::recording_env::{
+        ClockAlignment, FieldProvenance, LegalActionCandidate, NeutralEntityState,
+        NeutralRecordedObservation, ObservationBinding, PartyVitalEntry, RecordedAssetKind,
+        RecordedAssetRef, RecordedFrameRecord, RecordingManifest, ReplayModalityMask,
+        ReplayNamespace, UiTreeNodeRef, ViewportMetadata,
+    };
+    use std::collections::BTreeMap;
+
+    let read = parse(value)?;
+    let duel_id = read.combat_context.duel_candidates.id.trim();
+    if duel_id.is_empty() {
+        return Err("duel_id is empty".into());
+    }
+    let session_id = format!("w101-duel-{duel_id}");
+    let ns = ReplayNamespace::new(&session_id).map_err(|e| format!("{e:?}"))?;
+    let virtual_time_ms = read.observed_utc_ticks / 10_000;
+    let clock = ClockAlignment {
+        source_clock_ms: virtual_time_ms,
+        virtual_time_ms,
+        uncertainty_ms: 0,
+        gap_ms: 0,
+    };
+
+    let actor_id = read
+        .combat_context
+        .field_candidates
+        .participants
+        .iter()
+        .find(|p| p.is_player)
+        .map(|p| p.owner_id.clone())
+        .unwrap_or_else(|| "unknown-player".to_string());
+
+    let binding = ObservationBinding {
+        target_session_id: session_id.clone(),
+        target_window_id: read
+            .target
+            .get("WindowHandle")
+            .and_then(|v| v.as_u64())
+            .map(|h| format!("hwnd-{h}"))
+            .unwrap_or_else(|| "w101-recorded-window".to_string()),
+        encounter_id: duel_id.to_string(),
+        actor_id: actor_id.clone(),
+        round: read.combat_context.duel_candidates.round,
+        revision: 1,
+        card_instance_id: None,
+    };
+
+    let mut entities = Vec::new();
+    let mut party_vitals = Vec::new();
+    for p in &read.combat_context.field_candidates.participants {
+        let prov = if p.health_hidden || p.health.is_none() || p.max_health.is_none() {
+            FieldProvenance::missing("w101-combat-log")
+        } else {
+            FieldProvenance::observed("w101-combat-log", 0, 1.0)
+        };
+        let ratio = match (p.health, p.max_health) {
+            (Some(hp), Some(max_hp)) if !p.health_hidden && max_hp > 0 => {
+                Some((hp as f64 / max_hp as f64).clamp(0.0, 1.0))
+            }
+            _ => None,
+        };
+        entities.push(NeutralEntityState {
+            entity_id: p.owner_id.clone(),
+            role: if p.is_player {
+                "player".to_string()
+            } else {
+                format!("team-{}", p.team_id)
+            },
+            label: p.template_id.clone(),
+            health_ratio: ratio,
+            provenance: prov.clone(),
+        });
+        if p.is_player {
+            party_vitals.push(PartyVitalEntry {
+                actor_id: p.owner_id.clone(),
+                is_self: p.owner_id == actor_id,
+                hp: p.health.unwrap_or(0),
+                max_hp: p.max_health.unwrap_or(0),
+                incoming_pressure: 0.0,
+                provenance: prov,
+            });
+        }
+    }
+
+    let mut legal_action_candidates = Vec::new();
+    for c in &read.combat_context.field_candidates.cards {
+        let legal = c.castable_candidate.unwrap_or(false) && !c.grayed_candidate.unwrap_or(false);
+        legal_action_candidates.push(LegalActionCandidate {
+            action_id: format!("spell:{}:ctrl:{}", c.spell_id, c.control_index),
+            label: c.template_name.clone(),
+            card_instance_id: Some(format!("ctrl-{}", c.control_index)),
+            target_actor_id: None,
+            legal,
+            provenance: FieldProvenance::observed("w101-combat-log", 0, 1.0),
+        });
+    }
+
+    let ui_tree_nodes: Vec<UiTreeNodeRef> = read
+        .combat_context
+        .controls
+        .iter()
+        .map(|ctrl| UiTreeNodeRef {
+            node_id: format!("ctrl-{}", ctrl.index),
+            parent_id: None,
+            name: ctrl.name.clone().unwrap_or_default(),
+            kind: ctrl.kind.clone().unwrap_or_else(|| "Unknown".to_string()),
+            visible: ctrl.visible.unwrap_or(false),
+            enabled: ctrl.enabled.unwrap_or(false),
+        })
+        .collect();
+
+    let telemetry_obs = NeutralRecordedObservation {
+        replay_namespace: ns.clone(),
+        binding: binding.clone(),
+        clock,
+        modalities: ReplayModalityMask {
+            pixels: false,
+            ui_tree: false,
+            telemetry: true,
+        },
+        in_combat: Some(read.combat_context.planning_visible || read.combat_context.hand_visible),
+        entities,
+        party_vitals,
+        ordered_interrupts: Vec::new(),
+        mitigation_expiries: Vec::new(),
+        legal_action_candidates,
+        ui_tree_nodes: Vec::new(),
+        events: Vec::new(),
+        field_provenance: BTreeMap::new(),
+        raw_unknown_fields: BTreeMap::new(),
+    };
+
+    let ui_tree_obs = (!ui_tree_nodes.is_empty()).then(|| NeutralRecordedObservation {
+        replay_namespace: ns,
+        binding: binding.clone(),
+        clock,
+        modalities: ReplayModalityMask {
+            pixels: false,
+            ui_tree: true,
+            telemetry: false,
+        },
+        in_combat: Some(read.combat_context.planning_visible || read.combat_context.hand_visible),
+        entities: Vec::new(),
+        party_vitals: Vec::new(),
+        ordered_interrupts: Vec::new(),
+        mitigation_expiries: Vec::new(),
+        legal_action_candidates: Vec::new(),
+        ui_tree_nodes,
+        events: Vec::new(),
+        field_provenance: BTreeMap::new(),
+        raw_unknown_fields: BTreeMap::new(),
+    });
+
+    let sha256 = maelstrom_core::virtual_patch::sha256_hex(raw_bytes);
+    Ok(RecordingManifest {
+        schema_version: 1,
+        session_id,
+        target_window_id: binding.target_window_id.clone(),
+        game_id: "wizard101".to_string(),
+        viewport: ViewportMetadata {
+            width: 1280,
+            height: 720,
+            dpi: 96,
+            build_id: read
+                .gear_id
+                .clone()
+                .unwrap_or_else(|| "unknown-w101-build".to_string()),
+            schema_version: 1,
+        },
+        assets: vec![RecordedAssetRef {
+            asset_id: "planning-read-0".to_string(),
+            relative_path: relative_path.to_string(),
+            sha256,
+            kind: RecordedAssetKind::TelemetrySnapshot,
+            byte_len: raw_bytes.len() as u64,
+        }],
+        frames: vec![RecordedFrameRecord {
+            frame_id: format!("read-{}", read.observed_utc_ticks),
+            clock,
+            binding,
+            asset_ids: vec!["planning-read-0".to_string()],
+            pixel_observation: None,
+            ui_tree_observation: ui_tree_obs,
+            telemetry_observation: Some(telemetry_obs),
+            raw_unknown_fields: BTreeMap::new(),
+            scorer_truth: None,
+        }],
+    })
+}
+
+fn export_recording_env(read_path: &std::path::Path, out_path: &std::path::Path) -> Result<()> {
+    let mut data = Vec::new();
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    File::open(read_path)?
+        .take(LIMIT + 1)
+        .read_to_end(&mut data)?;
+    if data.len() as u64 > LIMIT {
+        return Err("Saved evidence exceeded 8 MiB".into());
+    }
+    let value: Value = serde_json::from_slice(&data)?;
+    let rel = read_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("planning-read.json");
+    let manifest = project_read_to_recording_manifest(&value, &data, rel)?;
+    std::fs::write(out_path, serde_json::to_string_pretty(&manifest)?)?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if let [mode, read, binding, globe] = args.as_slice() {
@@ -1180,10 +1445,19 @@ fn main() -> Result<()> {
             return scenarios::run(hand.as_ref(), stress.as_ref());
         }
     }
+    if let [mode, read_path, out_path] = args.as_slice() {
+        if mode == "--export-recording-env" {
+            return export_recording_env(read_path.as_ref(), out_path.as_ref());
+        }
+    }
     let (args, samples) = match args.as_slice() {
-        [args @ .., flag, file] if args.first().is_some_and(|mode| mode == "--predict-hand") && flag == "--survival-samples" =>
-            (args, Some(scenarios::load_samples(file.as_ref())?)),
-        args => (args,None),
+        [args @ .., flag, file]
+            if args.first().is_some_and(|mode| mode == "--predict-hand")
+                && flag == "--survival-samples" =>
+        {
+            (args, Some(scenarios::load_samples(file.as_ref())?))
+        }
+        args => (args, None),
     };
     let (single, path, profile) = match args {
         [bundle] => (false, bundle, None),
@@ -1213,7 +1487,11 @@ fn main() -> Result<()> {
     }
     let input = serde_json::from_slice(&data)?;
     let report = if single {
-        forecast_with_survival(&parse(&input)?, profile.as_ref().map(|(p, mode)| (p, *mode)), samples.as_deref())
+        forecast_with_survival(
+            &parse(&input)?,
+            profile.as_ref().map(|(p, mode)| (p, *mode)),
+            samples.as_deref(),
+        )
     } else {
         project(&input)?
     };
@@ -1259,13 +1537,21 @@ mod tests {
         });
         assert!(forecast(&parse(&raw).unwrap())["proposal"].is_object());
         for (field, value) in [
-            ("Mode", json!("enchant-target")), ("Mode", json!("combatant-target")),
-            ("Mode", json!("hover")), ("TreeUtcTicks", json!(2)), ("FrameUtcTicks", json!(1_500_002)),
-            ("Round", json!(2)), ("Duel", json!("other")), ("Wizard", json!("enemy")),
+            ("Mode", json!("enchant-target")),
+            ("Mode", json!("combatant-target")),
+            ("Mode", json!("hover")),
+            ("TreeUtcTicks", json!(2)),
+            ("FrameUtcTicks", json!(1_500_002)),
+            ("Round", json!(2)),
+            ("Duel", json!("other")),
+            ("Wizard", json!("enemy")),
         ] {
             let mut other = raw.clone();
             other["SelectionPrompt"][field] = value;
-            assert!(forecast(&parse(&other).unwrap())["proposal"].is_null(), "{field}");
+            assert!(
+                forecast(&parse(&other).unwrap())["proposal"].is_null(),
+                "{field}"
+            );
         }
         raw["CombatContext"]["FieldCandidates"]["Cards"][0]["CheckedCandidate"] = json!(true);
         assert!(forecast(&parse(&raw).unwrap())["proposal"].is_null());
@@ -1327,11 +1613,19 @@ mod tests {
         let read = parse(&raw).unwrap();
         let recorded = &read.combat_context.field_candidates.participants[1];
         assert_eq!(recorded.base_model(1).unwrap().enemy_effective_pips, 7);
-        assert_eq!(forecast(&read)["preparation"]["participants"][1]["ownSchoolPipCapacity"], 7);
+        assert_eq!(
+            forecast(&read)["preparation"]["participants"][1]["ownSchoolPipCapacity"],
+            7
+        );
         for (field, value) in [("Fire", Value::Null), ("Fire", json!(6))] {
             raw["CombatContext"]["FieldCandidates"]["Participants"][1]["Pips"][field] = value;
-            assert!(parse(&raw).unwrap().combat_context.field_candidates.participants[1]
-                .own_school_capacity().is_none());
+            assert!(parse(&raw)
+                .unwrap()
+                .combat_context
+                .field_candidates
+                .participants[1]
+                .own_school_capacity()
+                .is_none());
         }
     }
 
@@ -1360,18 +1654,34 @@ mod tests {
     #[test]
     fn periodic_branches_preserve_time_targets_and_unknown_riders() {
         let mut raw = planning_read(json!(true));
-        let effect = |kind, target, amount, rounds| json!({
-            "EffectType":kind,"Target":target,"SchoolId":2343174,"Parameter":amount,"Rounds":rounds
-        });
+        let effect = |kind, target, amount, rounds| {
+            json!({
+                "EffectType":kind,"Target":target,"SchoolId":2343174,"Parameter":amount,"Rounds":rounds
+            })
+        };
         let effects = &mut raw["CombatContext"]["FieldCandidates"]["Cards"][0]["Effects"];
-        *effects = json!([effect(77,11,240,3),effect(1,5,55,0),effect(3,11,40,0),effect(76,5,345,3)]);
+        *effects = json!([
+            effect(77, 11, 240, 3),
+            effect(1, 5, 55, 0),
+            effect(3, 11, 40, 0),
+            effect(76, 5, 345, 3)
+        ]);
         let read = parse(&raw).unwrap();
         let branch = candidate_receipt(&read, 0, &read.combat_context.field_candidates.cards[0]);
-        assert_eq!(branch["baseEffectsOnResolution"]["targetMode"], "all-enemies");
-        assert_eq!(branch["baseEffectsOnResolution"]["targets"][0]["baseHealthAfterHit"],145);
-        assert_eq!(branch["baseEffectsOnResolution"]["delayedDamage"]["baseTotalPerTarget"],345);
-        assert_eq!(branch["casterHealing"]["subjectId"],"wizard");
-        assert_eq!(branch["casterHealing"]["overTime"]["total"],240);
+        assert_eq!(
+            branch["baseEffectsOnResolution"]["targetMode"],
+            "all-enemies"
+        );
+        assert_eq!(
+            branch["baseEffectsOnResolution"]["targets"][0]["baseHealthAfterHit"],
+            145
+        );
+        assert_eq!(
+            branch["baseEffectsOnResolution"]["delayedDamage"]["baseTotalPerTarget"],
+            345
+        );
+        assert_eq!(branch["casterHealing"]["subjectId"], "wizard");
+        assert_eq!(branch["casterHealing"]["overTime"]["total"], 240);
         assert!(branch["healthAtNextHand"].is_null());
         raw["CombatContext"]["FieldCandidates"]["Cards"][0]["Effects"][0]["Target"] = json!(17);
         assert!(forecast(&parse(&raw).unwrap())["proposal"].is_null());
@@ -1391,7 +1701,10 @@ mod tests {
     #[test]
     fn missing_round_forecasts_only_a_complete_and_bound_hand() {
         let mut raw = planning_read(json!(true));
-        raw["CombatContext"]["DuelCandidates"].as_object_mut().unwrap().remove("Round");
+        raw["CombatContext"]["DuelCandidates"]
+            .as_object_mut()
+            .unwrap()
+            .remove("Round");
         for missing in [raw.clone(), {
             let mut null_round = raw.clone();
             null_round["CombatContext"]["DuelCandidates"]["Round"] = Value::Null;
@@ -1407,8 +1720,14 @@ mod tests {
         partial["CombatContext"]["Controls"].as_array_mut().unwrap().push(
             json!({"Index": 2, "Name": "Card2", "Kind": "hand-descendant", "Visible": true, "Enabled": true})
         );
-        assert_eq!(forecast(&parse(&partial).unwrap())["reason"], "planning-hand-incomplete");
-        partial["CombatContext"]["Controls"].as_array_mut().unwrap().pop();
+        assert_eq!(
+            forecast(&parse(&partial).unwrap())["reason"],
+            "planning-hand-incomplete"
+        );
+        partial["CombatContext"]["Controls"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
         partial["CombatContext"]["FieldCandidates"]["Rejected"] = json!([{"Kind":"participant"}]);
         assert!(forecast(&parse(&partial).unwrap())["proposal"].is_null());
         raw["CombatContext"]["DuelCandidates"]["ParticipantOwnerIds"] = json!(["wizard"]);
@@ -1425,7 +1744,10 @@ mod tests {
         let mut other = ctx["FieldCandidates"]["Cards"][0].clone();
         other["SpellId"] = json!(43);
         other["ControlIndex"] = json!(2);
-        ctx["FieldCandidates"]["Cards"].as_array_mut().unwrap().push(other);
+        ctx["FieldCandidates"]["Cards"]
+            .as_array_mut()
+            .unwrap()
+            .push(other);
         ctx["Controls"].as_array_mut().unwrap().push(
             json!({"Index": 2, "Name": "Card2", "Kind": "hand-descendant", "Visible": true, "Enabled": true})
         );
@@ -1441,7 +1763,10 @@ mod tests {
         }
         raw["CombatContext"]["FieldCandidates"]["Cards"][1]["CheckedCandidate"] = json!(false);
         raw["CombatContext"]["FieldCandidates"]["SelectedCard"] = json!(43);
-        assert_eq!(forecast(&parse(&raw).unwrap())["reason"], "hand-selection-unconfirmed");
+        assert_eq!(
+            forecast(&parse(&raw).unwrap())["reason"],
+            "hand-selection-unconfirmed"
+        );
     }
 
     #[test]
@@ -1528,7 +1853,8 @@ mod tests {
             assert!(project(&missing).is_err());
         }
         let mut missing_opening = bundle.clone();
-        missing_opening["openings"][0]["read"]["CombatContext"]["DuelCandidates"]["Round"] = Value::Null;
+        missing_opening["openings"][0]["read"]["CombatContext"]["DuelCandidates"]["Round"] =
+            Value::Null;
         assert!(project(&missing_opening).is_err());
         let mut invalid_later = bundle.clone();
         invalid_later["later"] = bundle["after"].clone();
@@ -1540,5 +1866,31 @@ mod tests {
         assert!(project(&stale).is_err());
         bundle["after"]["CombatContext"]["DuelCandidates"]["DuelId"] = json!("another-duel");
         assert!(project(&bundle).is_err());
+    }
+
+    #[test]
+    fn exports_planning_read_into_verified_recording_manifest() {
+        use maelstrom_core::recording_env::{RecordedEncounterProvider, ReplayProviderMode};
+        use std::collections::BTreeMap;
+
+        let read = planning_read(json!(true));
+        let raw = serde_json::to_vec(&read).expect("serialize read");
+        let manifest = project_read_to_recording_manifest(&read, &raw, "planning-read.json")
+            .expect("manifest");
+        let mut hashes = BTreeMap::new();
+        hashes.insert(
+            "planning-read-0".to_string(),
+            maelstrom_core::virtual_patch::sha256_hex(&raw),
+        );
+        let provider = RecordedEncounterProvider::import(manifest, &hashes).expect("import");
+        assert!(!provider.namespace().allows_physical_dispatch());
+        let obs = provider
+            .observe_up_to(
+                provider.virtual_time_ms(),
+                ReplayProviderMode::TelemetryOnly,
+            )
+            .expect("telemetry obs");
+        assert!(obs.modalities.telemetry && !obs.modalities.pixels);
+        assert!(!obs.entities.is_empty());
     }
 }
