@@ -188,6 +188,7 @@ pub struct RustJobDeckHost {
     mcp: crate::mcp_host::MaelstromMcpServer,
     deck: Vec<String>,
     connected_hwnd: Option<u64>,
+    preflight_owner: Option<(u64, u32)>,
     selected_workspace: Option<String>,
     audio_loopback_pid: Option<u32>,
     audio_ring: std::sync::Arc<std::sync::Mutex<crate::wasapi_loopback::ProcessAudioRing>>,
@@ -245,6 +246,7 @@ impl RustJobDeckHost {
             mcp,
             deck: Vec::new(),
             connected_hwnd: None,
+            preflight_owner: None,
             selected_workspace: None,
             audio_loopback_pid: None,
             audio_ring: std::sync::Arc::new(std::sync::Mutex::new(
@@ -402,6 +404,7 @@ impl RustJobDeckHost {
             }
             "disconnect" => {
                 self.connected_hwnd = None;
+                self.preflight_owner = None;
                 self.lease = None;
                 #[cfg(windows)]
                 {
@@ -1128,44 +1131,32 @@ impl RustJobDeckHost {
                 let edge_guards = crate::win_edge_guards::inspect_window_edge_guards(hwnd);
                 match manifest_res {
                     Ok(m) => {
-                        if let Some(expected_fp) = parsed.get("expected_build_fingerprint").and_then(|v| v.as_str()) {
-                            let rule = crate::client_probe::TargetIdentityRule {
-                                expected_build_fingerprint: expected_fp.to_string(),
-                                expected_image_sha256: parsed
-                                    .get("expected_image_sha256")
-                                    .and_then(|v| v.as_str())
-                                    .map(|s| s.to_string()),
-                            };
-                            let probe = crate::client_probe::WindowsClientProcessProbe;
-                            match crate::client_probe::verify_target_identity(&probe, hwnd, &m, &rule) {
-                                Ok(sample) => serde_json::json!({
-                                    "ok": !edge_guards.uipi_blocked,
-                                    "hwnd": hwnd,
-                                    "pid": sample.process_id,
-                                    "image_hash": sample.image_hash,
-                                    "ui_control_count": ui_count,
-                                    "edge_guards": edge_guards,
-                                })
-                                .to_string(),
-                                Err(err) => serde_json::json!({
-                                    "ok": false,
-                                    "hwnd": hwnd,
-                                    "ui_control_count": ui_count,
-                                    "edge_guards": edge_guards,
-                                    "error": err,
-                                })
-                                .to_string(),
+                        let expected_fp = parsed.get("expected_build_fingerprint")
+                            .and_then(|v| v.as_str()).or(m.game_build_fingerprint.as_deref()).unwrap_or("");
+                        let rule = crate::client_probe::TargetIdentityRule {
+                            expected_build_fingerprint: expected_fp.to_owned(),
+                            expected_image_sha256: parsed.get("expected_image_sha256").and_then(|v| v.as_str()).map(str::to_owned),
+                        };
+                        let probe = crate::client_probe::WindowsClientProcessProbe;
+                        let expected_pid = parsed.get("expected_pid").map(|v| v.as_u64().unwrap_or(0));
+                        let result = crate::client_probe::verify_target_identity(&probe, hwnd, &m, &rule)
+                            .and_then(|sample| {
+                                crate::client_probe::check_window_owner(
+                                    hwnd, sample.process_id, self.preflight_owner, expected_pid,
+                                )?;
+                                Ok(sample)
+                            });
+                        match result {
+                            Ok(sample) => {
+                                if !edge_guards.uipi_blocked {
+                                    self.preflight_owner = Some((hwnd, sample.process_id));
+                                }
+                                serde_json::json!({"ok": !edge_guards.uipi_blocked, "hwnd": hwnd,
+                                    "pid": sample.process_id, "image_hash": sample.image_hash,
+                                    "ui_control_count": ui_count, "edge_guards": edge_guards}).to_string()
                             }
-                        } else {
-                            let live_ready = m.validate_live_qualification_ready();
-                            serde_json::json!({
-                                "ok": live_ready.is_ok() && !edge_guards.uipi_blocked,
-                                "hwnd": hwnd,
-                                "ui_control_count": ui_count,
-                                "edge_guards": edge_guards,
-                                "error": live_ready.err(),
-                            })
-                            .to_string()
+                            Err(err) => serde_json::json!({"ok": false, "hwnd": hwnd, "error": err,
+                                "ui_control_count": ui_count, "edge_guards": edge_guards}).to_string(),
                         }
                     }
                     Err(err) => serde_json::json!({
@@ -3564,6 +3555,26 @@ pub fn route_deck_command(request_json: &str) -> String {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn preflight_rejects_invalid_window_with_or_without_explicit_fingerprint() {
+        let tmp = tempfile::tempdir().expect("temporary host root");
+        let mut host = RustJobDeckHost::open(tmp.path(), None, None, 0).expect("open");
+        let mut request = serde_json::json!({
+            "command": "preflight-window",
+            "hwnd": u64::MAX,
+            "manifest_json": r#"{"schema_version":1,"game_id":"fixture","pack_revision":"1","game_build_fingerprint":"fixture-build"}"#
+        });
+        for explicit in [false, true] {
+            if explicit {
+                request["expected_build_fingerprint"] = serde_json::json!("fixture-build");
+            }
+            let reply: serde_json::Value =
+                serde_json::from_str(&host.handle_command(&request.to_string(), 1)).expect("reply");
+            assert_eq!(reply["ok"], false);
+            assert!(reply["error"].as_str().is_some_and(|e| e.contains("unable to sample")));
+        }
+    }
 
     #[test]
     fn frames_4byte_le_roundtrip_and_rejects_oversize() {

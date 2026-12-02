@@ -125,6 +125,14 @@ impl ClientProcessProbe for WindowsClientProcessProbe {
             let _ = CloseHandle(handle);
         }
 
+        // Hashing may outlive the original window. Check the current owner again.
+        let mut current_pid = 0;
+        // SAFETY: only queries the supplied window and writes to a local PID.
+        unsafe { GetWindowThreadProcessId(target_hwnd, Some(&mut current_pid)) };
+        if current_pid != pid {
+            return None;
+        }
+
         let observed_blocks = if module_base != 0 {
             vec![
                 (
@@ -200,9 +208,35 @@ pub fn verify_target_identity(
     Ok(sample)
 }
 
+/// Qualifies an observation against both the active binding and any caller-supplied owner.
+pub(crate) fn check_window_owner(
+    hwnd: u64,
+    sampled_pid: u32,
+    previous: Option<(u64, u32)>,
+    expected_pid: Option<u64>,
+) -> Result<(), String> {
+    if previous.is_some_and(|(handle, pid)| handle == hwnd && pid != sampled_pid) {
+        return Err("window owner changed; disconnect before rebinding".into());
+    }
+    if expected_pid.is_some_and(|pid| pid != u64::from(sampled_pid)) {
+        return Err("window owner differs from expected_pid".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recycled_hwnd_requires_rebinding_even_for_identical_executables() {
+        let binding = Some((42, 100));
+        assert!(check_window_owner(42, 100, binding, None).is_ok());
+        assert!(check_window_owner(42, 200, binding, None).is_err());
+        assert!(check_window_owner(42, 200, binding, Some(200)).is_err());
+        assert!(check_window_owner(43, 200, binding, Some(100)).is_err());
+        assert!(check_window_owner(42, 200, None, Some(200)).is_ok());
+    }
 
     #[test]
     fn verify_target_identity_rejects_auto_fingerprint_and_sha_mismatch() {
