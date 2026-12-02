@@ -326,7 +326,7 @@ impl RustJobDeckHost {
                     "card-stack-step", "hdc-som-classify", "differential-lineage-eval",
                     "target-track-step",
                     "mpck-inspect", "mpck-verify", "mpck-verify-sidecars", "mpck-diff", "mpck-pack-workspace", "mpck-convert-si",
-                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval", "replay-scorecard-eval"
+                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval", "replay-scorecard-eval", "anytime-budget-eval", "multiview-hardflow-eval"
                 ]
             })
             .to_string(),
@@ -2328,6 +2328,76 @@ impl RustJobDeckHost {
                     }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
+            }
+            "anytime-budget-eval" => {
+                let total_us = parsed
+                    .get("total_budget_us")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(16_600) as u32;
+                let baseline_us = parsed
+                    .get("baseline_us")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(1_000) as u32;
+                let mut budget = maelstrom_core::anytime_budget::AnytimeTickBudget::new(total_us);
+                budget.commit_safe_baseline(baseline_us);
+                if let Some(stages) = parsed.get("stages").and_then(|v| v.as_array()) {
+                    for st in stages {
+                        let id = st.get("stage_id").and_then(|v| v.as_str()).unwrap_or("stage");
+                        let est = st
+                            .get("estimated_p99_us")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(1_000) as u32;
+                        let act = st
+                            .get("actual_us")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(est as u64) as u32;
+                        let _ = budget.evaluate_stage(id, est, act);
+                    }
+                }
+                serde_json::json!({ "ok": true, "budget": budget }).to_string()
+            }
+            "multiview-hardflow-eval" => {
+                let views: Vec<maelstrom_core::multiview_agreement::SensorViewObservation> = parsed
+                    .get("views")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                let min_views = parsed
+                    .get("min_distinct_views")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(2) as usize;
+                let mv = maelstrom_core::multiview_agreement::evaluate_multiview_agreement(
+                    &views, min_views,
+                );
+                let proposed = parsed
+                    .get("proposed_action")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let admissible: Vec<String> = parsed
+                    .get("admissible_actions")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let fallback = parsed.get("safe_fallback").and_then(|v| v.as_str());
+                let mut policy = maelstrom_core::permission_floor::PermissionPolicy::default();
+                let _ = policy.add_rule_str("allow * *");
+                let proj =
+                    maelstrom_core::multiview_agreement::project_proposal_to_admissible_action(
+                        proposed,
+                        &admissible,
+                        fallback,
+                        &policy,
+                        &maelstrom_core::permission_floor::PermissionActor::Human,
+                    );
+                serde_json::json!({
+                    "ok": true,
+                    "multiview": mv,
+                    "projection": proj,
+                })
+                .to_string()
             }
             _ => route_deck_command(request_json),
         }

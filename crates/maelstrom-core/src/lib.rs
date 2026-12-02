@@ -14,6 +14,7 @@ pub use uuid::Uuid;
 
 pub mod ach_diagnosis;
 pub mod adapter_manifest;
+pub mod anytime_budget;
 #[path = "../../../MaelstromNavigation/rust/core_behavior_tree.rs"]
 pub mod behavior_tree;
 pub mod belief_state;
@@ -51,6 +52,7 @@ pub mod mission;
 pub mod mpck;
 pub mod mpck_si_bridge;
 pub mod multi_radix_frame;
+pub mod multiview_agreement;
 pub mod negative_contracts;
 pub mod normalized_interaction;
 pub mod onboard_packet;

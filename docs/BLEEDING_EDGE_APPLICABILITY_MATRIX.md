@@ -28,3 +28,32 @@
 2. **Bit-exact reference oracle:** Every GPU shader or SIMD fast path must have a pure-Rust scalar reference test asserting identical output.
 3. **Fail-closed resource bounds:** Every plugin, shader, or inference call carries explicit memory, fuel/timeout, and fallback bounds.
 4. **One wiring point:** New capabilities extend existing `maelstrom-core` / `maelstrom-reflex` / `maelstrom-platform` modules and surface through `RustJobDeckHost` + `MaelstromMcpServer` — never parallel frameworks.
+
+---
+
+## 3. Frontier Conceptual Patterns Adopted Without Middleware Bloat (Robotics + MIT CSAIL/HAN Lab)
+
+| Source Pattern | Core Idea Borrowed | Zero-Dep Maelstrom Implementation | Cross-Link |
+| --- | --- | --- | --- |
+| **`copper-rs` Anytime Computation + PGS** | Commit a mandatory safe reflex baseline first, then admit optional refinement stages strictly within rolling `p99_us` tick slack. | `crates/maelstrom-core/src/anytime_budget.rs` (`AnytimeTickBudget`, `StageTimingProfile`) + `anytime-budget-eval` / `evaluate_anytime_budget` | `PROP-PLC-01`, `PROP-RUST-ECOSYSTEM-01` |
+| **`iceoryx2` / Cerulion Loaned Buffers** | Write captured frame once into a pre-allocated slot and lend immutable references across perception readers with zero `Vec::clone()`. | `crates/maelstrom-reflex/src/loaned_frame_pool.rs` (`LoanedFramePool`, `LoanedFrame`) | `PROP-M2M-BUS-01`, `PROP-RUST-ECOSYSTEM-01` |
+| **MIT `UQ-DAAAM` Multi-View Uncertainty** | Promote high-stakes facts to `Confirmed` only on multi-modality agreement; treat disagreement/singletons as first-class `Unknown` (never raw model confidence). | `crates/maelstrom-core/src/multiview_agreement.rs` (`evaluate_multiview_agreement`, `MultiViewVerdict`) + `multiview-hardflow-eval` / `evaluate_multiview_hardflow` | `PROP-UI-STATE-01`, `PROP-WATCHDOG-01` |
+| **MIT `HardFlow` Final-Action Projection** | Freedom in candidate proposal; hard deterministic projection at the final dispatch boundary (`FLOOR_DENIED_ACTIONS` always `Withheld`, out-of-set benign proposals projected to permitted fallback). | `crates/maelstrom-core/src/multiview_agreement.rs` (`project_proposal_to_admissible_action`, `HardFlowProjectionResult`) | `PROP-ORGANELLE-01`, `PROP-GLASSBOX-01` |
+| **MIT `Workspace Models` & `FLEX` (`Add → Generalize → Mask`)** | LLMs/VLMs act as offline meta-learners curating typed facts/keep-outs/packs, never online controllers. | Aligned with `.mpck` v1 (`mpck.rs`), `skeleton_autofill.rs`, `cratify_verified_card_sequences`, and `keep_out_semantics` | `PROP-MPCK-CARTRIDGE-01`, `PROP-DISTILL-01` |
+| **MIT `VLASH` Async Producer/Consumer** | Separate slow/optional proposal generation from validated fast-loop execution without blocking `W`-key reflex. | Aligned with `AnytimeTickBudget` + `rtrb`/`ArcSwap` + `GameInputLease` | `PROP-ACTUATION-01`, `PROP-ORGANELLE-01` |
+
+---
+
+## 4. Open-Source Rust Gap Analysis & Global Tech Radar (2026)
+
+Surveyed across top open-source robotics, digital-twinning, HPC/SIMD, formal verification, and Rust ML-ops producers. Every entry below fills a **specific, non-redundant gap** and stays gated behind `PROP-RUST-ECOSYSTEM-01` + Section `F.1` 4-Vector Admission:
+
+| Gap in Maelstrom Today | Best-in-Class Open-Source Rust Solution | Domain / Producer | GlassBox Fit & Adoption Timing |
+| --- | --- | --- | --- |
+| **Multimodal Time-Travel Replay Scrubbing** (no side-by-side timeline scrubbing of synchronized WGC frames + `MultiRadixStateFrame` + `ByteTrack` boxes + Audio + `InputRoll`) | **`rerun-io`** (Rust + `wgpu` + `egui`) + **`mcap`** container export | Digital Twinning / Physical AI (`rerun-io`, Foxglove) | **High ROI (Offline Tooling):** Export offline replay episodes to `.mcap` / `.rrd`; zero live-loop footprint; same `egui`/`wgpu` family as `maelstrom-ide`. |
+| **Pure-Rust Portable GPU Compute Kernels** (avoiding raw HLSL/GLSL string shaders for WGC `64×64` patch hashing & HDR tonemapping) | **`CubeCL`** (Tracel / Burn team) | HPC / GPU Compute | **High ROI (Post-`3D-1`):** Compiles pure-Rust compute kernels to WGPU/Vulkan/CUDA/CPU with scalar bit-exact parity tests. |
+| **Pure-Rust SIMD Linear Algebra** (if EKF/Kalman, `CMA-ES`, or SOM scales beyond small fixed matrices) | **`faer`** | High-End Numerical Compute | **Medium ROI (When Profiled):** Memory-safe pure-Rust SIMD replacement for OpenBLAS/MKL (`control` ring only). |
+| **Zero-Python Local Multimodal SLM/VLM Serving** (for event-gated Tier-4 `Utility::Diagnose`) | **`mistral.rs`** (Candle-based, PagedAttention + ISQ + GGUF + OpenAI loopback API) | Model Serving / Inference | **High ROI (Tier 4):** Replaces Python/vLLM glue with a single Rust loopback server behind `LocalOnly` egress + `adjudicate_ai_utility_output`. |
+| **Unbounded Deductive Formal Verification** (beyond `Kani`'s bounded loop unrolling) | **`Verus`** (Microsoft Research) / **`Creusot`** + **`Turmoil` / `MadSim`** (multi-node async DST) | Safety-Critical / Formal Methods | **High ROI (Offline Verification):** Zero runtime deps; proves unbounded state-machine invariants on `ScanMachine` and `MpckReader` typestates. |
+| **Peer-to-Peer Multi-Host Cyber-Physical Mesh** (if splitting `Target VM ↔ LAN GPU Box ↔ Studio`) | **`Eclipse Zenoh`** | Robotics / Distributed Telemetry | **Park Until Multi-Host:** Pure-Rust pub/sub + query + SHM fabric; lighter than DDS/gRPC; unnecessary on single-host `WinSta0\Default`. |
+| **Deterministic Physics Digital-Twin Playtest Harness** | **`Bevy` + `Rapier`** (fixed-$\Delta t$ seeded simulation) | Digital Twinning / Simulation | **Parked Capstone (`PROP-DISTILL-01`):** Offline physics sandbox for long-horizon navigation & recovery qualification. |

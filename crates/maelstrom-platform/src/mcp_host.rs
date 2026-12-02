@@ -342,6 +342,22 @@ pub struct EvaluateReplayScorecardArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EvaluateAnytimeBudgetArgs {
+    pub total_budget_us: u32,
+    pub baseline_us: u32,
+    pub stages_json: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EvaluateMultiviewHardflowArgs {
+    pub views_json: String,
+    pub min_distinct_views: Option<usize>,
+    pub proposed_action: String,
+    pub admissible_actions: Vec<String>,
+    pub safe_fallback: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct EvaluateTargetTrackingArgs {
     pub samples_json: String,
     pub target_class_id: Option<usize>,
@@ -1081,6 +1097,32 @@ impl MaelstromMcpServer {
             args.min_labeled_cases.unwrap_or(20),
             args.min_labeled_coverage.unwrap_or(0.5),
             args.min_accuracy.unwrap_or(0.95),
+        )
+    }
+
+    #[tool(
+        description = "Evaluate a copper-rs-inspired Anytime Computation + PGS tick budget schedule (Observe)"
+    )]
+    async fn evaluate_anytime_budget(
+        &self,
+        Parameters(args): Parameters<EvaluateAnytimeBudgetArgs>,
+    ) -> String {
+        self.evaluate_anytime_budget_sync(args.total_budget_us, args.baseline_us, &args.stages_json)
+    }
+
+    #[tool(
+        description = "Evaluate MIT UQ-DAAAM multi-view sensor agreement (Confirmed vs Unknown) and HardFlow final-action constraint projection (Observe)"
+    )]
+    async fn evaluate_multiview_hardflow(
+        &self,
+        Parameters(args): Parameters<EvaluateMultiviewHardflowArgs>,
+    ) -> String {
+        self.evaluate_multiview_hardflow_sync(
+            &args.views_json,
+            args.min_distinct_views.unwrap_or(2),
+            &args.proposed_action,
+            &args.admissible_actions,
+            args.safe_fallback.as_deref(),
         )
     }
 
@@ -1901,6 +1943,68 @@ impl MaelstromMcpServer {
         }
     }
 
+    pub fn evaluate_anytime_budget_sync(
+        &self,
+        total_budget_us: u32,
+        baseline_us: u32,
+        stages_json: &str,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("evaluate_anytime_budget") {
+            return denied;
+        }
+        let mut budget = maelstrom_core::anytime_budget::AnytimeTickBudget::new(total_budget_us);
+        budget.commit_safe_baseline(baseline_us);
+        if let Ok(serde_json::Value::Array(stages)) = serde_json::from_str(stages_json) {
+            for st in stages {
+                let id = st.get("stage_id").and_then(|v| v.as_str()).unwrap_or("stage");
+                let est = st
+                    .get("estimated_p99_us")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(1_000) as u32;
+                let act = st
+                    .get("actual_us")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(est as u64) as u32;
+                let _ = budget.evaluate_stage(id, est, act);
+            }
+        }
+        serde_json::json!({ "ok": true, "budget": budget }).to_string()
+    }
+
+    pub fn evaluate_multiview_hardflow_sync(
+        &self,
+        views_json: &str,
+        min_distinct_views: usize,
+        proposed_action: &str,
+        admissible_actions: &[String],
+        safe_fallback: Option<&str>,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("evaluate_multiview_hardflow") {
+            return denied;
+        }
+        let views: Vec<maelstrom_core::multiview_agreement::SensorViewObservation> =
+            serde_json::from_str(views_json).unwrap_or_default();
+        let mv = maelstrom_core::multiview_agreement::evaluate_multiview_agreement(
+            &views,
+            min_distinct_views,
+        );
+        let mut policy = maelstrom_core::permission_floor::PermissionPolicy::default();
+        let _ = policy.add_rule_str("allow * *");
+        let proj = maelstrom_core::multiview_agreement::project_proposal_to_admissible_action(
+            proposed_action,
+            admissible_actions,
+            safe_fallback,
+            &policy,
+            &maelstrom_core::permission_floor::PermissionActor::Human,
+        );
+        serde_json::json!({
+            "ok": true,
+            "multiview": mv,
+            "projection": proj,
+        })
+        .to_string()
+    }
+
     pub fn evaluate_target_tracking_replay_sync(
         &self,
         samples_json: &str,
@@ -2026,7 +2130,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 49);
+        assert_eq!(server.tool_router.list_all().len(), 51);
 
         let trk_resp = server.evaluate_target_tracking_replay_sync(
             r#"[{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.22,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.20,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.24,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.22,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.26,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.24,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.25}]}]"#,
@@ -2147,13 +2251,13 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 49);
+        assert_eq!(catalog.len(), 51);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            28
+            30
         );
         assert_eq!(
             catalog

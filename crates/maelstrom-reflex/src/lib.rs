@@ -8,6 +8,7 @@ pub mod conjuration;
 pub mod frame_ring;
 pub mod inventory_lock_vision;
 pub mod kinetic_bus;
+pub mod loaned_frame_pool;
 pub mod onnx_detector;
 pub mod optical_flow;
 pub mod pane_signature;
