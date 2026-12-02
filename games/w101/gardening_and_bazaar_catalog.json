@@ -1,0 +1,235 @@
+{
+  "schema_version": 1,
+  "gardening_policy": {
+    "min_energy_reserve": 10,
+    "prefer_aoe_threshold": 3,
+    "auto_harvest_mature": true,
+    "auto_harvest_elder": true,
+    "auto_cure_pests": true,
+    "auto_satisfy_needs": true,
+    "preserve_pixies": true
+  },
+  "bazaar_policy": {
+    "min_gold_reserve": 5000,
+    "max_gold_cap": 500000,
+    "max_reagent_stockpile": 150,
+    "max_batch_size": 100
+  },
+  "qualified_plant_facts": [
+    {
+      "name": "Couch Potatoes",
+      "seedling_hours": 13.0,
+      "young_hours": 29.0,
+      "mature_hours": 216.0,
+      "likes": {
+        "king_parsley": 0.1,
+        "litter": 0.1,
+        "pixie": 0.2,
+        "red_barn_farm": 0.15,
+        "sandwich_station": 0.2,
+        "tropical_garden_gnome": 0.25
+      },
+      "legacy_care_order": [
+        "Downpour",
+        "Flute Ensemble",
+        "Gusty Winds"
+      ],
+      "need_to_spell_status": "unknown"
+    }
+  ],
+  "default_spells": [
+    {
+      "spell_id": "spell_douse",
+      "name": "Douse",
+      "energy_cost": 2,
+      "target_need": "Water",
+      "pest_rank_cleared": null,
+      "aoe_radius": 0.0,
+      "is_harvest": false,
+      "is_revive": false
+    },
+    {
+      "spell_id": "spell_warmth",
+      "name": "Warmth",
+      "energy_cost": 2,
+      "target_need": "Sunlight",
+      "pest_rank_cleared": null,
+      "aoe_radius": 0.0,
+      "is_harvest": false,
+      "is_revive": false
+    },
+    {
+      "spell_id": "spell_flute_solo",
+      "name": "Flute Solo",
+      "energy_cost": 2,
+      "target_need": "Music",
+      "pest_rank_cleared": null,
+      "aoe_radius": 0.0,
+      "is_harvest": false,
+      "is_revive": false
+    },
+    {
+      "spell_id": "spell_bee_swarm",
+      "name": "Bee Swarm",
+      "energy_cost": 2,
+      "target_need": "Pollination",
+      "pest_rank_cleared": null,
+      "aoe_radius": 0.0,
+      "is_harvest": false,
+      "is_revive": false
+    },
+    {
+      "spell_id": "spell_touch_magic",
+      "name": "Touch of Magic",
+      "energy_cost": 2,
+      "target_need": "Magic",
+      "pest_rank_cleared": null,
+      "aoe_radius": 0.0,
+      "is_harvest": false,
+      "is_revive": false
+    },
+    {
+      "spell_id": "spell_rain_shower",
+      "name": "Rain Shower",
+      "energy_cost": 15,
+      "target_need": "Water",
+      "pest_rank_cleared": null,
+      "aoe_radius": 25.0,
+      "is_harvest": false,
+      "is_revive": false
+    },
+    {
+      "spell_id": "spell_solar_flare",
+      "name": "Solar Flare",
+      "energy_cost": 15,
+      "target_need": "Sunlight",
+      "pest_rank_cleared": null,
+      "aoe_radius": 25.0,
+      "is_harvest": false,
+      "is_revive": false
+    },
+    {
+      "spell_id": "spell_flute_symphony",
+      "name": "Flute Symphony",
+      "energy_cost": 15,
+      "target_need": "Music",
+      "pest_rank_cleared": null,
+      "aoe_radius": 25.0,
+      "is_harvest": false,
+      "is_revive": false
+    },
+    {
+      "spell_id": "spell_zounds_bees",
+      "name": "Zounds... Bees!",
+      "energy_cost": 15,
+      "target_need": "Pollination",
+      "pest_rank_cleared": null,
+      "aoe_radius": 25.0,
+      "is_harvest": false,
+      "is_revive": false
+    },
+    {
+      "spell_id": "spell_flood_magic",
+      "name": "Flood of Magic",
+      "energy_cost": 15,
+      "target_need": "Magic",
+      "pest_rank_cleared": null,
+      "aoe_radius": 25.0,
+      "is_harvest": false,
+      "is_revive": false
+    },
+    {
+      "spell_id": "spell_bug_zapper",
+      "name": "Bug Zapper",
+      "energy_cost": 5,
+      "target_need": null,
+      "pest_rank_cleared": 1,
+      "aoe_radius": 0.0,
+      "is_harvest": false,
+      "is_revive": false
+    },
+    {
+      "spell_id": "spell_pest_bomb",
+      "name": "Pest Bomb",
+      "energy_cost": 15,
+      "target_need": null,
+      "pest_rank_cleared": 2,
+      "aoe_radius": 25.0,
+      "is_harvest": false,
+      "is_revive": false
+    },
+    {
+      "spell_id": "spell_dragonflies",
+      "name": "Dragonflies",
+      "energy_cost": 25,
+      "target_need": null,
+      "pest_rank_cleared": 3,
+      "aoe_radius": 25.0,
+      "is_harvest": false,
+      "is_revive": false
+    },
+    {
+      "spell_id": "spell_revive",
+      "name": "Revive",
+      "energy_cost": 15,
+      "target_need": null,
+      "pest_rank_cleared": null,
+      "aoe_radius": 0.0,
+      "is_harvest": false,
+      "is_revive": true
+    }
+  ],
+  "default_recipes": [
+    {
+      "recipe_id": "transmute_diamond",
+      "name": "Transmute Diamond",
+      "output_item": "Diamond",
+      "output_quantity": 1,
+      "station_required": "Card",
+      "rank_required": "Novice",
+      "reagents": [
+        {
+          "name": "Ore",
+          "quantity": 15
+        }
+      ],
+      "treasure_cards": [],
+      "cooldown_duration_ms": 0.0,
+      "is_transmute": true
+    },
+    {
+      "recipe_id": "transmute_black_pearl",
+      "name": "Transmute Black Pearl",
+      "output_item": "Black Pearl",
+      "output_quantity": 1,
+      "station_required": "Card",
+      "rank_required": "Initiate",
+      "reagents": [
+        {
+          "name": "Black Lotus",
+          "quantity": 15
+        }
+      ],
+      "treasure_cards": [],
+      "cooldown_duration_ms": 0.0,
+      "is_transmute": true
+    },
+    {
+      "recipe_id": "transmute_sunstone",
+      "name": "Transmute Sunstone",
+      "output_item": "Sunstone",
+      "output_quantity": 1,
+      "station_required": "Card",
+      "rank_required": "Adept",
+      "reagents": [
+        {
+          "name": "Sandstone",
+          "quantity": 15
+        }
+      ],
+      "treasure_cards": [],
+      "cooldown_duration_ms": 0.0,
+      "is_transmute": true
+    }
+  ]
+}

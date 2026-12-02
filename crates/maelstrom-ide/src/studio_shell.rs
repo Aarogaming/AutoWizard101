@@ -407,7 +407,11 @@ impl StudioShellState {
     }
 
     /// Compares two `.mpck` cartridges offline and records a concise summary in `workshop.last_diff_summary` (O3.1).
-    pub fn diff_mpck_offline(&mut self, left_path: &str, right_path: &str) -> Result<String, String> {
+    pub fn diff_mpck_offline(
+        &mut self,
+        left_path: &str,
+        right_path: &str,
+    ) -> Result<String, String> {
         let diff = maelstrom_platform::mpck_tools::mpck_diff_files(
             std::path::Path::new(left_path),
             std::path::Path::new(right_path),
@@ -468,9 +472,8 @@ impl StudioShellState {
         ctx: &maelstrom_core::universal_goal::PortfolioEvalContext,
         candidates: &[maelstrom_core::universal_goal::PortfolioCandidate],
     ) -> String {
-        let res = maelstrom_core::universal_goal::WorkspacePortfolioScheduler::evaluate(
-            candidates, ctx,
-        );
+        let res =
+            maelstrom_core::universal_goal::WorkspacePortfolioScheduler::evaluate(candidates, ctx);
         let summary = match res.selected_goal_id {
             Some(ref gid) => format!(
                 "Selected: {gid} ({}) | evaluated={}",
@@ -531,8 +534,9 @@ impl StudioShellState {
     }
 
     /// Dynamically loads workspace knowledge packs (`world_topology`, `combat_knowledge`,
-    /// `quest_anchors`, `activity_catalog`, `fishing_catalog`, `pet_and_chest_catalog`) over the
-    /// `RustJobDeckHost` named pipe without any compile-time game crate dependency.
+    /// `quest_anchors`, `activity_catalog`, `fishing_catalog`, `pet_and_chest_catalog`,
+    /// `gardening_and_bazaar_catalog`) over the `RustJobDeckHost` named pipe without any
+    /// compile-time game crate dependency.
     pub fn load_workspace_knowledge_over_pipe(
         &mut self,
         pipe_name: &str,
@@ -1318,7 +1322,8 @@ mod tests {
             .and_then(std::path::Path::parent)
             .expect("repo root");
         let games_dir = repo_root.join("games");
-        let studio_tmp = std::env::temp_dir().join(format!("maelstrom-ide-mpck-{}", std::process::id()));
+        let studio_tmp =
+            std::env::temp_dir().join(format!("maelstrom-ide-mpck-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&studio_tmp);
         let w101_mpck = studio_tmp.join("studio_w101.mpck");
         maelstrom_platform::mpck_tools::compile_workspace_to_mpck_file(
@@ -1423,11 +1428,15 @@ mod tests {
         );
 
         // O3.2 fail-closed save: valid spec saves cleanly, unbound capability is rejected before write.
-        let save_tmp = std::env::temp_dir().join(format!("maelstrom-o3-save-{}", std::process::id()));
+        let save_tmp =
+            std::env::temp_dir().join(format!("maelstrom-o3-save-{}", std::process::id()));
         let mc_tmp = save_tmp.join("minecraft");
         let _ = std::fs::create_dir_all(&mc_tmp);
         std::fs::copy(
-            repo_root.join("games").join("minecraft").join("manifest.json"),
+            repo_root
+                .join("games")
+                .join("minecraft")
+                .join("manifest.json"),
             mc_tmp.join("manifest.json"),
         )
         .expect("copy mc manifest");
@@ -1509,10 +1518,9 @@ mod tests {
 
         // O3.3: Verify parse_episode_timeline_response roundtrip into EpisodeTimelineItem.
         let timeline_json = r#"{"ok":true,"episodes":[{"episode_id":"ep_pipe_1","workspace_slug":"w101","outcome":"Success","ach_hypothesis":null,"pinned_golden":true}]}"#;
-        let parsed = maelstrom_platform::deck_pipe_server::parse_episode_timeline_response(
-            timeline_json,
-        )
-        .expect("parse timeline");
+        let parsed =
+            maelstrom_platform::deck_pipe_server::parse_episode_timeline_response(timeline_json)
+                .expect("parse timeline");
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].episode_id, "ep_pipe_1");
         assert!(parsed[0].pinned_golden);
@@ -1563,8 +1571,8 @@ mod tests {
         let handle = thread::Builder::new()
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
-                let mut host =
-                    RustJobDeckHost::open(&server_dir, None, Some(server_db), 10).expect("open host");
+                let mut host = RustJobDeckHost::open(&server_dir, None, Some(server_db), 10)
+                    .expect("open host");
                 let _ = ready_tx.send(());
                 serve_single_named_pipe_request(&server_pipe, |req| host.handle_command(req, 12))
             })

@@ -34,8 +34,118 @@ use alloc::vec;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
+use crate::bazaar_and_crafting_orchestrator::{
+    BazaarPolicy, CrafterRank, CraftingRecipe, CraftingStationKind, RecipeIngredient,
+};
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::InputEvent;
+
+/// Qualified plant growth-stage timings and like boosts sourced from `plant-facts.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QualifiedPlantFact {
+    pub name: String,
+    pub seedling_hours: f64,
+    pub young_hours: f64,
+    pub mature_hours: f64,
+    pub likes: BTreeMap<String, f64>,
+    pub legacy_care_order: Vec<String>,
+    /// Explicit qualification status for fields not yet measured in a live session.
+    pub need_to_spell_status: String,
+}
+
+/// Externalized domain catalog for Wizard101 gardening and Bazaar/crafting policies.
+///
+/// Exported to `games/w101/gardening_and_bazaar_catalog.json`, served dynamically by
+/// `MaelstromDataServer`, and cryptographically pinned inside `w101.mpck`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GardeningAndBazaarCatalogPack {
+    pub schema_version: u32,
+    pub gardening_policy: GardeningPolicy,
+    pub bazaar_policy: BazaarPolicy,
+    pub qualified_plant_facts: Vec<QualifiedPlantFact>,
+    pub default_spells: Vec<GardeningSpell>,
+    pub default_recipes: Vec<CraftingRecipe>,
+}
+
+impl GardeningAndBazaarCatalogPack {
+    /// Builds the canonical Wizard101 gardening & Bazaar/crafting catalog.
+    pub fn w101_default() -> Self {
+        let mut likes = BTreeMap::new();
+        likes.insert("tropical_garden_gnome".to_string(), 0.25);
+        likes.insert("pixie".to_string(), 0.20);
+        likes.insert("sandwich_station".to_string(), 0.20);
+        likes.insert("red_barn_farm".to_string(), 0.15);
+        likes.insert("litter".to_string(), 0.10);
+        likes.insert("king_parsley".to_string(), 0.10);
+
+        Self {
+            schema_version: 1,
+            gardening_policy: GardeningPolicy::default(),
+            bazaar_policy: BazaarPolicy::default(),
+            qualified_plant_facts: vec![QualifiedPlantFact {
+                name: "Couch Potatoes".to_string(),
+                seedling_hours: 13.0,
+                young_hours: 29.0,
+                mature_hours: 216.0,
+                likes,
+                legacy_care_order: vec![
+                    "Downpour".to_string(),
+                    "Flute Ensemble".to_string(),
+                    "Gusty Winds".to_string(),
+                ],
+                need_to_spell_status: "unknown".to_string(),
+            }],
+            default_spells: GardeningSessionOrchestrator::default_spells(),
+            default_recipes: vec![
+                CraftingRecipe {
+                    recipe_id: "transmute_diamond".to_string(),
+                    name: "Transmute Diamond".to_string(),
+                    output_item: "Diamond".to_string(),
+                    output_quantity: 1,
+                    station_required: CraftingStationKind::Card,
+                    rank_required: CrafterRank::Novice,
+                    reagents: vec![RecipeIngredient {
+                        name: "Ore".to_string(),
+                        quantity: 15,
+                    }],
+                    treasure_cards: Vec::new(),
+                    cooldown_duration_ms: 0.0,
+                    is_transmute: true,
+                },
+                CraftingRecipe {
+                    recipe_id: "transmute_black_pearl".to_string(),
+                    name: "Transmute Black Pearl".to_string(),
+                    output_item: "Black Pearl".to_string(),
+                    output_quantity: 1,
+                    station_required: CraftingStationKind::Card,
+                    rank_required: CrafterRank::Initiate,
+                    reagents: vec![RecipeIngredient {
+                        name: "Black Lotus".to_string(),
+                        quantity: 15,
+                    }],
+                    treasure_cards: Vec::new(),
+                    cooldown_duration_ms: 0.0,
+                    is_transmute: true,
+                },
+                CraftingRecipe {
+                    recipe_id: "transmute_sunstone".to_string(),
+                    name: "Transmute Sunstone".to_string(),
+                    output_item: "Sunstone".to_string(),
+                    output_quantity: 1,
+                    station_required: CraftingStationKind::Card,
+                    rank_required: CrafterRank::Adept,
+                    reagents: vec![RecipeIngredient {
+                        name: "Sandstone".to_string(),
+                        quantity: 15,
+                    }],
+                    treasure_cards: Vec::new(),
+                    cooldown_duration_ms: 0.0,
+                    is_transmute: true,
+                },
+            ],
+        }
+    }
+}
 
 /// Plant lifecycle stages in Wizard101 gardening.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -349,6 +459,27 @@ impl GardeningSessionOrchestrator {
         orch
     }
 
+    /// Constructs a `GardeningSessionOrchestrator` from an externalized
+    /// [`GardeningAndBazaarCatalogPack`].
+    pub fn from_catalog_pack(
+        mut config: GardeningConfig,
+        pack: &GardeningAndBazaarCatalogPack,
+    ) -> Self {
+        config.policy = pack.gardening_policy.clone();
+        let mut orch = Self {
+            config,
+            stats: GardeningStats::default(),
+            phase: GardeningSessionPhase::Inactive,
+            plants: BTreeMap::new(),
+            known_spells: Vec::new(),
+            last_action_time_ms: -1_000.0,
+        };
+        for spell in &pack.default_spells {
+            orch.register_spell(spell.clone());
+        }
+        orch
+    }
+
     /// Accessors
     pub fn config(&self) -> &GardeningConfig {
         &self.config
@@ -395,156 +526,162 @@ impl GardeningSessionOrchestrator {
         self.plants.clear();
     }
 
-    /// Registers the default gardening spell table. Costs and radii below are unsourced
+    /// Returns the default gardening spell table. Costs and radii below are unsourced
     /// hypotheses (see the module header), not measured game values.
+    pub fn default_spells() -> Vec<GardeningSpell> {
+        vec![
+            // Need Spells: Single Target (2 energy)
+            GardeningSpell {
+                spell_id: "spell_douse".to_string(),
+                name: "Douse".to_string(),
+                energy_cost: 2,
+                target_need: Some(PlantNeed::Water),
+                pest_rank_cleared: None,
+                aoe_radius: 0.0,
+                is_harvest: false,
+                is_revive: false,
+            },
+            GardeningSpell {
+                spell_id: "spell_warmth".to_string(),
+                name: "Warmth".to_string(),
+                energy_cost: 2,
+                target_need: Some(PlantNeed::Sunlight),
+                pest_rank_cleared: None,
+                aoe_radius: 0.0,
+                is_harvest: false,
+                is_revive: false,
+            },
+            GardeningSpell {
+                spell_id: "spell_flute_solo".to_string(),
+                name: "Flute Solo".to_string(),
+                energy_cost: 2,
+                target_need: Some(PlantNeed::Music),
+                pest_rank_cleared: None,
+                aoe_radius: 0.0,
+                is_harvest: false,
+                is_revive: false,
+            },
+            GardeningSpell {
+                spell_id: "spell_bee_swarm".to_string(),
+                name: "Bee Swarm".to_string(),
+                energy_cost: 2,
+                target_need: Some(PlantNeed::Pollination),
+                pest_rank_cleared: None,
+                aoe_radius: 0.0,
+                is_harvest: false,
+                is_revive: false,
+            },
+            GardeningSpell {
+                spell_id: "spell_touch_magic".to_string(),
+                name: "Touch of Magic".to_string(),
+                energy_cost: 2,
+                target_need: Some(PlantNeed::Magic),
+                pest_rank_cleared: None,
+                aoe_radius: 0.0,
+                is_harvest: false,
+                is_revive: false,
+            },
+            // Need Spells: Large AoE (15 energy, 25.0u radius)
+            GardeningSpell {
+                spell_id: "spell_rain_shower".to_string(),
+                name: "Rain Shower".to_string(),
+                energy_cost: 15,
+                target_need: Some(PlantNeed::Water),
+                pest_rank_cleared: None,
+                aoe_radius: 25.0,
+                is_harvest: false,
+                is_revive: false,
+            },
+            GardeningSpell {
+                spell_id: "spell_solar_flare".to_string(),
+                name: "Solar Flare".to_string(),
+                energy_cost: 15,
+                target_need: Some(PlantNeed::Sunlight),
+                pest_rank_cleared: None,
+                aoe_radius: 25.0,
+                is_harvest: false,
+                is_revive: false,
+            },
+            GardeningSpell {
+                spell_id: "spell_flute_symphony".to_string(),
+                name: "Flute Symphony".to_string(),
+                energy_cost: 15,
+                target_need: Some(PlantNeed::Music),
+                pest_rank_cleared: None,
+                aoe_radius: 25.0,
+                is_harvest: false,
+                is_revive: false,
+            },
+            GardeningSpell {
+                spell_id: "spell_zounds_bees".to_string(),
+                name: "Zounds... Bees!".to_string(),
+                energy_cost: 15,
+                target_need: Some(PlantNeed::Pollination),
+                pest_rank_cleared: None,
+                aoe_radius: 25.0,
+                is_harvest: false,
+                is_revive: false,
+            },
+            GardeningSpell {
+                spell_id: "spell_flood_magic".to_string(),
+                name: "Flood of Magic".to_string(),
+                energy_cost: 15,
+                target_need: Some(PlantNeed::Magic),
+                pest_rank_cleared: None,
+                aoe_radius: 25.0,
+                is_harvest: false,
+                is_revive: false,
+            },
+            // Pest Spells
+            GardeningSpell {
+                spell_id: "spell_bug_zapper".to_string(),
+                name: "Bug Zapper".to_string(),
+                energy_cost: 5,
+                target_need: None,
+                pest_rank_cleared: Some(1),
+                aoe_radius: 0.0,
+                is_harvest: false,
+                is_revive: false,
+            },
+            GardeningSpell {
+                spell_id: "spell_pest_bomb".to_string(),
+                name: "Pest Bomb".to_string(),
+                energy_cost: 15,
+                target_need: None,
+                pest_rank_cleared: Some(2),
+                aoe_radius: 25.0,
+                is_harvest: false,
+                is_revive: false,
+            },
+            GardeningSpell {
+                spell_id: "spell_dragonflies".to_string(),
+                name: "Dragonflies".to_string(),
+                energy_cost: 25,
+                target_need: None,
+                pest_rank_cleared: Some(3),
+                aoe_radius: 25.0,
+                is_harvest: false,
+                is_revive: false,
+            },
+            // Revive Spell
+            GardeningSpell {
+                spell_id: "spell_revive".to_string(),
+                name: "Revive".to_string(),
+                energy_cost: 15,
+                target_need: None,
+                pest_rank_cleared: None,
+                aoe_radius: 0.0,
+                is_harvest: false,
+                is_revive: true,
+            },
+        ]
+    }
+
+    /// Registers the default gardening spell table.
     fn register_default_spells(&mut self) {
-        // Need Spells: Single Target (2 energy)
-        self.register_spell(GardeningSpell {
-            spell_id: "spell_douse".to_string(),
-            name: "Douse".to_string(),
-            energy_cost: 2,
-            target_need: Some(PlantNeed::Water),
-            pest_rank_cleared: None,
-            aoe_radius: 0.0,
-            is_harvest: false,
-            is_revive: false,
-        });
-        self.register_spell(GardeningSpell {
-            spell_id: "spell_warmth".to_string(),
-            name: "Warmth".to_string(),
-            energy_cost: 2,
-            target_need: Some(PlantNeed::Sunlight),
-            pest_rank_cleared: None,
-            aoe_radius: 0.0,
-            is_harvest: false,
-            is_revive: false,
-        });
-        self.register_spell(GardeningSpell {
-            spell_id: "spell_flute_solo".to_string(),
-            name: "Flute Solo".to_string(),
-            energy_cost: 2,
-            target_need: Some(PlantNeed::Music),
-            pest_rank_cleared: None,
-            aoe_radius: 0.0,
-            is_harvest: false,
-            is_revive: false,
-        });
-        self.register_spell(GardeningSpell {
-            spell_id: "spell_bee_swarm".to_string(),
-            name: "Bee Swarm".to_string(),
-            energy_cost: 2,
-            target_need: Some(PlantNeed::Pollination),
-            pest_rank_cleared: None,
-            aoe_radius: 0.0,
-            is_harvest: false,
-            is_revive: false,
-        });
-        self.register_spell(GardeningSpell {
-            spell_id: "spell_touch_magic".to_string(),
-            name: "Touch of Magic".to_string(),
-            energy_cost: 2,
-            target_need: Some(PlantNeed::Magic),
-            pest_rank_cleared: None,
-            aoe_radius: 0.0,
-            is_harvest: false,
-            is_revive: false,
-        });
-
-        // Need Spells: Large AoE (15 energy, 25.0u radius)
-        self.register_spell(GardeningSpell {
-            spell_id: "spell_rain_shower".to_string(),
-            name: "Rain Shower".to_string(),
-            energy_cost: 15,
-            target_need: Some(PlantNeed::Water),
-            pest_rank_cleared: None,
-            aoe_radius: 25.0,
-            is_harvest: false,
-            is_revive: false,
-        });
-        self.register_spell(GardeningSpell {
-            spell_id: "spell_solar_flare".to_string(),
-            name: "Solar Flare".to_string(),
-            energy_cost: 15,
-            target_need: Some(PlantNeed::Sunlight),
-            pest_rank_cleared: None,
-            aoe_radius: 25.0,
-            is_harvest: false,
-            is_revive: false,
-        });
-        self.register_spell(GardeningSpell {
-            spell_id: "spell_flute_symphony".to_string(),
-            name: "Flute Symphony".to_string(),
-            energy_cost: 15,
-            target_need: Some(PlantNeed::Music),
-            pest_rank_cleared: None,
-            aoe_radius: 25.0,
-            is_harvest: false,
-            is_revive: false,
-        });
-        self.register_spell(GardeningSpell {
-            spell_id: "spell_zounds_bees".to_string(),
-            name: "Zounds... Bees!".to_string(),
-            energy_cost: 15,
-            target_need: Some(PlantNeed::Pollination),
-            pest_rank_cleared: None,
-            aoe_radius: 25.0,
-            is_harvest: false,
-            is_revive: false,
-        });
-        self.register_spell(GardeningSpell {
-            spell_id: "spell_flood_magic".to_string(),
-            name: "Flood of Magic".to_string(),
-            energy_cost: 15,
-            target_need: Some(PlantNeed::Magic),
-            pest_rank_cleared: None,
-            aoe_radius: 25.0,
-            is_harvest: false,
-            is_revive: false,
-        });
-
-        // Pest Spells
-        self.register_spell(GardeningSpell {
-            spell_id: "spell_bug_zapper".to_string(),
-            name: "Bug Zapper".to_string(),
-            energy_cost: 5,
-            target_need: None,
-            pest_rank_cleared: Some(1),
-            aoe_radius: 0.0,
-            is_harvest: false,
-            is_revive: false,
-        });
-        self.register_spell(GardeningSpell {
-            spell_id: "spell_pest_bomb".to_string(),
-            name: "Pest Bomb".to_string(),
-            energy_cost: 15,
-            target_need: None,
-            pest_rank_cleared: Some(2),
-            aoe_radius: 25.0,
-            is_harvest: false,
-            is_revive: false,
-        });
-        self.register_spell(GardeningSpell {
-            spell_id: "spell_dragonflies".to_string(),
-            name: "Dragonflies".to_string(),
-            energy_cost: 25,
-            target_need: None,
-            pest_rank_cleared: Some(3),
-            aoe_radius: 25.0,
-            is_harvest: false,
-            is_revive: false,
-        });
-
-        // Revive Spell
-        self.register_spell(GardeningSpell {
-            spell_id: "spell_revive".to_string(),
-            name: "Revive".to_string(),
-            energy_cost: 15,
-            target_need: None,
-            pest_rank_cleared: None,
-            aoe_radius: 0.0,
-            is_harvest: false,
-            is_revive: true,
-        });
+        for spell in Self::default_spells() {
+            self.register_spell(spell);
+        }
     }
 
     /// Evaluates the entire garden bed and generates the highest-priority action proposal.
@@ -684,12 +821,12 @@ impl GardeningSessionOrchestrator {
                         let (cx, cy, cz) = compute_centroid(&needy_plants);
                         let ids: Vec<u64> = needy_plants.iter().map(|p| p.plant_id).collect();
                         (spell, (cx, cy, cz), ids)
-                        } else if let Some(spell) = single_spell.or(aoe_spell) {
-                            let p = needy_plants[0];
-                            (spell, p.position, vec![p.plant_id])
-                        } else {
-                            continue;
-                        };
+                    } else if let Some(spell) = single_spell.or(aoe_spell) {
+                        let p = needy_plants[0];
+                        (spell, p.position, vec![p.plant_id])
+                    } else {
+                        continue;
+                    };
 
                     if usable_energy >= chosen_spell.energy_cost {
                         return GardeningActionProposal::CastNeedSpell {
@@ -1077,5 +1214,20 @@ mod tests {
         assert_eq!(r.events.len(), 2);
         assert_eq!(r.events[0], InputEvent::KeyDown { key_code: 0x1B }); // VK_ESCAPE
         assert_eq!(r.events[1], InputEvent::KeyUp { key_code: 0x1B });
+    }
+
+    #[test]
+    fn test_gardening_and_bazaar_catalog_pack_round_trip() {
+        let pack = GardeningAndBazaarCatalogPack::w101_default();
+        assert_eq!(pack.default_spells.len(), 14);
+        assert_eq!(pack.default_recipes.len(), 3);
+        assert_eq!(pack.qualified_plant_facts[0].name, "Couch Potatoes");
+        let raw = serde_json::to_string_pretty(&pack).expect("serialize catalog pack");
+        let decoded: GardeningAndBazaarCatalogPack =
+            serde_json::from_str(&raw).expect("deserialize catalog pack");
+        assert_eq!(decoded, pack);
+        let orch =
+            GardeningSessionOrchestrator::from_catalog_pack(GardeningConfig::default(), &decoded);
+        assert_eq!(orch.config().policy, pack.gardening_policy);
     }
 }

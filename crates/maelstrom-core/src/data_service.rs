@@ -128,6 +128,8 @@ pub struct KnowledgeDomainState {
     pub fishing_catalog_json: Option<String>,
     #[serde(default)]
     pub pet_and_chest_catalog_json: Option<String>,
+    #[serde(default)]
+    pub gardening_and_bazaar_catalog_json: Option<String>,
     pub synthesized_cards_json: Option<String>,
     pub anchor_count: u32,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -148,6 +150,7 @@ impl Default for KnowledgeDomainState {
             activity_catalog_json: None,
             fishing_catalog_json: None,
             pet_and_chest_catalog_json: None,
+            gardening_and_bazaar_catalog_json: None,
             synthesized_cards_json: None,
             anchor_count: 0,
             distilled_anchors: Vec::new(),

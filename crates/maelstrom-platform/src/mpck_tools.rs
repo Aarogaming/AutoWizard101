@@ -327,6 +327,7 @@ pub fn compile_workspace_to_mpck_file(
         "activity_catalog.json",
         "fishing_catalog.json",
         "pet_and_chest_catalog.json",
+        "gardening_and_bazaar_catalog.json",
     ] {
         let p = ws_dir.join(table_file);
         if let Ok(bytes) = fs::read(&p) {
@@ -897,8 +898,8 @@ pub fn validate_and_save_build_specs_to_dir(
     }
 
     let out_path = ws.join("build-specs.json");
-    let json = serde_json::to_string_pretty(specs)
-        .map_err(|e| format!("serialize build-specs: {e}"))?;
+    let json =
+        serde_json::to_string_pretty(specs).map_err(|e| format!("serialize build-specs: {e}"))?;
     fs::write(&out_path, json.as_bytes())
         .map_err(|e| format!("write {}: {e}", out_path.display()))?;
     Ok(out_path)
@@ -911,8 +912,11 @@ pub fn export_w101_default_domain_tables(w101_dir: &Path) -> Result<(usize, usiz
     let combat = maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack::w101_default();
     let combat_json = serde_json::to_string_pretty(&combat)
         .map_err(|e| format!("serialize CombatKnowledgePack: {e}"))?;
-    fs::write(w101_dir.join("combat_knowledge.json"), combat_json.as_bytes())
-        .map_err(|e| format!("write combat_knowledge.json: {e}"))?;
+    fs::write(
+        w101_dir.join("combat_knowledge.json"),
+        combat_json.as_bytes(),
+    )
+    .map_err(|e| format!("write combat_knowledge.json: {e}"))?;
 
     let topo = maelstrom_w101::world_topology_pack::WorldTopologyPack::w101_default();
     let topo_json = serde_json::to_string_pretty(&topo)
@@ -953,6 +957,17 @@ pub fn export_w101_default_domain_tables(w101_dir: &Path) -> Result<(usize, usiz
         pet_chest_json.as_bytes(),
     )
     .map_err(|e| format!("write pet_and_chest_catalog.json: {e}"))?;
+
+    let garden_bazaar =
+        maelstrom_w101::gardening_session_orchestrator::GardeningAndBazaarCatalogPack::w101_default(
+        );
+    let garden_bazaar_json = serde_json::to_string_pretty(&garden_bazaar)
+        .map_err(|e| format!("serialize GardeningAndBazaarCatalogPack: {e}"))?;
+    fs::write(
+        w101_dir.join("gardening_and_bazaar_catalog.json"),
+        garden_bazaar_json.as_bytes(),
+    )
+    .map_err(|e| format!("write gardening_and_bazaar_catalog.json: {e}"))?;
 
     Ok((combat_json.len(), topo_json.len()))
 }
@@ -1241,6 +1256,9 @@ mod tests {
         assert!(routines
             .data_table_digests
             .contains_key("pet_and_chest_catalog.json"));
+        assert!(routines
+            .data_table_digests
+            .contains_key("gardening_and_bazaar_catalog.json"));
 
         // Round-trip parity check: externalized JSON tables must match Rust defaults exactly.
         #[cfg(feature = "w101-builtin")]
@@ -1308,6 +1326,19 @@ mod tests {
             assert_eq!(
                 pet_parsed,
                 maelstrom_w101::pet_pavilion_orchestrator::PetAndChestCatalogPack::w101_default()
+            );
+
+            let garden_raw = fs::read_to_string(
+                games_dir
+                    .join("w101")
+                    .join("gardening_and_bazaar_catalog.json"),
+            )
+            .expect("read gardening_and_bazaar_catalog.json");
+            let garden_parsed: maelstrom_w101::gardening_session_orchestrator::GardeningAndBazaarCatalogPack =
+                serde_json::from_str(&garden_raw).expect("parse gardening_and_bazaar_catalog.json");
+            assert_eq!(
+                garden_parsed,
+                maelstrom_w101::gardening_session_orchestrator::GardeningAndBazaarCatalogPack::w101_default()
             );
         }
     }

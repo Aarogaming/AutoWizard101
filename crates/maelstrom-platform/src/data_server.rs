@@ -17,12 +17,12 @@ use maelstrom_core::data_service::{
     DataTopic, DataTopicMask, GovernanceDomainState, IntentDomainState, KnowledgeDomainState,
     ResourcesDomainState,
 };
+#[cfg(feature = "w101-builtin")]
+use maelstrom_core::maelstrom_vm::MemoryBlockDescriptor;
 use maelstrom_core::maelstrom_vm::{
     AvailableDataManifest, ClientMemorySample, MapRouter, MemoryMapRegistry,
     MemoryValidationReport, RecoveryMonitor, RecoveryPhase, WrapperCyclePhase,
 };
-#[cfg(feature = "w101-builtin")]
-use maelstrom_core::maelstrom_vm::MemoryBlockDescriptor;
 use maelstrom_reflex::CaptureServiceStats;
 #[cfg(feature = "w101-builtin")]
 use maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack;
@@ -253,6 +253,16 @@ impl MaelstromDataServer {
             pet_and_chest_catalog_json = Some(raw);
         }
 
+        let gardening_bazaar_path = ws_dir.join("gardening_and_bazaar_catalog.json");
+        let mut gardening_and_bazaar_catalog_json = None;
+        if gardening_bazaar_path.exists() {
+            let raw = std::fs::read_to_string(&gardening_bazaar_path)
+                .map_err(|e| format!("read '{}': {e}", gardening_bazaar_path.display()))?;
+            let _: serde_json::Value = serde_json::from_str(&raw)
+                .map_err(|e| format!("parse '{}': {e}", gardening_bazaar_path.display()))?;
+            gardening_and_bazaar_catalog_json = Some(raw);
+        }
+
         let loaded = (
             world_topology_json.is_some(),
             combat_knowledge_json.is_some(),
@@ -263,6 +273,7 @@ impl MaelstromDataServer {
             || activity_catalog_json.is_some()
             || fishing_catalog_json.is_some()
             || pet_and_chest_catalog_json.is_some()
+            || gardening_and_bazaar_catalog_json.is_some()
         {
             let _ = self.categorized.publish_knowledge(KnowledgeDomainState {
                 game_id: game_id.to_string(),
@@ -273,6 +284,7 @@ impl MaelstromDataServer {
                 activity_catalog_json,
                 fishing_catalog_json,
                 pet_and_chest_catalog_json,
+                gardening_and_bazaar_catalog_json,
                 anchor_count,
                 ..Default::default()
             });
