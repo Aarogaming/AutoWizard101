@@ -348,6 +348,92 @@ impl ReplayIndexStore {
             .map_err(|e| format!("sqlite ttl purge episodes: {e}"))?;
         Ok(deleted)
     }
+
+    /// Exports a unified, deterministic, timestamp-sorted JSONL episode timeline uniting
+    /// `episodes` (`/episode/provenance`), `evidence_links` (`/evidence/chain`), and
+    /// `shadow_bookmarks` (`/shadow/disagreement`) for MCAP/Rerun offline scrubbing
+    /// (`PROP-REPLAY-IDX-01`, `AUDIT.md` Increment #4).
+    pub fn export_episode_timeline_jsonl(
+        &self,
+        workspace_slug: &str,
+        episode_id: &str,
+    ) -> Result<String, String> {
+        let mut records: Vec<(u64, &'static str, serde_json::Value)> = Vec::new();
+
+        // 1. Episode provenance header
+        let mut ep_stmt = self
+            .conn
+            .prepare(
+                "SELECT pack_version, game_build, lighting_regime, p99_latency_ms,
+                        outcome, ach_hypothesis, bytes, last_accessed_ms, pinned_golden
+                 FROM episodes
+                 WHERE workspace_slug = ?1 AND episode_id = ?2",
+            )
+            .map_err(|e| format!("sqlite timeline ep prepare: {e}"))?;
+        let ep_rows = ep_stmt
+            .query_map(params![workspace_slug, episode_id], |row| {
+                let ts = row.get::<_, i64>(7)?.max(0) as u64;
+                Ok((
+                    ts,
+                    serde_json::json!({
+                        "channel": "/episode/provenance",
+                        "timestamp_ms": ts,
+                        "workspace_slug": workspace_slug,
+                        "episode_id": episode_id,
+                        "pack_version": row.get::<_, String>(0)?,
+                        "game_build": row.get::<_, String>(1)?,
+                        "lighting_regime": row.get::<_, String>(2)?,
+                        "p99_latency_ms": row.get::<_, f64>(3)?,
+                        "outcome": row.get::<_, String>(4)?,
+                        "ach_hypothesis": row.get::<_, Option<String>>(5)?,
+                        "bytes": row.get::<_, i64>(6)?,
+                        "pinned_golden": row.get::<_, i64>(8)? != 0,
+                    }),
+                ))
+            })
+            .map_err(|e| format!("sqlite timeline ep query: {e}"))?;
+        for r in ep_rows {
+            let (ts, val) = r.map_err(|e| format!("sqlite timeline ep row: {e}"))?;
+            records.push((ts, "/episode/provenance", val));
+        }
+
+        // 2. Evidence chains for this workspace
+        for ev in self.query_evidence_chain(workspace_slug, None)? {
+            records.push((
+                ev.chain.fact_revision,
+                "/evidence/chain",
+                serde_json::json!({
+                    "channel": "/evidence/chain",
+                    "timestamp_ms": ev.chain.fact_revision,
+                    "workspace_slug": workspace_slug,
+                    "episode_id": episode_id,
+                    "decision_id": ev.decision_id,
+                    "chain": ev.chain,
+                }),
+            ));
+        }
+
+        // 3. Shadow disagreement bookmarks for this episode
+        for bm in self.query_shadow_bookmarks(workspace_slug, Some(episode_id))? {
+            let ts = bm.bookmark.timestamp_ms.max(0.0) as u64;
+            records.push((
+                ts,
+                "/shadow/disagreement",
+                serde_json::json!({
+                    "channel": "/shadow/disagreement",
+                    "timestamp_ms": ts,
+                    "workspace_slug": workspace_slug,
+                    "episode_id": episode_id,
+                    "bookmark_id": bm.bookmark_id,
+                    "bookmark": bm.bookmark,
+                }),
+            ));
+        }
+
+        records.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+        let lines: Vec<String> = records.into_iter().map(|(_, _, v)| v.to_string()).collect();
+        Ok(lines.join("\n"))
+    }
 }
 
 #[cfg(test)]

@@ -358,6 +358,12 @@ pub struct EvaluateMultiviewHardflowArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ExportEpisodeTimelineArgs {
+    pub workspace_slug: String,
+    pub episode_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct EvaluateTargetTrackingArgs {
     pub samples_json: String,
     pub target_class_id: Option<usize>,
@@ -1131,6 +1137,16 @@ impl MaelstromMcpServer {
     )]
     async fn inspect_hardware_autoscale(&self) -> String {
         self.inspect_hardware_autoscale_sync()
+    }
+
+    #[tool(
+        description = "Export a unified deterministic JSONL episode timeline uniting provenance, evidence chains, and shadow bookmarks for MCAP/Rerun offline scrubbing (Observe)"
+    )]
+    async fn export_episode_timeline(
+        &self,
+        Parameters(args): Parameters<ExportEpisodeTimelineArgs>,
+    ) -> String {
+        self.export_episode_timeline_sync(&args.workspace_slug, &args.episode_id)
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -2025,6 +2041,22 @@ impl MaelstromMcpServer {
         .to_string()
     }
 
+    pub fn export_episode_timeline_sync(&self, workspace_slug: &str, episode_id: &str) -> String {
+        if let Err(denied) = self.authorize_tool("export_episode_timeline") {
+            return denied;
+        }
+        let Some(db_path) = &self.replay_db_path else {
+            return serde_json::json!({ "ok": false, "error": "replay_db_path not configured" })
+                .to_string();
+        };
+        match ReplayIndexStore::open(db_path)
+            .and_then(|store| store.export_episode_timeline_jsonl(workspace_slug, episode_id))
+        {
+            Ok(jsonl) => serde_json::json!({ "ok": true, "timeline_jsonl": jsonl }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
     pub fn evaluate_target_tracking_replay_sync(
         &self,
         samples_json: &str,
@@ -2150,7 +2182,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 52);
+        assert_eq!(server.tool_router.list_all().len(), 53);
 
         let trk_resp = server.evaluate_target_tracking_replay_sync(
             r#"[{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.22,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.20,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.24,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.22,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.26,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.24,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.25}]}]"#,
@@ -2271,13 +2303,13 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 52);
+        assert_eq!(catalog.len(), 53);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            31
+            32
         );
         assert_eq!(
             catalog

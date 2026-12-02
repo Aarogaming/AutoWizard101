@@ -164,6 +164,40 @@ impl OnboardingWizardState {
 }
 
 /// Pure-state model for the 4-zone Maelstrom Studio shell.
+/// Live back-end health & self-scaling telemetry surfaced in Studio `ArbiterTelemetry`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeHealthTelemetry {
+    pub resource_tier: String,
+    pub gpu_name: String,
+    pub target_capture_hz: u32,
+    pub vram_budget_mib: u64,
+    pub tick_slack_us: u32,
+    pub late_discards: usize,
+    pub multiview_status: String,
+    pub drift_verdict: String,
+    pub pool_reuses: u64,
+    pub pool_dropped_frames: u64,
+    pub pool_high_water_bytes: usize,
+}
+
+impl Default for RuntimeHealthTelemetry {
+    fn default() -> Self {
+        Self {
+            resource_tier: "Unprobed".into(),
+            gpu_name: "Unknown".into(),
+            target_capture_hz: 0,
+            vram_budget_mib: 0,
+            tick_slack_us: 0,
+            late_discards: 0,
+            multiview_status: "Unknown".into(),
+            drift_verdict: "Stable".into(),
+            pool_reuses: 0,
+            pool_dropped_frames: 0,
+            pool_high_water_bytes: 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StudioShellState {
     pub active_workspace: Option<String>,
@@ -185,6 +219,7 @@ pub struct StudioShellState {
     pub install_dir_input: String,
     pub mpck_path_input: String,
     pub mpck_status_line: Option<String>,
+    pub health_telemetry: RuntimeHealthTelemetry,
 }
 
 impl Default for StudioShellState {
@@ -236,11 +271,48 @@ impl Default for StudioShellState {
             install_dir_input: "dist/maelstrom-user".to_string(),
             mpck_path_input: "dist/minecraft.mpck".to_string(),
             mpck_status_line: None,
+            health_telemetry: RuntimeHealthTelemetry::default(),
         }
     }
 }
 
 impl StudioShellState {
+    /// Parses a `RustJobDeckHost` `"hardware-profile"` JSON response into `health_telemetry`.
+    pub fn ingest_hardware_profile_json(&mut self, raw_json: &str) -> bool {
+        let Some(parsed) =
+            maelstrom_platform::deck_pipe_server::parse_hardware_profile_response(raw_json)
+        else {
+            return false;
+        };
+        if !parsed.gpu_name.is_empty() {
+            self.health_telemetry.gpu_name = parsed.gpu_name;
+        }
+        if !parsed.resource_tier.is_empty() {
+            self.health_telemetry.resource_tier = parsed.resource_tier;
+        }
+        self.health_telemetry.target_capture_hz = parsed.target_capture_hz;
+        self.health_telemetry.vram_budget_mib = parsed.vram_budget_mib;
+        true
+    }
+
+    /// Parses a `RustJobDeckHost` `"host-tick"` JSON response into `health_telemetry`.
+    pub fn ingest_host_tick_json(&mut self, raw_json: &str) -> bool {
+        let Some(parsed) =
+            maelstrom_platform::deck_pipe_server::parse_host_tick_health_response(raw_json)
+        else {
+            return false;
+        };
+        self.health_telemetry.tick_slack_us = parsed.tick_slack_us;
+        self.health_telemetry.late_discards = parsed.late_discards;
+        if !parsed.multiview_status.is_empty() {
+            self.health_telemetry.multiview_status = parsed.multiview_status;
+        }
+        self.health_telemetry.pool_reuses = parsed.pool_reuses;
+        self.health_telemetry.pool_dropped_frames = parsed.pool_dropped_frames;
+        self.health_telemetry.pool_high_water_bytes = parsed.pool_high_water_bytes;
+        true
+    }
+
     pub fn apply_preset(&mut self, preset: WorkloadPreset) {
         self.preset = preset;
         let (lat, det, nov) = preset.defaults();

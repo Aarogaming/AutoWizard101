@@ -342,7 +342,7 @@ impl RustJobDeckHost {
                     "card-stack-step", "hdc-som-classify", "differential-lineage-eval",
                     "target-track-step",
                     "mpck-inspect", "mpck-verify", "mpck-verify-sidecars", "mpck-diff", "mpck-pack-workspace", "mpck-convert-si",
-                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval", "replay-scorecard-eval", "anytime-budget-eval", "multiview-hardflow-eval", "hardware-profile"
+                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval", "replay-scorecard-eval", "anytime-budget-eval", "multiview-hardflow-eval", "hardware-profile", "replay-export-timeline"
                 ]
             })
             .to_string(),
@@ -2428,6 +2428,30 @@ impl RustJobDeckHost {
                 })
                 .to_string()
             }
+            "replay-export-timeline" => {
+                let db_path = parsed.get("db_path").and_then(|v| v.as_str()).unwrap_or("");
+                let ws = parsed
+                    .get("workspace_slug")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let ep = parsed
+                    .get("episode_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if db_path.trim().is_empty() || ws.trim().is_empty() || ep.trim().is_empty() {
+                    serde_json::json!({ "ok": false, "error": "db_path, workspace_slug, and episode_id required" })
+                        .to_string()
+                } else {
+                    match crate::replay_index::ReplayIndexStore::open(Path::new(db_path))
+                        .and_then(|store| store.export_episode_timeline_jsonl(ws, ep))
+                    {
+                        Ok(jsonl) => {
+                            serde_json::json!({ "ok": true, "timeline_jsonl": jsonl }).to_string()
+                        }
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                }
+            }
             _ => route_deck_command(request_json),
         }
     }
@@ -3142,6 +3166,93 @@ fn parse_ui_detection_boxes(
             confidence: d.get("confidence").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
         })
         .collect()
+}
+
+/// Parsed typed summary of a `RustJobDeckHost` `"hardware-profile"` or `"host-tick"` response
+/// (`PROP-RUST-UI-01`, keeps `maelstrom-ide` free of direct `serde_json` dependency).
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct HostRuntimeHealthSummary {
+    pub resource_tier: String,
+    pub gpu_name: String,
+    pub target_capture_hz: u32,
+    pub vram_budget_mib: u64,
+    pub tick_slack_us: u32,
+    pub late_discards: usize,
+    pub multiview_status: String,
+    pub pool_reuses: u64,
+    pub pool_dropped_frames: u64,
+    pub pool_high_water_bytes: usize,
+}
+
+/// Parses a `RustJobDeckHost` `"hardware-profile"` JSON response into typed health fields.
+pub fn parse_hardware_profile_response(raw_json: &str) -> Option<HostRuntimeHealthSummary> {
+    let v: serde_json::Value = serde_json::from_str(raw_json).ok()?;
+    if !v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
+        return None;
+    }
+    let mut out = HostRuntimeHealthSummary::default();
+    if let Some(hw) = v.get("hardware") {
+        if let Some(gpu) = hw.get("gpu_name").and_then(|s| s.as_str()) {
+            out.gpu_name = gpu.to_string();
+        }
+    }
+    if let Some(plan) = v.get("autoscale_plan") {
+        if let Some(tier) = plan.get("tier").and_then(|s| s.as_str()) {
+            out.resource_tier = tier.to_string();
+        }
+        out.target_capture_hz = plan
+            .get("target_capture_hz")
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0) as u32;
+        out.vram_budget_mib = plan
+            .get("vram_budget_mib")
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0);
+    }
+    Some(out)
+}
+
+/// Parses a `RustJobDeckHost` `"host-tick"` JSON response into typed health fields.
+pub fn parse_host_tick_health_response(raw_json: &str) -> Option<HostRuntimeHealthSummary> {
+    let v: serde_json::Value = serde_json::from_str(raw_json).ok()?;
+    if !v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
+        return None;
+    }
+    let mut out = HostRuntimeHealthSummary::default();
+    if let Some(b) = v.get("anytime_budget") {
+        let total = b
+            .get("total_budget_us")
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0) as u32;
+        let elapsed = b.get("elapsed_us").and_then(|n| n.as_u64()).unwrap_or(0) as u32;
+        out.tick_slack_us = total.saturating_sub(elapsed);
+        out.late_discards = b
+            .get("late_discards")
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0) as usize;
+    }
+    if let Some(mv) = v.get("multiview_verdict") {
+        if mv.get("Confirmed").is_some() {
+            out.multiview_status = "Confirmed".into();
+        } else if mv.get("Unknown").is_some() {
+            out.multiview_status = "Unknown".into();
+        }
+    }
+    if let Some(fp) = v.get("frame_pool") {
+        out.pool_reuses = fp
+            .get("reuse_count")
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0);
+        out.pool_dropped_frames = fp
+            .get("dropped_frames")
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0);
+        out.pool_high_water_bytes = fp
+            .get("high_water_bytes")
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0) as usize;
+    }
+    Some(out)
 }
 
 /// Parsed typed summary of a `RustJobDeckHost` `"status"` / `"state"` JSON response (`PROP-RUST-UI-01`).

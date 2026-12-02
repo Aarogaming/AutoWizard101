@@ -718,6 +718,21 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                     self.state.confidence_score
                 ));
                 ui.separator();
+                let ht = &self.state.studio_shell.health_telemetry;
+                ui.heading("Host Self-Scaling & Runtime Health");
+                ui.label(format!(
+                    "Tier: {} ({} Hz) | GPU: {} (VRAM Cap: {} MiB)",
+                    ht.resource_tier, ht.target_capture_hz, ht.gpu_name, ht.vram_budget_mib
+                ));
+                ui.label(format!(
+                    "Anytime Slack: {} us | Late Discards: {} | Multi-View: {} | Drift: {}",
+                    ht.tick_slack_us, ht.late_discards, ht.multiview_status, ht.drift_verdict
+                ));
+                ui.label(format!(
+                    "Frame Pool: {} reuses | {} dropped | {} B high-water",
+                    ht.pool_reuses, ht.pool_dropped_frames, ht.pool_high_water_bytes
+                ));
+                ui.separator();
 
                 ui.label("Native host data folder (existing host; no auto-start):");
                 ui.add_enabled(

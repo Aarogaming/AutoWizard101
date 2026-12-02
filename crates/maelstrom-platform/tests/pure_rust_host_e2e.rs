@@ -84,3 +84,109 @@ fn pure_rust_host_and_installer_end_to_end() {
         .handle_command(r#"{"command":"cleanup-verify"}"#, 1008)
         .contains(r#""ok":true"#));
 }
+
+#[test]
+fn pre_live_qualification_full_offline_chain_passes_end_to_end() {
+    use maelstrom_core::decision_record::EvidenceChain;
+    use maelstrom_core::maelstrom_vm::ShadowDisagreementBookmark;
+    use maelstrom_core::repro_bundle::{EpisodeOutcome, EpisodeProvenanceHeader};
+    use maelstrom_platform::replay_index::ReplayIndexStore;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let data_dir = tmp.path().join("data");
+    let db_path = tmp.path().join("replay.sqlite");
+    let repo_games = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("repo root")
+        .join("games");
+
+    // 1. Open host (auto-probes real hardware) and inspect hardware auto-scale plan.
+    let mut host =
+        RustJobDeckHost::open(&data_dir, Some(repo_games), Some(db_path.clone()), 2_000)
+            .expect("open host");
+    let hw = host.handle_command(r#"{"command":"hardware-profile"}"#, 2_001);
+    assert!(hw.contains(r#""ok":true"#) && hw.contains(r#""autoscale_plan""#));
+
+    // 2. Run a bounded closed-loop tick verifying AnytimeTickBudget + LoanedFramePool + MultiView.
+    let rois = std::collections::BTreeMap::new();
+    let frame = vec![0x7Fu8; 16 * 16 * 4];
+    let tick = host.run_bounded_tick(&rois, Some((&frame, 16, 16)), 2_016);
+    assert!(tick.contains(r#""ok":true"#));
+    assert!(tick.contains(r#""anytime_budget""#));
+    assert!(tick.contains(r#""multiview_verdict""#));
+    assert!(tick.contains(r#""frame_pool""#));
+
+    // 3. Run DST fault simulation (including SlowFrameConsumer, MissingFrame, TimeSkewedProvider).
+    let dst = host.handle_command(
+        r#"{"command":"dst-soak-replay","seed":777,"virtual_ticks":240}"#,
+        2_032,
+    );
+    assert!(dst.contains(r#""ok":true"#) && dst.contains(r#""stuck_keys_remaining":0"#));
+
+    // 4. Evaluate Split-Conformal + Page-Hinkley drift detection.
+    let drift = host.handle_command(
+        r#"{"command":"conformal-drift-eval","calibration_residuals":[0.01,0.02,0.015,0.025,0.018],"live_residuals":[0.012,0.019,0.014]}"#,
+        2_048,
+    );
+    assert!(drift.contains(r#""ok":true"#) && drift.contains(r#""Stable""#));
+
+    // 5. Populate ReplayIndexStore and export unified JSONL episode timeline.
+    let store = ReplayIndexStore::open(&db_path).expect("open replay db");
+    store
+        .upsert_episode(
+            "minecraft",
+            &EpisodeProvenanceHeader {
+                episode_id: "ep_prelive_1".into(),
+                pack_version: "0.2.0".into(),
+                game_build: "1.21".into(),
+                lighting_regime: "day".into(),
+                p99_latency_ms: 14.0,
+                outcome: EpisodeOutcome::Success,
+                bytes: 2048,
+                last_accessed_ms: 2_050,
+                pinned_golden: true,
+            },
+            None,
+        )
+        .expect("upsert ep");
+    store
+        .upsert_evidence_chain(
+            "minecraft",
+            "dec-prelive-1",
+            &EvidenceChain {
+                observation_id: "obs-1".into(),
+                fact_revision: 2_055,
+                proposal_id: "prop-1".into(),
+                receipt_id: "rcpt-1".into(),
+                outcome_id: Some("out-1".into()),
+                trace_id: Some("trace-1".into()),
+            },
+        )
+        .expect("upsert chain");
+    store
+        .upsert_shadow_bookmarks(
+            "minecraft",
+            "ep_prelive_1",
+            &[ShadowDisagreementBookmark {
+                timestamp_ms: 2_060.0,
+                predicted_heading_rad: 0.1,
+                human_heading_rad: 0.2,
+                angular_error_deg: 5.7,
+            }],
+        )
+        .expect("upsert shadow");
+
+    let tl_req = serde_json::json!({
+        "command": "replay-export-timeline",
+        "db_path": db_path.to_string_lossy(),
+        "workspace_slug": "minecraft",
+        "episode_id": "ep_prelive_1",
+    })
+    .to_string();
+    let tl = host.handle_command(&tl_req, 2_070);
+    assert!(tl.contains(r#""ok":true"#));
+    assert!(tl.contains("/episode/provenance"));
+    assert!(tl.contains("/evidence/chain"));
+    assert!(tl.contains("/shadow/disagreement"));
+}
