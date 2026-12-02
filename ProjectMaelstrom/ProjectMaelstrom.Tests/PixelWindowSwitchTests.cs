@@ -31,9 +31,12 @@ public sealed class PixelWindowSwitchTests(ITestOutputHelper output)
         protected override bool ShowWithoutActivation => true;
         internal Rectangle Target => alternate ? new(286, 128, 180, 60) : new(24, 32, 120, 40);
 
+        internal Action<Graphics>? RecordedScene;
+
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.Clear(Color.Black);
+            if (RecordedScene != null) { RecordedScene(e.Graphics); return; }
             using var font = new Font("Segoe UI", alternate ? 30 : 20, GraphicsUnit.Pixel);
             var other = Target;
             other.Offset((alternate ? -1 : 1) * (Target.Width + 12), 0);
@@ -95,6 +98,69 @@ public sealed class PixelWindowSwitchTests(ITestOutputHelper output)
             }
         }
         finally { SetThreadDpiAwarenessContext(previous); }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern nint SendMessageW(nint hwnd, uint message, nuint wParam, nint lParam);
+
+    private sealed class RecordingFactAttribute : FactAttribute
+    {
+        public RecordingFactAttribute()
+        {
+            if (Environment.GetEnvironmentVariable("MAELSTROM_RECORDING_ROOT") == null)
+                Skip = "Requires the local recording archive and an interactive disposable window.";
+        }
+    }
+
+    [RecordingFact]
+    public void ClicksRecordedButtonsAndIndependentRunFromLivePixels()
+    {
+        var root = Environment.GetEnvironmentVariable("MAELSTROM_RECORDING_ROOT")!;
+        Bitmap Crop(string file, Rectangle box)
+        {
+            using var original = new Bitmap(Path.Combine(root, file));
+            return original.Clone(box, PixelFormat.Format32bppArgb);
+        }
+        using var c1 = Crop("diego-reward-ocr-probe-20261121/continue-color-2x.png", new(15, 36, 178, 44));
+        using var c2 = Crop("diego-guided-result-20261122-211727/frame-265.png", new(1189, 403, 165, 41));
+        using var x1 = Crop("inspect-current-wizard-20261124/live-deck-04/deck-root/operations/8748e00067314e8da1defa0dfb029f42/character-sheet.png", new(1721, 1015, 48, 43));
+        using var x2 = Crop("full-native-20261127-145018/operations/4e17806c1b87451ba96d75cc4197ed89/character-sheet.png", new(1047, 679, 44, 38));
+        var vision = new MaelstromVisionEngine();
+        using var window = Open(false);
+        Point? received = null;
+        window.MouseDown += (_, e) => received = e.Location;
+        foreach (var heldOut in new[] { false, true })
+        {
+            var close = heldOut ? x2 : x1;
+            var next = heldOut ? c2 : c1;
+            var cr = new Rectangle(heldOut ? new Point(35, 130) : new Point(278, 42), close.Size);
+            var nr = new Rectangle(heldOut ? new Point(240, 36) : new Point(25, 125), next.Size);
+            window.RecordedScene = g =>
+            {
+                g.DrawImageUnscaled(close, cr.Location);
+                g.DrawImageUnscaled(next, nr.Location);
+            };
+            window.Refresh();
+            using var frame = window.CapturePixels();
+            foreach (var (label, truth, reference) in new[] { ("Continue", nr, c1), ("X", cr, x1) })
+            {
+                var hit = Task.Run(() => vision.ResolveControlAsync(0, frame, label, allowVlm: false)).GetAwaiter().GetResult();
+                output.WriteLine($"holdout={heldOut} {label} OCR={hit?.PixelBounds}");
+                hit ??= Task.Run(() => vision.ResolveControlAsync(0, frame, label, reference,
+                    context: "recorded-buttons", transitionEpoch: heldOut ? 2 : 1, allowVlm: false)).GetAwaiter().GetResult();
+                Assert.NotNull(hit);
+                var box = Assert.IsType<Rectangle>(hit.PixelBounds);
+                var center = new Point(box.Left + box.Width / 2, box.Top + box.Height / 2);
+
+                Assert.True(truth.Contains(center));
+                received = null;
+                var location = (nint)((center.Y << 16) | center.X);
+                SendMessageW(window.Handle, 0x0201, 1, location);
+                SendMessageW(window.Handle, 0x0202, 0, location);
+                Assert.Equal(center, received);
+                output.WriteLine($"holdout={heldOut} {label} route={hit.TierRoute} received={received}");
+            }
+        }
     }
 
     private static PanelWindow Open(bool alternate)

@@ -18,7 +18,12 @@ from websockets.sync.client import connect
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--rounds", choices=[75, 160], type=int, default=75)
-    rounds = parser.parse_args().rounds
+    parser.add_argument("--seeds", type=int, nargs="+")
+    parser.add_argument(
+        "--unchecked", action="store_true", help="Replay without checking fresh pixels"
+    )
+    args = parser.parse_args()
+    rounds = args.rounds
     edge = (
         Path(os.environ["ProgramFiles(x86)"]) / "Microsoft/Edge/Application/msedge.exe"
     )
@@ -81,7 +86,12 @@ def main():
                     if evaluate("typeof PracticeSession === 'function'"):
                         break
                     time.sleep(0.05)
-                for position_mode in ["Seeded", "Random", "Random"]:
+                for seed in args.seeds or [1, None, None]:
+                    position_mode = "Random" if seed is None else "Seeded"
+                    if seed is not None:
+                        evaluate(f'document.querySelector("#seed").value="{seed}"')
+                    aims = []
+                    frame_seq = 0
                     evaluate(
                         f'document.querySelector("#mode").value="{position_mode}";document.querySelector("#rounds").value="{rounds}"'
                     )
@@ -102,17 +112,41 @@ def main():
                         with Image.open(
                             io.BytesIO(base64.b64decode(data["data"]))
                         ) as image:
+                            thumb = image.resize((800, 420)).convert("RGB")
+                            stamp = sum(
+                                (thumb.getpixel((3 * i + 1, 1))[0] > 128) << i
+                                for i in range(24)
+                            )
                             pixels = (
                                 image.resize((800, 420))
                                 .convert("RGBA")
                                 .tobytes("raw", "BGRA")
                             )
+                        pixels = bytes(800 * 4 * 4) + pixels[800 * 4 * 4 :]
+                        frame_seq += 1
                         policy.stdin.write(pixels)
                         policy.stdin.flush()
                         action = policy.stdout.readline().decode().strip()
                         if action == "wait":
                             continue
                         x, y = map(int, action.split())
+                        aim = dict(
+                            capture=frame_seq,
+                            frame=stamp >> 8,
+                            trial=stamp & 255,
+                            x=x,
+                            y=y,
+                        )
+                        aims.append(aim)
+                        if not args.unchecked:
+                            # Only inspect current pixels at the intent. No trial ID, clock or target state.
+                            live = evaluate(
+                                f"Array.from(ctx.getImageData({x},{y},1,1).data)"
+                            )
+                            if live[:3] != [255, 207, 102]:
+                                aim["sent"] = False
+                                continue
+                        aim["sent"] = True
                         for kind in ["mousePressed", "mouseReleased"]:
                             rpc(
                                 "Input.dispatchMouseEvent",
@@ -122,7 +156,11 @@ def main():
                                 x=clip["x"] + x * clip["width"] / 800,
                                 y=clip["y"] + y * clip["height"] / 420,
                             )
-                    run = evaluate("({seed:session.seed,results:session.results})")
+                    run = evaluate(
+                        "({seed:session.seed,results:session.results,clicks})"
+                    )
+                    run.update(aims=aims, checked=not args.unchecked)
+                    assert len(run["clicks"]) == sum(a["sent"] for a in aims)
                     runs.append(run)
                     receipt.write_text(json.dumps(runs))
                     print(run["seed"], len(run["results"]), flush=True)

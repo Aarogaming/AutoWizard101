@@ -61,3 +61,31 @@ Raw local receipt `.local/target-practice/1796237964030048800.json`, SHA-256 `08
 - Seed 1770207174: first failure on trial 106, 36 ms (expired).
 
 Only solid-shape aiming was qualified. The local crop picker accepts labeled PNG/JPEG button crops for placement drills. X and Continue recognition on held-out gameplay captures remains unmeasured.
+
+## Source-frame audit and recorded-button replay
+
+A 24-bit strip on each painted frame encodes paint sequence and trial ordinal. The browser adapter decodes it for the receipt and masks the top four rows before sending pixels to Rust. Aim records include capture sequence, painted frame, trial and click coordinates. Pointer-down records independently include the currently painted frame and active trial. Join sent aims to pointer-downs in order; the runner checks the counts. The guarded adapter samples the live canvas at the proposed point immediately before dispatch and reacquires a frame if the amber target pixel has disappeared. A target can still change between the sample and delivery.
+
+| Seed | Center hits / 160 before, after | Aimed at immediately previous target before, after | Stale proposals suppressed |
+|---|---|---|---|
+| 1 | 125, 126 | 16, 2 | 25 |
+| 3456380517 | 127, 130 | 16, 1 | 21 |
+| 1770207174 | 127, 129 | 15, 0 | 28 |
+
+All 47 unchecked and three guarded one-trial-late clicks fell within the center tolerance of the source trial. Total center hits rose from 379 to 385 across 480 trials per condition. Rejection prevents a misplaced click but does not guarantee enough time remains for a replacement click. These single paired runs use the same seeds and adaptive policy; different outcomes can change the time budgets assigned later.
+
+Reproduce with `python tools/fixtures/target-practice/benchmark.py --rounds 160 --seeds 1 3456380517 1770207174` and repeat with `--unchecked`. Source receipts:
+
+- `.local/target-practice/1796238571284147700.json` SHA-256 `4d03e67a0ddf44e7e8ba705f4c5e32421e08578bf6679e3febe6dbea7b42dd66`
+- `.local/target-practice/1796238593810246800.json` SHA-256 `d075dd7591c6b96830bcb8a2d89bbb1856358229eb0189d922c651b95714c472`
+
+### Actual Windows OCR with recorded game artwork
+
+`ClicksRecordedButtonsAndIndependentRunFromLivePixels` painted both recorded controls simultaneously on a disposable WinForms window, exchanged their positions on holdout, captured the HWND client pixels, attempted Windows OCR first and supplied the reference-run crop for template fallback. The fixture received each click and independently checked its location. The W101 game itself was never targeted.
+
+| Recording source | Continue | X |
+|---|---|---|
+| Reference: November 21 Diego OCR crop and November 24 wizard sheet | Template at (114,147); OCR missed | Template at (297,59); OCR missed |
+| Holdout: November 22 Diego frame 265 and November 27 full wizard sheet | Windows OCR at (323,55) | Reference template at (53,146); OCR missed |
+
+Run the opt-in Release test with `MAELSTROM_RECORDING_ROOT` set to the local archive directory. One test passed with four verified fixture clicks. This qualifies the two crop pairs on a live desktop UI. Full-scene distractors, other render scales and live gameplay clicks require separate evidence.

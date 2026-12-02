@@ -20,6 +20,8 @@ crop.onchange = async () => {
   try { sprite?.close(); sprite = crop.files[0] ? await createImageBitmap(crop.files[0]) : null; }
   finally { start.disabled = false; }
 };
+// A corner barcode is receipt metadata only. The policy receives this strip masked.
+let paintedFrame = 0, clicks = [];
 function frame(now) {
   if (!running) return;
   session.observe(now);
@@ -41,12 +43,19 @@ function frame(now) {
     const w = sprite.width*scale, h = sprite.height*scale;
     ctx.drawImage(sprite,t.x-w/2,t.y-h/2,w,h);
   } else ctx.fill();
+  paintedFrame++;
+  const stamp = ((paintedFrame & 65535) << 8) | (session.results.length + 1);
+  for (let bit = 0; bit < 24; bit++) {
+    ctx.fillStyle = (stamp >>> bit) & 1 ? "white" : "black";
+    ctx.fillRect(bit * 3, 0, 3, 4);
+  }
   statusLine.textContent = "Target " + (session.results.length+1) + " / " + session.rounds + " - " + t.budget + " ms";
   requestAnimationFrame(frame);
 }
 start.onclick = () => {
   if (!seed.reportValidity()) return;
   if (mode.value === "Random") seed.value = crypto.getRandomValues(new Uint32Array(1))[0];
+  paintedFrame = 0; clicks = [];
   const rounds = Number(document.querySelector("#rounds").value);
   session = new PracticeSession(Number(seed.value), rounds, rounds === 160 ? 27 : 9); running = true;
   start.disabled = seed.disabled = crop.disabled = mode.disabled = save.disabled = true; requestAnimationFrame(frame);
@@ -54,6 +63,7 @@ start.onclick = () => {
 field.onpointerdown = e => {
   if (!running || e.button !== 0 || !e.isPrimary) return;
   const b = field.getBoundingClientRect();
+  clicks.push({paintedFrame, trial: session.active ? session.results.length + 1 : null});
   session.observe(performance.now(), {x:(e.clientX-b.left)*800/b.width,y:(e.clientY-b.top)*420/b.height});
 };
 save.onclick = () => {
