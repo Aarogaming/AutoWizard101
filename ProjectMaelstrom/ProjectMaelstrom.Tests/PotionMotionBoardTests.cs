@@ -3,6 +3,7 @@ using ProjectMaelstrom.Utilities;
 
 namespace ProjectMaelstrom.Tests;
 
+[Collection("Windows OCR")]
 public sealed class PotionMotionBoardTests
 {
     [Theory]

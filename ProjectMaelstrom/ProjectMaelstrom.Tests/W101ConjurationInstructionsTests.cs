@@ -3,6 +3,7 @@ using ProjectMaelstrom.Utilities;
 
 namespace ProjectMaelstrom.Tests;
 
+[Collection("Windows OCR")]
 public sealed class W101ConjurationInstructionsTests
 {
     private static readonly RoutineBinding Binding = new("window", "geometry", "conjuration");

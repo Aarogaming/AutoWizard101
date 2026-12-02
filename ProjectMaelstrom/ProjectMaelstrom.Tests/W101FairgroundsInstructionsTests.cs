@@ -3,6 +3,7 @@ using ProjectMaelstrom.Utilities;
 
 namespace ProjectMaelstrom.Tests;
 
+[Collection("Windows OCR")]
 public sealed class W101FairgroundsInstructionsTests
 {
     private static readonly Size Geometry = new(2544, 1372);

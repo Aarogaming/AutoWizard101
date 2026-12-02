@@ -3,6 +3,7 @@ using ProjectMaelstrom.Utilities;
 
 namespace ProjectMaelstrom.Tests;
 
+[Collection("Windows OCR")]
 public sealed class W101CharacterSelectionVisionTests
 {
     private static readonly RoutineBinding Binding = new("window", "geometry", "character-selection");

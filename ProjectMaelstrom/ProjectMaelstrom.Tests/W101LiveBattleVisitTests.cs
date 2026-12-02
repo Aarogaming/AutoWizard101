@@ -4,6 +4,7 @@ using ProjectMaelstrom.Utilities;
 
 namespace ProjectMaelstrom.Tests;
 
+[Collection("Windows OCR")]
 public sealed class W101LiveBattleVisitTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "w101-live-battle-visit-" + Guid.NewGuid().ToString("N"));

@@ -5,6 +5,7 @@ using ProjectMaelstrom.Utilities;
 
 namespace ProjectMaelstrom.Tests;
 
+[Collection("Windows OCR")]
 public sealed class W101FindPointerTests
 {
     private readonly Xunit.Abstractions.ITestOutputHelper _output;

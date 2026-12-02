@@ -4,6 +4,7 @@ using ProjectMaelstrom.Utilities;
 
 namespace ProjectMaelstrom.Tests;
 
+[Collection("Windows OCR")]
 public sealed class W101FairgroundsSelectorTests
 {
     private static readonly RoutineBinding Binding = new("window", "geometry", "fairgrounds");
