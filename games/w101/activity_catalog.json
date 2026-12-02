@@ -1,0 +1,717 @@
+{
+  "schema_version": 1,
+  "workspace_id": "w101",
+  "activities": [
+    {
+      "id": "w101.combat_farm",
+      "display_name": "Turn-Based Combat Farming Loop",
+      "kernel": "UtilityCardCombat",
+      "min_resource_cost": 0,
+      "interact_vk": 88,
+      "dismiss_vk": 32,
+      "action_interval_ms": 50.0,
+      "max_consecutive_failures": 3,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 0,
+        "action_interval_ms": 50.0,
+        "timeout_ms": null,
+        "enter": "None",
+        "select": "None",
+        "early_exit": "None",
+        "dismiss": {
+          "TapKey": 32
+        }
+      }
+    },
+    {
+      "id": "w101.pet_dance",
+      "display_name": "Pet Pavilion Dance Game",
+      "kernel": "CueSequence",
+      "min_resource_cost": 2,
+      "interact_vk": 88,
+      "dismiss_vk": 32,
+      "action_interval_ms": 400.0,
+      "max_consecutive_failures": 3,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 2,
+        "action_interval_ms": 400.0,
+        "timeout_ms": null,
+        "enter": {
+          "TapKey": 88
+        },
+        "select": {
+          "ClickAt": [
+            400,
+            480
+          ]
+        },
+        "early_exit": {
+          "ClickAt": [
+            320,
+            480
+          ]
+        },
+        "dismiss": {
+          "ClickAt": [
+            320,
+            480
+          ]
+        }
+      }
+    },
+    {
+      "id": "w101.dueling_diego",
+      "display_name": "Fairegrounds Dueling Diego",
+      "kernel": "CueSequence",
+      "min_resource_cost": 0,
+      "interact_vk": 88,
+      "dismiss_vk": 32,
+      "action_interval_ms": 140.0,
+      "max_consecutive_failures": 3,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 0,
+        "action_interval_ms": 140.0,
+        "timeout_ms": 120000.0,
+        "enter": {
+          "TapKey": 88
+        },
+        "select": {
+          "ClickAt": [
+            400,
+            450
+          ]
+        },
+        "early_exit": "None",
+        "dismiss": {
+          "TapKey": 32
+        }
+      }
+    },
+    {
+      "id": "w101.gobbler_drop",
+      "display_name": "Pet Pavilion Gobbler Drop",
+      "kernel": "InterceptLane",
+      "min_resource_cost": 2,
+      "interact_vk": 88,
+      "dismiss_vk": 32,
+      "action_interval_ms": 50.0,
+      "max_consecutive_failures": 3,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 2,
+        "action_interval_ms": 50.0,
+        "timeout_ms": null,
+        "enter": {
+          "TapKey": 88
+        },
+        "select": {
+          "ClickAt": [
+            400,
+            480
+          ]
+        },
+        "early_exit": {
+          "ClickAt": [
+            320,
+            480
+          ]
+        },
+        "dismiss": {
+          "ClickAt": [
+            320,
+            480
+          ]
+        }
+      }
+    },
+    {
+      "id": "w101.catch_a_key",
+      "display_name": "Silver Chest Catch-a-Key",
+      "kernel": "InterceptLane",
+      "min_resource_cost": 0,
+      "interact_vk": 88,
+      "dismiss_vk": 32,
+      "action_interval_ms": 120.0,
+      "max_consecutive_failures": 2,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 0,
+        "action_interval_ms": 120.0,
+        "timeout_ms": 45000.0,
+        "enter": {
+          "TapKey": 88
+        },
+        "select": "None",
+        "early_exit": "None",
+        "dismiss": {
+          "TapKey": 32
+        }
+      }
+    },
+    {
+      "id": "w101.shock_a_lock",
+      "display_name": "Silver Chest Shock-a-Lock",
+      "kernel": "GridCircuit",
+      "min_resource_cost": 0,
+      "interact_vk": 88,
+      "dismiss_vk": 32,
+      "action_interval_ms": 120.0,
+      "max_consecutive_failures": 2,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 0,
+        "action_interval_ms": 120.0,
+        "timeout_ms": 45000.0,
+        "enter": {
+          "TapKey": 88
+        },
+        "select": "None",
+        "early_exit": "None",
+        "dismiss": {
+          "TapKey": 32
+        }
+      }
+    },
+    {
+      "id": "w101.lava_lock",
+      "display_name": "Silver Chest Lava-Lock",
+      "kernel": "GridCircuit",
+      "min_resource_cost": 0,
+      "interact_vk": 88,
+      "dismiss_vk": 32,
+      "action_interval_ms": 120.0,
+      "max_consecutive_failures": 2,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 0,
+        "action_interval_ms": 120.0,
+        "timeout_ms": 45000.0,
+        "enter": {
+          "TapKey": 88
+        },
+        "select": "None",
+        "early_exit": "None",
+        "dismiss": {
+          "TapKey": 32
+        }
+      }
+    },
+    {
+      "id": "w101.maze_game",
+      "display_name": "Pet Pavilion Maze Game",
+      "kernel": "GridCircuit",
+      "min_resource_cost": 2,
+      "interact_vk": 88,
+      "dismiss_vk": 32,
+      "action_interval_ms": 150.0,
+      "max_consecutive_failures": 3,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 2,
+        "action_interval_ms": 150.0,
+        "timeout_ms": null,
+        "enter": {
+          "TapKey": 88
+        },
+        "select": {
+          "ClickAt": [
+            400,
+            480
+          ]
+        },
+        "early_exit": {
+          "ClickAt": [
+            320,
+            480
+          ]
+        },
+        "dismiss": {
+          "ClickAt": [
+            320,
+            480
+          ]
+        }
+      }
+    },
+    {
+      "id": "w101.fishing",
+      "display_name": "Acoustic Splash Fishing",
+      "kernel": "TimedResourceCycle",
+      "min_resource_cost": 3,
+      "interact_vk": 49,
+      "dismiss_vk": 88,
+      "action_interval_ms": 100.0,
+      "max_consecutive_failures": 3,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 3,
+        "action_interval_ms": 100.0,
+        "timeout_ms": 30000.0,
+        "enter": {
+          "TapKey": 49
+        },
+        "select": "None",
+        "early_exit": "None",
+        "dismiss": {
+          "TapKey": 88
+        }
+      }
+    },
+    {
+      "id": "w101.gardening",
+      "display_name": "Castle Gardening Plot Cycle",
+      "kernel": "TimedResourceCycle",
+      "min_resource_cost": 1,
+      "interact_vk": 88,
+      "dismiss_vk": 88,
+      "action_interval_ms": 150.0,
+      "max_consecutive_failures": 3,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 1,
+        "action_interval_ms": 150.0,
+        "timeout_ms": null,
+        "enter": {
+          "TapKey": 88
+        },
+        "select": "None",
+        "early_exit": "None",
+        "dismiss": {
+          "TapKey": 88
+        }
+      }
+    },
+    {
+      "id": "w101.potion_motion",
+      "display_name": "Fairegrounds Potion Motion",
+      "kernel": "GridCircuit",
+      "min_resource_cost": 0,
+      "interact_vk": 88,
+      "dismiss_vk": 32,
+      "action_interval_ms": 150.0,
+      "max_consecutive_failures": 3,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 0,
+        "action_interval_ms": 150.0,
+        "timeout_ms": 180000.0,
+        "enter": {
+          "TapKey": 88
+        },
+        "select": {
+          "ClickAt": [
+            260,
+            320
+          ]
+        },
+        "early_exit": {
+          "ClickAt": [
+            940,
+            80
+          ]
+        },
+        "dismiss": {
+          "ClickAt": [
+            500,
+            800
+          ]
+        }
+      }
+    },
+    {
+      "id": "w101.conjuration",
+      "display_name": "Fairegrounds Conjuration",
+      "kernel": "GridCircuit",
+      "min_resource_cost": 0,
+      "interact_vk": 88,
+      "dismiss_vk": 32,
+      "action_interval_ms": 150.0,
+      "max_consecutive_failures": 3,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 0,
+        "action_interval_ms": 150.0,
+        "timeout_ms": 180000.0,
+        "enter": {
+          "TapKey": 88
+        },
+        "select": {
+          "ClickAt": [
+            380,
+            320
+          ]
+        },
+        "early_exit": {
+          "ClickAt": [
+            940,
+            80
+          ]
+        },
+        "dismiss": {
+          "ClickAt": [
+            500,
+            800
+          ]
+        }
+      }
+    },
+    {
+      "id": "w101.sorcery_stones",
+      "display_name": "Fairegrounds Sorcery Stones",
+      "kernel": "GridCircuit",
+      "min_resource_cost": 0,
+      "interact_vk": 88,
+      "dismiss_vk": 32,
+      "action_interval_ms": 150.0,
+      "max_consecutive_failures": 3,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 0,
+        "action_interval_ms": 150.0,
+        "timeout_ms": 180000.0,
+        "enter": {
+          "TapKey": 88
+        },
+        "select": {
+          "ClickAt": [
+            500,
+            320
+          ]
+        },
+        "early_exit": {
+          "ClickAt": [
+            940,
+            80
+          ]
+        },
+        "dismiss": {
+          "ClickAt": [
+            500,
+            800
+          ]
+        }
+      }
+    },
+    {
+      "id": "w101.skull_riders",
+      "display_name": "Fairegrounds Skull Riders",
+      "kernel": "InterceptLane",
+      "min_resource_cost": 0,
+      "interact_vk": 88,
+      "dismiss_vk": 32,
+      "action_interval_ms": 120.0,
+      "max_consecutive_failures": 3,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 0,
+        "action_interval_ms": 120.0,
+        "timeout_ms": 180000.0,
+        "enter": {
+          "TapKey": 88
+        },
+        "select": {
+          "ClickAt": [
+            620,
+            320
+          ]
+        },
+        "early_exit": {
+          "ClickAt": [
+            940,
+            80
+          ]
+        },
+        "dismiss": {
+          "ClickAt": [
+            500,
+            800
+          ]
+        }
+      }
+    },
+    {
+      "id": "w101.doodle_doug",
+      "display_name": "Fairegrounds Doodle Doug",
+      "kernel": "GridCircuit",
+      "min_resource_cost": 0,
+      "interact_vk": 88,
+      "dismiss_vk": 32,
+      "action_interval_ms": 140.0,
+      "max_consecutive_failures": 3,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 0,
+        "action_interval_ms": 140.0,
+        "timeout_ms": 180000.0,
+        "enter": {
+          "TapKey": 88
+        },
+        "select": {
+          "ClickAt": [
+            260,
+            440
+          ]
+        },
+        "early_exit": {
+          "ClickAt": [
+            940,
+            80
+          ]
+        },
+        "dismiss": {
+          "ClickAt": [
+            500,
+            800
+          ]
+        }
+      }
+    },
+    {
+      "id": "w101.choo_choo_zoo",
+      "display_name": "Fairegrounds Choo-Choo Zoo",
+      "kernel": "GridCircuit",
+      "min_resource_cost": 0,
+      "interact_vk": 88,
+      "dismiss_vk": 32,
+      "action_interval_ms": 140.0,
+      "max_consecutive_failures": 3,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 0,
+        "action_interval_ms": 140.0,
+        "timeout_ms": 180000.0,
+        "enter": {
+          "TapKey": 88
+        },
+        "select": {
+          "ClickAt": [
+            380,
+            440
+          ]
+        },
+        "early_exit": {
+          "ClickAt": [
+            940,
+            80
+          ]
+        },
+        "dismiss": {
+          "ClickAt": [
+            500,
+            800
+          ]
+        }
+      }
+    },
+    {
+      "id": "w101.hot_shots",
+      "display_name": "Fairegrounds Hot Shots",
+      "kernel": "InterceptLane",
+      "min_resource_cost": 0,
+      "interact_vk": 88,
+      "dismiss_vk": 32,
+      "action_interval_ms": 120.0,
+      "max_consecutive_failures": 3,
+      "cooldown_ms": 300000.0,
+      "wrapper": {
+        "min_resource_cost": 0,
+        "action_interval_ms": 120.0,
+        "timeout_ms": 180000.0,
+        "enter": {
+          "TapKey": 88
+        },
+        "select": {
+          "ClickAt": [
+            500,
+            440
+          ]
+        },
+        "early_exit": {
+          "ClickAt": [
+            940,
+            80
+          ]
+        },
+        "dismiss": {
+          "ClickAt": [
+            500,
+            800
+          ]
+        }
+      }
+    }
+  ],
+  "map_router": {
+    "edges": [
+      {
+        "from": "TheCommons",
+        "to": "Ravenwood",
+        "base_cost_ms": 4500.0,
+        "heading_deg": 0.0,
+        "distance_units": 140.0,
+        "primitive": {
+          "InteractPortal": {
+            "prompt": "Enter Ravenwood"
+          }
+        }
+      },
+      {
+        "from": "Ravenwood",
+        "to": "TheCommons",
+        "base_cost_ms": 4500.0,
+        "heading_deg": 180.0,
+        "distance_units": 140.0,
+        "primitive": {
+          "InteractPortal": {
+            "prompt": "Enter Ravenwood"
+          }
+        }
+      },
+      {
+        "from": "TheCommons",
+        "to": "PetPavilion",
+        "base_cost_ms": 5200.0,
+        "heading_deg": 90.0,
+        "distance_units": 160.0,
+        "primitive": {
+          "InteractPortal": {
+            "prompt": "Enter Pet Pavilion"
+          }
+        }
+      },
+      {
+        "from": "PetPavilion",
+        "to": "TheCommons",
+        "base_cost_ms": 5200.0,
+        "heading_deg": 270.0,
+        "distance_units": 160.0,
+        "primitive": {
+          "InteractPortal": {
+            "prompt": "Enter Pet Pavilion"
+          }
+        }
+      },
+      {
+        "from": "TheCommons",
+        "to": "Fairegrounds",
+        "base_cost_ms": 3800.0,
+        "heading_deg": 315.0,
+        "distance_units": 110.0,
+        "primitive": {
+          "WalkForward": {
+            "heading_deg": 315.0,
+            "duration_ms": 3800.0
+          }
+        }
+      },
+      {
+        "from": "Fairegrounds",
+        "to": "TheCommons",
+        "base_cost_ms": 3800.0,
+        "heading_deg": 135.0,
+        "distance_units": 110.0,
+        "primitive": {
+          "WalkForward": {
+            "heading_deg": 135.0,
+            "duration_ms": 3800.0
+          }
+        }
+      },
+      {
+        "from": "TheCommons",
+        "to": "UnicornWay",
+        "base_cost_ms": 4200.0,
+        "heading_deg": 225.0,
+        "distance_units": 130.0,
+        "primitive": {
+          "InteractPortal": {
+            "prompt": "Enter Unicorn Way"
+          }
+        }
+      },
+      {
+        "from": "UnicornWay",
+        "to": "TheCommons",
+        "base_cost_ms": 4200.0,
+        "heading_deg": 45.0,
+        "distance_units": 130.0,
+        "primitive": {
+          "InteractPortal": {
+            "prompt": "Enter Unicorn Way"
+          }
+        }
+      },
+      {
+        "from": "TheCommons",
+        "to": "OldeTown",
+        "base_cost_ms": 4800.0,
+        "heading_deg": 45.0,
+        "distance_units": 150.0,
+        "primitive": {
+          "InteractPortal": {
+            "prompt": "Enter Olde Town"
+          }
+        }
+      },
+      {
+        "from": "OldeTown",
+        "to": "TheCommons",
+        "base_cost_ms": 4800.0,
+        "heading_deg": 225.0,
+        "distance_units": 150.0,
+        "primitive": {
+          "InteractPortal": {
+            "prompt": "Enter Olde Town"
+          }
+        }
+      },
+      {
+        "from": "OldeTown",
+        "to": "OldeTown.Bazaar",
+        "base_cost_ms": 2600.0,
+        "heading_deg": 90.0,
+        "distance_units": 80.0,
+        "primitive": {
+          "InteractPortal": {
+            "prompt": "Enter Bazaar"
+          }
+        }
+      },
+      {
+        "from": "OldeTown.Bazaar",
+        "to": "OldeTown",
+        "base_cost_ms": 2600.0,
+        "heading_deg": 270.0,
+        "distance_units": 80.0,
+        "primitive": {
+          "InteractPortal": {
+            "prompt": "Enter Bazaar"
+          }
+        }
+      }
+    ],
+    "aliases": {
+      "bazaar": "OldeTown.Bazaar",
+      "commons": "TheCommons",
+      "fairegrounds": "Fairegrounds",
+      "fairgrounds": "Fairegrounds",
+      "oldetown": "OldeTown",
+      "pet games": "PetPavilion",
+      "pet pavilion": "PetPavilion",
+      "the commons": "TheCommons",
+      "unicorn way": "UnicornWay",
+      "wizardcity_commons": "TheCommons",
+      "wizardcity_fairegrounds": "Fairegrounds",
+      "wizardcity_fairgrounds": "Fairegrounds",
+      "wizardcity_oldetown": "OldeTown",
+      "wizardcity_petpavilion": "PetPavilion",
+      "wizardcity_ravenwood": "Ravenwood",
+      "wizardcity_thecommons": "TheCommons",
+      "wizardcity_unicornway": "UnicornWay"
+    },
+    "training_samples": []
+  }
+}

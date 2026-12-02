@@ -482,6 +482,27 @@ impl GamePack for W101GamePack {
     }
 }
 
+/// Externalizable W101 activity catalog and Wizard City map router (`games/w101/activity_catalog.json`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct W101ActivityCatalogPack {
+    pub schema_version: u32,
+    pub workspace_id: alloc::string::String,
+    pub activities: Vec<ActivitySpec>,
+    pub map_router: MapRouter,
+}
+
+impl W101ActivityCatalogPack {
+    /// Builds the canonical W101 activity + map router catalog from `W101GamePack`.
+    pub fn w101_default() -> Self {
+        Self {
+            schema_version: 1,
+            workspace_id: alloc::string::String::from("w101"),
+            activities: W101GamePack::canonical().activities,
+            map_router: W101GamePack::default_map_router(),
+        }
+    }
+}
+
 /// Active mode executed by `W101PackRunner` inside Maelstrom's shared `ActivityWrapper`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum W101PackMode {

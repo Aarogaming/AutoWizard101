@@ -203,13 +203,46 @@ pub fn verify_scorecard(root: &Path) -> Result<usize, String> {
     Ok(res.observed_cases)
 }
 
+pub fn verify_glassbox_baseline(root: &Path) -> Result<usize, String> {
+    let deny_path = root.join("deny.toml");
+    if !deny_path.exists() {
+        return Err(String::from("missing deny.toml at repo root"));
+    }
+    let baseline_path = root.join("tools").join("glassbox_baseline.json");
+    let raw = fs::read_to_string(&baseline_path)
+        .map_err(|e| format!("read {}: {e}", baseline_path.display()))?;
+    let val: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("parse glassbox_baseline.json: {e}"))?;
+    let crates = val
+        .get("crates")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| String::from("glassbox_baseline.json missing crates object"))?;
+    for (name, entry) in crates {
+        let unwrap_expect = entry
+            .get("unwrap_expect")
+            .and_then(|v| v.as_u64())
+            .ok_or_else(|| format!("crate '{name}' missing unwrap_expect"))?;
+        let undoc_unsafe = entry
+            .get("undocumented_unsafe")
+            .and_then(|v| v.as_u64())
+            .ok_or_else(|| format!("crate '{name}' missing undocumented_unsafe"))?;
+        if unwrap_expect != 0 || undoc_unsafe != 0 {
+            return Err(format!(
+                "crate '{name}' baseline regression: unwrap_expect={unwrap_expect}, undocumented_unsafe={undoc_unsafe}"
+            ));
+        }
+    }
+    Ok(crates.len())
+}
+
 fn run_all(root: &Path) -> Result<(), String> {
     let packs = verify_packs(root)?;
     let ws = verify_board(root)?;
     let ffi = verify_ffi_abi(root)?;
     let cases = verify_scorecard(root)?;
+    let crates = verify_glassbox_baseline(root)?;
     println!(
-        "xtask check: PASS (packs={packs}, workstreams={ws}, ffi_imports={ffi}, scorecard_cases={cases})"
+        "xtask check: PASS (packs={packs}, workstreams={ws}, ffi_imports={ffi}, scorecard_cases={cases}, glassbox_crates={crates})"
     );
     Ok(())
 }
@@ -223,8 +256,11 @@ fn main() {
         "verify-board" => verify_board(&root).map(|n| println!("verify-board: PASS ({n} workstreams)")),
         "verify-ffi-abi" => verify_ffi_abi(&root).map(|n| println!("verify-ffi-abi: PASS ({n} imports)")),
         "scorecard" => verify_scorecard(&root).map(|n| println!("scorecard: PASS ({n} cases)")),
+        "verify-glassbox" => {
+            verify_glassbox_baseline(&root).map(|n| println!("verify-glassbox: PASS ({n} crates)"))
+        }
         other => Err(format!(
-            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-ffi-abi | scorecard)"
+            "unknown xtask subcommand '{other}' (expected: check | verify-packs | verify-board | verify-ffi-abi | scorecard | verify-glassbox)"
         )),
     });
     if let Err(err) = res {
@@ -244,5 +280,6 @@ mod tests {
         assert!(verify_board(&root).expect("board") >= 20);
         assert!(verify_ffi_abi(&root).expect("ffi") >= 50);
         assert!(verify_scorecard(&root).expect("scorecard") >= 20);
+        assert!(verify_glassbox_baseline(&root).expect("glassbox") >= 9);
     }
 }
