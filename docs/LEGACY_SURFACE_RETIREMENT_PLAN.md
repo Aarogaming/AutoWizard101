@@ -32,7 +32,7 @@ No shipped surface is deleted before its Rust replacement passes the correspondi
 - **Actions:**
   1. Switch MCP launch documentation/configs from `tools/maelstrom_mcp_server.py` to native `rmcp` (`maelstrom-runner --serve-mcp`).
   2. Archive/remove `tools/maelstrom_mcp_server.py` and migrate any remaining Python-only contract tests to Rust `mcp_host.rs` tests.
-  3. Freeze `tools/skeleton_autofill.py` as a golden-fixture generator or remove it once `skeleton_autofill.rs` parity fixtures are permanently checked in.
+  3. Freeze `tools/skeleton_autofill.py` as a golden-fixture generator or remove it once `skeleton_autofill.rs` parity fixtures are permanently checked in. (Fixtures checked in 2026-12-02: `crates/maelstrom-core/tests/fixtures/autofill-python-oracle.jsonl`, zero field differences apart from two deliberate Rust changes; see `PROP-AUTOFILL-RUST-01`. Removal is unblocked.)
 - **Retained Python Tools:** Governance and offline analysis scripts (`tools/local_gate.py`, `tools/check_glassbox.py`, `tools/check_project_board.py`, `tools/check_response_format.py`, `tools/replay_scorecard.py`, `tools/adapter_manifest.py`) remain — they are tooling, not runtime hosts.
 
 ### Stage R2 — Switch Packaging & Retire `MaelstromSetup.exe` *(After `Bundle 3D-2` Live Bounded `Play`)*
