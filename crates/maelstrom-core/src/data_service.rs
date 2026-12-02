@@ -124,6 +124,8 @@ pub struct KnowledgeDomainState {
     pub quest_anchors_json: Option<String>,
     #[serde(default)]
     pub activity_catalog_json: Option<String>,
+    #[serde(default)]
+    pub fishing_catalog_json: Option<String>,
     pub synthesized_cards_json: Option<String>,
     pub anchor_count: u32,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -142,6 +144,7 @@ impl Default for KnowledgeDomainState {
             combat_knowledge_json: None,
             quest_anchors_json: None,
             activity_catalog_json: None,
+            fishing_catalog_json: None,
             synthesized_cards_json: None,
             anchor_count: 0,
             distilled_anchors: Vec::new(),

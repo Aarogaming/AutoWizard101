@@ -441,6 +441,27 @@ impl StudioShellState {
         Ok(count)
     }
 
+    /// Validates `build_spec_view.loaded_specs` against `games/<slug>/manifest.json` and writes
+    /// `build-specs.json` back to disk (`O3.2` fail-closed authoring).
+    pub fn validate_and_save_build_specs_to_workspace(
+        &mut self,
+        games_dir: &std::path::Path,
+        slug: &str,
+    ) -> Result<String, String> {
+        let path = maelstrom_platform::mpck_tools::validate_and_save_build_specs_to_dir(
+            games_dir,
+            slug,
+            &self.build_spec_view.loaded_specs,
+        )?;
+        let msg = format!(
+            "Saved {} validated BuildSpec(s) to {}",
+            self.build_spec_view.loaded_specs.len(),
+            path.display()
+        );
+        self.mpck_status_line = Some(msg.clone());
+        Ok(msg)
+    }
+
     /// Evaluates a `WorkspacePortfolioScheduler` preview in Studio without touching live input (O3.2).
     pub fn evaluate_portfolio_preview(
         &mut self,
@@ -1114,6 +1135,18 @@ impl StudioShellState {
                     .as_deref()
                     .unwrap_or("none"),
             ));
+            if let Some(spec) = self.build_spec_view.loaded_specs.iter().find(|s| {
+                self.build_spec_view.selected_spec_id.as_deref() == Some(s.spec_id.as_str())
+            }) {
+                for phase in &spec.phases {
+                    ui.label(format!(
+                        "  Phase [{}]: {} step(s) -> post: {}",
+                        phase.phase_id,
+                        phase.steps.len(),
+                        phase.postconditions.join(", ")
+                    ));
+                }
+            }
             if let Some(ref p) = self.build_spec_view.last_portfolio_summary {
                 ui.label(p);
             }
@@ -1370,6 +1403,27 @@ mod tests {
             shell.build_spec_view.selected_spec_id.as_deref(),
             Some("mc.redstone_wheat_farm.v1")
         );
+
+        // O3.2 fail-closed save: valid spec saves cleanly, unbound capability is rejected before write.
+        let save_tmp = std::env::temp_dir().join(format!("maelstrom-o3-save-{}", std::process::id()));
+        let mc_tmp = save_tmp.join("minecraft");
+        let _ = std::fs::create_dir_all(&mc_tmp);
+        std::fs::copy(
+            repo_root.join("games").join("minecraft").join("manifest.json"),
+            mc_tmp.join("manifest.json"),
+        )
+        .expect("copy mc manifest");
+        let saved = shell
+            .validate_and_save_build_specs_to_workspace(&save_tmp, "minecraft")
+            .expect("save valid build-specs");
+        assert!(saved.contains("Saved 1 validated BuildSpec"));
+        shell.build_spec_view.loaded_specs[0].phases[0].steps[0].adapter_capability_id =
+            "UnboundMagicAction".into();
+        let err = shell
+            .validate_and_save_build_specs_to_workspace(&save_tmp, "minecraft")
+            .expect_err("unbound capability must fail closed");
+        assert!(err.contains("UnboundMagicAction"));
+        let _ = std::fs::remove_dir_all(&save_tmp);
 
         let portfolio_msg = shell.evaluate_portfolio_preview(
             &maelstrom_core::universal_goal::PortfolioEvalContext {

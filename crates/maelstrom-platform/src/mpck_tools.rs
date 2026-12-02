@@ -325,6 +325,7 @@ pub fn compile_workspace_to_mpck_file(
         "world_topology.json",
         "quest_anchors.json",
         "activity_catalog.json",
+        "fishing_catalog.json",
     ] {
         let p = ws_dir.join(table_file);
         if let Ok(bytes) = fs::read(&p) {
@@ -862,6 +863,46 @@ pub fn load_build_specs_file(
     serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))
 }
 
+/// Validates every [`maelstrom_core::universal_goal::BuildSpec`] against `games_dir/<slug>/manifest.json`
+/// bound capabilities and writes `games_dir/<slug>/build-specs.json` atomically (`O3.2`).
+pub fn validate_and_save_build_specs_to_dir(
+    games_dir: &Path,
+    slug: &str,
+    specs: &[maelstrom_core::universal_goal::BuildSpec],
+) -> Result<std::path::PathBuf, String> {
+    let ws = games_dir.join(slug);
+    let manifest_raw = fs::read_to_string(ws.join("manifest.json"))
+        .map_err(|e| format!("read games/{slug}/manifest.json: {e}"))?;
+    let manifest = AdapterManifest::from_json(&manifest_raw)
+        .map_err(|e| format!("parse AdapterManifest '{slug}': {e:?}"))?;
+    let mut cap_set: std::collections::BTreeSet<String> = manifest
+        .requires_functions
+        .keys()
+        .chain(manifest.provides_data.keys())
+        .cloned()
+        .collect();
+    cap_set.extend(manifest.skeleton_slots.keys().cloned());
+    let caps: Vec<String> = cap_set.into_iter().collect();
+
+    for spec in specs {
+        let rep = spec.validate(&caps);
+        if !rep.ok {
+            return Err(format!(
+                "BuildSpec '{}' failed capability validation: {}",
+                spec.spec_id,
+                rep.errors.join("; ")
+            ));
+        }
+    }
+
+    let out_path = ws.join("build-specs.json");
+    let json = serde_json::to_string_pretty(specs)
+        .map_err(|e| format!("serialize build-specs: {e}"))?;
+    fs::write(&out_path, json.as_bytes())
+        .map_err(|e| format!("write {}: {e}", out_path.display()))?;
+    Ok(out_path)
+}
+
 /// Exports canonical `combat_knowledge.json` and `world_topology.json` tables from the Rust
 /// `maelstrom-w101` default packs into `w101_dir` (Stage 2b of `maelstrom-w101` extraction).
 #[cfg(feature = "w101-builtin")]
@@ -892,6 +933,15 @@ pub fn export_w101_default_domain_tables(w101_dir: &Path) -> Result<(usize, usiz
         activity_json.as_bytes(),
     )
     .map_err(|e| format!("write activity_catalog.json: {e}"))?;
+
+    let fishing_catalog = maelstrom_w101::fishing_domain::FishingCatalogPack::w101_default();
+    let fishing_json = serde_json::to_string_pretty(&fishing_catalog)
+        .map_err(|e| format!("serialize FishingCatalogPack: {e}"))?;
+    fs::write(
+        w101_dir.join("fishing_catalog.json"),
+        fishing_json.as_bytes(),
+    )
+    .map_err(|e| format!("write fishing_catalog.json: {e}"))?;
 
     Ok((combat_json.len(), topo_json.len()))
 }
@@ -1174,6 +1224,9 @@ mod tests {
         assert!(routines
             .data_table_digests
             .contains_key("activity_catalog.json"));
+        assert!(routines
+            .data_table_digests
+            .contains_key("fishing_catalog.json"));
 
         // Round-trip parity check: externalized JSON tables must match Rust defaults exactly.
         #[cfg(feature = "w101-builtin")]
@@ -1221,6 +1274,16 @@ mod tests {
             assert_eq!(
                 catalog_parsed.map_router.edges.len(),
                 catalog_default.map_router.edges.len()
+            );
+
+            let fishing_raw =
+                fs::read_to_string(games_dir.join("w101").join("fishing_catalog.json"))
+                    .expect("read fishing_catalog.json");
+            let fishing_parsed: maelstrom_w101::fishing_domain::FishingCatalogPack =
+                serde_json::from_str(&fishing_raw).expect("parse fishing_catalog.json");
+            assert_eq!(
+                fishing_parsed,
+                maelstrom_w101::fishing_domain::FishingCatalogPack::w101_default()
             );
         }
     }

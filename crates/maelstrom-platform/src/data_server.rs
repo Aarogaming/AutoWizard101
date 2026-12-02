@@ -233,6 +233,16 @@ impl MaelstromDataServer {
             activity_catalog_json = Some(raw);
         }
 
+        let fishing_catalog_path = ws_dir.join("fishing_catalog.json");
+        let mut fishing_catalog_json = None;
+        if fishing_catalog_path.exists() {
+            let raw = std::fs::read_to_string(&fishing_catalog_path)
+                .map_err(|e| format!("read '{}': {e}", fishing_catalog_path.display()))?;
+            let _: serde_json::Value = serde_json::from_str(&raw)
+                .map_err(|e| format!("parse '{}': {e}", fishing_catalog_path.display()))?;
+            fishing_catalog_json = Some(raw);
+        }
+
         let loaded = (
             world_topology_json.is_some(),
             combat_knowledge_json.is_some(),
@@ -241,6 +251,7 @@ impl MaelstromDataServer {
             || loaded.1
             || quest_anchors_json.is_some()
             || activity_catalog_json.is_some()
+            || fishing_catalog_json.is_some()
         {
             let _ = self.categorized.publish_knowledge(KnowledgeDomainState {
                 game_id: game_id.to_string(),
@@ -249,6 +260,7 @@ impl MaelstromDataServer {
                 combat_knowledge_json,
                 quest_anchors_json,
                 activity_catalog_json,
+                fishing_catalog_json,
                 anchor_count,
                 ..Default::default()
             });

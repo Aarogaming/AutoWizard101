@@ -167,6 +167,59 @@ impl FishingSpell {
     }
 }
 
+/// Externalizable W101 fishing spell & lure catalog (`games/w101/fishing_catalog.json`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FishingCatalogPack {
+    pub schema_version: u32,
+    pub workspace_id: String,
+    pub spells: alloc::vec::Vec<FishingSpell>,
+}
+
+impl FishingCatalogPack {
+    /// Builds the canonical W101 fishing spell catalog across all 7 schools.
+    pub fn w101_default() -> Self {
+        let schools = [
+            FishSchool::Fire,
+            FishSchool::Ice,
+            FishSchool::Storm,
+            FishSchool::Myth,
+            FishSchool::Life,
+            FishSchool::Death,
+            FishSchool::Balance,
+        ];
+        let mut spells = alloc::vec::Vec::with_capacity(schools.len() * 4 + 3);
+        let mut slot = 0usize;
+        for s in schools {
+            spells.push(FishingSpell::minor_lure(slot, s));
+            slot += 1;
+            spells.push(FishingSpell::regular_lure(slot, s));
+            slot += 1;
+            spells.push(FishingSpell::mega_lure(slot, s));
+            slot += 1;
+            spells.push(FishingSpell::winnow(slot, s));
+            slot += 1;
+        }
+        spells.push(FishingSpell::reveal_school(slot));
+        spells.push(FishingSpell::new(
+            slot + 1,
+            "Summon Fish",
+            FishingSpellKind::SummonFish,
+            5,
+        ));
+        spells.push(FishingSpell::new(
+            slot + 2,
+            "Banish Sentinels",
+            FishingSpellKind::BanishSentinels,
+            8,
+        ));
+        Self {
+            schema_version: 1,
+            workspace_id: String::from("w101"),
+            spells,
+        }
+    }
+}
+
 /// 3D Spatial Vector for pond surfaces, fish coordinates, and cast targets.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Vector3D {
