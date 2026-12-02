@@ -1,8 +1,9 @@
 //! Differential parity: Rust `skeleton_autofill` against the Python oracle
-//! (`tools/skeleton_autofill.py`) on a seeded corpus (PROP-AUTOFILL-RUST-01).
+//! (`tools/skeleton_autofill.py`, removed 2026-12-02) on a seeded corpus (PROP-AUTOFILL-RUST-01).
 //!
-//! `fixtures/autofill-python-oracle.jsonl` (regenerate with
-//! `python tools/make_autofill_parity_corpus.py`) holds 100 seeded synthetic traces (keys, mouse,
+//! `fixtures/autofill-python-oracle.jsonl` is a frozen recording: the Python tool and its
+//! generator `tools/make_autofill_parity_corpus.py` were removed after this test passed (both are
+//! in commit `3b30bd19`). It holds 100 seeded synthetic traces (keys, mouse,
 //! intents, prompts, poses, entities, sensors, deck IDs and a few schema violations), each with
 //! the `min_occurrences` used, whether `KNOWLEDGE` was supplied, and the Python output or error.
 //! The test runs the Rust builder on the same input and compares the whole patch as JSON.
@@ -63,7 +64,7 @@ fn canonicalize_python(mut patch: Value) -> Value {
 
 const CORPUS: &str = include_str!("fixtures/autofill-python-oracle.jsonl");
 
-/// Same snapshot as `KNOWLEDGE` in `tools/make_autofill_parity_corpus.py`.
+/// Knowledge snapshot the recorded cases with `withKnowledge` were generated with.
 const KNOWLEDGE: &str = r#"{"entities":[{"entityId":"mc.creeper","displayName":"Creeper","kind":"enemy"},{"entityId":"mc.pig","displayName":"Pig","kind":"passive"},{"entityId":"mc.zombie","displayName":"Zombie","kind":"enemy"}],"relationships":[{"subjectEntityId":"mc.creeper","typeId":"effective_against","objectEntityId":"tool.diamond_sword"},{"subjectEntityId":"mc.creeper","typeId":"drops","objectEntityId":"item.gunpowder"},{"subjectEntityId":"mc.zombie","typeId":"drops","objectEntityId":"item.flesh"}]}"#;
 
 fn diff(path: &str, a: &Value, b: &Value, out: &mut Vec<String>) {

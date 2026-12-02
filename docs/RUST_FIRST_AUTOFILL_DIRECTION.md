@@ -24,7 +24,7 @@ Do not describe Maelstrom as "already Rust-only deployed." Describe it as **Rust
 
 ## 3. What the Python autofill tool contributed
 
-`tools/skeleton_autofill.py` (commit `29096ddc`) is stdlib-only and additive; it edits no manifest and adds no dependency. It is now a **reference oracle**, not the canonical implementation.
+`tools/skeleton_autofill.py` (commit `29096ddc`) is stdlib-only and additive; it edits no manifest and adds no dependency. It was a **reference oracle**, not the canonical implementation, and was removed on 2026-12-02 once `crates/maelstrom-core/tests/autofill_python_parity.rs` recorded field-level parity.
 
 Most of its behavior already exists in Rust:
 
@@ -61,7 +61,7 @@ Its genuinely new pieces are:
 
 8. **Do not add a hash crate for parity.** No `sha2` dependency is present in the workspace. Omit the source hash from the canonical Rust patch or mark exact Python hash parity as an explicit open item.
 
-9. **Keep Python tools as test oracles.** `tools/skeleton_autofill.py`, `tools/game_knowledge_index.py`, `tools/game_knowledge_db.py` and `tools/game_knowledge_query.py` remain useful for schema/behavior comparison until the Rust module and DB→index builder pass parity fixtures.
+9. **Keep Python tools as test oracles.** (`tools/skeleton_autofill.py` met this condition and was removed 2026-12-02.) `tools/game_knowledge_index.py`, `tools/game_knowledge_db.py` and `tools/game_knowledge_query.py` remain useful for schema/behavior comparison until the Rust module and DB→index builder pass parity fixtures.
 
 ## 5. Drift resolution status
 

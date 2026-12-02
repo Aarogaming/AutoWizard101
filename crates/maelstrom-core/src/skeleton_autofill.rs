@@ -7,7 +7,7 @@
 //! Consumes either:
 //! 1. Native [`GenericDemonstrationTrace`] + [`SkeletonAutofillMeta`],
 //! 2. Synchronized JSONL session lines (`PROP-DEMO-TRACE-BRIDGE-01`), or
-//! 3. The `schemaVersion = 1` JSON trace envelope from `tools/skeleton_autofill.py`.
+//! 3. The `schemaVersion = 1` JSON trace envelope of the retired Python tool (removed 2026-12-02; its outputs are recorded in `tests/fixtures/autofill-python-oracle.jsonl`).
 //!
 //! Emits strictly `Candidate`-status [`SkeletonAutofillPatch`] payloads and stages proposed
 //! workspace artifacts in memory as a FIPS 180-4 SHA-256 [`CandidatePatchSet`]
@@ -236,7 +236,7 @@ pub struct AutofillKnowledgeReport {
     pub unbound: Vec<UnboundKnowledgeEntity>,
 }
 
-/// Complete Candidate-only autofill output matching `tools/skeleton_autofill.py` schema v1.
+/// Complete Candidate-only autofill output in the schema v1 of the retired Python tool.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkeletonAutofillPatch {
@@ -776,7 +776,7 @@ pub fn parse_knowledge_snapshot_value(
     ))
 }
 
-/// Parses a `schemaVersion = 1` JSON trace object (matching `tools/skeleton_autofill.py`) into
+/// Parses a `schemaVersion = 1` JSON trace object (the retired Python tool's envelope) into
 /// `(`[`GenericDemonstrationTrace`]`, `[`SkeletonAutofillMeta`]`, source_sha256_prefix)`.
 pub fn parse_trace_envelope_value(
     root: &Value,

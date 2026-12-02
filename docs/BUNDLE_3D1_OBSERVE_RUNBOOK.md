@@ -58,4 +58,4 @@ Drop or paste the generated **redacted** artifacts into the conversation (never 
 2. The `adapter-pin-fingerprint` SHA-256 output (for `games/minecraft/manifest.json`).
 3. The `.audit.jsonl` / `shadow-record` summary or any `Unknown` / sensor-miss screenshots.
 
-Once those receipts are reviewed and any DPI/HDR/timing deltas are patched offline, **Stage `R1`** (retiring `tools/maelstrom_mcp_server.py` and freezing `tools/skeleton_autofill.py`) can be executed cleanly.
+Once those receipts are reviewed and any DPI/HDR/timing deltas are patched offline, **Stage `R1`** (retiring `tools/maelstrom_mcp_server.py`; `tools/skeleton_autofill.py` was already removed on 2026-12-02) can be executed cleanly.

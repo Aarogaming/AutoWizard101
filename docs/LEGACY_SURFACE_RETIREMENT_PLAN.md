@@ -10,7 +10,7 @@
 | Surface | Files | Size | Canonical Rust Replacement | Current Parity & Blocker |
 | --- | --- | ---: | --- | --- |
 | **Python MCP Server** | `tools/maelstrom_mcp_server.py` | 1,632 lines | `crates/maelstrom-platform/src/mcp_host.rs` (**44** `rmcp` tools, `McpToolPrivilege` + `PermissionPolicy`) | Exceeds legacy parity (`44` vs `31`). Blocked only on 1 live `Observe` session smoke-check (`Bundle 3D-1`). |
-| **Python Autofill Worker** | `tools/skeleton_autofill.py` | 452 lines | `crates/maelstrom-core/src/skeleton_autofill.rs` (`--autofill-skeleton`, pipe + MCP) | Feature-complete parity + `CandidatePatchSet` staging. Kept as offline parity oracle until `Bundle 3D-1`. |
+| **Python Autofill Worker** | `tools/skeleton_autofill.py` | 452 lines | `crates/maelstrom-core/src/skeleton_autofill.rs` (`--autofill-skeleton`, pipe + MCP) | **Removed 2026-12-02** (owner decision, ahead of Stage R1): field-level parity recorded in `crates/maelstrom-core/tests/autofill_python_parity.rs`. |
 | **C# Named-Pipe Host** | `ProjectMaelstrom/ProjectMaelstrom/Utilities/JobDeckHost.cs` | 1,374 lines | `crates/maelstrom-platform/src/deck_pipe_server.rs` (`RustJobDeckHost`, **94** commands, 4-byte LE framing) | Exceeds 50-command parity. Blocked on live `Observe` + bounded `Play` soak (`Bundle 3D-1/3D-2`). |
 | **C# WinForms UI & Tray** | `MaelstromHomeForm.cs` (442), `MaelstromTrayHost.cs` (294), `Program.cs` (73), `MaelstromCli.cs` (953) | 1,762 lines | `crates/maelstrom-ide` (`StudioShellState`, `Win32TrayIcon`, `TrayHostController`, `maelstrom-runner`) | Offline E2E complete. Blocked on live W101 Gap 4 + Minecraft `Bundle 3D-2` soak. |
 | **C# Installer (`MaelstromSetup.exe`)** | `Installer/` (`InstallEngine.cs`, `SetupForm.cs`, `Installer.csproj`, etc.) + `scripts/build_installer.ps1` | ~38 KB | `crates/maelstrom-platform/src/rust_installer.rs` + `scripts/build_desktop_rust.ps1` | Offline install/uninstall verified. Blocked on first live per-user Rust bundle smoke test (`Bundle 3D-2`). |
@@ -23,7 +23,7 @@
 No shipped surface is deleted before its Rust replacement passes the corresponding live gate.
 
 ### Stage R0 — Freeze & Deprecate *(Available Immediately, Zero Live Risk)*
-- **Policy:** Feature-freeze `tools/maelstrom_mcp_server.py`, `tools/skeleton_autofill.py`, `JobDeckHost.cs`, `MaelstromHomeForm.cs`, and `Installer/`. Only bug/security fixes or parity-test updates are allowed.
+- **Policy:** Feature-freeze `tools/maelstrom_mcp_server.py`, `JobDeckHost.cs`, `MaelstromHomeForm.cs`, and `Installer/`. Only bug/security fixes or parity-test updates are allowed.
 - **Signals:** Keep `docs/RUST_MIGRATION_PROGRESS.md` and `docs/coordination/PROPOSED_CHANGES.md` explicitly marking C#/Python hosts as transitional.
 - **Gate:** `python tools/local_gate.py --head --full` stays green with zero new dual-host drift.
 
@@ -32,7 +32,7 @@ No shipped surface is deleted before its Rust replacement passes the correspondi
 - **Actions:**
   1. Switch MCP launch documentation/configs from `tools/maelstrom_mcp_server.py` to native `rmcp` (`maelstrom-runner --serve-mcp`).
   2. Archive/remove `tools/maelstrom_mcp_server.py` and migrate any remaining Python-only contract tests to Rust `mcp_host.rs` tests.
-  3. Freeze `tools/skeleton_autofill.py` as a golden-fixture generator or remove it once `skeleton_autofill.rs` parity fixtures are permanently checked in. (Fixtures checked in 2026-12-02: `crates/maelstrom-core/tests/fixtures/autofill-python-oracle.jsonl`, zero field differences apart from two deliberate Rust changes; see `PROP-AUTOFILL-RUST-01`. Removal is unblocked.)
+  3. Freeze `tools/skeleton_autofill.py` as a golden-fixture generator or remove it once `skeleton_autofill.rs` parity fixtures are permanently checked in. (Fixtures checked in 2026-12-02: `crates/maelstrom-core/tests/fixtures/autofill-python-oracle.jsonl`, zero field differences apart from two deliberate Rust changes; see `PROP-AUTOFILL-RUST-01`. Removed 2026-12-02 together with its test and the corpus generator.)
 - **Retained Python Tools:** Governance and offline analysis scripts (`tools/local_gate.py`, `tools/check_glassbox.py`, `tools/check_project_board.py`, `tools/check_response_format.py`, `tools/replay_scorecard.py`, `tools/adapter_manifest.py`) remain — they are tooling, not runtime hosts.
 
 ### Stage R2 — Switch Packaging & Retire `MaelstromSetup.exe` *(After `Bundle 3D-2` Live Bounded `Play`)*
