@@ -77,6 +77,7 @@ OPTIONS:
     --autofill-skeleton --trace <PATH> [--knowledge <PATH>] [--knowledge-db <PATH>] [--min-occurrences <N>] --output <PATH>
                                Generate Candidate-only skeleton patch JSON from a demo trace (never edits manifest).
     --onboard --slug <ID> [--hwnd <H>] [--process <NAME>] [--mode Observe|Play] [--profile dry_run|guarded_impl|promotion_wave] [--record <PATH>] [--games-dir <DIR>] [--data-dir <DIR>]
+    --qualify-pack [--slug <ID|all>] [--live-observe] [--hwnd <H>] [--process <NAME>] [--games-dir <DIR>] [--data-dir <DIR>] [--out <DIR>]
                                Execute self-contained AttachPacket onboarding chain with cleanup verification.
     --mpck <inspect|verify|diff|replay|admit|pack|convert-si> ...
                                Report-first Maelstrom Pack Cartridge (.mpck) inspector, verifier, compiler & .si v3 converter.
@@ -360,6 +361,83 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let stop_resp = host.handle_command(r#"{"command":"onboard-stop"}"#, 2);
         println!("{stop_resp}");
         if start_resp.contains(r#""ok":false"#) || stop_resp.contains(r#""ok":false"#) {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    if args.iter().any(|a| a == "--qualify-pack") {
+        let get_flag = |flag: &str| -> Option<String> {
+            args.iter()
+                .position(|a| a == flag)
+                .and_then(|i| args.get(i + 1))
+                .cloned()
+        };
+        let slug_arg = get_flag("--slug").unwrap_or_else(|| "all".to_string());
+        let live_observe = args.iter().any(|a| a == "--live-observe");
+        let hwnd = match get_flag("--hwnd") {
+            Some(s) => match s.parse::<u64>() {
+                Ok(h) if h > 0 => Some(h),
+                _ => {
+                    eprintln!("ERROR: --hwnd must be a positive integer");
+                    std::process::exit(2);
+                }
+            },
+            None => None,
+        };
+        let proc_name = get_flag("--process");
+        let games_dir = get_flag("--games-dir")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                let d = std::path::PathBuf::from("games");
+                d.is_dir().then_some(d)
+            });
+        let data_dir = get_flag("--data-dir")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("maelstrom-qualify-session"));
+        let out_dir = get_flag("--out").map(std::path::PathBuf::from);
+
+        let slugs: Vec<String> = if slug_arg == "all" {
+            let Some(ref gd) = games_dir else {
+                eprintln!("ERROR: --games-dir or local ./games directory required for --slug all");
+                std::process::exit(2);
+            };
+            maelstrom_platform::deck_pipe_server::discover_local_workspaces(gd)
+        } else {
+            vec![slug_arg]
+        };
+
+        let mut host = maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(
+            &data_dir, games_dir, None, 0,
+        )?;
+        let mut results = Vec::new();
+        let mut all_ok = true;
+        for slug in &slugs {
+            let raw = host.qualify_pack(
+                slug,
+                live_observe,
+                hwnd,
+                proc_name.as_deref(),
+                out_dir.as_deref(),
+                0,
+            );
+            let parsed: serde_json::Value = serde_json::from_str(&raw)
+                .unwrap_or_else(|_| serde_json::json!({ "ok": false, "raw": raw }));
+            if !parsed.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+                all_ok = false;
+            }
+            results.push(parsed);
+        }
+        let summary = serde_json::json!({
+            "ok": all_ok,
+            "live_observe": live_observe,
+            "workspaces": results,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&summary).unwrap_or_else(|_| summary.to_string())
+        );
+        if !all_ok {
             std::process::exit(1);
         }
         return Ok(());
@@ -902,7 +980,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(feature = "w101-builtin")]
 fn run_legacy_w101_cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
-
     let mut target_title = "WizardGraphicalClient".to_string();
     let mut mode = OperatingMode::Normal;
     let mut dry_run = false;

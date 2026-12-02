@@ -559,6 +559,21 @@ impl StudioShellState {
         Ok(resp)
     }
 
+    /// Runs the host's one-shot `"qualify-pack"` pipeline over the named pipe in `Observe` mode.
+    pub fn qualify_pack_over_pipe(
+        &mut self,
+        pipe_name: &str,
+        slug: &str,
+        live_observe: bool,
+    ) -> Result<String, String> {
+        let req = format!(
+            r#"{{"command":"qualify-pack","slug":"{slug}","live_observe":{live_observe}}}"#
+        );
+        let resp = Self::send_pipe_command(pipe_name, &req)?;
+        self.last_pipe_response = Some(resp.clone());
+        Ok(resp)
+    }
+
     pub fn apply_preset(&mut self, preset: WorkloadPreset) {
         self.preset = preset;
         let (lat, det, nov) = preset.defaults();
@@ -933,6 +948,12 @@ impl StudioShellState {
                         self.onboarding.sync_from_report(&rep);
                     }
                 }
+            }
+            if ui.button("Qualify Pack (Observe)").clicked() {
+                let slug = self.active_workspace.as_deref().unwrap_or("w101");
+                self.dispatch_pipe_action(&format!(
+                    r#"{{"command":"qualify-pack","slug":"{slug}","live_observe":false}}"#
+                ));
             }
             if ui.button("Acquire Lease").clicked() {
                 self.dispatch_pipe_action(
@@ -1676,6 +1697,60 @@ mod tests {
         assert!(body.contains(r#""loaded_fishing_catalog":true"#));
         assert!(body.contains(r#""loaded_pet_and_chest_catalog":true"#));
         assert!(body.contains(r#""loaded_gardening_and_bazaar_catalog":true"#));
+        handle.join().unwrap().expect("server ok");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn studio_shell_qualifies_w101_pack_over_named_pipe() {
+        use maelstrom_platform::deck_pipe_server::{
+            serve_single_named_pipe_request, RustJobDeckHost,
+        };
+        use std::thread;
+
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo root");
+        let games_dir = repo_root.join("games");
+
+        let tmp =
+            std::env::temp_dir().join(format!("maelstrom-ide-qualify-pipe-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let pipe = format!(r"\\.\pipe\maelstrom-ide-qp-{}", std::process::id());
+        let server_pipe = pipe.clone();
+        let server_dir = tmp.clone();
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let handle = thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || {
+                let mut host = RustJobDeckHost::open(&server_dir, Some(games_dir), None, 10)
+                    .expect("open host");
+                let _ = ready_tx.send(());
+                serve_single_named_pipe_request(&server_pipe, |req| host.handle_command(req, 13))
+            })
+            .expect("spawn server");
+        ready_rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("qp pipe server ready");
+
+        let mut shell = StudioShellState::default();
+        let mut resp = Err("not connected".to_string());
+        for _ in 0..100 {
+            resp = shell.qualify_pack_over_pipe(&pipe, "w101", false);
+            if resp.is_ok() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let body = resp.expect("qualify pack response");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&body).expect("parse qualify pack response");
+        assert_eq!(parsed["ok"], serde_json::Value::Bool(true), "body={body}");
+        assert_eq!(parsed["slug"], serde_json::json!("w101"), "body={body}");
+        assert!(body.contains(r#""mpck-inspect-routines""#), "body={body}");
         handle.join().unwrap().expect("server ok");
         let _ = std::fs::remove_dir_all(&tmp);
     }

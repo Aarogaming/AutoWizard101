@@ -212,21 +212,29 @@ pub struct HudRoiSpec {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct HudCalibEntry {
-    anchor: String,
-    dx: f64,
-    dy: f64,
-    dw: f64,
-    dh: f64,
-    #[serde(default)]
-    scale_mode: String,
-    #[serde(default = "default_reference_width")]
-    reference_width: u32,
-    #[serde(default = "default_reference_height")]
-    reference_height: u32,
-    #[serde(default)]
-    ui_scale: Option<u32>,
+#[serde(untagged)]
+enum HudCalibEntry {
+    Anchored {
+        anchor: String,
+        dx: f64,
+        dy: f64,
+        dw: f64,
+        dh: f64,
+        #[serde(default, rename = "scaleMode")]
+        scale_mode: String,
+        #[serde(default = "default_reference_width", rename = "referenceWidth")]
+        reference_width: u32,
+        #[serde(default = "default_reference_height", rename = "referenceHeight")]
+        reference_height: u32,
+        #[serde(default, rename = "uiScale")]
+        ui_scale: Option<u32>,
+    },
+    Normalized {
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -357,20 +365,62 @@ pub fn parse_hud_calib_rois(
     }
     let mut out = BTreeMap::new();
     for (key, entry) in doc.hud {
-        let spec = HudRoiSpec {
-            anchor: entry.anchor,
-            dx: entry.dx,
-            dy: entry.dy,
-            dw: entry.dw,
-            dh: entry.dh,
-            scale_mode: if entry.scale_mode.is_empty() {
-                "proportional".to_string()
-            } else {
-                entry.scale_mode
+        let spec = match entry {
+            HudCalibEntry::Anchored {
+                anchor,
+                dx,
+                dy,
+                dw,
+                dh,
+                scale_mode,
+                reference_width,
+                reference_height,
+                ui_scale,
+            } => HudRoiSpec {
+                anchor,
+                dx,
+                dy,
+                dw,
+                dh,
+                scale_mode: if scale_mode.is_empty() {
+                    "proportional".to_string()
+                } else {
+                    scale_mode
+                },
+                reference_width,
+                reference_height,
+                ui_scale,
             },
-            reference_width: entry.reference_width,
-            reference_height: entry.reference_height,
-            ui_scale: entry.ui_scale,
+            HudCalibEntry::Normalized {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                if ![x, y, width, height].iter().all(|v| v.is_finite())
+                    || x < 0.0
+                    || y < 0.0
+                    || width <= 0.0
+                    || height <= 0.0
+                    || x + width > 1.0001
+                    || y + height > 1.0001
+                {
+                    return Err(format!(
+                        "ROI '{key}': normalized coordinates must be finite and within [0, 1]"
+                    ));
+                }
+                HudRoiSpec {
+                    anchor: "top-left".to_string(),
+                    dx: x * frame_w as f64,
+                    dy: y * frame_h as f64,
+                    dw: width * frame_w as f64,
+                    dh: height * frame_h as f64,
+                    scale_mode: "proportional".to_string(),
+                    reference_width: frame_w,
+                    reference_height: frame_h,
+                    ui_scale: None,
+                }
+            }
         };
         let roi = resolve_hud_roi(&spec, frame_w, frame_h, explicit_ui_scale)
             .map_err(|e| format!("ROI '{key}': {e}"))?;
@@ -516,7 +566,9 @@ impl FoveatedSensorSupervisor {
                                     let mon = self
                                         .hysteresis_monitors
                                         .entry(fact_id.clone())
-                                        .or_insert_with(|| HysteresisMonitor::new(self.hysteresis_cfg));
+                                        .or_insert_with(|| {
+                                            HysteresisMonitor::new(self.hysteresis_cfg)
+                                        });
                                     hysteresis_gates
                                         .insert(fact_id.clone(), mon.update(r, now_ms as f64));
                                 }
@@ -536,7 +588,9 @@ impl FoveatedSensorSupervisor {
                                     let mon = self
                                         .hysteresis_monitors
                                         .entry(fact_id.clone())
-                                        .or_insert_with(|| HysteresisMonitor::new(self.hysteresis_cfg));
+                                        .or_insert_with(|| {
+                                            HysteresisMonitor::new(self.hysteresis_cfg)
+                                        });
                                     let tripped = mon.update(ratio, now_ms as f64);
                                     hysteresis_gates.insert(fact_id.clone(), tripped);
                                     let fv = SensorFactValue::Ratio(ratio);
@@ -847,7 +901,10 @@ mod tests {
         // Tick 1 (t=100ms): cold start -> reads both sensors, full health (1.0), template matched.
         let r1 = sup.evaluate_tick(&manifest, &rois, &frame, w, h, 100);
         assert_eq!(r1.roi_reads, 2);
-        assert_eq!(r1.readings["vital.health_ratio"], SensorFactValue::Ratio(1.0));
+        assert_eq!(
+            r1.readings["vital.health_ratio"],
+            SensorFactValue::Ratio(1.0)
+        );
         assert!(matches!(
             r1.readings["hud.chest_icon"],
             SensorFactValue::Matched { matched: true, .. }
@@ -874,7 +931,10 @@ mod tests {
         }
         let r5 = sup.evaluate_tick(&manifest, &rois, &frame, w, h, 248);
         assert!(r5.active_sectors > 0 && r5.active_sectors < 256);
-        assert_eq!(r5.readings["vital.health_ratio"], SensorFactValue::Ratio(0.0));
+        assert_eq!(
+            r5.readings["vital.health_ratio"],
+            SensorFactValue::Ratio(0.0)
+        );
         assert_eq!(r5.hysteresis_gates["vital.health_ratio"], true);
     }
 
@@ -890,8 +950,8 @@ mod tests {
                 fp16_frame[idx + 6..idx + 8].copy_from_slice(&0x3C00u16.to_le_bytes());
             }
         }
-        let bgra = crate::win_edge_guards::tonemap_fp16_scrgb_to_bgra8(&fp16_frame)
-            .expect("tonemap fp16");
+        let bgra =
+            crate::win_edge_guards::tonemap_fp16_scrgb_to_bgra8(&fp16_frame).expect("tonemap fp16");
         let roi = SensorRoiRect {
             x: 0,
             y: 0,

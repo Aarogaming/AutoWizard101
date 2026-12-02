@@ -21,6 +21,16 @@
 
 ## 2. Step-by-Step `Observe`-Only Commands (~2 Minutes)
 
+### Quick 1-Command Path (Recommended)
+Run all offline pack/knowledge/`.mpck`/sensor/cleanup checks across every workspace in one shot:
+```powershell
+.\target\release\maelstrom-runner.exe --qualify-pack --slug all --out logs\qualify
+```
+Then, on `WinSta0\Default` with the target game window running, pass `--live-observe` (and `--hwnd <HWND>` if targeting a specific window) to execute `adapter-select`, knowledge load, `.mpck` verify, `onboard-start`, `evaluate-sensors`, `preflight-window` (UIPI/DPI/HDR), `capture-open`/`capture-frame-meta`, `onboard-stop`, and `cleanup-verify` and emit `logs\qualify\qualification_receipt_<slug>.json`:
+```powershell
+.\target\release\maelstrom-runner.exe --qualify-pack --slug w101 --live-observe --hwnd <HWND> --out logs\qualify
+```
+
 ### Step A — Enumerate & Preflight Target Window (Zero Input)
 Start `maelstrom-runner` in `Observe`-only named-pipe mode in terminal 1 (or use its CLI subcommands directly):
 ```powershell

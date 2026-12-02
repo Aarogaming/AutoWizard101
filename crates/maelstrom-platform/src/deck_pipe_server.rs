@@ -306,6 +306,186 @@ impl RustJobDeckHost {
         })
     }
 
+    /// Runs the full offline/live-observe qualification sequence for a game workspace (`slug`)
+    /// through `RustJobDeckHost`'s canonical pipe commands, returning a JSON qualification receipt.
+    pub fn qualify_pack(
+        &mut self,
+        slug: &str,
+        live_observe: bool,
+        hwnd: Option<u64>,
+        process_name: Option<&str>,
+        out_dir: Option<&Path>,
+        now_ms: u64,
+    ) -> String {
+        let Some(games_dir) = self.mcp.games_dir().map(|p| p.to_path_buf()) else {
+            return serde_json::json!({ "ok": false, "error": "games_dir not bound" }).to_string();
+        };
+        let ws_dir = games_dir.join(slug);
+        if !ws_dir.is_dir() {
+            return serde_json::json!({
+                "ok": false,
+                "error": format!("workspace '{}' not found in {}", slug, games_dir.display())
+            })
+            .to_string();
+        }
+
+        let mpck_out = out_dir
+            .unwrap_or(&self.data_root)
+            .join(format!("{slug}.qualify.mpck"));
+        let mut steps = Vec::<serde_json::Value>::new();
+        let run_step = |host: &mut Self,
+                        steps: &mut Vec<serde_json::Value>,
+                        name: &str,
+                        req: serde_json::Value|
+         -> bool {
+            let raw = host.handle_command(&req.to_string(), now_ms);
+            let parsed: serde_json::Value = serde_json::from_str(&raw)
+                .unwrap_or_else(|_| serde_json::json!({ "ok": false, "raw": raw }));
+            let ok = parsed.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+            steps.push(serde_json::json!({
+                "step": name,
+                "ok": ok,
+                "skipped": false,
+                "detail": parsed,
+            }));
+            ok
+        };
+
+        run_step(
+            self,
+            &mut steps,
+            "adapter-select",
+            serde_json::json!({ "command": "adapter-select", "slug": slug }),
+        );
+        run_step(
+            self,
+            &mut steps,
+            "data-load-workspace-knowledge",
+            serde_json::json!({
+                "command": "data-load-workspace-knowledge",
+                "game_id": slug,
+                "workspace_dir": ws_dir.to_string_lossy(),
+            }),
+        );
+        let packed_ok = run_step(
+            self,
+            &mut steps,
+            "mpck-pack-workspace",
+            serde_json::json!({
+                "command": "mpck-pack-workspace",
+                "slug": slug,
+                "output_path": mpck_out.to_string_lossy(),
+            }),
+        );
+        if packed_ok {
+            run_step(
+                self,
+                &mut steps,
+                "mpck-inspect-routines",
+                serde_json::json!({
+                    "command": "mpck-inspect-routines",
+                    "mpck_path": mpck_out.to_string_lossy(),
+                }),
+            );
+        }
+        run_step(
+            self,
+            &mut steps,
+            "onboard-start",
+            serde_json::json!({
+                "command": "onboard-start",
+                "slug": slug,
+                "hwnd": hwnd,
+                "process_name": process_name,
+                "mode": "Observe",
+                "profile": "dry_run",
+            }),
+        );
+        if live_observe {
+            let mut preflight_req = serde_json::json!({
+                "command": "preflight-window",
+                "slug": slug,
+            });
+            if let Some(h) = hwnd {
+                preflight_req["hwnd"] = serde_json::json!(h);
+            }
+            run_step(self, &mut steps, "preflight-window", preflight_req);
+            if let Some(h) = hwnd {
+                run_step(
+                    self,
+                    &mut steps,
+                    "capture-open",
+                    serde_json::json!({ "command": "capture-open", "hwnd": h }),
+                );
+                run_step(
+                    self,
+                    &mut steps,
+                    "capture-frame-meta",
+                    serde_json::json!({ "command": "capture-frame-meta" }),
+                );
+                run_step(
+                    self,
+                    &mut steps,
+                    "evaluate-sensors",
+                    serde_json::json!({ "command": "evaluate-sensors", "slug": slug }),
+                );
+                let _ = self.handle_command(r#"{"command":"capture-close"}"#, now_ms);
+            }
+        } else {
+            steps.push(serde_json::json!({
+                "step": "live-observe-preflight",
+                "ok": true,
+                "skipped": true,
+                "detail": "offline dry-run (pass --live-observe on WinSta0\\Default with target window for preflight-window, capture-open, and evaluate-sensors)",
+            }));
+        }
+
+        run_step(
+            self,
+            &mut steps,
+            "onboard-stop",
+            serde_json::json!({ "command": "onboard-stop" }),
+        );
+        run_step(
+            self,
+            &mut steps,
+            "cleanup-verify",
+            serde_json::json!({ "command": "cleanup-verify" }),
+        );
+
+        if out_dir.is_none() {
+            let _ = std::fs::remove_file(&mpck_out);
+        }
+
+        let passed_steps = steps
+            .iter()
+            .filter(|s| s.get("ok").and_then(|v| v.as_bool()).unwrap_or(false))
+            .count();
+        let total_steps = steps.len();
+        let all_ok = passed_steps == total_steps;
+        let receipt = serde_json::json!({
+            "ok": all_ok,
+            "slug": slug,
+            "mode": "Observe",
+            "live_observe": live_observe,
+            "passed_steps": passed_steps,
+            "total_steps": total_steps,
+            "next_live_command": format!(
+                ".\\target\\release\\maelstrom-runner.exe --qualify-pack --slug {slug} --live-observe"
+            ),
+            "steps": steps,
+        });
+        let receipt_str = receipt.to_string();
+        if let Some(dir) = out_dir {
+            let _ = std::fs::create_dir_all(dir);
+            let _ = std::fs::write(
+                dir.join(format!("qualification_receipt_{slug}.json")),
+                serde_json::to_string_pretty(&receipt).unwrap_or_else(|_| receipt_str.clone()),
+            );
+        }
+        receipt_str
+    }
+
     fn switch_target(&mut self, hwnd: Option<u64>) {
         if hwnd.is_some() && self.connected_hwnd == hwnd {
             return;
@@ -472,6 +652,7 @@ impl RustJobDeckHost {
                     "mpck-inspect-routines",
                     "data-load-workspace-knowledge",
                     "data-knowledge-summary",
+                    "qualify-pack",
                     "mpck-invoke-wasm",
                 ];
                 serde_json::json!({
@@ -1169,24 +1350,23 @@ impl RustJobDeckHost {
                     .and_then(|v| v.as_str())
                     .or(self.selected_workspace.as_deref())
                     .unwrap_or("");
-                let manifest = if let Some(raw) =
-                    parsed.get("manifest_json").and_then(|v| v.as_str())
-                {
-                    match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
+                let manifest =
+                    if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+                        match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
                         Ok(m) => m,
                         Err(e) => {
                             return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
                                 .to_string()
                         }
                     }
-                } else {
-                    match self.mcp.read_workspace_manifest(slug) {
-                        Ok(m) => m,
-                        Err(e) => {
-                            return serde_json::json!({ "ok": false, "error": e }).to_string()
+                    } else {
+                        match self.mcp.read_workspace_manifest(slug) {
+                            Ok(m) => m,
+                            Err(e) => {
+                                return serde_json::json!({ "ok": false, "error": e }).to_string()
+                            }
                         }
-                    }
-                };
+                    };
                 if let Err(e) = manifest.validate_live_qualification_ready() {
                     return serde_json::json!({ "ok": false, "error": e }).to_string();
                 }
@@ -1773,24 +1953,23 @@ impl RustJobDeckHost {
                     .and_then(|v| v.as_str())
                     .or(self.selected_workspace.as_deref())
                     .unwrap_or("");
-                let manifest = if let Some(raw) =
-                    parsed.get("manifest_json").and_then(|v| v.as_str())
-                {
-                    match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
+                let manifest =
+                    if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+                        match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
                         Ok(m) => m,
                         Err(e) => {
                             return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
                                 .to_string()
                         }
                     }
-                } else {
-                    match self.mcp.read_workspace_manifest(slug) {
-                        Ok(m) => m,
-                        Err(e) => {
-                            return serde_json::json!({ "ok": false, "error": e }).to_string()
+                    } else {
+                        match self.mcp.read_workspace_manifest(slug) {
+                            Ok(m) => m,
+                            Err(e) => {
+                                return serde_json::json!({ "ok": false, "error": e }).to_string()
+                            }
                         }
-                    }
-                };
+                    };
                 let actions: Vec<String> = parsed
                     .get("actions")
                     .and_then(|v| v.as_array())
@@ -3071,6 +3250,40 @@ impl RustJobDeckHost {
                 }
             }
             "data-knowledge-summary" => self.knowledge_summary_json().to_string(),
+            "qualify-pack" => {
+                let slug = parsed
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .or(self.selected_workspace.as_deref())
+                    .unwrap_or("")
+                    .to_string();
+                if slug.trim().is_empty() {
+                    serde_json::json!({ "ok": false, "error": "slug required" }).to_string()
+                } else {
+                    let live_observe = parsed
+                        .get("live_observe")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let hwnd = parsed.get("hwnd").and_then(|v| v.as_u64());
+                    let process_name = parsed
+                        .get("process_name")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                    let out_dir = parsed
+                        .get("out_dir")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .map(std::path::PathBuf::from);
+                    self.qualify_pack(
+                        &slug,
+                        live_observe,
+                        hwnd,
+                        process_name.as_deref(),
+                        out_dir.as_deref(),
+                        now_ms,
+                    )
+                }
+            }
             "mpck-invoke-wasm" => {
                 let mpck_path = parsed
                     .get("mpck_path")
