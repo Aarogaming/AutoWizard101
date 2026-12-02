@@ -4,8 +4,9 @@
 //! # Safety Invariants (`W101_CLIENT_SIDE_EXCEPTION_20261110.md` & `AGENTS.md`)
 //! 1. Single Input Ownership: Actuation may require an active, unexpired `InputLeaseToken`.
 //! 2. Latch Tracking: All physical `KeyDown` and `MouseDown` inputs are tracked in memory.
-//! 3. Guaranteed Cleanup: `release_all_held()` emits matching `KeyUp`/`MouseUp` events for every
-//!    active input latch, ensuring no stuck keys across pauses, mode transitions, or process exits.
+//! 3. Cleanup: `release_all_held()` emits a matching `KeyUp`/`MouseUp` for every active input
+//!    latch across pauses, mode transitions, or process exits. A release the backend rejects
+//!    stays latched and is returned as an error, so cleanup checks never pass over a stuck input.
 //! 4. Foreground Guarding: Optional foreground window verification immediately halts dispatch
 //!    and triggers emergency cleanup if the client window loses OS focus.
 //! 5. Drop Safety: Dropping an actuator with held keys automatically releases them.
@@ -683,7 +684,10 @@ impl FailSafeInputActuator {
 
     /// Releases all currently tracked keys and mouse buttons by emitting explicit Up messages.
     ///
-    /// Guaranteed to leave the actuator in a clean state (`is_clean() == true`).
+    /// Every held input gets one Up attempt. An input whose Up message failed stays in the held
+    /// set, so `is_clean()` and `verify_cleanup()` keep reporting it, and the call returns `Err`.
+    /// Dropping failed releases would let a key stay held in the OS while every cleanup check
+    /// passed. Returns the number released on success.
     pub fn release_all_held(&self, hwnd: u64) -> Result<usize, PlatformError> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut released_count = 0;
@@ -692,19 +696,36 @@ impl FailSafeInputActuator {
         // 1. Release all held keyboard keys
         let keys: Vec<u32> = state.held_keys.drain().collect();
         for key in keys {
-            let _ = self.backend.post_key_up(hwnd, key);
-            released_count += 1;
+            if self.backend.post_key_up(hwnd, key).is_ok() {
+                released_count += 1;
+            } else {
+                state.held_keys.insert(key);
+            }
         }
 
         // 2. Release all held mouse buttons
         let buttons: Vec<u8> = state.held_mouse_buttons.drain().collect();
         for button in buttons {
-            let _ = self.backend.post_mouse_up(hwnd, button, cursor.0, cursor.1);
-            released_count += 1;
+            if self
+                .backend
+                .post_mouse_up(hwnd, button, cursor.0, cursor.1)
+                .is_ok()
+            {
+                released_count += 1;
+            } else {
+                state.held_mouse_buttons.insert(button);
+            }
         }
 
         state.emergency_releases_count += 1;
-        Ok(released_count)
+        if state.held_keys.is_empty() && state.held_mouse_buttons.is_empty() {
+            Ok(released_count)
+        } else {
+            Err(PlatformError::ActuationFailed(format!(
+                "release failed; still held: keys {:?}, buttons {:?}",
+                state.held_keys, state.held_mouse_buttons
+            )))
+        }
     }
 
     /// Dispatches an input event guarded by an active, unexpired `InputLeaseToken`.
@@ -1111,6 +1132,24 @@ mod tests {
                 y: 300
             }
         );
+    }
+
+    /// A rejected Up message must not be dropped from the latch set: the input may still be held
+    /// in the OS, so cleanup checks have to keep failing until a release succeeds.
+    #[test]
+    fn failed_release_stays_latched_and_fails_cleanup() {
+        let (actuator, mock) = FailSafeInputActuator::new_mock(SafeActuatorConfig::default());
+        actuator
+            .dispatch_event(0x2002, &InputEvent::KeyDown { key_code: 0x57 })
+            .unwrap();
+        mock.set_fail_next(true);
+        assert!(actuator.release_all_held(0x2002).is_err());
+        assert_eq!(actuator.held_keys(), vec![0x57]);
+        assert!(!actuator.is_clean());
+        assert!(actuator.verify_cleanup().is_err());
+
+        assert_eq!(actuator.release_all_held(0x2002).expect("retry"), 1);
+        assert!(actuator.verify_cleanup().is_ok());
     }
 
     #[test]
