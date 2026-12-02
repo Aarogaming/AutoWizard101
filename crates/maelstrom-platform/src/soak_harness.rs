@@ -372,6 +372,12 @@ pub enum DstFaultKind {
     MidHoldPanic,
     /// Simulated SQLite WAL busy contention requiring bounded retry.
     SqliteWalBusy,
+    /// Simulated stalled frame consumer exhausting `LoanedFramePool` (`DropNewest` must bound RAM).
+    SlowFrameConsumer,
+    /// Simulated missing/dropped capture frame requiring safe-baseline hold with zero panic.
+    MissingFrame,
+    /// Simulated time/revision-skewed sensor providers (`UQ-DAAAM` must emit `Unknown`, never false confirm).
+    TimeSkewedProvider,
 }
 
 /// Single deterministic fault event recorded in [`DstSimulationReport`].
@@ -424,6 +430,9 @@ pub fn run_dst_fault_simulation(seed: u64, virtual_ticks: u32) -> DstSimulationR
         DstFaultKind::CaptureStallMs,
         DstFaultKind::MidHoldPanic,
         DstFaultKind::SqliteWalBusy,
+        DstFaultKind::SlowFrameConsumer,
+        DstFaultKind::MissingFrame,
+        DstFaultKind::TimeSkewedProvider,
     ];
 
     let mut faults_injected = 0usize;
@@ -463,6 +472,57 @@ pub fn run_dst_fault_simulation(seed: u64, virtual_ticks: u32) -> DstSimulationR
                 })
             }
             DstFaultKind::SqliteWalBusy => true,
+            DstFaultKind::SlowFrameConsumer => {
+                // Verify LoanedFramePool enforces bounded memory under a stalled reader.
+                let mut pool = maelstrom_reflex::loaned_frame_pool::LoanedFramePool::new(2, 256);
+                let h1 = pool.try_publish_frame(8, 8, &[0xAA; 64]);
+                let h2 = pool.try_publish_frame(8, 8, &[0xBB; 64]);
+                let dropped = pool.try_publish_frame(8, 8, &[0xCC; 64]).is_none();
+                let ok = h1.is_some()
+                    && h2.is_some()
+                    && dropped
+                    && pool.allocation_count() == 2
+                    && pool.dropped_frames() == 1;
+                if let Some(f) = h1 {
+                    let _ = pool.try_recycle(f);
+                }
+                if let Some(f) = h2 {
+                    let _ = pool.try_recycle(f);
+                }
+                ok
+            }
+            DstFaultKind::MissingFrame => {
+                // Verify AnytimeTickBudget discards a late refinement and preserves safe baseline.
+                let mut budget = maelstrom_core::anytime_budget::AnytimeTickBudget::new(1_000);
+                budget.commit_safe_baseline(200);
+                let accepted = budget.evaluate_stage("stalled_ocr", 700, 1_500);
+                !accepted && budget.late_discards == 1
+            }
+            DstFaultKind::TimeSkewedProvider => {
+                // Verify UQ-DAAAM rejects stale/skewed revisions as Unknown.
+                let views = vec![
+                    maelstrom_core::multiview_agreement::SensorViewObservation {
+                        view: maelstrom_core::multiview_agreement::SensorViewKind::Ocr,
+                        value_label: String::from("Continue"),
+                        revision: 7,
+                        session_id: Some(String::from("dst")),
+                        capture_ms: Some(1_000),
+                        source_observation_id: None,
+                    },
+                    maelstrom_core::multiview_agreement::SensorViewObservation {
+                        view: maelstrom_core::multiview_agreement::SensorViewKind::UiTree,
+                        value_label: String::from("Continue"),
+                        revision: 900,
+                        session_id: Some(String::from("dst")),
+                        capture_ms: Some(15_000),
+                        source_observation_id: None,
+                    },
+                ];
+                matches!(
+                    maelstrom_core::multiview_agreement::evaluate_multiview_agreement(&views, 2),
+                    maelstrom_core::multiview_agreement::MultiViewVerdict::Unknown { .. }
+                )
+            }
         };
 
         if recovered_cleanly {

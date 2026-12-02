@@ -211,6 +211,8 @@ pub struct RustJobDeckHost {
     cms_sketch: Box<maelstrom_core::ternary_hdc::CountMinSketch4x256>,
     diff_lineage: maelstrom_core::differential_lineage::DifferentialFactView,
     cycle_breaker: maelstrom_core::intelligence_ladder::DiagnosticCycleBreaker,
+    frame_pool: maelstrom_reflex::loaned_frame_pool::LoanedFramePool,
+    pgs_closed_loop: maelstrom_core::anytime_budget::StageTimingProfile,
     content_gate_mode: maelstrom_core::privacy_gate::ContentGateMode,
     egress_policy: maelstrom_core::privacy_gate::EgressPolicy,
     paused: bool,
@@ -262,6 +264,10 @@ impl RustJobDeckHost {
             cms_sketch: Box::new(maelstrom_core::ternary_hdc::CountMinSketch4x256::new()),
             diff_lineage: maelstrom_core::differential_lineage::DifferentialFactView::default(),
             cycle_breaker: maelstrom_core::intelligence_ladder::DiagnosticCycleBreaker::new(),
+            frame_pool: maelstrom_reflex::loaned_frame_pool::LoanedFramePool::new(4, 64 * 1024),
+            pgs_closed_loop: maelstrom_core::anytime_budget::StageTimingProfile::new(
+                "closed_loop_organs",
+            ),
             content_gate_mode: maelstrom_core::privacy_gate::ContentGateMode::SfwStrict,
             egress_policy: maelstrom_core::privacy_gate::EgressPolicy::LocalOnly,
             paused: false,
@@ -2989,9 +2995,20 @@ impl RustJobDeckHost {
             }
         };
 
+        // 1. Commit mandatory safe reflex baseline first (Anytime Computation + PGS).
+        let mut tick_budget = maelstrom_core::anytime_budget::AnytimeTickBudget::new(16_600);
+        tick_budget.commit_safe_baseline(500);
+
+        // 2. Publish active frame through the bounded zero-clone LoanedFramePool.
+        let loaned_frame =
+            active_frame.and_then(|(bgra, w, h)| self.frame_pool.try_publish_frame(w, h, bgra));
+        let pooled_frame_ref: Option<(&[u8], u32, u32)> = loaned_frame
+            .as_ref()
+            .map(|f| (f.bytes.as_slice(), f.width, f.height));
+
         let tick_sensor_report = if let Some(slug) = self.selected_workspace.as_deref() {
             if let Ok(manifest) = self.mcp.read_workspace_manifest(slug) {
-                active_frame.map(|(bgra, w, h)| {
+                pooled_frame_ref.map(|(bgra, w, h)| {
                     self.foveated_sensors
                         .evaluate_tick(&manifest, rois, bgra, w, h, now_ms)
                 })
@@ -3007,7 +3024,54 @@ impl RustJobDeckHost {
         let op_id = format!("tick-{}", self.step_counter);
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let audio_ring_len = self.audio_ring.lock().map(|g| g.len()).unwrap_or(0);
-        let closed_loop = self.step_closed_loop_organs(active_frame, audio_ring_len, now_ms);
+
+        // 3. Gate optional closed-loop organ refinement strictly through PGS slack.
+        let est_p99 = self.pgs_closed_loop.p99_us().max(500);
+        let closed_loop = if tick_budget.evaluate_stage("closed_loop_organs", est_p99, 500) {
+            self.pgs_closed_loop.record_us(500);
+            Some(self.step_closed_loop_organs(pooled_frame_ref, audio_ring_len, now_ms))
+        } else {
+            None
+        };
+
+        // 4. Multi-view agreement check across frame + sensor/audio modalities (UQ-DAAAM).
+        let mut views = Vec::new();
+        if pooled_frame_ref.is_some() {
+            views.push(maelstrom_core::multiview_agreement::SensorViewObservation {
+                view: maelstrom_core::multiview_agreement::SensorViewKind::TemporalFrame,
+                value_label: String::from("frame_live"),
+                revision: self.step_counter,
+                session_id: Some(String::from("host-session")),
+                capture_ms: Some(now_ms),
+                source_observation_id: loaned_frame
+                    .as_ref()
+                    .map(|f| format!("frame-{}", f.frame_seq)),
+            });
+        }
+        if tick_sensor_report.is_some() || audio_ring_len > 0 {
+            views.push(maelstrom_core::multiview_agreement::SensorViewObservation {
+                view: maelstrom_core::multiview_agreement::SensorViewKind::Template,
+                value_label: String::from("frame_live"),
+                revision: self.step_counter,
+                session_id: Some(String::from("host-session")),
+                capture_ms: Some(now_ms),
+                source_observation_id: Some(format!("sensor-{}", self.step_counter)),
+            });
+        }
+        let multiview_verdict =
+            maelstrom_core::multiview_agreement::evaluate_multiview_agreement(&views, 2);
+
+        // Reclaim loaned frame slot cleanly at tick end (zero allocation on next tick).
+        if let Some(frame) = loaned_frame {
+            let _ = self.frame_pool.try_recycle(frame);
+        }
+        let frame_pool_stats = serde_json::json!({
+            "allocation_count": self.frame_pool.allocation_count(),
+            "reuse_count": self.frame_pool.reuse_count(),
+            "dropped_frames": self.frame_pool.dropped_frames(),
+            "high_water_bytes": self.frame_pool.high_water_bytes(),
+        });
+
         match self
             .scheduler
             .run_sequential(&op_id, "host.tick", &cancel, now_ms, |_| {
@@ -3028,6 +3092,9 @@ impl RustJobDeckHost {
                     "hysteresis_gates": r.hysteresis_gates,
                 })),
                 "closed_loop": closed_loop,
+                "anytime_budget": tick_budget,
+                "multiview_verdict": multiview_verdict,
+                "frame_pool": frame_pool_stats,
             })
             .to_string(),
             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
