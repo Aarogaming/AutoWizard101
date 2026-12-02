@@ -1,10 +1,18 @@
-"""Wizard101 Gardening Pipeline & Plant Growth State Machine.
+"""Wizard101 gardening growth table and a draft care-cycle graph (GARDEN-DATA-RECONCILE-01).
 
-Modernizes gardening-bot-main (Couch Potatoes / Evil Magma Peas farming):
-1. Ingests verified growth times and like multipliers (Red Barn Farm, Gnome, Pixie, etc.).
-2. Computes precise growth schedules and next-harvest prediction.
-3. Maps gardening spell needs (Downpour, Flute Ensemble, Gusty Winds) into
-   deterministic, bounded macro action sequences with guaranteed key release.
+Growth hours and like boosts are the legacy gardening-bot-main configuration
+(config/plant_info.json; zip SHA-256 ff395a78...937a, see docs/W101_LEGACY_QUALIFICATION.md).
+Each value's source is recorded in
+ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/Gardening/plant-facts.json, which a test keeps
+equal to this module and to the C# GardeningCareEngine. These are the teacher's configuration,
+not measured game facts. Only Couch Potatoes is sourced.
+
+The growth rule is the legacy core/gardener.py one: every like present shortens a stage by
+hours *= (1 - boost), compounding, and the pixie like counts only for the mature stage.
+
+`GardeningRoutineBuilder.build_care_cycle` is a non-executable draft: it emits fixed key nodes
+with no need, energy, cost or outcome check, so it must not be dispatched. Live care goes
+through the C# W101GardeningCareVisit, which works from observed needs.
 """
 
 from __future__ import annotations
@@ -30,24 +38,38 @@ class PlantGrowthProfile:
     mature_hours: float
     likes: Dict[str, float] = field(default_factory=dict)
 
-    def calculate_multiplier(self, active_likes: List[str]) -> float:
-        """Calculates total speed multiplier from present housing likes."""
-        bonus = sum(self.likes.get(like.lower(), 0.0) for like in active_likes)
-        return max(1.0, 1.0 + bonus)
+    def stage_time_factor(self, stage: str, present_likes: List[str]) -> float:
+        """Factor on a stage's base hours: product of (1 - boost) over present likes.
 
-    def calculate_phase_durations(self, active_likes: List[str]) -> Dict[str, float]:
-        """Calculates effective duration in hours per growth phase."""
-        mult = self.calculate_multiplier(active_likes)
+        Legacy core/gardener.py skips the pixie like outside the mature stage.
+        """
+        present = {like.lower() for like in present_likes}
+        factor = 1.0
+        for like, boost in self.likes.items():
+            if like not in present or (like == MATURE_ONLY_LIKE and stage != "mature"):
+                continue
+            factor *= 1.0 - boost
+        return factor
+
+    def calculate_phase_durations(self, present_likes: List[str]) -> Dict[str, float]:
+        """Effective hours per growth stage given the likes present."""
+        hours = {
+            stage: round(base * self.stage_time_factor(stage, present_likes), 2)
+            for stage, base in (
+                ("seedling", self.seedling_hours),
+                ("young", self.young_hours),
+                ("mature", self.mature_hours),
+            )
+        }
         return {
-            "seedling_hours": round(self.seedling_hours / mult, 2),
-            "young_hours": round(self.young_hours / mult, 2),
-            "mature_hours": round(self.mature_hours / mult, 2),
-            "total_to_elder_hours": round(
-                (self.seedling_hours + self.young_hours + self.mature_hours) / mult, 2
-            ),
-            "speed_multiplier": round(mult, 2),
+            "seedling_hours": hours["seedling"],
+            "young_hours": hours["young"],
+            "mature_hours": hours["mature"],
+            "total_to_elder_hours": round(sum(hours.values()), 2),
         }
 
+
+MATURE_ONLY_LIKE = "pixie"
 
 COUCH_POTATOES_PROFILE = PlantGrowthProfile(
     plant_name="Couch Potatoes",
@@ -64,23 +86,9 @@ COUCH_POTATOES_PROFILE = PlantGrowthProfile(
     },
 )
 
-EVIL_MAGMA_PEAS_PROFILE = PlantGrowthProfile(
-    plant_name="Evil Magma Peas",
-    seedling_hours=9.0,
-    young_hours=21.0,
-    mature_hours=168.0,
-    likes={
-        "tropical_garden_gnome": 0.25,
-        "pixie": 0.20,
-        "djembe_drum": 0.20,
-        "red_barn_farm": 0.15,
-        "egg_basket": 0.10,
-    },
-)
-
 
 class GardeningRoutineBuilder:
-    """Compiles gardening care cycles into bounded MacroGraphs."""
+    """Draft only: lays out a care cycle as a MacroGraph for inspection, never for dispatch."""
 
     @staticmethod
     def build_care_cycle(
@@ -128,6 +136,9 @@ class GardeningRoutineBuilder:
             nodes, title=f"gardening-{garden_name.lower().replace(' ', '-')}"
         )
         graph["metadata"] = {
+            "executable": False,
+            "draft_reason": "fixed key nodes with no need, energy, cost or outcome checks; "
+            "use W101GardeningCareVisit for live care",
             "routine_type": "gardening_care",
             "spells": spells,
             "target_garden": garden_name,

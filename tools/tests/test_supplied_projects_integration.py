@@ -7,6 +7,7 @@ Covers:
 4. WizWiki Central -> tools/boss_wiki_resolver.py
 """
 
+import json
 from pathlib import Path
 import unittest
 
@@ -19,10 +20,11 @@ from tools.bazaar_tc_sniper import (
 from tools.boss_wiki_resolver import BossWikiResolver
 from tools.gardening_pipeline import (
     COUCH_POTATOES_PROFILE,
-    EVIL_MAGMA_PEAS_PROFILE,
     GardeningRoutineBuilder,
 )
 from tools.w101_ui_catalog import CATALOG, get_ui_path
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class TestSuppliedProjectsIntegration(unittest.TestCase):
@@ -69,24 +71,59 @@ class TestSuppliedProjectsIntegration(unittest.TestCase):
     # -------------------------------------------------------------------------
     # 3. Gardening Pipeline (gardening-bot-main Couch Potatoes integration)
     # -------------------------------------------------------------------------
-    def test_gardening_likes_multipliers_and_routine(self):
-        # Couch Potatoes likes: Tropical Garden Gnome (0.25), Pixie (0.20), Red Barn Farm (0.15)
-        # Total multiplier: 1.0 + 0.25 + 0.20 + 0.15 = 1.60
-        likes = ["tropical_garden_gnome", "pixie", "red_barn_farm"]
-        durations = COUCH_POTATOES_PROFILE.calculate_phase_durations(likes)
+    def test_gardening_uses_legacy_compounding_rule(self):
+        # Legacy core/gardener.py: hours *= (1 - boost) per like; pixie only while mature.
+        present = ["tropical_garden_gnome", "red_barn_farm", "king_parsley", "pixie"]
+        d = COUCH_POTATOES_PROFILE.calculate_phase_durations(present)
+        self.assertEqual(d["seedling_hours"], 7.46)  # 13 * .75 * .85 * .9
+        self.assertEqual(d["young_hours"], 16.64)
+        self.assertEqual(d["mature_hours"], 99.14)  # also * .8 for pixie
+        all_likes = list(COUCH_POTATOES_PROFILE.likes)
+        self.assertEqual(
+            COUCH_POTATOES_PROFILE.calculate_phase_durations(all_likes)["mature_hours"],
+            71.38,
+        )
+        self.assertEqual(
+            COUCH_POTATOES_PROFILE.calculate_phase_durations([])[
+                "total_to_elder_hours"
+            ],
+            258.0,
+        )
 
-        self.assertEqual(durations["speed_multiplier"], 1.60)
-        self.assertLess(
-            durations["total_to_elder_hours"], 258.0
-        )  # Unboosted is 13+29+216=258
+    def test_gardening_profile_matches_sourced_plant_facts(self):
+        facts = json.loads(
+            (
+                ROOT
+                / "ProjectMaelstrom/ProjectMaelstrom.Tests/TestData/Gardening/plant-facts.json"
+            ).read_text(encoding="utf-8")
+        )
+        sources = facts["sources"]
+        cp = facts["plants"]["Couch Potatoes"]
+        self.assertEqual(set(facts["plants"]), {"Couch Potatoes"})
+        for stage, attr in (
+            ("seedling", "seedling_hours"),
+            ("young", "young_hours"),
+            ("mature", "mature_hours"),
+        ):
+            self.assertIn(cp["stage_hours"][stage]["source"], sources)
+            self.assertEqual(
+                cp["stage_hours"][stage]["value"], getattr(COUCH_POTATOES_PROFILE, attr)
+            )
+        self.assertEqual(
+            {k: v["value"] for k, v in cp["likes"].items()},
+            COUCH_POTATOES_PROFILE.likes,
+        )
+        for like in cp["likes"].values():
+            self.assertIn(like["source"], sources)
 
-        # Compile gardening care cycle to MacroGraph
+    def test_gardening_care_cycle_is_marked_non_executable(self):
         graph = GardeningRoutineBuilder.build_care_cycle(
             garden_name="Couch Potatoes Red Barn",
             spells=["Downpour", "Flute Ensemble", "Gusty Winds"],
         )
         self.assertEqual(graph["schema"], "maelstrom.macro-graph.v1")
         self.assertEqual(graph["node_count"], 5)  # open + 3 spells + close
+        self.assertIs(graph["metadata"]["executable"], False)
 
     # -------------------------------------------------------------------------
     # 4. Boss Wiki & Cheats (WizWikiAPI-main 1,851 creatures integration)

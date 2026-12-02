@@ -19,6 +19,14 @@
 //!    Any UI prompt offering to purchase Energy Elixirs with Crowns ("Buy Energy Elixir for 250 Crowns"),
 //!    revive dead plants with Crowns, or fast-forward maturity with Crowns triggers an immediate hard block,
 //!    emits an emergency `VK_ESCAPE` (0x1B) dismiss pulse, and logs an audit latch.
+//!
+//! # Unsourced numbers (GARDEN-DATA-RECONCILE-01)
+//! None of the game numbers in this module has a recorded source: the spell energy costs
+//! (2/5/15/25), AoE radii (15.0u/25.0u), the `>= 3 plants` AoE trigger, the Rank 7 Pixie pest
+//! rank, the `min_energy_reserve` default of 10 and the 0-energy harvest are hypotheses, not
+//! qualified facts. The only sourced gardening values are the legacy growth hours and like boosts
+//! in `ProjectMaelstrom.Tests/TestData/Gardening/plant-facts.json`. Treat outputs of this planner
+//! as drafts until a recorded session (task part B) qualifies these values.
 
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
@@ -387,7 +395,8 @@ impl GardeningSessionOrchestrator {
         self.plants.clear();
     }
 
-    /// Registers canonical Wizard101 gardening spells.
+    /// Registers the default gardening spell table. Costs and radii below are unsourced
+    /// hypotheses (see the module header), not measured game values.
     fn register_default_spells(&mut self) {
         // Need Spells: Single Target (2 energy)
         self.register_spell(GardeningSpell {

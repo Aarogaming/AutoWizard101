@@ -1,0 +1,38 @@
+{
+  "schema": "maelstrom-w101-plant-facts-v1",
+  "note": "Every value names its source or is \"unknown\". Values are the legacy teacher's configuration, not measured game facts; a recorded session (GARDEN-DATA-RECONCILE-01 part B) is still needed to qualify them. Tests in C# and Python fail on any value without a source.",
+  "sources": {
+    "legacy-plant-info": "gardening-bot-main.zip (SHA-256 ff395a786a86419614ac2c8f34ee322eefd6b4cdae9483a8bca2544cd904937a, matches docs/W101_LEGACY_QUALIFICATION.md) config/plant_info.json",
+    "legacy-orderings": "same zip, config/orderings.json",
+    "legacy-gardener": "same zip, core/gardener.py calculate_transition_time"
+  },
+  "growth_rule": {
+    "value": "Each like present shortens a stage: hours *= (1 - boost), compounding over likes. The pixie like applies only to the mature stage.",
+    "source": "legacy-gardener",
+    "note": "The legacy bot applied every listed like unconditionally (it assumed all were placed). Maelstrom applies only the likes reported present; with all present the results equal the legacy ones."
+  },
+  "plants": {
+    "Couch Potatoes": {
+      "stage_hours": {
+        "seedling": { "value": 13.0, "source": "legacy-plant-info" },
+        "young": { "value": 29.0, "source": "legacy-plant-info" },
+        "mature": { "value": 216.0, "source": "legacy-plant-info" }
+      },
+      "likes": {
+        "tropical_garden_gnome": { "value": 0.25, "source": "legacy-plant-info" },
+        "pixie": { "value": 0.2, "source": "legacy-plant-info" },
+        "sandwich_station": { "value": 0.2, "source": "legacy-plant-info", "note": "spelled sandwhich_station in the legacy file" },
+        "red_barn_farm": { "value": 0.15, "source": "legacy-plant-info" },
+        "litter": { "value": 0.1, "source": "legacy-plant-info" },
+        "king_parsley": { "value": 0.1, "source": "legacy-plant-info" }
+      },
+      "care_order": {
+        "value": ["Downpour", "Flute Ensemble", "Gusty Winds"],
+        "source": "legacy-orderings",
+        "note": "Legacy cast order; it does not say which visible need each spell clears."
+      },
+      "need_to_spell": { "value": "unknown", "source": "unknown" },
+      "spell_energy_cost": { "value": "unknown", "source": "unknown" }
+    }
+  }
+}

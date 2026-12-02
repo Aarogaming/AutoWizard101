@@ -35,8 +35,12 @@ was never measured.
 
 - `config/plant_info.json` lists **Couch Potatoes only**:
   - seedling 13 h, young 29 h, mature 216 h;
-  - likes are additive bonuses: tropical_garden_gnome 0.25, pixie 0.20, sandwhich_station 0.20,
+  - like boosts: tropical_garden_gnome 0.25, pixie 0.20, sandwhich_station 0.20,
     red_barn_farm 0.15, litter 0.10, king_parsley 0.10.
+  - `core/gardener.py calculate_transition_time` applies them compounding,
+    `hours *= (1 - boost)` per like, and skips pixie unless the stage is mature. It applied every
+    listed like unconditionally (it assumed all were placed). Corrected 2026-12-02: this brief first
+    called the rule additive.
 - `config/orderings.json` gives the Couch Potatoes care order as:
   - Downpour (GROWING_SPELLS);
   - Flute Ensemble (GROWING_SPELLS);
@@ -53,7 +57,7 @@ was never measured.
 | Fact | Legacy file | C# `GardeningCareEngine` | Python pipeline | Rust orchestrator |
 | --- | --- | --- | --- | --- |
 | Couch Potatoes timing | 13 / 29 / 216 h | "48 h mature / 96 h elder" | 13 / 29 / 216 h ✔ | not tabulated |
-| Like effect | additive, per-item bonus | ×1.20 per like, compounded | additive ✔ | Pixie modeled as a pest rank |
+| Like effect | `hours *= (1 - boost)` per like, compounded; pixie mature-only | ×1.20 per like, compounded | additive `1 + sum` ✘ | Pixie modeled as a pest rank |
 | Couch Potatoes needs | Downpour, Flute Ensemble, Gusty Winds | Water, Music | spells as legacy ✔ | 5 generic needs |
 | Evil Magma Peas | absent | 36/72 h, 20 energy | 9/21/168 h | — |
 | Spell costs | not in the source | 15 each, Minor Blessing 5 | — | 15 per large AoE |
@@ -99,7 +103,7 @@ screen. Use that recording to qualify `W101GardeningCareVisit`'s observation map
 ## Acceptance and checks
 
 - Each value in `plant-facts.json` has a source, or is `unknown`. A test fails on any unsourced value.
-- One growth-multiplier rule (additive, as in the source) across C# and Python. Each language has a
+- One growth rule (compounding `(1 - boost)`, pixie mature-only, as in the source) across C# and Python. Each language has a
   test against the legacy Couch Potatoes numbers.
 - `GardeningCareEngine` no longer claims a port it doesn't match. No Evil Magma Peas values
   without a source.
@@ -114,6 +118,14 @@ screen. Use that recording to qualify `W101GardeningCareVisit`'s observation map
   hashes, replayed through `W101GardeningCareVisit` offline. A replay pass is not a live qualification.
 
 ## Status return
+
+**Part A done 2026-12-02 (offline).** `plant-facts.json` added (Couch Potatoes only; need-to-spell
+and spell costs `unknown`). `GardeningCareEngine` rewritten to the legacy rule with no Evil Magma
+Peas, no ×1.20 and no spell mapping; C# and Python tests check the legacy numbers and parity with
+the JSON. The Python Evil Magma Peas profile is removed and `build_care_cycle` is marked
+`executable: False`. The Rust orchestrator's numbers are annotated as unsourced hypotheses (comments
+only). Not addressed: `games/w101/sidecars/w101_gardening_adapter.wat` has an unsourced energy
+threshold of 45 (another agent's file). Part B still needs an authorized recorded session.
 
 Use the return fields in the collaboration guide. Don't edit central status. The workstream's
 `next_task` currently defers gardening behind auto-combat and Farm Finder travel. The coordinator

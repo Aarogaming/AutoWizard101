@@ -87,19 +87,72 @@ public class NativeSuppliedIntegrationsTests
     }
 
     [Fact]
-    public void GardeningCareEngine_CalculatesGrowthMultipliersAndSpells()
+    public void GardeningCareEngine_UsesTheLegacyCompoundingRuleOnCouchPotatoes()
     {
-        string[] activeLikes = ["Tropical Garden Gnome", "Red Barn Farm", "King Parsley"];
-        double multiplier = GardeningCareEngine.CalculateGrowthMultiplier("Couch Potatoes", activeLikes);
-        Assert.Equal(1.728, Math.Round(multiplier, 3));
+        // Legacy core/gardener.py: hours *= (1 - boost) per like; pixie only while mature.
+        string[] present = ["tropical_garden_gnome", "red_barn_farm", "king_parsley", "pixie"];
+        Assert.Equal(7.46, GardeningCareEngine.StageHours("Couch Potatoes", PlantGrowthStage.Seedling, present)); // 13 * .75 * .85 * .9
+        Assert.Equal(16.64, GardeningCareEngine.StageHours("Couch Potatoes", PlantGrowthStage.Young, present));
+        Assert.Equal(99.14, GardeningCareEngine.StageHours("Couch Potatoes", PlantGrowthStage.Mature, present)); // * .8 pixie
 
-        var (matureHours, elderHours) = GardeningCareEngine.CalculateGrowthTime("Couch Potatoes", activeLikes);
-        Assert.Equal(27.78, matureHours);
-        Assert.Equal(55.56, elderHours);
+        // All six likes placed reproduces the legacy bot exactly (it assumed all were placed).
+        var all = GardeningCareEngine.Catalog["Couch Potatoes"].LikeBoosts.Keys;
+        Assert.Equal(71.38, GardeningCareEngine.StageHours("Couch Potatoes", PlantGrowthStage.Mature, all));
+        Assert.Equal(216.0, GardeningCareEngine.StageHours("Couch Potatoes", PlantGrowthStage.Mature, []));
 
-        var (spell, cost) = GardeningCareEngine.ResolveGardeningSpell("water");
-        Assert.Equal("Downpour", spell);
-        Assert.Equal(15, cost);
+        Assert.Equal(["Downpour", "Flute Ensemble", "Gusty Winds"], GardeningCareEngine.CareOrder("Couch Potatoes"));
+        Assert.Null(GardeningCareEngine.StageHours("Evil Magma Peas", PlantGrowthStage.Mature, []));
+        Assert.Empty(GardeningCareEngine.CareOrder("Evil Magma Peas"));
+    }
+
+    [Fact]
+    public void GardeningCareEngine_MatchesTheSourcedPlantFactsTable()
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(
+            System.IO.Path.Combine(AppContext.BaseDirectory, "TestData", "Gardening", "plant-facts.json")));
+        var root = doc.RootElement;
+        var sources = root.GetProperty("sources");
+
+        // Every leaf fact must name a declared source or be explicitly unknown.
+        void RequireSource(System.Text.Json.JsonElement fact, string path)
+        {
+            string source = fact.GetProperty("source").GetString()!;
+            Assert.True(source == "unknown" || sources.TryGetProperty(source, out _), $"{path} has undeclared source '{source}'");
+            if (source == "unknown")
+            {
+                Assert.Equal("unknown", fact.GetProperty("value").GetString());
+            }
+        }
+        RequireSource(root.GetProperty("growth_rule"), "growth_rule");
+
+        var plants = root.GetProperty("plants");
+        Assert.Equal(GardeningCareEngine.Catalog.Count, plants.EnumerateObject().Count());
+        foreach (var plantJson in plants.EnumerateObject())
+        {
+            var plant = GardeningCareEngine.Catalog[plantJson.Name];
+            var stages = plantJson.Value.GetProperty("stage_hours");
+            foreach (var stage in stages.EnumerateObject())
+            {
+                RequireSource(stage.Value, $"{plantJson.Name}.{stage.Name}");
+            }
+            Assert.Equal(stages.GetProperty("seedling").GetProperty("value").GetDouble(), plant.SeedlingHours);
+            Assert.Equal(stages.GetProperty("young").GetProperty("value").GetDouble(), plant.YoungHours);
+            Assert.Equal(stages.GetProperty("mature").GetProperty("value").GetDouble(), plant.MatureHours);
+
+            var likes = plantJson.Value.GetProperty("likes");
+            Assert.Equal(plant.LikeBoosts.Count, likes.EnumerateObject().Count());
+            foreach (var like in likes.EnumerateObject())
+            {
+                RequireSource(like.Value, $"{plantJson.Name}.likes.{like.Name}");
+                Assert.Equal(like.Value.GetProperty("value").GetDouble(), plant.LikeBoosts[like.Name]);
+            }
+
+            var order = plantJson.Value.GetProperty("care_order");
+            RequireSource(order, $"{plantJson.Name}.care_order");
+            Assert.Equal(order.GetProperty("value").EnumerateArray().Select(s => s.GetString()!), plant.CareOrder);
+            RequireSource(plantJson.Value.GetProperty("need_to_spell"), $"{plantJson.Name}.need_to_spell");
+            RequireSource(plantJson.Value.GetProperty("spell_energy_cost"), $"{plantJson.Name}.spell_energy_cost");
+        }
     }
 
     [Fact]
