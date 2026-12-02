@@ -162,6 +162,62 @@ impl MaelstromDataServer {
         srv
     }
 
+    /// Dynamically loads `world_topology.json` and `combat_knowledge.json` from any game pack
+    /// directory (`games/<slug>/`) and publishes them into [`KnowledgeDomainState`] without
+    /// requiring any compile-time game-crate dependency (Stage 3b of `maelstrom-w101` extraction).
+    ///
+    /// Returns `(loaded_world_topology, loaded_combat_knowledge, anchor_count)`.
+    pub fn load_workspace_knowledge_dir(
+        &mut self,
+        game_id: &str,
+        ws_dir: &std::path::Path,
+    ) -> Result<(bool, bool, u32), String> {
+        let topo_path = ws_dir.join("world_topology.json");
+        let combat_path = ws_dir.join("combat_knowledge.json");
+
+        let mut world_topology_json = None;
+        let mut anchor_count: u32 = 0;
+        if topo_path.exists() {
+            let raw = std::fs::read_to_string(&topo_path)
+                .map_err(|e| format!("read '{}': {e}", topo_path.display()))?;
+            let val: serde_json::Value = serde_json::from_str(&raw)
+                .map_err(|e| format!("parse '{}': {e}", topo_path.display()))?;
+            if let Some(anchors) = val.get("anchors") {
+                anchor_count = anchors
+                    .as_array()
+                    .map(|a| a.len())
+                    .or_else(|| anchors.as_object().map(|m| m.len()))
+                    .unwrap_or(0) as u32;
+            }
+            world_topology_json = Some(raw);
+        }
+
+        let mut combat_knowledge_json = None;
+        if combat_path.exists() {
+            let raw = std::fs::read_to_string(&combat_path)
+                .map_err(|e| format!("read '{}': {e}", combat_path.display()))?;
+            let _: serde_json::Value = serde_json::from_str(&raw)
+                .map_err(|e| format!("parse '{}': {e}", combat_path.display()))?;
+            combat_knowledge_json = Some(raw);
+        }
+
+        let loaded = (
+            world_topology_json.is_some(),
+            combat_knowledge_json.is_some(),
+        );
+        if loaded.0 || loaded.1 {
+            let _ = self.categorized.publish_knowledge(KnowledgeDomainState {
+                game_id: game_id.to_string(),
+                pack_version: 1,
+                world_topology_json,
+                combat_knowledge_json,
+                anchor_count,
+                ..Default::default()
+            });
+        }
+        Ok((loaded.0, loaded.1, anchor_count))
+    }
+
     /// Validates client memory on every fresh run, records shifts, defragments available
     /// slots, updates `available_data`, and broadcasts the validation event.
     pub fn validate_fresh_run(

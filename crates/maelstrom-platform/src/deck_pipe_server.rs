@@ -342,7 +342,7 @@ impl RustJobDeckHost {
                     "card-stack-step", "hdc-som-classify", "differential-lineage-eval",
                     "target-track-step",
                     "mpck-inspect", "mpck-verify", "mpck-verify-sidecars", "mpck-diff", "mpck-pack-workspace", "mpck-convert-si",
-                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval", "replay-scorecard-eval", "anytime-budget-eval", "multiview-hardflow-eval", "hardware-profile", "replay-export-timeline", "build-spec-validate", "portfolio-schedule-eval", "mpck-inspect-routines"
+                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval", "replay-scorecard-eval", "anytime-budget-eval", "multiview-hardflow-eval", "hardware-profile", "replay-export-timeline", "build-spec-validate", "portfolio-schedule-eval", "mpck-inspect-routines", "data-load-workspace-knowledge"
                 ]
             })
             .to_string(),
@@ -2488,6 +2488,28 @@ impl RustJobDeckHost {
                 } else {
                     match crate::mpck_tools::mpck_inspect_routines_file(Path::new(mpck_path)) {
                         Ok(routines) => serde_json::json!({ "ok": true, "routines": routines }).to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                }
+            }
+            "data-load-workspace-knowledge" => {
+                let game_id = parsed.get("game_id").and_then(|v| v.as_str()).unwrap_or("");
+                let ws_dir = parsed.get("workspace_dir").and_then(|v| v.as_str()).unwrap_or("");
+                if game_id.trim().is_empty() || ws_dir.trim().is_empty() {
+                    serde_json::json!({ "ok": false, "error": "game_id and workspace_dir required" }).to_string()
+                } else {
+                    let mut srv = crate::data_server::MaelstromDataServer::new(game_id);
+                    match srv.load_workspace_knowledge_dir(game_id, Path::new(ws_dir)) {
+                        Ok((loaded_topo, loaded_combat, anchor_count)) => {
+                            serde_json::json!({
+                                "ok": true,
+                                "game_id": game_id,
+                                "loaded_world_topology": loaded_topo,
+                                "loaded_combat_knowledge": loaded_combat,
+                                "anchor_count": anchor_count,
+                            })
+                            .to_string()
+                        }
                         Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                     }
                 }

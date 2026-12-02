@@ -27,7 +27,7 @@ use maelstrom_core::kinematics::{
     KinematicPlan, Point2D,
 };
 use maelstrom_core::steering::{Pose2D, PurePursuitController, SteeringCommand};
-use maelstrom_w101::behavior_tree_w101::{build_w101_canonical_tree, W101Blackboard};
+use maelstrom_w101::behavior_tree::{build_w101_canonical_tree, W101Blackboard};
 use maelstrom_w101::combat_geometry::CombatGeometry;
 
 pub const MAXIMUM_BYTES: usize = 262_144;

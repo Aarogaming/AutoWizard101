@@ -319,4 +319,22 @@ fn universal_goal_build_spec_and_portfolio_eval_work_over_pipe_and_observe_mcp()
         &serde_json::to_string(&ctx).unwrap(),
     );
     assert!(mcp_pe.contains(r#""selected_goal_id":"w101.garden.1""#));
+
+    // Verify pack-driven workspace knowledge loader reads real games/w101/*.json dynamically.
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates")
+        .parent()
+        .expect("repo root");
+    let w101_dir = repo_root.join("games").join("w101");
+    let kn_req = serde_json::json!({
+        "command": "data-load-workspace-knowledge",
+        "game_id": "w101",
+        "workspace_dir": w101_dir.to_string_lossy(),
+    })
+    .to_string();
+    let kn_resp = host.handle_command(&kn_req, 3_010);
+    assert!(kn_resp.contains(r#""ok":true"#));
+    assert!(kn_resp.contains(r#""loaded_world_topology":true"#));
+    assert!(kn_resp.contains(r#""loaded_combat_knowledge":true"#));
 }
