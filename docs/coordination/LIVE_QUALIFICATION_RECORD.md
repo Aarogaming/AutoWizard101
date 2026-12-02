@@ -83,3 +83,17 @@ Two simultaneous disposable Win32 windows each exposed a native Continue button.
 Reproduce with `cargo test -p maelstrom-platform --lib switch_disposable_windows`. One Windows test passed in 0.05 s against the working tree based on `0408bdf3`.
 
 Suite receipt: 220 core, 95 platform and 59 reflex library tests passed with the offline locked build. The first broad run exposed lease loss on initial connect; the retest preserves lease acquisition before first attachment and clears the lease on replacement.
+
+## WIN-PIXELS-01 - 2026-12-02 - Painted Continue across two windows - PASS
+
+Two simultaneous borderless windows painted Continue and Back directly. One MaelstromVisionEngine received fresh PrintWindow client pixels in A / B / A order, with HWND zero at recognition time. Windows OCR found the label and the existing connected-region button-row finder recovered its enclosing rectangle using the fixture's white-interior appearance. Both label order and size changed. No native buttons, template, click or game input.
+
+| Visit | OCR bounds (x, y, width, height) | Recovered button bounds | Exact match to painted rectangle |
+|---|---|---|---|
+| A | 44, 45, 79, 16 | 24, 32, 120, 40 | Yes |
+| B | 316, 148, 119, 23 | 286, 128, 180, 60 | Yes |
+| A again | 44, 45, 79, 16 | 24, 32, 120, 40 | Yes |
+
+The per-monitor-aware fixture used two displays, both reporting 120 DPI. Unequal display DPI remains untested. This exercises the native C# vision path on fixture-selected HWND captures. The Rust host connection lifecycle has its own WIN-SWITCH-01 receipt.
+
+Reproduce on Windows with `$env:MAELSTROM_PIXEL_WINDOW_TEST='1'` and `dotnet test ProjectMaelstrom/ProjectMaelstrom.Tests -c Release --filter FullyQualifiedName~PixelWindowSwitchTests --logger "console;verbosity=detailed"`. Working tree based on 60afc80d. Release warnings-as-errors run passed all three selected tests including two existing row-recognition cases. The opt-in window test took 638 ms.
