@@ -644,17 +644,33 @@ pub struct TrackingReplaySample {
 
 /// Summary metrics comparing raw-centroid chasing (`conf >= high_conf_threshold`) against
 /// `ByteTrackAssociator` + `KalmanCv2D` lead prediction (`PROP-TRACK-01`).
+///
+/// Availability and accuracy are reported separately:
+/// - `*_drop_frames` counts frames on which an estimator had no fresh estimate. That covers a raw
+///   miss, or a tracker that is unconfirmed or has expired.
+/// - Both RMSEs are computed over the same `paired_frames`: frames on which both estimators had an
+///   estimate, either fresh or the last one held.
+///
+/// Frames before an estimator's first estimate are never scored against a made-up position. A
+/// screen-centre placeholder used to be scored there; it hid the lead gain for targets entering
+/// at an edge. With `paired_frames == 0`, both RMSEs are `NaN`, meaning there is no evidence,
+/// rather than reading as a perfect score.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrackingReplayReport {
     pub total_frames: usize,
     pub raw_drop_frames: usize,
     pub kalman_drop_frames: usize,
+    /// Frames scored in both RMSEs (both estimators had a fresh or held estimate).
+    pub paired_frames: usize,
     pub raw_rmse: f64,
     pub kalman_rmse: f64,
 }
 
 /// Evaluates raw high-confidence centroid chasing vs ByteTrack + Kalman lead prediction across an
 /// offline trajectory with occlusion and latency jitter (`PROP-TRACK-01` evidence gate).
+///
+/// Each estimator holds its last estimate through drops, which is what an actuator would aim at.
+/// Accuracy is scored only on frames where both have one; see `TrackingReplayReport`.
 pub fn evaluate_tracking_replay(
     samples: &[TrackingReplaySample],
     target_class_id: usize,
@@ -663,12 +679,13 @@ pub fn evaluate_tracking_replay(
     let mut tracker = ByteTrackAssociator::new(config);
     let mut raw_drop_frames = 0usize;
     let mut kalman_drop_frames = 0usize;
+    let mut paired_frames = 0usize;
     let mut raw_sq_err_sum = 0.0f64;
     let mut kalman_sq_err_sum = 0.0f64;
     let mut last_raw_pos: Option<(f64, f64)> = None;
     let mut last_kalman_pos: Option<(f64, f64)> = None;
 
-    for (idx, sample) in samples.iter().enumerate() {
+    for sample in samples {
         // Raw centroid baseline: picks highest high-confidence detection of target_class_id with zero velocity lead.
         let raw_hit = sample
             .detections
@@ -679,39 +696,29 @@ pub fn evaluate_tracking_replay(
                     && d.confidence >= config.high_conf_threshold
             })
             .max_by(|a, b| a.confidence.total_cmp(&b.confidence));
-
-        let raw_est = if let Some(det) = raw_hit {
-            let p = (det.cx as f64, det.cy as f64);
-            last_raw_pos = Some(p);
-            p
+        if let Some(det) = raw_hit {
+            last_raw_pos = Some((det.cx as f64, det.cy as f64));
         } else {
             raw_drop_frames += 1;
-            last_raw_pos.unwrap_or((0.5, 0.5))
-        };
+        }
 
-        // Kalman + ByteTrack with capture-to-input lead prediction.
+        // Kalman + ByteTrack with capture-to-input lead prediction. A Tentative track is not an
+        // estimate: it has not met min_hits_to_confirm, so the frame counts as a drop.
         let _ = tracker.update(&sample.detections, sample.dt_s);
-        let kalman_est = if let Some(track) = tracker.primary_target(Some(target_class_id)) {
-            let p = track.lead_position(sample.capture_to_input_latency_s);
-            last_kalman_pos = Some(p);
-            p
+        if let Some(track) = tracker.primary_target(Some(target_class_id)) {
+            last_kalman_pos = Some(track.lead_position(sample.capture_to_input_latency_s));
         } else {
-            // Frame 0 of a min_hits=2 tracker is still Tentative; use Tentative fallback only before first confirmation
-            // while counting unconfirmed/dropped frames honestly.
             kalman_drop_frames += 1;
-            if idx == 0 {
-                sample
-                    .detections
-                    .iter()
-                    .find(|d| d.class_id == target_class_id)
-                    .map(|d| (d.cx as f64, d.cy as f64))
-                    .unwrap_or((0.5, 0.5))
-            } else {
-                last_kalman_pos.unwrap_or((0.5, 0.5))
-            }
-        };
+        }
 
+        let (Some(raw_est), Some(kalman_est)) = (last_raw_pos, last_kalman_pos) else {
+            continue;
+        };
         let (tx, ty) = sample.truth_at_actuation;
+        if !tx.is_finite() || !ty.is_finite() {
+            continue;
+        }
+        paired_frames += 1;
         let rdx = raw_est.0 - tx;
         let rdy = raw_est.1 - ty;
         raw_sq_err_sum += rdx * rdx + rdy * rdy;
@@ -721,13 +728,19 @@ pub fn evaluate_tracking_replay(
         kalman_sq_err_sum += kdx * kdx + kdy * kdy;
     }
 
-    let n = samples.len().max(1) as f64;
+    let (raw_rmse, kalman_rmse) = if paired_frames == 0 {
+        (f64::NAN, f64::NAN)
+    } else {
+        let n = paired_frames as f64;
+        ((raw_sq_err_sum / n).sqrt(), (kalman_sq_err_sum / n).sqrt())
+    };
     TrackingReplayReport {
         total_frames: samples.len(),
         raw_drop_frames,
         kalman_drop_frames,
-        raw_rmse: (raw_sq_err_sum / n).sqrt(),
-        kalman_rmse: (kalman_sq_err_sum / n).sqrt(),
+        paired_frames,
+        raw_rmse,
+        kalman_rmse,
     }
 }
 
@@ -898,5 +911,69 @@ mod tests {
             report.kalman_rmse,
             report.raw_rmse
         );
+        assert_eq!(
+            report.paired_frames, 39,
+            "frame 0 has no confirmed track yet"
+        );
+    }
+
+    #[test]
+    fn replay_scores_edge_entering_targets_without_a_centre_placeholder() {
+        // A target entering at the left edge at constant velocity. Frame 0 confirms nothing,
+        // so it must be counted as a drop and left out of both RMSEs instead of being scored
+        // as a (0.5, 0.5) guess that is 0.5 away from the truth.
+        let dt = 1.0 / 15.0;
+        let vx = 0.3;
+        let samples: Vec<TrackingReplaySample> = (0..30)
+            .map(|k| {
+                let x = 0.02 + vx * dt * k as f64;
+                TrackingReplaySample {
+                    dt_s: dt,
+                    capture_to_input_latency_s: dt,
+                    truth_at_actuation: (x + vx * dt, 0.4),
+                    detections: vec![UiDetectionBox {
+                        class_id: 0,
+                        cx: x as f32,
+                        cy: 0.4,
+                        width: 0.05,
+                        height: 0.05,
+                        confidence: 0.9,
+                    }],
+                }
+            })
+            .collect();
+        let report = evaluate_tracking_replay(&samples, 0, ByteTrackConfig::default());
+        assert_eq!(report.kalman_drop_frames, 1);
+        assert_eq!(report.paired_frames, 29);
+        // Raw chasing lags one frame of motion (0.02); a placeholder frame would add ~0.09 RMSE.
+        assert!(
+            (report.raw_rmse - vx * dt).abs() < 1e-3,
+            "raw {}",
+            report.raw_rmse
+        );
+        assert!(
+            report.kalman_rmse < report.raw_rmse * 0.6,
+            "kalman {} raw {}",
+            report.kalman_rmse,
+            report.raw_rmse
+        );
+    }
+
+    #[test]
+    fn replay_without_any_estimate_reports_no_evidence_not_zero_error() {
+        let samples = vec![
+            TrackingReplaySample {
+                dt_s: 0.05,
+                capture_to_input_latency_s: 0.05,
+                truth_at_actuation: (0.2, 0.2),
+                detections: Vec::new(),
+            };
+            5
+        ];
+        let report = evaluate_tracking_replay(&samples, 0, ByteTrackConfig::default());
+        assert_eq!(report.paired_frames, 0);
+        assert_eq!(report.raw_drop_frames, 5);
+        assert_eq!(report.kalman_drop_frames, 5);
+        assert!(report.raw_rmse.is_nan() && report.kalman_rmse.is_nan());
     }
 }

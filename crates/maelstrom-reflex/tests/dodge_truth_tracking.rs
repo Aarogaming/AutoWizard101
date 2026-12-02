@@ -6,8 +6,9 @@
 //! frames, so these tests measure the tracker's association and lead prediction on real motion
 //! and real crossings. They do not measure a detector: the boxes are synthetic.
 //!
-//! The thresholds below were set from the measured values printed by each test, with margin, so a
-//! regression in association or the Kalman lead shows up as a failure.
+//! Accuracy uses `evaluate_tracking_replay`, which scores raw chasing and the Kalman lead over the
+//! same paired frames. The thresholds below were set from the measured values printed by each
+//! test, with margin, so a regression in association or the Kalman lead shows up as a failure.
 
 use maelstrom_reflex::onnx_detector::UiDetectionBox;
 use maelstrom_reflex::target_tracker::{
@@ -16,8 +17,9 @@ use maelstrom_reflex::target_tracker::{
 use std::collections::HashMap;
 
 const FIXTURE: &str = include_str!("fixtures/dodge-truth-trajectories.txt");
-const VIEW_W: f64 = 480.0;
-const VIEW_H: f64 = 720.0;
+/// Pixels per normalized unit on both axes (the 720 px viewport height). One square scale keeps
+/// tracker distances isotropic and lets a normalized RMSE convert exactly to pixels.
+const SCALE: f64 = 720.0;
 /// Approximate on-screen mob sprite extent in pixels (Dodge mob art is roughly 50 px across).
 const MOB_PX: f64 = 50.0;
 /// A track counts as "on" a truth mob when its centre is within this many pixels.
@@ -101,16 +103,16 @@ fn detect(m: &Mob, frame: usize, salt: u64) -> Option<UiDetectionBox> {
     let jy = (unit(s ^ 0xB2) - 0.5) * 4.0;
     Some(UiDetectionBox {
         class_id: 0,
-        cx: ((m.x + jx) / VIEW_W) as f32,
-        cy: ((m.y + jy) / VIEW_H) as f32,
-        width: (MOB_PX / VIEW_W) as f32,
-        height: (MOB_PX / VIEW_H) as f32,
+        cx: ((m.x + jx) / SCALE) as f32,
+        cy: ((m.y + jy) / SCALE) as f32,
+        width: (MOB_PX / SCALE) as f32,
+        height: (MOB_PX / SCALE) as f32,
         confidence,
     })
 }
 
 fn px_dist(track_xy: (f64, f64), m: &Mob) -> f64 {
-    ((track_xy.0 * VIEW_W - m.x).powi(2) + (track_xy.1 * VIEW_H - m.y).powi(2)).sqrt()
+    ((track_xy.0 * SCALE - m.x).powi(2) + (track_xy.1 * SCALE - m.y).powi(2)).sqrt()
 }
 
 #[test]
@@ -153,8 +155,8 @@ fn bytetrack_holds_mob_identity_through_real_dodge_crossings() {
                     }
                 }
                 if best.hits >= 6 {
-                    let evx = best.vx * VIEW_W - m.vx;
-                    let evy = best.vy * VIEW_H - m.vy;
+                    let evx = best.vx * SCALE - m.vx;
+                    let evy = best.vy * SCALE - m.vy;
                     vel_errors.push((evx * evx + evy * evy).sqrt());
                 }
             }
@@ -182,62 +184,12 @@ fn bytetrack_holds_mob_identity_through_real_dodge_crossings() {
     );
 }
 
-/// Paired lead-error comparison for one single-target trajectory.
-///
-/// `evaluate_tracking_replay` scores a frame with no estimate as if it guessed the screen centre
-/// (0.5, 0.5); on real mobs entering at a screen edge that placeholder dominates the RMSE and hides
-/// the lead. Here only frames where both estimators have an estimate are scored, and the frames
-/// where raw chasing had an estimate but the tracker had not yet confirmed are counted separately.
-struct PairedLead {
-    raw_sq: f64,
-    kalman_sq: f64,
-    paired: usize,
-    tracker_warmup: usize,
-}
-
-fn paired_lead(samples: &[TrackingReplaySample]) -> PairedLead {
-    let cfg = ByteTrackConfig::default();
-    let mut tracker = ByteTrackAssociator::new(cfg);
-    let mut raw: Option<(f64, f64)> = None;
-    let mut out = PairedLead {
-        raw_sq: 0.0,
-        kalman_sq: 0.0,
-        paired: 0,
-        tracker_warmup: 0,
-    };
-    for s in samples {
-        if let Some(d) = s
-            .detections
-            .iter()
-            .find(|d| d.confidence >= cfg.high_conf_threshold)
-        {
-            raw = Some((d.cx as f64, d.cy as f64));
-        }
-        let _ = tracker.update(&s.detections, s.dt_s);
-        let lead = tracker
-            .primary_target(Some(0))
-            .map(|t| t.lead_position(s.capture_to_input_latency_s));
-        match (raw, lead) {
-            (Some(r), Some(k)) => {
-                let (tx, ty) = s.truth_at_actuation;
-                out.raw_sq += ((r.0 - tx) * VIEW_W).powi(2) + ((r.1 - ty) * VIEW_H).powi(2);
-                out.kalman_sq += ((k.0 - tx) * VIEW_W).powi(2) + ((k.1 - ty) * VIEW_H).powi(2);
-                out.paired += 1;
-            }
-            (Some(_), None) => out.tracker_warmup += 1,
-            _ => {}
-        }
-    }
-    out
-}
-
 #[test]
 fn kalman_lead_beats_raw_centroid_on_real_mob_paths() {
     // One single-target replay per truth mob seen for at least 20 rows. Actuation happens one
     // row (about 67 ms) after capture, so the truth to hit is the mob's next recorded position.
     let (mut raw_sq, mut kalman_sq, mut paired, mut warmup) = (0.0, 0.0, 0usize, 0usize);
     let (mut replays, mut kalman_wins) = (0usize, 0usize);
-    let (mut eval_raw, mut eval_kalman) = (0.0, 0.0);
     for seg in parse() {
         let mut paths: HashMap<u32, Vec<(usize, Mob)>> = HashMap::new();
         for (k, frame) in seg.frames.iter().enumerate() {
@@ -261,37 +213,30 @@ fn kalman_lead_beats_raw_centroid_on_real_mob_paths() {
                     TrackingReplaySample {
                         dt_s: seg.frames[k].dt_s.max(1.0 / 15.0),
                         capture_to_input_latency_s: seg.frames[k + 1].dt_s,
-                        truth_at_actuation: (next.x / VIEW_W, next.y / VIEW_H),
+                        truth_at_actuation: (next.x / SCALE, next.y / SCALE),
                         detections: detect(&m, k, 0x5EED).into_iter().collect(),
                     }
                 })
                 .collect();
-            let p = paired_lead(&samples);
-            let e = evaluate_tracking_replay(&samples, 0, ByteTrackConfig::default());
-            eval_raw += e.raw_rmse * VIEW_H;
-            eval_kalman += e.kalman_rmse * VIEW_H;
-            if p.paired == 0 {
+            let r = evaluate_tracking_replay(&samples, 0, ByteTrackConfig::default());
+            if r.paired_frames == 0 {
                 continue;
             }
             replays += 1;
-            if p.kalman_sq < p.raw_sq {
+            if r.kalman_rmse < r.raw_rmse {
                 kalman_wins += 1;
             }
-            raw_sq += p.raw_sq;
-            kalman_sq += p.kalman_sq;
-            paired += p.paired;
-            warmup += p.tracker_warmup;
+            let n = r.paired_frames as f64;
+            raw_sq += (r.raw_rmse * SCALE).powi(2) * n;
+            kalman_sq += (r.kalman_rmse * SCALE).powi(2) * n;
+            paired += r.paired_frames;
+            warmup += r.kalman_drop_frames.saturating_sub(r.raw_drop_frames);
         }
     }
     let raw_px = (raw_sq / paired as f64).sqrt();
     let kalman_px = (kalman_sq / paired as f64).sqrt();
     println!(
-        "{replays} mob replays, {paired} paired frames: lead RMSE raw {raw_px:.1} px vs kalman {kalman_px:.1} px; kalman better on {kalman_wins}; tracker warm-up frames {warmup}"
-    );
-    println!(
-        "evaluate_tracking_replay on the same replays (centre placeholder included): mean raw {:.1} px vs kalman {:.1} px",
-        eval_raw / replays as f64,
-        eval_kalman / replays as f64
+        "{replays} mob replays, {paired} paired frames: lead RMSE raw {raw_px:.1} px vs kalman {kalman_px:.1} px; kalman better on {kalman_wins}; extra tracker drop frames {warmup}"
     );
     assert!(replays >= 30, "enough real trajectories");
     assert!(
@@ -325,19 +270,18 @@ fn kalman_lead_on_the_step_moving_player_is_reported_not_assumed() {
                 TrackingReplaySample {
                     dt_s: w[0].dt_s.max(1.0 / 15.0),
                     capture_to_input_latency_s: w[1].dt_s,
-                    truth_at_actuation: (w[1].player.0 / VIEW_W, w[1].player.1 / VIEW_H),
+                    truth_at_actuation: (w[1].player.0 / SCALE, w[1].player.1 / SCALE),
                     detections: detect(&p, k, 0x9A7E).into_iter().collect(),
                 }
             })
             .collect();
-        let p = paired_lead(&samples);
-        let raw_px = (p.raw_sq / p.paired as f64).sqrt();
-        let kalman_px = (p.kalman_sq / p.paired as f64).sqrt();
+        let r = evaluate_tracking_replay(&samples, 0, ByteTrackConfig::default());
+        let (raw_px, kalman_px) = (r.raw_rmse * SCALE, r.kalman_rmse * SCALE);
         println!(
             "player {}: {} paired frames, lead RMSE raw {raw_px:.1} px vs kalman {kalman_px:.1} px",
-            seg.run, p.paired
+            seg.run, r.paired_frames
         );
-        assert!(p.paired > 150);
+        assert!(r.paired_frames > 150);
         assert!(
             kalman_px <= raw_px * 1.25 + 2.0,
             "tracker materially worse than raw on the player"
