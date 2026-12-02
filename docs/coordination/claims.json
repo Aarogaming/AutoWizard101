@@ -7352,7 +7352,7 @@
         "MaelstromNavigation/rust/core_spline_path.rs",
         "MaelstromNavigation/rust/core_steering.rs",
         "MaelstromNavigation/rust/core_waypoint_feedback.rs",
-        "MaelstromNavigation/rust/w101_behavior_tree_w101.rs",
+        "MaelstromNavigation/rust/w101_behavior_tree.rs",
         "MaelstromNavigation/rust/w101_navigation_session_orchestrator.rs",
         "MaelstromNavigation/rust/w101_quest_route_synthesizer.rs",
         "MaelstromNavigation/src/arrival.rs",

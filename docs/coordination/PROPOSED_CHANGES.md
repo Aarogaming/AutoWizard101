@@ -664,7 +664,7 @@ At HEAD `63c7056d`, the register had grown to **84 `PROP-*` entries** while the 
   4. Advisory `SoftProfile` (learned/persisted preferences, energy/gear estimates) is strictly separated from live `ExactIdentityRef` and can never authorize a character switch, bank transfer, or irreversible mutation on its own.
 - Evidence gate: pure-Rust unit tests proving the same kernel types express W101 (6-wizard circuit + stacked garden + gear distribution), Minecraft (multi-phase redstone wheat farm `BuildSpec`), and Dodge (bounded survival interval) at `0/0/0` GlassBox (`#![forbid(unsafe_code)]`), plus read-only `Observe` pipe/MCP endpoints and W101 `IntentDecomposer` identity-gated lowering.
 - Duplication: consolidates universal goal IR, capability verbs, declarative `BuildSpec`, and portfolio utility scheduling into one epic extending `PROP-PLC-01`, `PROP-FNREQ-01`, `PROP-ADAPTER-01`, and `PROP-DURABLE-SCHED-01` (no physical-robot or coding-agent adapters in scope).
-- Status: implementing (`universal_goal.rs`, pipe/MCP `Observe` validation & portfolio evaluation, and W101 `IntentDecomposer` upgrade).
+- Status: released (`PROP-UNIVERSAL-GOAL-01`: `universal_goal.rs`, `build-spec-validate` / `portfolio-schedule-eval` pipe+MCP tools, `.mpck` `BuildSpec` + capability-binding verification, W101 `IntentDecomposer` identity-gated lowering, and Stages 1–4 `maelstrom-w101` extraction with `--no-default-features` game-neutral isolation landed on `maelstrom/rust-architecture-v1`).
 
 ### C2 — Control and perception
 
