@@ -367,7 +367,7 @@ impl RustJobDeckHost {
                     "card-stack-step", "hdc-som-classify", "differential-lineage-eval",
                     "target-track-step",
                     "mpck-inspect", "mpck-verify", "mpck-verify-sidecars", "mpck-diff", "mpck-pack-workspace", "mpck-convert-si",
-                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval", "replay-scorecard-eval", "anytime-budget-eval", "multiview-hardflow-eval", "hardware-profile", "replay-export-timeline", "build-spec-validate", "portfolio-schedule-eval", "mpck-inspect-routines", "data-load-workspace-knowledge", "mpck-invoke-wasm",
+                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "dst-multi-game", "conformal-drift-eval", "replay-scorecard-eval", "anytime-budget-eval", "multiview-hardflow-eval", "hardware-profile", "replay-export-timeline", "build-spec-validate", "portfolio-schedule-eval", "mpck-inspect-routines", "data-load-workspace-knowledge", "mpck-invoke-wasm",
                 ];
                 serde_json::json!({
                     "ok": true,
@@ -2388,6 +2388,19 @@ impl RustJobDeckHost {
                     .unwrap_or(160) as u32;
                 let report = crate::soak_harness::run_dst_fault_simulation(seed, ticks);
                 serde_json::json!({ "ok": report.passed, "report": report }).to_string()
+            }
+            "dst-multi-game" => {
+                let seed = parsed.get("seed").and_then(|v| v.as_u64()).unwrap_or(42);
+                let ticks_per_game = parsed
+                    .get("ticks_per_game")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(150) as u32;
+                match crate::soak_harness::run_closed_loop_multi_game_dst(seed, ticks_per_game) {
+                    Ok(report) => {
+                        serde_json::json!({ "ok": report.passed, "report": report }).to_string()
+                    }
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
             }
             "conformal-drift-eval" => {
                 let calib: Vec<f64> = parsed

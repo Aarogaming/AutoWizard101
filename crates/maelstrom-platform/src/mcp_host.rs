@@ -43,6 +43,7 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
         | "plc_rung_dryrun"
         | "run_sandbox_soak"
         | "run_dst_fault_simulation"
+        | "run_multi_game_dst"
         | "mpck_pack_workspace"
         | "mpck_convert_si"
         | "mpck_invoke_wasm"
@@ -324,6 +325,12 @@ pub struct ReplayPurgeExpiredArgs {
 pub struct RunDstFaultSimulationArgs {
     pub seed: u64,
     pub virtual_ticks: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RunMultiGameDstArgs {
+    pub seed: u64,
+    pub ticks_per_game: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1161,6 +1168,16 @@ impl MaelstromMcpServer {
         Parameters(args): Parameters<RunDstFaultSimulationArgs>,
     ) -> String {
         self.run_dst_fault_simulation_sync(args.seed, args.virtual_ticks.unwrap_or(160))
+    }
+
+    #[tool(
+        description = "Execute a closed-loop multi-game digital-twin simulation across W101, Minecraft, and Dodge (Propose, zero live input)"
+    )]
+    async fn run_multi_game_dst(
+        &self,
+        Parameters(args): Parameters<RunMultiGameDstArgs>,
+    ) -> String {
+        self.run_multi_game_dst_sync(args.seed, args.ticks_per_game.unwrap_or(150))
     }
 
     #[tool(
@@ -2074,6 +2091,16 @@ impl MaelstromMcpServer {
         serde_json::json!({ "ok": report.passed, "report": report }).to_string()
     }
 
+    pub fn run_multi_game_dst_sync(&self, seed: u64, ticks_per_game: u32) -> String {
+        if let Err(denied) = self.authorize_tool("run_multi_game_dst") {
+            return denied;
+        }
+        match crate::soak_harness::run_closed_loop_multi_game_dst(seed, ticks_per_game) {
+            Ok(report) => serde_json::json!({ "ok": report.passed, "report": report }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
     pub fn evaluate_conformal_drift_sync(
         &self,
         calibration_residuals: &[f64],
@@ -2417,7 +2444,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 56);
+        assert_eq!(server.tool_router.list_all().len(), 57);
 
         let trk_resp = server.evaluate_target_tracking_replay_sync(
             r#"[{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.22,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.20,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.24,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.22,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.26,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.24,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.25}]}]"#,
@@ -2544,7 +2571,7 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 56);
+        assert_eq!(catalog.len(), 57);
         assert_eq!(
             catalog
                 .iter()
@@ -2557,7 +2584,7 @@ mod tests {
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
                 .count(),
-            21
+            22
         );
         assert_eq!(
             catalog

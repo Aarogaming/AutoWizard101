@@ -500,3 +500,126 @@ fn universal_goal_build_spec_and_portfolio_eval_work_over_pipe_and_observe_mcp()
     );
     assert!(d_left.contains("MoveLeft"));
 }
+
+#[test]
+fn full_game_neutral_rust_operations_e2e_chain() {
+    use maelstrom_platform::deck_pipe_server::RustJobDeckHost;
+    use maelstrom_platform::mcp_host::{MaelstromMcpServer, McpToolPrivilege};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates")
+        .parent()
+        .expect("repo root");
+    let games_dir = repo_root.join("games");
+
+    let mut host = RustJobDeckHost::open(tmp.path(), Some(games_dir.clone()), None, 128).expect("open host");
+
+    // 1. Capabilities + hardware profile probe
+    let caps = host.handle_command(r#"{"command":"capabilities"}"#, 10);
+    assert!(caps.contains("dst-multi-game"));
+    assert!(caps.contains("mpck-invoke-wasm"));
+    let hw = host.handle_command(r#"{"command":"hardware-profile"}"#, 20);
+    assert!(hw.contains(r#""ok":true"#));
+
+    // 2. Pack & verify all 3 real games (w101, minecraft, dodge) + inspect routines + invoke WASM
+    let w101_combat_mpck = tmp.path().join("w101_combat.mpck");
+    maelstrom_platform::mpck_tools::compile_workspace_to_mpck_file(
+        &games_dir,
+        "w101",
+        &maelstrom_platform::mpck_tools::WorkspaceMpckCompileSpec {
+            pack_id: "w101-combat-e2e".into(),
+            external_sidecars: vec![maelstrom_platform::mpck_tools::WorkspaceSidecarInput {
+                blob_id: "wasm.w101_combat".into(),
+                relative_path: "sidecars/w101_combat_scorer.wat".into(),
+                license_spdx: "MIT".into(),
+            }],
+            ..Default::default()
+        },
+        &w101_combat_mpck,
+    )
+    .expect("compile w101 combat mpck");
+
+    for slug in ["w101", "minecraft", "dodge"] {
+        let out_mpck = tmp.path().join(format!("{slug}.mpck"));
+        let pack_req = serde_json::json!({
+            "command": "mpck-pack-workspace",
+            "games_dir": games_dir.to_string_lossy(),
+            "slug": slug,
+            "output_path": out_mpck.to_string_lossy(),
+        })
+        .to_string();
+        let pack_resp = host.handle_command(&pack_req, 30);
+        assert!(pack_resp.contains(r#""ok":true"#), "pack {slug}: {pack_resp}");
+
+        let ver_req = serde_json::json!({
+            "command": "mpck-verify",
+            "path": out_mpck.to_string_lossy(),
+        })
+        .to_string();
+        let ver_resp = host.handle_command(&ver_req, 35);
+        assert!(ver_resp.contains(r#""ok":true"#), "verify {slug}: {ver_resp}");
+
+        let routines_req = serde_json::json!({
+            "command": "mpck-inspect-routines",
+            "mpck_path": out_mpck.to_string_lossy(),
+        })
+        .to_string();
+        let routines_resp = host.handle_command(&routines_req, 40);
+        assert!(routines_resp.contains(r#""ok":true"#), "routines {slug}: {routines_resp}");
+    }
+
+    // 3. Invoke W101 combat scorer WASM sidecar through pipe & MCP
+    let propose_mcp = MaelstromMcpServer::with_privilege_ceiling(
+        vec![],
+        None,
+        None,
+        McpToolPrivilege::Propose,
+    );
+    let heal = propose_mcp.mpck_invoke_wasm_sync(
+        &w101_combat_mpck.to_string_lossy(),
+        &games_dir.join("w101").to_string_lossy(),
+        "wasm.w101_combat",
+        "L",
+        50_000,
+    );
+    assert!(heal.contains("CastHeal"));
+    let aoe = propose_mcp.mpck_invoke_wasm_sync(
+        &w101_combat_mpck.to_string_lossy(),
+        &games_dir.join("w101").to_string_lossy(),
+        "wasm.w101_combat",
+        "5",
+        50_000,
+    );
+    assert!(aoe.contains("CastAoe"));
+
+    // 4. Bounded host-tick + multi-game closed-loop DST + scorecard parity over pipe & MCP
+    let tick_resp = host.handle_command(r#"{"command":"host-tick"}"#, 100);
+    assert!(tick_resp.contains(r#""ok":true"#), "host-tick: {tick_resp}");
+
+    let dst_pipe = host.handle_command(
+        r#"{"command":"dst-multi-game","seed":2026,"ticks_per_game":120}"#,
+        110,
+    );
+    assert!(dst_pipe.contains(r#""ok":true"#), "dst-multi-game pipe: {dst_pipe}");
+    assert!(dst_pipe.contains(r#""total_ticks":360"#));
+
+    let dst_mcp = propose_mcp.run_multi_game_dst_sync(2026, 120);
+    assert!(dst_mcp.contains(r#""ok":true"#), "dst-multi-game mcp: {dst_mcp}");
+
+    let baseline_json = std::fs::read_to_string(
+        repo_root
+            .join("tools")
+            .join("fixtures")
+            .join("replay_scorecard_baseline.json"),
+    )
+    .expect("read baseline");
+    let sc_req = serde_json::json!({
+        "command": "replay-scorecard-eval",
+        "report_json": baseline_json,
+    })
+    .to_string();
+    let sc_resp = host.handle_command(&sc_req, 120);
+    assert!(sc_resp.contains(r#""ok":true"#), "scorecard: {sc_resp}");
+}
