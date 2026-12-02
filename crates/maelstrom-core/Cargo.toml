@@ -7,7 +7,6 @@ edition = "2021"
 profile = "kernel"
 
 [dependencies]
-discrete_pid = { version = "0.3", default-features = false }
 interprocess = { version = "2", optional = true }
 redb = { version = "2", optional = true }
 rkyv = { version = "0.8", optional = true }
