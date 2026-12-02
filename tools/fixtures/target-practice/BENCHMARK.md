@@ -102,3 +102,20 @@ The per-monitor-aware disposable window painted the complete held-out Diego fram
 The form verified the received mouse-down against hand-labeled bounds. On the wizard sheet a raw OCR search for X found an unrelated word box at (324,124). ResolveRecordedControlAsync requires artwork for graphical symbols. The text route checks exact recognized text before template fallback. All three Windows fixture tests passed in Release. Scope is two full scenes and earlier references; no game received input.
 
 Generate reusable practice pages with `python tools/fixtures/target-practice/recorded_buttons.py`. The tool verifies reference-frame SHA-256 hashes and writes X.html and Continue.html under .local/target-practice/recorded-buttons. Both presets loaded and started in disposable Edge. The original Signal pairs and Signal relay drills open from drills.html. A browser smoke check completed six pairs using fixture-known matches and eight pointer swipes on the visible relay board. These verify drill mechanics; planner skill remains unmeasured.
+
+## Signal Pairs and Signal Relay endurance, December 2
+
+One Release Rust player and one isolated Edge process ran 104 consecutive deals: seed 1, twelve fresh random seeds, both drills, four passes. The driver selects the requested mode and seed to deal. It passes the entire viewport screenshot in BGRA to Maelstrom reflex, and dispatches the resulting pointer gesture to the disposable page. The player receives neither the seed nor DOM, route, hidden tiles or score. It locates tile regions in pixels, compares revealed glyph shapes in memory, and distinguishes the relay dot from the concentric ring by ink density. All-disabled tiles trigger the completion proposal. The independent scorer then checks the visible terminal status. Memory is cleared on deal while the process remains running.
+
+| Drill | Verified completions | Action outcomes |
+|---|---:|---|
+| Signal Pairs | 52/52 | Six pairs each. Eight sessions took 8 attempts, 36 took 9 and eight took 10. |
+| Signal Relay | 52/52 | All 416 legs advanced in 416 received gestures. No wrong swipe. |
+
+Clean passes used 900 x 800 pixels. Resilience passes used 700 x 900, with one dropped gesture, one blank frame and one duplicate frame per session. Across 1,664 decision frames the player withheld input on 52 missing-board frames and waited on 104 unchanged observations. All 52 fault-injected sessions completed within the 64-frame session limit. For seed 1, attempts 3 and 4 were exploration misses; all six pairs were found on attempt 8.
+
+Mismatches by action: {'explore-second': 156}.
+
+Full per-frame receipt: `.local/signal-drills/1796242186248140500/sessions.jsonl`, SHA-256 `9a8c2669f5c51c37105a1d1941232679934f37844b88721f3e6585d45862ce8d`.
+
+Build with `cargo build --release --offline --locked -p maelstrom-reflex --example signal_drills`. Repeat the measured course with `python tools/fixtures/target-practice/drill_benchmark.py --passes 4 --seeds 1 235141880 2599143541 2228998520 2739786937 1847178317 2029663550 3741540351 1241055283 3521005937 3738957696 3699833505 3255154868`. Eight additional runs on seed 1 and 2739786937 validated explicit per-frame mismatch labels and bounded edge sampling. These results cover the two drill layouts, their existing palette and the three stated faults. Skin changes, arbitrary occlusion, long-duration resource growth and live-game performance remain unmeasured.
