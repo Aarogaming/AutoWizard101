@@ -557,6 +557,72 @@ pub const ANCHORS_ZONE_PORTALS: &[(&str, SpatialAnchor)] = &[
     ),
 ];
 
+/// Owned, JSON-roundtrippable representation of a [`SpatialAnchor`] for game-pack export.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OwnedSpatialAnchor {
+    pub name: alloc::string::String,
+    pub zone: alloc::string::String,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub is_npc: bool,
+}
+
+impl From<&SpatialAnchor> for OwnedSpatialAnchor {
+    fn from(anchor: &SpatialAnchor) -> Self {
+        Self {
+            name: alloc::string::String::from(anchor.name),
+            zone: alloc::string::String::from(anchor.zone),
+            x: anchor.x,
+            y: anchor.y,
+            z: anchor.z,
+            is_npc: anchor.is_npc,
+        }
+    }
+}
+
+/// Owned portal anchor entry for `quest_anchors.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ZonePortalEntry {
+    pub portal_id: alloc::string::String,
+    pub anchor: OwnedSpatialAnchor,
+}
+
+/// Externalizable W101 quest & zone spatial anchor pack (`games/w101/quest_anchors.json`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuestAnchorsPack {
+    pub schema_version: u32,
+    pub workspace_id: alloc::string::String,
+    pub olde_town_and_triton: alloc::vec::Vec<OwnedSpatialAnchor>,
+    pub wizard_city_starter: alloc::vec::Vec<OwnedSpatialAnchor>,
+    pub zone_portals: alloc::vec::Vec<ZonePortalEntry>,
+}
+
+impl QuestAnchorsPack {
+    /// Builds the canonical W101 quest/portal anchor pack from static anchor tables.
+    pub fn w101_default() -> Self {
+        Self {
+            schema_version: 1,
+            workspace_id: alloc::string::String::from("w101"),
+            olde_town_and_triton: ANCHORS_OLDE_TOWN_AND_TRITON
+                .iter()
+                .map(OwnedSpatialAnchor::from)
+                .collect(),
+            wizard_city_starter: ANCHORS_WIZARD_CITY_STARTER
+                .iter()
+                .map(OwnedSpatialAnchor::from)
+                .collect(),
+            zone_portals: ANCHORS_ZONE_PORTALS
+                .iter()
+                .map(|(id, anchor)| ZonePortalEntry {
+                    portal_id: alloc::string::String::from(*id),
+                    anchor: OwnedSpatialAnchor::from(anchor),
+                })
+                .collect(),
+        }
+    }
+}
+
 pub fn find_spatial_anchor(name: &str) -> Option<&'static SpatialAnchor> {
     let normalized = name.trim();
 

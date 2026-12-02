@@ -323,6 +323,7 @@ pub fn compile_workspace_to_mpck_file(
         "intents.json",
         "combat_knowledge.json",
         "world_topology.json",
+        "quest_anchors.json",
     ] {
         let p = ws_dir.join(table_file);
         if let Ok(bytes) = fs::read(&p) {
@@ -868,6 +869,12 @@ pub fn export_w101_default_domain_tables(w101_dir: &Path) -> Result<(usize, usiz
     fs::write(w101_dir.join("world_topology.json"), topo_json.as_bytes())
         .map_err(|e| format!("write world_topology.json: {e}"))?;
 
+    let quest_anchors = maelstrom_w101::quest_domain::QuestAnchorsPack::w101_default();
+    let quest_json = serde_json::to_string_pretty(&quest_anchors)
+        .map_err(|e| format!("serialize QuestAnchorsPack: {e}"))?;
+    fs::write(w101_dir.join("quest_anchors.json"), quest_json.as_bytes())
+        .map_err(|e| format!("write quest_anchors.json: {e}"))?;
+
     Ok((combat_json.len(), topo_json.len()))
 }
 
@@ -1143,6 +1150,9 @@ mod tests {
         assert!(routines
             .data_table_digests
             .contains_key("world_topology.json"));
+        assert!(routines
+            .data_table_digests
+            .contains_key("quest_anchors.json"));
 
         // Round-trip parity check: externalized JSON tables must match Rust defaults exactly.
         #[cfg(feature = "w101-builtin")]
@@ -1164,6 +1174,15 @@ mod tests {
             assert_eq!(
                 topo_parsed,
                 maelstrom_w101::world_topology_pack::WorldTopologyPack::w101_default()
+            );
+
+            let anchors_raw = fs::read_to_string(games_dir.join("w101").join("quest_anchors.json"))
+                .expect("read quest_anchors.json");
+            let anchors_parsed: maelstrom_w101::quest_domain::QuestAnchorsPack =
+                serde_json::from_str(&anchors_raw).expect("parse quest_anchors.json");
+            assert_eq!(
+                anchors_parsed,
+                maelstrom_w101::quest_domain::QuestAnchorsPack::w101_default()
             );
         }
     }

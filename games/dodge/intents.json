@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "workspace_id": "dodge",
+  "intents": [
+    {
+      "intent_id": "dodge.evade_up",
+      "verb": "Navigate",
+      "capability": "MoveUp",
+      "reversibility": "Reversible"
+    },
+    {
+      "intent_id": "dodge.evade_down",
+      "verb": "Navigate",
+      "capability": "MoveDown",
+      "reversibility": "Reversible"
+    },
+    {
+      "intent_id": "dodge.evade_left",
+      "verb": "Navigate",
+      "capability": "MoveLeft",
+      "reversibility": "Reversible"
+    },
+    {
+      "intent_id": "dodge.evade_right",
+      "verb": "Navigate",
+      "capability": "MoveRight",
+      "reversibility": "Reversible"
+    }
+  ]
+}

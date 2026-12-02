@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "workspace_id": "minecraft",
+  "intents": [
+    {
+      "intent_id": "mc.approach_farm",
+      "verb": "Navigate",
+      "capability": "MoveForward",
+      "reversibility": "Reversible"
+    },
+    {
+      "intent_id": "mc.trigger_dispenser",
+      "verb": "Manipulate",
+      "capability": "Interact",
+      "reversibility": "Reversible"
+    },
+    {
+      "intent_id": "mc.eat_food",
+      "verb": "Manipulate",
+      "capability": "Interact",
+      "reversibility": "Reversible"
+    },
+    {
+      "intent_id": "mc.check_vitals",
+      "verb": "Observe",
+      "capability": "vital.health_ratio",
+      "reversibility": "Reversible"
+    }
+  ]
+}
