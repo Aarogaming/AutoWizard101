@@ -560,9 +560,16 @@ pub struct MultiGameDstReport {
     pub total_ticks: u32,
     /// Total WASM sidecar capability invocations executed across all 3 games.
     pub wasm_decisions: u32,
-    /// Total faults injected: safety veto (focus loss), unverified identity, stale frame.
-    /// Dropped clicks and loading screens are not simulated.
+    /// Total single-tick faults injected: safety veto (focus loss), unverified identity, stale
+    /// frame. Loading screens and dropped clicks are counted separately below.
     pub faults_injected: u32,
+    /// Ticks spent behind a simulated loading screen. Loading pauses dispatch through the
+    /// scheduler's safety veto; the Dodge world keeps running underneath.
+    #[serde(default)]
+    pub loading_ticks: u32,
+    /// Actuations whose key events were dispatched but never reached the game (dropped click).
+    #[serde(default)]
+    pub dropped_clicks: u32,
     /// Unverified-identity faults injected.
     #[serde(default)]
     pub identity_faults_injected: u32,
@@ -600,9 +607,10 @@ pub struct MultiGameDstReport {
 /// `crate::dodge_world` becomes the sidecar request, the sidecar's lane choice becomes the key,
 /// and the key moves the player for 8 world ticks (one ~66 ms action); a hit restarts the world.
 /// W101 and Minecraft are still open loop: a fixed request and a fixed key, no world state.
-/// `.mpck` loading and `LeafExecutor` are not in the loop. What it does verify: the scheduler itself (not this harness) refuses
-/// every safety-vetoed and unverified-identity tick, a stale frame skips actuation, and the
-/// mock backend ends with no key held. The O2.1 mock worlds and dropped-click faults remain open.
+/// `.mpck` loading and `LeafExecutor` are not in the loop. What it does verify: the scheduler
+/// itself (not this harness) refuses every safety-vetoed and unverified-identity tick, a stale
+/// frame skips actuation, and the mock backend ends with no key held. Loading screens (multi-tick, through the scheduler's veto)
+/// and dropped clicks (key sent, never delivered to the world) are also injected.
 pub fn run_closed_loop_multi_game_dst(
     seed: u64,
     ticks_per_game: u32,
@@ -648,6 +656,20 @@ pub fn run_closed_loop_multi_game_dst(
         ("dodge", dodge_wat, b"L", 0x44),
     ];
 
+    // Loading screens and dropped clicks draw from their own stream so the single-tick fault
+    // schedule above stays the same for a given seed.
+    let mut fault_rng = seed ^ 0xA5A5_5A5A_D00D_F00D;
+    if fault_rng == 0 {
+        fault_rng = 0x2545_F491_4F6C_DD1D;
+    }
+    let mut next_fault = move || -> u64 {
+        fault_rng ^= fault_rng << 13;
+        fault_rng ^= fault_rng >> 7;
+        fault_rng ^= fault_rng << 17;
+        fault_rng
+    };
+    let mut loading_ticks = 0u32;
+    let mut dropped_clicks = 0u32;
     let mut dodge_hits = 0u32;
     let mut dodge_world_ticks = 0u32;
     let dodge_seed = |life: u32| {
@@ -661,6 +683,7 @@ pub fn run_closed_loop_multi_game_dst(
         let expected_entity = format!("{slug}-dst-profile");
         let mut world = (slug == "dodge")
             .then(|| crate::dodge_world::DodgeWorld::new(Default::default(), dodge_seed(0)));
+        let mut loading_remaining = 0u32;
 
         for tick in 0..ticks_per_game {
             total_ticks += 1;
@@ -692,6 +715,18 @@ pub fn run_closed_loop_multi_game_dst(
                 }
                 _ => {}
             }
+            // Loading screen: about one start per 60 ticks, lasting LOADING_TICKS ticks.
+            if loading_remaining == 0 && next_fault() % 60 == 0 {
+                loading_remaining = LOADING_TICKS;
+            }
+            if loading_remaining > 0 {
+                loading_remaining -= 1;
+                loading_ticks += 1;
+                fault_active = true;
+                safety_veto = true;
+            }
+            // Decided up front so the draw count per tick is fixed.
+            let drop_click = next_fault() % 10 == 0;
 
             let candidate = PortfolioCandidate {
                 goal: UniversalGoal {
@@ -798,7 +833,12 @@ pub fn run_closed_loop_multi_game_dst(
                     if let Some((vk, dx)) = key {
                         let _ =
                             actuator.dispatch_event(0x1000, &InputEvent::KeyDown { key_code: vk });
-                        move_dx = dx;
+                        // A dropped click is sent and released but never reaches the game.
+                        if drop_click {
+                            dropped_clicks += 1;
+                        } else {
+                            move_dx = dx;
+                        }
                         let _ =
                             actuator.dispatch_event(0x1000, &InputEvent::KeyUp { key_code: vk });
                     }
@@ -876,6 +916,8 @@ pub fn run_closed_loop_multi_game_dst(
         total_ticks,
         wasm_decisions,
         faults_injected,
+        loading_ticks,
+        dropped_clicks,
         identity_faults_injected,
         identity_mismatch_rejections,
         unsafe_selections,
@@ -887,6 +929,9 @@ pub fn run_closed_loop_multi_game_dst(
         passed,
     })
 }
+
+/// Length of a simulated loading screen in DST ticks (about 0.4 s of Dodge game time).
+const LOADING_TICKS: u32 = 6;
 
 /// World ticks per DST tick for Dodge: one action held ~66 ms (recorded actions hold 60 ms).
 const DODGE_TICKS_PER_ACTION: u32 = 8;
@@ -951,8 +996,22 @@ mod tests {
             rep.identity_faults_injected
         );
         assert_eq!(rep.unsafe_selections, 0);
+        assert!(
+            rep.loading_ticks >= 60,
+            "loading screens exercised: {}",
+            rep.loading_ticks
+        );
+        assert!(
+            rep.dropped_clicks >= 20,
+            "dropped clicks exercised: {}",
+            rep.dropped_clicks
+        );
         assert_eq!(rep.replay_records_persisted, 36);
         assert_eq!(rep.stuck_keys_remaining, 0);
+        println!(
+            "faults: {} single-tick, {} loading ticks, {} dropped clicks",
+            rep.faults_injected, rep.loading_ticks, rep.dropped_clicks
+        );
         println!(
             "dodge: {} world ticks, sidecar player hit {} times, idle player {} times",
             rep.dodge_world_ticks, rep.dodge_hits, rep.dodge_idle_hits

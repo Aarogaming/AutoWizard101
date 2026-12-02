@@ -412,4 +412,59 @@ mod tests {
         );
         assert!(away > 1.6 * idle, "escape {away:.1} vs idle {idle:.1}");
     }
+
+    #[test]
+    fn dropped_clicks_do_not_collapse_play_for_simple_policies() {
+        // Every `drop_every`-th action is lost (the key never reaches the game), as in the DST.
+        let with_drops = |seed: u64, drop_every: u32, policy: fn(&DodgeWorld) -> (i8, i8)| {
+            let mut w = DodgeWorld::new(DodgeRules::default(), seed);
+            let mut action = 0u32;
+            while w.alive() && w.tick() < 120 * 120 {
+                action += 1;
+                let (dx, dy) = if drop_every > 0 && action % drop_every == 0 {
+                    (0, 0)
+                } else {
+                    policy(&w)
+                };
+                for _ in 0..8 {
+                    w.step(dx, dy);
+                }
+            }
+            f64::from(w.tick()) / 120.0
+        };
+        fn lateral(w: &DodgeWorld) -> (i8, i8) {
+            match w.nearest_threat_side() {
+                -1 => (1, 0),
+                1 => (-1, 0),
+                _ => (0, 0),
+            }
+        }
+        let mean = |drop_every: u32, policy: fn(&DodgeWorld) -> (i8, i8)| {
+            (1..=60u64)
+                .map(|s| with_drops(s, drop_every, policy))
+                .sum::<f64>()
+                / 60.0
+        };
+        let (lat_clean, lat_drop) = (mean(0, lateral), mean(10, lateral));
+        let (esc_clean, esc_drop10, esc_drop3) =
+            (mean(0, escape), mean(10, escape), mean(3, escape));
+        println!(
+            "60 seeds: lateral clean {lat_clean:.2} s, 10% dropped {lat_drop:.2} s; escape clean              {esc_clean:.2} s, 10% dropped {esc_drop10:.2} s, 33% dropped {esc_drop3:.2} s"
+        );
+        // Measured 2026-12-02: lateral 6.99 / 7.13 s; escape 10.82 / 12.14 / 11.89 s. Dropped
+        // moves did not cost survival for either rule: the lateral rule's moves barely matter,
+        // and the escape rule over-moves, so pauses slightly help it. The DST therefore checks
+        // only that dropped clicks leave no key held, and this test that losing moves never
+        // collapses play (within 20% of the clean run).
+        for (clean, dropped) in [
+            (lat_clean, lat_drop),
+            (esc_clean, esc_drop10),
+            (esc_clean, esc_drop3),
+        ] {
+            assert!(
+                dropped > 0.8 * clean,
+                "dropped {dropped:.2} vs clean {clean:.2}"
+            );
+        }
+    }
 }
