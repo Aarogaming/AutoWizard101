@@ -213,6 +213,8 @@ pub struct RustJobDeckHost {
     cycle_breaker: maelstrom_core::intelligence_ladder::DiagnosticCycleBreaker,
     frame_pool: maelstrom_reflex::loaned_frame_pool::LoanedFramePool,
     pgs_closed_loop: maelstrom_core::anytime_budget::StageTimingProfile,
+    hardware_profile: maelstrom_core::hardware_profile::HardwareProfile,
+    autoscale_plan: maelstrom_core::hardware_profile::AutoScalePlan,
     content_gate_mode: maelstrom_core::privacy_gate::ContentGateMode,
     egress_policy: maelstrom_core::privacy_gate::EgressPolicy,
     paused: bool,
@@ -231,6 +233,12 @@ impl RustJobDeckHost {
             crate::operation_scheduler::DurableOperationScheduler::open(data_root, now_ms)?;
         let mcp =
             crate::mcp_host::MaelstromMcpServer::with_paths(vec![], games_dir, replay_db_path);
+        let (hardware_profile, autoscale_plan) =
+            crate::hardware_probe::probe_host_autoscale_plan();
+        let frame_pool = maelstrom_reflex::loaned_frame_pool::LoanedFramePool::new(
+            autoscale_plan.frame_pool_slots,
+            64 * 1024,
+        );
         Ok(Self {
             data_root: data_root.to_path_buf(),
             scheduler,
@@ -264,10 +272,12 @@ impl RustJobDeckHost {
             cms_sketch: Box::new(maelstrom_core::ternary_hdc::CountMinSketch4x256::new()),
             diff_lineage: maelstrom_core::differential_lineage::DifferentialFactView::default(),
             cycle_breaker: maelstrom_core::intelligence_ladder::DiagnosticCycleBreaker::new(),
-            frame_pool: maelstrom_reflex::loaned_frame_pool::LoanedFramePool::new(4, 64 * 1024),
+            frame_pool,
             pgs_closed_loop: maelstrom_core::anytime_budget::StageTimingProfile::new(
                 "closed_loop_organs",
             ),
+            hardware_profile,
+            autoscale_plan,
             content_gate_mode: maelstrom_core::privacy_gate::ContentGateMode::SfwStrict,
             egress_policy: maelstrom_core::privacy_gate::EgressPolicy::LocalOnly,
             paused: false,
@@ -332,7 +342,7 @@ impl RustJobDeckHost {
                     "card-stack-step", "hdc-som-classify", "differential-lineage-eval",
                     "target-track-step",
                     "mpck-inspect", "mpck-verify", "mpck-verify-sidecars", "mpck-diff", "mpck-pack-workspace", "mpck-convert-si",
-                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval", "replay-scorecard-eval", "anytime-budget-eval", "multiview-hardflow-eval"
+                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval", "replay-scorecard-eval", "anytime-budget-eval", "multiview-hardflow-eval", "hardware-profile"
                 ]
             })
             .to_string(),
@@ -2405,6 +2415,19 @@ impl RustJobDeckHost {
                 })
                 .to_string()
             }
+            "hardware-profile" => {
+                if let Some(reason) = parsed.get("step_down_reason").and_then(|v| v.as_str()) {
+                    if !reason.trim().is_empty() {
+                        self.autoscale_plan = self.autoscale_plan.step_down_on_pressure(reason);
+                    }
+                }
+                serde_json::json!({
+                    "ok": true,
+                    "hardware": self.hardware_profile,
+                    "autoscale_plan": self.autoscale_plan,
+                })
+                .to_string()
+            }
             _ => route_deck_command(request_json),
         }
     }
@@ -2995,8 +3018,9 @@ impl RustJobDeckHost {
             }
         };
 
-        // 1. Commit mandatory safe reflex baseline first (Anytime Computation + PGS).
-        let mut tick_budget = maelstrom_core::anytime_budget::AnytimeTickBudget::new(16_600);
+        // 1. Commit mandatory safe reflex baseline first (Anytime Computation + PGS, auto-scaled).
+        let mut tick_budget =
+            maelstrom_core::anytime_budget::AnytimeTickBudget::new(self.autoscale_plan.tick_budget_us);
         tick_budget.commit_safe_baseline(500);
 
         // 2. Publish active frame through the bounded zero-clone LoanedFramePool.

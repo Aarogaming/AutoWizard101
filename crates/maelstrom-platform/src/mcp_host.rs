@@ -1126,6 +1126,13 @@ impl MaelstromMcpServer {
         )
     }
 
+    #[tool(
+        description = "Probe host CPU/SIMD/RAM/DXGI-VRAM hardware and return the game-first self-scaling AutoScalePlan (Observe)"
+    )]
+    async fn inspect_hardware_autoscale(&self) -> String {
+        self.inspect_hardware_autoscale_sync()
+    }
+
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
     async fn system_introspect(&self) -> String {
         let catalog = self.tool_privilege_catalog();
@@ -2005,6 +2012,19 @@ impl MaelstromMcpServer {
         .to_string()
     }
 
+    pub fn inspect_hardware_autoscale_sync(&self) -> String {
+        if let Err(denied) = self.authorize_tool("inspect_hardware_autoscale") {
+            return denied;
+        }
+        let (hardware, autoscale_plan) = crate::hardware_probe::probe_host_autoscale_plan();
+        serde_json::json!({
+            "ok": true,
+            "hardware": hardware,
+            "autoscale_plan": autoscale_plan,
+        })
+        .to_string()
+    }
+
     pub fn evaluate_target_tracking_replay_sync(
         &self,
         samples_json: &str,
@@ -2130,7 +2150,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 51);
+        assert_eq!(server.tool_router.list_all().len(), 52);
 
         let trk_resp = server.evaluate_target_tracking_replay_sync(
             r#"[{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.22,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.20,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.24,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.22,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.26,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.24,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.25}]}]"#,
@@ -2251,13 +2271,13 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 51);
+        assert_eq!(catalog.len(), 52);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            30
+            31
         );
         assert_eq!(
             catalog

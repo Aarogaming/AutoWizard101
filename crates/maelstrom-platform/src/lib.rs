@@ -21,6 +21,7 @@ pub mod deck_pipe_server;
 pub mod deckbook_overlay;
 pub mod desktop_uia;
 pub mod focus_supervisor;
+pub mod hardware_probe;
 pub mod host_telemetry;
 pub mod input_lease;
 pub mod keybind_import;

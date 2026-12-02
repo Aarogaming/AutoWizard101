@@ -39,6 +39,7 @@ pub mod discrete_control;
 pub mod dispatch_supervisor;
 pub mod durable_scheduler;
 pub mod goap;
+pub mod hardware_profile;
 pub mod intelligence_ladder;
 #[cfg(feature = "std")]
 pub mod ipc_bus;
