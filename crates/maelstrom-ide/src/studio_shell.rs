@@ -552,6 +552,13 @@ impl StudioShellState {
         Ok(resp)
     }
 
+    /// Queries the host's currently loaded `KnowledgeDomainState` summary over the named pipe.
+    pub fn query_knowledge_summary_over_pipe(&mut self, pipe_name: &str) -> Result<String, String> {
+        let resp = Self::send_pipe_command(pipe_name, r#"{"command":"data-knowledge-summary"}"#)?;
+        self.last_pipe_response = Some(resp.clone());
+        Ok(resp)
+    }
+
     pub fn apply_preset(&mut self, preset: WorkloadPreset) {
         self.preset = preset;
         let (lat, det, nov) = preset.defaults();
@@ -1666,6 +1673,9 @@ mod tests {
         assert!(body.contains(r#""loaded_combat_knowledge":true"#));
         assert!(body.contains(r#""loaded_quest_anchors":true"#));
         assert!(body.contains(r#""loaded_activity_catalog":true"#));
+        assert!(body.contains(r#""loaded_fishing_catalog":true"#));
+        assert!(body.contains(r#""loaded_pet_and_chest_catalog":true"#));
+        assert!(body.contains(r#""loaded_gardening_and_bazaar_catalog":true"#));
         handle.join().unwrap().expect("server ok");
         let _ = std::fs::remove_dir_all(&tmp);
     }

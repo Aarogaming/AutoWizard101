@@ -218,6 +218,7 @@ pub struct RustJobDeckHost {
     autoscale_plan: maelstrom_core::hardware_profile::AutoScalePlan,
     content_gate_mode: maelstrom_core::privacy_gate::ContentGateMode,
     egress_policy: maelstrom_core::privacy_gate::EgressPolicy,
+    data_server: crate::data_server::MaelstromDataServer,
     paused: bool,
     stopped: bool,
     step_counter: u64,
@@ -234,8 +235,7 @@ impl RustJobDeckHost {
             crate::operation_scheduler::DurableOperationScheduler::open(data_root, now_ms)?;
         let mcp =
             crate::mcp_host::MaelstromMcpServer::with_paths(vec![], games_dir, replay_db_path);
-        let (hardware_profile, autoscale_plan) =
-            crate::hardware_probe::probe_host_autoscale_plan();
+        let (hardware_profile, autoscale_plan) = crate::hardware_probe::probe_host_autoscale_plan();
         let frame_pool = maelstrom_reflex::loaned_frame_pool::LoanedFramePool::new(
             autoscale_plan.frame_pool_slots,
             64 * 1024,
@@ -282,9 +282,27 @@ impl RustJobDeckHost {
             autoscale_plan,
             content_gate_mode: maelstrom_core::privacy_gate::ContentGateMode::SfwStrict,
             egress_policy: maelstrom_core::privacy_gate::EgressPolicy::LocalOnly,
+            data_server: crate::data_server::MaelstromDataServer::new("wizard101"),
             paused: false,
             stopped: false,
             step_counter: 0,
+        })
+    }
+
+    fn knowledge_summary_json(&self) -> serde_json::Value {
+        let kn = self.data_server.categorized.knowledge();
+        serde_json::json!({
+            "ok": true,
+            "game_id": kn.game_id,
+            "revision": kn.revision,
+            "loaded_world_topology": kn.world_topology_json.is_some(),
+            "loaded_combat_knowledge": kn.combat_knowledge_json.is_some(),
+            "loaded_quest_anchors": kn.quest_anchors_json.is_some(),
+            "loaded_activity_catalog": kn.activity_catalog_json.is_some(),
+            "loaded_fishing_catalog": kn.fishing_catalog_json.is_some(),
+            "loaded_pet_and_chest_catalog": kn.pet_and_chest_catalog_json.is_some(),
+            "loaded_gardening_and_bazaar_catalog": kn.gardening_and_bazaar_catalog_json.is_some(),
+            "anchor_count": kn.anchor_count,
         })
     }
 
@@ -339,35 +357,122 @@ impl RustJobDeckHost {
                 .to_string(),
             "capabilities" => {
                 const PIPE_COMMANDS: &[&str] = &[
-                    "ping", "capabilities", "state", "status", "snapshot", "catalog",
-                    "os-capabilities", "workspaces", "inspect-workspace", "query-replay-index",
-                    "adapter-list", "adapter-inspect", "adapter-select", "adapter-validate",
-                    "adapter-pin", "adapter-promote", "adapter-test-sensor", "evaluate-sensors",
-                    "actuate-manifest-action", "actuate-relative-look", "steer-relative-look", "cleanup-verify", "preflight-window",
+                    "ping",
+                    "capabilities",
+                    "state",
+                    "status",
+                    "snapshot",
+                    "catalog",
+                    "os-capabilities",
+                    "workspaces",
+                    "inspect-workspace",
+                    "query-replay-index",
+                    "adapter-list",
+                    "adapter-inspect",
+                    "adapter-select",
+                    "adapter-validate",
+                    "adapter-pin",
+                    "adapter-promote",
+                    "adapter-test-sensor",
+                    "evaluate-sensors",
+                    "actuate-manifest-action",
+                    "actuate-relative-look",
+                    "steer-relative-look",
+                    "cleanup-verify",
+                    "preflight-window",
                     "host-tick",
-                    "deck-list", "deck-add", "deck-remove", "deck-clear",
-                    "deck-encode", "deck-decode", "deck-plan-garden", "deck-plan-daily",
-                    "connect", "disconnect", "pause", "resume", "stop", "step", "journal",
-                    "reconciled-interrupted", "lease-status", "lease-acquire", "lease-release",
-                    "ll-hook-status", "ll-hook-reset",
-                    "capture-open", "capture-close", "capture-frame-meta",
-                    "audio-loopback-config", "audio-loopback-status", "audio-loopback-start", "audio-loopback-stop",
-                    "audio-cue-probe", "audio-ring-push",
-                    "wgc-supported", "ocr-available", "ui-inspect", "preflight-exe",
-                    "wasm-probe", "validate-decision-record", "combat-evaluate", "knowledge-query",
-                    "w101-decode-pose", "w101-decode-zone", "w101-decode-duel", "w101-decode-registry-identity",
-                    "w101-pet-dance-exit-eval", "w101-scoped-hook-dryrun", "w101-fishing-step", "w101-gardening-status",
-                    "leaf-execute-sequence", "autofill-skeleton",
-                    "onboard-start", "onboard-status", "onboard-stop", "adapter-pin-fingerprint",
-                    "register-sensor-template", "fn-request-eval", "ui-menu-traverse",
-                    "plc-rung-dryrun", "watchdog-escalate",
-                    "shadow-record", "evidence-chain-upsert", "evidence-chain-query",
-                    "multi-radix-canvas", "ai-utility-adjudicate",
-                    "soak-sandbox-run", "scheduler-pacing-eval", "boss-key-f12", "egress-policy-check",
-                    "card-stack-step", "hdc-som-classify", "differential-lineage-eval",
+                    "deck-list",
+                    "deck-add",
+                    "deck-remove",
+                    "deck-clear",
+                    "deck-encode",
+                    "deck-decode",
+                    "deck-plan-garden",
+                    "deck-plan-daily",
+                    "connect",
+                    "disconnect",
+                    "pause",
+                    "resume",
+                    "stop",
+                    "step",
+                    "journal",
+                    "reconciled-interrupted",
+                    "lease-status",
+                    "lease-acquire",
+                    "lease-release",
+                    "ll-hook-status",
+                    "ll-hook-reset",
+                    "capture-open",
+                    "capture-close",
+                    "capture-frame-meta",
+                    "audio-loopback-config",
+                    "audio-loopback-status",
+                    "audio-loopback-start",
+                    "audio-loopback-stop",
+                    "audio-cue-probe",
+                    "audio-ring-push",
+                    "wgc-supported",
+                    "ocr-available",
+                    "ui-inspect",
+                    "preflight-exe",
+                    "wasm-probe",
+                    "validate-decision-record",
+                    "combat-evaluate",
+                    "knowledge-query",
+                    "w101-decode-pose",
+                    "w101-decode-zone",
+                    "w101-decode-duel",
+                    "w101-decode-registry-identity",
+                    "w101-pet-dance-exit-eval",
+                    "w101-scoped-hook-dryrun",
+                    "w101-fishing-step",
+                    "w101-gardening-status",
+                    "leaf-execute-sequence",
+                    "autofill-skeleton",
+                    "onboard-start",
+                    "onboard-status",
+                    "onboard-stop",
+                    "adapter-pin-fingerprint",
+                    "register-sensor-template",
+                    "fn-request-eval",
+                    "ui-menu-traverse",
+                    "plc-rung-dryrun",
+                    "watchdog-escalate",
+                    "shadow-record",
+                    "evidence-chain-upsert",
+                    "evidence-chain-query",
+                    "multi-radix-canvas",
+                    "ai-utility-adjudicate",
+                    "soak-sandbox-run",
+                    "scheduler-pacing-eval",
+                    "boss-key-f12",
+                    "egress-policy-check",
+                    "card-stack-step",
+                    "hdc-som-classify",
+                    "differential-lineage-eval",
                     "target-track-step",
-                    "mpck-inspect", "mpck-verify", "mpck-verify-sidecars", "mpck-diff", "mpck-pack-workspace", "mpck-convert-si",
-                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "dst-multi-game", "conformal-drift-eval", "replay-scorecard-eval", "anytime-budget-eval", "multiview-hardflow-eval", "hardware-profile", "replay-export-timeline", "build-spec-validate", "portfolio-schedule-eval", "mpck-inspect-routines", "data-load-workspace-knowledge", "mpck-invoke-wasm",
+                    "mpck-inspect",
+                    "mpck-verify",
+                    "mpck-verify-sidecars",
+                    "mpck-diff",
+                    "mpck-pack-workspace",
+                    "mpck-convert-si",
+                    "repro-redact-text",
+                    "replay-purge-expired",
+                    "dst-soak-replay",
+                    "dst-multi-game",
+                    "conformal-drift-eval",
+                    "replay-scorecard-eval",
+                    "anytime-budget-eval",
+                    "multiview-hardflow-eval",
+                    "hardware-profile",
+                    "replay-export-timeline",
+                    "build-spec-validate",
+                    "portfolio-schedule-eval",
+                    "mpck-inspect-routines",
+                    "data-load-workspace-knowledge",
+                    "data-knowledge-summary",
+                    "mpck-invoke-wasm",
                 ];
                 serde_json::json!({
                     "ok": true,
@@ -500,7 +605,9 @@ impl RustJobDeckHost {
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
                 match self.scheduler.read_journal(op_id) {
-                    Ok(entries) => serde_json::json!({ "ok": true, "entries": entries }).to_string(),
+                    Ok(entries) => {
+                        serde_json::json!({ "ok": true, "entries": entries }).to_string()
+                    }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
@@ -564,12 +671,13 @@ impl RustJobDeckHost {
                     .and_then(|v| v.as_str())
                     .or(self.selected_workspace.as_deref())
                     .unwrap_or("");
-                let manifest_res = if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
-                    maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw)
-                        .map_err(|e| format!("{e:?}"))
-                } else {
-                    self.mcp.read_workspace_manifest(slug)
-                };
+                let manifest_res =
+                    if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+                        maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw)
+                            .map_err(|e| format!("{e:?}"))
+                    } else {
+                        self.mcp.read_workspace_manifest(slug)
+                    };
                 match manifest_res {
                     Ok(manifest) => {
                         let live_check = manifest.validate_live_qualification_ready();
@@ -594,20 +702,23 @@ impl RustJobDeckHost {
                     .and_then(|v| v.as_str())
                     .or(self.selected_workspace.as_deref())
                     .unwrap_or("");
-                let manifest = if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
-                    match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
+                let manifest =
+                    if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+                        match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
                         Ok(m) => m,
                         Err(e) => {
                             return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
                                 .to_string()
                         }
                     }
-                } else {
-                    match self.mcp.read_workspace_manifest(slug) {
-                        Ok(m) => m,
-                        Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
-                    }
-                };
+                    } else {
+                        match self.mcp.read_workspace_manifest(slug) {
+                            Ok(m) => m,
+                            Err(e) => {
+                                return serde_json::json!({ "ok": false, "error": e }).to_string()
+                            }
+                        }
+                    };
                 if let Some(bgra_arr) = parsed.get("bgra").and_then(|v| v.as_array()) {
                     let width = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
                     let height = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
@@ -722,7 +833,9 @@ impl RustJobDeckHost {
                         .to_string();
                 }
                 use std::sync::atomic::Ordering;
-                self.ll_hook_state.human_takeover.store(false, Ordering::Release);
+                self.ll_hook_state
+                    .human_takeover
+                    .store(false, Ordering::Release);
                 self.ll_hook_state.hard_stop.store(false, Ordering::Release);
                 serde_json::json!({ "ok": true, "reset": true }).to_string()
             }
@@ -783,7 +896,10 @@ impl RustJobDeckHost {
                 serde_json::json!({ "ok": false, "error": "capture-not-open" }).to_string()
             }
             "audio-loopback-config" => {
-                let pid = parsed.get("target_pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let pid = parsed
+                    .get("target_pid")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as u32;
                 let include_tree = parsed
                     .get("include_process_tree")
                     .and_then(|v| v.as_bool())
@@ -865,7 +981,11 @@ impl RustJobDeckHost {
                 let incoming: Vec<f32> = parsed
                     .get("samples")
                     .and_then(|v| v.as_array())
-                    .map(|arr| arr.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_f64().map(|f| f as f32))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 let ring_len = if let Ok(mut guard) = self.audio_ring.lock() {
                     guard.push_samples(&incoming);
@@ -876,10 +996,19 @@ impl RustJobDeckHost {
                 serde_json::json!({ "ok": true, "ring_len": ring_len }).to_string()
             }
             "audio-cue-probe" => {
-                let sr = parsed.get("sample_rate_hz").and_then(|v| v.as_u64()).unwrap_or(16_000) as u32;
-                let target_hz = parsed.get("target_hz").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                let sr = parsed
+                    .get("sample_rate_hz")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(16_000) as u32;
+                let target_hz = parsed
+                    .get("target_hz")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0) as f32;
                 let res = if let Some(arr) = parsed.get("samples").and_then(|v| v.as_array()) {
-                    let samples: Vec<f32> = arr.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect();
+                    let samples: Vec<f32> = arr
+                        .iter()
+                        .filter_map(|x| x.as_f64().map(|f| f as f32))
+                        .collect();
                     crate::wasapi_loopback::goertzel_cue_energy(&samples, sr, target_hz)
                 } else {
                     match self.audio_ring.lock() {
@@ -888,7 +1017,10 @@ impl RustJobDeckHost {
                     }
                 };
                 match res {
-                    Ok(energy) => serde_json::json!({ "ok": true, "energy": energy, "target_hz": target_hz }).to_string(),
+                    Ok(energy) => {
+                        serde_json::json!({ "ok": true, "energy": energy, "target_hz": target_hz })
+                            .to_string()
+                    }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
@@ -942,11 +1074,16 @@ impl RustJobDeckHost {
             }
             "combat-evaluate" => {
                 match serde_json::from_value::<crate::mcp_host::EvaluateCombatTurnArgs>(
-                    parsed.get("args").cloned().unwrap_or_else(|| parsed.clone()),
+                    parsed
+                        .get("args")
+                        .cloned()
+                        .unwrap_or_else(|| parsed.clone()),
                 ) {
                     Ok(args) => self.mcp.evaluate_combat_turn_sync(&args),
-                    Err(e) => serde_json::json!({ "ok": false, "error": format!("invalid-args: {e}") })
-                        .to_string(),
+                    Err(e) => {
+                        serde_json::json!({ "ok": false, "error": format!("invalid-args: {e}") })
+                            .to_string()
+                    }
                 }
             }
             "knowledge-query" => {
@@ -980,7 +1117,10 @@ impl RustJobDeckHost {
                     .or(self.selected_workspace.as_deref())
                     .unwrap_or("");
                 let slot = parsed.get("slot").and_then(|v| v.as_str()).unwrap_or("");
-                let evidence = parsed.get("evidence").and_then(|v| v.as_str()).unwrap_or("");
+                let evidence = parsed
+                    .get("evidence")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 if slot.trim().is_empty() || evidence.trim().is_empty() {
                     return serde_json::json!({ "ok": false, "error": "slot-and-evidence-required" }).to_string();
                 }
@@ -994,40 +1134,75 @@ impl RustJobDeckHost {
             }
             "actuate-manifest-action" => {
                 if self.stopped || self.paused {
-                    return serde_json::json!({ "ok": false, "error": "host-paused-or-stopped" }).to_string();
+                    return serde_json::json!({ "ok": false, "error": "host-paused-or-stopped" })
+                        .to_string();
                 }
-                if self.ll_hook_state.hard_stop.load(std::sync::atomic::Ordering::Acquire)
-                    || self.ll_hook_state.human_takeover.load(std::sync::atomic::Ordering::Acquire)
+                if self
+                    .ll_hook_state
+                    .hard_stop
+                    .load(std::sync::atomic::Ordering::Acquire)
+                    || self
+                        .ll_hook_state
+                        .human_takeover
+                        .load(std::sync::atomic::Ordering::Acquire)
                 {
                     return serde_json::json!({ "ok": false, "error": "ll-hook-takeover-or-hard-stop" }).to_string();
                 }
                 if self.lease.is_none() {
-                    return serde_json::json!({ "ok": false, "error": "os-lease-not-held" }).to_string();
+                    return serde_json::json!({ "ok": false, "error": "os-lease-not-held" })
+                        .to_string();
                 }
-                let hwnd = parsed.get("hwnd").and_then(|v| v.as_u64()).or(self.connected_hwnd).unwrap_or(0);
+                let hwnd = parsed
+                    .get("hwnd")
+                    .and_then(|v| v.as_u64())
+                    .or(self.connected_hwnd)
+                    .unwrap_or(0);
                 if hwnd == 0 {
                     return serde_json::json!({ "ok": false, "error": "invalid-hwnd" }).to_string();
                 }
-                let action_id = parsed.get("action_id").and_then(|v| v.as_str()).unwrap_or("");
-                let slug = parsed.get("slug").and_then(|v| v.as_str()).or(self.selected_workspace.as_deref()).unwrap_or("");
-                let manifest = if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+                let action_id = parsed
+                    .get("action_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let slug = parsed
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .or(self.selected_workspace.as_deref())
+                    .unwrap_or("");
+                let manifest = if let Some(raw) =
+                    parsed.get("manifest_json").and_then(|v| v.as_str())
+                {
                     match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
                         Ok(m) => m,
-                        Err(e) => return serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
+                                .to_string()
+                        }
                     }
                 } else {
                     match self.mcp.read_workspace_manifest(slug) {
                         Ok(m) => m,
-                        Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "error": e }).to_string()
+                        }
                     }
                 };
                 if let Err(e) = manifest.validate_live_qualification_ready() {
                     return serde_json::json!({ "ok": false, "error": e }).to_string();
                 }
-                let dry_run = parsed.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(true);
-                let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(1, "rust-job-deck-host", now_ms, 5_000);
+                let dry_run = parsed
+                    .get("dry_run")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(
+                    1,
+                    "rust-job-deck-host",
+                    now_ms,
+                    5_000,
+                );
                 if dry_run {
-                    let mock = std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
+                    let mock =
+                        std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
                     let act = crate::safe_input_actuator::FailSafeInputActuator::new_with_backend(
                         mock.clone(),
                         crate::safe_input_actuator::SafeActuatorConfig::default(),
@@ -1050,24 +1225,46 @@ impl RustJobDeckHost {
                 if self.stopped || self.paused || self.lease.is_none() {
                     return serde_json::json!({ "ok": false, "error": "host-not-leased-or-paused" }).to_string();
                 }
-                let hwnd = parsed.get("hwnd").and_then(|v| v.as_u64()).or(self.connected_hwnd).unwrap_or(0);
+                let hwnd = parsed
+                    .get("hwnd")
+                    .and_then(|v| v.as_u64())
+                    .or(self.connected_hwnd)
+                    .unwrap_or(0);
                 if hwnd == 0 {
                     return serde_json::json!({ "ok": false, "error": "invalid-hwnd" }).to_string();
                 }
                 let dx = parsed.get("dx").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
                 let dy = parsed.get("dy").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                let pointer_locked = parsed.get("pointer_locked").and_then(|v| v.as_bool()).unwrap_or(false);
-                let foreground_verified = parsed.get("foreground_verified").and_then(|v| v.as_bool()).unwrap_or(false);
-                let max_step_px = parsed.get("max_step_px").and_then(|v| v.as_i64()).unwrap_or(120) as i32;
+                let pointer_locked = parsed
+                    .get("pointer_locked")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let foreground_verified = parsed
+                    .get("foreground_verified")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let max_step_px = parsed
+                    .get("max_step_px")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(120) as i32;
                 let guard = crate::safe_input_actuator::CursorLockGuard {
                     pointer_locked,
                     foreground_verified,
                     max_step_px,
                 };
-                let dry_run = parsed.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(true);
-                let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(1, "rust-job-deck-host", now_ms, 5_000);
+                let dry_run = parsed
+                    .get("dry_run")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(
+                    1,
+                    "rust-job-deck-host",
+                    now_ms,
+                    5_000,
+                );
                 let res = if dry_run {
-                    let mock = std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
+                    let mock =
+                        std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
                     let act = crate::safe_input_actuator::FailSafeInputActuator::new_with_backend(
                         mock,
                         crate::safe_input_actuator::SafeActuatorConfig::default(),
@@ -1080,8 +1277,13 @@ impl RustJobDeckHost {
                     act.dispatch_guarded_relative_look(hwnd, dx, dy, &guard, &lease_tok, now_ms)
                 };
                 match res {
-                    Ok((cdx, cdy)) => serde_json::json!({ "ok": true, "dry_run": dry_run, "dx": cdx, "dy": cdy }).to_string(),
-                    Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
+                    Ok((cdx, cdy)) => {
+                        serde_json::json!({ "ok": true, "dry_run": dry_run, "dx": cdx, "dy": cdy })
+                            .to_string()
+                    }
+                    Err(e) => {
+                        serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string()
+                    }
                 }
             }
             // GlassBox: converts a pure-pursuit heading error to a signed mouse delta in
@@ -1093,9 +1295,12 @@ impl RustJobDeckHost {
                     .get("angle_error_rad")
                     .and_then(|v| v.as_f64())
                     .unwrap_or(0.0);
-                let px_per_deg = parsed.get("px_per_deg").and_then(|v| v.as_f64()).unwrap_or_else(
-                    || maelstrom_core::belief_state::PhysicsConstants::default().px_per_deg,
-                );
+                let px_per_deg = parsed
+                    .get("px_per_deg")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or_else(|| {
+                        maelstrom_core::belief_state::PhysicsConstants::default().px_per_deg
+                    });
                 let max_step_px = parsed
                     .get("max_step_px")
                     .and_then(|v| v.as_i64())
@@ -1134,36 +1339,56 @@ impl RustJobDeckHost {
                 .to_string()
             }
             "preflight-window" => {
-                let hwnd = parsed.get("hwnd").and_then(|v| v.as_u64()).or(self.connected_hwnd).unwrap_or(0);
+                let hwnd = parsed
+                    .get("hwnd")
+                    .and_then(|v| v.as_u64())
+                    .or(self.connected_hwnd)
+                    .unwrap_or(0);
                 if hwnd == 0 {
                     return serde_json::json!({ "ok": false, "error": "invalid-hwnd" }).to_string();
                 }
-                let slug = parsed.get("slug").and_then(|v| v.as_str()).or(self.selected_workspace.as_deref()).unwrap_or("");
-                let manifest_res = if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
-                    maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw)
-                        .map_err(|e| format!("{e:?}"))
-                } else {
-                    self.mcp.read_workspace_manifest(slug)
-                };
+                let slug = parsed
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .or(self.selected_workspace.as_deref())
+                    .unwrap_or("");
+                let manifest_res =
+                    if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+                        maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw)
+                            .map_err(|e| format!("{e:?}"))
+                    } else {
+                        self.mcp.read_workspace_manifest(slug)
+                    };
                 let ui_count = crate::desktop_uia::inspect_child_controls(hwnd, 8).len();
                 let edge_guards = crate::win_edge_guards::inspect_window_edge_guards(hwnd);
                 match manifest_res {
                     Ok(m) => {
-                        let expected_fp = parsed.get("expected_build_fingerprint")
-                            .and_then(|v| v.as_str()).or(m.game_build_fingerprint.as_deref()).unwrap_or("");
+                        let expected_fp = parsed
+                            .get("expected_build_fingerprint")
+                            .and_then(|v| v.as_str())
+                            .or(m.game_build_fingerprint.as_deref())
+                            .unwrap_or("");
                         let rule = crate::client_probe::TargetIdentityRule {
                             expected_build_fingerprint: expected_fp.to_owned(),
-                            expected_image_sha256: parsed.get("expected_image_sha256").and_then(|v| v.as_str()).map(str::to_owned),
+                            expected_image_sha256: parsed
+                                .get("expected_image_sha256")
+                                .and_then(|v| v.as_str())
+                                .map(str::to_owned),
                         };
                         let probe = crate::client_probe::WindowsClientProcessProbe;
-                        let expected_pid = parsed.get("expected_pid").map(|v| v.as_u64().unwrap_or(0));
-                        let result = crate::client_probe::verify_target_identity(&probe, hwnd, &m, &rule)
-                            .and_then(|sample| {
-                                crate::client_probe::check_window_owner(
-                                    hwnd, sample.process_id, self.preflight_owner, expected_pid,
-                                )?;
-                                Ok(sample)
-                            });
+                        let expected_pid =
+                            parsed.get("expected_pid").map(|v| v.as_u64().unwrap_or(0));
+                        let result =
+                            crate::client_probe::verify_target_identity(&probe, hwnd, &m, &rule)
+                                .and_then(|sample| {
+                                    crate::client_probe::check_window_owner(
+                                        hwnd,
+                                        sample.process_id,
+                                        self.preflight_owner,
+                                        expected_pid,
+                                    )?;
+                                    Ok(sample)
+                                });
                         match result {
                             Ok(sample) => {
                                 if !edge_guards.uipi_blocked {
@@ -1171,10 +1396,12 @@ impl RustJobDeckHost {
                                 }
                                 serde_json::json!({"ok": !edge_guards.uipi_blocked, "hwnd": hwnd,
                                     "pid": sample.process_id, "image_hash": sample.image_hash,
-                                    "ui_control_count": ui_count, "edge_guards": edge_guards}).to_string()
+                                    "ui_control_count": ui_count, "edge_guards": edge_guards})
+                                .to_string()
                             }
                             Err(err) => serde_json::json!({"ok": false, "hwnd": hwnd, "error": err,
-                                "ui_control_count": ui_count, "edge_guards": edge_guards}).to_string(),
+                                "ui_control_count": ui_count, "edge_guards": edge_guards})
+                            .to_string(),
                         }
                     }
                     Err(err) => serde_json::json!({
@@ -1187,10 +1414,12 @@ impl RustJobDeckHost {
                 }
             }
             "host-tick" => {
-                let inline_bgra: Option<Vec<u8>> = parsed
-                    .get("bgra")
-                    .and_then(|v| v.as_array())
-                    .map(|arr| arr.iter().filter_map(|n| n.as_u64().map(|b| b as u8)).collect());
+                let inline_bgra: Option<Vec<u8>> =
+                    parsed.get("bgra").and_then(|v| v.as_array()).map(|arr| {
+                        arr.iter()
+                            .filter_map(|n| n.as_u64().map(|b| b as u8))
+                            .collect()
+                    });
                 let width = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
                 let height = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
                 let rois = match sensor_rois_from_request(&parsed, width, height) {
@@ -1208,9 +1437,15 @@ impl RustJobDeckHost {
                     let addr = parsed.get("addr").and_then(|v| v.as_u64()).unwrap_or(0);
                     let pid = parsed.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
                     if let Some(mem_arr) = parsed.get("memory_bytes").and_then(|v| v.as_array()) {
-                        let base = parsed.get("base_addr").and_then(|v| v.as_u64()).unwrap_or(addr);
+                        let base = parsed
+                            .get("base_addr")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(addr);
                         let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
-                        let bytes: Vec<u8> = mem_arr.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect();
+                        let bytes: Vec<u8> = mem_arr
+                            .iter()
+                            .filter_map(|x| x.as_u64().map(|b| b as u8))
+                            .collect();
                         mock.write_bytes(base, &bytes);
                         match maelstrom_w101::memory_decoders::decode_actor_pose(&mut mock, addr) {
                             Ok(p) => serde_json::json!({ "ok": true, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw }).to_string(),
@@ -1229,13 +1464,15 @@ impl RustJobDeckHost {
                         #[cfg(not(windows))]
                         {
                             let _ = pid;
-                            serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+                            serde_json::json!({ "ok": false, "error": "rpm-windows-only" })
+                                .to_string()
                         }
                     }
                 }
                 #[cfg(not(feature = "w101-builtin"))]
                 {
-                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
+                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" })
+                        .to_string()
                 }
             }
             "w101-decode-zone" => {
@@ -1244,34 +1481,51 @@ impl RustJobDeckHost {
                     let addr = parsed.get("addr").and_then(|v| v.as_u64()).unwrap_or(0);
                     let pid = parsed.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
                     if let Some(mem_arr) = parsed.get("memory_bytes").and_then(|v| v.as_array()) {
-                        let base = parsed.get("base_addr").and_then(|v| v.as_u64()).unwrap_or(addr);
+                        let base = parsed
+                            .get("base_addr")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(addr);
                         let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
-                        let bytes: Vec<u8> = mem_arr.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect();
+                        let bytes: Vec<u8> = mem_arr
+                            .iter()
+                            .filter_map(|x| x.as_u64().map(|b| b as u8))
+                            .collect();
                         mock.write_bytes(base, &bytes);
                         match maelstrom_w101::memory_decoders::decode_client_zone(&mut mock, addr) {
-                            Ok(z) => serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string(),
+                            Ok(z) => serde_json::json!({ "ok": true, "zone_name": z.zone_name })
+                                .to_string(),
                             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                         }
                     } else {
                         #[cfg(windows)]
                         {
                             match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(pid)
-                                .and_then(|mut r| maelstrom_w101::memory_decoders::decode_client_zone(&mut r, addr))
-                            {
-                                Ok(z) => serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string(),
-                                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                                .and_then(|mut r| {
+                                    maelstrom_w101::memory_decoders::decode_client_zone(
+                                        &mut r, addr,
+                                    )
+                                }) {
+                                Ok(z) => {
+                                    serde_json::json!({ "ok": true, "zone_name": z.zone_name })
+                                        .to_string()
+                                }
+                                Err(e) => {
+                                    serde_json::json!({ "ok": false, "error": e }).to_string()
+                                }
                             }
                         }
                         #[cfg(not(windows))]
                         {
                             let _ = pid;
-                            serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+                            serde_json::json!({ "ok": false, "error": "rpm-windows-only" })
+                                .to_string()
                         }
                     }
                 }
                 #[cfg(not(feature = "w101-builtin"))]
                 {
-                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
+                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" })
+                        .to_string()
                 }
             }
             "w101-decode-duel" => {
@@ -1281,9 +1535,15 @@ impl RustJobDeckHost {
                     let pid = parsed.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
                     let expected = parsed.get("expected_duel_id").and_then(|v| v.as_u64());
                     if let Some(mem_arr) = parsed.get("memory_bytes").and_then(|v| v.as_array()) {
-                        let base = parsed.get("base_addr").and_then(|v| v.as_u64()).unwrap_or(addr);
+                        let base = parsed
+                            .get("base_addr")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(addr);
                         let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
-                        let bytes: Vec<u8> = mem_arr.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect();
+                        let bytes: Vec<u8> = mem_arr
+                            .iter()
+                            .filter_map(|x| x.as_u64().map(|b| b as u8))
+                            .collect();
                         mock.write_bytes(base, &bytes);
                         match maelstrom_w101::memory_decoders::decode_duel_struct(&mut mock, addr, expected) {
                             Ok(d) => serde_json::json!({ "ok": true, "duel_id": d.duel_id, "round": d.round_number, "phase": format!("{:?}", d.phase), "participants": d.participant_owner_ids.len() }).to_string(),
@@ -1302,26 +1562,35 @@ impl RustJobDeckHost {
                         #[cfg(not(windows))]
                         {
                             let _ = pid;
-                            serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+                            serde_json::json!({ "ok": false, "error": "rpm-windows-only" })
+                                .to_string()
                         }
                     }
                 }
                 #[cfg(not(feature = "w101-builtin"))]
                 {
-                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
+                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" })
+                        .to_string()
                 }
             }
             "w101-pet-dance-exit-eval" => {
                 #[cfg(feature = "w101-builtin")]
                 {
-                    let rounds_won = parsed.get("rounds_won").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                    let goal_str = parsed.get("goal").and_then(|v| v.as_str()).unwrap_or("promenade");
+                    let rounds_won = parsed
+                        .get("rounds_won")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0) as u32;
+                    let goal_str = parsed
+                        .get("goal")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("promenade");
                     let goal = if goal_str.eq_ignore_ascii_case("max_xp") {
                         maelstrom_w101::minigame_domain::PetGameGoal::MaxPetXp
                     } else {
                         maelstrom_w101::minigame_domain::PetGameGoal::PromenadeWinOnly
                     };
-                    let dec = maelstrom_w101::minigame_domain::evaluate_dance_game_exit(rounds_won, goal);
+                    let dec =
+                        maelstrom_w101::minigame_domain::evaluate_dance_game_exit(rounds_won, goal);
                     serde_json::json!({ "ok": true, "decision": format!("{dec:?}") }).to_string()
                 }
                 #[cfg(not(feature = "w101-builtin"))]
@@ -1330,22 +1599,41 @@ impl RustJobDeckHost {
                 }
             }
             "w101-scoped-hook-dryrun" => {
-                let name = parsed.get("name").and_then(|v| v.as_str()).unwrap_or("ReviewedHook").to_string();
-                let entry_addr = parsed.get("entry_addr").and_then(|v| v.as_u64()).unwrap_or(0x1400_1000);
+                let name = parsed
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("ReviewedHook")
+                    .to_string();
+                let entry_addr = parsed
+                    .get("entry_addr")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0x1400_1000);
                 let expected: Vec<u8> = parsed
                     .get("expected_original_bytes")
                     .and_then(|v| v.as_array())
-                    .map(|a| a.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_u64().map(|b| b as u8))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 let detour: Vec<u8> = parsed
                     .get("detour_bytes")
                     .and_then(|v| v.as_array())
-                    .map(|a| a.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_u64().map(|b| b as u8))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 let initial: Vec<u8> = parsed
                     .get("initial_memory")
                     .and_then(|v| v.as_array())
-                    .map(|a| a.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_u64().map(|b| b as u8))
+                            .collect()
+                    })
                     .unwrap_or_else(|| expected.clone());
                 let spec = crate::scoped_hook::ScopedHookSpec {
                     name,
@@ -1354,16 +1642,27 @@ impl RustJobDeckHost {
                     detour_bytes: detour,
                 };
                 match crate::scoped_hook::dry_run_hook_roundtrip(spec, &initial) {
-                    Ok(()) => serde_json::json!({ "ok": true, "verified_roundtrip": true }).to_string(),
+                    Ok(()) => {
+                        serde_json::json!({ "ok": true, "verified_roundtrip": true }).to_string()
+                    }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
             "w101-fishing-step" => {
                 #[cfg(feature = "w101-builtin")]
                 {
-                    let current_energy = parsed.get("current_energy").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                    let max_energy = parsed.get("max_energy").and_then(|v| v.as_u64()).unwrap_or(100) as u32;
-                    let verified = parsed.get("verified").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let current_energy = parsed
+                        .get("current_energy")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0) as u32;
+                    let max_energy = parsed
+                        .get("max_energy")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(100) as u32;
+                    let verified = parsed
+                        .get("verified")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
                     let mut orch = maelstrom_w101::fishing_session_orchestrator::FishingSessionOrchestrator::new(
                         maelstrom_w101::fishing_session_orchestrator::FishingOrchestratorConfig::default(),
                         current_energy,
@@ -1373,7 +1672,15 @@ impl RustJobDeckHost {
                     let sup = maelstrom_core::dispatch_supervisor::DispatchSupervisor::new(
                         maelstrom_core::dispatch_supervisor::OperatingMode::Normal,
                     );
-                    let step = orch.step(now_ms as f64, current_energy, None, None, false, &sup, verified);
+                    let step = orch.step(
+                        now_ms as f64,
+                        current_energy,
+                        None,
+                        None,
+                        false,
+                        &sup,
+                        verified,
+                    );
                     serde_json::json!({
                         "ok": true,
                         "phase": format!("{:?}", orch.phase()),
@@ -1414,9 +1721,15 @@ impl RustJobDeckHost {
                     let key = parsed.get("key").and_then(|v| v.as_u64()).unwrap_or(0);
                     let pid = parsed.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
                     if let Some(mem_arr) = parsed.get("memory_bytes").and_then(|v| v.as_array()) {
-                        let base = parsed.get("base_addr").and_then(|v| v.as_u64()).unwrap_or(0);
+                        let base = parsed
+                            .get("base_addr")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(0);
                         let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
-                        let bytes: Vec<u8> = mem_arr.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect();
+                        let bytes: Vec<u8> = mem_arr
+                            .iter()
+                            .filter_map(|x| x.as_u64().map(|b| b as u8))
+                            .collect();
                         mock.write_bytes(base, &bytes);
                         match maelstrom_w101::memory_decoders::decode_client_registry_identity(&mut mock, sentinel, buckets, mask, key) {
                             Ok(id) => serde_json::json!({ "ok": true, "owner_addr": id.owner_addr, "character_id": id.character_id, "stats_addr": id.stats_addr, "nodes_visited": id.nodes_visited }).to_string(),
@@ -1435,65 +1748,116 @@ impl RustJobDeckHost {
                         #[cfg(not(windows))]
                         {
                             let _ = pid;
-                            serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+                            serde_json::json!({ "ok": false, "error": "rpm-windows-only" })
+                                .to_string()
                         }
                     }
                 }
                 #[cfg(not(feature = "w101-builtin"))]
                 {
-                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
+                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" })
+                        .to_string()
                 }
             }
             "leaf-execute-sequence" => {
                 if self.stopped || self.paused || self.lease.is_none() {
                     return serde_json::json!({ "ok": false, "error": "host-not-leased-or-paused" }).to_string();
                 }
-                let hwnd = parsed.get("hwnd").and_then(|v| v.as_u64()).or(self.connected_hwnd).unwrap_or(0);
-                let slug = parsed.get("slug").and_then(|v| v.as_str()).or(self.selected_workspace.as_deref()).unwrap_or("");
-                let manifest = if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+                let hwnd = parsed
+                    .get("hwnd")
+                    .and_then(|v| v.as_u64())
+                    .or(self.connected_hwnd)
+                    .unwrap_or(0);
+                let slug = parsed
+                    .get("slug")
+                    .and_then(|v| v.as_str())
+                    .or(self.selected_workspace.as_deref())
+                    .unwrap_or("");
+                let manifest = if let Some(raw) =
+                    parsed.get("manifest_json").and_then(|v| v.as_str())
+                {
                     match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
                         Ok(m) => m,
-                        Err(e) => return serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
+                                .to_string()
+                        }
                     }
                 } else {
                     match self.mcp.read_workspace_manifest(slug) {
                         Ok(m) => m,
-                        Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "error": e }).to_string()
+                        }
                     }
                 };
                 let actions: Vec<String> = parsed
                     .get("actions")
                     .and_then(|v| v.as_array())
-                    .map(|arr| arr.iter().filter_map(|s| s.as_str().map(|x| x.to_string())).collect())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|s| s.as_str().map(|x| x.to_string()))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 let steps: Vec<crate::leaf_executor::LeafStep<'_>> = actions
                     .iter()
                     .map(|a| crate::leaf_executor::LeafStep {
-                        intent: crate::leaf_executor::LeafIntent::ManifestAction { action_id: a.as_str() },
+                        intent: crate::leaf_executor::LeafIntent::ManifestAction {
+                            action_id: a.as_str(),
+                        },
                         postcondition: None,
                     })
                     .collect();
-                let dry_run = parsed.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(true);
-                let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(1, "rust-job-deck-host", now_ms, 5_000);
+                let dry_run = parsed
+                    .get("dry_run")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let lease_tok = maelstrom_core::capability_token::InputLeaseToken::acquire(
+                    1,
+                    "rust-job-deck-host",
+                    now_ms,
+                    5_000,
+                );
                 let empty_facts = std::collections::BTreeMap::new();
                 let receipts = if dry_run {
-                    let mock = std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
+                    let mock =
+                        std::sync::Arc::new(crate::safe_input_actuator::MockRawBackend::default());
                     let act = crate::safe_input_actuator::FailSafeInputActuator::new_with_backend(
                         mock,
                         crate::safe_input_actuator::SafeActuatorConfig::default(),
                     );
                     crate::leaf_executor::execute_verified_leaf_sequence(
-                        &manifest, &steps, hwnd, &lease_tok, &self.ll_hook_state, &act, &empty_facts, &empty_facts, true, now_ms,
+                        &manifest,
+                        &steps,
+                        hwnd,
+                        &lease_tok,
+                        &self.ll_hook_state,
+                        &act,
+                        &empty_facts,
+                        &empty_facts,
+                        true,
+                        now_ms,
                     )
                 } else {
                     let act = crate::safe_input_actuator::FailSafeInputActuator::new_native(
                         crate::safe_input_actuator::SafeActuatorConfig::default(),
                     );
                     crate::leaf_executor::execute_verified_leaf_sequence(
-                        &manifest, &steps, hwnd, &lease_tok, &self.ll_hook_state, &act, &empty_facts, &empty_facts, false, now_ms,
+                        &manifest,
+                        &steps,
+                        hwnd,
+                        &lease_tok,
+                        &self.ll_hook_state,
+                        &act,
+                        &empty_facts,
+                        &empty_facts,
+                        false,
+                        now_ms,
                     )
                 };
-                serde_json::json!({ "ok": true, "dry_run": dry_run, "receipts": receipts }).to_string()
+                serde_json::json!({ "ok": true, "dry_run": dry_run, "receipts": receipts })
+                    .to_string()
             }
             "query-replay-index" => {
                 let ws = parsed
@@ -1529,12 +1893,16 @@ impl RustJobDeckHost {
                                 "enabled": c.enabled, "screen_bounds": [b.left, b.top, b.right, b.bottom]})
                         })
                         .collect();
-                    return serde_json::json!({"ok": true, "hwnd": hwnd, "matches": matches}).to_string();
+                    return serde_json::json!({"ok": true, "hwnd": hwnd, "matches": matches})
+                        .to_string();
                 }
                 serde_json::json!({ "ok": true, "count": controls.len() }).to_string()
             }
             "preflight-exe" => {
-                let path = parsed.get("exe_path").and_then(|v| v.as_str()).unwrap_or("");
+                let path = parsed
+                    .get("exe_path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 self.mcp.preflight_client_exe_sync(Path::new(path))
             }
             "deck-plan-garden" => {
@@ -1593,35 +1961,55 @@ impl RustJobDeckHost {
                     AttachPacket, OnboardPermissionMode, OnboardRunProfile,
                     OnboardTerminalDisposition,
                 };
-                let pkt_res: Result<AttachPacket, String> = if let Some(p_val) = parsed.get("packet") {
-                    serde_json::from_value(p_val.clone()).map_err(|e| format!("invalid AttachPacket: {e}"))
-                } else {
-                    let slug = parsed.get("slug").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    let mode_res = match parsed.get("mode").and_then(|v| v.as_str()) {
-                        Some(m) => OnboardPermissionMode::parse_str(m),
-                        None => Ok(OnboardPermissionMode::Observe),
+                let pkt_res: Result<AttachPacket, String> =
+                    if let Some(p_val) = parsed.get("packet") {
+                        serde_json::from_value(p_val.clone())
+                            .map_err(|e| format!("invalid AttachPacket: {e}"))
+                    } else {
+                        let slug = parsed
+                            .get("slug")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let mode_res = match parsed.get("mode").and_then(|v| v.as_str()) {
+                            Some(m) => OnboardPermissionMode::parse_str(m),
+                            None => Ok(OnboardPermissionMode::Observe),
+                        };
+                        let profile_res = match parsed.get("profile").and_then(|v| v.as_str()) {
+                            Some(p) => OnboardRunProfile::parse_str(p),
+                            None => Ok(OnboardRunProfile::DryRun),
+                        };
+                        match (mode_res, profile_res) {
+                            (Ok(mode), Ok(profile)) => Ok(AttachPacket {
+                                slug,
+                                hwnd: parsed.get("hwnd").and_then(|v| v.as_u64()),
+                                process_name: parsed
+                                    .get("process_name")
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_string()),
+                                mode,
+                                profile,
+                                record_path: parsed
+                                    .get("record_path")
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_string()),
+                                expected_build_fingerprint: parsed
+                                    .get("expected_build_fingerprint")
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_string()),
+                                expected_image_sha256: parsed
+                                    .get("expected_image_sha256")
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_string()),
+                            }),
+                            (Err(e), _) | (_, Err(e)) => Err(e),
+                        }
                     };
-                    let profile_res = match parsed.get("profile").and_then(|v| v.as_str()) {
-                        Some(p) => OnboardRunProfile::parse_str(p),
-                        None => Ok(OnboardRunProfile::DryRun),
-                    };
-                    match (mode_res, profile_res) {
-                        (Ok(mode), Ok(profile)) => Ok(AttachPacket {
-                            slug,
-                            hwnd: parsed.get("hwnd").and_then(|v| v.as_u64()),
-                            process_name: parsed.get("process_name").and_then(|v| v.as_str()).map(|s| s.to_string()),
-                            mode,
-                            profile,
-                            record_path: parsed.get("record_path").and_then(|v| v.as_str()).map(|s| s.to_string()),
-                            expected_build_fingerprint: parsed.get("expected_build_fingerprint").and_then(|v| v.as_str()).map(|s| s.to_string()),
-                            expected_image_sha256: parsed.get("expected_image_sha256").and_then(|v| v.as_str()).map(|s| s.to_string()),
-                        }),
-                        (Err(e), _) | (_, Err(e)) => Err(e),
-                    }
-                };
                 let pkt = match pkt_res {
                     Ok(p) => p,
-                    Err(err) => return serde_json::json!({ "ok": false, "error": err }).to_string(),
+                    Err(err) => {
+                        return serde_json::json!({ "ok": false, "error": err }).to_string()
+                    }
                 };
                 let demo_trace = parsed.get("demo_trace_json").and_then(|v| v.as_str());
                 let kdb = parsed
@@ -1642,9 +2030,14 @@ impl RustJobDeckHost {
                     self.selected_workspace = Some(pkt.slug.clone());
                     self.switch_target(report.resolved_hwnd);
                     #[cfg(windows)]
-                    if parsed.get("open_wgc").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    if parsed
+                        .get("open_wgc")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                    {
                         if let Some(hwnd) = report.resolved_hwnd {
-                            if let Ok(cap) = crate::wgc_capture::WgcWindowCapturer::open_hwnd(hwnd) {
+                            if let Ok(cap) = crate::wgc_capture::WgcWindowCapturer::open_hwnd(hwnd)
+                            {
                                 self.wgc_capturer = Some(cap);
                                 report.wgc_capture_opened = true;
                             }
@@ -1687,7 +2080,10 @@ impl RustJobDeckHost {
                 }
                 let recovery_exists = self.data_root.join("input-recovery-required.txt").exists();
                 let cleanup_ok = !recovery_exists && self.lease.is_none();
-                let cancelled = parsed.get("cancel").and_then(|v| v.as_bool()).unwrap_or(false);
+                let cancelled = parsed
+                    .get("cancel")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
 
                 let Some(mut report) = self.active_onboard.take() else {
                     return serde_json::json!({
@@ -1725,7 +2121,10 @@ impl RustJobDeckHost {
                 serde_json::json!({ "ok": ok, "report": report }).to_string()
             }
             "adapter-pin-fingerprint" => {
-                let exe_path = parsed.get("exe_path").and_then(|v| v.as_str()).unwrap_or("");
+                let exe_path = parsed
+                    .get("exe_path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 let edition_tag = parsed
                     .get("edition_tag")
                     .and_then(|v| v.as_str())
@@ -1740,8 +2139,10 @@ impl RustJobDeckHost {
                             .or(self.selected_workspace.as_deref())
                             .unwrap_or("");
                         match self.mcp.games_dir() {
-                            Some(gdir) => std::fs::read_to_string(gdir.join(slug).join("manifest.json"))
-                                .map_err(|_| format!("manifest.json not found for '{slug}'")),
+                            Some(gdir) => {
+                                std::fs::read_to_string(gdir.join(slug).join("manifest.json"))
+                                    .map_err(|_| format!("manifest.json not found for '{slug}'"))
+                            }
                             None => Err("games_dir not configured".to_string()),
                         }
                     };
@@ -1772,7 +2173,11 @@ impl RustJobDeckHost {
                 let bgra: Vec<u8> = parsed
                     .get("bgra")
                     .and_then(|v| v.as_array())
-                    .map(|arr| arr.iter().filter_map(|n| n.as_u64().map(|b| b as u8)).collect())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|n| n.as_u64().map(|b| b as u8))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 if tpl_id.trim().is_empty() {
                     return serde_json::json!({ "ok": false, "error": "missing-template-id" })
@@ -1795,22 +2200,27 @@ impl RustJobDeckHost {
                     .and_then(|v| v.as_str())
                     .or(self.selected_workspace.as_deref())
                     .unwrap_or("");
-                let manifest = if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str())
-                {
-                    match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
+                let manifest =
+                    if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
+                        match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
                         Ok(m) => m,
                         Err(e) => {
                             return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
                                 .to_string()
                         }
                     }
-                } else {
-                    match self.mcp.read_workspace_manifest(slug) {
-                        Ok(m) => m,
-                        Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
-                    }
-                };
-                let env_val = parsed.get("envelope").cloned().unwrap_or(serde_json::Value::Null);
+                    } else {
+                        match self.mcp.read_workspace_manifest(slug) {
+                            Ok(m) => m,
+                            Err(e) => {
+                                return serde_json::json!({ "ok": false, "error": e }).to_string()
+                            }
+                        }
+                    };
+                let env_val = parsed
+                    .get("envelope")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
                 let envelope: OperationEnvelopeV1<TypedFunctionRequest> =
                     match serde_json::from_value(env_val) {
                         Ok(e) => e,
@@ -1851,7 +2261,10 @@ impl RustJobDeckHost {
                     execute_menu_path_with_observations, plan_menu_path, MenuGraphSpec,
                     UiTxObservation,
                 };
-                let graph_val = parsed.get("graph").cloned().unwrap_or(serde_json::Value::Null);
+                let graph_val = parsed
+                    .get("graph")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
                 let graph: MenuGraphSpec = match serde_json::from_value(graph_val) {
                     Ok(g) => g,
                     Err(e) => {
@@ -1862,29 +2275,38 @@ impl RustJobDeckHost {
                         .to_string()
                     }
                 };
-                let start = parsed.get("start_node").and_then(|v| v.as_str()).unwrap_or("");
-                let goal = parsed.get("goal_node").and_then(|v| v.as_str()).unwrap_or("");
+                let start = parsed
+                    .get("start_node")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let goal = parsed
+                    .get("goal_node")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 if let Some(hops_val) = parsed.get("hop_observations") {
-                    let hops: Vec<Vec<UiTxObservation>> = match serde_json::from_value(hops_val.clone())
-                    {
-                        Ok(h) => h,
-                        Err(e) => {
-                            return serde_json::json!({
-                                "ok": false,
-                                "error": format!("invalid hop_observations: {e}")
-                            })
-                            .to_string()
-                        }
-                    };
+                    let hops: Vec<Vec<UiTxObservation>> =
+                        match serde_json::from_value(hops_val.clone()) {
+                            Ok(h) => h,
+                            Err(e) => {
+                                return serde_json::json!({
+                                    "ok": false,
+                                    "error": format!("invalid hop_observations: {e}")
+                                })
+                                .to_string()
+                            }
+                        };
                     match execute_menu_path_with_observations(&graph, start, goal, &hops) {
                         Ok(receipts) => {
-                            serde_json::json!({ "ok": true, "committed_hops": receipts }).to_string()
+                            serde_json::json!({ "ok": true, "committed_hops": receipts })
+                                .to_string()
                         }
                         Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                     }
                 } else {
                     match plan_menu_path(&graph, start, goal) {
-                        Ok(edges) => serde_json::json!({ "ok": true, "planned_edges": edges }).to_string(),
+                        Ok(edges) => {
+                            serde_json::json!({ "ok": true, "planned_edges": edges }).to_string()
+                        }
                         Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                     }
                 }
@@ -1892,7 +2314,10 @@ impl RustJobDeckHost {
             "plc-rung-dryrun" => {
                 use maelstrom_core::ladder_logic::LadderRung;
                 use maelstrom_core::plc_watchdog_supervisor::dry_run_rungs_against_tags;
-                let rungs_val = parsed.get("rungs").cloned().unwrap_or_else(|| serde_json::json!([]));
+                let rungs_val = parsed
+                    .get("rungs")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!([]));
                 let rungs: Vec<LadderRung> = match serde_json::from_value(rungs_val) {
                     Ok(r) => r,
                     Err(e) => {
@@ -1993,10 +2418,12 @@ impl RustJobDeckHost {
                     ach_evidence,
                     valid_next_card_ids,
                 };
-                match self
-                    .scheduler
-                    .run_guarded_card_scan(&op_id, &mut self.plc_supervisor, req, &cancel)
-                {
+                match self.scheduler.run_guarded_card_scan(
+                    &op_id,
+                    &mut self.plc_supervisor,
+                    req,
+                    &cancel,
+                ) {
                     Ok((op_state, Some(eval))) => {
                         let resolution = eval.callout.as_ref().map(|callout| {
                             let cand = parsed.get("candidate_card_id").and_then(|v| v.as_str());
@@ -2085,7 +2512,10 @@ impl RustJobDeckHost {
                     .get("decision_id")
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
-                let chain_val = parsed.get("chain").cloned().unwrap_or(serde_json::Value::Null);
+                let chain_val = parsed
+                    .get("chain")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
                 let chain: maelstrom_core::decision_record::EvidenceChain =
                     match serde_json::from_value(chain_val) {
                         Ok(c) => c,
@@ -2231,8 +2661,9 @@ impl RustJobDeckHost {
                 }
                 let audit_path = self.data_root.join("soak.audit.jsonl");
                 match crate::soak_harness::run_sandbox_soak_with_gremlins(&cfg, Some(&audit_path)) {
-                    Ok(report) => serde_json::json!({ "ok": report.passed, "report": report })
-                        .to_string(),
+                    Ok(report) => {
+                        serde_json::json!({ "ok": report.passed, "report": report }).to_string()
+                    }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
@@ -2414,8 +2845,14 @@ impl RustJobDeckHost {
                     .map(|a| a.iter().filter_map(|x| x.as_f64()).collect())
                     .unwrap_or_default();
                 let alpha = parsed.get("alpha").and_then(|v| v.as_f64()).unwrap_or(0.05);
-                let ph_delta = parsed.get("ph_delta").and_then(|v| v.as_f64()).unwrap_or(0.01);
-                let ph_lambda = parsed.get("ph_lambda").and_then(|v| v.as_f64()).unwrap_or(0.4);
+                let ph_delta = parsed
+                    .get("ph_delta")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.01);
+                let ph_lambda = parsed
+                    .get("ph_lambda")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.4);
                 let report = maelstrom_core::conformal_drift::evaluate_conformal_drift(
                     &calib, &live, alpha, ph_delta, ph_lambda,
                 );
@@ -2463,7 +2900,10 @@ impl RustJobDeckHost {
                 budget.commit_safe_baseline(baseline_us);
                 if let Some(stages) = parsed.get("stages").and_then(|v| v.as_array()) {
                     for st in stages {
-                        let id = st.get("stage_id").and_then(|v| v.as_str()).unwrap_or("stage");
+                        let id = st
+                            .get("stage_id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("stage");
                         let est = st
                             .get("estimated_p99_us")
                             .and_then(|v| v.as_u64())
@@ -2558,7 +2998,10 @@ impl RustJobDeckHost {
                 }
             }
             "build-spec-validate" => {
-                let spec_val = parsed.get("build_spec").cloned().unwrap_or(serde_json::Value::Null);
+                let spec_val = parsed
+                    .get("build_spec")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
                 let bound: Vec<String> = parsed
                     .get("bound_capabilities")
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
@@ -2572,8 +3015,14 @@ impl RustJobDeckHost {
                 }
             }
             "portfolio-schedule-eval" => {
-                let cands_val = parsed.get("candidates").cloned().unwrap_or(serde_json::Value::Null);
-                let ctx_val = parsed.get("context").cloned().unwrap_or(serde_json::Value::Null);
+                let cands_val = parsed
+                    .get("candidates")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                let ctx_val = parsed
+                    .get("context")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
                 match (
                     serde_json::from_value::<Vec<maelstrom_core::universal_goal::PortfolioCandidate>>(cands_val),
                     serde_json::from_value::<maelstrom_core::universal_goal::PortfolioEvalContext>(ctx_val),
@@ -2587,48 +3036,60 @@ impl RustJobDeckHost {
                 }
             }
             "mpck-inspect-routines" => {
-                let mpck_path = parsed.get("mpck_path").and_then(|v| v.as_str()).unwrap_or("");
+                let mpck_path = parsed
+                    .get("mpck_path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 if mpck_path.trim().is_empty() {
                     serde_json::json!({ "ok": false, "error": "mpck_path required" }).to_string()
                 } else {
                     match crate::mpck_tools::mpck_inspect_routines_file(Path::new(mpck_path)) {
-                        Ok(routines) => serde_json::json!({ "ok": true, "routines": routines }).to_string(),
+                        Ok(routines) => {
+                            serde_json::json!({ "ok": true, "routines": routines }).to_string()
+                        }
                         Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                     }
                 }
             }
             "data-load-workspace-knowledge" => {
                 let game_id = parsed.get("game_id").and_then(|v| v.as_str()).unwrap_or("");
-                let ws_dir = parsed.get("workspace_dir").and_then(|v| v.as_str()).unwrap_or("");
+                let ws_dir = parsed
+                    .get("workspace_dir")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 if game_id.trim().is_empty() || ws_dir.trim().is_empty() {
                     serde_json::json!({ "ok": false, "error": "game_id and workspace_dir required" }).to_string()
                 } else {
-                    let mut srv = crate::data_server::MaelstromDataServer::new(game_id);
-                    match srv.load_workspace_knowledge_dir(game_id, Path::new(ws_dir)) {
-                        Ok((loaded_topo, loaded_combat, anchor_count)) => {
-                            let kn = srv.categorized.knowledge();
-                            serde_json::json!({
-                                "ok": true,
-                                "game_id": game_id,
-                                "loaded_world_topology": loaded_topo,
-                                "loaded_combat_knowledge": loaded_combat,
-                                "loaded_quest_anchors": kn.quest_anchors_json.is_some(),
-                                "loaded_activity_catalog": kn.activity_catalog_json.is_some(),
-                                "anchor_count": anchor_count,
-                            })
-                            .to_string()
-                        }
+                    self.data_server = crate::data_server::MaelstromDataServer::new(game_id);
+                    match self
+                        .data_server
+                        .load_workspace_knowledge_dir(game_id, Path::new(ws_dir))
+                    {
+                        Ok(_) => self.knowledge_summary_json().to_string(),
                         Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                     }
                 }
             }
+            "data-knowledge-summary" => self.knowledge_summary_json().to_string(),
             "mpck-invoke-wasm" => {
-                let mpck_path = parsed.get("mpck_path").and_then(|v| v.as_str()).unwrap_or("");
-                let ws_dir = parsed.get("workspace_dir").and_then(|v| v.as_str()).unwrap_or("");
+                let mpck_path = parsed
+                    .get("mpck_path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let ws_dir = parsed
+                    .get("workspace_dir")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 let blob_id = parsed.get("blob_id").and_then(|v| v.as_str()).unwrap_or("");
                 let payload = parsed.get("payload").and_then(|v| v.as_str()).unwrap_or("");
-                let fuel = parsed.get("fuel_budget").and_then(|v| v.as_u64()).unwrap_or(50_000);
-                if mpck_path.trim().is_empty() || ws_dir.trim().is_empty() || blob_id.trim().is_empty() {
+                let fuel = parsed
+                    .get("fuel_budget")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(50_000);
+                if mpck_path.trim().is_empty()
+                    || ws_dir.trim().is_empty()
+                    || blob_id.trim().is_empty()
+                {
                     serde_json::json!({ "ok": false, "error": "mpck_path, workspace_dir, and blob_id required" }).to_string()
                 } else {
                     match crate::mpck_tools::mpck_invoke_wasm_sidecar(
@@ -3239,8 +3700,9 @@ impl RustJobDeckHost {
         };
 
         // 1. Commit mandatory safe reflex baseline first (Anytime Computation + PGS, auto-scaled).
-        let mut tick_budget =
-            maelstrom_core::anytime_budget::AnytimeTickBudget::new(self.autoscale_plan.tick_budget_us);
+        let mut tick_budget = maelstrom_core::anytime_budget::AnytimeTickBudget::new(
+            self.autoscale_plan.tick_budget_us,
+        );
         tick_budget.commit_safe_baseline(500);
 
         // 2. Publish active frame through the bounded zero-clone LoanedFramePool.
@@ -3422,10 +3884,7 @@ pub fn parse_host_tick_health_response(raw_json: &str) -> Option<HostRuntimeHeal
             .unwrap_or(0) as u32;
         let elapsed = b.get("elapsed_us").and_then(|n| n.as_u64()).unwrap_or(0) as u32;
         out.tick_slack_us = total.saturating_sub(elapsed);
-        out.late_discards = b
-            .get("late_discards")
-            .and_then(|n| n.as_u64())
-            .unwrap_or(0) as usize;
+        out.late_discards = b.get("late_discards").and_then(|n| n.as_u64()).unwrap_or(0) as usize;
     }
     if let Some(mv) = v.get("multiview_verdict") {
         if mv.get("Confirmed").is_some() {
@@ -3435,10 +3894,7 @@ pub fn parse_host_tick_health_response(raw_json: &str) -> Option<HostRuntimeHeal
         }
     }
     if let Some(fp) = v.get("frame_pool") {
-        out.pool_reuses = fp
-            .get("reuse_count")
-            .and_then(|n| n.as_u64())
-            .unwrap_or(0);
+        out.pool_reuses = fp.get("reuse_count").and_then(|n| n.as_u64()).unwrap_or(0);
         out.pool_dropped_frames = fp
             .get("dropped_frames")
             .and_then(|n| n.as_u64())
@@ -3698,11 +4154,36 @@ mod tests {
         }
         fn fixture(x: i32, width: i32) -> Fixture {
             unsafe {
-                let parent = CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), w!("Fixture"),
-                    WS_POPUP | WS_VISIBLE, x, 10, 320, 180, None, None, None, None).unwrap();
-                let child = CreateWindowExW(Default::default(), w!("BUTTON"), w!("Continue"),
-                    WS_CHILD | WS_VISIBLE, width / 2, width / 4, width, width / 3,
-                    Some(parent), None, None, None).unwrap();
+                let parent = CreateWindowExW(
+                    WS_EX_NOACTIVATE,
+                    w!("STATIC"),
+                    w!("Fixture"),
+                    WS_POPUP | WS_VISIBLE,
+                    x,
+                    10,
+                    320,
+                    180,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+                let child = CreateWindowExW(
+                    Default::default(),
+                    w!("BUTTON"),
+                    w!("Continue"),
+                    WS_CHILD | WS_VISIBLE,
+                    width / 2,
+                    width / 4,
+                    width,
+                    width / 3,
+                    Some(parent),
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
                 Fixture(parent, child)
             }
         }
@@ -3714,15 +4195,18 @@ mod tests {
             serde_json::from_str(&host.handle_command(&req.to_string(), 1)).unwrap()
         };
         for fixture in [&a, &b, &a] {
-            let hwnd = fixture.0.0 as usize as u64;
+            let hwnd = fixture.0 .0 as usize as u64;
             assert_eq!(call(json!({"command":"connect","hwnd":hwnd}))["ok"], true);
             let inspect = call(json!({"command":"ui-inspect","label":"Continue"}));
             let found = inspect["matches"].as_array().unwrap();
             assert_eq!(found.len(), 1);
-            assert_eq!(found[0]["handle"], fixture.1.0 as usize as u64);
+            assert_eq!(found[0]["handle"], fixture.1 .0 as usize as u64);
             let mut rect = RECT::default();
             unsafe { GetWindowRect(fixture.1, &mut rect).unwrap() };
-            assert_eq!(found[0]["screen_bounds"], json!([rect.left, rect.top, rect.right, rect.bottom]));
+            assert_eq!(
+                found[0]["screen_bounds"],
+                json!([rect.left, rect.top, rect.right, rect.bottom])
+            );
             let lineage = json!({"command":"differential-lineage-eval","trace_rule_id":"ready"});
             let fresh = call(lineage.clone());
             assert_eq!(fresh["delta_log_len"], 0);
@@ -3752,7 +4236,9 @@ mod tests {
             let reply: serde_json::Value =
                 serde_json::from_str(&host.handle_command(&request.to_string(), 1)).expect("reply");
             assert_eq!(reply["ok"], false);
-            assert!(reply["error"].as_str().is_some_and(|e| e.contains("unable to sample")));
+            assert!(reply["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("unable to sample")));
         }
     }
 
