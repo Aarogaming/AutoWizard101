@@ -334,6 +334,14 @@ pub struct EvaluateConformalDriftArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EvaluateReplayScorecardArgs {
+    pub report_json: String,
+    pub min_labeled_cases: Option<usize>,
+    pub min_labeled_coverage: Option<f64>,
+    pub min_accuracy: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct EvaluateTargetTrackingArgs {
     pub samples_json: String,
     pub target_class_id: Option<usize>,
@@ -1058,6 +1066,21 @@ impl MaelstromMcpServer {
             args.alpha.unwrap_or(0.05),
             args.ph_delta.unwrap_or(0.01),
             args.ph_lambda.unwrap_or(0.4),
+        )
+    }
+
+    #[tool(
+        description = "Validate and score an offline replay-scorecard-v1 JSON report in pure Rust with 1:1 parity against tools/replay_scorecard.py (Observe)"
+    )]
+    async fn evaluate_replay_scorecard(
+        &self,
+        Parameters(args): Parameters<EvaluateReplayScorecardArgs>,
+    ) -> String {
+        self.evaluate_replay_scorecard_sync(
+            &args.report_json,
+            args.min_labeled_cases.unwrap_or(20),
+            args.min_labeled_coverage.unwrap_or(0.5),
+            args.min_accuracy.unwrap_or(0.95),
         )
     }
 
@@ -1857,6 +1880,27 @@ impl MaelstromMcpServer {
         serde_json::json!({ "ok": true, "report": report }).to_string()
     }
 
+    pub fn evaluate_replay_scorecard_sync(
+        &self,
+        report_json: &str,
+        min_labeled_cases: usize,
+        min_labeled_coverage: f64,
+        min_accuracy: f64,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("evaluate_replay_scorecard") {
+            return denied;
+        }
+        let thresholds = maelstrom_core::replay_scorecard::ReplayScorecardThresholds {
+            min_labeled_cases,
+            min_labeled_coverage,
+            min_accuracy,
+        };
+        match maelstrom_core::replay_scorecard::score_replay_report_json(report_json, thresholds) {
+            Ok(scorecard) => serde_json::json!({ "ok": true, "scorecard": scorecard }).to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
     pub fn evaluate_target_tracking_replay_sync(
         &self,
         samples_json: &str,
@@ -1982,7 +2026,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 48);
+        assert_eq!(server.tool_router.list_all().len(), 49);
 
         let trk_resp = server.evaluate_target_tracking_replay_sync(
             r#"[{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.22,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.20,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.24,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.22,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.26,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.24,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.25}]}]"#,
@@ -2103,13 +2147,13 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 48);
+        assert_eq!(catalog.len(), 49);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            27
+            28
         );
         assert_eq!(
             catalog

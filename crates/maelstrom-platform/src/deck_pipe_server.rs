@@ -326,7 +326,7 @@ impl RustJobDeckHost {
                     "card-stack-step", "hdc-som-classify", "differential-lineage-eval",
                     "target-track-step",
                     "mpck-inspect", "mpck-verify", "mpck-verify-sidecars", "mpck-diff", "mpck-pack-workspace", "mpck-convert-si",
-                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval"
+                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval", "replay-scorecard-eval"
                 ]
             })
             .to_string(),
@@ -2299,6 +2299,35 @@ impl RustJobDeckHost {
                     &calib, &live, alpha, ph_delta, ph_lambda,
                 );
                 serde_json::json!({ "ok": true, "report": report }).to_string()
+            }
+            "replay-scorecard-eval" => {
+                let report_json = parsed
+                    .get("report_json")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let thresholds = maelstrom_core::replay_scorecard::ReplayScorecardThresholds {
+                    min_labeled_cases: parsed
+                        .get("min_labeled_cases")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(20) as usize,
+                    min_labeled_coverage: parsed
+                        .get("min_labeled_coverage")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.5),
+                    min_accuracy: parsed
+                        .get("min_accuracy")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.95),
+                };
+                match maelstrom_core::replay_scorecard::score_replay_report_json(
+                    report_json,
+                    thresholds,
+                ) {
+                    Ok(scorecard) => {
+                        serde_json::json!({ "ok": true, "scorecard": scorecard }).to_string()
+                    }
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
             }
             _ => route_deck_command(request_json),
         }

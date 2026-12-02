@@ -1,6 +1,6 @@
 # Bleeding-Edge Technology Applicability & GlassBox Architecture Matrix
 
-**Design Constraint:** Every adopted technology must be **manageable in-tree, wired into one canonical Maelstrom surface, and 100% GlassBox** (explicit invariants, fail-closed boundaries, deterministic replay/evidence, zero black-box authority over input leases or `W`-key actuation).
+**Design Constraint:** Every adopted technology must be **manageable in-tree, wired into one canonical Maelstrom surface, and 100% GlassBox** (explicit invariants, fail-closed boundaries, deterministic replay/evidence, zero black-box authority over input leases or `W`-key actuation). Tracked in [PROPOSED_CHANGES.md](coordination/PROPOSED_CHANGES.md) under **`PROP-RUST-ECOSYSTEM-01`** and Section **`F.1`** (4-Vector Dependency Admission Rubric).
 
 ---
 

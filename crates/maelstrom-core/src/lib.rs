@@ -63,6 +63,7 @@ pub mod plc_watchdog_supervisor;
 pub mod predictive_rollout;
 pub mod primitives;
 pub mod privacy_gate;
+pub mod replay_scorecard;
 pub mod repro_bundle;
 pub mod routine_graph;
 pub mod rubric_frame;

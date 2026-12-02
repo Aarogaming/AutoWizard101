@@ -289,7 +289,7 @@ At HEAD `63c7056d`, the register had grown to **84 `PROP-*` entries** while the 
 - Intent: enforce `#![forbid(unsafe_code)]` on pure-logic crates (`maelstrom-core`, `MaelstromNavigation`), audit native C/`links` crates via `native-policy.toml`, run `cargo deny check` / `cargo audit` in CI, and keep binary ONNX weights out of git via a SHA-256-verified `models.lock.json` bootstrap.
 - Evidence gate: `check_glassbox.py --strict` + `native-policy.toml` pass; `cargo deny` + `cargo audit` clean in CI.
 - Duplication: **MERGE CANDIDATE / folded_into `PROP-GLASSBOX-01` + `PROP-GOV-01`** (`native-policy.toml` & `unsafe` ratchets live in `PROP-GLASSBOX-01`; CI `cargo deny`/`audit` & `models.lock.json` live in `PROP-GOV-01`).
-- Status: folded into `PROP-GLASSBOX-01` + `PROP-GOV-01` (`native-policy.toml` landed in `484c5990`; CI `cargo deny` pending).
+- Status: folded into `PROP-GLASSBOX-01` + `PROP-GOV-01` (`native-policy.toml` landed in `484c5990`; `deny.toml` + CI `cargo-deny` landed in `7b5388d6`).
 
 **PROP-SOAK-01 — multi-hour soak, panic-safe key release & flight recorder**
 - Layer: reliability. Extends `GameInputLease`, `crates/maelstrom-platform/src/{safe_input_actuator.rs,audit_chain.rs}`, `crates/maelstrom-core/src/repro_bundle.rs`, `MaelstromSessionRecorder.cs`.
@@ -643,6 +643,16 @@ At HEAD `63c7056d`, the register had grown to **84 `PROP-*` entries** while the 
 - Evidence gate: 7-stage typestate unit tests proving 1-bit tamper rejection, `FLOOR_DENIED_ACTIONS` rejection, raw-token-in-frozen rejection, `.si` v2 rejection & self-test stripping, and workspace `pack -> verify -> admit -> diff` roundtrip across CLI/pipe/MCP.
 - Duplication: packages existing `PROP-ADAPTER-01`, `PROP-AUTOFILL-RUST-01`, `PROP-SCORE-01`, `PROP-SOAK-01`, and `PROP-SEC-01` contracts into one sealed file without creating a second runtime executor or permission engine; absorbs `PROP-PACK-ENVELOPE-01`, `PROP-TYPESTATE-ADMISSION-01`, `PROP-PROTECTED-REPLAY-01`, and `PROP-PACK-TOOLS-01`.
 - Status: released (`mpck.rs`, `mpck_si_bridge.rs`, `mpck_tools.rs`, CLI `--mpck`, pipe `mpck-*` incl. `mpck-verify-sidecars`, MCP `mpck_*` incl. `mpck_verify_sidecars`, Studio `mpck.verify`, golden `games/w101` & `games/minecraft` compile/verify suites, and Build 5 external SHA-256/SPDX/WASM/native-opcode/ONNX sidecar preflight landed in `3ece1abd`/`147ee9a8`).
+
+**PROP-RUST-ECOSYSTEM-01 — Staged Rust replacement catalogue (Tools, Offline Evidence & 4-Vector Runtime Candidates)**
+- Layer: governance / tooling / offline evidence / runtime boundaries. Extends `docs/BLEEDING_EDGE_APPLICABILITY_MATRIX.md`, `docs/LEGACY_SURFACE_RETIREMENT_PLAN.md`, `tools/replay_scorecard.py` (parity in `crates/maelstrom-core/src/replay_scorecard.rs`), `crates/maelstrom-platform/src/wasm_adapter.rs`, and `crates/maelstrom-ffi/src/lib.rs`.
+- Intent: consolidate all future Rust ecosystem replacements under **one** staged catalogue (not 20 separate proposals) with three strict tiers so Maelstrom captures Rust's full leverage without a dependency spree:
+  1. **Tools-only (post-live-cutover):** `cargo xtask` migration of Python stdlib gates (`local_gate.py`, `check_*.py`) using `clap`/`toml`, plus `cargo-nextest`, `cargo-deny` (`deny.toml` landed), `cargo-audit`, `taplo`, `typos`, `insta`, `kani` (`#[cfg(kani)]` harnesses landed), `proptest`, `cargo-fuzz`, `miri`, `criterion`, `cargo-llvm-cov`, and offline-only `duckdb`.
+  2. **Offline evidence & analytics (never live authority):** Pure-Rust `replay-scorecard-v1` parity (`replay_scorecard.rs`), `parquet`/`arrow`, `polars`/`datafusion`, and approved Tier-4 `ort`/`candle`/`burn` inference — strictly advisory, never bypassing `ObservedVerified` postconditions.
+  3. **Runtime candidates requiring strict 4-vector admission (`kernel` requires `0/0/0/0`):** hot-path `#[repr(C)]` POD FFI frames (extending `MaelstromMultiRadixSummary`; never manual `unsafe impl Pod`), WASI 0.3 / `.wit` async component contracts (`stream<T>`/`future<T>` shared with Aaroneous, designed before swapping transport), pure-Rust image kernels (`imageproc` in `control` ring), and reviewed Windows-only diagnostics (`pelite` + offline `iced-x86` + existing `Win32ReadOnlyMemoryReader`; preserving Section E rejections of `opencv`, `goblin`, `capstone`, `memflow`, `read_process_memory`, and `tokio` in `kernel`).
+- Evidence gate: every crate addition carries a recorded 4-vector verdict in Section `F.1`; pure-Rust `replay_scorecard.rs` matches `tools/replay_scorecard.py` on `tools/fixtures/replay_scorecard_baseline.json`.
+- Duplication: consolidates future ecosystem replacements across `PROP-GOV-01`, `PROP-SCORE-01`, `PROP-PLUGIN-WASM-01`, `PROP-INVARIANT-01`, and `PROP-ORGANELLE-01` without replacing their runtime contracts.
+- Status: implementing (catalogue recorded; `deny.toml`, `#[cfg(kani)]` harnesses, zero-dep property suites, `StoreLimitsBuilder` WASM limits, and pure-Rust `replay_scorecard.rs` parity landed; post-cutover `cargo xtask` & WASI 0.3 `.wit` remain staged).
 
 ### C2 — Control and perception
 
