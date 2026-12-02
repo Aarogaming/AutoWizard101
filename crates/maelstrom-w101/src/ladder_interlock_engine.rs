@@ -19,126 +19,40 @@
 //!    - Momentary `CMD.*` output coils are cleared at the start of each scan cycle unless held by an active rung or latch.
 //!    - Bounded execution time: deterministic O(N) evaluation across active rungs without unbounded loops or heap thrashing.
 
-use alloc::collections::BTreeMap;
-use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use serde::{Deserialize, Serialize};
 
+pub use maelstrom_core::tag_db::{
+    CoreTelemetrySnapshot, InterlockDecision, TagDatabase, TagKind, TAG_CMD_EVASIVE_RETREAT,
+    TAG_CMD_FLEE, TAG_CMD_HEAL_POTION, TAG_CMD_PAUSE, TAG_NAV_ARRIVED, TAG_NAV_HAZARD_COUNT,
+    TAG_SYS_HEALTH_PCT, TAG_SYS_INTERACT_PROMPT, TAG_SYS_IN_COMBAT, TAG_SYS_IN_DIALOGUE,
+    TAG_SYS_IS_FOCUSED, TAG_SYS_IS_LOADING, TAG_SYS_MANA_PCT,
+};
+
 use crate::autonomous_game_engine::VisualReflexInput;
 use crate::spellbook_controller_schema::{RungEvaluationResult, SpellbookCard, SpellbookFolio};
 
-pub const TAG_SYS_HEALTH_PCT: &str = "sys.health_pct";
-pub const TAG_SYS_MANA_PCT: &str = "sys.mana_pct";
-pub const TAG_SYS_IN_COMBAT: &str = "sys.in_combat";
-pub const TAG_SYS_IS_LOADING: &str = "sys.is_loading";
-pub const TAG_SYS_IS_FOCUSED: &str = "sys.is_focused";
-pub const TAG_SYS_IN_DIALOGUE: &str = "sys.in_dialogue";
-pub const TAG_SYS_INTERACT_PROMPT: &str = "sys.interact_prompt";
-pub const TAG_NAV_HAZARD_COUNT: &str = "nav.hazard_count";
-pub const TAG_NAV_ARRIVED: &str = "nav.arrived";
 pub const TAG_COMBAT_ROUND: &str = "combat.round";
 pub const TAG_COMBAT_PIPS: &str = "combat.pips";
 
-pub const TAG_CMD_PAUSE: &str = "cmd.pause";
-pub const TAG_CMD_FLEE: &str = "cmd.flee";
-pub const TAG_CMD_HEAL_POTION: &str = "cmd.heal_potion";
-pub const TAG_CMD_EVASIVE_RETREAT: &str = "cmd.evasive_retreat";
-
-/// Classification of tags within the Studio 5000-style database.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TagKind {
-    /// Read-only external input telemetry populated before program scan.
-    Input,
-    /// Executive output command coil evaluated during program scan.
-    Command,
-    /// Internal bit/scalar memory storage (e.g. latches, counters).
-    Internal,
-    /// Timer structure (accumulated milliseconds and done bit).
-    Timer,
+/// W101 telemetry synchronization extension over [`TagDatabase`].
+pub trait W101TagTelemetryExt {
+    /// Registers W101-specific combat tags (`combat.round`, `combat.pips`) if absent and
+    /// synchronizes both generic core telemetry and W101 combat fields.
+    fn sync_telemetry(
+        &mut self,
+        visual: VisualReflexInput,
+        is_focused: bool,
+        hazard_count: usize,
+        is_arrived: bool,
+        combat_round: u32,
+        pips: u32,
+    );
 }
 
-/// In-memory tag database coordinating input telemetry, PLC memory, and command coils.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TagDatabase {
-    tags: BTreeMap<String, f64>,
-    kinds: BTreeMap<String, TagKind>,
-}
-
-impl Default for TagDatabase {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl TagDatabase {
-    /// Constructs a new tag database initialized with canonical system and command tags.
-    pub fn new() -> Self {
-        let mut db = Self {
-            tags: BTreeMap::new(),
-            kinds: BTreeMap::new(),
-        };
-
-        // System Input Tags
-        db.register_tag(TAG_SYS_HEALTH_PCT, 1.0, TagKind::Input);
-        db.register_tag(TAG_SYS_MANA_PCT, 1.0, TagKind::Input);
-        db.register_tag(TAG_SYS_IN_COMBAT, 0.0, TagKind::Input);
-        db.register_tag(TAG_SYS_IS_LOADING, 0.0, TagKind::Input);
-        db.register_tag(TAG_SYS_IS_FOCUSED, 1.0, TagKind::Input);
-        db.register_tag(TAG_SYS_IN_DIALOGUE, 0.0, TagKind::Input);
-        db.register_tag(TAG_SYS_INTERACT_PROMPT, 0.0, TagKind::Input);
-        db.register_tag(TAG_NAV_HAZARD_COUNT, 0.0, TagKind::Input);
-        db.register_tag(TAG_NAV_ARRIVED, 0.0, TagKind::Input);
-        db.register_tag(TAG_COMBAT_ROUND, 0.0, TagKind::Input);
-        db.register_tag(TAG_COMBAT_PIPS, 0.0, TagKind::Input);
-
-        // Command Output Tags
-        db.register_tag(TAG_CMD_PAUSE, 0.0, TagKind::Command);
-        db.register_tag(TAG_CMD_FLEE, 0.0, TagKind::Command);
-        db.register_tag(TAG_CMD_HEAL_POTION, 0.0, TagKind::Command);
-        db.register_tag(TAG_CMD_EVASIVE_RETREAT, 0.0, TagKind::Command);
-
-        db
-    }
-
-    /// Registers a new tag with an initial value and classification.
-    pub fn register_tag(&mut self, name: impl Into<String>, initial_val: f64, kind: TagKind) {
-        let n = name.into();
-        self.kinds.insert(n.clone(), kind);
-        self.tags.insert(n, initial_val);
-    }
-
-    /// Sets the floating-point value of a named tag.
-    pub fn set_tag(&mut self, name: &str, val: f64) {
-        self.tags.insert(name.to_string(), val);
-    }
-
-    /// Retrieves the current value of a named tag (default: 0.0 if not present).
-    pub fn get_tag(&self, name: &str) -> f64 {
-        self.tags.get(name).copied().unwrap_or(0.0)
-    }
-
-    /// Returns true if a binary or scalar tag is energized (> 0.5).
-    pub fn is_energized(&self, name: &str) -> bool {
-        self.get_tag(name) > 0.5
-    }
-
-    /// Returns the classification of a tag.
-    pub fn tag_kind(&self, name: &str) -> Option<TagKind> {
-        self.kinds.get(name).copied()
-    }
-
-    /// Clears momentary command coils (`CMD.*`) to 0.0 at the beginning of each scan cycle.
-    pub fn clear_momentary_commands(&mut self) {
-        for (name, kind) in &self.kinds {
-            if *kind == TagKind::Command {
-                self.tags.insert(name.clone(), 0.0);
-            }
-        }
-    }
-
-    /// Ingests live sensory telemetry and updates canonical input tags.
-    pub fn sync_telemetry(
+impl W101TagTelemetryExt for TagDatabase {
+    fn sync_telemetry(
         &mut self,
         visual: VisualReflexInput,
         is_focused: bool,
@@ -147,58 +61,20 @@ impl TagDatabase {
         combat_round: u32,
         pips: u32,
     ) {
-        self.set_tag(
-            TAG_SYS_HEALTH_PCT,
-            visual.health_ratio.unwrap_or(1.0).clamp(0.0, 1.0),
-        );
-        self.set_tag(
-            TAG_SYS_MANA_PCT,
-            visual.mana_ratio.unwrap_or(1.0).clamp(0.0, 1.0),
-        );
-        self.set_tag(TAG_SYS_IN_COMBAT, if visual.in_combat { 1.0 } else { 0.0 });
-        self.set_tag(
-            TAG_SYS_IS_LOADING,
-            if visual.is_loading { 1.0 } else { 0.0 },
-        );
-        self.set_tag(TAG_SYS_IS_FOCUSED, if is_focused { 1.0 } else { 0.0 });
-        self.set_tag(
-            TAG_SYS_IN_DIALOGUE,
-            if visual.in_dialogue { 1.0 } else { 0.0 },
-        );
-        self.set_tag(
-            TAG_SYS_INTERACT_PROMPT,
-            if visual.interact_prompt { 1.0 } else { 0.0 },
-        );
-        self.set_tag(TAG_NAV_HAZARD_COUNT, hazard_count as f64);
-        self.set_tag(TAG_NAV_ARRIVED, if is_arrived { 1.0 } else { 0.0 });
-        self.set_tag(TAG_COMBAT_ROUND, combat_round as f64);
-        self.set_tag(TAG_COMBAT_PIPS, pips as f64);
+        self.sync_core_telemetry(CoreTelemetrySnapshot {
+            health_ratio: visual.health_ratio,
+            mana_ratio: visual.mana_ratio,
+            in_combat: visual.in_combat,
+            is_loading: visual.is_loading,
+            is_focused,
+            in_dialogue: visual.in_dialogue,
+            interact_prompt: visual.interact_prompt,
+            hazard_count,
+            is_arrived,
+        });
+        self.register_tag(TAG_COMBAT_ROUND, combat_round as f64, TagKind::Input);
+        self.register_tag(TAG_COMBAT_PIPS, pips as f64, TagKind::Input);
     }
-
-    /// Reference to the underlying raw tag map.
-    pub fn raw_tags(&self) -> &BTreeMap<String, f64> {
-        &self.tags
-    }
-
-    /// Mutable reference to the underlying raw tag map.
-    pub fn raw_tags_mut(&mut self) -> &mut BTreeMap<String, f64> {
-        &mut self.tags
-    }
-}
-
-/// Output decision evaluated by the ladder logic interlock engine on each scan.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct InterlockDecision {
-    /// True if an active rung energized `CMD_PAUSE`.
-    pub force_pause: bool,
-    /// True if an active rung energized `CMD_FLEE`.
-    pub force_flee: bool,
-    /// True if an active rung energized `CMD_HEAL_POTION`.
-    pub force_heal: bool,
-    /// True if an active rung energized `CMD_EVASIVE_RETREAT`.
-    pub force_evasive_retreat: bool,
-    /// Names of all command coils energized during this scan cycle.
-    pub active_coils: Vec<String>,
 }
 
 /// Executive interlock engine coordinating Studio 5000 ladder logic execution across cards.
@@ -210,10 +86,13 @@ pub struct LadderInterlockEngine {
 }
 
 impl LadderInterlockEngine {
-    /// Constructs a new ladder interlock engine.
+    /// Constructs a new ladder interlock engine with canonical core + W101 combat tags.
     pub fn new() -> Self {
+        let mut tag_db = TagDatabase::new();
+        tag_db.register_tag(TAG_COMBAT_ROUND, 0.0, TagKind::Input);
+        tag_db.register_tag(TAG_COMBAT_PIPS, 0.0, TagKind::Input);
         Self {
-            tag_db: TagDatabase::new(),
+            tag_db,
             last_scan_results: Vec::new(),
             scan_counter: 0,
         }
@@ -250,25 +129,7 @@ impl LadderInterlockEngine {
         self.last_scan_results = results;
 
         // 3. Output scan: Translate energized command tags into InterlockDecision
-        let force_pause = self.tag_db.is_energized(TAG_CMD_PAUSE);
-        let force_flee = self.tag_db.is_energized(TAG_CMD_FLEE);
-        let force_heal = self.tag_db.is_energized(TAG_CMD_HEAL_POTION);
-        let force_evasive_retreat = self.tag_db.is_energized(TAG_CMD_EVASIVE_RETREAT);
-
-        let mut active_coils = Vec::new();
-        for (name, kind) in &self.tag_db.kinds {
-            if *kind == TagKind::Command && self.tag_db.is_energized(name) {
-                active_coils.push(name.clone());
-            }
-        }
-
-        InterlockDecision {
-            force_pause,
-            force_flee,
-            force_heal,
-            force_evasive_retreat,
-            active_coils,
-        }
+        self.tag_db.evaluate_interlock_decision()
     }
 }
 

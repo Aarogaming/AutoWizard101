@@ -12,8 +12,10 @@ extern crate alloc;
 pub mod audio_cue;
 pub mod autonomous_game_engine;
 pub mod bazaar_and_crafting_orchestrator;
-#[path = "../../../MaelstromNavigation/rust/w101_behavior_tree_w101.rs"]
+#[path = "../../../MaelstromNavigation/rust/w101_behavior_tree.rs"]
 pub mod behavior_tree_w101;
+/// Stutter-free alias for [`behavior_tree_w101`].
+pub use behavior_tree_w101 as behavior_tree;
 pub mod castle_housing_and_plot_engine;
 pub mod castle_magic_and_estate_orchestrator;
 pub mod combat_coach;
@@ -180,3 +182,9 @@ pub use vitals_recovery_manager::{
 };
 pub use w101_game_pack::{DiegoCue, W101GamePack, W101PackMode, W101PackRunner};
 pub use w101_timer_monitor::{W101TimerAndRegenMonitor, W101TimerConfig, W101TimerSnapshot};
+
+/// Stutter-free module aliases for callers migrating off `w101_*` / `*_engine` names.
+pub use domain_subsystem as subsystem;
+pub use ladder_interlock_engine as interlock;
+pub use w101_game_pack as game_pack;
+pub use w101_timer_monitor as timer_monitor;

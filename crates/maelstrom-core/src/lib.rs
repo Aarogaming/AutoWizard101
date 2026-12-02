@@ -81,6 +81,8 @@ pub mod spatial_index;
 pub mod spline_path;
 #[path = "../../../MaelstromNavigation/rust/core_steering.rs"]
 pub mod steering;
+pub mod subsystem;
+pub mod tag_db;
 pub mod ternary_hdc;
 pub mod trace_context;
 pub mod trajectory_streamer;

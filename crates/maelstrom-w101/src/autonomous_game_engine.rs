@@ -61,7 +61,9 @@ pub use crate::gardening_session_orchestrator::{
     GardeningSessionOrchestrator, GardeningSessionPhase, GardeningSpell, GardeningStats,
     GardeningStepReceipt, PestRank, PlantGrowthStage, PlantNeed,
 };
-use crate::ladder_interlock_engine::{InterlockDecision, LadderInterlockEngine};
+use crate::ladder_interlock_engine::{
+    InterlockDecision, LadderInterlockEngine, W101TagTelemetryExt,
+};
 pub use crate::minigame_domain::SilverChestPuzzleType;
 use crate::navigation_session_orchestrator::{
     MobHazard, NavigationOrchestratorConfig, NavigationSessionOrchestrator,

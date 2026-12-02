@@ -9,12 +9,15 @@
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use serde::{Deserialize, Serialize};
 
 use crate::combat_turn_evaluator::{CombatCardCandidate, CombatPips, CombatantState};
 use maelstrom_core::dispatch_supervisor::DispatchSupervisor;
 use maelstrom_core::safety_veto::{SafetyVetoFilter, SafetyVetoOutcome};
 use maelstrom_core::steering::Pose2D;
+pub use maelstrom_core::subsystem::{
+    Priority as SubsystemPriority, StepResult as SubsystemStepResult,
+    Telemetry as SubsystemTelemetry,
+};
 use maelstrom_core::InputEvent;
 
 use crate::bazaar_and_crafting_orchestrator::{
@@ -29,21 +32,6 @@ use crate::fishing_session_orchestrator::{FishingSessionOrchestrator, FishingSes
 use crate::gardening_session_orchestrator::{GardeningSessionOrchestrator, GardeningSessionPhase};
 use crate::pet_pavilion_orchestrator::{PetPavilionOrchestrator, PetTrainingPhase};
 use crate::silver_chest_orchestrator::{SilverChestOrchestrator, SilverChestPhase};
-
-/// Priority tiers governing which subsystem wins execution on a given tick.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum SubsystemPriority {
-    /// Subsystem is inactive or inapplicable to the current observation.
-    Disabled = 0,
-    /// Passive background monitoring or low-priority idle tasks.
-    BackgroundIdle = 10,
-    /// Opportunistic world interactions (reagents, chests).
-    WorldInteract = 20,
-    /// Dedicated active session (fishing, crafting, gardening, castle magic, pet pavilion).
-    ActiveSession = 30,
-    /// Turn-based combat preemption.
-    CriticalCombat = 40,
-}
 
 /// Unified read-only perception snapshot passed to every `DomainSubsystem`.
 #[derive(Debug, Clone, Copy)]
@@ -61,23 +49,6 @@ pub struct PerceptionContext<'a> {
     pub combat_player: Option<&'a CombatantState>,
     pub combat_enemies: Option<&'a [CombatantState]>,
     pub verified: bool,
-}
-
-/// Unified telemetry record emitted by any `DomainSubsystem`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubsystemTelemetry {
-    pub subsystem_name: &'static str,
-    pub phase_label: &'static str,
-    pub actions_completed: u32,
-    pub is_active: bool,
-}
-
-/// Result produced by stepping a `DomainSubsystem`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SubsystemStepResult {
-    pub events: Vec<InputEvent>,
-    pub consumed_tick: bool,
-    pub telemetry: SubsystemTelemetry,
 }
 
 /// Composable trait implemented by autonomous domain orchestrators.
