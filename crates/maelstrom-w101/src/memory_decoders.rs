@@ -2,15 +2,10 @@
 //! for Wizard101 client memory layouts (`ActorBody` pose, `ClientZone`, MSVC strings),
 //! matching `tools/w101_pose_reader.py` and `tools/w101_zone_reader.py`.
 
-use std::collections::BTreeMap;
+pub use maelstrom_core::memory_reader::{MemoryReader, SparseMockMemory};
 
 pub const ACTOR_BODY_MARKER_PLAYER: u32 = 8;
 pub const MAX_MSVC_STRING_BYTES: usize = 128;
-
-/// Abstract read-only byte-slice transport (Win32 `ReadProcessMemory` or offline mock).
-pub trait MemoryReader {
-    fn read_bytes(&mut self, addr: u64, len: usize) -> Result<Vec<u8>, String>;
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActorPoseReading {
@@ -405,47 +400,6 @@ pub fn decode_client_registry_identity(
         stats_addr,
         nodes_visited: visited.len(),
     })
-}
-
-/// In-memory sparse mock `MemoryReader` for offline unit tests and replay fixtures.
-#[derive(Debug, Default)]
-pub struct SparseMockMemory {
-    pages: BTreeMap<u64, u8>,
-}
-
-impl SparseMockMemory {
-    pub fn write_bytes(&mut self, addr: u64, data: &[u8]) {
-        for (i, &b) in data.iter().enumerate() {
-            self.pages.insert(addr + i as u64, b);
-        }
-    }
-
-    pub fn write_u32_le(&mut self, addr: u64, val: u32) {
-        self.write_bytes(addr, &val.to_le_bytes());
-    }
-
-    pub fn write_u64_le(&mut self, addr: u64, val: u64) {
-        self.write_bytes(addr, &val.to_le_bytes());
-    }
-
-    pub fn write_f32_le(&mut self, addr: u64, val: f32) {
-        self.write_bytes(addr, &val.to_le_bytes());
-    }
-}
-
-impl MemoryReader for SparseMockMemory {
-    fn read_bytes(&mut self, addr: u64, len: usize) -> Result<Vec<u8>, String> {
-        let mut out = Vec::with_capacity(len);
-        for i in 0..len {
-            let b = self
-                .pages
-                .get(&(addr + i as u64))
-                .copied()
-                .ok_or_else(|| format!("unmapped-read:0x{:X}", addr + i as u64))?;
-            out.push(b);
-        }
-        Ok(out)
-    }
 }
 
 #[cfg(test)]

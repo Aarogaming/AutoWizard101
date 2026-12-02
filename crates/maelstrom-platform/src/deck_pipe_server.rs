@@ -310,10 +310,8 @@ impl RustJobDeckHost {
         match cmd.as_str() {
             "ping" => serde_json::json!({ "ok": true, "pong": true, "host": "rust-job-deck-host" })
                 .to_string(),
-            "capabilities" => serde_json::json!({
-                "ok": true,
-                "host": "rust-job-deck-host",
-                "commands": [
+            "capabilities" => {
+                const PIPE_COMMANDS: &[&str] = &[
                     "ping", "capabilities", "state", "status", "snapshot", "catalog",
                     "os-capabilities", "workspaces", "inspect-workspace", "query-replay-index",
                     "adapter-list", "adapter-inspect", "adapter-select", "adapter-validate",
@@ -342,10 +340,15 @@ impl RustJobDeckHost {
                     "card-stack-step", "hdc-som-classify", "differential-lineage-eval",
                     "target-track-step",
                     "mpck-inspect", "mpck-verify", "mpck-verify-sidecars", "mpck-diff", "mpck-pack-workspace", "mpck-convert-si",
-                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval", "replay-scorecard-eval", "anytime-budget-eval", "multiview-hardflow-eval", "hardware-profile", "replay-export-timeline", "build-spec-validate", "portfolio-schedule-eval", "mpck-inspect-routines", "data-load-workspace-knowledge"
-                ]
-            })
-            .to_string(),
+                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval", "replay-scorecard-eval", "anytime-budget-eval", "multiview-hardflow-eval", "hardware-profile", "replay-export-timeline", "build-spec-validate", "portfolio-schedule-eval", "mpck-inspect-routines", "data-load-workspace-knowledge", "mpck-invoke-wasm",
+                ];
+                serde_json::json!({
+                    "ok": true,
+                    "host": "rust-job-deck-host",
+                    "commands": PIPE_COMMANDS,
+                })
+                .to_string()
+            }
             "state" | "status" => serde_json::json!({
                 "ok": true,
                 "mode": if self.lease.is_some() { "leased" } else { "observe" },
@@ -2510,6 +2513,32 @@ impl RustJobDeckHost {
                             })
                             .to_string()
                         }
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                }
+            }
+            "mpck-invoke-wasm" => {
+                let mpck_path = parsed.get("mpck_path").and_then(|v| v.as_str()).unwrap_or("");
+                let ws_dir = parsed.get("workspace_dir").and_then(|v| v.as_str()).unwrap_or("");
+                let blob_id = parsed.get("blob_id").and_then(|v| v.as_str()).unwrap_or("");
+                let payload = parsed.get("payload").and_then(|v| v.as_str()).unwrap_or("");
+                let fuel = parsed.get("fuel_budget").and_then(|v| v.as_u64()).unwrap_or(50_000);
+                if mpck_path.trim().is_empty() || ws_dir.trim().is_empty() || blob_id.trim().is_empty() {
+                    serde_json::json!({ "ok": false, "error": "mpck_path, workspace_dir, and blob_id required" }).to_string()
+                } else {
+                    match crate::mpck_tools::mpck_invoke_wasm_sidecar(
+                        Path::new(mpck_path),
+                        Path::new(ws_dir),
+                        blob_id,
+                        payload.as_bytes(),
+                        fuel,
+                    ) {
+                        Ok(out) => serde_json::json!({
+                            "ok": true,
+                            "blob_id": blob_id,
+                            "output": String::from_utf8_lossy(&out),
+                        })
+                        .to_string(),
                         Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                     }
                 }

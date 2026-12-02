@@ -1,7 +1,7 @@
 //! Stub PlayerController – in the original C# this drives mouse clicks and key presses.
 //! Here we merely log actions; a real implementation uses the InputActuator trait from maelstrom-platform.
 
-use maelstrom_w101::combat_geometry::Point;
+use maelstrom_core::viewport_grid::PixelPoint as Point;
 
 #[derive(Debug, Default)]
 pub struct PlayerController;

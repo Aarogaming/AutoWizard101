@@ -16,10 +16,11 @@
 //!    - Seamlessly displays only when the target Wizard101 window is running, non-minimized,
 //!      and holds foreground focus. Automatically parks/hides when focus shifts.
 
-use maelstrom_core::viewport_grid::NormalizedPoint;
-use maelstrom_w101::{
-    CardFace, CardSchool, PageSide, SpellbookCard, SpellbookFolio, SpellbookHitTarget, SpellbookTab,
+use maelstrom_core::folio::{
+    CardFace, CardSchool, PageSide, RungEvaluationResult, SpellbookCard, SpellbookFolio,
+    SpellbookHitTarget, SpellbookTab,
 };
+use maelstrom_core::viewport_grid::NormalizedPoint;
 
 /// Win32 window extended style flags required for non-invasive, focus-preserving HUD overlay.
 pub mod win32_overlay_flags {
@@ -382,7 +383,7 @@ impl DeckbookOverlayCoordinator {
         &self,
         tags: &mut std::collections::BTreeMap<String, f64>,
         delta_time_ms: f64,
-    ) -> Vec<maelstrom_w101::RungEvaluationResult> {
+    ) -> Vec<RungEvaluationResult> {
         self.folio.scan_ladder_logic(tags, delta_time_ms)
     }
 }

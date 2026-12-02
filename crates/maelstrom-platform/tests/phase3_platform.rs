@@ -109,7 +109,7 @@ fn test_deckbook_overlay_lifecycle_and_hit_testing() {
         calculate_book_bounds, calculate_dock_bounds, win32_overlay_flags,
         DeckbookOverlayCoordinator, DeckbookOverlayEvent, PhysicalRect,
     };
-    use maelstrom_w101::{CardFace, CardSchool, SpellbookCard, SpellbookFolio};
+    use maelstrom_core::folio::{CardFace, CardSchool, SpellbookCard, SpellbookFolio};
 
     // Verify extended style flags match WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TOPMOST
     let ex_style = win32_overlay_flags::standard_overlay_ex_style();

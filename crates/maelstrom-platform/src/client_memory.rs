@@ -1,7 +1,7 @@
 //! `client_memory`: Bounded, read-only Win32 `ReadProcessMemory` transport
-//! implementing `maelstrom_w101::memory_decoders::MemoryReader` (no writes, no injection).
+//! implementing `maelstrom_core::memory_reader::MemoryReader` (no writes, no injection).
 
-use maelstrom_w101::memory_decoders::MemoryReader;
+use maelstrom_core::memory_reader::MemoryReader;
 
 pub const MAX_READ_BYTES_PER_CALL: usize = 4096;
 

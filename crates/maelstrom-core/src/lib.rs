@@ -49,6 +49,7 @@ pub mod knowledge_index;
 pub mod ladder_logic;
 pub mod locomotion_streamer;
 pub mod maelstrom_vm;
+pub mod memory_reader;
 pub mod mimicry;
 pub mod mission;
 pub mod mpck;

@@ -544,7 +544,7 @@ impl DeckbookOverlayManager {
         &self,
         tags: &mut std::collections::BTreeMap<String, f64>,
         delta_time_ms: f64,
-    ) -> Vec<maelstrom_w101::RungEvaluationResult> {
+    ) -> Vec<maelstrom_core::folio::RungEvaluationResult> {
         self.coordinator.scan_ladder_logic(tags, delta_time_ms)
     }
 }
@@ -552,7 +552,7 @@ impl DeckbookOverlayManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use maelstrom_w101::{CardSchool, SpellbookCard, SpellbookFolio, SpellbookTab};
+    use maelstrom_core::folio::{CardSchool, SpellbookCard, SpellbookFolio, SpellbookTab};
 
     #[test]
     fn test_mock_overlay_window_lifecycle() {

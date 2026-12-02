@@ -760,6 +760,63 @@ pub fn mpck_preflight_external_sidecars(
     })
 }
 
+/// Verifies the `.mpck` container integrity + schema + pinned SHA-256 digest of `blob_id`
+/// inside `workspace_dir`, then executes `invoke` via [`WasmAdapterHost::invoke_capability_bytes`]
+/// under strict fuel and memory ceilings (`PROP-MPCK-CARTRIDGE-01` + `PROP-PLUGIN-WASM-01`).
+pub fn mpck_invoke_wasm_sidecar(
+    mpck_path: &Path,
+    workspace_dir: &Path,
+    blob_id: &str,
+    request_payload: &[u8],
+    fuel_budget: u64,
+) -> Result<Vec<u8>, String> {
+    let raw = fs::read(mpck_path).map_err(|e| format!("read '{}': {e}", mpck_path.display()))?;
+    let _verified = MpckReader::from_bytes(raw.clone())
+        .verify_integrity()
+        .map_err(|e| format!("Integrity failed: {e:?}"))?
+        .verify_schema()
+        .map_err(|e| format!("Schema failed: {e:?}"))?;
+
+    let hdr_arr: &[u8; 256] = raw
+        .get(..256)
+        .and_then(|s| s.try_into().ok())
+        .ok_or_else(|| String::from("truncated 256-byte mpck header"))?;
+    let hdr = maelstrom_core::mpck::MpckHeader::from_le_bytes(hdr_arr)
+        .map_err(|e| format!("decode mpck header: {e:?}"))?;
+    let m_start = hdr.manifest_offset as usize;
+    let m_end = m_start.saturating_add(hdr.manifest_len as usize);
+    let m_slice = raw
+        .get(m_start..m_end)
+        .ok_or_else(|| String::from("manifest slice out of bounds"))?;
+    let manifest: maelstrom_core::mpck::MpckManifest =
+        serde_json::from_slice(m_slice).map_err(|e| format!("decode manifest: {e}"))?;
+
+    let blob = manifest
+        .external_blobs
+        .iter()
+        .find(|b| b.blob_id == blob_id)
+        .ok_or_else(|| format!("blob_id '{blob_id}' not registered in manifest.external_blobs"))?;
+    validate_relative_sidecar_path(&blob.relative_path)?;
+    let full_path = workspace_dir.join(&blob.relative_path);
+    let bytes = fs::read(&full_path).map_err(|e| {
+        format!(
+            "read external sidecar '{}' at '{}': {e}",
+            blob.blob_id,
+            full_path.display()
+        )
+    })?;
+    let actual_sha256 = sha256_hex(&bytes);
+    if !actual_sha256.eq_ignore_ascii_case(&blob.sha256) {
+        return Err(format!(
+            "sidecar '{}' SHA-256 mismatch: expected {}, got {actual_sha256}",
+            blob.blob_id, blob.sha256
+        ));
+    }
+
+    let wasm_host = WasmAdapterHost::new(fuel_budget.max(1))?;
+    wasm_host.invoke_capability_bytes(&bytes, request_payload)
+}
+
 /// Decodes and returns the schema-verified [`MpckRoutinesBlock`] (embedded `BuildSpec`s,
 /// `data_table_digests`, `affordance_rules`, and `fact_definitions`) from any `.mpck` file
 /// without requiring any game-specific crate dependency.

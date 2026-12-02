@@ -15,7 +15,7 @@
 //!    - Folio Two-Page Spread: leather cover binding, center spine shadow, category navigation tabs
 //!      (`Deck`, `Routines`, `Sensory`, `Locomotion`, `Supervisor`), pagination footer, and close button.
 
-use maelstrom_w101::{CardFace, CardSchool, SpellbookCard, SpellbookFolio, SpellbookTab};
+use maelstrom_core::folio::{CardFace, CardSchool, SpellbookCard, SpellbookFolio, SpellbookTab};
 
 use crate::deckbook_overlay::{DeckbookOverlayCoordinator, PhysicalRect};
 

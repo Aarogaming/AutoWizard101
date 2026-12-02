@@ -44,6 +44,7 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
         | "run_dst_fault_simulation"
         | "mpck_pack_workspace"
         | "mpck_convert_si"
+        | "mpck_invoke_wasm"
         | "replay_purge_expired"
         | "plan_garden_circle"
         | "plan_daily_circuit"
@@ -374,6 +375,16 @@ pub struct ValidateBuildSpecArgs {
 pub struct EvaluatePortfolioScheduleArgs {
     pub candidates_json: String,
     pub context_json: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MpckInvokeWasmArgs {
+    pub mpck_path: String,
+    pub workspace_dir: String,
+    pub blob_id: String,
+    pub payload: String,
+    #[serde(default)]
+    pub fuel_budget: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1183,6 +1194,19 @@ impl MaelstromMcpServer {
         Parameters(args): Parameters<EvaluatePortfolioScheduleArgs>,
     ) -> String {
         self.evaluate_portfolio_schedule_sync(&args.candidates_json, &args.context_json)
+    }
+
+    #[tool(
+        description = "Execute a SHA-256-verified .mpck external WASM capability sidecar inside WasmAdapterHost under fuel and memory ceilings (Propose)"
+    )]
+    async fn mpck_invoke_wasm(&self, Parameters(args): Parameters<MpckInvokeWasmArgs>) -> String {
+        self.mpck_invoke_wasm_sync(
+            &args.mpck_path,
+            &args.workspace_dir,
+            &args.blob_id,
+            &args.payload,
+            args.fuel_budget.unwrap_or(50_000),
+        )
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -2150,6 +2174,34 @@ impl MaelstromMcpServer {
         serde_json::json!({ "ok": true, "evaluation": eval }).to_string()
     }
 
+    pub fn mpck_invoke_wasm_sync(
+        &self,
+        mpck_path: &str,
+        workspace_dir: &str,
+        blob_id: &str,
+        payload: &str,
+        fuel_budget: u64,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("mpck_invoke_wasm") {
+            return denied;
+        }
+        match crate::mpck_tools::mpck_invoke_wasm_sidecar(
+            std::path::Path::new(mpck_path),
+            std::path::Path::new(workspace_dir),
+            blob_id,
+            payload.as_bytes(),
+            fuel_budget,
+        ) {
+            Ok(out) => serde_json::json!({
+                "ok": true,
+                "blob_id": blob_id,
+                "output": String::from_utf8_lossy(&out),
+            })
+            .to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
     pub fn evaluate_target_tracking_replay_sync(
         &self,
         samples_json: &str,
@@ -2275,7 +2327,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 55);
+        assert_eq!(server.tool_router.list_all().len(), 56);
 
         let trk_resp = server.evaluate_target_tracking_replay_sync(
             r#"[{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.22,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.20,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.24,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.22,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.26,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.24,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.25}]}]"#,
@@ -2396,7 +2448,7 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 55);
+        assert_eq!(catalog.len(), 56);
         assert_eq!(
             catalog
                 .iter()
@@ -2409,7 +2461,7 @@ mod tests {
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
                 .count(),
-            20
+            21
         );
         assert_eq!(
             catalog

@@ -337,4 +337,94 @@ fn universal_goal_build_spec_and_portfolio_eval_work_over_pipe_and_observe_mcp()
     assert!(kn_resp.contains(r#""ok":true"#));
     assert!(kn_resp.contains(r#""loaded_world_topology":true"#));
     assert!(kn_resp.contains(r#""loaded_combat_knowledge":true"#));
+
+    // Compile real W101 + Minecraft workspaces with real `.wat` WASM capability sidecars
+    // and execute them strictly inside `WasmAdapterHost` via `"mpck-invoke-wasm"` and MCP `Propose`.
+    let games_dir = repo_root.join("games");
+    let w101_mpck = tmp.join("w101_wasm.mpck");
+    maelstrom_platform::mpck_tools::compile_workspace_to_mpck_file(
+        &games_dir,
+        "w101",
+        &maelstrom_platform::mpck_tools::WorkspaceMpckCompileSpec {
+            pack_id: "w101-wasm-adapter-e2e".into(),
+            external_sidecars: vec![maelstrom_platform::mpck_tools::WorkspaceSidecarInput {
+                blob_id: "wasm.w101_minigame".into(),
+                relative_path: "sidecars/w101_minigame_adapter.wat".into(),
+                license_spdx: "MIT".into(),
+            }],
+            ..Default::default()
+        },
+        &w101_mpck,
+    )
+    .expect("compile w101 with wat sidecar");
+
+    let mc_mpck = tmp.join("mc_wasm.mpck");
+    maelstrom_platform::mpck_tools::compile_workspace_to_mpck_file(
+        &games_dir,
+        "minecraft",
+        &maelstrom_platform::mpck_tools::WorkspaceMpckCompileSpec {
+            pack_id: "mc-wasm-adapter-e2e".into(),
+            external_sidecars: vec![maelstrom_platform::mpck_tools::WorkspaceSidecarInput {
+                blob_id: "wasm.mc_redstone".into(),
+                relative_path: "sidecars/mc_redstone_adapter.wat".into(),
+                license_spdx: "MIT".into(),
+            }],
+            ..Default::default()
+        },
+        &mc_mpck,
+    )
+    .expect("compile mc with wat sidecar");
+
+    let w101_exit_resp = host.handle_command(
+        &serde_json::json!({
+            "command": "mpck-invoke-wasm",
+            "mpck_path": w101_mpck.to_string_lossy(),
+            "workspace_dir": w101_dir.to_string_lossy(),
+            "blob_id": "wasm.w101_minigame",
+            "payload": "4",
+        })
+        .to_string(),
+        3_020,
+    );
+    assert!(w101_exit_resp.contains(r#""ok":true"#));
+    assert!(w101_exit_resp.contains("ExitAfterMaxXp"));
+
+    let w101_cont_resp = host.handle_command(
+        &serde_json::json!({
+            "command": "mpck-invoke-wasm",
+            "mpck_path": w101_mpck.to_string_lossy(),
+            "workspace_dir": w101_dir.to_string_lossy(),
+            "blob_id": "wasm.w101_minigame",
+            "payload": "2",
+        })
+        .to_string(),
+        3_025,
+    );
+    assert!(w101_cont_resp.contains("ContinueWinning"));
+
+    // Observe-only MCP must deny `mpck_invoke_wasm` (Propose ceiling); Propose MCP must execute Minecraft WASM!
+    let denied_mcp = mcp.mpck_invoke_wasm_sync(
+        &mc_mpck.to_string_lossy(),
+        &games_dir.join("minecraft").to_string_lossy(),
+        "wasm.mc_redstone",
+        "1",
+        50_000,
+    );
+    assert!(denied_mcp.contains("privilege_denied"));
+
+    let propose_mcp = MaelstromMcpServer::with_privilege_ceiling(
+        vec![],
+        None,
+        None,
+        McpToolPrivilege::Propose,
+    );
+    let mc_ok = propose_mcp.mpck_invoke_wasm_sync(
+        &mc_mpck.to_string_lossy(),
+        &games_dir.join("minecraft").to_string_lossy(),
+        "wasm.mc_redstone",
+        "1",
+        50_000,
+    );
+    assert!(mc_ok.contains(r#""ok":true"#));
+    assert!(mc_ok.contains("FlushWater"));
 }

@@ -7,6 +7,9 @@ use wasmtime::{Config, Engine, Module, Store, StoreLimits, StoreLimitsBuilder};
 /// Default per-instance linear memory ceiling (`16 MiB`) enforced by `StoreLimitsBuilder`.
 pub const DEFAULT_MAX_WASM_MEMORY_BYTES: usize = 16 * 1024 * 1024;
 
+/// Maximum request or response byte length across `maelstrom-wasm-abi-v1` linear memory calls (`64 KiB`).
+pub const MAX_WASM_ABI_BYTES: usize = 64 * 1024;
+
 pub struct WasmAdapterHost {
     engine: Engine,
     fuel_budget: u64,
@@ -57,6 +60,74 @@ impl WasmAdapterHost {
             .map_err(|e| format!("wasmtime export evaluate_tick: {e}"))?;
         func.call(&mut store, arg)
             .map_err(|e| format!("wasmtime trap: {e}"))
+    }
+
+    /// Invokes a sandboxed WASM/WAT capability adapter using bounded linear memory
+    /// (`memory`, `alloc(i32) -> i32`, `invoke(ptr: i32, len: i32) -> i64` returning
+    /// `(resp_ptr << 32) | resp_len`), enforcing strict `MAX_WASM_ABI_BYTES` and fuel ceilings.
+    pub fn invoke_capability_bytes(
+        &self,
+        wasm_or_wat: &[u8],
+        request: &[u8],
+    ) -> Result<Vec<u8>, String> {
+        if request.len() > MAX_WASM_ABI_BYTES {
+            return Err(format!(
+                "wasm request length {} exceeds MAX_WASM_ABI_BYTES ({MAX_WASM_ABI_BYTES})",
+                request.len()
+            ));
+        }
+        let module = Module::new(&self.engine, wasm_or_wat)
+            .map_err(|e| format!("wasmtime module: {e}"))?;
+        let limits: StoreLimits = StoreLimitsBuilder::new()
+            .memory_size(self.max_memory_bytes)
+            .instances(1)
+            .tables(2)
+            .memories(1)
+            .build();
+        let mut store = Store::new(&self.engine, limits);
+        store.limiter(|state| state);
+        store
+            .set_fuel(self.fuel_budget)
+            .map_err(|e| format!("wasmtime fuel: {e}"))?;
+        let instance = wasmtime::Instance::new(&mut store, &module, &[])
+            .map_err(|e| format!("wasmtime instantiate: {e}"))?;
+        let memory = instance
+            .get_memory(&mut store, "memory")
+            .ok_or_else(|| "wasmtime export 'memory' missing".to_string())?;
+        let alloc_fn = instance
+            .get_typed_func::<i32, i32>(&mut store, "alloc")
+            .map_err(|e| format!("wasmtime export 'alloc': {e}"))?;
+        let invoke_fn = instance
+            .get_typed_func::<(i32, i32), i64>(&mut store, "invoke")
+            .map_err(|e| format!("wasmtime export 'invoke': {e}"))?;
+
+        let req_len_i32 = i32::try_from(request.len())
+            .map_err(|_| "wasm request length overflow".to_string())?;
+        let req_ptr = alloc_fn
+            .call(&mut store, req_len_i32)
+            .map_err(|e| format!("wasmtime alloc trap: {e}"))?;
+        if req_ptr <= 0 {
+            return Err(format!("wasmtime alloc returned non-positive ptr {req_ptr}"));
+        }
+        memory
+            .write(&mut store, req_ptr as usize, request)
+            .map_err(|e| format!("wasmtime memory write: {e}"))?;
+
+        let packed = invoke_fn
+            .call(&mut store, (req_ptr, req_len_i32))
+            .map_err(|e| format!("wasmtime invoke trap: {e}"))?;
+        let resp_ptr = ((packed as u64) >> 32) as usize;
+        let resp_len = ((packed as u64) & 0xFFFF_FFFF) as usize;
+        if resp_len > MAX_WASM_ABI_BYTES {
+            return Err(format!(
+                "wasm response length {resp_len} exceeds MAX_WASM_ABI_BYTES ({MAX_WASM_ABI_BYTES})"
+            ));
+        }
+        let mut resp = vec![0u8; resp_len];
+        memory
+            .read(&store, resp_ptr, &mut resp)
+            .map_err(|e| format!("wasmtime memory read: {e}"))?;
+        Ok(resp)
     }
 }
 

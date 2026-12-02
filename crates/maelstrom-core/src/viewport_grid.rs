@@ -7,6 +7,39 @@
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
+/// Integer 2D screen coordinate (`i32` pixel space).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PixelPoint {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl PixelPoint {
+    pub const fn new(x: i32, y: i32) -> Self {
+        Self { x, y }
+    }
+}
+
+/// Integer 2D screen rectangle (`i32` pixel space).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PixelRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl PixelRect {
+    pub const fn new(x: i32, y: i32, width: i32, height: i32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+}
+
 /// Normalized 2D coordinate in unit space `[0.0, 1.0]`.
 /// Invariant: `u` (horizontal) and `v` (vertical) are clamped to [0.0, 1.0].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

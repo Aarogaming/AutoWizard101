@@ -1,5 +1,5 @@
 use crate::player_controller::PlayerController;
-use maelstrom_w101::combat_geometry::Point;
+use maelstrom_core::viewport_grid::PixelPoint as Point;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
