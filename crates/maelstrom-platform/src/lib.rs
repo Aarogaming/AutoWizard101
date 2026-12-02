@@ -22,6 +22,7 @@ pub mod data_server;
 pub mod deck_pipe_server;
 pub mod deckbook_overlay;
 pub mod desktop_uia;
+pub mod dodge_world;
 pub mod focus_supervisor;
 pub mod hardware_probe;
 #[cfg(feature = "w101-builtin")]

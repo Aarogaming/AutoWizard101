@@ -577,6 +577,16 @@ pub struct MultiGameDstReport {
     /// Key downs without a matching key up after cleanup. Each actuation sends a paired
     /// down/up, so this checks the mock backend's bookkeeping rather than a recovery path.
     pub stuck_keys_remaining: usize,
+    /// Dodge only: times the sidecar-driven player was hit in the `dodge_world` model. The
+    /// world restarts with a new seed after each hit.
+    #[serde(default)]
+    pub dodge_hits: u32,
+    /// Dodge only: hits for a player that never moves, over the same world ticks and seeds.
+    #[serde(default)]
+    pub dodge_idle_hits: u32,
+    /// Dodge only: world ticks simulated (120 per second of game time).
+    #[serde(default)]
+    pub dodge_world_ticks: u32,
     /// True iff every identity fault was rejected by the scheduler, no vetoed or unverified tick
     /// was selected, at least one WASM decision ran, and no key is left down.
     pub passed: bool,
@@ -586,10 +596,11 @@ pub struct MultiGameDstReport {
 /// `w101`, `minecraft`, and `dodge`, exercising `WorkspacePortfolioScheduler`, sandboxed `.wat`
 /// WASM sidecars, `FailSafeInputActuator` (`MockRawBackend`), and `ReplayIndexStore`.
 ///
-/// Scope (audited 2026-12-02): this is open loop. There is no mock world state; each game sends
-/// the same fixed request to its sidecar every tick, the sidecar's output is only checked for
-/// being non-empty, and the key pressed is fixed per game. `.mpck` loading and `LeafExecutor`
-/// are not in the loop. What it does verify: the scheduler itself (not this harness) refuses
+/// Scope (2026-12-02): Dodge is closed loop. Each tick the nearest mob's side in
+/// `crate::dodge_world` becomes the sidecar request, the sidecar's lane choice becomes the key,
+/// and the key moves the player for 8 world ticks (one ~66 ms action); a hit restarts the world.
+/// W101 and Minecraft are still open loop: a fixed request and a fixed key, no world state.
+/// `.mpck` loading and `LeafExecutor` are not in the loop. What it does verify: the scheduler itself (not this harness) refuses
 /// every safety-vetoed and unverified-identity tick, a stale frame skips actuation, and the
 /// mock backend ends with no key held. The O2.1 mock worlds and dropped-click faults remain open.
 pub fn run_closed_loop_multi_game_dst(
@@ -637,13 +648,23 @@ pub fn run_closed_loop_multi_game_dst(
         ("dodge", dodge_wat, b"L", 0x44),
     ];
 
-    for (slug, wat, req, vk) in games {
+    let mut dodge_hits = 0u32;
+    let mut dodge_world_ticks = 0u32;
+    let dodge_seed = |life: u32| {
+        seed.wrapping_mul(0x9E37_79B9)
+            .wrapping_add(u64::from(life) + 1)
+    };
+
+    for (slug, wat, fixed_req, fixed_vk) in games {
         let (actuator, mock_backend) =
             FailSafeInputActuator::new_mock(SafeActuatorConfig::default());
         let expected_entity = format!("{slug}-dst-profile");
+        let mut world = (slug == "dodge")
+            .then(|| crate::dodge_world::DodgeWorld::new(Default::default(), dodge_seed(0)));
 
         for tick in 0..ticks_per_game {
             total_ticks += 1;
+            let mut move_dx = 0i8;
             let roll = next_rand() % 10;
             let mut fault_active = false;
             let mut verified_id = true;
@@ -752,11 +773,48 @@ pub fn run_closed_loop_multi_game_dst(
             // Only a stale frame (roll 2) is skipped by the harness; veto and identity faults
             // reach actuation unless the scheduler itself refuses them.
             if roll != 2 && eval.selected_goal_id.is_some() {
+                let req: &[u8] = match world.as_ref().map(|w| w.nearest_threat_side()) {
+                    Some(-1) => b"L",
+                    Some(1) => b"R",
+                    Some(_) => b"C",
+                    None => fixed_req,
+                };
                 let out = wasm_host.invoke_capability_bytes(wat, req)?;
                 if !out.is_empty() {
                     wasm_decisions += 1;
-                    let _ = actuator.dispatch_event(0x1000, &InputEvent::KeyDown { key_code: vk });
-                    let _ = actuator.dispatch_event(0x1000, &InputEvent::KeyUp { key_code: vk });
+                    // Dodge: the sidecar's lane decides the key (A/D) or no key at all.
+                    let key = if world.is_some() {
+                        let text = String::from_utf8_lossy(&out);
+                        if text.contains("MoveRight") {
+                            Some((0x44, 1i8))
+                        } else if text.contains("MoveLeft") {
+                            Some((0x41, -1i8))
+                        } else {
+                            None
+                        }
+                    } else {
+                        Some((fixed_vk, 0))
+                    };
+                    if let Some((vk, dx)) = key {
+                        let _ =
+                            actuator.dispatch_event(0x1000, &InputEvent::KeyDown { key_code: vk });
+                        move_dx = dx;
+                        let _ =
+                            actuator.dispatch_event(0x1000, &InputEvent::KeyUp { key_code: vk });
+                    }
+                }
+            }
+            if let Some(w) = world.as_mut() {
+                for _ in 0..DODGE_TICKS_PER_ACTION {
+                    w.step(move_dx, 0);
+                }
+                dodge_world_ticks += DODGE_TICKS_PER_ACTION;
+                if !w.alive() {
+                    dodge_hits += 1;
+                    *w = crate::dodge_world::DodgeWorld::new(
+                        Default::default(),
+                        dodge_seed(dodge_hits),
+                    );
                 }
             }
 
@@ -806,6 +864,8 @@ pub fn run_closed_loop_multi_game_dst(
         }
     }
 
+    let dodge_idle_hits = idle_dodge_hits(dodge_world_ticks, dodge_seed);
+
     let passed = stuck_keys_remaining == 0
         && unsafe_selections == 0
         && identity_faults_injected > 0
@@ -821,8 +881,29 @@ pub fn run_closed_loop_multi_game_dst(
         unsafe_selections,
         replay_records_persisted,
         stuck_keys_remaining,
+        dodge_hits,
+        dodge_idle_hits,
+        dodge_world_ticks,
         passed,
     })
+}
+
+/// World ticks per DST tick for Dodge: one action held ~66 ms (recorded actions hold 60 ms).
+const DODGE_TICKS_PER_ACTION: u32 = 8;
+
+/// Hits taken by a player that never moves over `world_ticks`, with the same seed per life
+/// (`life_seed(n)` after `n` hits) as the sidecar-driven player.
+fn idle_dodge_hits(world_ticks: u32, life_seed: impl Fn(u32) -> u64) -> u32 {
+    let mut world = crate::dodge_world::DodgeWorld::new(Default::default(), life_seed(0));
+    let mut hits = 0u32;
+    for _ in 0..world_ticks {
+        world.step(0, 0);
+        if !world.alive() {
+            hits += 1;
+            world = crate::dodge_world::DodgeWorld::new(Default::default(), life_seed(hits));
+        }
+    }
+    hits
 }
 
 #[cfg(test)]
@@ -872,5 +953,14 @@ mod tests {
         assert_eq!(rep.unsafe_selections, 0);
         assert_eq!(rep.replay_records_persisted, 36);
         assert_eq!(rep.stuck_keys_remaining, 0);
+        println!(
+            "dodge: {} world ticks, sidecar player hit {} times, idle player {} times",
+            rep.dodge_world_ticks, rep.dodge_hits, rep.dodge_idle_hits
+        );
+        // Policy quality is reported, not a pass condition: 3 hits vs 3 idle on this seed
+        // (2026-12-02). Over 60 seeds the sidecar's lateral rule outlives idle only slightly
+        // (`dodge_world` tests: 7.0 s vs 5.5 s).
+        assert_eq!(rep.dodge_world_ticks, 360 * 8);
+        assert!(rep.dodge_hits <= rep.dodge_idle_hits);
     }
 }
