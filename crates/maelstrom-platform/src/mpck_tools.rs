@@ -760,6 +760,41 @@ pub fn mpck_preflight_external_sidecars(
     })
 }
 
+/// Decodes and returns the schema-verified [`MpckRoutinesBlock`] (embedded `BuildSpec`s,
+/// `data_table_digests`, `affordance_rules`, and `fact_definitions`) from any `.mpck` file
+/// without requiring any game-specific crate dependency.
+pub fn mpck_inspect_routines_file(path: &Path) -> Result<MpckRoutinesBlock, String> {
+    let raw = fs::read(path).map_err(|e| format!("read '{}': {e}", path.display()))?;
+    let _verified = MpckReader::from_bytes(raw.clone())
+        .verify_integrity()
+        .map_err(|e| format!("Integrity failed: {e:?}"))?
+        .verify_schema()
+        .map_err(|e| format!("Schema failed: {e:?}"))?;
+    let hdr_arr: &[u8; 256] = raw
+        .get(..256)
+        .and_then(|s| s.try_into().ok())
+        .ok_or_else(|| String::from("truncated 256-byte mpck header"))?;
+    let hdr = maelstrom_core::mpck::MpckHeader::from_le_bytes(hdr_arr)
+        .map_err(|e| format!("decode mpck header: {e:?}"))?;
+    let m_start = hdr.manifest_offset as usize;
+    let m_end = m_start.saturating_add(hdr.manifest_len as usize);
+    let m_slice = raw
+        .get(m_start..m_end)
+        .ok_or_else(|| String::from("manifest slice out of bounds"))?;
+    let manifest: maelstrom_core::mpck::MpckManifest =
+        serde_json::from_slice(m_slice).map_err(|e| format!("decode manifest: {e}"))?;
+    let b3 = manifest
+        .blocks
+        .get(3)
+        .ok_or_else(|| String::from("missing routines block (index 3)"))?;
+    let r_start = b3.offset as usize;
+    let r_end = r_start.saturating_add(b3.length as usize);
+    let r_slice = raw
+        .get(r_start..r_end)
+        .ok_or_else(|| String::from("routines block slice out of bounds"))?;
+    serde_json::from_slice(r_slice).map_err(|e| format!("decode routines block: {e}"))
+}
+
 /// Exports canonical `combat_knowledge.json` and `world_topology.json` tables from the Rust
 /// `maelstrom-w101` default packs into `w101_dir` (Stage 2b of `maelstrom-w101` extraction).
 pub fn export_w101_default_domain_tables(w101_dir: &Path) -> Result<(usize, usize), String> {

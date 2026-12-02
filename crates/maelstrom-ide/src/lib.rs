@@ -125,7 +125,7 @@ pub struct IdeState {
     pub native_data_root: String,
     pub telemetry_visible: bool,
     pub is_polling: bool,
-    pub spellbook_folio: maelstrom_w101::SpellbookFolio,
+    pub spellbook_folio: maelstrom_core::folio::SpellbookFolio,
     pub duel_circle_arena: DuelCircleArenaState,
     pub ladder_inspector: LadderLogicInspectorState,
     pub studio_shell: studio_shell::StudioShellState,
@@ -207,7 +207,7 @@ impl Default for IdeState {
             loop_count: Some(50),
         };
 
-        let spellbook_folio = maelstrom_w101::SpellbookFolio::from_deck(&active_deck);
+        let spellbook_folio = maelstrom_core::folio::SpellbookFolio::from_deck(&active_deck);
 
         Self {
             active_deck,
@@ -259,7 +259,7 @@ impl IdeState {
         let deck: Deck = toml::from_str(&content)
             .map_err(|e| format!("Failed to deserialize deck from TOML: {}", e))?;
         self.active_deck = deck;
-        self.spellbook_folio = maelstrom_w101::SpellbookFolio::from_deck(&self.active_deck);
+        self.spellbook_folio = maelstrom_core::folio::SpellbookFolio::from_deck(&self.active_deck);
         self.client_state_log.push(format!(
             "[Spellbook] Loaded deck: {}",
             self.active_deck.name
@@ -604,7 +604,7 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                 if let Some(new_card) = card_to_add {
                     self.state.active_deck.cards.push(new_card);
                     self.state.spellbook_folio =
-                        maelstrom_w101::SpellbookFolio::from_deck(&self.state.active_deck);
+                        maelstrom_core::folio::SpellbookFolio::from_deck(&self.state.active_deck);
                 }
             }
             IdePane::EnchantmentInspector => {
@@ -692,7 +692,7 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                         .find(|c| parsed_uuid.map_or(false, |u| c.id == u))
                     {
                         let mut new_spell_card =
-                            maelstrom_w101::SpellbookCard::from_macro_card(card);
+                            maelstrom_core::folio::SpellbookCard::from_macro_card(card);
                         LadderLogicInspector::ui(
                             ui,
                             &mut self.state.ladder_inspector,

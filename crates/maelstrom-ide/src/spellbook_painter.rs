@@ -26,7 +26,7 @@
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Rect, Rounding, Sense, Stroke, Ui,
 };
-use maelstrom_w101::{
+use maelstrom_core::folio::{
     CardFace, CardSchool, CompareOp, LadderCoil, LadderContact,
     SpellbookCard, SpellbookFolio, SpellbookTab,
 };
@@ -958,7 +958,7 @@ impl SpellbookPainter {
 mod tests {
     use super::*;
     use egui::{Context, RawInput};
-    use maelstrom_w101::{CardRuneToken, CardSchool, LadderCoil, LadderContact, LadderRung};
+    use maelstrom_core::folio::{CardRuneToken, CardSchool, LadderCoil, LadderContact, LadderRung};
 
     #[test]
     fn test_hex_to_color32_parsing() {

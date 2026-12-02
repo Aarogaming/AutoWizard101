@@ -23,7 +23,7 @@ use egui::{
 };
 use serde::{Deserialize, Serialize};
 
-use maelstrom_w101::{CardSchool, SpellbookCard};
+use maelstrom_core::folio::{CardSchool, SpellbookCard};
 use crate::combat_queue_sequencer::{
     CombatActionReceipt, CombatExecutionAction, CombatQueueSequencer,
 };

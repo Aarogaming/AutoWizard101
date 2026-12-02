@@ -24,7 +24,7 @@ use egui::{
 };
 use serde::{Deserialize, Serialize};
 
-use maelstrom_w101::{CardSchool, SpellbookCard};
+use maelstrom_core::folio::{CardSchool, SpellbookCard};
 use crate::duel_circle_painter::{DuelCircleArenaState, DuelCircleCombatant, hex_to_color32};
 
 /// School-to-school affinity multipliers for damage estimation.

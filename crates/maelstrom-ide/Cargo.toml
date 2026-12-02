@@ -10,7 +10,6 @@ profile = "presentation"
 maelstrom-core = { path = "../maelstrom-core" }
 maelstrom-platform = { path = "../maelstrom-platform" }
 maelstrom-fallback = { path = "../maelstrom-fallback" }
-maelstrom-w101 = { path = "../maelstrom-w101" }
 
 # UI and serialization dependencies
 eframe = "0.29"

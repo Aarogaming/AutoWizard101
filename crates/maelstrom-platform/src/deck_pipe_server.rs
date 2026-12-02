@@ -342,7 +342,7 @@ impl RustJobDeckHost {
                     "card-stack-step", "hdc-som-classify", "differential-lineage-eval",
                     "target-track-step",
                     "mpck-inspect", "mpck-verify", "mpck-verify-sidecars", "mpck-diff", "mpck-pack-workspace", "mpck-convert-si",
-                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval", "replay-scorecard-eval", "anytime-budget-eval", "multiview-hardflow-eval", "hardware-profile", "replay-export-timeline", "build-spec-validate", "portfolio-schedule-eval"
+                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval", "replay-scorecard-eval", "anytime-budget-eval", "multiview-hardflow-eval", "hardware-profile", "replay-export-timeline", "build-spec-validate", "portfolio-schedule-eval", "mpck-inspect-routines"
                 ]
             })
             .to_string(),
@@ -2479,6 +2479,17 @@ impl RustJobDeckHost {
                     }
                     (Err(e), _) => serde_json::json!({ "ok": false, "error": format!("invalid candidates: {e}") }).to_string(),
                     (_, Err(e)) => serde_json::json!({ "ok": false, "error": format!("invalid context: {e}") }).to_string(),
+                }
+            }
+            "mpck-inspect-routines" => {
+                let mpck_path = parsed.get("mpck_path").and_then(|v| v.as_str()).unwrap_or("");
+                if mpck_path.trim().is_empty() {
+                    serde_json::json!({ "ok": false, "error": "mpck_path required" }).to_string()
+                } else {
+                    match crate::mpck_tools::mpck_inspect_routines_file(Path::new(mpck_path)) {
+                        Ok(routines) => serde_json::json!({ "ok": true, "routines": routines }).to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
                 }
             }
             _ => route_deck_command(request_json),

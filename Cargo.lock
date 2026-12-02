@@ -2601,7 +2601,6 @@ dependencies = [
  "maelstrom-core",
  "maelstrom-fallback",
  "maelstrom-platform",
- "maelstrom-w101",
  "serde",
  "serde_json",
  "toml",

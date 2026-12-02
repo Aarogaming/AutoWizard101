@@ -27,7 +27,7 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Rounding, Sense, Stroke, U
 use serde::{Deserialize, Serialize};
 
 use maelstrom_core::plc_watchdog_supervisor::{dry_run_rungs_against_tags, PlcScanDryRunReport};
-use maelstrom_w101::{
+use maelstrom_core::folio::{
     CompareOp, LadderCoil, LadderContact, LadderRung, RungEvaluationResult, SpellbookCard,
 };
 
@@ -1147,7 +1147,7 @@ impl LadderLogicInspector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use maelstrom_w101::{CardSchool, CompareOp};
+    use maelstrom_core::folio::{CardSchool, CompareOp};
 
     #[test]
     fn test_inspector_state_default() {
