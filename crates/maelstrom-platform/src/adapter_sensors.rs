@@ -804,6 +804,40 @@ mod tests {
         );
     }
 
+    /// Normalized `{x, y, width, height}` entries (0f7d0547, used by `games/w101/hud-calib.json`)
+    /// scale with the frame, and coordinates outside `[0, 1]` are rejected.
+    #[test]
+    fn parses_normalized_hud_calib_entries_and_rejects_out_of_range() {
+        let w101 = include_str!("../../../games/w101/hud-calib.json");
+        for (w, h) in [(1280u32, 720u32), (1920, 1080)] {
+            let rois = parse_hud_calib_rois(w101, w, h, None).expect("w101 hud-calib");
+            let health = rois["hud.health"];
+            // health is { x: 0.015, y: 0.80, width: 0.055, height: 0.14 }
+            // Edges round outward by under a pixel each, so check edges, not sizes.
+            let near = |px: u32, frac: f64, dim: u32| (px as f64 - frac * dim as f64).abs() < 1.0;
+            assert!(
+                near(health.x, 0.015, w) && near(health.y, 0.80, h),
+                "{health:?}"
+            );
+            assert!(
+                near(health.x + health.width, 0.070, w) && near(health.y + health.height, 0.94, h),
+                "{health:?}"
+            );
+        }
+        for bad in [
+            r#"{ "x": 0.9, "y": 0.1, "width": 0.2, "height": 0.1 }"#,
+            r#"{ "x": -0.1, "y": 0.1, "width": 0.2, "height": 0.1 }"#,
+            r#"{ "x": 0.1, "y": 0.1, "width": 0.0, "height": 0.1 }"#,
+        ] {
+            let json =
+                format!(r#"{{ "schemaVersion": 1, "gameId": "t", "hud": {{ "r": {bad} }} }}"#);
+            assert!(
+                parse_hud_calib_rois(&json, 1280, 720, None).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
     #[test]
     fn parses_hud_calib_json_into_pixel_rois() {
         let json = r#"{

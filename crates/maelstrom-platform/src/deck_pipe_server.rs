@@ -291,9 +291,24 @@ impl RustJobDeckHost {
 
     fn knowledge_summary_json(&self) -> serde_json::Value {
         let kn = self.data_server.categorized.knowledge();
+        let tables_loaded = [
+            kn.world_topology_json.is_some(),
+            kn.combat_knowledge_json.is_some(),
+            kn.quest_anchors_json.is_some(),
+            kn.activity_catalog_json.is_some(),
+            kn.fishing_catalog_json.is_some(),
+            kn.pet_and_chest_catalog_json.is_some(),
+            kn.gardening_and_bazaar_catalog_json.is_some(),
+        ]
+        .iter()
+        .filter(|loaded| **loaded)
+        .count();
         serde_json::json!({
             "ok": true,
             "game_id": kn.game_id,
+            // Absent table files are not an error for the loader, so callers that need knowledge
+            // (qualify-pack) must check this count rather than `ok`.
+            "tables_loaded": tables_loaded,
             "revision": kn.revision,
             "loaded_world_topology": kn.world_topology_json.is_some(),
             "loaded_combat_knowledge": kn.combat_knowledge_json.is_some(),
@@ -308,6 +323,12 @@ impl RustJobDeckHost {
 
     /// Runs the full offline/live-observe qualification sequence for a game workspace (`slug`)
     /// through `RustJobDeckHost`'s canonical pipe commands, returning a JSON qualification receipt.
+    ///
+    /// Fails closed: `slug` must be a single path component (it is joined onto `games_dir` and
+    /// names the output files); a knowledge step that loads no table is skipped, not passed; `live_observe`
+    /// without `hwnd` records a failed capture step instead of silently skipping capture and
+    /// sensors. Skipped steps are reported in `skipped_steps` and never counted as passed, so an
+    /// offline receipt (`live_observe: false`) is not a live qualification.
     pub fn qualify_pack(
         &mut self,
         slug: &str,
@@ -320,6 +341,18 @@ impl RustJobDeckHost {
         let Some(games_dir) = self.mcp.games_dir().map(|p| p.to_path_buf()) else {
             return serde_json::json!({ "ok": false, "error": "games_dir not bound" }).to_string();
         };
+        let slug_is_component = !slug.is_empty()
+            && slug
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+            && !slug.starts_with('.');
+        if !slug_is_component {
+            return serde_json::json!({
+                "ok": false,
+                "error": format!("slug '{slug}' must be one path component ([A-Za-z0-9_.-], not starting with '.')")
+            })
+            .to_string();
+        }
         let ws_dir = games_dir.join(slug);
         if !ws_dir.is_dir() {
             return serde_json::json!({
@@ -367,6 +400,15 @@ impl RustJobDeckHost {
                 "workspace_dir": ws_dir.to_string_lossy(),
             }),
         );
+        if let Some(step) = steps.last_mut() {
+            let tables = step["detail"]["tables_loaded"].as_u64().unwrap_or(0);
+            // Not every pack ships knowledge tables (dodge and minecraft have none), so this is
+            // reported as skipped rather than failed, and never counted as a pass.
+            if step["ok"] == serde_json::json!(true) && tables == 0 {
+                step["skipped"] = serde_json::json!(true);
+                step["reason"] = serde_json::json!("workspace has no knowledge tables");
+            }
+        }
         let packed_ok = run_step(
             self,
             &mut steps,
@@ -429,7 +471,21 @@ impl RustJobDeckHost {
                     "evaluate-sensors",
                     serde_json::json!({ "command": "evaluate-sensors", "slug": slug }),
                 );
-                let _ = self.handle_command(r#"{"command":"capture-close"}"#, now_ms);
+                run_step(
+                    self,
+                    &mut steps,
+                    "capture-close",
+                    serde_json::json!({ "command": "capture-close" }),
+                );
+            } else {
+                // Without a target window no frame can be captured or sensed; report that as a
+                // failure so a live receipt never passes on preflight alone.
+                steps.push(serde_json::json!({
+                    "step": "capture-open",
+                    "ok": false,
+                    "skipped": false,
+                    "detail": "live_observe requires hwnd; capture-frame-meta and evaluate-sensors did not run",
+                }));
             }
         } else {
             steps.push(serde_json::json!({
@@ -457,21 +513,25 @@ impl RustJobDeckHost {
             let _ = std::fs::remove_file(&mpck_out);
         }
 
+        let flag =
+            |s: &serde_json::Value, k: &str| s.get(k).and_then(|v| v.as_bool()) == Some(true);
+        let skipped_steps = steps.iter().filter(|s| flag(s, "skipped")).count();
         let passed_steps = steps
             .iter()
-            .filter(|s| s.get("ok").and_then(|v| v.as_bool()).unwrap_or(false))
+            .filter(|s| flag(s, "ok") && !flag(s, "skipped"))
             .count();
         let total_steps = steps.len();
-        let all_ok = passed_steps == total_steps;
+        let all_ok = passed_steps + skipped_steps == total_steps;
         let receipt = serde_json::json!({
             "ok": all_ok,
             "slug": slug,
             "mode": "Observe",
             "live_observe": live_observe,
             "passed_steps": passed_steps,
+            "skipped_steps": skipped_steps,
             "total_steps": total_steps,
             "next_live_command": format!(
-                ".\\target\\release\\maelstrom-runner.exe --qualify-pack --slug {slug} --live-observe"
+                ".\\target\\release\\maelstrom-runner.exe --qualify-pack --slug {slug} --live-observe --hwnd <HWND>"
             ),
             "steps": steps,
         });
@@ -4848,5 +4908,58 @@ mod tests {
         drop(client);
 
         handle.join().unwrap().expect("server ok");
+    }
+
+    /// Grounding pass on `qualify_pack` (0f7d0547): skipped steps never count as passed, a live
+    /// run without a window fails, and slugs cannot leave `games_dir`.
+    #[test]
+    fn qualify_pack_fails_closed_and_separates_skipped_from_passed() {
+        let games_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut host =
+            RustJobDeckHost::open(tmp.path(), Some(games_dir), None, 0).expect("open host");
+        let run = |host: &mut RustJobDeckHost, slug: &str, live: bool| -> serde_json::Value {
+            serde_json::from_str(&host.qualify_pack(slug, live, None, None, None, 1))
+                .expect("receipt json")
+        };
+        let step = |r: &serde_json::Value, name: &str| -> serde_json::Value {
+            r["steps"]
+                .as_array()
+                .expect("steps")
+                .iter()
+                .find(|s| s["step"] == name)
+                .cloned()
+                .unwrap_or_else(|| panic!("no step {name} in {r}"))
+        };
+
+        for bad in ["../w101", "w101/../dodge", "..", ".hidden", "", r"C:\x"] {
+            let r = run(&mut host, bad, false);
+            assert_eq!(r["ok"], false, "slug {bad:?} accepted: {r}");
+        }
+
+        let offline = run(&mut host, "w101", false);
+        assert_eq!(offline["ok"], true, "{offline}");
+        assert_eq!(offline["skipped_steps"], 1, "{offline}");
+        assert_eq!(
+            offline["passed_steps"].as_u64().unwrap() + 1,
+            offline["total_steps"].as_u64().unwrap()
+        );
+        let knowledge = step(&offline, "data-load-workspace-knowledge");
+        assert_eq!(knowledge["detail"]["tables_loaded"], 7, "{knowledge}");
+        assert_eq!(knowledge["skipped"], false);
+
+        let dodge = run(&mut host, "dodge", false);
+        let knowledge = step(&dodge, "data-load-workspace-knowledge");
+        assert_eq!(knowledge["skipped"], true, "{knowledge}");
+        assert_eq!(dodge["skipped_steps"], 2, "{dodge}");
+
+        let live = run(&mut host, "w101", true);
+        assert_eq!(live["ok"], false, "live without hwnd passed: {live}");
+        assert_eq!(step(&live, "capture-open")["ok"], false);
+        assert!(live["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["step"] != "evaluate-sensors"));
     }
 }

@@ -22,11 +22,11 @@
 ## 2. Step-by-Step `Observe`-Only Commands (~2 Minutes)
 
 ### Quick 1-Command Path (Recommended)
-Run all offline pack/knowledge/`.mpck`/sensor/cleanup checks across every workspace in one shot:
+Run the offline checks (adapter select, knowledge load, `.mpck` pack + routine inspect, Observe `onboard-start`/`onboard-stop`, `cleanup-verify`) across every workspace in one shot. An offline receipt is not a live qualification: the live step is listed under `skipped_steps`, and a workspace without knowledge tables also reports that step as skipped.
 ```powershell
 .\target\release\maelstrom-runner.exe --qualify-pack --slug all --out logs\qualify
 ```
-Then, on `WinSta0\Default` with the target game window running, pass `--live-observe` (and `--hwnd <HWND>` if targeting a specific window) to execute `adapter-select`, knowledge load, `.mpck` verify, `onboard-start`, `evaluate-sensors`, `preflight-window` (UIPI/DPI/HDR), `capture-open`/`capture-frame-meta`, `onboard-stop`, and `cleanup-verify` and emit `logs\qualify\qualification_receipt_<slug>.json`:
+Then, on `WinSta0\Default` with the target game window running, pass `--live-observe --hwnd <HWND>` to add `preflight-window` (UIPI/DPI/HDR), `capture-open`, `capture-frame-meta`, `evaluate-sensors` and `capture-close`; the receipt is written to `logs\qualify\qualification_receipt_<slug>.json`. `--live-observe` without `--hwnd` fails the receipt, because no frame can be captured:
 ```powershell
 .\target\release\maelstrom-runner.exe --qualify-pack --slug w101 --live-observe --hwnd <HWND> --out logs\qualify
 ```

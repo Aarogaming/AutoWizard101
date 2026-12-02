@@ -77,8 +77,9 @@ OPTIONS:
     --autofill-skeleton --trace <PATH> [--knowledge <PATH>] [--knowledge-db <PATH>] [--min-occurrences <N>] --output <PATH>
                                Generate Candidate-only skeleton patch JSON from a demo trace (never edits manifest).
     --onboard --slug <ID> [--hwnd <H>] [--process <NAME>] [--mode Observe|Play] [--profile dry_run|guarded_impl|promotion_wave] [--record <PATH>] [--games-dir <DIR>] [--data-dir <DIR>]
-    --qualify-pack [--slug <ID|all>] [--live-observe] [--hwnd <H>] [--process <NAME>] [--games-dir <DIR>] [--data-dir <DIR>] [--out <DIR>]
                                Execute self-contained AttachPacket onboarding chain with cleanup verification.
+    --qualify-pack [--slug <ID|all>] [--live-observe --hwnd <H>] [--process <NAME>] [--games-dir <DIR>] [--data-dir <DIR>] [--out <DIR>]
+                               Observe-mode qualification receipt per workspace (offline by default; --live-observe needs --hwnd).
     --mpck <inspect|verify|diff|replay|admit|pack|convert-si> ...
                                Report-first Maelstrom Pack Cartridge (.mpck) inspector, verifier, compiler & .si v3 converter.
     --scorecard <REPORT_JSON> [--baseline <BASELINE_JSON>]
