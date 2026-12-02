@@ -50,6 +50,12 @@
       "unwrap_expect": 0,
       "undocumented_unsafe": 0,
       "ambient_authority": 0
+    },
+    "xtask": {
+      "profile": "presentation",
+      "unwrap_expect": 0,
+      "undocumented_unsafe": 0,
+      "ambient_authority": 0
     }
   }
 }
