@@ -5,6 +5,8 @@
   "maintained_by": "coordinator",
   "note": "2026-11-11 architecture audit and canonical validation repair complete; scoped claims released. Gemini OBS-02 reservation remains active. (Update 2026-11-19: W101-COMBAT-OBS-02 is released without deliverables; see its release_note. 162 missing release notes were backfilled and two phantom path sets corrected.) Roadmap distinguishes installed deck from source-only combat/sign-in/validation changes.",
   "claims": [
+    {"task_id": "CORE-SIGNAL-REPAIR-07", "workstream_id": "CORE-DELIVERY", "owner": "codex", "state": "active", "owned_paths": ["crates/maelstrom-reflex/examples/signal_drills.rs", "tools/fixtures/target-practice/SKIN_REPLAY.md"], "notes": "Separate candidate tested against baseline failure PNGs and seeded skin matrix; same coordinator owns the current driver."},
+    {"task_id": "CORE-SIGNAL-SOAK-06", "workstream_id": "CORE-DELIVERY", "owner": "codex", "state": "active", "owned_paths": ["tools/fixtures/target-practice/drills.html", "tools/fixtures/target-practice/drill_benchmark.py", "tools/fixtures/target-practice/BENCHMARK.md", "tools/fixtures/target-practice/soak_report.py"], "notes": "Three-hour unchanged Rust player comparison across skins, scales, old/new seeds with process memory and failure telemetry."},
     {"task_id": "CORE-SIGNAL-DRILLS-05", "workstream_id": "CORE-DELIVERY", "owner": "codex", "state": "released", "owned_paths": ["crates/maelstrom-reflex/examples/signal_drills.rs", "tools/fixtures/target-practice/drill_benchmark.py", "tools/fixtures/target-practice/BENCHMARK.md"], "notes": "Play both signal drills from screenshots with Rust reflex, endurance sessions and injected observation/input faults.", "release_note": "Release Rust build and 104-session endurance exit code 0. Eight follow-up checks passed. See tools/fixtures/target-practice/BENCHMARK.md."},
     {"task_id": "CORE-FULL-SCENE-04", "workstream_id": "CORE-DELIVERY", "owner": "codex", "state": "released", "owned_paths": ["ProjectMaelstrom/ProjectMaelstrom.Tests/PixelWindowSwitchTests.cs", "tools/fixtures/target-practice/index.html", "tools/fixtures/target-practice/drills.html", "tools/fixtures/target-practice/recorded_buttons.py", "tools/fixtures/target-practice/BENCHMARK.md", "ProjectMaelstrom/ProjectMaelstrom/Vision/MaelstromVisionEngine.cs"], "notes": "Full-scene recorded control qualification and reusable practice drills.", "release_note": "Release PixelWindowSwitchTests exit code 0, three passed including full-scene positives and negatives. See target-practice/BENCHMARK.md."},
     {"task_id": "CORE-TARGET-PRACTICE-03", "workstream_id": "CORE-DELIVERY", "owner": "codex", "state": "released", "owned_paths": ["tools/fixtures/target-practice/index.html", "tools/fixtures/target-practice/benchmark.py", "tools/fixtures/target-practice/BENCHMARK.md", "ProjectMaelstrom/ProjectMaelstrom.Tests/PixelWindowSwitchTests.cs"], "notes": "Trace frame-to-input timing, verify pixels at dispatch, compare recorded button samples on disposable UI.", "release_note": "Paired three-seed benchmark exit code 0; Release ClicksRecordedButtonsAndIndependentRunFromLivePixels exit code 0. See target-practice/BENCHMARK.md."},
@@ -8254,14 +8256,12 @@
       "workstream_id": "CORE-DELIVERY",
       "owner": "local-agent",
       "state": "released",
-      "release_note": "Offline stdlib tool and 6/6 unittest pass; black --check and compileall exit code 0. See docs/coordination/results/CORE-AUTOFILL-01.md. No manifest/runtime edits, dependencies, builds or live actions.",
+      "release_note": "Historical Python oracle retired; Rust canonical implementation is crates/maelstrom-core/src/skeleton_autofill.rs. Historical 6/6 unittest pass; black --check and compileall exit code 0. python tools/check_project_board.py --allow-missing-local --strict-claims exit code 0 after scope correction; see docs/coordination/results/CORE-AUTOFILL-01.md. No manifest/runtime edits, dependencies, builds or live actions.",
       "owned_paths": [
-        "tools/skeleton_autofill.py",
-        "tools/tests/test_skeleton_autofill.py",
         "docs/coordination/tasks/CORE-AUTOFILL-01.md",
         "docs/coordination/results/CORE-AUTOFILL-01.md"
       ],
-      "notes": "Offline stdlib implementation of PROP-AUTOFILL-01 and the offline half of PROP-KNOWLEDGE-BIND-01: emit Candidate skeleton patch JSON from a recorded trace and optional compiled knowledge snapshot. No manifest/runtime edits, no new dependencies, no build slot or live action."
+      "notes": "Historical offline stdlib autofill oracle. Rust canonical implementation superseded it; the Python oracle files are no longer owned by this claim."
     },
     {
       "task_id": "CORE-RUST-FIRST-DOCS-01",
@@ -8318,6 +8318,18 @@
         "docs/coordination/results/CORE-LOOK-WIRING-01.md"
       ],
       "notes": "Wire pure-pursuit steering error to the existing guarded relative-look actuator via a pure converter and a steer-relative-look pipe command. No live input, no new dependency, no second actuator."
+    },
+    {
+      "task_id": "CORE-THIRD-PARTY-AUDIT-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "local-agent",
+      "state": "released",
+      "release_note": "Documentation-only audit log snapshot at HEAD a9e718e3. python tools/check_response_format.py --strict exit code 0 (2 marked, 0 warnings); python tools/check_text_encoding.py --quiet exit code 0 (0 violations). No build, dependency, live or game action; see docs/coordination/results/THIRD_PARTY_AUDIT_LOG.md A-001.",
+      "owned_paths": [
+        "docs/coordination/results/THIRD_PARTY_AUDIT_LOG.md",
+        "docs/coordination/tasks/CORE-THIRD-PARTY-AUDIT-01.md"
+      ],
+      "notes": "Third-party audit lane. Maintain an append-only state-snapshot log for the owner: current HEAD, dirty-path ownership, gate results, register drift and unresolved decisions. No code edits, live actions, dependency changes or edits to other lanes' dirty files."
     }
   ]
 }
