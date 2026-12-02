@@ -408,6 +408,56 @@ pub fn score_replay_report_json(
     })
 }
 
+/// Baseline vs candidate A/B scorecard comparison summary (`PROP-SCORE-01`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplayScorecardComparison {
+    /// Baseline gate status (`Pass` or `Hold`).
+    pub baseline_status: ReplayGateStatus,
+    /// Candidate gate status (`Pass` or `Hold`).
+    pub candidate_status: ReplayGateStatus,
+    /// `candidate.accuracy - baseline.accuracy` (or `0.0` if either is `None`).
+    pub accuracy_delta: f64,
+    /// `candidate.labeled_coverage - baseline.labeled_coverage`.
+    pub labeled_coverage_delta: f64,
+    /// `candidate.verified_outcome_coverage - baseline.verified_outcome_coverage`.
+    pub verified_outcome_coverage_delta: f64,
+    /// `true` if candidate regressed accuracy (`< -1e-6`), held when baseline passed, or gained wrong cases.
+    pub regressed: bool,
+    /// Human-readable comparison summary.
+    pub summary: String,
+}
+
+/// Compares a candidate [`ReplayScorecardResult`] against a baseline [`ReplayScorecardResult`].
+#[must_use]
+pub fn compare_scorecard_reports(
+    baseline: &ReplayScorecardResult,
+    candidate: &ReplayScorecardResult,
+) -> ReplayScorecardComparison {
+    let base_acc = baseline.accuracy.unwrap_or(0.0);
+    let cand_acc = candidate.accuracy.unwrap_or(0.0);
+    let accuracy_delta = cand_acc - base_acc;
+    let labeled_coverage_delta = candidate.labeled_coverage - baseline.labeled_coverage;
+    let verified_outcome_coverage_delta =
+        candidate.verified_outcome_coverage - baseline.verified_outcome_coverage;
+    let regressed = (baseline.status == ReplayGateStatus::Pass
+        && candidate.status == ReplayGateStatus::Hold)
+        || accuracy_delta < -1e-6
+        || candidate.wrong > baseline.wrong;
+    let summary = format!(
+        "baseline={:?} candidate={:?} acc_delta={:+.4} cov_delta={:+.4} regressed={}",
+        baseline.status, candidate.status, accuracy_delta, labeled_coverage_delta, regressed
+    );
+    ReplayScorecardComparison {
+        baseline_status: baseline.status,
+        candidate_status: candidate.status,
+        accuracy_delta,
+        labeled_coverage_delta,
+        verified_outcome_coverage_delta,
+        regressed,
+        summary,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,5 +494,16 @@ mod tests {
 
         let dup = r#"{"schemaVersion":"replay-scorecard-v1","cases":[{"id":"c1","encounterId":"e1","outcome":"unknown"},{"id":"c1","encounterId":"e2","outcome":"unknown"}]}"#;
         assert!(score_replay_report_json(dup, ReplayScorecardThresholds::default()).is_err());
+    }
+
+    #[test]
+    fn compare_scorecard_reports_detects_no_regression_on_identical_baseline() {
+        let base = score_replay_report_json(BASELINE_FIXTURE, ReplayScorecardThresholds::default())
+            .expect("baseline");
+        let cmp = compare_scorecard_reports(&base, &base);
+        assert!(!cmp.regressed);
+        assert!((cmp.accuracy_delta).abs() < 1e-9);
+        assert_eq!(cmp.baseline_status, ReplayGateStatus::Pass);
+        assert_eq!(cmp.candidate_status, ReplayGateStatus::Pass);
     }
 }

@@ -213,16 +213,42 @@ impl MaelstromDataServer {
             combat_knowledge_json = Some(raw);
         }
 
+        let quest_anchors_path = ws_dir.join("quest_anchors.json");
+        let mut quest_anchors_json = None;
+        if quest_anchors_path.exists() {
+            let raw = std::fs::read_to_string(&quest_anchors_path)
+                .map_err(|e| format!("read '{}': {e}", quest_anchors_path.display()))?;
+            let _: serde_json::Value = serde_json::from_str(&raw)
+                .map_err(|e| format!("parse '{}': {e}", quest_anchors_path.display()))?;
+            quest_anchors_json = Some(raw);
+        }
+
+        let activity_catalog_path = ws_dir.join("activity_catalog.json");
+        let mut activity_catalog_json = None;
+        if activity_catalog_path.exists() {
+            let raw = std::fs::read_to_string(&activity_catalog_path)
+                .map_err(|e| format!("read '{}': {e}", activity_catalog_path.display()))?;
+            let _: serde_json::Value = serde_json::from_str(&raw)
+                .map_err(|e| format!("parse '{}': {e}", activity_catalog_path.display()))?;
+            activity_catalog_json = Some(raw);
+        }
+
         let loaded = (
             world_topology_json.is_some(),
             combat_knowledge_json.is_some(),
         );
-        if loaded.0 || loaded.1 {
+        if loaded.0
+            || loaded.1
+            || quest_anchors_json.is_some()
+            || activity_catalog_json.is_some()
+        {
             let _ = self.categorized.publish_knowledge(KnowledgeDomainState {
                 game_id: game_id.to_string(),
                 pack_version: 1,
                 world_topology_json,
                 combat_knowledge_json,
+                quest_anchors_json,
+                activity_catalog_json,
                 anchor_count,
                 ..Default::default()
             });

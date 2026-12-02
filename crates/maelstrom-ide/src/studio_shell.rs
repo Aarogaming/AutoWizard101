@@ -477,6 +477,33 @@ impl StudioShellState {
         div_count
     }
 
+    /// Queries `RustJobDeckHost` `"replay-export-timeline"` over a live named pipe and populates
+    /// `episode_timeline` (`O3.3` pipe-backed E2E).
+    pub fn fetch_episode_timeline_over_pipe(
+        &mut self,
+        pipe_name: &str,
+        limit: usize,
+    ) -> Result<usize, String> {
+        let req = format!(r#"{{"command":"replay-export-timeline","limit":{limit}}}"#);
+        let resp = Self::send_pipe_command(pipe_name, &req)?;
+        let parsed = maelstrom_platform::deck_pipe_server::parse_episode_timeline_response(&resp)
+            .ok_or_else(|| format!("invalid replay-export-timeline response: {resp}"))?;
+        let items: Vec<EpisodeTimelineItem> = parsed
+            .into_iter()
+            .map(|ep| EpisodeTimelineItem {
+                episode_id: ep.episode_id,
+                workspace_slug: ep.workspace_slug,
+                outcome: ep.outcome,
+                ach_hypothesis: ep.ach_hypothesis,
+                pinned_golden: ep.pinned_golden,
+            })
+            .collect();
+        let count = items.len();
+        self.episode_timeline.selected_episode_id = items.first().map(|e| e.episode_id.clone());
+        self.episode_timeline.episodes = items;
+        Ok(count)
+    }
+
     pub fn apply_preset(&mut self, preset: WorkloadPreset) {
         self.preset = preset;
         let (lat, det, nov) = preset.defaults();
@@ -1402,5 +1429,15 @@ mod tests {
         );
         assert_eq!(divs, 1);
         assert_eq!(shell.episode_timeline.episodes.len(), 1);
+
+        // O3.3: Verify parse_episode_timeline_response roundtrip into EpisodeTimelineItem.
+        let timeline_json = r#"{"ok":true,"episodes":[{"episode_id":"ep_pipe_1","workspace_slug":"w101","outcome":"Success","ach_hypothesis":null,"pinned_golden":true}]}"#;
+        let parsed = maelstrom_platform::deck_pipe_server::parse_episode_timeline_response(
+            timeline_json,
+        )
+        .expect("parse timeline");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].episode_id, "ep_pipe_1");
+        assert!(parsed[0].pinned_golden);
     }
 }

@@ -80,7 +80,8 @@ OPTIONS:
                                Execute self-contained AttachPacket onboarding chain with cleanup verification.
     --mpck <inspect|verify|diff|replay|admit|pack|convert-si> ...
                                Report-first Maelstrom Pack Cartridge (.mpck) inspector, verifier, compiler & .si v3 converter.
-    --scorecard <REPORT_JSON>  Evaluate a replay-scorecard-v1 JSON report in pure Rust (exit 0=Pass, 2=Hold).
+    --scorecard <REPORT_JSON> [--baseline <BASELINE_JSON>]
+                               Evaluate a replay-scorecard-v1 JSON report in pure Rust (exit 0=Pass, 2=Hold/Regressed).
     --help                     Print this help message.
 
 EXAMPLES:
@@ -827,9 +828,35 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             maelstrom_core::replay_scorecard::ReplayScorecardThresholds::default(),
         )
         .map_err(std::io::Error::other)?;
-        println!("{}", serde_json::to_string_pretty(&res)?);
-        if res.status != maelstrom_core::replay_scorecard::ReplayGateStatus::Pass {
-            std::process::exit(2);
+        if let Some(b_pos) = args.iter().position(|a| a == "--baseline") {
+            let base_path = Path::new(
+                args.get(b_pos + 1)
+                    .ok_or("Missing <BASELINE_JSON> argument for --baseline")?,
+            );
+            let base_raw = std::fs::read_to_string(base_path)?;
+            let base_res = maelstrom_core::replay_scorecard::score_replay_report_json(
+                &base_raw,
+                maelstrom_core::replay_scorecard::ReplayScorecardThresholds::default(),
+            )
+            .map_err(std::io::Error::other)?;
+            let cmp = maelstrom_core::replay_scorecard::compare_scorecard_reports(&base_res, &res);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "candidate": res,
+                    "comparison": cmp,
+                }))?
+            );
+            if res.status != maelstrom_core::replay_scorecard::ReplayGateStatus::Pass
+                || cmp.regressed
+            {
+                std::process::exit(2);
+            }
+        } else {
+            println!("{}", serde_json::to_string_pretty(&res)?);
+            if res.status != maelstrom_core::replay_scorecard::ReplayGateStatus::Pass {
+                std::process::exit(2);
+            }
         }
         return Ok(());
     }

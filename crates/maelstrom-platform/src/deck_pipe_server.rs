@@ -2606,11 +2606,14 @@ impl RustJobDeckHost {
                     let mut srv = crate::data_server::MaelstromDataServer::new(game_id);
                     match srv.load_workspace_knowledge_dir(game_id, Path::new(ws_dir)) {
                         Ok((loaded_topo, loaded_combat, anchor_count)) => {
+                            let kn = srv.categorized.knowledge();
                             serde_json::json!({
                                 "ok": true,
                                 "game_id": game_id,
                                 "loaded_world_topology": loaded_topo,
                                 "loaded_combat_knowledge": loaded_combat,
+                                "loaded_quest_anchors": kn.quest_anchors_json.is_some(),
+                                "loaded_activity_catalog": kn.activity_catalog_json.is_some(),
                                 "anchor_count": anchor_count,
                             })
                             .to_string()
@@ -3467,6 +3470,50 @@ pub fn parse_mpck_routines_summary(raw_json: &str) -> Option<(usize, usize)> {
         .map(|o| o.len())
         .unwrap_or(0);
     Some((specs, tables))
+}
+
+/// Typed episode summary parsed from `RustJobDeckHost` `"replay-export-timeline"` response.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimelineEpisodeSummary {
+    pub episode_id: String,
+    pub workspace_slug: String,
+    pub outcome: String,
+    pub ach_hypothesis: Option<String>,
+    pub pinned_golden: bool,
+}
+
+/// Parses `"replay-export-timeline"` JSON into typed [`TimelineEpisodeSummary`] items for Studio.
+pub fn parse_episode_timeline_response(raw_json: &str) -> Option<Vec<TimelineEpisodeSummary>> {
+    let v: serde_json::Value = serde_json::from_str(raw_json).ok()?;
+    if !v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
+        return None;
+    }
+    let arr = v.get("episodes")?.as_array()?;
+    let mut out = Vec::with_capacity(arr.len());
+    for ep in arr {
+        out.push(TimelineEpisodeSummary {
+            episode_id: ep.get("episode_id")?.as_str()?.to_string(),
+            workspace_slug: ep
+                .get("workspace_slug")
+                .and_then(|s| s.as_str())
+                .unwrap_or("unknown")
+                .to_string(),
+            outcome: ep
+                .get("outcome")
+                .and_then(|s| s.as_str())
+                .unwrap_or("Unknown")
+                .to_string(),
+            ach_hypothesis: ep
+                .get("ach_hypothesis")
+                .and_then(|s| s.as_str())
+                .map(str::to_string),
+            pinned_golden: ep
+                .get("pinned_golden")
+                .and_then(|b| b.as_bool())
+                .unwrap_or(false),
+        });
+    }
+    Some(out)
 }
 
 /// Parsed typed summary of a `RustJobDeckHost` `"status"` / `"state"` JSON response (`PROP-RUST-UI-01`).
