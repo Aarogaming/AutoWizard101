@@ -345,6 +345,7 @@ pub struct EvaluateConformalDriftArgs {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct EvaluateReplayScorecardArgs {
     pub report_json: String,
+    pub baseline_report_json: Option<String>,
     pub min_labeled_cases: Option<usize>,
     pub min_labeled_coverage: Option<f64>,
     pub min_accuracy: Option<f64>,
@@ -1203,8 +1204,9 @@ impl MaelstromMcpServer {
         &self,
         Parameters(args): Parameters<EvaluateReplayScorecardArgs>,
     ) -> String {
-        self.evaluate_replay_scorecard_sync(
+        self.evaluate_replay_scorecard_with_baseline_sync(
             &args.report_json,
+            args.baseline_report_json.as_deref(),
             args.min_labeled_cases.unwrap_or(20),
             args.min_labeled_coverage.unwrap_or(0.5),
             args.min_accuracy.unwrap_or(0.95),
@@ -2129,6 +2131,23 @@ impl MaelstromMcpServer {
         min_labeled_coverage: f64,
         min_accuracy: f64,
     ) -> String {
+        self.evaluate_replay_scorecard_with_baseline_sync(
+            report_json,
+            None,
+            min_labeled_cases,
+            min_labeled_coverage,
+            min_accuracy,
+        )
+    }
+
+    pub fn evaluate_replay_scorecard_with_baseline_sync(
+        &self,
+        report_json: &str,
+        baseline_report_json: Option<&str>,
+        min_labeled_cases: usize,
+        min_labeled_coverage: f64,
+        min_accuracy: f64,
+    ) -> String {
         if let Err(denied) = self.authorize_tool("evaluate_replay_scorecard") {
             return denied;
         }
@@ -2138,7 +2157,29 @@ impl MaelstromMcpServer {
             min_accuracy,
         };
         match maelstrom_core::replay_scorecard::score_replay_report_json(report_json, thresholds) {
-            Ok(scorecard) => serde_json::json!({ "ok": true, "scorecard": scorecard }).to_string(),
+            Ok(scorecard) => {
+                if let Some(base_raw) = baseline_report_json {
+                    match maelstrom_core::replay_scorecard::score_replay_report_json(
+                        base_raw, thresholds,
+                    ) {
+                        Ok(base) => {
+                            let comparison =
+                                maelstrom_core::replay_scorecard::compare_scorecard_reports(
+                                    &base, &scorecard,
+                                );
+                            serde_json::json!({
+                                "ok": true,
+                                "scorecard": scorecard,
+                                "comparison": comparison,
+                            })
+                            .to_string()
+                        }
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                } else {
+                    serde_json::json!({ "ok": true, "scorecard": scorecard }).to_string()
+                }
+            }
             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
         }
     }

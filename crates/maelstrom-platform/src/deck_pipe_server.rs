@@ -3488,32 +3488,69 @@ pub fn parse_episode_timeline_response(raw_json: &str) -> Option<Vec<TimelineEpi
     if !v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
         return None;
     }
-    let arr = v.get("episodes")?.as_array()?;
-    let mut out = Vec::with_capacity(arr.len());
-    for ep in arr {
-        out.push(TimelineEpisodeSummary {
-            episode_id: ep.get("episode_id")?.as_str()?.to_string(),
-            workspace_slug: ep
-                .get("workspace_slug")
-                .and_then(|s| s.as_str())
-                .unwrap_or("unknown")
-                .to_string(),
-            outcome: ep
-                .get("outcome")
-                .and_then(|s| s.as_str())
-                .unwrap_or("Unknown")
-                .to_string(),
-            ach_hypothesis: ep
-                .get("ach_hypothesis")
-                .and_then(|s| s.as_str())
-                .map(str::to_string),
-            pinned_golden: ep
-                .get("pinned_golden")
-                .and_then(|b| b.as_bool())
-                .unwrap_or(false),
-        });
+    if let Some(arr) = v.get("episodes").and_then(|e| e.as_array()) {
+        let mut out = Vec::with_capacity(arr.len());
+        for ep in arr {
+            out.push(TimelineEpisodeSummary {
+                episode_id: ep.get("episode_id")?.as_str()?.to_string(),
+                workspace_slug: ep
+                    .get("workspace_slug")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("unknown")
+                    .to_string(),
+                outcome: ep
+                    .get("outcome")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("Unknown")
+                    .to_string(),
+                ach_hypothesis: ep
+                    .get("ach_hypothesis")
+                    .and_then(|s| s.as_str())
+                    .map(str::to_string),
+                pinned_golden: ep
+                    .get("pinned_golden")
+                    .and_then(|b| b.as_bool())
+                    .unwrap_or(false),
+            });
+        }
+        return Some(out);
     }
-    Some(out)
+    if let Some(jsonl) = v.get("timeline_jsonl").and_then(|s| s.as_str()) {
+        let mut out = Vec::new();
+        for line in jsonl.lines().filter(|l| !l.trim().is_empty()) {
+            let row: serde_json::Value = match serde_json::from_str(line) {
+                Ok(r) => r,
+                Err(_) => continue,
+            };
+            if row.get("channel").and_then(|c| c.as_str()) == Some("/episode/provenance") {
+                if let Some(ep_id) = row.get("episode_id").and_then(|s| s.as_str()) {
+                    out.push(TimelineEpisodeSummary {
+                        episode_id: ep_id.to_string(),
+                        workspace_slug: row
+                            .get("workspace_slug")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or("unknown")
+                            .to_string(),
+                        outcome: row
+                            .get("outcome")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or("Unknown")
+                            .to_string(),
+                        ach_hypothesis: row
+                            .get("ach_hypothesis")
+                            .and_then(|s| s.as_str())
+                            .map(str::to_string),
+                        pinned_golden: row
+                            .get("pinned_golden")
+                            .and_then(|b| b.as_bool())
+                            .unwrap_or(false),
+                    });
+                }
+            }
+        }
+        return Some(out);
+    }
+    None
 }
 
 /// Parsed typed summary of a `RustJobDeckHost` `"status"` / `"state"` JSON response (`PROP-RUST-UI-01`).

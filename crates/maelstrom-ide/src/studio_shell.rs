@@ -482,9 +482,14 @@ impl StudioShellState {
     pub fn fetch_episode_timeline_over_pipe(
         &mut self,
         pipe_name: &str,
-        limit: usize,
+        db_path: &str,
+        workspace_slug: &str,
+        episode_id: &str,
     ) -> Result<usize, String> {
-        let req = format!(r#"{{"command":"replay-export-timeline","limit":{limit}}}"#);
+        let escaped_db = db_path.replace('\\', "\\\\").replace('"', "\\\"");
+        let req = format!(
+            r#"{{"command":"replay-export-timeline","db_path":"{escaped_db}","workspace_slug":"{workspace_slug}","episode_id":"{episode_id}"}}"#
+        );
         let resp = Self::send_pipe_command(pipe_name, &req)?;
         let parsed = maelstrom_platform::deck_pipe_server::parse_episode_timeline_response(&resp)
             .ok_or_else(|| format!("invalid replay-export-timeline response: {resp}"))?;
@@ -1439,5 +1444,88 @@ mod tests {
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].episode_id, "ep_pipe_1");
         assert!(parsed[0].pinned_golden);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn studio_shell_fetches_episode_timeline_from_real_rust_host_over_named_pipe() {
+        use maelstrom_platform::deck_pipe_server::{
+            serve_single_named_pipe_request, RustJobDeckHost,
+        };
+        use std::thread;
+
+        let tmp = std::env::temp_dir().join(format!(
+            "maelstrom-ide-timeline-pipe-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&tmp);
+        let db_path = tmp.join("replay.db");
+        {
+            let store = maelstrom_platform::replay_index::ReplayIndexStore::open(&db_path)
+                .expect("open replay store");
+            store
+                .upsert_episode(
+                    "minecraft",
+                    &maelstrom_core::repro_bundle::EpisodeProvenanceHeader {
+                        episode_id: "ep_studio_e2e".into(),
+                        pack_version: "0.2.0".into(),
+                        game_build: "1.21".into(),
+                        lighting_regime: "day".into(),
+                        p99_latency_ms: 14.0,
+                        outcome: maelstrom_core::repro_bundle::EpisodeOutcome::Success,
+                        bytes: 2048,
+                        last_accessed_ms: 5_000,
+                        pinned_golden: true,
+                    },
+                    None,
+                )
+                .expect("seed episode");
+        }
+
+        let pipe = format!(r"\\.\pipe\maelstrom-ide-timeline-{}", std::process::id());
+        let server_pipe = pipe.clone();
+        let server_dir = tmp.clone();
+        let server_db = db_path.clone();
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let handle = thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || {
+                let mut host =
+                    RustJobDeckHost::open(&server_dir, None, Some(server_db), 10).expect("open host");
+                let _ = ready_tx.send(());
+                serve_single_named_pipe_request(&server_pipe, |req| host.handle_command(req, 12))
+            })
+            .expect("spawn server");
+        ready_rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("timeline pipe server ready");
+
+        let db_str = db_path.to_string_lossy().into_owned();
+        let mut shell = StudioShellState::default();
+        let mut fetched = Err("not connected".to_string());
+        for _ in 0..100 {
+            fetched = shell.fetch_episode_timeline_over_pipe(
+                &pipe,
+                &db_str,
+                "minecraft",
+                "ep_studio_e2e",
+            );
+            if fetched.is_ok() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if fetched.is_err() {
+            let srv = handle.join();
+            panic!("timeline pipe failed: client={fetched:?}, server={srv:?}");
+        }
+        assert_eq!(fetched.expect("timeline count"), 1);
+        assert_eq!(
+            shell.episode_timeline.selected_episode_id.as_deref(),
+            Some("ep_studio_e2e")
+        );
+        handle.join().unwrap().expect("server ok");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
