@@ -872,25 +872,45 @@ impl RustJobDeckHost {
                 }
             }
             "deck-encode" => {
-                let deck_val = parsed.get("deck").unwrap_or(&parsed);
-                let normal: std::collections::HashMap<String, i32> = deck_val
-                    .get("normal")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
-                let tc: std::collections::HashMap<String, i32> = deck_val
-                    .get("tc")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
-                let item: std::collections::HashMap<String, i32> = deck_val
-                    .get("item")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
-                self.mcp
-                    .encode_deck_sync(maelstrom_w101::deck_encoder::DeckDefinition { normal, tc, item })
+                #[cfg(feature = "w101-builtin")]
+                {
+                    let deck_val = parsed.get("deck").unwrap_or(&parsed);
+                    let normal: std::collections::HashMap<String, i32> = deck_val
+                        .get("normal")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default();
+                    let tc: std::collections::HashMap<String, i32> = deck_val
+                        .get("tc")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default();
+                    let item: std::collections::HashMap<String, i32> = deck_val
+                        .get("item")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default();
+                    self.mcp
+                        .encode_deck_sync(maelstrom_w101::deck_encoder::DeckDefinition {
+                            normal,
+                            tc,
+                            item,
+                        })
+                }
+                #[cfg(not(feature = "w101-builtin"))]
+                {
+                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" })
+                        .to_string()
+                }
             }
             "deck-decode" => {
-                let encoded = parsed.get("encoded").and_then(|v| v.as_str()).unwrap_or("");
-                self.mcp.decode_deck_sync(encoded)
+                #[cfg(feature = "w101-builtin")]
+                {
+                    let encoded = parsed.get("encoded").and_then(|v| v.as_str()).unwrap_or("");
+                    self.mcp.decode_deck_sync(encoded)
+                }
+                #[cfg(not(feature = "w101-builtin"))]
+                {
+                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" })
+                        .to_string()
+                }
             }
             "validate-decision-record" => {
                 let rec = parsed
@@ -1174,103 +1194,131 @@ impl RustJobDeckHost {
                 self.run_bounded_tick(&rois, frame_override, now_ms)
             }
             "w101-decode-pose" => {
-                let addr = parsed.get("addr").and_then(|v| v.as_u64()).unwrap_or(0);
-                let pid = parsed.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                if let Some(mem_arr) = parsed.get("memory_bytes").and_then(|v| v.as_array()) {
-                    let base = parsed.get("base_addr").and_then(|v| v.as_u64()).unwrap_or(addr);
-                    let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
-                    let bytes: Vec<u8> = mem_arr.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect();
-                    mock.write_bytes(base, &bytes);
-                    match maelstrom_w101::memory_decoders::decode_actor_pose(&mut mock, addr) {
-                        Ok(p) => serde_json::json!({ "ok": true, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw }).to_string(),
-                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
-                    }
-                } else {
-                    #[cfg(windows)]
-                    {
-                        match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(pid)
-                            .and_then(|mut r| maelstrom_w101::memory_decoders::decode_actor_pose(&mut r, addr))
-                        {
+                #[cfg(feature = "w101-builtin")]
+                {
+                    let addr = parsed.get("addr").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let pid = parsed.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    if let Some(mem_arr) = parsed.get("memory_bytes").and_then(|v| v.as_array()) {
+                        let base = parsed.get("base_addr").and_then(|v| v.as_u64()).unwrap_or(addr);
+                        let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
+                        let bytes: Vec<u8> = mem_arr.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect();
+                        mock.write_bytes(base, &bytes);
+                        match maelstrom_w101::memory_decoders::decode_actor_pose(&mut mock, addr) {
                             Ok(p) => serde_json::json!({ "ok": true, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw }).to_string(),
                             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                         }
+                    } else {
+                        #[cfg(windows)]
+                        {
+                            match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(pid)
+                                .and_then(|mut r| maelstrom_w101::memory_decoders::decode_actor_pose(&mut r, addr))
+                            {
+                                Ok(p) => serde_json::json!({ "ok": true, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw }).to_string(),
+                                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                            }
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = pid;
+                            serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+                        }
                     }
-                    #[cfg(not(windows))]
-                    {
-                        let _ = pid;
-                        serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
-                    }
+                }
+                #[cfg(not(feature = "w101-builtin"))]
+                {
+                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
                 }
             }
             "w101-decode-zone" => {
-                let addr = parsed.get("addr").and_then(|v| v.as_u64()).unwrap_or(0);
-                let pid = parsed.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                if let Some(mem_arr) = parsed.get("memory_bytes").and_then(|v| v.as_array()) {
-                    let base = parsed.get("base_addr").and_then(|v| v.as_u64()).unwrap_or(addr);
-                    let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
-                    let bytes: Vec<u8> = mem_arr.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect();
-                    mock.write_bytes(base, &bytes);
-                    match maelstrom_w101::memory_decoders::decode_client_zone(&mut mock, addr) {
-                        Ok(z) => serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string(),
-                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
-                    }
-                } else {
-                    #[cfg(windows)]
-                    {
-                        match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(pid)
-                            .and_then(|mut r| maelstrom_w101::memory_decoders::decode_client_zone(&mut r, addr))
-                        {
+                #[cfg(feature = "w101-builtin")]
+                {
+                    let addr = parsed.get("addr").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let pid = parsed.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    if let Some(mem_arr) = parsed.get("memory_bytes").and_then(|v| v.as_array()) {
+                        let base = parsed.get("base_addr").and_then(|v| v.as_u64()).unwrap_or(addr);
+                        let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
+                        let bytes: Vec<u8> = mem_arr.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect();
+                        mock.write_bytes(base, &bytes);
+                        match maelstrom_w101::memory_decoders::decode_client_zone(&mut mock, addr) {
                             Ok(z) => serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string(),
                             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                         }
+                    } else {
+                        #[cfg(windows)]
+                        {
+                            match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(pid)
+                                .and_then(|mut r| maelstrom_w101::memory_decoders::decode_client_zone(&mut r, addr))
+                            {
+                                Ok(z) => serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string(),
+                                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                            }
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = pid;
+                            serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+                        }
                     }
-                    #[cfg(not(windows))]
-                    {
-                        let _ = pid;
-                        serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
-                    }
+                }
+                #[cfg(not(feature = "w101-builtin"))]
+                {
+                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
                 }
             }
             "w101-decode-duel" => {
-                let addr = parsed.get("addr").and_then(|v| v.as_u64()).unwrap_or(0);
-                let pid = parsed.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                let expected = parsed.get("expected_duel_id").and_then(|v| v.as_u64());
-                if let Some(mem_arr) = parsed.get("memory_bytes").and_then(|v| v.as_array()) {
-                    let base = parsed.get("base_addr").and_then(|v| v.as_u64()).unwrap_or(addr);
-                    let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
-                    let bytes: Vec<u8> = mem_arr.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect();
-                    mock.write_bytes(base, &bytes);
-                    match maelstrom_w101::memory_decoders::decode_duel_struct(&mut mock, addr, expected) {
-                        Ok(d) => serde_json::json!({ "ok": true, "duel_id": d.duel_id, "round": d.round_number, "phase": format!("{:?}", d.phase), "participants": d.participant_owner_ids.len() }).to_string(),
-                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
-                    }
-                } else {
-                    #[cfg(windows)]
-                    {
-                        match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(pid)
-                            .and_then(|mut r| maelstrom_w101::memory_decoders::decode_duel_struct(&mut r, addr, expected))
-                        {
+                #[cfg(feature = "w101-builtin")]
+                {
+                    let addr = parsed.get("addr").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let pid = parsed.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    let expected = parsed.get("expected_duel_id").and_then(|v| v.as_u64());
+                    if let Some(mem_arr) = parsed.get("memory_bytes").and_then(|v| v.as_array()) {
+                        let base = parsed.get("base_addr").and_then(|v| v.as_u64()).unwrap_or(addr);
+                        let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
+                        let bytes: Vec<u8> = mem_arr.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect();
+                        mock.write_bytes(base, &bytes);
+                        match maelstrom_w101::memory_decoders::decode_duel_struct(&mut mock, addr, expected) {
                             Ok(d) => serde_json::json!({ "ok": true, "duel_id": d.duel_id, "round": d.round_number, "phase": format!("{:?}", d.phase), "participants": d.participant_owner_ids.len() }).to_string(),
                             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                         }
+                    } else {
+                        #[cfg(windows)]
+                        {
+                            match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(pid)
+                                .and_then(|mut r| maelstrom_w101::memory_decoders::decode_duel_struct(&mut r, addr, expected))
+                            {
+                                Ok(d) => serde_json::json!({ "ok": true, "duel_id": d.duel_id, "round": d.round_number, "phase": format!("{:?}", d.phase), "participants": d.participant_owner_ids.len() }).to_string(),
+                                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                            }
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = pid;
+                            serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+                        }
                     }
-                    #[cfg(not(windows))]
-                    {
-                        let _ = pid;
-                        serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
-                    }
+                }
+                #[cfg(not(feature = "w101-builtin"))]
+                {
+                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
                 }
             }
             "w101-pet-dance-exit-eval" => {
-                let rounds_won = parsed.get("rounds_won").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                let goal_str = parsed.get("goal").and_then(|v| v.as_str()).unwrap_or("promenade");
-                let goal = if goal_str.eq_ignore_ascii_case("max_xp") {
-                    maelstrom_w101::minigame_domain::PetGameGoal::MaxPetXp
-                } else {
-                    maelstrom_w101::minigame_domain::PetGameGoal::PromenadeWinOnly
-                };
-                let dec = maelstrom_w101::minigame_domain::evaluate_dance_game_exit(rounds_won, goal);
-                serde_json::json!({ "ok": true, "decision": format!("{dec:?}") }).to_string()
+                #[cfg(feature = "w101-builtin")]
+                {
+                    let rounds_won = parsed.get("rounds_won").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    let goal_str = parsed.get("goal").and_then(|v| v.as_str()).unwrap_or("promenade");
+                    let goal = if goal_str.eq_ignore_ascii_case("max_xp") {
+                        maelstrom_w101::minigame_domain::PetGameGoal::MaxPetXp
+                    } else {
+                        maelstrom_w101::minigame_domain::PetGameGoal::PromenadeWinOnly
+                    };
+                    let dec = maelstrom_w101::minigame_domain::evaluate_dance_game_exit(rounds_won, goal);
+                    serde_json::json!({ "ok": true, "decision": format!("{dec:?}") }).to_string()
+                }
+                #[cfg(not(feature = "w101-builtin"))]
+                {
+                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled; use mpck-invoke-wasm" }).to_string()
+                }
             }
             "w101-scoped-hook-dryrun" => {
                 let name = parsed.get("name").and_then(|v| v.as_str()).unwrap_or("ReviewedHook").to_string();
@@ -1302,68 +1350,89 @@ impl RustJobDeckHost {
                 }
             }
             "w101-fishing-step" => {
-                let current_energy = parsed.get("current_energy").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                let max_energy = parsed.get("max_energy").and_then(|v| v.as_u64()).unwrap_or(100) as u32;
-                let verified = parsed.get("verified").and_then(|v| v.as_bool()).unwrap_or(false);
-                let mut orch = maelstrom_w101::fishing_session_orchestrator::FishingSessionOrchestrator::new(
-                    maelstrom_w101::fishing_session_orchestrator::FishingOrchestratorConfig::default(),
-                    current_energy,
-                    max_energy,
-                );
-                orch.start(now_ms as f64);
-                let sup = maelstrom_core::dispatch_supervisor::DispatchSupervisor::new(
-                    maelstrom_core::dispatch_supervisor::OperatingMode::Normal,
-                );
-                let step = orch.step(now_ms as f64, current_energy, None, None, false, &sup, verified);
-                serde_json::json!({
-                    "ok": true,
-                    "phase": format!("{:?}", orch.phase()),
-                    "events_emitted": step.events.len(),
-                })
-                .to_string()
+                #[cfg(feature = "w101-builtin")]
+                {
+                    let current_energy = parsed.get("current_energy").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    let max_energy = parsed.get("max_energy").and_then(|v| v.as_u64()).unwrap_or(100) as u32;
+                    let verified = parsed.get("verified").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let mut orch = maelstrom_w101::fishing_session_orchestrator::FishingSessionOrchestrator::new(
+                        maelstrom_w101::fishing_session_orchestrator::FishingOrchestratorConfig::default(),
+                        current_energy,
+                        max_energy,
+                    );
+                    orch.start(now_ms as f64);
+                    let sup = maelstrom_core::dispatch_supervisor::DispatchSupervisor::new(
+                        maelstrom_core::dispatch_supervisor::OperatingMode::Normal,
+                    );
+                    let step = orch.step(now_ms as f64, current_energy, None, None, false, &sup, verified);
+                    serde_json::json!({
+                        "ok": true,
+                        "phase": format!("{:?}", orch.phase()),
+                        "events_emitted": step.events.len(),
+                    })
+                    .to_string()
+                }
+                #[cfg(not(feature = "w101-builtin"))]
+                {
+                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled; use mpck-invoke-wasm" }).to_string()
+                }
             }
             "w101-gardening-status" => {
-                let orch = maelstrom_w101::gardening_session_orchestrator::GardeningSessionOrchestrator::new(
-                    maelstrom_w101::gardening_session_orchestrator::GardeningConfig::default(),
-                );
-                serde_json::json!({
-                    "ok": true,
-                    "phase": format!("{:?}", orch.phase()),
-                    "plant_count": orch.plant_count(),
-                    "min_energy_reserve": orch.config().policy.min_energy_reserve,
-                })
-                .to_string()
+                #[cfg(feature = "w101-builtin")]
+                {
+                    let orch = maelstrom_w101::gardening_session_orchestrator::GardeningSessionOrchestrator::new(
+                        maelstrom_w101::gardening_session_orchestrator::GardeningConfig::default(),
+                    );
+                    serde_json::json!({
+                        "ok": true,
+                        "phase": format!("{:?}", orch.phase()),
+                        "plant_count": orch.plant_count(),
+                        "min_energy_reserve": orch.config().policy.min_energy_reserve,
+                    })
+                    .to_string()
+                }
+                #[cfg(not(feature = "w101-builtin"))]
+                {
+                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled; use mpck-invoke-wasm" }).to_string()
+                }
             }
             "w101-decode-registry-identity" => {
-                let sentinel = parsed.get("sentinel").and_then(|v| v.as_u64()).unwrap_or(0);
-                let buckets = parsed.get("buckets").and_then(|v| v.as_u64()).unwrap_or(0);
-                let mask = parsed.get("mask").and_then(|v| v.as_u64()).unwrap_or(0);
-                let key = parsed.get("key").and_then(|v| v.as_u64()).unwrap_or(0);
-                let pid = parsed.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                if let Some(mem_arr) = parsed.get("memory_bytes").and_then(|v| v.as_array()) {
-                    let base = parsed.get("base_addr").and_then(|v| v.as_u64()).unwrap_or(0);
-                    let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
-                    let bytes: Vec<u8> = mem_arr.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect();
-                    mock.write_bytes(base, &bytes);
-                    match maelstrom_w101::memory_decoders::decode_client_registry_identity(&mut mock, sentinel, buckets, mask, key) {
-                        Ok(id) => serde_json::json!({ "ok": true, "owner_addr": id.owner_addr, "character_id": id.character_id, "stats_addr": id.stats_addr, "nodes_visited": id.nodes_visited }).to_string(),
-                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
-                    }
-                } else {
-                    #[cfg(windows)]
-                    {
-                        match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(pid)
-                            .and_then(|mut r| maelstrom_w101::memory_decoders::decode_client_registry_identity(&mut r, sentinel, buckets, mask, key))
-                        {
+                #[cfg(feature = "w101-builtin")]
+                {
+                    let sentinel = parsed.get("sentinel").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let buckets = parsed.get("buckets").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let mask = parsed.get("mask").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let key = parsed.get("key").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let pid = parsed.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    if let Some(mem_arr) = parsed.get("memory_bytes").and_then(|v| v.as_array()) {
+                        let base = parsed.get("base_addr").and_then(|v| v.as_u64()).unwrap_or(0);
+                        let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
+                        let bytes: Vec<u8> = mem_arr.iter().filter_map(|x| x.as_u64().map(|b| b as u8)).collect();
+                        mock.write_bytes(base, &bytes);
+                        match maelstrom_w101::memory_decoders::decode_client_registry_identity(&mut mock, sentinel, buckets, mask, key) {
                             Ok(id) => serde_json::json!({ "ok": true, "owner_addr": id.owner_addr, "character_id": id.character_id, "stats_addr": id.stats_addr, "nodes_visited": id.nodes_visited }).to_string(),
                             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                         }
+                    } else {
+                        #[cfg(windows)]
+                        {
+                            match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(pid)
+                                .and_then(|mut r| maelstrom_w101::memory_decoders::decode_client_registry_identity(&mut r, sentinel, buckets, mask, key))
+                            {
+                                Ok(id) => serde_json::json!({ "ok": true, "owner_addr": id.owner_addr, "character_id": id.character_id, "stats_addr": id.stats_addr, "nodes_visited": id.nodes_visited }).to_string(),
+                                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                            }
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = pid;
+                            serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+                        }
                     }
-                    #[cfg(not(windows))]
-                    {
-                        let _ = pid;
-                        serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
-                    }
+                }
+                #[cfg(not(feature = "w101-builtin"))]
+                {
+                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
                 }
             }
             "leaf-execute-sequence" => {
@@ -3660,11 +3729,14 @@ mod tests {
         let halted = host.handle_command(r#"{"command":"host-tick"}"#, 222);
         assert!(halted.contains(r#""halted":true"#) && halted.contains(r#""lease_released":true"#));
 
-        let pet_eval = host.handle_command(
-            r#"{"command":"w101-pet-dance-exit-eval","rounds_won":3,"goal":"promenade"}"#,
-            223,
-        );
-        assert!(pet_eval.contains(r#""ok":true"#) && pet_eval.contains("ExitImmediately"));
+        #[cfg(feature = "w101-builtin")]
+        {
+            let pet_eval = host.handle_command(
+                r#"{"command":"w101-pet-dance-exit-eval","rounds_won":3,"goal":"promenade"}"#,
+                223,
+            );
+            assert!(pet_eval.contains(r#""ok":true"#) && pet_eval.contains("ExitImmediately"));
+        }
 
         // leaf-execute-sequence runs Verified actions and halts fail-closed on missing/Candidate.
         assert!(host

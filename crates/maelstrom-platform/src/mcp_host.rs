@@ -8,6 +8,7 @@ use maelstrom_core::ach_diagnosis::{diagnose_failure, AchSensorEvidence};
 use maelstrom_core::adapter_manifest::AdapterManifest;
 use maelstrom_core::decision_record::DecisionRecord;
 use maelstrom_core::permission_floor::{PermissionActor, PermissionPolicy, PermissionVerdict};
+#[cfg(feature = "w101-builtin")]
 use maelstrom_w101::deck_encoder::{DeckDefinition, DeckEncoder};
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -502,16 +503,32 @@ impl MaelstromMcpServer {
 
     #[tool(description = "Encode a W101 deck definition into W101D Base64/zlib format")]
     async fn encode_deck(&self, Parameters(args): Parameters<EncodeDeckArgs>) -> String {
-        self.encode_deck_sync(DeckDefinition {
-            normal: args.normal,
-            tc: args.tc,
-            item: args.item,
-        })
+        #[cfg(feature = "w101-builtin")]
+        {
+            self.encode_deck_sync(DeckDefinition {
+                normal: args.normal,
+                tc: args.tc,
+                item: args.item,
+            })
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = args;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
+        }
     }
 
     #[tool(description = "Decode a W101D Base64/zlib deck string into card counts")]
     async fn decode_deck(&self, Parameters(args): Parameters<DecodeDeckArgs>) -> String {
-        self.decode_deck_sync(&args.encoded)
+        #[cfg(feature = "w101-builtin")]
+        {
+            self.decode_deck_sync(&args.encoded)
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = args;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
+        }
     }
 
     #[tool(description = "Compile game_knowledge_schema.sql into a verified SQLite database")]
@@ -728,17 +745,25 @@ impl MaelstromMcpServer {
         if let Err(denied) = self.authorize_tool("w101_pet_dance_exit_eval") {
             return denied;
         }
-        let goal = if args
-            .goal
-            .as_deref()
-            .is_some_and(|g| g.eq_ignore_ascii_case("max_xp"))
+        #[cfg(feature = "w101-builtin")]
         {
-            maelstrom_w101::minigame_domain::PetGameGoal::MaxPetXp
-        } else {
-            maelstrom_w101::minigame_domain::PetGameGoal::PromenadeWinOnly
-        };
-        let dec = maelstrom_w101::minigame_domain::evaluate_dance_game_exit(args.rounds_won, goal);
-        serde_json::json!({ "ok": true, "decision": format!("{dec:?}") }).to_string()
+            let goal = if args
+                .goal
+                .as_deref()
+                .is_some_and(|g| g.eq_ignore_ascii_case("max_xp"))
+            {
+                maelstrom_w101::minigame_domain::PetGameGoal::MaxPetXp
+            } else {
+                maelstrom_w101::minigame_domain::PetGameGoal::PromenadeWinOnly
+            };
+            let dec = maelstrom_w101::minigame_domain::evaluate_dance_game_exit(args.rounds_won, goal);
+            serde_json::json!({ "ok": true, "decision": format!("{dec:?}") }).to_string()
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = args;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled; use mpck_invoke_wasm" }).to_string()
+        }
     }
 
     #[tool(
@@ -768,17 +793,24 @@ impl MaelstromMcpServer {
         description = "Inspect Wizard101 GardeningSessionOrchestrator phase and default energy reserve"
     )]
     async fn w101_gardening_status(&self) -> String {
-        let orch =
-            maelstrom_w101::gardening_session_orchestrator::GardeningSessionOrchestrator::new(
-                maelstrom_w101::gardening_session_orchestrator::GardeningConfig::default(),
-            );
-        serde_json::json!({
-            "ok": true,
-            "phase": format!("{:?}", orch.phase()),
-            "plant_count": orch.plant_count(),
-            "min_energy_reserve": orch.config().policy.min_energy_reserve,
-        })
-        .to_string()
+        #[cfg(feature = "w101-builtin")]
+        {
+            let orch =
+                maelstrom_w101::gardening_session_orchestrator::GardeningSessionOrchestrator::new(
+                    maelstrom_w101::gardening_session_orchestrator::GardeningConfig::default(),
+                );
+            serde_json::json!({
+                "ok": true,
+                "phase": format!("{:?}", orch.phase()),
+                "plant_count": orch.plant_count(),
+                "min_energy_reserve": orch.config().policy.min_energy_reserve,
+            })
+            .to_string()
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled; use mpck_invoke_wasm" }).to_string()
+        }
     }
 
     #[tool(
@@ -788,55 +820,71 @@ impl MaelstromMcpServer {
         if let Err(denied) = self.authorize_tool("w101_fishing_step") {
             return denied;
         }
-        let max_energy = args.max_energy.unwrap_or(100);
-        let verified = args.verified.unwrap_or(false);
-        let mut orch =
-            maelstrom_w101::fishing_session_orchestrator::FishingSessionOrchestrator::new(
-                maelstrom_w101::fishing_session_orchestrator::FishingOrchestratorConfig::default(),
-                args.current_energy,
-                max_energy,
+        #[cfg(feature = "w101-builtin")]
+        {
+            let max_energy = args.max_energy.unwrap_or(100);
+            let verified = args.verified.unwrap_or(false);
+            let mut orch =
+                maelstrom_w101::fishing_session_orchestrator::FishingSessionOrchestrator::new(
+                    maelstrom_w101::fishing_session_orchestrator::FishingOrchestratorConfig::default(),
+                    args.current_energy,
+                    max_energy,
+                );
+            orch.start(0.0);
+            let sup = maelstrom_core::dispatch_supervisor::DispatchSupervisor::new(
+                maelstrom_core::dispatch_supervisor::OperatingMode::Normal,
             );
-        orch.start(0.0);
-        let sup = maelstrom_core::dispatch_supervisor::DispatchSupervisor::new(
-            maelstrom_core::dispatch_supervisor::OperatingMode::Normal,
-        );
-        let step = orch.step(0.0, args.current_energy, None, None, false, &sup, verified);
-        serde_json::json!({
-            "ok": true,
-            "phase": format!("{:?}", orch.phase()),
-            "events_emitted": step.events.len(),
-        })
-        .to_string()
+            let step = orch.step(0.0, args.current_energy, None, None, false, &sup, verified);
+            serde_json::json!({
+                "ok": true,
+                "phase": format!("{:?}", orch.phase()),
+                "events_emitted": step.events.len(),
+            })
+            .to_string()
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = args;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled; use mpck_invoke_wasm" }).to_string()
+        }
     }
 
     #[tool(
         description = "Decode Wizard101 ActorBody pose via Win32ReadOnlyMemoryReader or SparseMockMemory"
     )]
     async fn w101_decode_pose(&self, Parameters(args): Parameters<W101MemoryDecodeArgs>) -> String {
-        if let Some(bytes) = args.memory_bytes.as_deref() {
-            let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
-            mock.write_bytes(args.base_addr.unwrap_or(args.addr), bytes);
-            match maelstrom_w101::memory_decoders::decode_actor_pose(&mut mock, args.addr) {
-                Ok(p) => {
-                    serde_json::json!({ "ok": true, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw })
-                        .to_string()
-                }
-                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
-            }
-        } else {
-            #[cfg(windows)]
-            {
-                match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(args.pid.unwrap_or(0))
-                    .and_then(|mut r| maelstrom_w101::memory_decoders::decode_actor_pose(&mut r, args.addr))
-                {
-                    Ok(p) => serde_json::json!({ "ok": true, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw }).to_string(),
+        #[cfg(feature = "w101-builtin")]
+        {
+            if let Some(bytes) = args.memory_bytes.as_deref() {
+                let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
+                mock.write_bytes(args.base_addr.unwrap_or(args.addr), bytes);
+                match maelstrom_w101::memory_decoders::decode_actor_pose(&mut mock, args.addr) {
+                    Ok(p) => {
+                        serde_json::json!({ "ok": true, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw })
+                            .to_string()
+                    }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
+            } else {
+                #[cfg(windows)]
+                {
+                    match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(args.pid.unwrap_or(0))
+                        .and_then(|mut r| maelstrom_w101::memory_decoders::decode_actor_pose(&mut r, args.addr))
+                    {
+                        Ok(p) => serde_json::json!({ "ok": true, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw }).to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+                }
             }
-            #[cfg(not(windows))]
-            {
-                serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
-            }
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = args;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
         }
     }
 
@@ -844,32 +892,40 @@ impl MaelstromMcpServer {
         description = "Decode Wizard101 ClientZone path via Win32ReadOnlyMemoryReader or SparseMockMemory"
     )]
     async fn w101_decode_zone(&self, Parameters(args): Parameters<W101MemoryDecodeArgs>) -> String {
-        if let Some(bytes) = args.memory_bytes.as_deref() {
-            let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
-            mock.write_bytes(args.base_addr.unwrap_or(args.addr), bytes);
-            match maelstrom_w101::memory_decoders::decode_client_zone(&mut mock, args.addr) {
-                Ok(z) => serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string(),
-                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
-            }
-        } else {
-            #[cfg(windows)]
-            {
-                match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(
-                    args.pid.unwrap_or(0),
-                )
-                .and_then(|mut r| {
-                    maelstrom_w101::memory_decoders::decode_client_zone(&mut r, args.addr)
-                }) {
-                    Ok(z) => {
-                        serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string()
-                    }
+        #[cfg(feature = "w101-builtin")]
+        {
+            if let Some(bytes) = args.memory_bytes.as_deref() {
+                let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
+                mock.write_bytes(args.base_addr.unwrap_or(args.addr), bytes);
+                match maelstrom_w101::memory_decoders::decode_client_zone(&mut mock, args.addr) {
+                    Ok(z) => serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string(),
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
+            } else {
+                #[cfg(windows)]
+                {
+                    match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(
+                        args.pid.unwrap_or(0),
+                    )
+                    .and_then(|mut r| {
+                        maelstrom_w101::memory_decoders::decode_client_zone(&mut r, args.addr)
+                    }) {
+                        Ok(z) => {
+                            serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string()
+                        }
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+                }
             }
-            #[cfg(not(windows))]
-            {
-                serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
-            }
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = args;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
         }
     }
 
@@ -877,27 +933,35 @@ impl MaelstromMcpServer {
         description = "Decode Wizard101 Duel struct via Win32ReadOnlyMemoryReader or SparseMockMemory"
     )]
     async fn w101_decode_duel(&self, Parameters(args): Parameters<W101MemoryDecodeArgs>) -> String {
-        if let Some(bytes) = args.memory_bytes.as_deref() {
-            let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
-            mock.write_bytes(args.base_addr.unwrap_or(args.addr), bytes);
-            match maelstrom_w101::memory_decoders::decode_duel_struct(&mut mock, args.addr, args.expected_duel_id) {
-                Ok(d) => serde_json::json!({ "ok": true, "duel_id": d.duel_id, "round": d.round_number, "phase": format!("{:?}", d.phase), "participants": d.participant_owner_ids.len() }).to_string(),
-                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
-            }
-        } else {
-            #[cfg(windows)]
-            {
-                match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(args.pid.unwrap_or(0))
-                    .and_then(|mut r| maelstrom_w101::memory_decoders::decode_duel_struct(&mut r, args.addr, args.expected_duel_id))
-                {
+        #[cfg(feature = "w101-builtin")]
+        {
+            if let Some(bytes) = args.memory_bytes.as_deref() {
+                let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
+                mock.write_bytes(args.base_addr.unwrap_or(args.addr), bytes);
+                match maelstrom_w101::memory_decoders::decode_duel_struct(&mut mock, args.addr, args.expected_duel_id) {
                     Ok(d) => serde_json::json!({ "ok": true, "duel_id": d.duel_id, "round": d.round_number, "phase": format!("{:?}", d.phase), "participants": d.participant_owner_ids.len() }).to_string(),
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
+            } else {
+                #[cfg(windows)]
+                {
+                    match crate::client_memory::Win32ReadOnlyMemoryReader::open_pid(args.pid.unwrap_or(0))
+                        .and_then(|mut r| maelstrom_w101::memory_decoders::decode_duel_struct(&mut r, args.addr, args.expected_duel_id))
+                    {
+                        Ok(d) => serde_json::json!({ "ok": true, "duel_id": d.duel_id, "round": d.round_number, "phase": format!("{:?}", d.phase), "participants": d.participant_owner_ids.len() }).to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
+                }
             }
-            #[cfg(not(windows))]
-            {
-                serde_json::json!({ "ok": false, "error": "rpm-windows-only" }).to_string()
-            }
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = args;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled" }).to_string()
         }
     }
 
@@ -1462,6 +1526,7 @@ impl MaelstromMcpServer {
         }
     }
 
+    #[cfg(feature = "w101-builtin")]
     pub fn encode_deck_sync(&self, def: DeckDefinition) -> String {
         if let Err(denied) = self.authorize_tool("encode_deck") {
             return denied;
@@ -1472,6 +1537,7 @@ impl MaelstromMcpServer {
         }
     }
 
+    #[cfg(feature = "w101-builtin")]
     pub fn decode_deck_sync(&self, encoded: &str) -> String {
         match DeckEncoder::decode(encoded) {
             Ok(def) => serde_json::json!({
@@ -1516,15 +1582,23 @@ impl MaelstromMcpServer {
         if let Err(denied) = self.authorize_tool("plan_garden_circle") {
             return denied;
         }
-        use maelstrom_w101::garden_circle_builder::{
-            build_garden_circle_plan, GardenCirclePlanRequest,
-        };
-        match serde_json::from_str::<GardenCirclePlanRequest>(request_json) {
-            Ok(req) => {
-                let plan = build_garden_circle_plan(&req);
-                serde_json::json!({ "ok": true, "plan": plan }).to_string()
+        #[cfg(feature = "w101-builtin")]
+        {
+            use maelstrom_w101::garden_circle_builder::{
+                build_garden_circle_plan, GardenCirclePlanRequest,
+            };
+            match serde_json::from_str::<GardenCirclePlanRequest>(request_json) {
+                Ok(req) => {
+                    let plan = build_garden_circle_plan(&req);
+                    serde_json::json!({ "ok": true, "plan": plan }).to_string()
+                }
+                Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
             }
-            Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = request_json;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled; use validate_build_spec" }).to_string()
         }
     }
 
@@ -1532,15 +1606,23 @@ impl MaelstromMcpServer {
         if let Err(denied) = self.authorize_tool("plan_daily_circuit") {
             return denied;
         }
-        use maelstrom_w101::daily_circuit_orchestrator::{
-            DailyCircuitOrchestrator, DailyCircuitRequest,
-        };
-        match serde_json::from_str::<DailyCircuitRequest>(request_json) {
-            Ok(req) => {
-                let plan = DailyCircuitOrchestrator::plan(&req);
-                serde_json::json!({ "ok": true, "plan": plan }).to_string()
+        #[cfg(feature = "w101-builtin")]
+        {
+            use maelstrom_w101::daily_circuit_orchestrator::{
+                DailyCircuitOrchestrator, DailyCircuitRequest,
+            };
+            match serde_json::from_str::<DailyCircuitRequest>(request_json) {
+                Ok(req) => {
+                    let plan = DailyCircuitOrchestrator::plan(&req);
+                    serde_json::json!({ "ok": true, "plan": plan }).to_string()
+                }
+                Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
             }
-            Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = request_json;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled; use evaluate_portfolio_schedule" }).to_string()
         }
     }
 
@@ -1548,34 +1630,42 @@ impl MaelstromMcpServer {
         if let Err(denied) = self.authorize_tool("evaluate_combat_turn") {
             return denied;
         }
-        use maelstrom_w101::combat_turn_evaluator::{
-            CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState, MagicSchool,
-            SpellCardType,
-        };
-        let school = match args.school.to_ascii_lowercase().as_str() {
-            "fire" => MagicSchool::Fire,
-            "ice" => MagicSchool::Ice,
-            "storm" => MagicSchool::Storm,
-            "myth" => MagicSchool::Myth,
-            "life" => MagicSchool::Life,
-            "death" => MagicSchool::Death,
-            _ => MagicSchool::Balance,
-        };
-        let eval = CombatTurnEvaluator::new(school, 1.0);
-        let pips = CombatPips::new(args.pips, 0, 0);
-        let mut card = CombatCardCandidate::new(
-            0,
-            args.card_name.clone(),
-            school,
-            args.card_pip_cost,
-            SpellCardType::DamageSingle,
-        );
-        card.base_damage = args.card_base_damage as f64;
-        let mut player = CombatantState::new(0, "Wizard", school, args.player_hp as f64);
-        player.max_health = args.player_max_hp.max(1) as f64;
-        let enemy = CombatantState::new(1, "Enemy", school, args.enemy_hp as f64);
-        let decision = eval.evaluate_turn(&pips, &[card], &player, &[enemy]);
-        serde_json::json!({ "ok": true, "decision": format!("{decision:?}") }).to_string()
+        #[cfg(feature = "w101-builtin")]
+        {
+            use maelstrom_w101::combat_turn_evaluator::{
+                CombatCardCandidate, CombatPips, CombatTurnEvaluator, CombatantState, MagicSchool,
+                SpellCardType,
+            };
+            let school = match args.school.to_ascii_lowercase().as_str() {
+                "fire" => MagicSchool::Fire,
+                "ice" => MagicSchool::Ice,
+                "storm" => MagicSchool::Storm,
+                "myth" => MagicSchool::Myth,
+                "life" => MagicSchool::Life,
+                "death" => MagicSchool::Death,
+                _ => MagicSchool::Balance,
+            };
+            let eval = CombatTurnEvaluator::new(school, 1.0);
+            let pips = CombatPips::new(args.pips, 0, 0);
+            let mut card = CombatCardCandidate::new(
+                0,
+                args.card_name.clone(),
+                school,
+                args.card_pip_cost,
+                SpellCardType::DamageSingle,
+            );
+            card.base_damage = args.card_base_damage as f64;
+            let mut player = CombatantState::new(0, "Wizard", school, args.player_hp as f64);
+            player.max_health = args.player_max_hp.max(1) as f64;
+            let enemy = CombatantState::new(1, "Enemy", school, args.enemy_hp as f64);
+            let decision = eval.evaluate_turn(&pips, &[card], &player, &[enemy]);
+            serde_json::json!({ "ok": true, "decision": format!("{decision:?}") }).to_string()
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = args;
+            serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled; use mpck_invoke_wasm" }).to_string()
+        }
     }
 
     pub fn query_knowledge_db_sync(
@@ -2384,17 +2474,20 @@ mod tests {
         let dry_receipt = server.leaf_dry_run_sync("minecraft", "MoveForward");
         assert!(dry_receipt.contains("rejected"));
 
-        let combat_res = server.evaluate_combat_turn_sync(&EvaluateCombatTurnArgs {
-            pips: 4,
-            school: "fire".into(),
-            player_hp: 2000,
-            player_max_hp: 2500,
-            enemy_hp: 500,
-            card_name: "Meteor Strike".into(),
-            card_pip_cost: 4,
-            card_base_damage: 345,
-        });
-        assert!(combat_res.contains("\"ok\":true"));
+        #[cfg(feature = "w101-builtin")]
+        {
+            let combat_res = server.evaluate_combat_turn_sync(&EvaluateCombatTurnArgs {
+                pips: 4,
+                school: "fire".into(),
+                player_hp: 2000,
+                player_max_hp: 2500,
+                enemy_hp: 500,
+                card_name: "Meteor Strike".into(),
+                card_pip_cost: 4,
+                card_base_damage: 345,
+            });
+            assert!(combat_res.contains("\"ok\":true"));
+        }
         assert_eq!(server.discover_workspaces(), vec!["minecraft"]);
         assert!(server
             .inspect_workspace_sync("minecraft")
@@ -2403,17 +2496,20 @@ mod tests {
             .query_replay_index_sync("minecraft", Some("H1_snag"))
             .contains("ep_42"));
 
-        let mut normal = std::collections::HashMap::new();
-        normal.insert("Meteor Strike".to_string(), 3);
-        let enc_json = server.encode_deck_sync(DeckDefinition {
-            normal,
-            tc: Default::default(),
-            item: Default::default(),
-        });
-        assert!(enc_json.contains("\"ok\":true"));
-        let enc_val: serde_json::Value = serde_json::from_str(&enc_json).unwrap();
-        let dec_json = server.decode_deck_sync(enc_val["encoded"].as_str().unwrap());
-        assert!(dec_json.contains("Meteor Strike"));
+        #[cfg(feature = "w101-builtin")]
+        {
+            let mut normal = std::collections::HashMap::new();
+            normal.insert("Meteor Strike".to_string(), 3);
+            let enc_json = server.encode_deck_sync(DeckDefinition {
+                normal,
+                tc: Default::default(),
+                item: Default::default(),
+            });
+            assert!(enc_json.contains("\"ok\":true"));
+            let enc_val: serde_json::Value = serde_json::from_str(&enc_json).unwrap();
+            let dec_json = server.decode_deck_sync(enc_val["encoded"].as_str().unwrap());
+            assert!(dec_json.contains("Meteor Strike"));
+        }
 
         let valid_wat = r#"(module (func (export "evaluate_tick") (param i32) (result i32) local.get 0 i32.const 7 i32.add))"#;
         let ok_res = server.probe_wasm_adapter_sync(valid_wat, 35, 10_000);

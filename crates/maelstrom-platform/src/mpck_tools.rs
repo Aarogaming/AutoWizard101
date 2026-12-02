@@ -854,6 +854,7 @@ pub fn mpck_inspect_routines_file(path: &Path) -> Result<MpckRoutinesBlock, Stri
 
 /// Exports canonical `combat_knowledge.json` and `world_topology.json` tables from the Rust
 /// `maelstrom-w101` default packs into `w101_dir` (Stage 2b of `maelstrom-w101` extraction).
+#[cfg(feature = "w101-builtin")]
 pub fn export_w101_default_domain_tables(w101_dir: &Path) -> Result<(usize, usize), String> {
     let combat = maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack::w101_default();
     let combat_json = serde_json::to_string_pretty(&combat)
@@ -1144,27 +1145,31 @@ mod tests {
             .contains_key("world_topology.json"));
 
         // Round-trip parity check: externalized JSON tables must match Rust defaults exactly.
-        let combat_raw =
-            fs::read_to_string(games_dir.join("w101").join("combat_knowledge.json"))
-                .expect("read combat_knowledge.json");
-        let combat_parsed: maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack =
-            serde_json::from_str(&combat_raw).expect("parse combat_knowledge.json");
-        assert_eq!(
-            combat_parsed,
-            maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack::w101_default()
-        );
+        #[cfg(feature = "w101-builtin")]
+        {
+            let combat_raw =
+                fs::read_to_string(games_dir.join("w101").join("combat_knowledge.json"))
+                    .expect("read combat_knowledge.json");
+            let combat_parsed: maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack =
+                serde_json::from_str(&combat_raw).expect("parse combat_knowledge.json");
+            assert_eq!(
+                combat_parsed,
+                maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack::w101_default()
+            );
 
-        let topo_raw = fs::read_to_string(games_dir.join("w101").join("world_topology.json"))
-            .expect("read world_topology.json");
-        let topo_parsed: maelstrom_w101::world_topology_pack::WorldTopologyPack =
-            serde_json::from_str(&topo_raw).expect("parse world_topology.json");
-        assert_eq!(
-            topo_parsed,
-            maelstrom_w101::world_topology_pack::WorldTopologyPack::w101_default()
-        );
+            let topo_raw = fs::read_to_string(games_dir.join("w101").join("world_topology.json"))
+                .expect("read world_topology.json");
+            let topo_parsed: maelstrom_w101::world_topology_pack::WorldTopologyPack =
+                serde_json::from_str(&topo_raw).expect("parse world_topology.json");
+            assert_eq!(
+                topo_parsed,
+                maelstrom_w101::world_topology_pack::WorldTopologyPack::w101_default()
+            );
+        }
     }
 
     #[test]
+    #[cfg(feature = "w101-builtin")]
     #[ignore]
     fn export_w101_domain_tables_to_repo() {
         let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))

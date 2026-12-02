@@ -16,23 +16,30 @@ use std::sync::Arc;
 
 use maelstrom_core::dispatch_supervisor::OperatingMode;
 use maelstrom_core::normalized_interaction::{InteractionViewport, NormalizedInteractionScaler};
+#[cfg(feature = "w101-builtin")]
 use maelstrom_w101::autonomous_game_engine::AutonomousEngineConfig;
+#[cfg(feature = "w101-builtin")]
 use maelstrom_w101::combat_turn_evaluator::{CombatTurnEvaluator, MagicSchool};
 
+#[cfg(feature = "w101-builtin")]
 use maelstrom_platform::cli_session::CliSessionExecutor;
 
+#[cfg(feature = "w101-builtin")]
 use maelstrom_platform::deckbook_overlay::DeckbookOverlayCoordinator;
+#[cfg(feature = "w101-builtin")]
 use maelstrom_platform::focus_supervisor::{
     FocusSupervisor, FocusSupervisorConfig, InvertedSafetyPolicy,
 };
+#[cfg(feature = "w101-builtin")]
 use maelstrom_platform::platform_runner::{
     MockScreenCapturer, MockWindowTracker, PlatformRunnerConfig, PlatformRuntimeRunner,
 };
+#[cfg(feature = "w101-builtin")]
 use maelstrom_platform::safe_input_actuator::{
     FailSafeInputActuator, MockRawBackend, SafeActuatorConfig,
 };
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "w101-builtin"))]
 use maelstrom_platform::{WinScreenCapturer, WinWindowTracker};
 
 fn print_help() {
@@ -807,21 +814,46 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if let Some(position) = args.iter().position(|a| a == "--snapshot-file") {
-        let snapshot = Path::new(
-            args.get(position + 1)
-                .ok_or("Missing argument for --snapshot-file")?,
-        );
-        let host_root = args
-            .iter()
-            .position(|a| a == "--host-root")
-            .and_then(|index| args.get(index + 1))
-            .map(Path::new)
-            .unwrap_or_else(|| snapshot.parent().unwrap_or_else(|| Path::new(".")));
-        let telemetry =
-            maelstrom_platform::host_telemetry::from_snapshot_file(host_root, snapshot)?;
-        println!("host telemetry: {telemetry:?}");
-        return Ok(());
+        #[cfg(feature = "w101-builtin")]
+        {
+            let snapshot = Path::new(
+                args.get(position + 1)
+                    .ok_or("Missing argument for --snapshot-file")?,
+            );
+            let host_root = args
+                .iter()
+                .position(|a| a == "--host-root")
+                .and_then(|index| args.get(index + 1))
+                .map(Path::new)
+                .unwrap_or_else(|| snapshot.parent().unwrap_or_else(|| Path::new(".")));
+            let telemetry =
+                maelstrom_platform::host_telemetry::from_snapshot_file(host_root, snapshot)?;
+            println!("host telemetry: {telemetry:?}");
+            return Ok(());
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            let _ = position;
+            return Err("--snapshot-file requires `--features w101-builtin`".into());
+        }
     }
+
+    #[cfg(not(feature = "w101-builtin"))]
+    {
+        let _ = (
+            args,
+            OperatingMode::Normal,
+            InteractionViewport::new(1, 1),
+            NormalizedInteractionScaler::new(InteractionViewport::new(1, 1)),
+        );
+        Err("Legacy built-in W101 runner flags require `--features w101-builtin`; use --serve-pipe, --serve-mcp, --onboard, or --mpck in pure game-neutral mode.".into())
+    }
+    #[cfg(feature = "w101-builtin")]
+    run_legacy_w101_cli(args)
+}
+
+#[cfg(feature = "w101-builtin")]
+fn run_legacy_w101_cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
 
     let mut target_title = "WizardGraphicalClient".to_string();
     let mut mode = OperatingMode::Normal;
@@ -1060,6 +1092,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
+#[cfg(feature = "w101-builtin")]
 fn run_runner_session(
     runner: &mut PlatformRuntimeRunner,
     repl_mode: bool,
@@ -1172,6 +1205,7 @@ fn run_runner_session(
     Ok(())
 }
 
+#[cfg(feature = "w101-builtin")]
 fn run_interactive_repl(
     runner: &mut PlatformRuntimeRunner,
 ) -> Result<(), Box<dyn std::error::Error>> {

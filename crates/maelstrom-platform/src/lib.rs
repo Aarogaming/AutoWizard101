@@ -11,10 +11,12 @@ pub mod adapter_sensors;
 pub mod audit_chain;
 pub mod calibration;
 pub mod cli_dispatcher;
+#[cfg(feature = "w101-builtin")]
 pub mod cli_session;
 pub mod client_memory;
 pub mod client_preflight;
 pub mod client_probe;
+#[cfg(feature = "w101-builtin")]
 pub mod combat_fusion;
 pub mod data_server;
 pub mod deck_pipe_server;
@@ -22,6 +24,7 @@ pub mod deckbook_overlay;
 pub mod desktop_uia;
 pub mod focus_supervisor;
 pub mod hardware_probe;
+#[cfg(feature = "w101-builtin")]
 pub mod host_telemetry;
 pub mod input_lease;
 pub mod keybind_import;
@@ -34,6 +37,7 @@ pub mod onboard_attach;
 pub mod operation_scheduler;
 pub mod overlay_renderer;
 pub mod overlay_window;
+#[cfg(feature = "w101-builtin")]
 pub mod platform_runner;
 pub mod replay_index;
 pub mod rust_installer;
@@ -66,6 +70,7 @@ pub use overlay_renderer::{
 #[cfg(windows)]
 pub use overlay_window::Win32LayeredWindow;
 pub use overlay_window::{DeckbookOverlayManager, MockOverlayWindow, OverlayWindowBackend};
+#[cfg(feature = "w101-builtin")]
 pub use platform_runner::{
     MockScreenCapturer, MockWindowTracker, PlatformCycleReport, PlatformRunnerConfig,
     PlatformRuntimeRunner,

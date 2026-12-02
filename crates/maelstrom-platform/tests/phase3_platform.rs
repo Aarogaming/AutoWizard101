@@ -57,6 +57,7 @@ fn test_input_actuator_placeholder() {
 }
 
 #[test]
+#[cfg(feature = "w101-builtin")]
 fn test_runner_cli_dry_run_execution() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_maelstrom-runner"))
         .arg("--dry-run")
@@ -74,6 +75,7 @@ fn test_runner_cli_dry_run_execution() {
 }
 
 #[test]
+#[cfg(feature = "w101-builtin")]
 fn test_runner_cli_overlay_flag() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_maelstrom-runner"))
         .arg("--dry-run")
@@ -90,6 +92,7 @@ fn test_runner_cli_overlay_flag() {
 }
 
 #[test]
+#[cfg(feature = "w101-builtin")]
 fn test_runner_cli_status() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_maelstrom-runner"))
         .arg("--status")

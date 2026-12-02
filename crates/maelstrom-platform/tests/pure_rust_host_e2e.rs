@@ -68,14 +68,17 @@ fn pure_rust_host_and_installer_end_to_end() {
     );
     assert!(seq.contains(r#""ok":true"#) && seq.contains("simulated"));
 
-    let fish = host.handle_command(
-        r#"{"command":"w101-fishing-step","current_energy":50,"max_energy":100,"verified":true}"#,
-        1005,
-    );
-    assert!(fish.contains(r#""ok":true"#));
+    #[cfg(feature = "w101-builtin")]
+    {
+        let fish = host.handle_command(
+            r#"{"command":"w101-fishing-step","current_energy":50,"max_energy":100,"verified":true}"#,
+            1005,
+        );
+        assert!(fish.contains(r#""ok":true"#));
 
-    let garden = host.handle_command(r#"{"command":"w101-gardening-status"}"#, 1006);
-    assert!(garden.contains(r#""ok":true"#) && garden.contains("min_energy_reserve"));
+        let garden = host.handle_command(r#"{"command":"w101-gardening-status"}"#, 1006);
+        assert!(garden.contains(r#""ok":true"#) && garden.contains("min_energy_reserve"));
+    }
 
     assert!(host
         .handle_command(r#"{"command":"lease-release"}"#, 1007)

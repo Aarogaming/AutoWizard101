@@ -18,11 +18,15 @@ use maelstrom_core::data_service::{
     ResourcesDomainState,
 };
 use maelstrom_core::maelstrom_vm::{
-    AvailableDataManifest, ClientMemorySample, MapRouter, MemoryBlockDescriptor, MemoryMapRegistry,
+    AvailableDataManifest, ClientMemorySample, MapRouter, MemoryMapRegistry,
     MemoryValidationReport, RecoveryMonitor, RecoveryPhase, WrapperCyclePhase,
 };
+#[cfg(feature = "w101-builtin")]
+use maelstrom_core::maelstrom_vm::MemoryBlockDescriptor;
 use maelstrom_reflex::CaptureServiceStats;
+#[cfg(feature = "w101-builtin")]
 use maelstrom_w101::combat_knowledge_pack::CombatKnowledgePack;
+#[cfg(feature = "w101-builtin")]
 use maelstrom_w101::world_topology_pack::WorldTopologyPack;
 use serde::{Deserialize, Serialize};
 
@@ -93,7 +97,14 @@ pub struct MaelstromDataServer {
 
 impl Default for MaelstromDataServer {
     fn default() -> Self {
-        Self::new_w101_default("")
+        #[cfg(feature = "w101-builtin")]
+        {
+            Self::new_w101_default("")
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            Self::new("")
+        }
     }
 }
 
@@ -114,6 +125,7 @@ impl MaelstromDataServer {
 
     /// Creates a Maelstrom server pre-seeded with Wizard101 canonical memory/deducible
     /// descriptors so every fresh run can immediately verify shifts and defragment dead slots.
+    #[cfg(feature = "w101-builtin")]
     pub fn new_w101_default(expected_build_hash: impl Into<String>) -> Self {
         let build = expected_build_hash.into();
         let mut srv = Self::new(build.clone());
@@ -526,7 +538,7 @@ impl Drop for LoopbackBroadcastServer {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "w101-builtin"))]
 mod tests {
     use super::*;
 
