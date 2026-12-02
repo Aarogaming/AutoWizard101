@@ -288,6 +288,31 @@ impl RustJobDeckHost {
         })
     }
 
+    fn switch_target(&mut self, hwnd: Option<u64>) {
+        if hwnd.is_some() && self.connected_hwnd == hwnd {
+            return;
+        }
+        if self.connected_hwnd.is_some() || hwnd.is_none() {
+            self.lease = None;
+        }
+        #[cfg(windows)]
+        {
+            self.wgc_capturer = None;
+            self.audio_pump = None;
+        }
+        self.audio_loopback_pid = None;
+        self.audio_ring = std::sync::Arc::new(std::sync::Mutex::new(
+            crate::wasapi_loopback::ProcessAudioRing::new(16_000, 4096),
+        ));
+        self.preflight_owner = self.preflight_owner.filter(|(h, _)| Some(*h) == hwnd);
+        self.active_onboard = None;
+        self.diff_lineage.clear_observations();
+        self.target_tracker = Default::default();
+        self.aer_tracker = Default::default();
+        self.foveated_sensors = Default::default();
+        self.connected_hwnd = hwnd;
+    }
+
     pub fn is_stopped(&self) -> bool {
         self.stopped
     }
@@ -399,18 +424,11 @@ impl RustJobDeckHost {
                 if hwnd == 0 {
                     return serde_json::json!({ "ok": false, "error": "invalid-hwnd" }).to_string();
                 }
-                self.connected_hwnd = Some(hwnd);
+                self.switch_target(Some(hwnd));
                 serde_json::json!({ "ok": true, "connected_hwnd": hwnd }).to_string()
             }
             "disconnect" => {
-                self.connected_hwnd = None;
-                self.preflight_owner = None;
-                self.lease = None;
-                #[cfg(windows)]
-                {
-                    self.wgc_capturer = None;
-                    self.audio_pump = None;
-                }
+                self.switch_target(None);
                 serde_json::json!({ "ok": true, "connected_hwnd": null }).to_string()
             }
             "pause" => {
@@ -1502,6 +1520,17 @@ impl RustJobDeckHost {
                     .or(self.connected_hwnd)
                     .unwrap_or(0);
                 let controls = crate::desktop_uia::inspect_child_controls(hwnd, 64);
+                if let Some(label) = parsed.get("label").and_then(|v| v.as_str()) {
+                    let matches: Vec<_> = controls.iter()
+                        .filter(|c| c.visible && c.text == label)
+                        .map(|c| {
+                            let b = c.screen_bounds;
+                            serde_json::json!({"handle": c.handle, "class": c.class_name,
+                                "enabled": c.enabled, "screen_bounds": [b.left, b.top, b.right, b.bottom]})
+                        })
+                        .collect();
+                    return serde_json::json!({"ok": true, "hwnd": hwnd, "matches": matches}).to_string();
+                }
                 serde_json::json!({ "ok": true, "count": controls.len() }).to_string()
             }
             "preflight-exe" => {
@@ -1611,7 +1640,7 @@ impl RustJobDeckHost {
                 );
                 if report.disposition != OnboardTerminalDisposition::HardBlock {
                     self.selected_workspace = Some(pkt.slug.clone());
-                    self.connected_hwnd = report.resolved_hwnd;
+                    self.switch_target(report.resolved_hwnd);
                     #[cfg(windows)]
                     if parsed.get("open_wgc").and_then(|v| v.as_bool()).unwrap_or(false) {
                         if let Some(hwnd) = report.resolved_hwnd {
@@ -3555,6 +3584,60 @@ pub fn route_deck_command(request_json: &str) -> String {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[cfg(windows)]
+    #[test]
+    fn switch_disposable_windows_reacquires_scaled_continue_and_clears_facts() {
+        use serde_json::{json, Value};
+        use windows::core::w;
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::UI::WindowsAndMessaging::*;
+
+        struct Fixture(HWND, HWND);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                unsafe { DestroyWindow(self.0).unwrap() };
+            }
+        }
+        fn fixture(x: i32, width: i32) -> Fixture {
+            unsafe {
+                let parent = CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), w!("Fixture"),
+                    WS_POPUP | WS_VISIBLE, x, 10, 320, 180, None, None, None, None).unwrap();
+                let child = CreateWindowExW(Default::default(), w!("BUTTON"), w!("Continue"),
+                    WS_CHILD | WS_VISIBLE, width / 2, width / 4, width, width / 3,
+                    Some(parent), None, None, None).unwrap();
+                Fixture(parent, child)
+            }
+        }
+        let a = fixture(10, 90);
+        let b = fixture(350, 135);
+        let root = tempfile::tempdir().unwrap();
+        let mut host = RustJobDeckHost::open(root.path(), None, None, 0).unwrap();
+        let mut call = |req: Value| -> Value {
+            serde_json::from_str(&host.handle_command(&req.to_string(), 1)).unwrap()
+        };
+        for fixture in [&a, &b, &a] {
+            let hwnd = fixture.0.0 as usize as u64;
+            assert_eq!(call(json!({"command":"connect","hwnd":hwnd}))["ok"], true);
+            let inspect = call(json!({"command":"ui-inspect","label":"Continue"}));
+            let found = inspect["matches"].as_array().unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0]["handle"], fixture.1.0 as usize as u64);
+            let mut rect = RECT::default();
+            unsafe { GetWindowRect(fixture.1, &mut rect).unwrap() };
+            assert_eq!(found[0]["screen_bounds"], json!([rect.left, rect.top, rect.right, rect.bottom]));
+            let lineage = json!({"command":"differential-lineage-eval","trace_rule_id":"ready"});
+            let fresh = call(lineage.clone());
+            assert_eq!(fresh["delta_log_len"], 0);
+            assert!(fresh["attribution"].is_null());
+            let seeded = call(json!({"command":"differential-lineage-eval",
+                "register_rules":[{"rule_id":"ready","fact_key":"button","min_q16":1,"max_q16":65536}],
+                "upsert_facts":[{"observation_id":"visible","fact_key":"button","value_q16":65536}]}));
+            assert_eq!(seeded["delta_log_len"], 1);
+            assert_eq!(call(json!({"command":"connect","hwnd":hwnd}))["ok"], true);
+            assert!(call(lineage)["attribution"].is_object());
+        }
+    }
 
     #[test]
     fn preflight_rejects_invalid_window_with_or_without_explicit_fingerprint() {

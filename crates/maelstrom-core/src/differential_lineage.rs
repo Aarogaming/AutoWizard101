@@ -128,6 +128,14 @@ impl Default for DifferentialFactView {
 }
 
 impl DifferentialFactView {
+    /// Discard observations and decisions from the previous target, retaining configured rules.
+    pub fn clear_observations(&mut self) {
+        self.current_facts_q16.clear();
+        self.rule_states.clear();
+        self.delta_log.clear();
+        self.flip_history.clear();
+    }
+
     /// Creates an empty [`DifferentialFactView`] retaining up to `max_delta_capacity` tuples.
     #[must_use]
     pub fn new(max_delta_capacity: usize) -> Self {

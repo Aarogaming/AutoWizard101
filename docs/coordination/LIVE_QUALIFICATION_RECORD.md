@@ -75,3 +75,11 @@ These 89 passing cases used existing binaries. They count separately from Window
 Append a dated row with a stable test ID, adapter and environment, build or binary hash, success condition, action performed, observed outcome, input ownership or assistance, verdict, and receipt. Link a retest to the earlier attempt. Split gameplay, cleanup and reward outcomes whenever they have different evidence. Preserve blocked attempts and identify the environment where a retry succeeded.
 
 The [live playbook](LIVE_QUALIFICATION_PLAYBOOK.md) describes procedures. This record indexes the December 2 qualification batch and selected earlier receipts. Additional historical runs can be appended as their receipts are reconciled.
+
+## WIN-SWITCH-01 - 2026-12-02 - Rust desktop target switching - PASS
+
+Two simultaneous disposable Win32 windows each exposed a native Continue button. The fixture changed its logical width from 90 to 135 units (150%), height from 30 to 45 and location. On A -> B -> A, the normal Rust host connect and label inspection commands returned exactly the current child handle and its independently queried screen bounds. Switching cleared differential facts and flip attribution. Reconnecting to the same target preserved attribution. No clicks or game attachment. This covers native control discovery and application UI scaling. Pixel-only recognition and per-monitor DPI transitions remain open.
+
+Reproduce with `cargo test -p maelstrom-platform --lib switch_disposable_windows`. One Windows test passed in 0.05 s against the working tree based on `0408bdf3`.
+
+Suite receipt: 220 core, 95 platform and 59 reflex library tests passed with the offline locked build. The first broad run exposed lease loss on initial connect; the retest preserves lease acquisition before first attachment and clears the lease on replacement.
