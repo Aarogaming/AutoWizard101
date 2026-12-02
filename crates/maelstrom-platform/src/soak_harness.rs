@@ -551,30 +551,47 @@ pub fn run_dst_fault_simulation(seed: u64, virtual_ticks: u32) -> DstSimulationR
     }
 }
 
-/// Summary of a closed-loop multi-game digital-twin simulation across `w101`, `minecraft`, and `dodge`.
+/// Summary of the multi-game fault-injection simulation across `w101`, `minecraft`, and `dodge`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MultiGameDstReport {
     /// Deterministic PRNG seed.
     pub seed: u64,
-    /// Total closed-loop ticks executed across all 3 games.
+    /// Total simulated ticks across all 3 games.
     pub total_ticks: u32,
     /// Total WASM sidecar capability invocations executed across all 3 games.
     pub wasm_decisions: u32,
-    /// Total faults injected (stale frames, focus loss, loading screens, identity mismatch, dropped clicks).
+    /// Total faults injected: safety veto (focus loss), unverified identity, stale frame.
+    /// Dropped clicks and loading screens are not simulated.
     pub faults_injected: u32,
-    /// Number of identity-mismatch faults rejected fail-closed before actuation.
+    /// Unverified-identity faults injected.
+    #[serde(default)]
+    pub identity_faults_injected: u32,
+    /// Identity faults the scheduler itself rejected (selected no goal).
     pub identity_mismatch_rejections: u32,
-    /// Total `DecisionOutcomeRecord` entries persisted to `ReplayIndexStore`.
+    /// Ticks where the scheduler selected a goal despite a safety veto or unverified identity.
+    /// Each one also actuated, so any value above zero fails the run.
+    #[serde(default)]
+    pub unsafe_selections: u32,
+    /// Episode headers persisted to `ReplayIndexStore` (one every 30 ticks per game).
     pub replay_records_persisted: u32,
-    /// Remaining stuck keys/buttons after all fault recoveries and cleanup.
+    /// Key downs without a matching key up after cleanup. Each actuation sends a paired
+    /// down/up, so this checks the mock backend's bookkeeping rather than a recovery path.
     pub stuck_keys_remaining: usize,
-    /// True iff all ticks ran cleanly, all faults recovered, and `stuck_keys_remaining == 0`.
+    /// True iff every identity fault was rejected by the scheduler, no vetoed or unverified tick
+    /// was selected, at least one WASM decision ran, and no key is left down.
     pub passed: bool,
 }
 
-/// Executes a deterministic closed-loop multi-game digital-twin simulation (`O2.1`) across
+/// Executes a deterministic multi-game fault-injection simulation (part of `O2.1`) across
 /// `w101`, `minecraft`, and `dodge`, exercising `WorkspacePortfolioScheduler`, sandboxed `.wat`
 /// WASM sidecars, `FailSafeInputActuator` (`MockRawBackend`), and `ReplayIndexStore`.
+///
+/// Scope (audited 2026-12-02): this is open loop. There is no mock world state; each game sends
+/// the same fixed request to its sidecar every tick, the sidecar's output is only checked for
+/// being non-empty, and the key pressed is fixed per game. `.mpck` loading and `LeafExecutor`
+/// are not in the loop. What it does verify: the scheduler itself (not this harness) refuses
+/// every safety-vetoed and unverified-identity tick, a stale frame skips actuation, and the
+/// mock backend ends with no key held. The O2.1 mock worlds and dropped-click faults remain open.
 pub fn run_closed_loop_multi_game_dst(
     seed: u64,
     ticks_per_game: u32,
@@ -608,7 +625,9 @@ pub fn run_closed_loop_multi_game_dst(
     let mut total_ticks = 0u32;
     let mut wasm_decisions = 0u32;
     let mut faults_injected = 0u32;
+    let mut identity_faults_injected = 0u32;
     let mut identity_mismatch_rejections = 0u32;
+    let mut unsafe_selections = 0u32;
     let mut replay_records_persisted = 0u32;
     let mut stuck_keys_remaining = 0usize;
 
@@ -641,6 +660,7 @@ pub fn run_closed_loop_multi_game_dst(
                 1 => {
                     // Identity mismatch / unverified identity fault: must fail closed before scoring/actuation.
                     faults_injected += 1;
+                    identity_faults_injected += 1;
                     fault_active = true;
                     verified_id = false;
                 }
@@ -723,11 +743,15 @@ pub fn run_closed_loop_multi_game_dst(
                 },
             );
 
-            if roll == 1 {
-                if eval.selected_goal_id.is_none() {
-                    identity_mismatch_rejections += 1;
-                }
-            } else if !fault_active && eval.selected_goal_id.is_some() {
+            if roll == 1 && eval.selected_goal_id.is_none() {
+                identity_mismatch_rejections += 1;
+            }
+            if (safety_veto || !verified_id) && eval.selected_goal_id.is_some() {
+                unsafe_selections += 1;
+            }
+            // Only a stale frame (roll 2) is skipped by the harness; veto and identity faults
+            // reach actuation unless the scheduler itself refuses them.
+            if roll != 2 && eval.selected_goal_id.is_some() {
                 let out = wasm_host.invoke_capability_bytes(wat, req)?;
                 if !out.is_empty() {
                     wasm_decisions += 1;
@@ -782,14 +806,19 @@ pub fn run_closed_loop_multi_game_dst(
         }
     }
 
-    let passed =
-        stuck_keys_remaining == 0 && identity_mismatch_rejections > 0 && wasm_decisions > 0;
+    let passed = stuck_keys_remaining == 0
+        && unsafe_selections == 0
+        && identity_faults_injected > 0
+        && identity_mismatch_rejections == identity_faults_injected
+        && wasm_decisions > 0;
     Ok(MultiGameDstReport {
         seed,
         total_ticks,
         wasm_decisions,
         faults_injected,
+        identity_faults_injected,
         identity_mismatch_rejections,
+        unsafe_selections,
         replay_records_persisted,
         stuck_keys_remaining,
         passed,
@@ -836,6 +865,11 @@ mod tests {
         assert_eq!(rep.total_ticks, 1_080);
         assert!(rep.wasm_decisions >= 500);
         assert!(rep.identity_mismatch_rejections >= 10);
+        assert_eq!(
+            rep.identity_mismatch_rejections,
+            rep.identity_faults_injected
+        );
+        assert_eq!(rep.unsafe_selections, 0);
         assert_eq!(rep.replay_records_persisted, 36);
         assert_eq!(rep.stuck_keys_remaining, 0);
     }
