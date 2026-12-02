@@ -13,5 +13,5 @@ crate-type = ["cdylib", "rlib"]
 maelstrom-core = { path = "../maelstrom-core" }
 maelstrom-w101 = { path = "../maelstrom-w101" }
 maelstrom-reflex = { path = "../maelstrom-reflex" }
-maelstrom-platform = { path = "../maelstrom-platform" }
+maelstrom-platform = { path = "../maelstrom-platform", features = ["w101-builtin"] }
 serde_json = "1.0"

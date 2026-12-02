@@ -276,4 +276,97 @@ mod tests {
             "expected instantiation memory limit error, got: {err}"
         );
     }
+
+    #[test]
+    fn repo_wasm_sidecars_match_reference_rust_decisions_across_all_three_games() {
+        let host = WasmAdapterHost::new(20_000).expect("host");
+        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo root");
+
+        let cases: &[(&str, i32, i32, &[u8], &str)] = &[
+            (
+                "games/w101/sidecars/w101_minigame_adapter.wat",
+                4,
+                1,
+                b"4",
+                "{\"decision\":\"ExitAfterMaxXp\"}",
+            ),
+            (
+                "games/w101/sidecars/w101_minigame_adapter.wat",
+                2,
+                0,
+                b"2",
+                "{\"decision\":\"ContinueWinning\"}",
+            ),
+            (
+                "games/w101/sidecars/w101_gardening_adapter.wat",
+                50,
+                1,
+                b"50",
+                "{\"action\":\"CastGardenAoE\"}",
+            ),
+            (
+                "games/w101/sidecars/w101_combat_scorer.wat",
+                4,
+                1,
+                b"L",
+                "{\"action\":\"CastHeal\"}",
+            ),
+            (
+                "games/w101/sidecars/w101_combat_scorer.wat",
+                4,
+                1,
+                b"5",
+                "{\"action\":\"CastAoe\"}",
+            ),
+            (
+                "games/w101/sidecars/w101_combat_scorer.wat",
+                2,
+                0,
+                b"2",
+                "{\"action\":\"CastBlade\"}",
+            ),
+            (
+                "games/minecraft/sidecars/mc_redstone_adapter.wat",
+                1,
+                1,
+                b"1",
+                "{\"phase\":\"FlushWater\"}",
+            ),
+            (
+                "games/dodge/sidecars/dodge_lane_adapter.wat",
+                -1,
+                1,
+                b"L",
+                "{\"lane\":\"MoveRight\"}",
+            ),
+            (
+                "games/dodge/sidecars/dodge_lane_adapter.wat",
+                1,
+                -1,
+                b"R",
+                "{\"lane\":\"MoveLeft\"}",
+            ),
+        ];
+
+        for (rel_path, tick_arg, expected_tick, invoke_req, expected_json) in cases {
+            let wat = std::fs::read(repo_root.join(rel_path)).expect("read sidecar wat");
+            assert_eq!(
+                host.run_evaluate_tick(&wat, *tick_arg).expect("eval tick"),
+                *expected_tick,
+                "tick parity failed for {rel_path}"
+            );
+            let out = host
+                .invoke_capability_bytes(&wat, invoke_req)
+                .expect("invoke bytes");
+            assert_eq!(
+                std::str::from_utf8(&out).expect("utf8"),
+                *expected_json,
+                "invoke parity failed for {rel_path}"
+            );
+        }
+    }
 }

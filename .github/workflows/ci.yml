@@ -92,14 +92,14 @@ jobs:
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain || rustup toolchain install
 
-      - name: Rust tests
+      - name: Rust tests (game-neutral default)
         run: cargo test --workspace --locked
 
-      - name: Rust game-neutral core host isolation tests (--no-default-features)
+      - name: Rust optional legacy W101 feature tests (--features w101-builtin)
         run: |
-          cargo test -p maelstrom-platform --no-default-features --locked --lib
-          cargo test -p maelstrom-platform --no-default-features --locked --test pure_rust_host_e2e
-          cargo check -p maelstrom-platform --bin maelstrom-runner --no-default-features --locked
+          cargo test -p maelstrom-platform --features w101-builtin --locked --lib
+          cargo test -p maelstrom-platform --features w101-builtin --locked --test pure_rust_host_e2e
+          cargo check -p maelstrom-platform --bin maelstrom-runner --features w101-builtin --locked
 
       - name: Supply-chain license & advisory check (deny.toml)
         uses: EmbarkStudios/cargo-deny-action@v2

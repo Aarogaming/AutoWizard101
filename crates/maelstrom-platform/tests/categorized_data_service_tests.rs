@@ -1,10 +1,18 @@
+#[cfg(feature = "w101-builtin")]
 use std::io::{BufRead, BufReader, Write};
+#[cfg(feature = "w101-builtin")]
 use std::net::TcpStream;
+#[cfg(feature = "w101-builtin")]
 use std::sync::{Arc, Mutex};
 
-use maelstrom_core::data_service::{CategorizedDataSnapshot, DataTopic, DataTopicMask};
-use maelstrom_platform::data_server::{LoopbackBroadcastServer, MaelstromDataServer};
+#[cfg(feature = "w101-builtin")]
+use maelstrom_core::data_service::CategorizedDataSnapshot;
+use maelstrom_core::data_service::{DataTopic, DataTopicMask};
+#[cfg(feature = "w101-builtin")]
+use maelstrom_platform::data_server::LoopbackBroadcastServer;
+use maelstrom_platform::data_server::MaelstromDataServer;
 
+#[cfg(feature = "w101-builtin")]
 #[test]
 fn test_w101_default_preseeds_knowledge_and_governance() {
     let srv = MaelstromDataServer::new_w101_default("build-test");
@@ -27,6 +35,7 @@ fn test_w101_default_preseeds_knowledge_and_governance() {
     assert!(!gov.snack_feeding_authorized);
 }
 
+#[cfg(feature = "w101-builtin")]
 #[test]
 fn test_topic_filtered_subscribe_and_publish_domain_json() {
     let mut srv = MaelstromDataServer::new_w101_default("build-test");
@@ -85,6 +94,7 @@ fn test_topic_filtered_subscribe_and_publish_domain_json() {
     assert_eq!(intent.active_quest_zone.as_deref(), Some("COMMONS"));
 }
 
+#[cfg(feature = "w101-builtin")]
 #[test]
 fn test_loopback_server_serves_domains_and_masked_domains() {
     let srv = Arc::new(Mutex::new(MaelstromDataServer::new_w101_default("hash-ok")));
@@ -136,4 +146,29 @@ fn test_loopback_server_serves_domains_and_masked_domains() {
     assert!(snap_intent.resources.is_none());
     assert!(snap_intent.actions.is_none());
     assert!(snap_intent.governance.is_none());
+}
+
+#[test]
+fn test_game_neutral_data_server_publishes_and_subscribes() {
+    let mut srv = MaelstromDataServer::new("build-neutral");
+    let intent_mask = DataTopicMask::from_topic(DataTopic::Intent);
+    let rx = srv.subscribe_topics(intent_mask);
+    let initial = rx.try_recv().expect("initial snapshot");
+    assert_eq!(initial.topic_mask, intent_mask.0);
+
+    let rev = srv
+        .publish_domain_json(
+            DataTopic::Intent as u32,
+            r#"{"active_milestone":"NeutralBuildSpec"}"#,
+        )
+        .expect("publish intent");
+    assert_eq!(rev, 1);
+    let updated = rx.try_recv().expect("updated snapshot");
+    assert_eq!(
+        updated
+            .intent
+            .as_ref()
+            .and_then(|i| i.active_milestone.as_deref()),
+        Some("NeutralBuildSpec")
+    );
 }

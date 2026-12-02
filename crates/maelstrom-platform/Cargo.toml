@@ -7,7 +7,7 @@ edition = "2021"
 profile = "control"
 
 [features]
-default = ["w101-builtin"]
+default = []
 w101-builtin = ["dep:maelstrom-w101", "dep:maelstrom-fallback"]
 
 [dependencies]
