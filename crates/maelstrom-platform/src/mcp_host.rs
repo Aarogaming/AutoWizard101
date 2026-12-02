@@ -364,6 +364,19 @@ pub struct ExportEpisodeTimelineArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ValidateBuildSpecArgs {
+    pub build_spec_json: String,
+    #[serde(default)]
+    pub bound_capabilities_json: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EvaluatePortfolioScheduleArgs {
+    pub candidates_json: String,
+    pub context_json: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct EvaluateTargetTrackingArgs {
     pub samples_json: String,
     pub target_class_id: Option<usize>,
@@ -1147,6 +1160,29 @@ impl MaelstromMcpServer {
         Parameters(args): Parameters<ExportEpisodeTimelineArgs>,
     ) -> String {
         self.export_episode_timeline_sync(&args.workspace_slug, &args.episode_id)
+    }
+
+    #[tool(
+        description = "Validate a declarative PROP-UNIVERSAL-GOAL-01 BuildSpec against bound adapter capabilities fail-closed (Observe)"
+    )]
+    async fn validate_build_spec(
+        &self,
+        Parameters(args): Parameters<ValidateBuildSpecArgs>,
+    ) -> String {
+        self.validate_build_spec_sync(
+            &args.build_spec_json,
+            args.bound_capabilities_json.as_deref(),
+        )
+    }
+
+    #[tool(
+        description = "Evaluate multi-workspace / multi-wizard UniversalGoal candidates with hard safety vetoes and clamped utility scoring (Observe)"
+    )]
+    async fn evaluate_portfolio_schedule(
+        &self,
+        Parameters(args): Parameters<EvaluatePortfolioScheduleArgs>,
+    ) -> String {
+        self.evaluate_portfolio_schedule_sync(&args.candidates_json, &args.context_json)
     }
 
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
@@ -2057,6 +2093,63 @@ impl MaelstromMcpServer {
         }
     }
 
+    pub fn validate_build_spec_sync(
+        &self,
+        build_spec_json: &str,
+        bound_capabilities_json: Option<&str>,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("validate_build_spec") {
+            return denied;
+        }
+        let spec: maelstrom_core::universal_goal::BuildSpec =
+            match serde_json::from_str(build_spec_json) {
+                Ok(s) => s,
+                Err(e) => {
+                    return serde_json::json!({ "ok": false, "error": format!("invalid build_spec_json: {e}") }).to_string();
+                }
+            };
+        let bound: Vec<String> = match bound_capabilities_json {
+            Some(raw) if !raw.trim().is_empty() => match serde_json::from_str(raw) {
+                Ok(v) => v,
+                Err(e) => {
+                    return serde_json::json!({ "ok": false, "error": format!("invalid bound_capabilities_json: {e}") }).to_string();
+                }
+            },
+            _ => Vec::new(),
+        };
+        let report = spec.validate(&bound);
+        serde_json::json!({ "ok": report.ok, "report": report }).to_string()
+    }
+
+    pub fn evaluate_portfolio_schedule_sync(
+        &self,
+        candidates_json: &str,
+        context_json: &str,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("evaluate_portfolio_schedule") {
+            return denied;
+        }
+        let candidates: Vec<maelstrom_core::universal_goal::PortfolioCandidate> =
+            match serde_json::from_str(candidates_json) {
+                Ok(c) => c,
+                Err(e) => {
+                    return serde_json::json!({ "ok": false, "error": format!("invalid candidates_json: {e}") }).to_string();
+                }
+            };
+        let ctx: maelstrom_core::universal_goal::PortfolioEvalContext =
+            match serde_json::from_str(context_json) {
+                Ok(c) => c,
+                Err(e) => {
+                    return serde_json::json!({ "ok": false, "error": format!("invalid context_json: {e}") }).to_string();
+                }
+            };
+        let eval = maelstrom_core::universal_goal::WorkspacePortfolioScheduler::evaluate(
+            &candidates,
+            &ctx,
+        );
+        serde_json::json!({ "ok": true, "evaluation": eval }).to_string()
+    }
+
     pub fn evaluate_target_tracking_replay_sync(
         &self,
         samples_json: &str,
@@ -2182,7 +2275,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 53);
+        assert_eq!(server.tool_router.list_all().len(), 55);
 
         let trk_resp = server.evaluate_target_tracking_replay_sync(
             r#"[{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.22,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.20,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.24,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.22,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.26,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.24,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.25}]}]"#,
@@ -2303,13 +2396,13 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 53);
+        assert_eq!(catalog.len(), 55);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            32
+            34
         );
         assert_eq!(
             catalog

@@ -190,3 +190,133 @@ fn pre_live_qualification_full_offline_chain_passes_end_to_end() {
     assert!(tl.contains("/evidence/chain"));
     assert!(tl.contains("/shadow/disagreement"));
 }
+
+#[test]
+fn universal_goal_build_spec_and_portfolio_eval_work_over_pipe_and_observe_mcp() {
+    use maelstrom_core::universal_goal::{
+        BuildPhase, BuildSpec, CapabilityStep, CapabilityVerb, EvidenceGate, ExactIdentityRef,
+        GoalBudget, GoalConstraints, GoalScope, MaterialRequirement, PortfolioCandidate,
+        PortfolioEvalContext, UniversalGoal, BUILD_SPEC_SCHEMA_VERSION,
+    };
+    use maelstrom_platform::mcp_host::{MaelstromMcpServer, McpToolPrivilege};
+
+    let tmp = std::env::temp_dir().join("maelstrom_universal_goal_e2e");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let mut host = RustJobDeckHost::open(&tmp, None, None, 2_000).expect("open host");
+    let spec = BuildSpec {
+        spec_id: "mc.wheat_farm.v1".into(),
+        schema_version: BUILD_SPEC_SCHEMA_VERSION,
+        workspace_id: "minecraft".into(),
+        title: "Wheat Farm".into(),
+        materials: vec![MaterialRequirement {
+            item_id: "minecraft:wheat_seeds".into(),
+            quantity: 16,
+        }],
+        tools: vec!["iron_hoe".into()],
+        phases: vec![BuildPhase {
+            phase_id: "plant".into(),
+            description: "Till and plant".into(),
+            steps: vec![CapabilityStep {
+                verb: CapabilityVerb::Manipulate,
+                adapter_capability_id: "mc.place_block".into(),
+                target_label: None,
+            }],
+            postconditions: vec!["seeds_planted".into()],
+        }],
+        acceptance_predicates: vec!["seeds_planted".into()],
+        failure_modes: vec![],
+    };
+
+    let req = serde_json::json!({
+        "command": "build-spec-validate",
+        "build_spec": spec,
+        "bound_capabilities": ["mc.place_block"],
+    })
+    .to_string();
+    let resp = host.handle_command(&req, 3_000);
+    assert!(resp.contains(r#""ok":true"#));
+
+    let cand = PortfolioCandidate {
+        goal: UniversalGoal {
+            goal_id: "w101.garden.1".into(),
+            workspace_id: "w101".into(),
+            scope: GoalScope::Activity,
+            verb_steps: vec![CapabilityStep {
+                verb: CapabilityVerb::Manipulate,
+                adapter_capability_id: "w101.cast_garden_aoe".into(),
+                target_label: None,
+            }],
+            exact_identity: Some(ExactIdentityRef {
+                workspace_id: "w101".into(),
+                entity_id: "wiz_1".into(),
+                display_name: "Wiz 1".into(),
+                observed_epoch_ms: 2_900,
+                verified: true,
+            }),
+            target_predicates: vec!["garden_clean".into()],
+            constraints: GoalConstraints {
+                forbidden_actions: vec!["crown_shop_purchase".into()],
+                locked_inventory_tags: vec![],
+                require_exact_identity: true,
+                require_verified_postcondition: true,
+            },
+            budget: GoalBudget {
+                max_duration_ms: 60_000,
+                max_attempts: 2,
+                max_energy_cost: 40.0,
+                cooldown_ms: 60_000,
+            },
+            evidence_gate: EvidenceGate {
+                require_replay_verification: true,
+                min_postcondition_confidence: 0.9,
+                require_receipt_chain: true,
+            },
+            priority_weight: 1.0,
+            is_custom_unverified: false,
+        },
+        soft_profile: None,
+        value: 80.0,
+        time_cost: 2.0,
+        energy_cost: 2.0,
+        risk_cost: 0.0,
+        uncertainty_cost: 0.0,
+        deadline_bonus: 1.0,
+        cooldown_readiness_bonus: 0.0,
+        last_verified_success_ms: None,
+        last_failed_attempt_ms: Some(2_950),
+    };
+    let ctx = PortfolioEvalContext {
+        now_ms: 3_000,
+        active_lease_owner: None,
+        safety_veto_active: false,
+        recovery_hold_active: false,
+    };
+
+    let port_req = serde_json::json!({
+        "command": "portfolio-schedule-eval",
+        "candidates": [&cand],
+        "context": &ctx,
+    })
+    .to_string();
+    let port_resp = host.handle_command(&port_req, 3_000);
+    assert!(port_resp.contains(r#""ok":true"#));
+    assert!(port_resp.contains(r#""selected_goal_id":"w101.garden.1""#));
+
+    // Verify Observe-only MCP server permits both read-only tools.
+    let mcp = MaelstromMcpServer::with_privilege_ceiling(
+        vec![],
+        None,
+        None,
+        McpToolPrivilege::Observe,
+    );
+    let mcp_bs = mcp.validate_build_spec_sync(
+        &serde_json::to_string(&spec).unwrap(),
+        Some(r#"["mc.place_block"]"#),
+    );
+    assert!(mcp_bs.contains(r#""ok":true"#));
+    let mcp_pe = mcp.evaluate_portfolio_schedule_sync(
+        &serde_json::to_string(&vec![cand]).unwrap(),
+        &serde_json::to_string(&ctx).unwrap(),
+    );
+    assert!(mcp_pe.contains(r#""selected_goal_id":"w101.garden.1""#));
+}

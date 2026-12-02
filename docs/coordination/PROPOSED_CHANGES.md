@@ -654,6 +654,18 @@ At HEAD `63c7056d`, the register had grown to **84 `PROP-*` entries** while the 
 - Duplication: consolidates future ecosystem replacements across `PROP-GOV-01`, `PROP-SCORE-01`, `PROP-PLUGIN-WASM-01`, `PROP-INVARIANT-01`, and `PROP-ORGANELLE-01` without replacing their runtime contracts.
 - Status: implementing (catalogue recorded; `deny.toml`, `#[cfg(kani)]` harnesses, zero-dep property suites, `StoreLimitsBuilder` WASM limits, `AnytimeTickBudget`, `MultiViewAgreementGate`/`HardFlow`, `LoanedFramePool`, and pure-Rust `replay_scorecard.rs` parity landed; post-cutover `cargo xtask`, `rerun-io`/`mcap`, `CubeCL`, `mistral.rs`, `Verus`/`Creusot`, and WASI 0.3 `.wit` staged in Section `F.1`).
 
+**PROP-UNIVERSAL-GOAL-01 — Universal Goal IR, Frozen 12-Verb Capability Vocabulary, Declarative `BuildSpec`, & `WorkspacePortfolioScheduler`**
+- Layer: `kernel` (`crates/maelstrom-core/src/universal_goal.rs`), `control` (`RustJobDeckHost` pipe + `MaelstromMcpServer` read-only `Observe` tools, `.mpck` `BuildSpec` verification), and `maelstrom-w101` (`intent_decomposer.rs` typed lowering + `ExactIdentityRef` guard).
+- Intent: unify cross-game goal decomposition, multi-phase construction specs, and multi-workspace/multi-wizard utility scheduling under **one** zero-dependency, game-neutral kernel contract (`UniversalGoal` → frozen 12-variant `CapabilityVerb` mapped onto `ontology.rs` → `BuildSpec` → `WorkspacePortfolioScheduler`) without spawning 4 separate proposal IDs or polluting `maelstrom-core` with game nouns.
+- Hard invariants:
+  1. `Custom` / unbound verbs always fail closed (`Rejected` or empty command list); every verb must bind to a verified adapter capability.
+  2. Hard safety vetoes (`FLOOR_DENIED_ACTIONS`, Crown prompts, `Unknown` observed identity, recovery hold, lease conflict) execute strictly **before** utility scoring.
+  3. Utility math (`value / clamp(time + energy + risk + uncertainty, >= 1e-3) + deadline + cooldown_readiness`) rejects non-finite inputs fail-closed, logs full term breakdowns, preserves the invariant that **failed attempts never consume cooldowns**, and enforces **strictly 1 active target/lease**.
+  4. Advisory `SoftProfile` (learned/persisted preferences, energy/gear estimates) is strictly separated from live `ExactIdentityRef` and can never authorize a character switch, bank transfer, or irreversible mutation on its own.
+- Evidence gate: pure-Rust unit tests proving the same kernel types express W101 (6-wizard circuit + stacked garden + gear distribution), Minecraft (multi-phase redstone wheat farm `BuildSpec`), and Dodge (bounded survival interval) at `0/0/0` GlassBox (`#![forbid(unsafe_code)]`), plus read-only `Observe` pipe/MCP endpoints and W101 `IntentDecomposer` identity-gated lowering.
+- Duplication: consolidates universal goal IR, capability verbs, declarative `BuildSpec`, and portfolio utility scheduling into one epic extending `PROP-PLC-01`, `PROP-FNREQ-01`, `PROP-ADAPTER-01`, and `PROP-DURABLE-SCHED-01` (no physical-robot or coding-agent adapters in scope).
+- Status: implementing (`universal_goal.rs`, pipe/MCP `Observe` validation & portfolio evaluation, and W101 `IntentDecomposer` upgrade).
+
 ### C2 — Control and perception
 
 **PROP-STEER-01 — filtered discrete-time controller behind `SteeringCommand`**
@@ -791,6 +803,7 @@ All neural entries are advisory-only. Learned output is a candidate fact under t
 | `PROP-SOAK-01` | `PROP-QOS-GOV-01`, `audit_chain.rs` | Consolidated in C0.5: `ResourceGovernor` + hash-chained session audit log verified under 4-hr soak. |
 | `PROP-GATE-SFW-01` | `PROP-VAULT-ENC-01`, `PROP-SINK-MATURE-01` | Consolidated in C0.5: opt-in mature vault/sinks parked behind `PROP-GATE-SFW-01` Tier 4 feature gates. |
 | `PROP-MPCK-CARTRIDGE-01` | `PROP-ADAPTER-01`, `PROP-DISTILL-01`, `pack_store.rs`, Aaroneous `.si` | Sealed 6-block `.mpck` container + 7-stage typestate admission + `.si` v3 converter; folds `PROP-PACK-ENVELOPE-01`, `PROP-TYPESTATE-ADMISSION-01`, `PROP-PROTECTED-REPLAY-01`, and `PROP-PACK-TOOLS-01` with zero `execute_tick`. |
+| `PROP-UNIVERSAL-GOAL-01` | `PROP-PLC-01`, `PROP-FNREQ-01`, `PROP-ADAPTER-01`, `PROP-DURABLE-SCHED-01` | Consolidated universal goal IR, frozen 12-verb capability vocabulary, declarative `BuildSpec`, `SoftProfile` fence, and `WorkspacePortfolioScheduler` in `maelstrom-core`; avoids 4-ID sprawl. |
 
 ## E. Parked or rejected
 

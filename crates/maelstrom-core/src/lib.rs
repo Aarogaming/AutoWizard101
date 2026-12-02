@@ -85,6 +85,7 @@ pub mod ternary_hdc;
 pub mod trace_context;
 pub mod trajectory_streamer;
 pub mod ui_transaction;
+pub mod universal_goal;
 pub mod viewport_grid;
 pub mod virtual_patch;
 pub mod windowed_watchdog;

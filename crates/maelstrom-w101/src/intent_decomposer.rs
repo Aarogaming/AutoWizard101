@@ -8,6 +8,10 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use maelstrom_core::primitives::{InteractFilter, PathTarget, PrimitiveCommand};
+use maelstrom_core::universal_goal::{
+    CapabilityStep, CapabilityVerb, EvidenceGate, ExactIdentityRef, GoalBudget, GoalConstraints,
+    GoalScope, UniversalGoal,
+};
 
 use crate::bazaar_and_crafting_orchestrator::CrafterRank;
 use crate::combat_turn_evaluator::{MagicSchool, SpellementPath};
@@ -43,6 +47,22 @@ impl Default for WizardProfile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GoalIntent {
     CollectAmber,
+    /// Maintain a wizard's house garden; requires verified live `ExactIdentityRef`.
+    MaintainGarden {
+        house_name: String,
+        expected_entity_id: String,
+    },
+    /// Refill potions via Fairegrounds minigame; requires verified live `ExactIdentityRef`.
+    RefillPotions {
+        minigame: String,
+        expected_entity_id: String,
+    },
+    /// Move unlocked gear via Shared Bank; requires verified live `ExactIdentityRef` and never moves locked tags.
+    DistributeGear {
+        item_class: String,
+        target_entity_id: String,
+        locked_tags: Vec<String>,
+    },
     Custom(String),
 }
 
@@ -175,12 +195,273 @@ pub struct AmberSpellementPlan {
 pub struct IntentDecomposer;
 
 impl IntentDecomposer {
-    /// Decomposes any `GoalIntent`. Only `CollectAmber` has a written, profile-gated decomposition;
-    /// every other intent returns no commands (fail closed) until one is written and reviewed.
+    /// Decomposes any `GoalIntent` without live identity proof. Identity-gated mutating
+    /// intents (`MaintainGarden`, `RefillPotions`, `DistributeGear`) and `Custom` fail closed
+    /// (return empty commands) unless verified via [`Self::decompose_with_identity`].
     pub fn decompose(intent: &GoalIntent, profile: &WizardProfile) -> Vec<PrimitiveCommand> {
+        Self::decompose_with_identity(intent, profile, None)
+    }
+
+    /// Decomposes a `GoalIntent` with optional live-verified [`ExactIdentityRef`].
+    ///
+    /// # Safety Boundary (`PROP-UNIVERSAL-GOAL-01`)
+    /// - Mutating account/wizard intents (`MaintainGarden`, `RefillPotions`, `DistributeGear`)
+    ///   fail closed unless `observed_identity` satisfies `matches_verified("w101", expected_id)`.
+    /// - `DistributeGear` fails closed if `item_class` appears in `locked_tags`.
+    /// - `Custom(_)` always fails closed.
+    pub fn decompose_with_identity(
+        intent: &GoalIntent,
+        profile: &WizardProfile,
+        observed_identity: Option<&ExactIdentityRef>,
+    ) -> Vec<PrimitiveCommand> {
         match intent {
             GoalIntent::CollectAmber => Self::decompose_amber(profile).commands,
+            GoalIntent::MaintainGarden {
+                house_name,
+                expected_entity_id,
+            } => {
+                if house_name.trim().is_empty()
+                    || !observed_identity
+                        .map(|id| id.matches_verified("w101", expected_entity_id))
+                        .unwrap_or(false)
+                {
+                    return Vec::new();
+                }
+                alloc::vec![
+                    PrimitiveCommand::SoftPath(PathTarget::Zone(house_name.clone())),
+                    PrimitiveCommand::RunCard("garden_needs_sweep".into()),
+                ]
+            }
+            GoalIntent::RefillPotions {
+                minigame,
+                expected_entity_id,
+            } => {
+                if minigame.trim().is_empty()
+                    || !observed_identity
+                        .map(|id| id.matches_verified("w101", expected_entity_id))
+                        .unwrap_or(false)
+                {
+                    return Vec::new();
+                }
+                alloc::vec![
+                    PrimitiveCommand::SoftPath(PathTarget::Zone("Fairegrounds".into())),
+                    PrimitiveCommand::Interact(InteractFilter::Contains(minigame.clone())),
+                    PrimitiveCommand::RunCard("potion_minigame_refill".into()),
+                ]
+            }
+            GoalIntent::DistributeGear {
+                item_class,
+                target_entity_id,
+                locked_tags,
+            } => {
+                let item_trimmed = item_class.trim();
+                let is_locked = locked_tags
+                    .iter()
+                    .any(|t| t.eq_ignore_ascii_case(item_trimmed));
+                if item_trimmed.is_empty()
+                    || is_locked
+                    || !observed_identity
+                        .map(|id| id.matches_verified("w101", target_entity_id))
+                        .unwrap_or(false)
+                {
+                    return Vec::new();
+                }
+                alloc::vec![
+                    PrimitiveCommand::SoftPath(PathTarget::Zone("Dorm Room".into())),
+                    PrimitiveCommand::Interact(InteractFilter::Contains("Shared Bank".into())),
+                    PrimitiveCommand::RunCard("shared_bank_distribute".into()),
+                ]
+            }
             GoalIntent::Custom(_) => Vec::new(),
+        }
+    }
+
+    /// Lowers a W101 [`GoalIntent`] into the game-neutral [`UniversalGoal`] kernel IR
+    /// (`PROP-UNIVERSAL-GOAL-01`). `Custom(_)` is marked `is_custom_unverified = true` so it
+    /// fails closed in both `UniversalGoal::validate` and `WorkspacePortfolioScheduler`.
+    pub fn to_universal_goal(
+        intent: &GoalIntent,
+        _profile: &WizardProfile,
+        observed_identity: Option<ExactIdentityRef>,
+    ) -> UniversalGoal {
+        let default_budget = GoalBudget {
+            max_duration_ms: 180_000,
+            max_attempts: 3,
+            max_energy_cost: 60.0,
+            cooldown_ms: 60_000,
+        };
+        let default_evidence = EvidenceGate {
+            require_replay_verification: true,
+            min_postcondition_confidence: 0.85,
+            require_receipt_chain: true,
+        };
+        match intent {
+            GoalIntent::CollectAmber => UniversalGoal {
+                goal_id: "w101.collect_amber".into(),
+                workspace_id: "w101".into(),
+                scope: GoalScope::Activity,
+                verb_steps: alloc::vec![
+                    CapabilityStep {
+                        verb: CapabilityVerb::Navigate,
+                        adapter_capability_id: "w101.soft_path".into(),
+                        target_label: Some("amber_zone".into()),
+                    },
+                    CapabilityStep {
+                        verb: CapabilityVerb::Acquire,
+                        adapter_capability_id: "w101.collect_amber".into(),
+                        target_label: Some("amber".into()),
+                    },
+                    CapabilityStep {
+                        verb: CapabilityVerb::Verify,
+                        adapter_capability_id: "w101.verify_inventory_delta".into(),
+                        target_label: None,
+                    },
+                ],
+                exact_identity: observed_identity,
+                target_predicates: alloc::vec!["amber_inventory_increased".into()],
+                constraints: GoalConstraints {
+                    forbidden_actions: alloc::vec!["crown_shop_purchase".into()],
+                    locked_inventory_tags: Vec::new(),
+                    require_exact_identity: false,
+                    require_verified_postcondition: true,
+                },
+                budget: default_budget,
+                evidence_gate: default_evidence,
+                priority_weight: 1.0,
+                is_custom_unverified: false,
+            },
+            GoalIntent::MaintainGarden { house_name, .. } => UniversalGoal {
+                goal_id: alloc::format!("w101.maintain_garden.{}", house_name),
+                workspace_id: "w101".into(),
+                scope: GoalScope::Activity,
+                verb_steps: alloc::vec![
+                    CapabilityStep {
+                        verb: CapabilityVerb::Observe,
+                        adapter_capability_id: "w101.observe_hud".into(),
+                        target_label: Some("energy_bar".into()),
+                    },
+                    CapabilityStep {
+                        verb: CapabilityVerb::Navigate,
+                        adapter_capability_id: "w101.soft_path".into(),
+                        target_label: Some(house_name.clone()),
+                    },
+                    CapabilityStep {
+                        verb: CapabilityVerb::Manipulate,
+                        adapter_capability_id: "w101.cast_garden_aoe".into(),
+                        target_label: Some(house_name.clone()),
+                    },
+                    CapabilityStep {
+                        verb: CapabilityVerb::Verify,
+                        adapter_capability_id: "w101.verify_garden_needs".into(),
+                        target_label: None,
+                    },
+                ],
+                exact_identity: observed_identity,
+                target_predicates: alloc::vec!["garden_needs_cleared".into()],
+                constraints: GoalConstraints {
+                    forbidden_actions: alloc::vec!["crown_shop_purchase".into()],
+                    locked_inventory_tags: Vec::new(),
+                    require_exact_identity: true,
+                    require_verified_postcondition: true,
+                },
+                budget: default_budget,
+                evidence_gate: default_evidence,
+                priority_weight: 1.5,
+                is_custom_unverified: false,
+            },
+            GoalIntent::RefillPotions { minigame, .. } => UniversalGoal {
+                goal_id: alloc::format!("w101.refill_potions.{}", minigame),
+                workspace_id: "w101".into(),
+                scope: GoalScope::Activity,
+                verb_steps: alloc::vec![
+                    CapabilityStep {
+                        verb: CapabilityVerb::Navigate,
+                        adapter_capability_id: "w101.soft_path".into(),
+                        target_label: Some("Fairegrounds".into()),
+                    },
+                    CapabilityStep {
+                        verb: CapabilityVerb::Manipulate,
+                        adapter_capability_id: "w101.play_minigame".into(),
+                        target_label: Some(minigame.clone()),
+                    },
+                    CapabilityStep {
+                        verb: CapabilityVerb::Verify,
+                        adapter_capability_id: "w101.verify_potions_full".into(),
+                        target_label: None,
+                    },
+                ],
+                exact_identity: observed_identity,
+                target_predicates: alloc::vec!["potions_full".into()],
+                constraints: GoalConstraints {
+                    forbidden_actions: alloc::vec!["crown_shop_purchase".into()],
+                    locked_inventory_tags: Vec::new(),
+                    require_exact_identity: true,
+                    require_verified_postcondition: true,
+                },
+                budget: default_budget,
+                evidence_gate: default_evidence,
+                priority_weight: 1.2,
+                is_custom_unverified: false,
+            },
+            GoalIntent::DistributeGear {
+                item_class,
+                locked_tags,
+                ..
+            } => UniversalGoal {
+                goal_id: alloc::format!("w101.distribute_gear.{}", item_class),
+                workspace_id: "w101".into(),
+                scope: GoalScope::Account,
+                verb_steps: alloc::vec![
+                    CapabilityStep {
+                        verb: CapabilityVerb::Observe,
+                        adapter_capability_id: "w101.observe_inventory".into(),
+                        target_label: Some(item_class.clone()),
+                    },
+                    CapabilityStep {
+                        verb: CapabilityVerb::Manipulate,
+                        adapter_capability_id: "w101.bank_transfer".into(),
+                        target_label: Some(item_class.clone()),
+                    },
+                    CapabilityStep {
+                        verb: CapabilityVerb::Verify,
+                        adapter_capability_id: "w101.verify_bank_transfer".into(),
+                        target_label: None,
+                    },
+                ],
+                exact_identity: observed_identity,
+                target_predicates: alloc::vec!["gear_transfer_verified".into()],
+                constraints: GoalConstraints {
+                    forbidden_actions: alloc::vec![
+                        "crown_shop_purchase".into(),
+                        "trash_item".into(),
+                    ],
+                    locked_inventory_tags: locked_tags.clone(),
+                    require_exact_identity: true,
+                    require_verified_postcondition: true,
+                },
+                budget: default_budget,
+                evidence_gate: default_evidence,
+                priority_weight: 0.9,
+                is_custom_unverified: false,
+            },
+            GoalIntent::Custom(label) => UniversalGoal {
+                goal_id: alloc::format!("w101.custom.{}", label),
+                workspace_id: "w101".into(),
+                scope: GoalScope::Activity,
+                verb_steps: Vec::new(),
+                exact_identity: observed_identity,
+                target_predicates: Vec::new(),
+                constraints: GoalConstraints {
+                    forbidden_actions: alloc::vec!["crown_shop_purchase".into()],
+                    locked_inventory_tags: Vec::new(),
+                    require_exact_identity: true,
+                    require_verified_postcondition: true,
+                },
+                budget: default_budget,
+                evidence_gate: default_evidence,
+                priority_weight: 0.0,
+                is_custom_unverified: true,
+            },
         }
     }
 
@@ -597,5 +878,73 @@ mod tests {
             .prioritized_spellements
             .iter()
             .any(|s| s.spell_name == "Pigsie" && s.priority_rank <= 2));
+    }
+
+    #[test]
+    fn identity_gated_intents_fail_closed_without_verified_exact_identity_and_respect_locks() {
+        let profile = WizardProfile::default();
+        let garden = GoalIntent::MaintainGarden {
+            house_name: "Red Barn Farm".into(),
+            expected_entity_id: "wiz_fire_170".into(),
+        };
+        // No identity -> fail closed.
+        assert!(IntentDecomposer::decompose(&garden, &profile).is_empty());
+
+        // Unverified identity -> fail closed.
+        let unverified = ExactIdentityRef {
+            workspace_id: "w101".into(),
+            entity_id: "wiz_fire_170".into(),
+            display_name: "Fire".into(),
+            observed_epoch_ms: 1000,
+            verified: false,
+        };
+        assert!(
+            IntentDecomposer::decompose_with_identity(&garden, &profile, Some(&unverified))
+                .is_empty()
+        );
+
+        // Verified matching identity -> emits bounded commands.
+        let verified = ExactIdentityRef {
+            verified: true,
+            ..unverified
+        };
+        let cmds = IntentDecomposer::decompose_with_identity(&garden, &profile, Some(&verified));
+        assert_eq!(cmds.len(), 2);
+        assert!(cmds.contains(&PrimitiveCommand::RunCard("garden_needs_sweep".into())));
+
+        // DistributeGear must never move locked item classes even with verified identity.
+        let locked_gear = GoalIntent::DistributeGear {
+            item_class: "Aeon_Hat".into(),
+            target_entity_id: "wiz_fire_170".into(),
+            locked_tags: alloc::vec!["aeon_hat".into()],
+        };
+        assert!(
+            IntentDecomposer::decompose_with_identity(&locked_gear, &profile, Some(&verified))
+                .is_empty()
+        );
+
+        // Unlocked gear with verified identity -> emits Shared Bank commands.
+        let unlocked_gear = GoalIntent::DistributeGear {
+            item_class: "Spare_Athame".into(),
+            target_entity_id: "wiz_fire_170".into(),
+            locked_tags: alloc::vec!["aeon_hat".into()],
+        };
+        let gear_cmds =
+            IntentDecomposer::decompose_with_identity(&unlocked_gear, &profile, Some(&verified));
+        assert!(gear_cmds.contains(&PrimitiveCommand::RunCard("shared_bank_distribute".into())));
+
+        // Lowering to UniversalGoal preserves fail-closed Custom flag.
+        let custom_ug =
+            IntentDecomposer::to_universal_goal(&GoalIntent::Custom("x".into()), &profile, None);
+        assert!(custom_ug.is_custom_unverified);
+
+        let garden_ug = IntentDecomposer::to_universal_goal(&garden, &profile, Some(verified));
+        let bound = alloc::vec![
+            "w101.observe_hud".into(),
+            "w101.soft_path".into(),
+            "w101.cast_garden_aoe".into(),
+            "w101.verify_garden_needs".into(),
+        ];
+        assert_eq!(garden_ug.validate(&bound), Ok(()));
     }
 }

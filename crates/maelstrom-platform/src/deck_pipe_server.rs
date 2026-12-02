@@ -342,7 +342,7 @@ impl RustJobDeckHost {
                     "card-stack-step", "hdc-som-classify", "differential-lineage-eval",
                     "target-track-step",
                     "mpck-inspect", "mpck-verify", "mpck-verify-sidecars", "mpck-diff", "mpck-pack-workspace", "mpck-convert-si",
-                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval", "replay-scorecard-eval", "anytime-budget-eval", "multiview-hardflow-eval", "hardware-profile", "replay-export-timeline"
+                    "repro-redact-text", "replay-purge-expired", "dst-soak-replay", "conformal-drift-eval", "replay-scorecard-eval", "anytime-budget-eval", "multiview-hardflow-eval", "hardware-profile", "replay-export-timeline", "build-spec-validate", "portfolio-schedule-eval"
                 ]
             })
             .to_string(),
@@ -2450,6 +2450,35 @@ impl RustJobDeckHost {
                         }
                         Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                     }
+                }
+            }
+            "build-spec-validate" => {
+                let spec_val = parsed.get("build_spec").cloned().unwrap_or(serde_json::Value::Null);
+                let bound: Vec<String> = parsed
+                    .get("bound_capabilities")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default();
+                match serde_json::from_value::<maelstrom_core::universal_goal::BuildSpec>(spec_val) {
+                    Ok(spec) => {
+                        let report = spec.validate(&bound);
+                        serde_json::json!({ "ok": report.ok, "report": report }).to_string()
+                    }
+                    Err(e) => serde_json::json!({ "ok": false, "error": format!("invalid build_spec: {e}") }).to_string(),
+                }
+            }
+            "portfolio-schedule-eval" => {
+                let cands_val = parsed.get("candidates").cloned().unwrap_or(serde_json::Value::Null);
+                let ctx_val = parsed.get("context").cloned().unwrap_or(serde_json::Value::Null);
+                match (
+                    serde_json::from_value::<Vec<maelstrom_core::universal_goal::PortfolioCandidate>>(cands_val),
+                    serde_json::from_value::<maelstrom_core::universal_goal::PortfolioEvalContext>(ctx_val),
+                ) {
+                    (Ok(cands), Ok(ctx)) => {
+                        let eval = maelstrom_core::universal_goal::WorkspacePortfolioScheduler::evaluate(&cands, &ctx);
+                        serde_json::json!({ "ok": true, "evaluation": eval }).to_string()
+                    }
+                    (Err(e), _) => serde_json::json!({ "ok": false, "error": format!("invalid candidates: {e}") }).to_string(),
+                    (_, Err(e)) => serde_json::json!({ "ok": false, "error": format!("invalid context: {e}") }).to_string(),
                 }
             }
             _ => route_deck_command(request_json),
