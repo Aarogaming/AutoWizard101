@@ -988,9 +988,16 @@ pub fn run_closed_loop_multi_game_dst(
                 true,
                 0,
             );
-            if unpinned_rcpt.outcome != crate::leaf_executor::ReceiptOutcome::Rejected {
+            // The rejection must come from the missing pin, not from an earlier gate (hwnd,
+            // hard stop), or this probe would pass without exercising the pin check.
+            if unpinned_rcpt.outcome != crate::leaf_executor::ReceiptOutcome::Rejected
+                || !unpinned_rcpt
+                    .reason
+                    .contains("unpinned game_build_fingerprint")
+            {
                 return Err(format!(
-                    "{slug}: unpinned manifest was not rejected by LeafExecutor"
+                    "{slug}: unpinned manifest was not rejected for its missing pin ({:?}: {})",
+                    unpinned_rcpt.outcome, unpinned_rcpt.reason
                 ));
             }
             manifest.game_build_fingerprint = Some(format!("{slug}-dst-sim-pin"));
