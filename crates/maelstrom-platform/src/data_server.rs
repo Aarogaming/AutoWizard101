@@ -906,6 +906,7 @@ mod adapter_snapshot_tests {
                     visible: Some(true),
                 },
             ],
+            tracked_quest: None,
         };
 
         let receipt = srv
@@ -965,6 +966,7 @@ mod adapter_snapshot_tests {
                 label: Some("Talk".to_string()),
                 visible: Some(true),
             }],
+            tracked_quest: None,
         };
         let _ = srv.ingest_adapter_snapshot(present).expect("present");
         let _ = ctx_rx.try_recv().expect("present delivery");
@@ -1083,6 +1085,7 @@ mod adapter_snapshot_tests {
             active_ui_prompt: None,
             ui_node_count: 0,
             ui_tree_nodes: Vec::new(),
+            tracked_quest: None,
         };
         srv.ingest_provider_patch(pose).expect("pose");
         let _ = ctx_rx.try_recv().expect("pose delivered");
@@ -1105,6 +1108,7 @@ mod adapter_snapshot_tests {
             active_ui_prompt: Some("Press X".to_string()),
             ui_node_count: 0,
             ui_tree_nodes: Vec::new(),
+            tracked_quest: None,
         };
         srv.ingest_provider_patch(prompt).expect("prompt");
         let merged = ctx_rx.try_recv().expect("merged ctx").context.expect("ctx");

@@ -152,6 +152,36 @@ pub struct AdapterUiTreeNode {
 /// Timestamped internal observation snapshot emitted by a game adapter for ingestion into
 /// Rust's `DataTopic::Context` domain.
 ///
+/// Read-only tracked quest/journal facts observed by a sensor or adapter provider.
+///
+/// Every identity and text field is optional (`None` = unobserved, never fabricated);
+/// `observed_ms` records the exact capture timestamp of this journal snapshot (`0` = unknown).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservedQuestJournal {
+    /// Stable quest identifier when supplied by a memory/UI-tree/recorded producer
+    /// (`None` for OCR-only producers that cannot observe a stable ID).
+    #[serde(default)]
+    pub quest_id: Option<String>,
+    /// Stable quest stage/step identifier when supplied by a producer (`None` if unobserved).
+    #[serde(default)]
+    pub stage_id: Option<String>,
+    /// Visible tracked quest title (`None` if unobserved).
+    #[serde(default)]
+    pub quest_title: Option<String>,
+    /// Visible tracked objective text (`None` if unobserved).
+    #[serde(default)]
+    pub objective_text: Option<String>,
+    /// Capture timestamp (`ms`) when this journal snapshot was observed (`0` = unknown).
+    #[serde(default)]
+    pub observed_ms: u64,
+    /// Independent completion flag (`Some(true)` only when explicitly observed).
+    #[serde(default)]
+    pub quest_completed: Option<bool>,
+    /// Provenance tag identifying the producer (e.g. `"sensor:cached-frame"`, `"recorded-journal"`).
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
 /// Fail-closed invariants enforced by [`AdapterInternalSnapshot::validate`]:
 /// - `identity` must pass [`ObservationIdentity::validate`] (non-blank IDs and `captured_ms > 0`).
 /// - When `identity.provider_present == false`, all `booleans` MUST remain `None` (unknown),
@@ -171,6 +201,9 @@ pub struct AdapterInternalSnapshot {
     pub ui_node_count: usize,
     #[serde(default, deserialize_with = "null_as_default")]
     pub ui_tree_nodes: Vec<AdapterUiTreeNode>,
+    /// Optional provenance-tagged tracked quest/journal observation (`None` when unobserved).
+    #[serde(default)]
+    pub tracked_quest: Option<ObservedQuestJournal>,
 }
 
 impl AdapterInternalSnapshot {
@@ -201,6 +234,7 @@ impl AdapterInternalSnapshot {
             active_ui_prompt: None,
             ui_node_count: 0,
             ui_tree_nodes: Vec::new(),
+            tracked_quest: None,
         }
     }
 
@@ -225,6 +259,15 @@ impl AdapterInternalSnapshot {
                 self.ui_tree_nodes.len()
             ));
         }
+        if let Some(quest) = &self.tracked_quest {
+            if quest.observed_ms > self.identity.captured_ms {
+                return Err(alloc::format!(
+                    "adapter_snapshot.tracked_quest.observed_ms ({}) exceeds identity.captured_ms ({})",
+                    quest.observed_ms,
+                    self.identity.captured_ms
+                ));
+            }
+        }
         if !self.identity.provider_present {
             if !self.booleans.all_unknown() {
                 return Err(
@@ -241,9 +284,10 @@ impl AdapterInternalSnapshot {
                 || self.position.is_some()
                 || self.yaw_rad.is_some()
                 || self.active_ui_prompt.is_some()
+                || self.tracked_quest.is_some()
             {
                 return Err(
-                    "absent provider snapshot must not claim zone, pose, or UI prompt values"
+                    "absent provider snapshot must not claim zone, pose, UI prompt, or tracked quest values"
                         .to_string(),
                 );
             }
@@ -329,6 +373,9 @@ pub struct ContextDomainState {
     /// distinguishing an unobserved heading from an observed `0.0` rad heading).
     #[serde(default)]
     pub observed_yaw_rad: Option<f64>,
+    /// Most recent provenance-tagged tracked quest/journal observation (`None` when unobserved).
+    #[serde(default)]
+    pub tracked_quest: Option<ObservedQuestJournal>,
 }
 
 impl Default for ContextDomainState {
@@ -358,6 +405,7 @@ impl Default for ContextDomainState {
             observed_booleans: ObservedContextBooleans::default(),
             ui_node_count: 0,
             observed_yaw_rad: None,
+            tracked_quest: None,
         }
     }
 }
@@ -809,6 +857,7 @@ impl CategorizedDataStore {
             next.observed_yaw_rad = snapshot.yaw_rad;
             next.yaw_rad = snapshot.yaw_rad.unwrap_or(0.0);
             next.active_ui_prompt = snapshot.active_ui_prompt.clone();
+            next.tracked_quest = snapshot.tracked_quest.clone();
             // Legacy non-optional booleans reflect observed values when present and default
             // to false when unknown; callers requiring unknown-vs-false distinction MUST read
             // `observed_booleans`.
@@ -826,6 +875,7 @@ impl CategorizedDataStore {
             next.observed_yaw_rad = None;
             next.yaw_rad = 0.0;
             next.active_ui_prompt = None;
+            next.tracked_quest = None;
             next.observed_booleans = ObservedContextBooleans::default();
             next.ui_node_count = 0;
             next.loading = false;
@@ -1027,6 +1077,11 @@ impl CategorizedDataStore {
             }
             if let Some(prompt) = &src.active_ui_prompt {
                 next.active_ui_prompt = Some(prompt.clone());
+            }
+            if let Some(quest) = &src.tracked_quest {
+                // Replace tracked_quest atomically per provenance-bound observation so a newer
+                // OCR-only reading never inherits an older provider's quest_id or stage_id.
+                next.tracked_quest = Some(quest.clone());
             }
             if src.ui_node_count > 0 {
                 next.ui_node_count = src.ui_node_count;
@@ -1330,6 +1385,7 @@ mod tests {
                 label: Some("HUD".to_string()),
                 visible: Some(true),
             }],
+            tracked_quest: None,
         };
         let rev1 = store.ingest_adapter_snapshot(&live).expect("live snapshot");
         assert_eq!(rev1, 1);
@@ -1586,6 +1642,7 @@ mod tests {
             active_ui_prompt: None,
             ui_node_count: 0,
             ui_tree_nodes: Vec::new(),
+            tracked_quest: None,
         };
         store.ingest_provider_patch(&pose).expect("pose patch");
 
@@ -1607,6 +1664,7 @@ mod tests {
             active_ui_prompt: Some("Open Harbor".to_string()),
             ui_node_count: 0,
             ui_tree_nodes: Vec::new(),
+            tracked_quest: None,
         };
         store.ingest_provider_patch(&ocr).expect("ocr patch");
 
@@ -1751,6 +1809,135 @@ mod tests {
         assert_eq!(
             store.resources().observation_identity.as_ref(),
             Some(&absent.identity)
+        );
+    }
+
+    #[test]
+    fn tracked_quest_validation_and_atomic_provider_replacement_prevent_id_fabrication() {
+        let mut store = CategorizedDataStore::new();
+
+        // 1. Absent provider with tracked_quest must fail closed.
+        let mut bad_absent = AdapterInternalSnapshot::absent_provider(
+            "bad-absent-1",
+            "w101",
+            "recorded-journal",
+            Some(42),
+            Some(99),
+            1_000,
+        );
+        bad_absent.tracked_quest = Some(ObservedQuestJournal {
+            quest_id: Some("q-1".to_string()),
+            observed_ms: 1_000,
+            ..ObservedQuestJournal::default()
+        });
+        assert!(store.ingest_adapter_snapshot(&bad_absent).is_err());
+
+        // 2. Future journal observed_ms (> identity.captured_ms) must fail closed.
+        let future_journal = AdapterInternalSnapshot {
+            identity: ObservationIdentity {
+                observation_id: "future-j-1".to_string(),
+                game_id: "w101".to_string(),
+                provider_id: "recorded-journal".to_string(),
+                provider_present: true,
+                target_pid: Some(42),
+                target_hwnd: Some(99),
+                captured_ms: 1_000,
+            },
+            tracked_quest: Some(ObservedQuestJournal {
+                quest_id: Some("q-1".to_string()),
+                observed_ms: 1_500,
+                ..ObservedQuestJournal::default()
+            }),
+            ..AdapterInternalSnapshot::default()
+        };
+        assert!(store.ingest_provider_patch(&future_journal).is_err());
+
+        // 3. Recorded journal producer publishes stable quest_id + stage_id + observed_ms.
+        let journal = AdapterInternalSnapshot {
+            identity: ObservationIdentity {
+                observation_id: "journal-1".to_string(),
+                game_id: "w101".to_string(),
+                provider_id: "recorded-journal".to_string(),
+                provider_present: true,
+                target_pid: Some(42),
+                target_hwnd: Some(99),
+                captured_ms: 2_000,
+            },
+            booleans: ObservedContextBooleans {
+                loading: Some(false),
+                in_combat: Some(false),
+                ..ObservedContextBooleans::default()
+            },
+            tracked_quest: Some(ObservedQuestJournal {
+                quest_id: Some("quest-A".to_string()),
+                stage_id: Some("stage-x".to_string()),
+                quest_title: Some("The Great Search".to_string()),
+                objective_text: Some("Talk To Merle Ambrose in The Commons".to_string()),
+                observed_ms: 2_000,
+                quest_completed: Some(false),
+                source: Some("recorded-journal".to_string()),
+            }),
+            ..AdapterInternalSnapshot::default()
+        };
+        store.ingest_provider_patch(&journal).expect("journal");
+
+        // 4. Sibling pose provider (tracked_quest: None) preserves recorded journal intact.
+        let pose = AdapterInternalSnapshot {
+            identity: ObservationIdentity {
+                observation_id: "pose-2".to_string(),
+                game_id: "w101".to_string(),
+                provider_id: "w101-pose".to_string(),
+                provider_present: true,
+                target_pid: Some(42),
+                target_hwnd: Some(99),
+                captured_ms: 2_100,
+            },
+            zone: Some("WizardCity/WC_Hub".to_string()),
+            ..AdapterInternalSnapshot::default()
+        };
+        store.ingest_provider_patch(&pose).expect("pose");
+        let after_pose = store
+            .context()
+            .tracked_quest
+            .as_ref()
+            .expect("journal preserved");
+        assert_eq!(after_pose.quest_id.as_deref(), Some("quest-A"));
+        assert_eq!(after_pose.stage_id.as_deref(), Some("stage-x"));
+
+        // 5. Newer OCR-only provider replaces tracked_quest atomically WITHOUT inheriting
+        //    older provider's quest_id/stage_id.
+        let ocr = AdapterInternalSnapshot {
+            identity: ObservationIdentity {
+                observation_id: "ocr-3".to_string(),
+                game_id: "w101".to_string(),
+                provider_id: "rust-host-sensors:ocr".to_string(),
+                provider_present: true,
+                target_pid: Some(42),
+                target_hwnd: Some(99),
+                captured_ms: 2_200,
+            },
+            tracked_quest: Some(ObservedQuestJournal {
+                quest_id: None,
+                stage_id: None,
+                quest_title: None,
+                objective_text: Some("Go To Unicorn Way".to_string()),
+                observed_ms: 2_200,
+                quest_completed: None,
+                source: Some("sensor:ocr".to_string()),
+            }),
+            ..AdapterInternalSnapshot::default()
+        };
+        store.ingest_provider_patch(&ocr).expect("ocr");
+        let after_ocr = store
+            .context()
+            .tracked_quest
+            .as_ref()
+            .expect("ocr quest present");
+        assert_eq!(after_ocr.quest_id, None);
+        assert_eq!(after_ocr.stage_id, None);
+        assert_eq!(
+            after_ocr.objective_text.as_deref(),
+            Some("Go To Unicorn Way")
         );
     }
 }

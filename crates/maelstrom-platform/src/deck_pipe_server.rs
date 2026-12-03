@@ -914,11 +914,13 @@ impl RustJobDeckHost {
         use crate::adapter_sensors::SensorFactValue;
         use maelstrom_core::data_service::{
             AdapterInternalSnapshot, ObservationIdentity, ObservedContextBooleans,
+            ObservedQuestJournal,
         };
 
         let mut any_measured = false;
         let mut any_vital_sensor = false;
         let mut active_prompt: Option<String> = None;
+        let mut quest_objective: Option<String> = None;
         let mut health_ratio: Option<f64> = None;
         let mut mana_ratio: Option<f64> = None;
         let mut energy_ratio: Option<f64> = None;
@@ -943,11 +945,13 @@ impl RustJobDeckHost {
                 }
                 SensorFactValue::Text(t) if !t.trim().is_empty() => {
                     any_measured = true;
-                    // A quest objective is not an on-screen interaction prompt.
-                    if active_prompt.is_none()
+                    let trimmed = t.trim().to_string();
+                    if fact_id == "quest.objective" {
+                        quest_objective = Some(trimmed);
+                    } else if active_prompt.is_none()
                         && (fact_id.contains("prompt") || fact_id.contains("dialogue"))
                     {
-                        active_prompt = Some(t.trim().to_string());
+                        active_prompt = Some(trimmed);
                     }
                 }
                 _ => {}
@@ -974,6 +978,17 @@ impl RustJobDeckHost {
         let provider_id = format!("rust-host-sensors:{frame_source}");
         let target_pid = frame_seq.and(self.preflight_owner.map(|(_, pid)| pid));
         let target_hwnd = frame_seq.and(self.connected_hwnd);
+        // OCR sensor publishes objective text and exact capture timestamp while keeping
+        // quest_id/stage_id/quest_title strictly None (OCR alone cannot observe stable IDs).
+        let tracked_quest = quest_objective.map(|objective| ObservedQuestJournal {
+            quest_id: None,
+            stage_id: None,
+            quest_title: None,
+            objective_text: Some(objective),
+            observed_ms: ts_ms,
+            quest_completed: None,
+            source: Some(format!("sensor:{frame_source}")),
+        });
 
         let snapshot = if any_measured {
             AdapterInternalSnapshot {
@@ -993,6 +1008,7 @@ impl RustJobDeckHost {
                 active_ui_prompt: active_prompt,
                 ui_node_count: 0,
                 ui_tree_nodes: Vec::new(),
+                tracked_quest,
             }
         } else {
             AdapterInternalSnapshot::absent_provider(
@@ -3152,13 +3168,85 @@ impl RustJobDeckHost {
                         .and_then(|v| {
                             serde_json::from_value(v.clone()).map_err(|e| format!("config: {e}"))
                         });
-                    let obs_res: Result<FetchQuestObservation, _> = parsed
-                        .get("observation")
-                        .ok_or_else(|| "observation required".to_string())
-                        .and_then(|v| {
-                            serde_json::from_value(v.clone())
-                                .map_err(|e| format!("observation: {e}"))
-                        });
+                    let use_resident_context = parsed
+                        .get("use_resident_context")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let obs_res: Result<FetchQuestObservation, _> = if use_resident_context {
+                        // Build observation directly from resident MaelstromDataServer Context +
+                        // Resources without fabricating missing IDs, timestamps, or vitals.
+                        let ctx = self.data_server.categorized.context();
+                        let res = self.data_server.categorized.resources();
+                        let id = ctx.observation_identity.as_ref();
+                        let quest = ctx.tracked_quest.as_ref();
+                        let req_now_ms = parsed
+                            .get("now_ms")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(now_ms);
+                        let build_hash = parsed
+                            .get("build_hash")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string)
+                            .unwrap_or_default();
+                        Ok(FetchQuestObservation {
+                            now_ms: req_now_ms,
+                            build_hash,
+                            target_pid: id.and_then(|i| i.target_pid),
+                            target_hwnd: id.and_then(|i| i.target_hwnd),
+                            window_focused: parsed
+                                .get("window_focused")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false),
+                            user_takeover_active: parsed
+                                .get("user_takeover_active")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(true),
+                            loading: ctx.observed_booleans.loading,
+                            in_combat: ctx.observed_booleans.in_combat,
+                            health_ratio: res.observed_vitals.health_ratio,
+                            mana_ratio: res.observed_vitals.mana_ratio,
+                            quest_title: quest.and_then(|q| q.quest_title.clone()),
+                            quest_id: quest.and_then(|q| q.quest_id.clone()),
+                            stage_id: quest.and_then(|q| q.stage_id.clone()),
+                            is_mainline: parsed.get("is_mainline").and_then(|v| v.as_bool()),
+                            objective_text: quest.and_then(|q| q.objective_text.clone()),
+                            objective_observed_ms: quest.map(|q| q.observed_ms).unwrap_or(0),
+                            quest_completed: quest.and_then(|q| q.quest_completed).unwrap_or(false),
+                            fresh_arrow_screen_rad: parsed
+                                .get("fresh_arrow_screen_rad")
+                                .and_then(|v| v.as_f64()),
+                            arrived_at_target: parsed
+                                .get("arrived_at_target")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false),
+                            interaction_prompt: ctx.active_ui_prompt.clone(),
+                            dialogue_open: ctx.observed_booleans.dialogue_open.unwrap_or(false),
+                            dialogue_text: parsed
+                                .get("dialogue_text")
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string),
+                            dialogue_is_final: parsed
+                                .get("dialogue_is_final")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false),
+                            reward_screen_visible: parsed
+                                .get("reward_screen_visible")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false),
+                            offered_initial_objective: parsed
+                                .get("offered_initial_objective")
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string),
+                        })
+                    } else {
+                        parsed
+                            .get("observation")
+                            .ok_or_else(|| "observation required".to_string())
+                            .and_then(|v| {
+                                serde_json::from_value(v.clone())
+                                    .map_err(|e| format!("observation: {e}"))
+                            })
+                    };
                     match (cfg_res, obs_res) {
                         (Ok(cfg), Ok(obs)) => {
                             let corr_id = cfg.correlation_id.trim().to_string();
@@ -4813,6 +4901,7 @@ impl RustJobDeckHost {
                         // and does not prove a remote subscriber received a pushed notification.
                         "readback_mode": "on_demand_store_snapshot",
                         "readback": readback,
+                        "tracked_quest": snap.context.as_ref().and_then(|c| c.tracked_quest.clone()),
                     })
                     .to_string(),
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
@@ -4916,6 +5005,7 @@ impl RustJobDeckHost {
                             "revision": ctx.revision,
                             "zone": ctx.zone,
                             "observation_id": ctx.observation_identity.as_ref().map(|id| id.observation_id.as_str()),
+                            "tracked_quest": ctx.tracked_quest,
                         })
                     });
                     let resources_summary = snap.resources.as_ref().map(|res| {
@@ -9186,5 +9276,264 @@ mod tests {
         );
         let reset = call(serde_json::json!({ "command": "w101-fetch-quest-reset" }));
         assert_eq!(reset["active_sessions"], 0, "{reset}");
+    }
+
+    #[cfg(feature = "w101-builtin")]
+    #[test]
+    fn resident_journal_producer_flows_stable_ids_and_timestamps_into_fetch_quest_planner_and_fails_closed_without_ids(
+    ) {
+        use maelstrom_core::data_service::DataTopic;
+        use maelstrom_w101::fetch_quest_planner::{FetchQuestPermission, FetchQuestPlannerConfig};
+        use maelstrom_w101::quest_intent::VerifiedQuestAllowlist;
+        use std::path::Path;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo_games = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo")
+            .join("games");
+        let mut host =
+            RustJobDeckHost::open(tmp.path(), Some(repo_games), None, 40_000).expect("host");
+        // Seed observed vitals in resident Resources (required non-null by FetchQuestPlanner).
+        host.data_server
+            .publish_observed_vitals(Some(0.95), Some(0.88), None);
+        let mut ts = 40_001u64;
+        let mut call = |req: serde_json::Value| -> serde_json::Value {
+            let out = host.handle_command(&req.to_string(), ts);
+            ts += 1;
+            serde_json::from_str(&out).expect("json reply")
+        };
+
+        // Subscribe to Context so we verify tracked_quest flows to real pipe subscribers too.
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-subscribe",
+                "subscriber_id": "journal-sub",
+                "topic_mask": DataTopic::Context as u32,
+            }))["ok"],
+            true
+        );
+
+        let mut cfg = FetchQuestPlannerConfig::observe_pinned(
+            "build-sha-pinned",
+            4242,
+            9999,
+            "corr-resident-journal-1",
+            VerifiedQuestAllowlist {
+                allow_mainline: true,
+                ..VerifiedQuestAllowlist::default()
+            },
+        );
+        cfg.permission = FetchQuestPermission::Play;
+
+        // 1. Ingest recorded journal snapshot with stable quest_id, stage_id, and observed_ms.
+        let ing1 = call(serde_json::json!({
+            "command": "data-ingest-adapter-snapshot",
+            "merge_provider_slot": true,
+            "snapshot": {
+                "identity": {
+                    "observation_id": "rec-j-1",
+                    "game_id": "w101",
+                    "provider_id": "recorded-journal",
+                    "provider_present": true,
+                    "target_pid": 4242,
+                    "target_hwnd": 9999,
+                    "captured_ms": 5_000
+                },
+                "booleans": {
+                    "loading": false,
+                    "in_combat": false,
+                    "dialogue_open": false
+                },
+                "tracked_quest": {
+                    "quest_id": "quest-A",
+                    "stage_id": "stage-x",
+                    "quest_title": "The Great Search",
+                    "objective_text": "Talk To Merle Ambrose in The Commons",
+                    "observed_ms": 5_000,
+                    "quest_completed": false,
+                    "source": "recorded-journal"
+                }
+            }
+        }));
+        assert_eq!(ing1["ok"], true, "{ing1}");
+
+        // Verify pushed subscriber delivery carries exact quest_id, stage_id, and observed_ms.
+        let poll = call(serde_json::json!({
+            "command": "data-poll-subscriber",
+            "subscriber_id": "journal-sub",
+        }));
+        assert_eq!(poll["delivered_count"], 1, "{poll}");
+        assert_eq!(
+            poll["notifications"][0]["context"]["tracked_quest"]["quest_id"],
+            "quest-A"
+        );
+        assert_eq!(
+            poll["notifications"][0]["context"]["tracked_quest"]["stage_id"],
+            "stage-x"
+        );
+        assert_eq!(
+            poll["notifications"][0]["context"]["tracked_quest"]["observed_ms"],
+            5_000
+        );
+
+        // 2. Step planner directly from resident Context (navigate -> final turn-in -> VerifyJournalAdvance).
+        let step1 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg,
+            "use_resident_context": true,
+            "now_ms": 5_200,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+        }));
+        assert_eq!(step1["ok"], true, "{step1}");
+        assert_eq!(step1["phase"], "NavigateToTarget", "{step1}");
+
+        // Turn-in observation via resident Context (dialogue_open=true).
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": true,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "rec-j-2",
+                        "game_id": "w101",
+                        "provider_id": "recorded-journal",
+                        "provider_present": true,
+                        "target_pid": 4242,
+                        "target_hwnd": 9999,
+                        "captured_ms": 5_400
+                    },
+                    "booleans": {
+                        "loading": false,
+                        "in_combat": false,
+                        "dialogue_open": true
+                    },
+                    "tracked_quest": {
+                        "quest_id": "quest-A",
+                        "stage_id": "stage-x",
+                        "quest_title": "The Great Search",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": 5_400,
+                        "quest_completed": false,
+                        "source": "recorded-journal"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+        let step2 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg,
+            "use_resident_context": true,
+            "now_ms": 5_500,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+            "arrived_at_target": true,
+            "dialogue_text": "Well done!",
+            "dialogue_is_final": true,
+            "reward_screen_visible": true,
+        }));
+        assert_eq!(step2["ok"], true, "{step2}");
+        assert_eq!(step2["phase"], "VerifyJournalAdvance", "{step2}");
+
+        // 3. OCR-only producer publishes changed objective text WITHOUT quest_id/stage_id:
+        //    resident planner MUST NOT count this as verified completion (stays AwaitVerification).
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": true,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "ocr-j-3",
+                        "game_id": "w101",
+                        "provider_id": "rust-host-sensors:ocr",
+                        "provider_present": true,
+                        "target_pid": 4242,
+                        "target_hwnd": 9999,
+                        "captured_ms": 5_700
+                    },
+                    "tracked_quest": {
+                        "objective_text": "Go To Unicorn Way",
+                        "observed_ms": 5_700,
+                        "source": "sensor:ocr"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+        let step3_ocr = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg,
+            "use_resident_context": true,
+            "now_ms": 5_800,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+        }));
+        assert_eq!(step3_ocr["phase"], "VerifyJournalAdvance", "{step3_ocr}");
+
+        // 4. Fresh recorded journal snapshot for quest-A advances stage-x -> stage-y even with
+        //    identical objective text -> reaches verified Completed with both stage IDs preserved!
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": true,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "rec-j-4",
+                        "game_id": "w101",
+                        "provider_id": "recorded-journal",
+                        "provider_present": true,
+                        "target_pid": 4242,
+                        "target_hwnd": 9999,
+                        "captured_ms": 6_000
+                    },
+                    "booleans": {
+                        "loading": false,
+                        "in_combat": false,
+                        "dialogue_open": false
+                    },
+                    "tracked_quest": {
+                        "quest_id": "quest-A",
+                        "stage_id": "stage-y",
+                        "quest_title": "The Great Search",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": 6_000,
+                        "quest_completed": false,
+                        "source": "recorded-journal"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+        let step4_done = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg,
+            "use_resident_context": true,
+            "now_ms": 6_100,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+        }));
+        assert_eq!(step4_done["ok"], true, "{step4_done}");
+        assert_eq!(step4_done["phase"], "Completed", "{step4_done}");
+        assert_eq!(step4_done["decision"]["Completed"]["quest_id"], "quest-A");
+        assert_eq!(
+            step4_done["decision"]["Completed"]["previous_stage_id"],
+            "stage-x"
+        );
+        assert_eq!(
+            step4_done["decision"]["Completed"]["next_stage_id"],
+            "stage-y"
+        );
     }
 }
