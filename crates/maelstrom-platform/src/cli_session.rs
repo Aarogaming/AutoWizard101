@@ -557,25 +557,47 @@ mod tests {
             .iter()
             .any(|t| t.subsystem_name == "combat_farming_loop" && t.is_active));
 
-        // Transition scene to active duel and verify pixel-driven hand inspection drives combat turn to submission
+        // In a duel with pixels only, pips, wizard and enemies are unread: no turn is planned.
         cap.set_scene_frame(1280, 720, true, false, 0.9, 0.9);
-        let tick1 = runner.tick(200.0, None, &[], None, None, None, None, false, true);
-        assert_eq!(
-            tick1.engine_state,
-            maelstrom_w101::autonomous_game_engine::EngineState::TurnBasedCombat
-        );
-        let tick2 = runner.tick(900.0, None, &[], None, None, None, None, false, true);
-        assert_eq!(
-            tick2.engine_state,
-            maelstrom_w101::autonomous_game_engine::EngineState::TurnBasedCombat
-        );
-        let _tick3 = runner.tick(950.0, None, &[], None, None, None, None, false, true);
+        for step_idx in 0..40 {
+            let t = 200.0 + (step_idx as f64) * 50.0;
+            let rep = runner.tick(t, None, &[], None, None, None, None, false, true);
+            assert_eq!(
+                rep.engine_state,
+                maelstrom_w101::autonomous_game_engine::EngineState::TurnBasedCombat
+            );
+            assert!(rep.combat_decision.is_none() && !rep.combat_action_submitted);
+        }
 
+        // With a host supplying that data, the registered loop's turn reaches the actuator.
+        use maelstrom_w101::combat_turn_evaluator::{
+            CombatCardCandidate, CombatPips, CombatantState, MagicSchool, SpellCardType,
+        };
+        let pips = CombatPips::new(4, 0, 0);
+        let hand = vec![CombatCardCandidate::new(
+            0,
+            "Firecat",
+            MagicSchool::Fire,
+            1,
+            SpellCardType::DamageSingle,
+        )];
+        let player = CombatantState::new(0, "Wizard", MagicSchool::Fire, 450.0);
+        let enemies = vec![CombatantState::new(4, "Gobbler", MagicSchool::Ice, 300.0)];
         let mut saw_dispatch = false;
         let mut saw_submission = false;
         for step_idx in 0..30 {
-            let t = 1000.0 + (step_idx as f64) * 50.0;
-            let rep = runner.tick(t, None, &[], None, None, None, None, false, true);
+            let t = 2200.0 + (step_idx as f64) * 50.0;
+            let rep = runner.tick(
+                t,
+                None,
+                &[],
+                Some(&pips),
+                Some(&hand),
+                Some(&player),
+                Some(&enemies),
+                false,
+                true,
+            );
             if rep.dispatched_events_count > 0 {
                 saw_dispatch = true;
             }
@@ -584,10 +606,7 @@ mod tests {
                 break;
             }
         }
-        assert!(saw_dispatch, "Expected pixel-driven card cast mouse events");
-        assert!(
-            saw_submission,
-            "Expected pixel-driven combat turn to commit"
-        );
+        assert!(saw_dispatch, "Expected card cast mouse events");
+        assert!(saw_submission, "Expected the combat turn to commit");
     }
 }

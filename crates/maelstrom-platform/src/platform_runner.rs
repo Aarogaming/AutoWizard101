@@ -1810,31 +1810,10 @@ impl PlatformRuntimeRunner {
         } else {
             Vec::new()
         };
+        // Pixels give card slots only. Pips, the wizard and the enemies are not read from them, and
+        // are not invented (owner, 2026-12-03: avoid combat if able), so without a host supplying
+        // them no card or pass is planned. Flee still acts on observed health.
         let has_pixel_hand = !pixel_hand.is_empty();
-        let pixel_pips = if has_pixel_hand && pips.is_none() {
-            Some(CombatPips::new(4, 0, 0))
-        } else {
-            None
-        };
-        // No health reading, no stand-in wizard: an unread gauge must not become full health.
-        let pixel_player = match visual.health_ratio {
-            Some(ratio) if has_pixel_hand && player.is_none() => {
-                let mut st = CombatantState::new(0, "Wizard", MagicSchool::Fire, 1000.0);
-                st.current_health = 1000.0 * ratio;
-                Some(st)
-            }
-            _ => None,
-        };
-        let pixel_enemies = if has_pixel_hand && enemies.is_none() {
-            Some(vec![CombatantState::new(
-                4,
-                "TargetMob",
-                MagicSchool::Storm,
-                1000.0,
-            )])
-        } else {
-            None
-        };
 
         // 3b. Dual-channel aerospace voter (Memory vs Visual HUD) + Kinematic Innovation Gate
         let mem_channel = if hand.is_some() || player.is_some() {
@@ -1989,14 +1968,14 @@ impl PlatformRuntimeRunner {
             visual,
             current_pose,
             hazards,
-            pips.or(pixel_pips.as_ref()),
+            pips,
             hand.or(if has_pixel_hand {
                 Some(pixel_hand.as_slice())
             } else {
                 None
             }),
-            player.or(pixel_player.as_ref()),
-            enemies.or(pixel_enemies.as_deref()),
+            player,
+            enemies,
             effective_focus,
             human_mouse_moved,
             verified,

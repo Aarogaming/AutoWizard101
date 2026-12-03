@@ -325,6 +325,9 @@ pub struct EngineCycleOutput {
     /// This cycle withheld a combat turn or a possibly fight-starting interact press because
     /// health or mana was unread.
     pub engagement_held: bool,
+    /// Health or mana was unread this cycle but deduced from a recent reading, so an ongoing
+    /// duel could still be planned. `health_ratio` and `mana_ratio` stay as observed.
+    pub vitals_estimated: bool,
     pub combat_round: u32,
     pub current_waypoint_index: usize,
     pub is_arrived: bool,
@@ -403,7 +406,16 @@ pub struct AutonomousGameEngine {
     was_in_combat: bool,
     /// Host time at which health or mana was first unread in the current unbroken stretch.
     vitals_unread_since_ms: Option<f64>,
+    /// Last health reading and its host time, kept only while nothing could have changed it unseen.
+    last_health: Option<(f64, f64)>,
+    /// Last mana reading and its host time, under the same rule.
+    last_mana: Option<(f64, f64)>,
 }
+
+/// How long a reading may stand in for a gauge that stops resolving. The owner's rule
+/// (2026-12-03) names a full reading three seconds old as still usable; the margin covers one
+/// missed capture beyond that.
+pub const VITALS_CARRY_MS: f64 = 5_000.0;
 
 impl AutonomousGameEngine {
     /// Creates a new `AutonomousGameEngine`.
@@ -481,6 +493,8 @@ impl AutonomousGameEngine {
             encounters_completed: 0,
             was_in_combat: false,
             vitals_unread_since_ms: None,
+            last_health: None,
+            last_mana: None,
         }
     }
 
@@ -544,9 +558,27 @@ impl AutonomousGameEngine {
         };
         self.last_step_time_ms = now_ms;
 
-        // Owner rule (2026-12-03): with health or mana unread the engine may roam but must not
+        // Owner rule (2026-12-03): with health or mana unknown the engine may roam but must not
         // engage in combat. Only `visual` counts as a reading; `player` may be a stand-in the host
         // built for the evaluator. Loading and unfocused frames have no HUD to read.
+        // A brief loss is not unknown: a recent reading carries over until it ages out, the engine
+        // spends a turn, or someone else may have been playing.
+        if !is_focused || human_mouse_moved {
+            self.last_health = None;
+            self.last_mana = None;
+        } else if !visual.is_loading {
+            if let Some(ratio) = visual.health_ratio {
+                self.last_health = Some((ratio, now_ms));
+            }
+            if let Some(ratio) = visual.mana_ratio {
+                self.last_mana = Some((ratio, now_ms));
+            }
+        }
+        let recent = |last: Option<(f64, f64)>| {
+            last.is_some_and(|(_, at)| (0.0..=VITALS_CARRY_MS).contains(&(now_ms - at)))
+        };
+        let vitals_known = (visual.health_ratio.is_some() || recent(self.last_health))
+            && (visual.mana_ratio.is_some() || recent(self.last_mana));
         let vitals_read = visual.health_ratio.is_some() && visual.mana_ratio.is_some();
         let vitals_unreadable_ms = if vitals_read || visual.is_loading || !is_focused {
             self.vitals_unread_since_ms = None;
@@ -652,6 +684,7 @@ impl AutonomousGameEngine {
                 mana_ratio: visual.mana_ratio,
                 vitals_unreadable_ms,
                 engagement_held: false,
+                vitals_estimated: false,
                 combat_round: self.combat_orchestrator.current_round(),
                 current_waypoint_index: self.nav_orchestrator.current_waypoint_index(),
                 is_arrived: self.nav_orchestrator.is_arrived(),
@@ -783,10 +816,10 @@ impl AutonomousGameEngine {
             } else {
                 None
             };
-            // With no hand the orchestrator waits at TurnReady and plans no card or pass. An
-            // emergency or ladder-forced flee leaves the fight, so it still runs.
-            engagement_held = !vitals_read;
-            let effective_hand = if vitals_read {
+            // With no hand the orchestrator waits at TurnReady and plans no card or pass. Flee
+            // judges observed health only, so lost data never starts one.
+            engagement_held = !vitals_known;
+            let effective_hand = if vitals_known {
                 hand.or(fallback_cards.as_deref())
             } else {
                 None
@@ -806,6 +839,11 @@ impl AutonomousGameEngine {
             combat_phase = Some(combat_step.phase);
             combat_decision = combat_step.active_decision;
             combat_action_submitted = combat_step.action_submitted;
+            if combat_action_submitted {
+                // The round now resolves: damage and mana spent are unseen until read again.
+                self.last_health = None;
+                self.last_mana = None;
+            }
             events.extend(combat_step.events);
 
             if let (Some(cur_pips), Some(cur_hand), Some(cur_player), Some(cur_enemies)) =
@@ -1460,6 +1498,9 @@ impl AutonomousGameEngine {
             mana_ratio: visual.mana_ratio,
             vitals_unreadable_ms,
             engagement_held,
+            vitals_estimated: self.state == EngineState::TurnBasedCombat
+                && vitals_known
+                && !vitals_read,
             combat_round: self.combat_orchestrator.current_round(),
             current_waypoint_index: self.nav_orchestrator.current_waypoint_index(),
             is_arrived: self.nav_orchestrator.is_arrived(),
@@ -3167,6 +3208,58 @@ mod tests {
             assert_eq!(out.engagement_held, !read);
             assert_eq!(out.vitals_unreadable_ms, (!read).then_some(4200.0));
         }
+    }
+
+    #[test]
+    fn a_recent_reading_carries_a_duel_through_a_brief_loss() {
+        let pips = CombatPips::new(2, 0, 0);
+        let player = sample_player();
+        let enemies = sample_enemies();
+        let hand = sample_cards();
+        let full = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
+        let lost = VisualReflexInput::new(true, false, true, None, None);
+        // Reads full at t=0, then enters a duel with both gauges unread from `lost_at`.
+        let run = |lost_at: f64, focused_between: bool| {
+            let mut engine = setup_test_engine();
+            let mut tick = |now: f64, visual: VisualReflexInput, focused: bool| {
+                engine.step(
+                    now,
+                    visual,
+                    None,
+                    &[],
+                    Some(&pips),
+                    Some(&hand),
+                    Some(&player),
+                    Some(&enemies),
+                    focused,
+                    false,
+                    true,
+                )
+            };
+            tick(0.0, full, true);
+            if !focused_between {
+                tick(100.0, full, false);
+            }
+            (0..8)
+                .map(|i| tick(lost_at + f64::from(i) * 500.0, lost, true))
+                .collect::<Vec<_>>()
+        };
+        let planned = |outs: &[EngineCycleOutput]| outs.iter().any(|o| o.combat_decision.is_some());
+
+        let brief = run(500.0, true);
+        assert!(planned(&brief));
+        assert!(brief[0].vitals_estimated && !brief[0].engagement_held);
+        assert_eq!(brief[0].health_ratio, None);
+        assert!(brief.iter().all(|o| !matches!(
+            &o.combat_decision,
+            Some(CombatDecision::Pass { reason }) if reason == "emergency-flee"
+        )));
+
+        let stale = run(VITALS_CARRY_MS + 500.0, true);
+        assert!(!planned(&stale) && stale[0].engagement_held);
+
+        // Someone may have played while the window was unfocused.
+        assert!(!planned(&run(500.0, false)));
     }
 
     #[test]
