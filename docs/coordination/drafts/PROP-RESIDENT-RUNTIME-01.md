@@ -78,7 +78,7 @@ The core does not filter by destination. The limits are applied where data is ma
 - **At the collector:** chat, whisper, friend, login, account and guild data are never gathered (the `PRIVATE_BRANCH` filter in `w101_ui_tree.py`). What is never collected can never leak through a sink.
 - **Outbound is not inbound:** a sink or network surface receives data only. It accepts no `act` request unless that is separately designed and approved.
 - **Reach is a sink's setting:** local IPC is on by default. A surface or sink that listens on or sends to a network is switched on explicitly by the owner and authenticates its peer. None is built by this proposal.
-- **One existing rule constrains this:** the W101 exception in `AGENTS.md` allows passive decoding of live client traffic on the condition that it sends no data to any server. Records from such an adapter carry a `local-only` mark that external sinks must honor, until the owner changes that rule.
+- **The game's servers are the hard line:** nothing in Maelstrom sends packets to Wizard101's servers or alters what the client sends them, and nothing moves the wizard except native input and game-supported travel (walking paths, teleporting to a friend, social teleport). No coordinate teleport, flight or speed changes. Owner clarification, 2026-12-02: this is what the "sends no data to any server" condition in the W101 exception is about; it does not restrict where Maelstrom's own collected data is broadcast.
 
 ### 9. Hooks
 Pixels, OCR and audio can collect continuously. Hook-backed collectors (UI tree, memory telemetry) are enabled explicitly, have one installer, keep their per-build review gates, and are restored and verified on stop, loading, target change, exit and crash recovery. Pose and combat context stay off on `12fe6958`.
@@ -99,5 +99,4 @@ Consumers move to the service one at a time, after agreeing with the current C# 
 ## Owner decisions
 Settled 2026-12-02: the service is destination-agnostic, so local and future external consumers use the same broadcast.
 
-1. Should the `local-only` rule for decoded client traffic stay once an external sink exists? Recommendation: keep it.
-2. May a hook-backed collector stay installed continuously? Recommendation: not yet; open short shared windows on demand and revisit with phase 5 measurements.
+1. May a hook-backed collector stay installed continuously? Recommendation: not yet; open short shared windows on demand and revisit with phase 5 measurements.
