@@ -202,6 +202,16 @@ fn sensor_qualification_request(slug: &str, ws_dir: &Path) -> serde_json::Value 
     req
 }
 
+/// Fails a `capture-frame-meta` qualification step unless it actually returned a frame:
+/// the command answers `ok: true, has_frame: false` when Windows Graphics Capture has not
+/// delivered a frame yet, and Codex's P-1 live run passed that step without one.
+fn fail_step_without_frame(step: &mut serde_json::Value) {
+    if step["detail"]["has_frame"] != serde_json::json!(true) {
+        step["ok"] = serde_json::json!(false);
+        step["reason"] = serde_json::json!("no captured frame (has_frame != true)");
+    }
+}
+
 /// Fails a passing `evaluate-sensors` step unless at least one reading is a typed measurement
 /// (`ratio`, `text` or `matched`), and lists every other reading with its reason under
 /// `unresolved_sensors` (sensor -> reason, e.g. `missing-roi:fishing.energyOrb`, an
@@ -615,6 +625,11 @@ impl RustJobDeckHost {
                     "capture-frame-meta",
                     serde_json::json!({ "command": "capture-frame-meta" }),
                 );
+                // `capture-frame-meta` answers ok with has_frame=false when no frame is ready yet;
+                // a qualification step must not pass without an actual frame (Codex P-1 live run).
+                if let Some(step) = steps.last_mut() {
+                    fail_step_without_frame(step);
+                }
                 run_step(
                     self,
                     &mut steps,
@@ -5319,6 +5334,23 @@ mod tests {
 
     /// qualify-pack's sensor step sends the workspace hud-calib, so W101's HUD sensors resolve;
     /// with no calibration every sensor is `missing-roi` and the step fails.
+    #[test]
+    fn frame_step_fails_without_a_captured_frame() {
+        let mut no_frame = serde_json::json!({
+            "step": "capture-frame-meta", "ok": true, "skipped": false,
+            "detail": { "ok": true, "has_frame": false },
+        });
+        fail_step_without_frame(&mut no_frame);
+        assert_eq!(no_frame["ok"], false);
+
+        let mut framed = serde_json::json!({
+            "step": "capture-frame-meta", "ok": true, "skipped": false,
+            "detail": { "ok": true, "has_frame": true, "width": 2033, "height": 1066 },
+        });
+        fail_step_without_frame(&mut framed);
+        assert_eq!(framed["ok"], true);
+    }
+
     #[test]
     fn qualify_pack_sensor_step_uses_hud_calib_and_fails_when_nothing_resolves() {
         let games_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games");
