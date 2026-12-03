@@ -62,6 +62,33 @@ pub const ZONE_OLDE_TOWN: &str = "WizardCity_OldeTown";
 pub const ZONE_TRITON_AVENUE: &str = "WizardCity_TritonAvenue";
 pub const ZONE_FIRECAT_ALLEY: &str = "WizardCity_FirecatAlley";
 pub const ZONE_CYCLOPS_LANE: &str = "WizardCity_CyclopsLane";
+pub const ZONE_PET_PAVILION: &str = "WizardCity_PetPavilion";
+pub const ZONE_BAZAAR: &str = "WizardCity_Bazaar";
+pub const ZONE_NIGHTSIDE: &str = "WizardCity_Nightside";
+pub const ZONE_HAUNTED_CAVE: &str = "WizardCity_HauntedCave";
+pub const ZONE_DARK_CAVE: &str = "WizardCity_DarkCave";
+pub const ZONE_COLOSSUS_BOULEVARD: &str = "WizardCity_ColossusBoulevard";
+pub const ZONE_CRAB_ALLEY: &str = "WizardCity_CrabAlley";
+pub const ZONE_SUNKEN_CITY: &str = "WizardCity_SunkenCity";
+pub const ZONE_DORM: &str = "WizardCity_Dorm";
+pub const ZONE_KROKOTOPIA: &str = "Krokotopia";
+pub const ZONE_MARLEYBONE: &str = "Marleybone";
+pub const ZONE_MOOSHU: &str = "MooShu";
+pub const ZONE_DRAGONSPYRE: &str = "Dragonspyre";
+pub const ZONE_GRIZZLEHEIM: &str = "Grizzleheim";
+pub const ZONE_WYSTERIA: &str = "Wysteria";
+pub const ZONE_CELESTIA: &str = "Celestia";
+pub const ZONE_ZAFARIA: &str = "Zafaria";
+pub const ZONE_AVALON: &str = "Avalon";
+pub const ZONE_AZTECA: &str = "Azteca";
+pub const ZONE_KHRYSALIS: &str = "Khrysalis";
+pub const ZONE_POLARIS: &str = "Polaris";
+pub const ZONE_MIRAGE: &str = "Mirage";
+pub const ZONE_EMPYREA: &str = "Empyrea";
+pub const ZONE_KARAMELLE: &str = "Karamelle";
+pub const ZONE_LEMURIA: &str = "Lemuria";
+pub const ZONE_NOVUS: &str = "Novus";
+pub const ZONE_WALLARU: &str = "Wallaru";
 
 // ---------------------------------------------------------------------------
 // Spatial Anchor & Landmark Specification
@@ -680,8 +707,9 @@ pub fn find_zone_portal_anchor(transition_action: &str) -> Option<&'static Spati
         .map(|(_, anchor)| anchor)
 }
 
-/// Resolves user-facing or HUD zone aliases to the canonical GOAP zone identifier constant.
-/// `None` for a name not listed here: an unrecognised zone must never be read as The Commons.
+/// Resolves user-facing or HUD zone aliases to the canonical GOAP zone identifier constant (E-012).
+/// Returns `None` for any name not listed here: an unrecognised zone must never be read as The Commons
+/// or assigned fabricated hop distances.
 pub fn resolve_canonical_zone(name: &str) -> Option<&'static str> {
     Some(match name.trim().to_ascii_lowercase().as_str() {
         "headmasteroffice"
@@ -700,8 +728,46 @@ pub fn resolve_canonical_zone(name: &str) -> Option<&'static str> {
         "wizardcity_tritonavenue" | "triton avenue" | "triton" => ZONE_TRITON_AVENUE,
         "wizardcity_firecatalley" | "firecat alley" | "firecat" => ZONE_FIRECAT_ALLEY,
         "wizardcity_cyclopslane" | "cyclops lane" | "cyclops" => ZONE_CYCLOPS_LANE,
+        "wizardcity_petpavilion" | "pet pavilion" | "petpavilion" => ZONE_PET_PAVILION,
+        "wizardcity_bazaar"
+        | "wizardcity_oldetown_bazaar"
+        | "bazaar"
+        | "the bazaar"
+        | "olde town bazaar" => ZONE_BAZAAR,
+        "wizardcity_nightside" | "nightside" => ZONE_NIGHTSIDE,
+        "wizardcity_hauntedcave" | "haunted cave" | "hauntedcave" => ZONE_HAUNTED_CAVE,
+        "wizardcity_darkcave" | "dark cave" | "darkcave" => ZONE_DARK_CAVE,
+        "wizardcity_colossusboulevard" | "colossus boulevard" | "colossusboulevard" => {
+            ZONE_COLOSSUS_BOULEVARD
+        }
+        "wizardcity_craballey" | "crab alley" | "craballey" => ZONE_CRAB_ALLEY,
+        "wizardcity_sunkencity" | "sunken city" | "sunkencity" => ZONE_SUNKEN_CITY,
+        "wizardcity_dorm" | "dorm" | "dorm room" | "wizardcity_dormroom" => ZONE_DORM,
+        "krokotopia" | "kt" => ZONE_KROKOTOPIA,
+        "marleybone" | "mb" => ZONE_MARLEYBONE,
+        "mooshu" | "ms" => ZONE_MOOSHU,
+        "dragonspyre" | "ds" => ZONE_DRAGONSPYRE,
+        "grizzleheim" | "gh" | "wintertusk" => ZONE_GRIZZLEHEIM,
+        "wysteria" => ZONE_WYSTERIA,
+        "celestia" | "cl" => ZONE_CELESTIA,
+        "zafaria" | "zf" => ZONE_ZAFARIA,
+        "avalon" | "av" => ZONE_AVALON,
+        "azteca" | "az" => ZONE_AZTECA,
+        "khrysalis" | "kr" => ZONE_KHRYSALIS,
+        "polaris" | "po" => ZONE_POLARIS,
+        "mirage" | "mr" => ZONE_MIRAGE,
+        "empyrea" | "em" => ZONE_EMPYREA,
+        "karamelle" | "km" => ZONE_KARAMELLE,
+        "lemuria" | "lm" => ZONE_LEMURIA,
+        "novus" | "nv" => ZONE_NOVUS,
+        "wallaru" | "wl" => ZONE_WALLARU,
         _ => return None,
     })
+}
+
+/// Returns `true` only when `name` resolves to a registered canonical W101 zone (E-012).
+pub fn is_known_canonical_zone(name: &str) -> bool {
+    resolve_canonical_zone(name).is_some()
 }
 
 // ---------------------------------------------------------------------------
@@ -1186,6 +1252,14 @@ mod zone_name_tests {
     fn an_unrecognised_zone_is_not_read_as_the_commons() {
         assert_eq!(resolve_canonical_zone("TheCommons"), Some(ZONE_COMMONS));
         assert_eq!(resolve_canonical_zone(ZONE_RAVENWOOD), Some(ZONE_RAVENWOOD));
+        assert_eq!(
+            resolve_canonical_zone("PetPavilion"),
+            Some(ZONE_PET_PAVILION)
+        );
+        assert_eq!(resolve_canonical_zone("Bazaar"), Some(ZONE_BAZAAR));
+        assert_eq!(resolve_canonical_zone("Krokotopia"), Some(ZONE_KROKOTOPIA));
+        assert!(is_known_canonical_zone("Pet Pavilion"));
+        assert!(!is_known_canonical_zone("SomewhereElse"));
         assert_eq!(resolve_canonical_zone("SomewhereElse"), None);
         assert_eq!(resolve_canonical_zone(""), None);
     }

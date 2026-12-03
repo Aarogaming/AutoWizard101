@@ -204,7 +204,8 @@ impl TeleportGatekeeper {
             return Err(TeleportRejectionReason::FeatureDisabled);
         }
 
-        let mana_safe = mana_ratio.map_or(true, |m| m >= self.config.min_mark_mana_ratio);
+        // Unread mana (`None`) fails closed so mark_location never spends unknown mana.
+        let mana_safe = mana_ratio.is_some_and(|m| m >= self.config.min_mark_mana_ratio);
         if !mana_safe {
             return Err(TeleportRejectionReason::InsufficientMana);
         }
@@ -236,22 +237,40 @@ impl TeleportGatekeeper {
     }
 }
 
-/// Computes the topological gate hop distance from a zone to The Commons hub.
-fn hops_to_commons(zone: &str) -> usize {
-    let canonical = resolve_canonical_zone(zone).unwrap_or_else(|| zone.trim());
-    if canonical.eq_ignore_ascii_case(ZONE_COMMONS) {
-        0
-    } else if canonical.eq_ignore_ascii_case(crate::quest_domain::ZONE_HEADMASTER_OFFICE)
-        || canonical.eq_ignore_ascii_case(crate::quest_domain::ZONE_RAVENWOOD)
-        || canonical.eq_ignore_ascii_case(crate::quest_domain::ZONE_GOLEM_COURT)
-        || canonical.eq_ignore_ascii_case(crate::quest_domain::ZONE_SHOPPING_DISTRICT)
-        || canonical.eq_ignore_ascii_case(crate::quest_domain::ZONE_UNICORN_WAY)
-        || canonical.eq_ignore_ascii_case(crate::quest_domain::ZONE_OLDE_TOWN)
-    {
-        1
-    } else {
-        2
-    }
+/// Computes the topological gate hop distance from a known canonical zone to The Commons hub.
+/// Returns `None` for any unrecognised zone (E-012) so unknown zones never fabricate hop savings
+/// or trigger `RecallToCommons`.
+fn hops_to_commons(zone: &str) -> Option<usize> {
+    use crate::quest_domain::*;
+
+    let canonical = resolve_canonical_zone(zone)?;
+    Some(match canonical {
+        ZONE_COMMONS => 0,
+        ZONE_HEADMASTER_OFFICE
+        | ZONE_RAVENWOOD
+        | ZONE_GOLEM_COURT
+        | ZONE_SHOPPING_DISTRICT
+        | ZONE_UNICORN_WAY
+        | ZONE_OLDE_TOWN
+        | ZONE_PET_PAVILION
+        | ZONE_NIGHTSIDE
+        | ZONE_DORM => 1,
+        ZONE_TRITON_AVENUE
+        | ZONE_FIRECAT_ALLEY
+        | ZONE_CYCLOPS_LANE
+        | ZONE_COLOSSUS_BOULEVARD
+        | ZONE_HAUNTED_CAVE
+        | ZONE_DARK_CAVE
+        | ZONE_CRAB_ALLEY
+        | ZONE_SUNKEN_CITY
+        | ZONE_BAZAAR => 2,
+        // Known outer Spiral worlds are at least 3 transitions from Wizard City's Commons hub.
+        ZONE_KROKOTOPIA | ZONE_MARLEYBONE | ZONE_MOOSHU | ZONE_DRAGONSPYRE | ZONE_GRIZZLEHEIM
+        | ZONE_WYSTERIA | ZONE_CELESTIA | ZONE_ZAFARIA | ZONE_AVALON | ZONE_AZTECA
+        | ZONE_KHRYSALIS | ZONE_POLARIS | ZONE_MIRAGE | ZONE_EMPYREA | ZONE_KARAMELLE
+        | ZONE_LEMURIA | ZONE_NOVUS | ZONE_WALLARU => 3,
+        _ => return None,
+    })
 }
 
 impl TeleportGatekeeper {
@@ -301,23 +320,24 @@ impl TeleportGatekeeper {
 
         // 2. Evaluate Recall to Commons ("Go to Commons")
         if self.config.allow_commons_recall && !start.eq_ignore_ascii_case(ZONE_COMMONS) {
-            let hop_savings = hops_to_commons(start);
-            if hop_savings >= self.config.min_hop_savings_for_teleport {
-                let events = vec![
-                    InputEvent::KeyDown {
-                        key_code: self.config.commons_key_code,
-                    },
-                    InputEvent::Sleep { duration_ms: 100 },
-                    InputEvent::KeyUp {
-                        key_code: self.config.commons_key_code,
-                    },
-                ];
-                return TeleportDecision::ExecuteTeleport {
-                    teleport_type: TeleportType::RecallToCommons,
-                    target_zone: ZONE_COMMONS.to_string(),
-                    target_pose: Some(Pose2D::new(0.0, 0.0, 0.0)),
-                    events,
-                };
+            if let Some(hop_savings) = hops_to_commons(start) {
+                if hop_savings >= self.config.min_hop_savings_for_teleport {
+                    let events = vec![
+                        InputEvent::KeyDown {
+                            key_code: self.config.commons_key_code,
+                        },
+                        InputEvent::Sleep { duration_ms: 100 },
+                        InputEvent::KeyUp {
+                            key_code: self.config.commons_key_code,
+                        },
+                    ];
+                    return TeleportDecision::ExecuteTeleport {
+                        teleport_type: TeleportType::RecallToCommons,
+                        target_zone: ZONE_COMMONS.to_string(),
+                        target_pose: Some(Pose2D::new(0.0, 0.0, 0.0)),
+                        events,
+                    };
+                }
             }
         }
 
@@ -488,5 +508,27 @@ mod tests {
             true,
         );
         assert_eq!(combat_decision, TeleportDecision::None);
+
+        // Unrecognised zone must NOT fabricate 2-hop savings or trigger RecallToCommons (E-012).
+        let unknown_decision = gatekeeper.evaluate_fast_travel(
+            0.0,
+            "InventedZoneThatDoesNotExist",
+            "WizardCity_Commons",
+            2,
+            false,
+        );
+        assert_eq!(unknown_decision, TeleportDecision::None);
+
+        // Pet Pavilion is 1 hop from The Commons (does not trigger 2-hop RecallToCommons).
+        let pet_pavilion_decision =
+            gatekeeper.evaluate_fast_travel(0.0, "PetPavilion", "WizardCity_Commons", 1, false);
+        assert_eq!(pet_pavilion_decision, TeleportDecision::None);
+
+        // Unread mana fails closed on mark_location.
+        let mut unread_gk = TeleportGatekeeper::default();
+        assert_eq!(
+            unread_gk.mark_location(10.0, "PetPavilion", Pose2D::new(0.0, 0.0, 0.0), None, None,),
+            Err(TeleportRejectionReason::InsufficientMana)
+        );
     }
 }
