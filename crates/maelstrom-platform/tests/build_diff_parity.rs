@@ -52,6 +52,21 @@ fn rust_build_diff_and_update_hash_report_match_python_oracles_exactly() {
             "// --- Player::GetPos @ 1400ff00\n  return *(float*)(rcx + 0x5c) + 0x1400aa22;\n",
         ),
         (
+            "duplicate-copies-and-non-ascii-word-boundary",
+            "dup1111",
+            "ref3333",
+            concat!(
+                "// --- Spell::OnPostLoad @ 14133681\n  return 1;\n",
+                "// --- Spell::OnPostLoad @ 141b03ce\n  return 2;\n",
+                "// --- Name::Label @ 14004000\n  return L\"\u{e9}14002a3b\";\n",
+            ),
+            concat!(
+                "// --- Spell::OnPostLoad @ 14133681\n  return 1;\n",
+                "// --- Spell::OnPostLoad @ 141b03ce\n  return 3;\n",
+                "// --- Name::Label @ 14004000\n  return L\"\u{e9}14099aab\";\n",
+            ),
+        ),
+        (
             "empty-unrecognized-fail-closed",
             "empty1111",
             "ref2222",
@@ -122,5 +137,8 @@ print(json.dumps(out))
         );
         let py_val: Value = serde_json::from_slice(&output.stdout).expect("parse py output");
         assert_eq!(rust_val, py_val, "parity mismatch on case {label}");
+        if label.starts_with("duplicate-copies") {
+            assert_eq!(rust_report.pending.len(), 2, "{rust_findings:?}");
+        }
     }
 }

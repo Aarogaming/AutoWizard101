@@ -77,8 +77,9 @@ pub struct UpdateHashReport {
     pub safe_to_review: bool,
 }
 
-fn is_word_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
+/// Python's `\b` is Unicode-aware, so a non-ASCII letter beside a hex run is part of the word.
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
 }
 
 fn is_class_char(b: u8) -> bool {
@@ -102,7 +103,7 @@ pub fn normalize_decompile_body(body: &str) -> String {
     let mut i = 0usize;
 
     while i < len {
-        let prev_is_word = i > 0 && is_word_char(bytes[i - 1]);
+        let prev_is_word = body[..i].chars().next_back().is_some_and(is_word_char);
         if !prev_is_word {
             let hex_start = if i + 2 <= len && bytes[i] == b'0' && bytes[i + 1] == b'x' {
                 i + 2
@@ -114,7 +115,7 @@ pub fn normalize_decompile_body(body: &str) -> String {
                 j += 1;
             }
             let hex_digits = j.saturating_sub(hex_start);
-            let next_is_word = j < len && is_word_char(bytes[j]);
+            let next_is_word = body[j..].chars().next().is_some_and(is_word_char);
             if hex_digits >= MIN_ADDRESS_HEX_DIGITS && !next_is_word {
                 out.push_str("<ADDR>");
                 i = j;
@@ -183,8 +184,10 @@ fn try_parse_header_at(text: &str, line_start: usize) -> Option<HeaderMatch> {
     })
 }
 
-/// Parses every `// --- Class::Method @ ADDR` header in `text`, preserving first-seen order
-/// (first occurrence wins on duplicate `(class, method)`, matching Python `parse_decompile`).
+/// Parses every `// --- Class::Method @ ADDR` header in `text`, preserving first-seen order.
+/// A repeated `(class, method)` (overloads, or one function exported twice) keeps the first
+/// address and raw text, while `normalized` covers every copy so a change in any of them shows
+/// (matching Python `parse_decompile`).
 pub fn parse_decompile_ordered(text: &str) -> Vec<((String, String), FunctionBody)> {
     let mut headers = Vec::new();
     let mut offset = 0usize;
@@ -199,8 +202,8 @@ pub fn parse_decompile_ordered(text: &str) -> Vec<((String, String), FunctionBod
         }
     }
 
-    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut out = Vec::with_capacity(headers.len());
+    let mut copies: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    let mut out: Vec<((String, String), FunctionBody)> = Vec::with_capacity(headers.len());
     for idx in 0..headers.len() {
         let start = headers[idx].match_end;
         let end = if idx + 1 < headers.len() {
@@ -212,11 +215,13 @@ pub fn parse_decompile_ordered(text: &str) -> Vec<((String, String), FunctionBod
             headers[idx].class_name.clone(),
             headers[idx].method_name.clone(),
         );
-        if !seen.insert(key.clone()) {
-            continue;
-        }
         let raw = text[start..end].to_string();
         let normalized = normalize_decompile_body(&raw);
+        let seen = copies.entry(key.clone()).or_default();
+        seen.push(normalized.clone());
+        if seen.len() > 1 {
+            continue;
+        }
         out.push((
             key,
             FunctionBody {
@@ -225,6 +230,12 @@ pub fn parse_decompile_ordered(text: &str) -> Vec<((String, String), FunctionBod
                 normalized,
             },
         ));
+    }
+    for (key, body) in &mut out {
+        if let Some(all) = copies.get_mut(key).filter(|all| all.len() > 1) {
+            all.sort();
+            body.normalized = all.join("\0");
+        }
     }
     out
 }
@@ -404,6 +415,18 @@ mod tests {
             "bare address not stripped: {norm}"
         );
         assert_eq!(norm.matches("<ADDR>").count(), 2);
+    }
+
+    #[test]
+    fn a_change_in_any_duplicate_copy_is_not_matched() {
+        let first = "// --- A::Dup @ 1000000\n  return 1;\n";
+        let second = "// --- A::Dup @ 2000000\n  return 2;\n";
+        let changed = "// --- A::Dup @ 2000000\n  return 3;\n";
+        let old = format!("{first}{second}");
+        let classify = |new: &str| diff_builds(&old, new)[0].classification.clone();
+        assert_eq!(classify(&format!("{second}{first}")), "matched");
+        assert_eq!(classify(&format!("{first}{changed}")), "candidate");
+        assert_eq!(classify(first), "candidate");
     }
 
     #[test]

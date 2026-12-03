@@ -128,6 +128,24 @@ class BuildDiffTests(unittest.TestCase):
         self.assertEqual(len(parsed), 1)
         self.assertEqual(parsed[("A", "Dup")].address, "1000000")
 
+    def test_a_change_in_any_duplicate_copy_is_not_matched(self):
+        def pair(second: str, order: bool = False) -> str:
+            copies = [
+                function("A", "Dup", "1000000", "  return 1;\n"),
+                function("A", "Dup", "2000000", second),
+            ]
+            return "".join(reversed(copies) if order else copies)
+
+        old = pair("  return 2;\n")
+        same = diff.diff_builds(old, pair("  return 2;\n", order=True))
+        self.assertEqual([f.classification for f in same], ["matched"])
+        changed = diff.diff_builds(old, pair("  return 3;\n"))
+        self.assertEqual([f.classification for f in changed], ["candidate"])
+        dropped = diff.diff_builds(
+            old, function("A", "Dup", "1000000", "  return 1;\n")
+        )
+        self.assertEqual([f.classification for f in dropped], ["candidate"])
+
     def test_main_returns_nonzero_when_investigation_is_needed(self, tmp_path=None):
         import tempfile
 

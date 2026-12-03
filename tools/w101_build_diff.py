@@ -51,21 +51,27 @@ class FunctionBody:
 
 def parse_decompile(text: str) -> dict[tuple[str, str], FunctionBody]:
     """{(class, method): FunctionBody} for every '// --- Class::Method @ ADDR' header in
-    this decompile text. A (class, method) pair must be unique; a duplicate almost
-    certainly means two different overloads sharing the file's naming convention, which
-    this project's decompile exports do not currently produce, so the first occurrence
-    wins rather than raising."""
+    this decompile text. Exports can repeat a (class, method) pair (overloads, or one
+    function exported twice), so the first occurrence supplies address and raw text while
+    ``normalized`` covers every occurrence: a change in any copy makes it differ."""
 
     headers = list(_HEADER_RE.finditer(text))
     result: dict[tuple[str, str], FunctionBody] = {}
+    bodies: dict[tuple[str, str], list[str]] = {}
     for index, match in enumerate(headers):
         start = match.end()
         end = headers[index + 1].start() if index + 1 < len(headers) else len(text)
         key = (match.group(1), match.group(2))
-        if key in result:
-            continue
         raw = text[start:end]
-        result[key] = FunctionBody(match.group(3), raw, _normalize(raw))
+        normalized = _normalize(raw)
+        bodies.setdefault(key, []).append(normalized)
+        result.setdefault(key, FunctionBody(match.group(3), raw, normalized))
+    for key, copies in bodies.items():
+        if len(copies) > 1:
+            first = result[key]
+            result[key] = FunctionBody(
+                first.address, first.raw, "\0".join(sorted(copies))
+            )
     return result
 
 
