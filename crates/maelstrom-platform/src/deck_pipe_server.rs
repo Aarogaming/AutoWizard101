@@ -428,6 +428,7 @@ pub fn serve_resident_named_pipe_loop(
 /// `data-poll-subscriber` calls compute `truncated` accurately without discarding the
 /// next notification when a slow reader reaches `MAX_POLL_NOTIFICATIONS`.
 struct PipeSubscriberEntry {
+    registration_id: u64,
     mask: maelstrom_core::data_service::DataTopicMask,
     receiver: std::sync::mpsc::Receiver<maelstrom_core::data_service::CategorizedDataSnapshot>,
     /// Lookahead snapshot peeked at the page boundary; always drained first on the next poll
@@ -4383,13 +4384,14 @@ impl RustJobDeckHost {
                     serde_json::json!({ "ok": false, "error": "pipe subscriber cap reached" })
                         .to_string()
                 } else {
-                    let rx = self.data_server.subscribe_topics(mask);
+                    let (registration_id, rx) = self.data_server.subscribe_topics_with_id(mask);
                     // Drain the synchronous subscribe baseline so subsequent `data-poll-subscriber`
                     // calls count only newly pushed deliveries.
                     let initial_seq = rx.try_recv().ok().map(|s| s.sequence).unwrap_or(0);
                     self.pipe_subscribers.insert(
                         subscriber_id.to_string(),
                         PipeSubscriberEntry {
+                            registration_id,
                             mask,
                             receiver: rx,
                             peeked: None,
@@ -4497,7 +4499,14 @@ impl RustJobDeckHost {
                     .and_then(|v| v.as_str())
                     .map(str::trim)
                     .unwrap_or("");
-                let removed = self.pipe_subscribers.remove(subscriber_id).is_some();
+                let removed = if let Some(entry) = self.pipe_subscribers.remove(subscriber_id) {
+                    let _ = self
+                        .data_server
+                        .unsubscribe_topic_subscriber(entry.registration_id);
+                    true
+                } else {
+                    false
+                };
                 serde_json::json!({
                     "ok": removed,
                     "subscriber_id": subscriber_id,
@@ -8131,6 +8140,159 @@ mod tests {
                 ts += 1;
                 assert_eq!(unsub["ok"], true, "{unsub}");
             }
+        }
+    }
+
+    #[test]
+    fn pipe_data_subscriber_unsubscribe_reuse_and_lookahead_isolation() {
+        use maelstrom_core::data_service::DataTopic;
+        use std::path::Path;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo_games = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo")
+            .join("games");
+        let mut host =
+            RustJobDeckHost::open(tmp.path(), Some(repo_games), None, 20_000).expect("host");
+        let mut ts = 20_001u64;
+
+        let mut call = |req: serde_json::Value| -> serde_json::Value {
+            let out = host.handle_command(&req.to_string(), ts);
+            ts += 1;
+            serde_json::from_str(&out).expect("json reply")
+        };
+
+        // Baseline: start on dodge, register two independent Knowledge subscribers.
+        assert_eq!(
+            call(serde_json::json!({ "command": "adapter-select", "slug": "dodge" }))["ok"],
+            true
+        );
+        for sid in ["sub-a", "sub-b"] {
+            let sub = call(serde_json::json!({
+                "command": "data-subscribe",
+                "subscriber_id": sid,
+                "topic_mask": DataTopic::Knowledge as u32,
+            }));
+            assert_eq!(sub["ok"], true, "{sub}");
+        }
+        assert_eq!(
+            call(serde_json::json!({ "command": "data-knowledge-summary" }))
+                ["knowledge_subscribers"],
+            2
+        );
+
+        // Queue 66 valid knowledge commits so both subscribers cross the 64-item page boundary.
+        for i in 0..66usize {
+            let slug = if i % 2 == 0 { "minecraft" } else { "dodge" };
+            let resp = call(serde_json::json!({ "command": "adapter-select", "slug": slug }));
+            assert_eq!(resp["ok"], true, "{resp}");
+            assert_eq!(resp["knowledge"]["subscribers_notified"], 2, "{resp}");
+        }
+
+        // Both subscribers poll page 1 (64 items, truncated=true), populating each entry's
+        // independent retained lookahead slot (item #65) with item #66 still in each receiver.
+        let a_page1 = call(serde_json::json!({
+            "command": "data-poll-subscriber",
+            "subscriber_id": "sub-a",
+        }));
+        assert_eq!(a_page1["delivered_count"], 64, "{a_page1}");
+        assert_eq!(a_page1["truncated"], true, "{a_page1}");
+        let last_page1_seq = a_page1["notifications"][63]["sequence"]
+            .as_u64()
+            .expect("page1 last seq");
+
+        let b_page1 = call(serde_json::json!({
+            "command": "data-poll-subscriber",
+            "subscriber_id": "sub-b",
+        }));
+        assert_eq!(b_page1["delivered_count"], 64, "{b_page1}");
+        assert_eq!(b_page1["truncated"], true, "{b_page1}");
+        assert_eq!(
+            b_page1["notifications"][63]["sequence"].as_u64(),
+            Some(last_page1_seq)
+        );
+
+        // Unsubscribe `sub-a` while its lookahead slot and channel still hold 2 unread updates.
+        let unsub_a = call(serde_json::json!({
+            "command": "data-unsubscribe",
+            "subscriber_id": "sub-a",
+        }));
+        assert_eq!(unsub_a["ok"], true, "{unsub_a}");
+        assert_eq!(unsub_a["active_subscribers"], 1, "{unsub_a}");
+
+        // Synchronous pruning: `knowledge_subscribers` drops immediately to 1 BEFORE any publish.
+        let summary_after_unsub = call(serde_json::json!({ "command": "data-knowledge-summary" }));
+        assert_eq!(
+            summary_after_unsub["knowledge_subscribers"], 1,
+            "{summary_after_unsub}"
+        );
+        let poll_gone = call(serde_json::json!({
+            "command": "data-poll-subscriber",
+            "subscriber_id": "sub-a",
+        }));
+        assert_eq!(poll_gone["ok"], false, "{poll_gone}");
+
+        // Re-subscribe using the exact same subscriber_id `sub-a`.
+        let resub_a = call(serde_json::json!({
+            "command": "data-subscribe",
+            "subscriber_id": "sub-a",
+            "topic_mask": DataTopic::Knowledge as u32,
+        }));
+        assert_eq!(resub_a["ok"], true, "{resub_a}");
+        assert_eq!(resub_a["active_subscribers"], 2, "{resub_a}");
+        // Count must be 2 (not 3 from a leaked dead Sender).
+        let summary_after_resub = call(serde_json::json!({ "command": "data-knowledge-summary" }));
+        assert_eq!(
+            summary_after_resub["knowledge_subscribers"], 2,
+            "{summary_after_resub}"
+        );
+
+        // Reused `sub-a` must NOT inherit the old lookahead or unread backlog.
+        let a_fresh_poll = call(serde_json::json!({
+            "command": "data-poll-subscriber",
+            "subscriber_id": "sub-a",
+        }));
+        assert_eq!(a_fresh_poll["delivered_count"], 0, "{a_fresh_poll}");
+        assert_eq!(a_fresh_poll["truncated"], false, "{a_fresh_poll}");
+
+        // Sibling `sub-b` retains its own lookahead and drains the exact remaining 2 sequences.
+        let b_page2 = call(serde_json::json!({
+            "command": "data-poll-subscriber",
+            "subscriber_id": "sub-b",
+        }));
+        assert_eq!(b_page2["delivered_count"], 2, "{b_page2}");
+        assert_eq!(b_page2["truncated"], false, "{b_page2}");
+        assert_eq!(
+            b_page2["notifications"][0]["sequence"].as_u64(),
+            Some(last_page1_seq + 1)
+        );
+        assert_eq!(
+            b_page2["notifications"][1]["sequence"].as_u64(),
+            Some(last_page1_seq + 2)
+        );
+
+        // One fresh commit notifies both reused `sub-a` and `sub-b` with the next sequence only.
+        let next_commit = call(serde_json::json!({
+            "command": "adapter-select",
+            "slug": "minecraft",
+        }));
+        assert_eq!(next_commit["ok"], true, "{next_commit}");
+        assert_eq!(next_commit["knowledge"]["subscribers_notified"], 2);
+        for sid in ["sub-a", "sub-b"] {
+            let poll = call(serde_json::json!({
+                "command": "data-poll-subscriber",
+                "subscriber_id": sid,
+            }));
+            assert_eq!(poll["delivered_count"], 1, "sid={sid} {poll}");
+            assert_eq!(poll["truncated"], false, "sid={sid} {poll}");
+            assert_eq!(
+                poll["notifications"][0]["sequence"].as_u64(),
+                Some(last_page1_seq + 3),
+                "sid={sid} {poll}"
+            );
         }
     }
 }

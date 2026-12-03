@@ -91,7 +91,8 @@ pub struct MaelstromDataServer {
     pub categorized: CategorizedDataStore,
     latest: BroadcastSnapshot,
     subscribers: Vec<Sender<BroadcastSnapshot>>,
-    topic_subscribers: Vec<(DataTopicMask, Sender<CategorizedDataSnapshot>)>,
+    topic_subscribers: Vec<(u64, DataTopicMask, Sender<CategorizedDataSnapshot>)>,
+    next_topic_subscriber_id: u64,
     sequence: u64,
 }
 
@@ -119,6 +120,7 @@ impl MaelstromDataServer {
             latest: BroadcastSnapshot::empty(0, manifest),
             subscribers: Vec::new(),
             topic_subscribers: Vec::new(),
+            next_topic_subscriber_id: 1,
             sequence: 0,
         }
     }
@@ -336,11 +338,33 @@ impl MaelstromDataServer {
     }
 
     pub fn subscribe_topics(&mut self, mask: DataTopicMask) -> Receiver<CategorizedDataSnapshot> {
+        self.subscribe_topics_with_id(mask).1
+    }
+
+    /// Registers a topic subscriber and returns `(registration_id, receiver)` so callers such
+    /// as pipe-managed subscribers can prune the registration synchronously on unsubscribe
+    /// without waiting for the next publish to observe a closed channel.
+    pub fn subscribe_topics_with_id(
+        &mut self,
+        mask: DataTopicMask,
+    ) -> (u64, Receiver<CategorizedDataSnapshot>) {
         let clamped = DataTopicMask::from_u32(mask.0);
         let (tx, rx) = mpsc::channel();
         let _ = tx.send(self.categorized.snapshot_filtered(clamped));
-        self.topic_subscribers.push((clamped, tx));
-        rx
+        let id = self.next_topic_subscriber_id;
+        self.next_topic_subscriber_id = self.next_topic_subscriber_id.saturating_add(1);
+        self.topic_subscribers.push((id, clamped, tx));
+        (id, rx)
+    }
+
+    /// Synchronously removes a topic subscriber by registration ID returned from
+    /// [`Self::subscribe_topics_with_id`], ensuring [`Self::topic_subscriber_count`] reflects
+    /// the unsubscribe immediately before any subsequent publish.
+    pub fn unsubscribe_topic_subscriber(&mut self, registration_id: u64) -> bool {
+        let before = self.topic_subscribers.len();
+        self.topic_subscribers
+            .retain(|(id, _, _)| *id != registration_id);
+        self.topic_subscribers.len() < before
     }
 
     pub fn publish_domain_json(&mut self, topic_bit: u32, json: &str) -> Result<u64, String> {
@@ -398,7 +422,7 @@ impl MaelstromDataServer {
         let clamped = DataTopicMask::from_u32(mask.0);
         self.topic_subscribers
             .iter()
-            .filter(|(sub_mask, _)| sub_mask.intersects(clamped))
+            .filter(|(_, sub_mask, _)| sub_mask.intersects(clamped))
             .count()
     }
 
@@ -685,7 +709,7 @@ impl MaelstromDataServer {
     fn notify_topic_subscribers(&mut self, changed_mask: DataTopicMask) -> usize {
         let store = &self.categorized;
         let mut notified = 0usize;
-        self.topic_subscribers.retain(|(sub_mask, tx)| {
+        self.topic_subscribers.retain(|(_, sub_mask, tx)| {
             if sub_mask.intersects(changed_mask) {
                 let delivered = tx.send(store.snapshot_filtered(*sub_mask)).is_ok();
                 if delivered {
