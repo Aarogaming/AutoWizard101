@@ -4105,7 +4105,12 @@ impl RustJobDeckHost {
                     }
                 }
                 let receipt = self.fn_router.resolve(&envelope, &manifest, &ctx, None);
-                serde_json::json!({ "ok": true, "receipt": receipt }).to_string()
+                serde_json::json!({
+                    "ok": true,
+                    "physical_input_dispatched": false,
+                    "receipt": receipt,
+                })
+                .to_string()
             }
             "ui-menu-traverse" => {
                 use maelstrom_core::ui_transaction::{
@@ -10443,13 +10448,22 @@ mod tests {
             "envelope": queued_envelope2,
         }));
         assert_eq!(eval_restored["ok"], true, "{eval_restored}");
-        assert_ne!(
-            eval_restored["receipt"]["outcome"]["kind"], "rejected_precondition",
+        assert_eq!(eval_restored["physical_input_dispatched"], false);
+        assert_eq!(
+            eval_restored["receipt"]["outcome"]["kind"], "resolved",
             "{eval_restored}"
         );
+        assert_eq!(
+            eval_restored["receipt"]["outcome"]["provider"],
+            "manifest.skeleton_slots.NavigateToAnchor"
+        );
+        assert_eq!(
+            eval_restored["receipt"]["outcome"]["binding_verified"],
+            false
+        );
 
-        // 5. Legitimately zero observed mana (0.0) also clears preconditions (non-combat turn-in),
-        //    distinguishing observed zero from unobserved null.
+        // 5. Legitimately zero observed mana (0.0) also clears preconditions and resolves as a
+        //    Candidate planner intent (non-combat turn-in), distinguishing observed zero from null.
         assert_eq!(
             call(serde_json::json!({
                 "command": "data-ingest-adapter-snapshot",
@@ -10497,9 +10511,109 @@ mod tests {
             "envelope": queued_envelope3,
         }));
         assert_eq!(eval_zero["ok"], true, "{eval_zero}");
-        assert_ne!(
-            eval_zero["receipt"]["outcome"]["kind"], "rejected_precondition",
+        assert_eq!(eval_zero["physical_input_dispatched"], false);
+        assert_eq!(
+            eval_zero["receipt"]["outcome"]["kind"], "resolved",
             "{eval_zero}"
+        );
+        assert_eq!(
+            eval_zero["receipt"]["outcome"]["provider"],
+            "manifest.skeleton_slots.NavigateToAnchor"
+        );
+        assert_eq!(eval_zero["receipt"]["outcome"]["binding_verified"], false);
+
+        // 6. Planner-emitted `Interact` resolves against W101's Verified requires_functions entry,
+        //    while unverified Candidate `NavigateToAnchor` cannot pass verified dry-run actuation.
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": false,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "m-5-interact-prompt",
+                        "game_id": "w101",
+                        "provider_id": "recorded-journal",
+                        "provider_present": true,
+                        "target_pid": 4242,
+                        "target_hwnd": 9999,
+                        "captured_ms": 5_400
+                    },
+                    "active_ui_prompt": "Press X to Talk",
+                    "booleans": { "loading": false, "in_combat": false, "dialogue_open": false },
+                    "observed_vitals": { "health_ratio": 0.95, "mana_ratio": 0.75 },
+                    "tracked_quest": {
+                        "quest_id": "quest-A",
+                        "stage_id": "stage-1",
+                        "quest_title": "Red Rosa",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": 5_400,
+                        "quest_completed": false,
+                        "source": "recorded-journal"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+        let plan_interact = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg,
+            "use_resident_context": true,
+            "now_ms": 5_450,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+        }));
+        let interact_env = plan_interact["decision"]["ProposeEnvelope"]["envelope"].clone();
+        let eval_interact = call(serde_json::json!({
+            "command": "fn-request-eval",
+            "slug": "w101",
+            "use_resident_context": true,
+            "envelope": interact_env,
+        }));
+        assert_eq!(eval_interact["ok"], true, "{eval_interact}");
+        assert_eq!(eval_interact["physical_input_dispatched"], false);
+        assert_eq!(
+            eval_interact["receipt"]["outcome"]["kind"], "resolved",
+            "{eval_interact}"
+        );
+        assert_eq!(
+            eval_interact["receipt"]["outcome"]["provider"],
+            "manifest.requires_functions.Interact"
+        );
+        assert_eq!(
+            eval_interact["receipt"]["outcome"]["binding_verified"],
+            true
+        );
+
+        // Candidate planner intent MUST NOT pass verified manifest actuation (even in dry_run).
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "lease-acquire",
+                "owner": "test-no-input-executor"
+            }))["ok"],
+            true
+        );
+        let refuse_unverified = call(serde_json::json!({
+            "command": "actuate-manifest-action",
+            "slug": "w101",
+            "hwnd": 9999,
+            "action_id": "NavigateToAnchor",
+            "dry_run": true
+        }));
+        assert_eq!(refuse_unverified["ok"], false, "{refuse_unverified}");
+        assert!(
+            refuse_unverified["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("Missing binding"),
+            "{refuse_unverified}"
+        );
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "lease-release"
+            }))["ok"],
+            true
         );
     }
 }

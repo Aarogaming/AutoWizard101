@@ -73,6 +73,42 @@
       "active_trigger": { "Key": 80 },
       "provenance": "ManualSeed",
       "dependent_cards": ["w101.spellbook"]
+    },
+    "NavigateToAnchor": {
+      "slot_kind": "planner_intent",
+      "status": "Candidate",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": ["w101.fetch_quest"]
+    },
+    "FollowQuestArrow": {
+      "slot_kind": "planner_intent",
+      "status": "Candidate",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": ["w101.fetch_quest"]
+    },
+    "AdvanceDialoguePage": {
+      "slot_kind": "control_binding",
+      "status": "Candidate",
+      "active_revision": 1,
+      "active_trigger": { "Key": 32 },
+      "provenance": "ManualSeed",
+      "dependent_cards": ["w101.fetch_quest"]
+    },
+    "CompleteQuestTurnIn": {
+      "slot_kind": "planner_intent",
+      "status": "Candidate",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": ["w101.fetch_quest"]
+    },
+    "AcceptQuestOffer": {
+      "slot_kind": "planner_intent",
+      "status": "Candidate",
+      "active_revision": 1,
+      "provenance": "ManualSeed",
+      "dependent_cards": ["w101.fetch_quest"]
     }
   }
 }
