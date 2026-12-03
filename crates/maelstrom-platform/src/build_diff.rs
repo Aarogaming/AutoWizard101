@@ -15,6 +15,8 @@
 //!   `pending` and `carries_over` are empty, matching `tools/w101_update_hash_pipeline.py`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
 
 use maelstrom_core::hypothesis_ledger::DiffFindingInput;
 use serde::{Deserialize, Serialize};
@@ -28,6 +30,9 @@ pub const UPDATE_HASH_PIPELINE_VERSION: &str = "w101-update-hash-pipeline-v1";
 /// Minimum hex-digit run stripped as an address literal (`\b(?:0x)?[0-9a-fA-F]{6,}\b`).
 /// Shorter literals (`0x1A4`, `252`, etc.) represent struct field offsets and are preserved verbatim.
 pub const MIN_ADDRESS_HEX_DIGITS: usize = 6;
+
+/// Hard size cap on decompile text files loaded via [`read_decompile_file`] (128 MiB).
+pub const MAX_DECOMPILE_FILE_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Parsed function body extracted from one `// --- Class::Method @ ADDR` decompile section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +97,23 @@ fn is_method_start_char(b: u8) -> bool {
 
 fn is_method_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'~'
+}
+
+/// Validates either a standard C++ identifier (`[A-Za-z_~][A-Za-z0-9_~]*`) or a backtick-quoted
+/// MSVC special method name such as `` `scalar_deleting_destructor' `` so those sections are
+/// parsed as their own symbol rather than folded into the preceding function's body.
+fn is_valid_method_name(method_name: &str) -> bool {
+    let bytes = method_name.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    if bytes.len() >= 3 && bytes[0] == b'`' && bytes[bytes.len() - 1] == b'\'' {
+        let inner = &bytes[1..bytes.len() - 1];
+        return inner
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b' ' | b'~' | b'-' | b':'));
+    }
+    is_method_start_char(bytes[0]) && bytes.iter().copied().all(is_method_char)
 }
 
 /// Normalizes address-length hex literals (`\b(?:0x)?[0-9a-fA-F]{6,}\b`) to `"<ADDR>"`,
@@ -160,8 +182,7 @@ fn try_parse_header_at(text: &str, line_start: usize) -> Option<HeaderMatch> {
     if class_name.is_empty() || !class_name.bytes().all(is_class_char) {
         return None;
     }
-    let first_method_byte = *method_name.as_bytes().first()?;
-    if !is_method_start_char(first_method_byte) || !method_name.bytes().all(is_method_char) {
+    if !is_valid_method_name(method_name) {
         return None;
     }
 
@@ -394,6 +415,60 @@ pub fn build_update_hash_report(
     }
 }
 
+/// Normalizes CRLF (`\r\n`) and bare CR (`\r`) to LF (`\n`), matching Python's universal-newline
+/// text mode so Windows CRLF exports compare identically against LF exports.
+pub fn normalize_line_endings(text: &str) -> String {
+    if !text.contains('\r') {
+        return text.to_string();
+    }
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// Reads a bounded decompile export file (`<= MAX_DECOMPILE_FILE_BYTES`) with lossy UTF-8
+/// decoding and CRLF→LF normalization (matching Python `open(..., encoding="utf-8", errors="replace")`).
+pub fn read_decompile_file(path: &Path) -> Result<String, String> {
+    let meta = fs::metadata(path)
+        .map_err(|e| format!("decompile file unavailable '{}': {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("decompile path is not a file: {}", path.display()));
+    }
+    if meta.len() > MAX_DECOMPILE_FILE_BYTES {
+        return Err(format!(
+            "decompile file '{}' exceeds {} byte budget",
+            path.display(),
+            MAX_DECOMPILE_FILE_BYTES
+        ));
+    }
+    let bytes = fs::read(path)
+        .map_err(|e| format!("failed to read decompile '{}': {e}", path.display()))?;
+    let text = String::from_utf8_lossy(&bytes);
+    Ok(normalize_line_endings(&text))
+}
+
+/// Loads two decompile files with CRLF→LF normalization and runs [`diff_builds`].
+pub fn diff_build_files(old_path: &Path, new_path: &Path) -> Result<Vec<DiffFinding>, String> {
+    let old_text = read_decompile_file(old_path)?;
+    let new_text = read_decompile_file(new_path)?;
+    Ok(diff_builds(&old_text, &new_text))
+}
+
+/// Loads two decompile files with CRLF→LF normalization and runs [`build_update_hash_report`].
+pub fn build_update_hash_report_from_files(
+    new_hash: &str,
+    reviewed_reference_hash: &str,
+    old_path: &Path,
+    new_path: &Path,
+) -> Result<UpdateHashReport, String> {
+    let old_text = read_decompile_file(old_path)?;
+    let new_text = read_decompile_file(new_path)?;
+    Ok(build_update_hash_report(
+        new_hash,
+        reviewed_reference_hash,
+        &old_text,
+        &new_text,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,5 +534,49 @@ mod tests {
         assert_eq!(created.len(), 1);
         assert_eq!(created[0].subject, "Duel::ReadCombatants");
         assert_eq!(ledger.promotion_blockers("12fe6958abcdef").len(), 1);
+    }
+
+    #[test]
+    fn parses_backtick_quoted_msvc_destructor_without_folding_into_previous_function() {
+        let old = concat!(
+            "// --- TMPCT::Init @ 14001000\n",
+            "  return 1;\n",
+            "// --- TMPCT::`scalar_deleting_destructor' @ 14002000\n",
+            "  return free(rcx);\n",
+        );
+        let new = concat!(
+            "// --- TMPCT::Init @ 14009000\n",
+            "  return 1;\n",
+            "// --- TMPCT::`scalar_deleting_destructor' @ 1400a000\n",
+            "  return free_v2(rcx);\n",
+        );
+        let findings = diff_builds(old, new);
+        assert_eq!(findings.len(), 2);
+        assert_eq!(findings[0].method_name, "Init");
+        assert_eq!(findings[0].classification, "matched");
+        assert_eq!(findings[1].method_name, "`scalar_deleting_destructor'");
+        assert_eq!(findings[1].classification, "candidate");
+    }
+
+    #[test]
+    fn diff_build_files_normalizes_crlf_and_lf_line_endings() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let old_p = tmp.path().join("old.c");
+        let new_p = tmp.path().join("new.c");
+        fs::write(
+            &old_p,
+            "// --- Duel::GetRound @ 14001000\r\n  return *(int*)(rcx + 0x48);\r\n",
+        )
+        .expect("write crlf");
+        fs::write(
+            &new_p,
+            "// --- Duel::GetRound @ 14009999\n  return *(int*)(rcx + 0x48);\n",
+        )
+        .expect("write lf");
+        let report =
+            build_update_hash_report_from_files("new123", "old456", &old_p, &new_p).expect("files");
+        assert!(report.safe_to_review);
+        assert!(report.pending.is_empty());
+        assert_eq!(report.summary.get("matched").copied(), Some(1));
     }
 }

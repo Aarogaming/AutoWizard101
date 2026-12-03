@@ -90,6 +90,11 @@ pub struct LayoutCandidateProposal {
     pub unchanged_fields: Vec<String>,
     /// Reviewed fields whose dump type name differs from the reviewed one (offset moved or not).
     pub retyped_fields: Vec<String>,
+    /// Index in `patch_set.hunks` of the candidate `build_hash` update hunk, if emitted.
+    /// Emitted only when `candidate_build_hash != reviewed_build_hash`, at least one field shifted,
+    /// and zero tracked fields are missing or retyped; approving it requires approving every
+    /// shifted field hunk as well.
+    pub build_hash_hunk_index: Option<usize>,
     pub recheck_verdict: CardRecheckVerdict,
     pub patch_set: CandidatePatchSet,
 }
@@ -676,6 +681,30 @@ pub fn propose_layout_candidate(
         });
     }
 
+    let candidate_hash = candidate_build_hash.trim();
+    let mut build_hash_hunk_index = None;
+    if !deltas.is_empty()
+        && missing_fields.is_empty()
+        && retyped_fields.is_empty()
+        && candidate_hash != reviewed.build_hash
+    {
+        let old_hash_block = format!("\"build_hash\": {}", json_escape_str(&reviewed.build_hash));
+        let new_hash_block = format!("\"build_hash\": {}", json_escape_str(candidate_hash));
+        build_hash_hunk_index = Some(specs.len());
+        specs.push(CandidateHunkSpec {
+            file_path: layout_file_path.to_string(),
+            base_digest: Some(base_layout_digest.clone()),
+            search_block: old_hash_block,
+            replace_block: new_hash_block,
+            rationale: format!(
+                "update layout build_hash metadata from {} to {} once all {} shifted field hunk(s) are explicitly approved (writes no build allowlist)",
+                reviewed.build_hash,
+                candidate_hash,
+                deltas.len()
+            ),
+        });
+    }
+
     let recheck_verdict =
         if deltas.is_empty() && missing_fields.is_empty() && retyped_fields.is_empty() {
             CardRecheckVerdict::Stable
@@ -693,13 +722,14 @@ pub fn propose_layout_candidate(
 
     Ok(LayoutCandidateProposal {
         reviewed_build_hash: reviewed.build_hash,
-        candidate_build_hash: candidate_build_hash.trim().to_string(),
+        candidate_build_hash: candidate_hash.to_string(),
         layout_file_path: layout_file_path.to_string(),
         source_dump_digest,
         deltas,
         missing_fields,
         unchanged_fields,
         retyped_fields,
+        build_hash_hunk_index,
         recheck_verdict,
         patch_set,
     })
@@ -709,13 +739,46 @@ pub fn propose_layout_candidate(
 /// from `proposal.patch_set` to `current_layout_raw` via
 /// [`ReviewSelection::apply_approved_to_content`].
 ///
-/// Returns `Ok(None)` when no hunk is approved (guaranteeing unapproved deltas change nothing),
-/// and fails closed on stale base digests or tampered hunk digests.
+/// Fails closed if a reviewer attempts to approve `build_hash_hunk_index` while leaving any
+/// shifted field offset hunk unapproved (preventing `candidate_build_hash` from being stamped
+/// onto partially updated offsets). Returns `Ok(None)` when no hunk is approved.
 pub fn apply_approved_layout_patch(
     proposal: &LayoutCandidateProposal,
     current_layout_raw: &str,
     selection: &ReviewSelection,
 ) -> Result<Option<String>, VirtualPatchError> {
+    if let Some(hash_idx) = proposal.build_hash_hunk_index {
+        if let Some(hunk) = proposal.patch_set.hunks.get(hash_idx) {
+            // Check whether `selection` would modify `build_hash` without approving all field hunks.
+            let applied = selection.apply_approved_to_content(
+                &proposal.patch_set,
+                &proposal.layout_file_path,
+                Some(current_layout_raw),
+            )?;
+            let Some(updated) = applied else {
+                return Ok(None);
+            };
+            let hash_changed = updated.contains(&hunk.replace_block)
+                && !current_layout_raw.contains(&hunk.replace_block);
+            if hash_changed {
+                let all_fields_applied = (0..proposal.deltas.len()).all(|i| {
+                    proposal
+                        .patch_set
+                        .hunks
+                        .get(i)
+                        .map(|fh| updated.contains(&fh.replace_block))
+                        .unwrap_or(false)
+                });
+                if !all_fields_applied {
+                    return Err(VirtualPatchError::InvalidHunkAnchor {
+                        patch_index: hash_idx,
+                        reason: "cannot approve build_hash update while shifted field offset hunks remain unapproved".to_string(),
+                    });
+                }
+            }
+            return Ok(Some(updated));
+        }
+    }
     selection.apply_approved_to_content(
         &proposal.patch_set,
         &proposal.layout_file_path,
@@ -801,7 +864,8 @@ mod tests {
         assert!(proposal.deltas.iter().all(|d| d.delta_bytes == 8));
         assert_eq!(proposal.unchanged_fields, vec!["ActorBody::position_x"]);
         assert!(proposal.missing_fields.is_empty());
-        assert_eq!(proposal.patch_set.hunks.len(), 2);
+        assert_eq!(proposal.build_hash_hunk_index, Some(2));
+        assert_eq!(proposal.patch_set.hunks.len(), 3);
         assert!(proposal.patch_set.verify_integrity().is_ok());
 
         // 1. Empty ReviewSelection changes nothing.
@@ -864,6 +928,35 @@ mod tests {
             digest_err,
             VirtualPatchError::DigestMismatch { .. }
         ));
+
+        // 6. Approving build_hash hunk without all shifted field hunks fails closed.
+        let mut hash_only_sel = ReviewSelection::new();
+        hash_only_sel.record(ReviewDecision {
+            patch_index: 2,
+            disposition: ReviewDisposition::Approved,
+            expected_hunk_digest: proposal.patch_set.hunks[2].hunk_digest.clone(),
+            reviewer_note: Some("premature hash bump".to_string()),
+        });
+        assert!(apply_approved_layout_patch(&proposal, &layout_raw, &hash_only_sel).is_err());
+
+        // 7. Approving ALL shifted field hunks + build_hash hunk updates both offsets and build_hash.
+        let mut full_sel = ReviewSelection::new();
+        for h in &proposal.patch_set.hunks {
+            full_sel.record(ReviewDecision {
+                patch_index: h.patch_index,
+                disposition: ReviewDisposition::Approved,
+                expected_hunk_digest: h.hunk_digest.clone(),
+                reviewer_note: Some("full verified review".to_string()),
+            });
+        }
+        let full_raw = apply_approved_layout_patch(&proposal, &layout_raw, &full_sel)
+            .expect("apply full")
+            .expect("updated full");
+        let full_doc: ReviewedLayoutDocument =
+            serde_json::from_str(&full_raw).expect("parse full layout");
+        assert_eq!(full_doc.build_hash, "12fe6958candidate");
+        assert_eq!(full_doc.fields["Duel::combatants_vec"].offset, 296);
+        assert_eq!(full_doc.fields["Duel::round_number"].offset, 80);
     }
 
     #[test]
