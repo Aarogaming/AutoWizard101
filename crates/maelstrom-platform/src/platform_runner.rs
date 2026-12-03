@@ -542,6 +542,8 @@ pub struct PlatformRuntimeRunner {
     last_sensor_vote: Option<ChannelVoteResult>,
     last_innovation_verdict: Option<InnovationGateVerdict>,
     incident_dumps: Vec<(String, Vec<FlightRecorderFrame>)>,
+    /// Whether the previous engine cycle withheld an engagement for unread vitals.
+    engagement_was_held: bool,
     continuous_data_supply: bool,
     memory_probe_interval_ticks: u64,
     last_ui_tree: Option<UiTreeTelemetrySnapshot>,
@@ -643,6 +645,7 @@ impl PlatformRuntimeRunner {
             last_sensor_vote: None,
             last_innovation_verdict: None,
             incident_dumps: Vec::new(),
+            engagement_was_held: false,
             continuous_data_supply: true,
             memory_probe_interval_ticks: 10,
             last_ui_tree: None,
@@ -1813,13 +1816,14 @@ impl PlatformRuntimeRunner {
         } else {
             None
         };
-        let pixel_player = if has_pixel_hand && player.is_none() {
-            let hp = 1000.0 * visual.health_ratio.unwrap_or(1.0);
-            let mut st = CombatantState::new(0, "Wizard", MagicSchool::Fire, 1000.0);
-            st.current_health = hp;
-            Some(st)
-        } else {
-            None
+        // No health reading, no stand-in wizard: an unread gauge must not become full health.
+        let pixel_player = match visual.health_ratio {
+            Some(ratio) if has_pixel_hand && player.is_none() => {
+                let mut st = CombatantState::new(0, "Wizard", MagicSchool::Fire, 1000.0);
+                st.current_health = 1000.0 * ratio;
+                Some(st)
+            }
+            _ => None,
         };
         let pixel_enemies = if has_pixel_hand && enemies.is_none() {
             Some(vec![CombatantState::new(
@@ -1997,6 +2001,14 @@ impl PlatformRuntimeRunner {
             human_mouse_moved,
             verified,
         );
+        // Keep the frames around the first held engagement; unread vitals mean a reader is broken.
+        if output.engagement_held && !self.engagement_was_held && !self.flight_recorder.is_empty() {
+            self.incident_dumps.push((
+                "vitals-unreadable".to_string(),
+                self.flight_recorder.dump_snapshot("vitals-unreadable"),
+            ));
+        }
+        self.engagement_was_held = output.engagement_held;
 
         // 4b. Closed-loop DirectionField resolution, Shadow Mode observer, Episode recording & MapRouter training
         if let Some(pose) = gated_pose {

@@ -319,6 +319,12 @@ pub struct EngineCycleOutput {
     pub is_loading: bool,
     pub health_ratio: Option<f64>,
     pub mana_ratio: Option<f64>,
+    /// How long health or mana has been unreadable on a focused, loaded client; `None` while both
+    /// are read. A value that keeps growing means the readers are broken, not that a frame blinked.
+    pub vitals_unreadable_ms: Option<f64>,
+    /// This cycle withheld a combat turn or a possibly fight-starting interact press because
+    /// health or mana was unread.
+    pub engagement_held: bool,
     pub combat_round: u32,
     pub current_waypoint_index: usize,
     pub is_arrived: bool,
@@ -395,6 +401,8 @@ pub struct AutonomousGameEngine {
     cycle_counter: u64,
     encounters_completed: u32,
     was_in_combat: bool,
+    /// Host time at which health or mana was first unread in the current unbroken stretch.
+    vitals_unread_since_ms: Option<f64>,
 }
 
 impl AutonomousGameEngine {
@@ -472,6 +480,7 @@ impl AutonomousGameEngine {
             cycle_counter: 0,
             encounters_completed: 0,
             was_in_combat: false,
+            vitals_unread_since_ms: None,
         }
     }
 
@@ -534,6 +543,19 @@ impl AutonomousGameEngine {
             50.0
         };
         self.last_step_time_ms = now_ms;
+
+        // Owner rule (2026-12-03): with health or mana unread the engine may roam but must not
+        // engage in combat. Only `visual` counts as a reading; `player` may be a stand-in the host
+        // built for the evaluator. Loading and unfocused frames have no HUD to read.
+        let vitals_read = visual.health_ratio.is_some() && visual.mana_ratio.is_some();
+        let vitals_unreadable_ms = if vitals_read || visual.is_loading || !is_focused {
+            self.vitals_unread_since_ms = None;
+            None
+        } else {
+            let since = *self.vitals_unread_since_ms.get_or_insert(now_ms);
+            Some((now_ms - since).max(0.0))
+        };
+        let mut engagement_held = false;
 
         let interlock_decision = if let (Some(ref mut interlock), Some(ref folio)) =
             (&mut self.interlock_engine, &self.active_folio)
@@ -628,6 +650,8 @@ impl AutonomousGameEngine {
                 is_loading: visual.is_loading,
                 health_ratio: visual.health_ratio,
                 mana_ratio: visual.mana_ratio,
+                vitals_unreadable_ms,
+                engagement_held: false,
                 combat_round: self.combat_orchestrator.current_round(),
                 current_waypoint_index: self.nav_orchestrator.current_waypoint_index(),
                 is_arrived: self.nav_orchestrator.is_arrived(),
@@ -759,7 +783,14 @@ impl AutonomousGameEngine {
             } else {
                 None
             };
-            let effective_hand = hand.or(fallback_cards.as_deref());
+            // With no hand the orchestrator waits at TurnReady and plans no card or pass. An
+            // emergency or ladder-forced flee leaves the fight, so it still runs.
+            engagement_held = !vitals_read;
+            let effective_hand = if vitals_read {
+                hand.or(fallback_cards.as_deref())
+            } else {
+                None
+            };
 
             let combat_step = self.combat_orchestrator.step(
                 now_ms,
@@ -1160,6 +1191,9 @@ impl AutonomousGameEngine {
                     if gather_satisfied && self.active_chain.is_some() {
                         self.advance_quest_chain(current_pose, now_ms);
                     }
+                } else if !vitals_read && !matches!(kind, Some(WorldInteractKind::NpcTalk { .. })) {
+                    // A sigil or other unclassified object can start a fight.
+                    engagement_held = true;
                 } else {
                     self.dialogue_sm.on_prompt_detected(prompt_text);
                     if let Some(_proposal) = self.dialogue_sm.dispatch_interact() {
@@ -1424,6 +1458,8 @@ impl AutonomousGameEngine {
             is_loading: visual.is_loading,
             health_ratio: visual.health_ratio,
             mana_ratio: visual.mana_ratio,
+            vitals_unreadable_ms,
+            engagement_held,
             combat_round: self.combat_orchestrator.current_round(),
             current_waypoint_index: self.nav_orchestrator.current_waypoint_index(),
             is_arrived: self.nav_orchestrator.is_arrived(),
@@ -3093,6 +3129,90 @@ mod tests {
         let route = engine.load_quest_route(&mob_quest, Some(&pose), 10.0);
         assert!(route.is_ok(), "Expected valid route: {:?}", route.err());
         assert_eq!(engine.active_deck_profile(), DeckProfileTag::MobAoE);
+    }
+
+    #[test]
+    fn unread_vitals_hold_combat_turns_and_are_reported() {
+        let pips = CombatPips::new(2, 0, 0);
+        let player = sample_player();
+        let enemies = sample_enemies();
+        let hand = sample_cards();
+        // Health unread, then mana unread: either one holds the turn, and a full-health `player`
+        // supplied alongside does not count as a reading.
+        for (health, mana) in [(None, Some(1.0)), (Some(1.0), None), (Some(1.0), Some(1.0))] {
+            let mut engine = setup_test_engine();
+            let visual = VisualReflexInput::new(true, false, true, health, mana);
+            let mut decided = false;
+            let mut last = None;
+            for tick in 0..8 {
+                let out = engine.step(
+                    f64::from(tick) * 600.0,
+                    visual,
+                    None,
+                    &[],
+                    Some(&pips),
+                    Some(&hand),
+                    Some(&player),
+                    Some(&enemies),
+                    true,
+                    false,
+                    true,
+                );
+                decided |= out.combat_decision.is_some();
+                last = Some(out);
+            }
+            let out = last.expect("ticked");
+            let read = health.is_some() && mana.is_some();
+            assert_eq!(decided, read, "health {health:?} mana {mana:?}");
+            assert_eq!(out.engagement_held, !read);
+            assert_eq!(out.vitals_unreadable_ms, (!read).then_some(4200.0));
+        }
+    }
+
+    #[test]
+    fn unread_vitals_allow_roaming_and_talking_but_not_unclassified_interacts() {
+        let pose = Pose2D::from_degrees(0.0, 0.0, 90.0);
+        let step = |visual: VisualReflexInput| {
+            let mut engine = setup_test_engine();
+            engine.step(
+                0.0,
+                visual,
+                Some(&pose),
+                &[],
+                None,
+                None,
+                None,
+                None,
+                true,
+                false,
+                true,
+            )
+        };
+        let unread = VisualReflexInput::new(false, false, true, None, None);
+        let pressed_x = |out: &EngineCycleOutput| {
+            out.events
+                .iter()
+                .any(|e| matches!(e, InputEvent::KeyDown { key_code: 0x58 }))
+        };
+
+        let roaming = step(unread);
+        assert_eq!(roaming.state, EngineState::FreeRoamNavigation);
+        assert!(!roaming.engagement_held);
+        assert_eq!(roaming.vitals_unreadable_ms, Some(0.0));
+
+        let sigil = step(unread.with_prompt_text("Press X to Enter"));
+        assert!(sigil.engagement_held && !pressed_x(&sigil));
+
+        let talk = step(unread.with_prompt_text("Press X to Talk to Merle"));
+        assert!(!talk.engagement_held && pressed_x(&talk));
+
+        // With both gauges read the same sigil prompt is pressed.
+        let read = VisualReflexInput::new(false, false, true, Some(1.0), Some(1.0));
+        assert!(pressed_x(&step(read.with_prompt_text("Press X to Enter"))));
+
+        // A loading screen has no gauges and is not a reader fault.
+        let loading = step(VisualReflexInput::new(false, true, true, None, None));
+        assert_eq!(loading.vitals_unreadable_ms, None);
     }
 
     #[test]
