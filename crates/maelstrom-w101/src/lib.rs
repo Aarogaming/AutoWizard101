@@ -34,6 +34,7 @@ pub mod demonstration_pack_distiller;
 pub mod domain_subsystem;
 pub mod dungeon_instance_conductor;
 pub mod encounter_reactions;
+pub mod fetch_quest_planner;
 pub mod fishing_domain;
 pub mod fishing_session_orchestrator;
 pub mod garden_circle_builder;

@@ -1,0 +1,1116 @@
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+//! `fetch_quest_planner`: Offline bounded fetch-quest turn-in/accept planner and
+//! `OperationEnvelopeV1<TypedFunctionRequest>` card producer (`PROP-W101-FETCH-QUEST-LOOP-01`,
+//! Slice F3).
+//!
+//! # Component Ownership & Safety Invariants
+//! - **Pure Offline Planner (`Facts != Authority != Actions`):** Emits typed semantic
+//!   [`OperationEnvelopeV1<TypedFunctionRequest>`] proposals only when explicitly configured in
+//!   [`FetchQuestPermission::Play`]. In [`FetchQuestPermission::Observe`] mode, it emits **zero**
+//!   actuation envelopes (`physical_dispatch_proposed == false`). It never accesses OS input,
+//!   windows, or live game memory.
+//! - **Fail-Closed Preconditions on Every Tick:** Requires exact pinned build hash, exact target
+//!   PID/HWND identity, fresh non-monotonic-checked objective text, focused window, no user
+//!   takeover, non-loading, non-combat, and readable health/mana vitals.
+//! - **Postcondition Verification:** Accepting or completing a quest is NEVER marked complete on
+//!   proposal emission alone — the planner advances to [`FetchQuestPhase::VerifyJournalAdvance`]
+//!   and completes only when a subsequent observation shows a changed objective or completed quest.
+//! - **Loop Guard & Dialogue Safety:** Rejects duplicate consecutive dialogue pages, premature or
+//!   ambiguous reward screens, exceeded page/step budgets, unmapped targets lacking a fresh visual
+//!   arrow, policy-rejected quest offers, and repeated `(quest_title, objective_text, target)`
+//!   loops without progress.
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec;
+use serde::{Deserialize, Serialize};
+
+use maelstrom_core::operation_envelope::{
+    FactPrecondition, OperationEnvelopeV1, TypedFunctionRequest, OPERATION_ENVELOPE_SCHEMA_V1,
+};
+
+use crate::quest_domain::{find_spatial_anchor, SpatialAnchor};
+use crate::quest_intent::{
+    QuestOfferDecision, VerifiedQuestAllowlist, W101QuestIntent, W101QuestIntentAction,
+};
+
+/// Default maximum age (`2,000 ms`) of tracked objective text before failing closed as stale.
+pub const DEFAULT_MAX_OBJECTIVE_AGE_MS: u64 = 2_000;
+
+/// Default maximum dialogue pages advanced in one conversation (`12`, matching
+/// `W101QuestConversationOperation.cs`).
+pub const DEFAULT_MAX_DIALOGUE_PAGES: u32 = 12;
+
+/// Default maximum attempts per phase before failing closed.
+pub const DEFAULT_MAX_ATTEMPTS_PER_PHASE: u32 = 3;
+
+/// Default total step budget across one bounded fetch-quest cycle.
+pub const DEFAULT_MAX_TOTAL_STEPS: u32 = 32;
+
+/// Default maximum times the same `(quest_title, objective_text, target)` key may start without
+/// verified journal progress before tripping the loop guard.
+pub const DEFAULT_MAX_REPEAT_SAME_KEY: u32 = 2;
+
+/// Default per-request execution budget (`3,000 ms`) embedded in emitted `TypedFunctionRequest`s.
+pub const DEFAULT_REQUEST_BUDGET_MS: u64 = 3_000;
+
+/// Permission boundary orthogonal to resume mode (`Observe` emits zero actuation proposals).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FetchQuestPermission {
+    /// Zero-input observation and planning only; emits zero `TypedFunctionRequest` envelopes.
+    Observe,
+    /// Bounded proposal emission under an external single-owner scheduler/input lease.
+    Play,
+}
+
+/// Caller-injected configuration and preconditions for [`FetchQuestPlanner`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FetchQuestPlannerConfig {
+    /// Permission mode (`Observe` emits zero proposals; `Play` emits typed envelopes).
+    pub permission: FetchQuestPermission,
+    /// Exact pinned executable build hash required on every observation.
+    pub pinned_build_hash: String,
+    /// Exact target process ID required on every observation.
+    pub expected_target_pid: u32,
+    /// Exact target window handle required on every observation.
+    pub expected_target_hwnd: u64,
+    /// Correlation ID stamped onto emitted [`OperationEnvelopeV1`] records.
+    pub correlation_id: String,
+    /// Maximum tolerated age of tracked objective text (`ms`).
+    pub max_objective_age_ms: u64,
+    /// Maximum dialogue pages allowed in a single conversation (`<= 12` default).
+    pub max_dialogue_pages: u32,
+    /// Maximum retries for waiting on postcondition verification before halting.
+    pub max_attempts_per_phase: u32,
+    /// Total planner ticks allowed for one cycle before halting.
+    pub max_total_steps: u32,
+    /// Maximum repeat starts on the same `(quest_title, objective_text, target)` key.
+    pub max_repeat_same_key: u32,
+    /// Per-request budget (`ms`) attached to emitted [`TypedFunctionRequest`]s.
+    pub request_budget_ms: u64,
+    /// Verified allowlist governing quest offers during `PageDialogue`.
+    pub allowlist: VerifiedQuestAllowlist,
+}
+
+impl FetchQuestPlannerConfig {
+    /// Creates an `Observe`-default config pinned to an exact build and target identity.
+    #[must_use]
+    pub fn observe_pinned(
+        pinned_build_hash: impl Into<String>,
+        expected_target_pid: u32,
+        expected_target_hwnd: u64,
+        correlation_id: impl Into<String>,
+        allowlist: VerifiedQuestAllowlist,
+    ) -> Self {
+        Self {
+            permission: FetchQuestPermission::Observe,
+            pinned_build_hash: pinned_build_hash.into(),
+            expected_target_pid,
+            expected_target_hwnd,
+            correlation_id: correlation_id.into(),
+            max_objective_age_ms: DEFAULT_MAX_OBJECTIVE_AGE_MS,
+            max_dialogue_pages: DEFAULT_MAX_DIALOGUE_PAGES,
+            max_attempts_per_phase: DEFAULT_MAX_ATTEMPTS_PER_PHASE,
+            max_total_steps: DEFAULT_MAX_TOTAL_STEPS,
+            max_repeat_same_key: DEFAULT_MAX_REPEAT_SAME_KEY,
+            request_budget_ms: DEFAULT_REQUEST_BUDGET_MS,
+            allowlist,
+        }
+    }
+}
+
+/// Snapshot of read-only observations fed into [`FetchQuestPlanner::step`] on each tick.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FetchQuestObservation {
+    /// Caller-supplied monotonic clock timestamp (`ms`).
+    pub now_ms: u64,
+    /// Observed client executable build hash.
+    pub build_hash: String,
+    /// Observed target process ID (`None` if unattached).
+    pub target_pid: Option<u32>,
+    /// Observed target window handle (`None` if unattached).
+    pub target_hwnd: Option<u64>,
+    /// True when the target window holds foreground focus.
+    pub window_focused: bool,
+    /// True when user mouse/keyboard takeover is active.
+    pub user_takeover_active: bool,
+    /// Tri-state loading flag (`Some(false)` required to proceed).
+    pub loading: Option<bool>,
+    /// Tri-state combat flag (`Some(false)` required to proceed).
+    pub in_combat: Option<bool>,
+    /// Observed health ratio (`Some(_)` required; `None` fails closed).
+    pub health_ratio: Option<f64>,
+    /// Observed mana ratio (`Some(_)` required; `None` fails closed).
+    pub mana_ratio: Option<f64>,
+    /// Current tracked quest title (if visible).
+    pub quest_title: Option<String>,
+    /// Whether the active/offered quest is mainline (`None` if unknown).
+    pub is_mainline: Option<bool>,
+    /// Current tracked objective text (if visible).
+    pub objective_text: Option<String>,
+    /// Capture timestamp (`ms`) when `objective_text` was observed.
+    pub objective_observed_ms: u64,
+    /// True when the tracked quest is independently observed as completed/turned in.
+    pub quest_completed: bool,
+    /// Optional fresh visual quest arrow angle (`radians`, clockwise from up).
+    pub fresh_arrow_screen_rad: Option<f64>,
+    /// True when destination arrival has been independently verified.
+    pub arrived_at_target: bool,
+    /// Active interaction prompt text (`"Press X to Talk"`), if visible.
+    pub interaction_prompt: Option<String>,
+    /// True when an NPC dialogue pane is currently open.
+    pub dialogue_open: bool,
+    /// Current dialogue page text, if `dialogue_open`.
+    pub dialogue_text: Option<String>,
+    /// True when the current dialogue page is the final accept/turn-in page.
+    pub dialogue_is_final: bool,
+    /// True when the quest turn-in reward banner/screen is visible.
+    pub reward_screen_visible: bool,
+    /// Optional offered quest's initial objective (for fetch-compatibility policy checks).
+    pub offered_initial_objective: Option<String>,
+}
+
+/// Current lifecycle phase of [`FetchQuestPlanner`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FetchQuestPhase {
+    /// Parsing tracked objective and resolving anchor or arrow guidance.
+    ResolveObjective,
+    /// Navigating toward the resolved anchor or visual arrow.
+    NavigateToTarget,
+    /// Interacting with an observed prompt (`Press X`).
+    InteractPrompt,
+    /// Advancing dialogue pages until final offer or turn-in screen.
+    PageDialogue,
+    /// Waiting for independent journal change or completion after Accept/Complete.
+    VerifyJournalAdvance,
+    /// Cycle reached verified completion (arrival for `Go To`, or journal advance).
+    Completed,
+    /// Cycle halted fail-closed on a safety, budget, policy, or anomaly boundary.
+    Halted,
+}
+
+/// Machine-readable fail-closed halt reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FetchQuestStopReason {
+    /// Pinned build hash, target PID, or target HWND did not match config.
+    TargetIdentityMismatch,
+    /// Target window lost focus.
+    FocusLost,
+    /// Human takeover is active.
+    UserTakeover,
+    /// Client is loading or loading state is unknown (`None`).
+    LoadingOrUnknownLoading,
+    /// Client is in combat or combat state is unknown (`None`).
+    CombatOrUnknownCombat,
+    /// Health or mana ratio is unreadable (`None`).
+    UnreadVitals,
+    /// Objective text is missing, stale, or non-monotonic relative to `now_ms`.
+    StaleOrMissingObjective,
+    /// Objective text failed `W101QuestIntent::parse` or is outside fetch-quest scope.
+    UnsupportedObjective {
+        /// Parser reason code or action name.
+        detail: String,
+    },
+    /// Target is not in `quest_domain` anchors AND no fresh visual arrow is available.
+    UnmappedTargetWithoutArrow {
+        /// Unmapped target name.
+        target: String,
+    },
+    /// Consecutive dialogue advance saw identical page text (stalled/stuck dialogue).
+    DuplicateDialoguePage,
+    /// Reward screen appeared before final turn-in page or while expecting a non-reward advance.
+    PrematureOrAmbiguousReward,
+    /// Dialogue page cap (`max_dialogue_pages`) was exceeded.
+    DialoguePageBudgetExceeded,
+    /// Quest offer was declined or withheld by [`VerifiedQuestAllowlist`].
+    OfferRejectedByPolicy {
+        /// Allowlist decision reason.
+        reason: String,
+    },
+    /// Journal objective did not change after Accept/Complete within retry budget.
+    JournalDidNotAdvance,
+    /// Same `(quest_title, objective_text, target)` repeated past `max_repeat_same_key`.
+    LoopGuardTripped,
+    /// Total step budget (`max_total_steps`) exhausted.
+    StepBudgetExhausted,
+}
+
+/// Resolved target guidance chosen for navigation (anchor preferred, fresh arrow fallback).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ResolvedFetchGuidance {
+    /// Static `quest_domain` spatial anchor matched by target name.
+    Anchor {
+        /// Anchor display name.
+        name: String,
+        /// Canonical zone identifier.
+        zone: String,
+        /// Target coordinates `[x, y, z]`.
+        xyz: [f64; 3],
+    },
+    /// Visual arrow screen angle candidate (no static anchor found).
+    VisualArrowCandidate {
+        /// Screen-space angle in radians (clockwise from up; NOT a world bearing).
+        screen_radians: f64,
+    },
+}
+
+/// Receipt emitted once a bounded fetch-quest cycle reaches verified completion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FetchQuestCompletionReceipt {
+    /// Quest title at cycle start.
+    pub quest_title: String,
+    /// Objective text at cycle start.
+    pub previous_objective: String,
+    /// Independently observed objective text after cycle (or `None` when `quest_completed`).
+    pub next_objective: Option<String>,
+    /// True when journal objective change or completion was verified (or arrival for `Go To`).
+    pub verified_postcondition: bool,
+    /// Number of dialogue pages advanced during this cycle.
+    pub dialogue_pages_advanced: u32,
+    /// Total planner ticks consumed.
+    pub total_steps: u32,
+}
+
+/// Output of a single [`FetchQuestPlanner::step`] evaluation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum FetchQuestStepDecision {
+    /// `Observe` mode: planned phase recorded with **zero** physical dispatch proposals.
+    ObserveOnly {
+        /// Current planner phase.
+        phase: FetchQuestPhase,
+        /// Resolved guidance if available.
+        guidance: Option<ResolvedFetchGuidance>,
+        /// Always `false` in `ObserveOnly`.
+        physical_dispatch_proposed: bool,
+    },
+    /// `Play` mode: emitted one validated [`OperationEnvelopeV1<TypedFunctionRequest>`] for the
+    /// external single-owner scheduler/input lease.
+    ProposeEnvelope {
+        /// Planner phase emitting this envelope.
+        phase: FetchQuestPhase,
+        /// Envelope carrying semantic intent, idempotency key, preconditions, and postcondition.
+        envelope: OperationEnvelopeV1<TypedFunctionRequest>,
+        /// Resolved guidance if available.
+        guidance: Option<ResolvedFetchGuidance>,
+    },
+    /// Planner is waiting for postcondition observation (no duplicate dispatch emitted).
+    AwaitVerification {
+        /// Current planner phase.
+        phase: FetchQuestPhase,
+        /// Remaining verification ticks before halting.
+        attempts_remaining: u32,
+    },
+    /// Cycle reached verified completion.
+    Completed(FetchQuestCompletionReceipt),
+    /// Cycle halted fail-closed with an explicit stop reason.
+    Halted(FetchQuestStopReason),
+}
+
+/// Bounded, pure-state offline fetch-quest planner (`PROP-W101-FETCH-QUEST-LOOP-01`, Slice F3).
+#[derive(Debug, Clone)]
+pub struct FetchQuestPlanner {
+    config: FetchQuestPlannerConfig,
+    phase: FetchQuestPhase,
+    total_steps: u32,
+    envelope_seq: u64,
+    dialogue_pages_advanced: u32,
+    verify_attempts: u32,
+    active_quest_title: Option<String>,
+    baseline_objective: Option<String>,
+    active_intent: Option<W101QuestIntent>,
+    active_guidance: Option<ResolvedFetchGuidance>,
+    last_dialogue_text: Option<String>,
+    loop_guard_counts: BTreeMap<(String, String, String), u32>,
+}
+
+impl FetchQuestPlanner {
+    /// Creates a new planner initialized at [`FetchQuestPhase::ResolveObjective`].
+    #[must_use]
+    pub fn new(config: FetchQuestPlannerConfig) -> Self {
+        Self {
+            config,
+            phase: FetchQuestPhase::ResolveObjective,
+            total_steps: 0,
+            envelope_seq: 0,
+            dialogue_pages_advanced: 0,
+            verify_attempts: 0,
+            active_quest_title: None,
+            baseline_objective: None,
+            active_intent: None,
+            active_guidance: None,
+            last_dialogue_text: None,
+            loop_guard_counts: BTreeMap::new(),
+        }
+    }
+
+    /// Returns the current lifecycle phase.
+    #[must_use]
+    pub const fn phase(&self) -> FetchQuestPhase {
+        self.phase
+    }
+
+    /// Resets per-cycle state for the next objective while preserving `loop_guard_counts` so
+    /// repeated stuck objectives still trip the loop guard across cycles.
+    pub fn reset_for_next_objective(&mut self) {
+        self.phase = FetchQuestPhase::ResolveObjective;
+        self.total_steps = 0;
+        self.dialogue_pages_advanced = 0;
+        self.verify_attempts = 0;
+        self.active_quest_title = None;
+        self.baseline_objective = None;
+        self.active_intent = None;
+        self.active_guidance = None;
+        self.last_dialogue_text = None;
+    }
+
+    /// Evaluates one observation tick and returns a fail-closed [`FetchQuestStepDecision`].
+    pub fn step(&mut self, obs: &FetchQuestObservation) -> FetchQuestStepDecision {
+        if let Some(reason) = self.check_safety_preconditions(obs) {
+            self.phase = FetchQuestPhase::Halted;
+            return FetchQuestStepDecision::Halted(reason);
+        }
+
+        if self.total_steps >= self.config.max_total_steps {
+            self.phase = FetchQuestPhase::Halted;
+            return FetchQuestStepDecision::Halted(FetchQuestStopReason::StepBudgetExhausted);
+        }
+        self.total_steps = self.total_steps.saturating_add(1);
+
+        // VerifyJournalAdvance does not require the old objective to still be active (the quest
+        // may have just completed or transitioned to a new objective!).
+        if self.phase == FetchQuestPhase::VerifyJournalAdvance {
+            return self.step_verify_journal_advance(obs);
+        }
+
+        // All active phases before verification require a fresh tracked objective.
+        if let Some(reason) = self.check_objective_freshness(obs) {
+            self.phase = FetchQuestPhase::Halted;
+            return FetchQuestStepDecision::Halted(reason);
+        }
+
+        match self.phase {
+            FetchQuestPhase::ResolveObjective => self.step_resolve_objective(obs),
+            FetchQuestPhase::NavigateToTarget => self.step_navigate(obs),
+            FetchQuestPhase::InteractPrompt => self.step_interact(obs),
+            FetchQuestPhase::PageDialogue => self.step_page_dialogue(obs),
+            FetchQuestPhase::VerifyJournalAdvance => self.step_verify_journal_advance(obs),
+            FetchQuestPhase::Completed => FetchQuestStepDecision::Completed(
+                self.build_completion_receipt(obs.objective_text.clone()),
+            ),
+            FetchQuestPhase::Halted => {
+                FetchQuestStepDecision::Halted(FetchQuestStopReason::StepBudgetExhausted)
+            }
+        }
+    }
+
+    fn check_safety_preconditions(
+        &self,
+        obs: &FetchQuestObservation,
+    ) -> Option<FetchQuestStopReason> {
+        if self.config.pinned_build_hash.trim().is_empty()
+            || !obs
+                .build_hash
+                .eq_ignore_ascii_case(self.config.pinned_build_hash.trim())
+            || obs.target_pid != Some(self.config.expected_target_pid)
+            || obs.target_hwnd != Some(self.config.expected_target_hwnd)
+        {
+            return Some(FetchQuestStopReason::TargetIdentityMismatch);
+        }
+        if obs.user_takeover_active {
+            return Some(FetchQuestStopReason::UserTakeover);
+        }
+        if !obs.window_focused {
+            return Some(FetchQuestStopReason::FocusLost);
+        }
+        if obs.loading != Some(false) {
+            return Some(FetchQuestStopReason::LoadingOrUnknownLoading);
+        }
+        if obs.in_combat != Some(false) {
+            return Some(FetchQuestStopReason::CombatOrUnknownCombat);
+        }
+        let vitals_ok = obs.health_ratio.is_some_and(|v| v.is_finite())
+            && obs.mana_ratio.is_some_and(|v| v.is_finite());
+        if !vitals_ok {
+            return Some(FetchQuestStopReason::UnreadVitals);
+        }
+        None
+    }
+
+    fn check_objective_freshness(
+        &self,
+        obs: &FetchQuestObservation,
+    ) -> Option<FetchQuestStopReason> {
+        let has_obj = obs
+            .objective_text
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+        if !has_obj || obs.objective_observed_ms == 0 || obs.now_ms < obs.objective_observed_ms {
+            return Some(FetchQuestStopReason::StaleOrMissingObjective);
+        }
+        if obs.now_ms.saturating_sub(obs.objective_observed_ms) > self.config.max_objective_age_ms {
+            return Some(FetchQuestStopReason::StaleOrMissingObjective);
+        }
+        None
+    }
+
+    fn step_resolve_objective(&mut self, obs: &FetchQuestObservation) -> FetchQuestStepDecision {
+        let obj_text = obs.objective_text.as_deref().unwrap_or("").trim();
+        let intent = W101QuestIntent::parse(obj_text);
+        let fetch_supported = matches!(
+            intent.action,
+            W101QuestIntentAction::Talk
+                | W101QuestIntentAction::Destination
+                | W101QuestIntentAction::Explore
+                | W101QuestIntentAction::Collect
+                | W101QuestIntentAction::UseObject
+        );
+        if !fetch_supported {
+            self.phase = FetchQuestPhase::Halted;
+            return FetchQuestStepDecision::Halted(FetchQuestStopReason::UnsupportedObjective {
+                detail: intent
+                    .unsupported_reason
+                    .unwrap_or_else(|| format!("{:?}", intent.action)),
+            });
+        }
+
+        let target_name = intent.target.clone().unwrap_or_default();
+        let guidance = if let Some(anchor) = find_spatial_anchor(&target_name) {
+            anchor_to_guidance(anchor)
+        } else if let Some(rad) = obs
+            .fresh_arrow_screen_rad
+            .filter(|r| r.is_finite() && r.abs() <= core::f64::consts::PI)
+        {
+            ResolvedFetchGuidance::VisualArrowCandidate {
+                screen_radians: rad,
+            }
+        } else {
+            self.phase = FetchQuestPhase::Halted;
+            return FetchQuestStepDecision::Halted(
+                FetchQuestStopReason::UnmappedTargetWithoutArrow {
+                    target: target_name,
+                },
+            );
+        };
+
+        let title = obs.quest_title.as_deref().unwrap_or("").trim().to_string();
+        let loop_key = (title.clone(), obj_text.to_string(), target_name);
+        let count = self.loop_guard_counts.entry(loop_key).or_insert(0);
+        *count = count.saturating_add(1);
+        if *count > self.config.max_repeat_same_key {
+            self.phase = FetchQuestPhase::Halted;
+            return FetchQuestStepDecision::Halted(FetchQuestStopReason::LoopGuardTripped);
+        }
+
+        self.active_quest_title = Some(title);
+        self.baseline_objective = Some(obj_text.to_string());
+        self.active_intent = Some(intent);
+        self.active_guidance = Some(guidance);
+        self.phase = FetchQuestPhase::NavigateToTarget;
+
+        self.step_navigate(obs)
+    }
+
+    fn step_navigate(&mut self, obs: &FetchQuestObservation) -> FetchQuestStepDecision {
+        // If this is a `Go To` (`arrival_only`) objective and arrival is already verified, stop
+        // cleanly without interacting or opening dialogue.
+        let arrival_only = self
+            .active_intent
+            .as_ref()
+            .is_some_and(|i| i.arrival_only());
+        if arrival_only && obs.arrived_at_target {
+            self.phase = FetchQuestPhase::Completed;
+            return FetchQuestStepDecision::Completed(
+                self.build_completion_receipt(obs.objective_text.clone()),
+            );
+        }
+
+        if !arrival_only
+            && obs
+                .interaction_prompt
+                .as_deref()
+                .is_some_and(|p| !p.trim().is_empty())
+        {
+            self.phase = FetchQuestPhase::InteractPrompt;
+            return self.step_interact(obs);
+        }
+
+        if obs.dialogue_open {
+            self.phase = FetchQuestPhase::PageDialogue;
+            return self.step_page_dialogue(obs);
+        }
+
+        if self.config.permission == FetchQuestPermission::Observe {
+            return FetchQuestStepDecision::ObserveOnly {
+                phase: self.phase,
+                guidance: self.active_guidance.clone(),
+                physical_dispatch_proposed: false,
+            };
+        }
+
+        let mut params = BTreeMap::new();
+        let intent_name = match &self.active_guidance {
+            Some(ResolvedFetchGuidance::Anchor { name, zone, xyz }) => {
+                params.insert("anchor_name".to_string(), name.clone());
+                params.insert("zone".to_string(), zone.clone());
+                params.insert(
+                    "xyz".to_string(),
+                    format!("{:.2},{:.2},{:.2}", xyz[0], xyz[1], xyz[2]),
+                );
+                "NavigateToAnchor"
+            }
+            Some(ResolvedFetchGuidance::VisualArrowCandidate { screen_radians }) => {
+                params.insert(
+                    "arrow_screen_rad".to_string(),
+                    format!("{screen_radians:.4}"),
+                );
+                "FollowQuestArrow"
+            }
+            None => {
+                self.phase = FetchQuestPhase::Halted;
+                return FetchQuestStepDecision::Halted(
+                    FetchQuestStopReason::UnmappedTargetWithoutArrow {
+                        target: String::new(),
+                    },
+                );
+            }
+        };
+
+        let postcondition = if arrival_only {
+            FactPrecondition::TextContains {
+                fact_id: "navigation.arrival_status".to_string(),
+                needle: "arrived".to_string(),
+            }
+        } else {
+            FactPrecondition::TextContains {
+                fact_id: "ui.interaction_prompt".to_string(),
+                needle: "X".to_string(),
+            }
+        };
+        let envelope = self.build_envelope(intent_name, params, postcondition);
+        FetchQuestStepDecision::ProposeEnvelope {
+            phase: self.phase,
+            envelope,
+            guidance: self.active_guidance.clone(),
+        }
+    }
+
+    fn step_interact(&mut self, obs: &FetchQuestObservation) -> FetchQuestStepDecision {
+        if obs.dialogue_open {
+            self.phase = FetchQuestPhase::PageDialogue;
+            return self.step_page_dialogue(obs);
+        }
+        let Some(prompt) = obs
+            .interaction_prompt
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            self.phase = FetchQuestPhase::NavigateToTarget;
+            return self.step_navigate(obs);
+        };
+
+        if self.config.permission == FetchQuestPermission::Observe {
+            return FetchQuestStepDecision::ObserveOnly {
+                phase: self.phase,
+                guidance: self.active_guidance.clone(),
+                physical_dispatch_proposed: false,
+            };
+        }
+
+        let mut params = BTreeMap::new();
+        params.insert("prompt_text".to_string(), prompt.to_string());
+        let envelope = self.build_envelope(
+            "Interact",
+            params,
+            FactPrecondition::TextContains {
+                fact_id: "ui.dialogue_state".to_string(),
+                needle: "open".to_string(),
+            },
+        );
+        FetchQuestStepDecision::ProposeEnvelope {
+            phase: self.phase,
+            envelope,
+            guidance: self.active_guidance.clone(),
+        }
+    }
+
+    fn step_page_dialogue(&mut self, obs: &FetchQuestObservation) -> FetchQuestStepDecision {
+        if !obs.dialogue_open {
+            // Dialogue closed without explicit accept/turn-in; check whether journal changed.
+            self.phase = FetchQuestPhase::VerifyJournalAdvance;
+            return self.step_verify_journal_advance(obs);
+        }
+
+        // Premature or ambiguous reward screen: never press Space blindly on a reward screen!
+        if obs.reward_screen_visible && !obs.dialogue_is_final {
+            self.phase = FetchQuestPhase::Halted;
+            return FetchQuestStepDecision::Halted(
+                FetchQuestStopReason::PrematureOrAmbiguousReward,
+            );
+        }
+
+        if obs.dialogue_is_final {
+            if obs.reward_screen_visible {
+                if self.config.permission == FetchQuestPermission::Observe {
+                    return FetchQuestStepDecision::ObserveOnly {
+                        phase: self.phase,
+                        guidance: self.active_guidance.clone(),
+                        physical_dispatch_proposed: false,
+                    };
+                }
+                self.phase = FetchQuestPhase::VerifyJournalAdvance;
+                self.verify_attempts = 0;
+                let envelope = self.build_envelope(
+                    "CompleteQuestTurnIn",
+                    BTreeMap::new(),
+                    FactPrecondition::TextContains {
+                        fact_id: "quest.journal_status".to_string(),
+                        needle: "advanced".to_string(),
+                    },
+                );
+                return FetchQuestStepDecision::ProposeEnvelope {
+                    phase: FetchQuestPhase::PageDialogue,
+                    envelope,
+                    guidance: self.active_guidance.clone(),
+                };
+            }
+
+            // Quest offer page: gate strictly through caller-supplied VerifiedQuestAllowlist.
+            let offer_title = obs
+                .quest_title
+                .as_deref()
+                .or(self.active_quest_title.as_deref())
+                .unwrap_or("");
+            match self.config.allowlist.evaluate_offer(
+                offer_title,
+                obs.is_mainline,
+                obs.offered_initial_objective.as_deref(),
+            ) {
+                QuestOfferDecision::Accept => {
+                    if self.config.permission == FetchQuestPermission::Observe {
+                        return FetchQuestStepDecision::ObserveOnly {
+                            phase: self.phase,
+                            guidance: self.active_guidance.clone(),
+                            physical_dispatch_proposed: false,
+                        };
+                    }
+                    self.phase = FetchQuestPhase::VerifyJournalAdvance;
+                    self.verify_attempts = 0;
+                    let mut params = BTreeMap::new();
+                    params.insert("quest_title".to_string(), offer_title.to_string());
+                    let envelope = self.build_envelope(
+                        "AcceptQuestOffer",
+                        params,
+                        FactPrecondition::TextContains {
+                            fact_id: "quest.journal_status".to_string(),
+                            needle: "accepted".to_string(),
+                        },
+                    );
+                    return FetchQuestStepDecision::ProposeEnvelope {
+                        phase: FetchQuestPhase::PageDialogue,
+                        envelope,
+                        guidance: self.active_guidance.clone(),
+                    };
+                }
+                QuestOfferDecision::Decline { reason }
+                | QuestOfferDecision::WithholdUnknown { reason } => {
+                    self.phase = FetchQuestPhase::Halted;
+                    return FetchQuestStepDecision::Halted(
+                        FetchQuestStopReason::OfferRejectedByPolicy { reason },
+                    );
+                }
+            }
+        }
+
+        // Non-final dialogue page: check duplicate page and page cap before advancing.
+        let page_text = obs.dialogue_text.as_deref().unwrap_or("").trim();
+        if let Some(prev) = self.last_dialogue_text.as_deref() {
+            if !page_text.is_empty() && prev == page_text {
+                self.phase = FetchQuestPhase::Halted;
+                return FetchQuestStepDecision::Halted(FetchQuestStopReason::DuplicateDialoguePage);
+            }
+        }
+        if self.dialogue_pages_advanced >= self.config.max_dialogue_pages {
+            self.phase = FetchQuestPhase::Halted;
+            return FetchQuestStepDecision::Halted(
+                FetchQuestStopReason::DialoguePageBudgetExceeded,
+            );
+        }
+
+        self.last_dialogue_text = Some(page_text.to_string());
+        self.dialogue_pages_advanced = self.dialogue_pages_advanced.saturating_add(1);
+
+        if self.config.permission == FetchQuestPermission::Observe {
+            return FetchQuestStepDecision::ObserveOnly {
+                phase: self.phase,
+                guidance: self.active_guidance.clone(),
+                physical_dispatch_proposed: false,
+            };
+        }
+
+        let mut params = BTreeMap::new();
+        params.insert(
+            "page_index".to_string(),
+            self.dialogue_pages_advanced.to_string(),
+        );
+        let envelope = self.build_envelope(
+            "AdvanceDialoguePage",
+            params,
+            FactPrecondition::TextContains {
+                fact_id: "ui.dialogue_page_changed".to_string(),
+                needle: "true".to_string(),
+            },
+        );
+        FetchQuestStepDecision::ProposeEnvelope {
+            phase: self.phase,
+            envelope,
+            guidance: self.active_guidance.clone(),
+        }
+    }
+
+    fn step_verify_journal_advance(
+        &mut self,
+        obs: &FetchQuestObservation,
+    ) -> FetchQuestStepDecision {
+        let baseline = self.baseline_objective.as_deref().unwrap_or("");
+        let current = obs.objective_text.as_deref().map(str::trim).unwrap_or("");
+        let objective_changed = !current.is_empty() && current != baseline;
+
+        if obs.quest_completed || objective_changed {
+            self.phase = FetchQuestPhase::Completed;
+            return FetchQuestStepDecision::Completed(self.build_completion_receipt(
+                if obs.quest_completed {
+                    None
+                } else {
+                    Some(current.to_string())
+                },
+            ));
+        }
+
+        self.verify_attempts = self.verify_attempts.saturating_add(1);
+        if self.verify_attempts >= self.config.max_attempts_per_phase {
+            self.phase = FetchQuestPhase::Halted;
+            return FetchQuestStepDecision::Halted(FetchQuestStopReason::JournalDidNotAdvance);
+        }
+        FetchQuestStepDecision::AwaitVerification {
+            phase: self.phase,
+            attempts_remaining: self
+                .config
+                .max_attempts_per_phase
+                .saturating_sub(self.verify_attempts),
+        }
+    }
+
+    fn build_envelope(
+        &mut self,
+        intent: &str,
+        params: BTreeMap<String, String>,
+        postcondition: FactPrecondition,
+    ) -> OperationEnvelopeV1<TypedFunctionRequest> {
+        self.envelope_seq = self.envelope_seq.saturating_add(1);
+        OperationEnvelopeV1 {
+            schema_version: OPERATION_ENVELOPE_SCHEMA_V1,
+            correlation_id: self.config.correlation_id.clone(),
+            causation_id: self.baseline_objective.clone(),
+            idempotency_key: format!(
+                "{}:fetch:{}:{}",
+                self.config.correlation_id, intent, self.envelope_seq
+            ),
+            deprecation: None,
+            payload: TypedFunctionRequest {
+                intent: intent.to_string(),
+                params,
+                preconditions: vec![FactPrecondition::RatioAtLeast {
+                    fact_id: "vital.health_ratio".to_string(),
+                    min: 0.01,
+                }],
+                postcondition,
+                budget_ms: self.config.request_budget_ms.max(1),
+            },
+        }
+    }
+
+    fn build_completion_receipt(
+        &self,
+        next_objective: Option<String>,
+    ) -> FetchQuestCompletionReceipt {
+        FetchQuestCompletionReceipt {
+            quest_title: self.active_quest_title.clone().unwrap_or_default(),
+            previous_objective: self.baseline_objective.clone().unwrap_or_default(),
+            next_objective,
+            verified_postcondition: true,
+            dialogue_pages_advanced: self.dialogue_pages_advanced,
+            total_steps: self.total_steps,
+        }
+    }
+}
+
+fn anchor_to_guidance(anchor: &SpatialAnchor) -> ResolvedFetchGuidance {
+    ResolvedFetchGuidance::Anchor {
+        name: anchor.name.to_string(),
+        zone: anchor.zone.to_string(),
+        xyz: [anchor.x, anchor.y, anchor.z],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_config(permission: FetchQuestPermission) -> FetchQuestPlannerConfig {
+        let mut cfg = FetchQuestPlannerConfig::observe_pinned(
+            "12fe6958",
+            59852,
+            1_888_684_710,
+            "corr-fetch-01",
+            VerifiedQuestAllowlist::mainline_and_titles(["The Lore of Magic"]),
+        );
+        cfg.permission = permission;
+        cfg
+    }
+
+    fn base_obs(now_ms: u64) -> FetchQuestObservation {
+        FetchQuestObservation {
+            now_ms,
+            build_hash: "12fe6958".to_string(),
+            target_pid: Some(59852),
+            target_hwnd: Some(1_888_684_710),
+            window_focused: true,
+            user_takeover_active: false,
+            loading: Some(false),
+            in_combat: Some(false),
+            health_ratio: Some(0.95),
+            mana_ratio: Some(0.90),
+            quest_title: Some("The Lore of Magic".to_string()),
+            is_mainline: Some(true),
+            objective_text: Some("Talk To Merle Ambrose in The Commons".to_string()),
+            objective_observed_ms: now_ms.saturating_sub(100),
+            quest_completed: false,
+            fresh_arrow_screen_rad: None,
+            arrived_at_target: false,
+            interaction_prompt: None,
+            dialogue_open: false,
+            dialogue_text: None,
+            dialogue_is_final: false,
+            reward_screen_visible: false,
+            offered_initial_objective: None,
+        }
+    }
+
+    #[test]
+    fn positive_fetch_turnin_trace_reaches_verified_journal_advance() {
+        let mut planner = FetchQuestPlanner::new(base_config(FetchQuestPermission::Play));
+
+        // 1. Resolve Merle Ambrose anchor and emit NavigateToAnchor envelope.
+        let s1 = planner.step(&base_obs(1_000));
+        match s1 {
+            FetchQuestStepDecision::ProposeEnvelope {
+                phase,
+                envelope,
+                guidance,
+            } => {
+                assert_eq!(phase, FetchQuestPhase::NavigateToTarget);
+                assert!(envelope.validate_envelope().is_ok());
+                assert!(envelope.payload.validate().is_ok());
+                assert_eq!(envelope.payload.intent, "NavigateToAnchor");
+                assert!(matches!(
+                    guidance,
+                    Some(ResolvedFetchGuidance::Anchor { .. })
+                ));
+            }
+            other => panic!("expected NavigateToAnchor proposal, got {other:?}"),
+        }
+
+        // 2. Prompt visible -> Interact envelope.
+        let mut obs2 = base_obs(1_500);
+        obs2.interaction_prompt = Some("Press X to Talk".to_string());
+        let s2 = planner.step(&obs2);
+        assert!(matches!(
+            s2,
+            FetchQuestStepDecision::ProposeEnvelope {
+                phase: FetchQuestPhase::InteractPrompt,
+                ..
+            }
+        ));
+
+        // 3. Dialogue page 1 & page 2 (distinct text) -> AdvanceDialoguePage.
+        let mut obs3 = base_obs(2_000);
+        obs3.dialogue_open = true;
+        obs3.dialogue_text = Some("Welcome back, young Wizard!".to_string());
+        let s3 = planner.step(&obs3);
+        assert!(matches!(
+            s3,
+            FetchQuestStepDecision::ProposeEnvelope {
+                phase: FetchQuestPhase::PageDialogue,
+                ..
+            }
+        ));
+
+        let mut obs4 = base_obs(2_500);
+        obs4.dialogue_open = true;
+        obs4.dialogue_text = Some("You have done well in Wizard City.".to_string());
+        let s4 = planner.step(&obs4);
+        assert!(matches!(
+            s4,
+            FetchQuestStepDecision::ProposeEnvelope {
+                phase: FetchQuestPhase::PageDialogue,
+                ..
+            }
+        ));
+
+        // 4. Final reward screen -> CompleteQuestTurnIn envelope; still not marked Completed!
+        let mut obs5 = base_obs(3_000);
+        obs5.dialogue_open = true;
+        obs5.dialogue_is_final = true;
+        obs5.reward_screen_visible = true;
+        let s5 = planner.step(&obs5);
+        match s5 {
+            FetchQuestStepDecision::ProposeEnvelope { envelope, .. } => {
+                assert_eq!(envelope.payload.intent, "CompleteQuestTurnIn");
+            }
+            other => panic!("expected CompleteQuestTurnIn, got {other:?}"),
+        }
+        assert_eq!(planner.phase(), FetchQuestPhase::VerifyJournalAdvance);
+
+        // 5. Next observation confirms new journal objective -> Completed!
+        let mut obs6 = base_obs(3_500);
+        obs6.objective_text = Some("Talk To Bartleby in Ravenwood".to_string());
+        let s6 = planner.step(&obs6);
+        match s6 {
+            FetchQuestStepDecision::Completed(receipt) => {
+                assert!(receipt.verified_postcondition);
+                assert_eq!(
+                    receipt.next_objective.as_deref(),
+                    Some("Talk To Bartleby in Ravenwood")
+                );
+                assert_eq!(receipt.dialogue_pages_advanced, 2);
+            }
+            other => panic!("expected Completed receipt, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn observe_mode_emits_zero_physical_dispatch_envelopes() {
+        let mut planner = FetchQuestPlanner::new(base_config(FetchQuestPermission::Observe));
+        let trace = [
+            base_obs(1_000),
+            {
+                let mut o = base_obs(1_500);
+                o.interaction_prompt = Some("Press X to Talk".to_string());
+                o
+            },
+            {
+                let mut o = base_obs(2_000);
+                o.dialogue_open = true;
+                o.dialogue_text = Some("Page one".to_string());
+                o
+            },
+            {
+                let mut o = base_obs(2_500);
+                o.dialogue_open = true;
+                o.dialogue_is_final = true;
+                o.reward_screen_visible = true;
+                o
+            },
+        ];
+        for obs in &trace {
+            let decision = planner.step(obs);
+            assert!(
+                matches!(
+                    decision,
+                    FetchQuestStepDecision::ObserveOnly {
+                        physical_dispatch_proposed: false,
+                        ..
+                    }
+                ),
+                "Observe mode must never emit a proposal: {decision:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn negative_controls_halt_fail_closed_with_exact_reasons() {
+        // 1. Duplicate dialogue page halts.
+        let mut p_dup = FetchQuestPlanner::new(base_config(FetchQuestPermission::Play));
+        let mut d1 = base_obs(1_000);
+        d1.dialogue_open = true;
+        d1.dialogue_text = Some("Same page".to_string());
+        let _ = p_dup.step(&d1);
+        let mut d2 = base_obs(1_500);
+        d2.dialogue_open = true;
+        d2.dialogue_text = Some("Same page".to_string());
+        assert_eq!(
+            p_dup.step(&d2),
+            FetchQuestStepDecision::Halted(FetchQuestStopReason::DuplicateDialoguePage)
+        );
+
+        // 2. Premature reward screen halts.
+        let mut p_rew = FetchQuestPlanner::new(base_config(FetchQuestPermission::Play));
+        let mut r1 = base_obs(1_000);
+        r1.dialogue_open = true;
+        r1.dialogue_is_final = false;
+        r1.reward_screen_visible = true;
+        assert_eq!(
+            p_rew.step(&r1),
+            FetchQuestStepDecision::Halted(FetchQuestStopReason::PrematureOrAmbiguousReward)
+        );
+
+        // 3. Unmapped target with no fresh arrow halts.
+        let mut p_unmapped = FetchQuestPlanner::new(base_config(FetchQuestPermission::Play));
+        let mut u1 = base_obs(1_000);
+        u1.objective_text = Some("Talk To Mysterious Stranger in Mooshu".to_string());
+        assert!(matches!(
+            p_unmapped.step(&u1),
+            FetchQuestStepDecision::Halted(FetchQuestStopReason::UnmappedTargetWithoutArrow { .. })
+        ));
+
+        // 4. Missing target identity, loading, focus loss, takeover, combat, and unread vitals halt.
+        let mut bad_pid = base_obs(1_000);
+        bad_pid.target_pid = None;
+        assert_eq!(
+            FetchQuestPlanner::new(base_config(FetchQuestPermission::Play)).step(&bad_pid),
+            FetchQuestStepDecision::Halted(FetchQuestStopReason::TargetIdentityMismatch)
+        );
+
+        let mut loading = base_obs(1_000);
+        loading.loading = Some(true);
+        assert_eq!(
+            FetchQuestPlanner::new(base_config(FetchQuestPermission::Play)).step(&loading),
+            FetchQuestStepDecision::Halted(FetchQuestStopReason::LoadingOrUnknownLoading)
+        );
+
+        let mut focus = base_obs(1_000);
+        focus.window_focused = false;
+        assert_eq!(
+            FetchQuestPlanner::new(base_config(FetchQuestPermission::Play)).step(&focus),
+            FetchQuestStepDecision::Halted(FetchQuestStopReason::FocusLost)
+        );
+
+        let mut takeover = base_obs(1_000);
+        takeover.user_takeover_active = true;
+        assert_eq!(
+            FetchQuestPlanner::new(base_config(FetchQuestPermission::Play)).step(&takeover),
+            FetchQuestStepDecision::Halted(FetchQuestStopReason::UserTakeover)
+        );
+
+        let mut unread_hp = base_obs(1_000);
+        unread_hp.health_ratio = None;
+        assert_eq!(
+            FetchQuestPlanner::new(base_config(FetchQuestPermission::Play)).step(&unread_hp),
+            FetchQuestStepDecision::Halted(FetchQuestStopReason::UnreadVitals)
+        );
+
+        // 5. Loop guard trips when same objective repeats past max_repeat_same_key.
+        let mut p_loop = FetchQuestPlanner::new(base_config(FetchQuestPermission::Play));
+        let _ = p_loop.step(&base_obs(1_000));
+        p_loop.reset_for_next_objective();
+        let _ = p_loop.step(&base_obs(2_000));
+        p_loop.reset_for_next_objective();
+        assert_eq!(
+            p_loop.step(&base_obs(3_000)),
+            FetchQuestStepDecision::Halted(FetchQuestStopReason::LoopGuardTripped)
+        );
+    }
+}
