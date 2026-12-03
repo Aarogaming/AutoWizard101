@@ -223,6 +223,53 @@ pub struct StudioShellState {
     pub workshop: PackWorkshopState,
     pub build_spec_view: BuildSpecVisualizerState,
     pub episode_timeline: EpisodeTimelineState,
+    #[serde(default)]
+    pub recording_workbench: RecordedEncounterWorkbenchState,
+}
+
+/// Summary row for one registered window inside Studio's multi-window recorded encounter workbench.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MultiWindowPreviewRow {
+    pub window_id: String,
+    pub encounter_id: String,
+    pub revision: u64,
+    pub interrupt_count: usize,
+    pub legal_candidate_count: usize,
+    pub dispatches: usize,
+    pub is_active: bool,
+}
+
+/// Read-only snapshot produced by [`StudioShellState::preview_multi_window_arbiter`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MultiWindowArbiterPreview {
+    pub observed_time_ms: u64,
+    pub active_window_id: Option<String>,
+    pub next_urgent_window_id: Option<String>,
+    pub next_urgent_slack_ms: Option<u64>,
+    pub total_dispatches: usize,
+    pub windows: Vec<MultiWindowPreviewRow>,
+}
+
+/// Studio state for `PROP-RECORDING-ENV-01` replay scrubbing and multi-window arbiter inspection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordedEncounterWorkbenchState {
+    pub manifest_path_input: String,
+    pub virtual_time_ms: u64,
+    pub mode_label: String,
+    pub last_replay_status: Option<String>,
+    pub last_preview: Option<MultiWindowArbiterPreview>,
+}
+
+impl Default for RecordedEncounterWorkbenchState {
+    fn default() -> Self {
+        Self {
+            manifest_path_input: "recordings/sample/manifest.json".to_string(),
+            virtual_time_ms: 1000,
+            mode_label: "FusedAll".to_string(),
+            last_replay_status: None,
+            last_preview: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -265,6 +312,8 @@ pub struct EpisodeTimelineState {
     pub episodes: Vec<EpisodeTimelineItem>,
     pub selected_episode_id: Option<String>,
     pub ghost_ab_divergences: usize,
+    #[serde(default)]
+    pub ghost_ab_diffs: Vec<GhostAbFrameDiff>,
 }
 
 impl Default for StudioShellState {
@@ -330,6 +379,7 @@ impl Default for StudioShellState {
             workshop: PackWorkshopState::default(),
             build_spec_view: BuildSpecVisualizerState::default(),
             episode_timeline: EpisodeTimelineState::default(),
+            recording_workbench: RecordedEncounterWorkbenchState::default(),
         }
     }
 }
@@ -466,6 +516,95 @@ impl StudioShellState {
         Ok(msg)
     }
 
+    /// Appends a [`maelstrom_core::universal_goal::CapabilityStep`] to the specified phase of a
+    /// loaded `BuildSpec` ONLY if the resulting spec validates against `manifest`'s declared
+    /// functions, facts, and skeleton slots (`O3.2` fail-closed visual editor).
+    /// On validation failure, `loaded_specs` is left completely unchanged.
+    pub fn add_validated_build_spec_step(
+        &mut self,
+        spec_id: &str,
+        phase_id: &str,
+        step: maelstrom_core::universal_goal::CapabilityStep,
+        manifest: &maelstrom_core::adapter_manifest::AdapterManifest,
+    ) -> Result<usize, String> {
+        let Some(spec_idx) = self
+            .build_spec_view
+            .loaded_specs
+            .iter()
+            .position(|s| s.spec_id == spec_id)
+        else {
+            return Err(format!("BuildSpec '{spec_id}' not loaded"));
+        };
+        let mut candidate = self.build_spec_view.loaded_specs[spec_idx].clone();
+        let Some(phase) = candidate.phases.iter_mut().find(|p| p.phase_id == phase_id) else {
+            return Err(format!(
+                "phase '{phase_id}' not found in BuildSpec '{spec_id}'"
+            ));
+        };
+        phase.steps.push(step);
+
+        let mut bound_caps: Vec<String> = manifest
+            .requires_functions
+            .keys()
+            .chain(manifest.provides_data.keys())
+            .chain(manifest.skeleton_slots.keys())
+            .cloned()
+            .collect();
+        bound_caps.sort();
+        bound_caps.dedup();
+        let validation = candidate.validate(&bound_caps);
+        if !validation.ok {
+            return Err(format!(
+                "BuildSpec '{spec_id}' rejected step: {}",
+                validation.errors.join("; ")
+            ));
+        }
+        let step_count = candidate
+            .phases
+            .iter()
+            .find(|p| p.phase_id == phase_id)
+            .map(|p| p.steps.len())
+            .unwrap_or(0);
+        self.build_spec_view.loaded_specs[spec_idx] = candidate;
+        Ok(step_count)
+    }
+
+    /// Removes the step at `step_index` from `phase_id` of `spec_id`, failing closed if the index
+    /// is out of bounds or if removing it would leave the phase with zero steps (`O3.2`).
+    pub fn remove_build_spec_step(
+        &mut self,
+        spec_id: &str,
+        phase_id: &str,
+        step_index: usize,
+    ) -> Result<usize, String> {
+        let Some(spec) = self
+            .build_spec_view
+            .loaded_specs
+            .iter_mut()
+            .find(|s| s.spec_id == spec_id)
+        else {
+            return Err(format!("BuildSpec '{spec_id}' not loaded"));
+        };
+        let Some(phase) = spec.phases.iter_mut().find(|p| p.phase_id == phase_id) else {
+            return Err(format!(
+                "phase '{phase_id}' not found in BuildSpec '{spec_id}'"
+            ));
+        };
+        if step_index >= phase.steps.len() {
+            return Err(format!(
+                "step_index {step_index} out of bounds (len={})",
+                phase.steps.len()
+            ));
+        }
+        if phase.steps.len() <= 1 {
+            return Err(format!(
+                "cannot remove last step of phase '{phase_id}' in BuildSpec '{spec_id}'"
+            ));
+        }
+        phase.steps.remove(step_index);
+        Ok(phase.steps.len())
+    }
+
     /// Evaluates a `WorkspacePortfolioScheduler` preview in Studio without touching live input (O3.2).
     pub fn evaluate_portfolio_preview(
         &mut self,
@@ -486,7 +625,7 @@ impl StudioShellState {
         summary
     }
 
-    /// Populates `episode_timeline` and computes Ghost A/B divergence count (O3.3).
+    /// Populates `episode_timeline` and computes Ghost A/B divergence diffs (O3.3).
     pub fn load_episode_timeline_preview(
         &mut self,
         items: Vec<EpisodeTimelineItem>,
@@ -498,7 +637,64 @@ impl StudioShellState {
         let diff = Self::diff_input_rolls(baseline_roll, candidate_roll);
         let div_count = diff.iter().filter(|d| d.diverged).count();
         self.episode_timeline.ghost_ab_divergences = div_count;
+        self.episode_timeline.ghost_ab_diffs = diff;
         div_count
+    }
+
+    /// Read-only preview of a [`maelstrom_core::recording_env::MultiWindowEncounterArbiter`] at
+    /// `now_ms` under `mode`. Fails closed on empty arbiters, missing observations, or expired
+    /// deadlines; never dispatches physical input or mutates arbiter state.
+    pub fn preview_multi_window_arbiter(
+        &mut self,
+        arbiter: &maelstrom_core::recording_env::MultiWindowEncounterArbiter,
+        now_ms: u64,
+        mode: maelstrom_core::recording_env::ReplayProviderMode,
+    ) -> Result<MultiWindowArbiterPreview, String> {
+        let all_obs = arbiter
+            .observe_all_windows(now_ms, mode)
+            .map_err(|e| format!("observe_all_windows: {e:?}"))?;
+        let urgent = arbiter
+            .next_urgent_window(now_ms, mode)
+            .map_err(|e| format!("next_urgent_window: {e:?}"))?;
+        let snap = arbiter.snapshot();
+        let mut windows = Vec::with_capacity(all_obs.len());
+        for (window_id, obs) in &all_obs {
+            let dispatches = snap
+                .dispatches_per_window
+                .get(window_id)
+                .copied()
+                .unwrap_or(0);
+            windows.push(MultiWindowPreviewRow {
+                window_id: window_id.clone(),
+                encounter_id: obs.binding.encounter_id.clone(),
+                revision: obs.binding.revision,
+                interrupt_count: obs.ordered_interrupts.len(),
+                legal_candidate_count: obs
+                    .legal_action_candidates
+                    .iter()
+                    .filter(|c| c.legal)
+                    .count(),
+                dispatches,
+                is_active: snap.active_window_id.as_deref() == Some(window_id.as_str()),
+            });
+        }
+        let preview = MultiWindowArbiterPreview {
+            observed_time_ms: now_ms,
+            active_window_id: snap.active_window_id,
+            next_urgent_window_id: urgent.as_ref().map(|s| s.window_id.clone()),
+            next_urgent_slack_ms: urgent.as_ref().map(|s| s.slack_ms),
+            total_dispatches: snap.total_dispatches,
+            windows,
+        };
+        self.recording_workbench.virtual_time_ms = now_ms;
+        self.recording_workbench.last_replay_status = Some(format!(
+            "windows={} dispatches={} next={}",
+            preview.windows.len(),
+            preview.total_dispatches,
+            preview.next_urgent_window_id.as_deref().unwrap_or("none")
+        ));
+        self.recording_workbench.last_preview = Some(preview.clone());
+        Ok(preview)
     }
 
     /// Queries `RustJobDeckHost` `"replay-export-timeline"` over a live named pipe and populates
@@ -1241,6 +1437,66 @@ impl StudioShellState {
                 self.episode_timeline.episodes.len(),
                 self.episode_timeline.ghost_ab_divergences,
             ));
+            for ep in self.episode_timeline.episodes.iter().take(6) {
+                let tag = if ep.pinned_golden {
+                    "[GOLDEN]"
+                } else {
+                    "[EPISODE]"
+                };
+                let label = format!(
+                    "{tag} {} ({}) outcome={} ach={}",
+                    ep.episode_id,
+                    ep.workspace_slug,
+                    ep.outcome,
+                    ep.ach_hypothesis.as_deref().unwrap_or("-")
+                );
+                let selected = self.episode_timeline.selected_episode_id.as_deref()
+                    == Some(ep.episode_id.as_str());
+                if ui.selectable_label(selected, label).clicked() {
+                    self.episode_timeline.selected_episode_id = Some(ep.episode_id.clone());
+                }
+            }
+            for diff in self
+                .episode_timeline
+                .ghost_ab_diffs
+                .iter()
+                .filter(|d| d.diverged)
+                .take(4)
+            {
+                ui.colored_label(
+                    StudioTheme::STATUS_WARN,
+                    format!(
+                        "  Ghost A/B #{}: {} != {}",
+                        diff.frame_index, diff.baseline_input, diff.candidate_input
+                    ),
+                );
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Recording Manifest:");
+                ui.text_edit_singleline(&mut self.recording_workbench.manifest_path_input);
+                ui.label(format!(
+                    "t={}ms mode={}",
+                    self.recording_workbench.virtual_time_ms, self.recording_workbench.mode_label
+                ));
+            });
+            if let Some(ref st) = self.recording_workbench.last_replay_status {
+                ui.label(format!("Replay Workbench: {st}"));
+            }
+            if let Some(ref prev) = self.recording_workbench.last_preview {
+                for row in &prev.windows {
+                    let marker = if row.is_active { "*" } else { " " };
+                    ui.label(format!(
+                        "  {marker} {} enc={} rev={} intr={} legal={} dispatches={}",
+                        row.window_id,
+                        row.encounter_id,
+                        row.revision,
+                        row.interrupt_count,
+                        row.legal_candidate_count,
+                        row.dispatches
+                    ));
+                }
+            }
         });
     }
 }
@@ -1950,5 +2206,208 @@ mod tests {
 
         handle.join().unwrap().expect("server ok");
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn studio_build_spec_editor_ghost_ab_and_multi_window_arbiter_workbench_fail_closed() {
+        use maelstrom_core::adapter_manifest::AdapterManifest;
+        use maelstrom_core::recording_env::{
+            ClockAlignment, FieldProvenance, LegalActionCandidate, MultiWindowEncounterArbiter,
+            NeutralRecordedObservation, ObservationBinding, RecordedAssetKind, RecordedAssetRef,
+            RecordedEncounterProvider, RecordedFrameRecord, RecordingManifest, ReplayModalityMask,
+            ReplayNamespace, ReplayProviderMode, ViewportMetadata,
+        };
+        use maelstrom_core::universal_goal::{CapabilityStep, CapabilityVerb};
+        use std::collections::BTreeMap;
+
+        let games_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games");
+        let mut shell = StudioShellState::default();
+        let count = shell
+            .load_build_specs_from_file(&games_dir.join("minecraft/build-specs.json"))
+            .expect("load mc specs");
+        assert!(count >= 1);
+        let spec_id = shell.build_spec_view.loaded_specs[0].spec_id.clone();
+        let phase_id = shell.build_spec_view.loaded_specs[0].phases[0]
+            .phase_id
+            .clone();
+        let orig_steps = shell.build_spec_view.loaded_specs[0].phases[0].steps.len();
+
+        let mc_manifest = AdapterManifest::from_json(
+            &std::fs::read_to_string(games_dir.join("minecraft/manifest.json"))
+                .expect("read mc manifest"),
+        )
+        .expect("parse mc manifest");
+
+        // 1. Unknown capability fails closed and does NOT mutate loaded_specs.
+        let bad_step = CapabilityStep {
+            verb: CapabilityVerb::Manipulate,
+            adapter_capability_id: "TotallyUnknownCapability".into(),
+            target_label: None,
+        };
+        assert!(shell
+            .add_validated_build_spec_step(&spec_id, &phase_id, bad_step, &mc_manifest)
+            .is_err());
+        assert_eq!(
+            shell.build_spec_view.loaded_specs[0].phases[0].steps.len(),
+            orig_steps
+        );
+
+        // 2. Declared manifest capability succeeds, and removal restores count while refusing last step.
+        let good_step = CapabilityStep {
+            verb: CapabilityVerb::Manipulate,
+            adapter_capability_id: "Interact".into(),
+            target_label: Some("lever".into()),
+        };
+        let new_len = shell
+            .add_validated_build_spec_step(&spec_id, &phase_id, good_step, &mc_manifest)
+            .expect("valid step added");
+        assert_eq!(new_len, orig_steps + 1);
+        let restored_len = shell
+            .remove_build_spec_step(&spec_id, &phase_id, new_len - 1)
+            .expect("remove added step");
+        assert_eq!(restored_len, orig_steps);
+        while shell.build_spec_view.loaded_specs[0].phases[0].steps.len() > 1 {
+            let last = shell.build_spec_view.loaded_specs[0].phases[0].steps.len() - 1;
+            shell
+                .remove_build_spec_step(&spec_id, &phase_id, last)
+                .expect("trim step");
+        }
+        assert!(shell
+            .remove_build_spec_step(&spec_id, &phase_id, 0)
+            .is_err());
+
+        // 3. Episode timeline preview records Ghost A/B diff rows alongside divergence count.
+        let base_entry = InputRollEntry {
+            frame_index: 7,
+            timestamp_ms: 112,
+            input_summary: "W".into(),
+            drive_mode: "Go".into(),
+            active_card_id: "c1".into(),
+            shadow_disagreement: false,
+        };
+        let mut cand_entry = base_entry.clone();
+        cand_entry.input_summary = "Pass".into();
+        let div = shell.load_episode_timeline_preview(
+            vec![EpisodeTimelineItem {
+                episode_id: "ep-1".into(),
+                workspace_slug: "minecraft".into(),
+                outcome: "Success".into(),
+                ach_hypothesis: None,
+                pinned_golden: true,
+            }],
+            &[base_entry],
+            &[cand_entry],
+        );
+        assert_eq!(div, 1);
+        assert_eq!(shell.episode_timeline.ghost_ab_diffs.len(), 1);
+        assert!(shell.episode_timeline.ghost_ab_diffs[0].diverged);
+
+        // 4. Multi-window arbiter preview fails closed when empty, succeeds on 2 windows.
+        let mut arbiter = MultiWindowEncounterArbiter::new();
+        assert!(shell
+            .preview_multi_window_arbiter(&arbiter, 1000, ReplayProviderMode::PixelsOnly)
+            .is_err());
+
+        let digest: String = core::iter::repeat('d').take(64).collect();
+        let make_prov = |session: &str, window: &str, enc: &str| {
+            let ns = ReplayNamespace::new(session).expect("ns");
+            let binding = ObservationBinding {
+                target_session_id: session.into(),
+                target_window_id: window.into(),
+                encounter_id: enc.into(),
+                actor_id: "wizard-self".into(),
+                round: Some(1),
+                revision: 1,
+                card_instance_id: None,
+            };
+            let clock = ClockAlignment {
+                source_clock_ms: 1000,
+                virtual_time_ms: 1000,
+                uncertainty_ms: 2,
+                gap_ms: 0,
+            };
+            let obs = NeutralRecordedObservation {
+                replay_namespace: ns,
+                binding: binding.clone(),
+                clock,
+                modalities: ReplayModalityMask::default(),
+                in_combat: Some(true),
+                entities: Vec::new(),
+                party_vitals: Vec::new(),
+                ordered_interrupts: Vec::new(),
+                mitigation_expiries: Vec::new(),
+                legal_action_candidates: vec![LegalActionCandidate {
+                    action_id: "strike:boss".into(),
+                    label: "Strike".into(),
+                    card_instance_id: None,
+                    target_actor_id: Some("boss".into()),
+                    legal: true,
+                    provenance: FieldProvenance::observed("studio-test", 0, 1.0),
+                }],
+                ui_tree_nodes: Vec::new(),
+                events: Vec::new(),
+                field_provenance: BTreeMap::new(),
+                raw_unknown_fields: BTreeMap::new(),
+            };
+            let mut hashes = BTreeMap::new();
+            hashes.insert("png-0".into(), digest.clone());
+            RecordedEncounterProvider::import(
+                RecordingManifest {
+                    schema_version: 1,
+                    session_id: session.into(),
+                    target_window_id: window.into(),
+                    game_id: "wizard101".into(),
+                    viewport: ViewportMetadata {
+                        width: 1280,
+                        height: 720,
+                        dpi: 96,
+                        build_id: "studio-test".into(),
+                        schema_version: 1,
+                    },
+                    assets: vec![RecordedAssetRef {
+                        asset_id: "png-0".into(),
+                        relative_path: "frames/0.png".into(),
+                        sha256: digest.clone(),
+                        kind: RecordedAssetKind::VideoChunk,
+                        byte_len: 128,
+                    }],
+                    frames: vec![RecordedFrameRecord {
+                        frame_id: format!("{window}-f0"),
+                        clock,
+                        binding,
+                        asset_ids: vec!["png-0".into()],
+                        pixel_observation: Some(obs),
+                        ui_tree_observation: None,
+                        telemetry_observation: None,
+                        raw_unknown_fields: BTreeMap::new(),
+                        scorer_truth: None,
+                    }],
+                },
+                &hashes,
+            )
+            .expect("import")
+        };
+
+        arbiter
+            .register_window(make_prov("sess-1", "win-1", "enc-1"))
+            .expect("reg 1");
+        arbiter
+            .register_window(make_prov("sess-2", "win-2", "enc-2"))
+            .expect("reg 2");
+        arbiter
+            .set_turn_deadline("win-1", 1000, ReplayProviderMode::PixelsOnly, 1800)
+            .expect("dl 1");
+        arbiter
+            .set_turn_deadline("win-2", 1000, ReplayProviderMode::PixelsOnly, 1400)
+            .expect("dl 2");
+
+        let preview = shell
+            .preview_multi_window_arbiter(&arbiter, 1000, ReplayProviderMode::PixelsOnly)
+            .expect("preview ok");
+        assert_eq!(preview.windows.len(), 2);
+        assert_eq!(preview.next_urgent_window_id.as_deref(), Some("win-2"));
+        assert_eq!(preview.next_urgent_slack_ms, Some(400));
+        assert_eq!(preview.total_dispatches, 0);
+        assert!(shell.recording_workbench.last_preview.is_some());
     }
 }
