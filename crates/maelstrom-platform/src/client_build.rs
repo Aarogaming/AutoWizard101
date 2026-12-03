@@ -1,0 +1,513 @@
+#![forbid(unsafe_code)]
+//! `client_build`: Read-only offline client build detection, Tier 0–3 drift classification,
+//! and source-tagged drift ledger recording (`PROP-W101-BUILD-REALIGN-01`, Slice S1 / R1 P1 + P4).
+//!
+//! ## Safety & Authority Boundaries
+//! - Reads only bounded files inside a caller-supplied install directory:
+//!   - Executable (`<= MAX_EXE_BYTES`) for FIPS 180-4 SHA-256 and [`crate::client_preflight::scan_file`].
+//!   - Optional `PatchInfo/LatestFileList.bin` (`<= MAX_LATEST_FILE_LIST_BYTES`) for SHA-256.
+//!   - `.wad` archives via `fs::metadata` **only** (size and modification time; never hashes bulk archive contents).
+//! - Opens no game process, installs no hook, performs no network calls, writes no installed game
+//!   files, and modifies no reviewed build allowlist.
+//! - Fails closed on missing install roots, path traversal segments (`..`), absolute relative-path
+//!   overrides, or blank reviewed build hashes.
+//! - Appends source-tagged drift records into [`crate::replay_index::ReplayIndexStore`] using
+//!   [`maelstrom_core::repro_bundle::EpisodeProvenanceHeader`] without introducing a parallel DB.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Component, Path};
+use std::time::UNIX_EPOCH;
+
+use maelstrom_core::repro_bundle::{EpisodeOutcome, EpisodeProvenanceHeader};
+use maelstrom_core::virtual_patch::sha256_hex;
+use serde::{Deserialize, Serialize};
+
+use crate::client_preflight;
+use crate::replay_index::ReplayIndexStore;
+
+/// Default relative path to the Wizard101 client executable inside an install root.
+pub const DEFAULT_W101_EXE_REL_PATH: &str = "Bin/WizardGraphicalClient.exe";
+
+/// Default relative path to the KingsIsle patch file list inside an install root.
+pub const DEFAULT_LATEST_FILE_LIST_REL_PATH: &str = "PatchInfo/LatestFileList.bin";
+
+/// Maximum executable file size read into memory for hashing (matches `client_preflight`).
+pub const MAX_EXE_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Maximum `LatestFileList.bin` size read into memory for hashing (32 MiB cap).
+pub const MAX_LATEST_FILE_LIST_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Upper bound on `.wad` archive metadata entries collected per install scan.
+pub const MAX_WAD_ENTRIES: usize = 512;
+
+/// Source tag embedded in every recorded drift ledger entry.
+pub const BUILD_DRIFT_SOURCE_TAG: &str = "client_build_detector_v1";
+
+/// Tiered response classification for a candidate client install (`PROP-W101-BUILD-REALIGN-01` §2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PatchTier {
+    /// Executable SHA-256 matches the reviewed build (unchanged or WAD/asset-only patch).
+    Tier0AssetOrUnchanged,
+    /// Executable SHA-256 changed, but PE hook signatures still match cleanly (`signatures-match`).
+    Tier1ExeRebuiltSignaturesMatch,
+    /// Executable SHA-256 changed and hook signature pre-screen failed (layout/signature drift).
+    Tier2SignatureOrLayoutDrift,
+    /// Executable is not a valid PE with code sections or shows major structural breakage.
+    Tier3MajorStructuralChange,
+}
+
+impl PatchTier {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Tier0AssetOrUnchanged => "tier0_asset_or_unchanged",
+            Self::Tier1ExeRebuiltSignaturesMatch => "tier1_exe_rebuilt_signatures_match",
+            Self::Tier2SignatureOrLayoutDrift => "tier2_signature_or_layout_drift",
+            Self::Tier3MajorStructuralChange => "tier3_major_structural_change",
+        }
+    }
+}
+
+/// Metadata-only record for one `.wad` archive (never hashes archive bytes).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WadMetadataEntry {
+    pub file_name: String,
+    pub byte_len: u64,
+    pub modified_epoch_secs: Option<u64>,
+}
+
+/// Read-only snapshot of an installed client directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstallBuildSnapshot {
+    pub install_root: String,
+    pub exe_relative_path: String,
+    pub exe_sha256: String,
+    pub exe_byte_len: u64,
+    pub latest_file_list_sha256: Option<String>,
+    pub wad_metadata: Vec<WadMetadataEntry>,
+    pub signature_scan_ok: bool,
+    pub signature_scan_reason: String,
+    pub pe_valid: bool,
+}
+
+/// Tier 0–3 classification comparing an [`InstallBuildSnapshot`] against a reviewed build hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildDriftClassification {
+    pub tier: PatchTier,
+    pub reviewed_exe_sha256: String,
+    pub observed: InstallBuildSnapshot,
+    pub exe_changed: bool,
+    pub latest_file_list_changed: Option<bool>,
+    pub wad_changes: Vec<String>,
+    pub summary: String,
+    pub source_tag: String,
+}
+
+fn validate_relative_subpath(rel: &str) -> Result<&Path, String> {
+    if rel.trim().is_empty() {
+        return Err("exe_relative_path must not be empty".to_string());
+    }
+    let p = Path::new(rel);
+    if p.is_absolute() {
+        return Err("exe_relative_path must be relative to install_root".to_string());
+    }
+    for comp in p.components() {
+        if matches!(
+            comp,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        ) {
+            return Err("exe_relative_path must not contain '..' or root/prefix components".into());
+        }
+    }
+    Ok(p)
+}
+
+fn collect_wad_metadata(dir: &Path, out: &mut BTreeMap<String, WadMetadataEntry>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if out.len() >= MAX_WAD_ENTRIES {
+            break;
+        }
+        let path = entry.path();
+        let is_wad = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("wad"))
+            .unwrap_or(false);
+        if !is_wad {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        let modified_epoch_secs = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs());
+        out.insert(
+            file_name.clone(),
+            WadMetadataEntry {
+                file_name,
+                byte_len: meta.len(),
+                modified_epoch_secs,
+            },
+        );
+    }
+}
+
+/// Inspects an installed client directory read-only, hashing the executable and optional
+/// `PatchInfo/LatestFileList.bin`, scanning PE hook signatures via `client_preflight::scan_file`,
+/// and recording `.wad` archive metadata (size/mtime) without hashing archive contents.
+pub fn inspect_install_directory(
+    install_root: &Path,
+    exe_rel_path: Option<&str>,
+) -> Result<InstallBuildSnapshot, String> {
+    if !install_root.is_dir() {
+        return Err(format!(
+            "install_root does not exist or is not a directory: {}",
+            install_root.display()
+        ));
+    }
+    let rel_str = exe_rel_path.unwrap_or(DEFAULT_W101_EXE_REL_PATH);
+    let rel_path = validate_relative_subpath(rel_str)?;
+    let exe_path = install_root.join(rel_path);
+
+    let exe_meta = fs::metadata(&exe_path)
+        .map_err(|e| format!("executable unavailable at '{}': {e}", exe_path.display()))?;
+    if !exe_meta.is_file() {
+        return Err(format!(
+            "executable path is not a file: {}",
+            exe_path.display()
+        ));
+    }
+    if exe_meta.len() > MAX_EXE_BYTES {
+        return Err("executable exceeds MAX_EXE_BYTES budget".to_string());
+    }
+    let exe_bytes = fs::read(&exe_path)
+        .map_err(|e| format!("failed to read executable '{}': {e}", exe_path.display()))?;
+    let exe_sha256 = sha256_hex(&exe_bytes);
+
+    let (pe_valid, signature_scan_ok, signature_scan_reason) =
+        match client_preflight::scan_file(&exe_path) {
+            Ok(scan) => (true, scan.ok, scan.reason.to_string()),
+            Err(pe_err) => (false, false, pe_err),
+        };
+
+    let lfl_path = install_root.join(DEFAULT_LATEST_FILE_LIST_REL_PATH);
+    let latest_file_list_sha256 = if lfl_path.is_file() {
+        let meta = fs::metadata(&lfl_path)
+            .map_err(|e| format!("LatestFileList.bin metadata failed: {e}"))?;
+        if meta.len() > MAX_LATEST_FILE_LIST_BYTES {
+            return Err("LatestFileList.bin exceeds MAX_LATEST_FILE_LIST_BYTES budget".to_string());
+        }
+        let bytes =
+            fs::read(&lfl_path).map_err(|e| format!("LatestFileList.bin read failed: {e}"))?;
+        Some(sha256_hex(&bytes))
+    } else {
+        None
+    };
+
+    let mut wad_map = BTreeMap::new();
+    collect_wad_metadata(&install_root.join("Data").join("GameData"), &mut wad_map);
+    collect_wad_metadata(install_root, &mut wad_map);
+    let wad_metadata: Vec<WadMetadataEntry> = wad_map.into_values().collect();
+
+    Ok(InstallBuildSnapshot {
+        install_root: install_root.to_string_lossy().into_owned(),
+        exe_relative_path: rel_str.to_string(),
+        exe_sha256,
+        exe_byte_len: exe_meta.len(),
+        latest_file_list_sha256,
+        wad_metadata,
+        signature_scan_ok,
+        signature_scan_reason,
+        pe_valid,
+    })
+}
+
+/// Classifies an [`InstallBuildSnapshot`] into Tier 0–3 relative to `reviewed_exe_sha256`
+/// and an optional prior baseline snapshot (for WAD/file-list delta attribution).
+pub fn classify_build_drift(
+    observed: InstallBuildSnapshot,
+    reviewed_exe_sha256: &str,
+    baseline: Option<&InstallBuildSnapshot>,
+) -> Result<BuildDriftClassification, String> {
+    let reviewed = reviewed_exe_sha256.trim();
+    if reviewed.is_empty() {
+        return Err("reviewed_exe_sha256 must not be empty".to_string());
+    }
+
+    let exe_changed = !observed.exe_sha256.eq_ignore_ascii_case(reviewed);
+    let latest_file_list_changed =
+        baseline.map(|base| base.latest_file_list_sha256 != observed.latest_file_list_sha256);
+
+    let mut wad_changes = Vec::new();
+    if let Some(base) = baseline {
+        let base_map: BTreeMap<&str, &WadMetadataEntry> = base
+            .wad_metadata
+            .iter()
+            .map(|w| (w.file_name.as_str(), w))
+            .collect();
+        let obs_map: BTreeMap<&str, &WadMetadataEntry> = observed
+            .wad_metadata
+            .iter()
+            .map(|w| (w.file_name.as_str(), w))
+            .collect();
+        for (name, obs_w) in &obs_map {
+            match base_map.get(name) {
+                None => wad_changes.push(format!("added:{name}")),
+                Some(base_w) if *base_w != *obs_w => wad_changes.push(format!("changed:{name}")),
+                Some(_) => {}
+            }
+        }
+        for name in base_map.keys() {
+            if !obs_map.contains_key(name) {
+                wad_changes.push(format!("removed:{name}"));
+            }
+        }
+    }
+
+    let tier = if !observed.pe_valid {
+        PatchTier::Tier3MajorStructuralChange
+    } else if !exe_changed {
+        PatchTier::Tier0AssetOrUnchanged
+    } else if observed.signature_scan_ok {
+        PatchTier::Tier1ExeRebuiltSignaturesMatch
+    } else {
+        PatchTier::Tier2SignatureOrLayoutDrift
+    };
+
+    let summary = match tier {
+        PatchTier::Tier0AssetOrUnchanged => {
+            if wad_changes.is_empty() && latest_file_list_changed != Some(true) {
+                format!(
+                    "Tier 0: executable SHA-256 ({}) matches reviewed build with no asset drift.",
+                    &observed.exe_sha256[..12.min(observed.exe_sha256.len())]
+                )
+            } else {
+                format!(
+                    "Tier 0: executable SHA-256 matches reviewed build; asset-only drift ({} WAD metadata change(s)).",
+                    wad_changes.len()
+                )
+            }
+        }
+        PatchTier::Tier1ExeRebuiltSignaturesMatch => format!(
+            "Tier 1: executable SHA-256 changed ({} != {}) but PE hook signatures still match; candidate for Gate-1 review (not auto-promoted).",
+            &observed.exe_sha256[..12.min(observed.exe_sha256.len())],
+            &reviewed[..12.min(reviewed.len())]
+        ),
+        PatchTier::Tier2SignatureOrLayoutDrift => format!(
+            "Tier 2: executable SHA-256 changed and PE hook pre-screen failed ({}); degrade hooks to NeedsRecheck until layout diff & review pass.",
+            observed.signature_scan_reason
+        ),
+        PatchTier::Tier3MajorStructuralChange => format!(
+            "Tier 3: executable failed PE structural validation ({}); halt client-side hooks and fall back to UI-only mode.",
+            observed.signature_scan_reason
+        ),
+    };
+
+    Ok(BuildDriftClassification {
+        tier,
+        reviewed_exe_sha256: reviewed.to_string(),
+        observed,
+        exe_changed,
+        latest_file_list_changed,
+        wad_changes,
+        summary,
+        source_tag: BUILD_DRIFT_SOURCE_TAG.to_string(),
+    })
+}
+
+/// Appends one source-tagged build-drift record into [`ReplayIndexStore`] (`episodes` table)
+/// using [`EpisodeProvenanceHeader`], returning the stored header for receipts.
+pub fn record_build_drift_entry(
+    index: &ReplayIndexStore,
+    workspace_slug: &str,
+    classification: &BuildDriftClassification,
+    now_ms: u64,
+) -> Result<EpisodeProvenanceHeader, String> {
+    if workspace_slug.trim().is_empty() {
+        return Err("workspace_slug must not be empty".to_string());
+    }
+    let short_sha: String = classification
+        .observed
+        .exe_sha256
+        .chars()
+        .take(12)
+        .collect();
+    let episode_id = format!("build-drift-{short_sha}-{now_ms}");
+    let outcome = match classification.tier {
+        PatchTier::Tier0AssetOrUnchanged => EpisodeOutcome::Success,
+        PatchTier::Tier1ExeRebuiltSignaturesMatch
+        | PatchTier::Tier2SignatureOrLayoutDrift
+        | PatchTier::Tier3MajorStructuralChange => EpisodeOutcome::Snag,
+    };
+    let header = EpisodeProvenanceHeader {
+        episode_id,
+        pack_version: classification.source_tag.clone(),
+        game_build: classification.observed.exe_sha256.clone(),
+        lighting_regime: classification.tier.as_str().to_string(),
+        p99_latency_ms: 0.0,
+        outcome,
+        bytes: classification.observed.exe_byte_len,
+        last_accessed_ms: now_ms,
+        pinned_golden: false,
+    };
+    let tag = format!(
+        "{}|tier={}|exe_changed={}|sig_ok={}|reason={}",
+        classification.source_tag,
+        classification.tier.as_str(),
+        classification.exe_changed,
+        classification.observed.signature_scan_ok,
+        classification.observed.signature_scan_reason,
+    );
+    index.upsert_episode(workspace_slug, &header, Some(&tag))?;
+    Ok(header)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client_preflight::{ROOT_ENTRY, ROOT_PATTERN, SCRATCH_PATTERN, SCRATCH_SIZE};
+
+    fn synthetic_pe(code: &[u8]) -> Vec<u8> {
+        let mut data = vec![0u8; 0x58 + 40 + code.len()];
+        data[..2].copy_from_slice(b"MZ");
+        data[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+        data[0x40..0x44].copy_from_slice(b"PE\0\0");
+        data[0x46..0x48].copy_from_slice(&1u16.to_le_bytes());
+        let table = 0x58;
+        data[table..table + 5].copy_from_slice(b".text");
+        data[table + 8..table + 12].copy_from_slice(&(code.len() as u32).to_le_bytes());
+        data[table + 12..table + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+        data[table + 16..table + 20].copy_from_slice(&(code.len() as u32).to_le_bytes());
+        data[table + 20..table + 24].copy_from_slice(&((table + 40) as u32).to_le_bytes());
+        data[table + 36..table + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+        data[table + 40..].copy_from_slice(code);
+        data
+    }
+
+    fn pe_with_matching_signatures(extra_tail_byte: u8) -> Vec<u8> {
+        let mut code = vec![0x90u8; SCRATCH_SIZE + 256];
+        code[16..16 + ROOT_PATTERN.len()].copy_from_slice(ROOT_PATTERN);
+        code[16..16 + ROOT_ENTRY.len()].copy_from_slice(ROOT_ENTRY);
+        code[128..128 + SCRATCH_PATTERN.len()].copy_from_slice(SCRATCH_PATTERN);
+        code.push(extra_tail_byte);
+        synthetic_pe(&code)
+    }
+
+    fn create_synthetic_install(root: &Path, exe_bytes: &[u8], wad_bytes: &[u8], lfl_bytes: &[u8]) {
+        fs::create_dir_all(root.join("Bin")).expect("mkdir Bin");
+        fs::create_dir_all(root.join("PatchInfo")).expect("mkdir PatchInfo");
+        fs::create_dir_all(root.join("Data").join("GameData")).expect("mkdir GameData");
+        fs::write(root.join(DEFAULT_W101_EXE_REL_PATH), exe_bytes).expect("write exe");
+        fs::write(root.join(DEFAULT_LATEST_FILE_LIST_REL_PATH), lfl_bytes).expect("write lfl");
+        fs::write(
+            root.join("Data").join("GameData").join("Root.wad"),
+            wad_bytes,
+        )
+        .expect("write wad");
+    }
+
+    #[test]
+    fn synthetic_install_classifies_tier0_wad_only_tier1_exe_sig_match_tier2_sig_mismatch_and_tier3_corrupt(
+    ) {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let install = tmp.path().join("w101");
+
+        // Baseline reviewed build (matching hook signatures).
+        let base_exe = pe_with_matching_signatures(0x90);
+        create_synthetic_install(&install, &base_exe, b"wad-v1", b"filelist-v1");
+        let baseline = inspect_install_directory(&install, None).expect("baseline inspect");
+        assert!(baseline.pe_valid);
+        assert!(baseline.signature_scan_ok);
+        assert_eq!(baseline.wad_metadata.len(), 1);
+        assert_eq!(baseline.wad_metadata[0].file_name, "Root.wad");
+        let reviewed_hash = baseline.exe_sha256.clone();
+
+        // 1. WAD-only + LatestFileList change -> Tier 0!
+        fs::write(
+            install.join("Data").join("GameData").join("Root.wad"),
+            b"wad-v2-larger-patch",
+        )
+        .expect("update wad");
+        fs::write(
+            install.join(DEFAULT_LATEST_FILE_LIST_REL_PATH),
+            b"filelist-v2",
+        )
+        .expect("update lfl");
+        let snap_t0 = inspect_install_directory(&install, None).expect("t0 inspect");
+        let cls_t0 =
+            classify_build_drift(snap_t0, &reviewed_hash, Some(&baseline)).expect("t0 classify");
+        assert_eq!(cls_t0.tier, PatchTier::Tier0AssetOrUnchanged);
+        assert!(!cls_t0.exe_changed);
+        assert_eq!(cls_t0.latest_file_list_changed, Some(true));
+        assert_eq!(cls_t0.wad_changes, vec!["changed:Root.wad"]);
+
+        // 2. Rebuilt executable (new hash) with unchanged hook signatures -> Tier 1!
+        let rebuilt_exe = pe_with_matching_signatures(0xCC);
+        fs::write(install.join(DEFAULT_W101_EXE_REL_PATH), &rebuilt_exe).expect("write t1 exe");
+        let snap_t1 = inspect_install_directory(&install, None).expect("t1 inspect");
+        assert_ne!(snap_t1.exe_sha256, reviewed_hash);
+        let cls_t1 =
+            classify_build_drift(snap_t1, &reviewed_hash, Some(&baseline)).expect("t1 classify");
+        assert_eq!(cls_t1.tier, PatchTier::Tier1ExeRebuiltSignaturesMatch);
+        assert!(cls_t1.exe_changed);
+        assert!(cls_t1.observed.signature_scan_ok);
+
+        // 3. Rebuilt executable whose hook signatures fail -> Tier 2!
+        let broken_sig_exe = synthetic_pe(&vec![0x90u8; 256]);
+        fs::write(install.join(DEFAULT_W101_EXE_REL_PATH), &broken_sig_exe).expect("write t2 exe");
+        let snap_t2 = inspect_install_directory(&install, None).expect("t2 inspect");
+        let cls_t2 =
+            classify_build_drift(snap_t2, &reviewed_hash, Some(&baseline)).expect("t2 classify");
+        assert_eq!(cls_t2.tier, PatchTier::Tier2SignatureOrLayoutDrift);
+        assert!(cls_t2.exe_changed);
+        assert!(!cls_t2.observed.signature_scan_ok);
+
+        // 4. Non-PE / corrupt executable -> Tier 3!
+        fs::write(install.join(DEFAULT_W101_EXE_REL_PATH), b"not-a-pe-binary")
+            .expect("write t3 exe");
+        let snap_t3 = inspect_install_directory(&install, None).expect("t3 inspect");
+        let cls_t3 =
+            classify_build_drift(snap_t3, &reviewed_hash, Some(&baseline)).expect("t3 classify");
+        assert_eq!(cls_t3.tier, PatchTier::Tier3MajorStructuralChange);
+
+        // 5. Drift ledger recording into ReplayIndexStore persists source-tagged entries.
+        let db_path = tmp.path().join("drift_index.sqlite");
+        let store = ReplayIndexStore::open(&db_path).expect("open sqlite");
+        let header = record_build_drift_entry(&store, "w101", &cls_t2, 1_764_735_000_000)
+            .expect("record drift");
+        assert!(header.episode_id.starts_with("build-drift-"));
+        let rows = store
+            .query_by_workspace_and_hypothesis("w101", None)
+            .expect("query");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].episode_id, header.episode_id);
+        assert!(rows[0]
+            .ach_hypothesis
+            .as_deref()
+            .unwrap_or("")
+            .contains("client_build_detector_v1|tier=tier2_signature_or_layout_drift"));
+    }
+
+    #[test]
+    fn path_traversal_and_blank_reviewed_hash_fail_closed() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        assert!(inspect_install_directory(tmp.path(), Some("../escape.exe")).is_err());
+        assert!(inspect_install_directory(&tmp.path().join("missing"), None).is_err());
+
+        let base_exe = pe_with_matching_signatures(0x90);
+        create_synthetic_install(tmp.path(), &base_exe, b"wad", b"lfl");
+        let snap = inspect_install_directory(tmp.path(), None).expect("snap");
+        assert!(classify_build_drift(snap, "   ", None).is_err());
+    }
+}

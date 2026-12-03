@@ -14,6 +14,7 @@ pub mod calibration;
 pub mod cli_dispatcher;
 #[cfg(feature = "w101-builtin")]
 pub mod cli_session;
+pub mod client_build;
 pub mod client_memory;
 pub mod client_preflight;
 pub mod client_probe;
