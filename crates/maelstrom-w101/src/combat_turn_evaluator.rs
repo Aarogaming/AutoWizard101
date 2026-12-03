@@ -1428,6 +1428,8 @@ impl CombatTurnEvaluator {
             if vital.is_self || vital.provenance.missing {
                 continue;
             }
+            // Policy thresholds, not measured game facts: chosen for the Beacon Watch escort test
+            // scenarios; unvalidated against W101 combat.
             let is_urgent = vital.hp_ratio() <= 0.30 || vital.incoming_pressure >= 0.50;
             for ally in &mut patched_allies {
                 if ally.name == vital.actor_id {
@@ -1453,6 +1455,8 @@ impl CombatTurnEvaluator {
         );
 
         // 3. Mitigation expiry urgency: boost ShieldSelf when a player ward expires within 1 turn.
+        //    This only raises shield options already generated above; a healthy player (hp >= 85%,
+        //    threat < 6) gets no ShieldSelf option, so an expiring ward does not surface one.
         let ward_expiring = ctx.mitigation_expiries.iter().any(|m| {
             !m.provenance.missing
                 && m.remaining_turns <= 1
@@ -1544,11 +1548,23 @@ impl CombatTurnEvaluator {
                     CombatDecision::Pass { .. } => None,
                 }
             };
-            options.sort_by(|a, b| match (lookup_margin(a), lookup_margin(b)) {
-                (Some(ma), Some(mb)) => mb.total_cmp(&ma).then_with(|| b.compare_rank(a)),
-                (Some(_), None) => core::cmp::Ordering::Less,
-                (None, Some(_)) => core::cmp::Ordering::Greater,
-                (None, None) => b.compare_rank(a),
+            // Survival tier first: a forecast covering only some options must not lift, say, a
+            // negative-margin strike above an unforecast urgent ally heal.
+            let tier = |o: &ScoredCombatOption| match o.survival_priority {
+                SurvivalPriority::ImmediateVictory => 3u8,
+                SurvivalPriority::ImmediateHeal(_) => 2,
+                SurvivalPriority::Ordinary => 1,
+                SurvivalPriority::DeferredSetup => 0,
+            };
+            options.sort_by(|a, b| {
+                tier(b)
+                    .cmp(&tier(a))
+                    .then_with(|| match (lookup_margin(a), lookup_margin(b)) {
+                        (Some(ma), Some(mb)) => mb.total_cmp(&ma).then_with(|| b.compare_rank(a)),
+                        (Some(_), None) => core::cmp::Ordering::Less,
+                        (None, Some(_)) => core::cmp::Ordering::Greater,
+                        (None, None) => b.compare_rank(a),
+                    })
             });
         } else {
             options.sort_by(|a, b| b.compare_rank(a));
@@ -2929,5 +2945,96 @@ mod encounter_triage_tests {
                 },
             )
             .is_err());
+    }
+
+    /// Grounding pass on f340acb5: a forecast covering only the strike must not outrank the
+    /// urgent ally heal, and an expiring player ward boosts the shield (rule 2 had no test).
+    #[test]
+    fn partial_forecasts_do_not_override_survival_and_expiring_ward_boosts_shield() {
+        let eval = CombatTurnEvaluator::new(MagicSchool::Storm, 1.0);
+        let pips = CombatPips::new(4, 2, 0);
+        let hand = sample_hand();
+        let (player, enemies, allies) = sample_combatants();
+        let vitals = [PartyVitalEntry {
+            actor_id: String::from("ally-escort"),
+            is_self: false,
+            hp: 180,
+            max_hp: 1000,
+            incoming_pressure: 0.75,
+            provenance: FieldProvenance::observed("beacon-adapter", 0, 1.0),
+        }];
+        let mut dists = BTreeMap::new();
+        dists.insert(
+            (1, 4),
+            OutcomeDistribution {
+                horizon_turns: 3,
+                win_prob: 0.05,
+                loss_prob: 0.60,
+                ongoing_prob: 0.35,
+                unknown_prob: 0.0,
+                ruleset_id: String::from("partial"),
+                opponent_assumptions: Vec::new(),
+            },
+        );
+        let ranked = eval
+            .evaluate_encounter_options(
+                Some(&pips),
+                &hand,
+                &player,
+                &enemies,
+                &allies,
+                &[2],
+                &EncounterTriageContext {
+                    ordered_interrupts: &[],
+                    mitigation_expiries: &[],
+                    party_vitals: &vitals,
+                    outcome_distributions: &dists,
+                },
+            )
+            .expect("ranked");
+        assert!(
+            matches!(
+                &ranked[0].decision,
+                CombatDecision::PlayCard { spell_name, target_index: 1, .. } if spell_name == "Mend"
+            ),
+            "urgent heal must stay first: {:?}",
+            ranked[0].decision
+        );
+
+        // The boost only raises a ShieldSelf option that is already generated; a healthy player
+        // (hp >= 85%, low threat) gets no shield option at all, so use a wounded player here.
+        let mut wounded = player.clone();
+        wounded.current_health = 600.0;
+        let empty = BTreeMap::new();
+        let ward_score = |expiries: &[MitigationExpiry]| {
+            eval.evaluate_encounter_options(
+                Some(&pips),
+                &hand,
+                &wounded,
+                &enemies,
+                &allies,
+                &[2],
+                &EncounterTriageContext {
+                    ordered_interrupts: &[],
+                    mitigation_expiries: expiries,
+                    party_vitals: &[],
+                    outcome_distributions: &empty,
+                },
+            )
+            .expect("ward eval")
+            .into_iter()
+            .find(|o| matches!(&o.decision, CombatDecision::PlayCard { spell_name, .. } if spell_name == "Pilot Ward"))
+            .map(|o| o.score)
+        };
+        let expiring = [MitigationExpiry {
+            subject_id: String::from("wizard-self"),
+            label: String::from("ward"),
+            remaining_turns: 1,
+            absorption_pct: 0.5,
+            provenance: FieldProvenance::observed("beacon-adapter", 0, 1.0),
+        }];
+        let base = ward_score(&[]).expect("ward option present");
+        let boosted = ward_score(&expiring).expect("ward option present");
+        assert!(boosted > base, "base {base}, boosted {boosted}");
     }
 }
