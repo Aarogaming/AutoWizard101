@@ -219,9 +219,6 @@ cancellation reaches the submitted operation; connect and disconnect wait for it
 `running` and `lastError`. Tested offline at the runner level; starting it on a connected host has not
 been tried.
 
-## Pending sections
-
-Logic traces of the resident host, the C# application entry and the data service.
 
 ## E-014 — Onboard attach could pass without checking identity
 
@@ -234,3 +231,51 @@ in `verify_target_identity`, `preflight-window` and attach with a resolved windo
 - Fixed: all three are now hard blocks. Offline tests with a mock process probe; platform tests passed.
 - Open: `AdapterManifest::pin_build_fingerprint` in `maelstrom-core` still produces a 16-hex pin and
   `pin_manifest_from_executable` overwrites it with the full digest (the core file had uncommitted changes).
+
+## E-015 — Logic trace: resident Rust host
+
+Path: `--serve-pipe` / `--run-host` → `serve_resident_named_pipe_loop` or `run_bounded_tick` →
+`RustJobDeckHost::handle_command` → actuator.
+
+| ID | Finding | Status |
+|---|---|---|
+| E-015a | `actuate-relative-look`, and `steer-relative-look` through it, did not read the Escape or takeover latches. | fixed in `b70cce3a` |
+| E-015b | Live `actuate-manifest-action` and `leaf-execute-sequence` required only that the manifest pin was not `auto`; the target process was never compared with it. Live relative look read no manifest. | fixed in `b70cce3a`: all three check the target process against the pack's pin at dispatch, then read the latches again; live relative look now needs a workspace. A plain-label pin carries no digest, so it checks only that the process can be sampled |
+| E-015c | The multi-view agreement in `run_bounded_tick` labels both of its views `frame_live` and derives both from the same tick, so agreement says nothing independent. Stage timings are the constant 500 µs, not measurements. Nothing was found that gates dispatch on either. | open |
+| E-015d | Operation IDs `step-N` and `tick-N` restart at 1 with each host process and append to the earlier journal of the same ID. | open |
+
+Tested offline with an unsampleable window and set latches; no live dispatch was run.
+
+## E-016 — Logic trace: C# application entry and job deck
+
+Path: `Program.Main` → CLI, harness router or home form → `JobDeckHost` (pipe or in-process) →
+scheduler.
+
+| ID | Finding | Status |
+|---|---|---|
+| E-016a | The deck `actuate` command is handled before the shared gates. Live actuation ignored an explicit pause or stop and the read-only combat watch. | fixed in `d11192a9`; a queued or running actuation also stops dispatching once halted |
+| E-016b | `step` and `start` cleared the pause and stop latches before checking for a replayed request ID. | fixed in `38dcc82f` |
+| E-016c | `account-schedule` is reachable only over the deck pipe: no sender was found in non-test source (E-004). | open, wiring gap |
+| E-016d | Live `actuate` has a bound transport only when the host was launched with `--live-input`, and that transport sends keys but no mouse input. | noted |
+
+85 related .NET tests passed. No live actuation was run.
+
+## E-017 — Logic trace: data service
+
+Paths: `data-ingest-adapter-snapshot` / runner `publish_tick` → `MaelstromDataServer` → topic
+subscribers; C# `JobDeckHost` → Rust bridge → `data-service`.
+
+| ID | Finding | Status |
+|---|---|---|
+| E-017a | `ResourcesDomainState` defaults to health 1.0, mana 1.0, school Fire, level 1, and `publish_tick` leaves a gauge at its previous value when unread. A subscriber reading those fields sees values nobody observed; only `observed_vitals` says unknown. | open: `data_service.rs` is in `maelstrom-core`, which had uncommitted changes |
+| E-017b | `LoopbackBroadcastServer` is bound only by tests, and the runner's data server has no other outside reader found. | open, wiring gap against the owner's broadcast goal |
+| E-017c | The resident observation endpoint receives Context updates only: no resources, actions or governance. | open, same goal |
+| E-017d | The C# deck does feed its Rust bridge from UI tree snapshots; its facts are labelled `offline-rust-runtime`. | noted |
+
+Read from source; no test was added for this trace.
+
+## Remaining
+
+The three traces named earlier are done as source reviews of their command and dispatch paths. Not
+traced command by command: the other resident host and deck commands. Open items above are unfixed.
+
