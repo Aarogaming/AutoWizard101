@@ -3189,8 +3189,8 @@ impl RustJobDeckHost {
                                     && ctx_id.target_pid == res_id.target_pid
                                     && ctx_id.target_hwnd == res_id.target_hwnd
                             }
-                            (_, None) => true,
-                            (None, Some(_)) => false,
+                            // Readings nobody attributed to a window belong to no target.
+                            _ => false,
                         };
                         let (health_ratio, mana_ratio) = if vitals_match_target {
                             (
@@ -9330,8 +9330,20 @@ mod tests {
         let mut host =
             RustJobDeckHost::open(tmp.path(), Some(repo_games), None, 40_000).expect("host");
         // Seed observed vitals in resident Resources (required non-null by FetchQuestPlanner).
-        host.data_server
-            .publish_observed_vitals(Some(0.95), Some(0.88), None);
+        host.data_server.publish_observed_vitals_with_identity(
+            Some(maelstrom_core::data_service::ObservationIdentity {
+                observation_id: "vitals-4242".to_string(),
+                game_id: "w101".to_string(),
+                provider_id: "test-sensors".to_string(),
+                provider_present: true,
+                target_pid: Some(4242),
+                target_hwnd: Some(9999),
+                captured_ms: 4_999,
+            }),
+            Some(0.95),
+            Some(0.88),
+            None,
+        );
         let mut ts = 40_001u64;
         let mut call = |req: serde_json::Value| -> serde_json::Value {
             let out = host.handle_command(&req.to_string(), ts);
@@ -9586,8 +9598,20 @@ mod tests {
             .join("games");
         let mut host =
             RustJobDeckHost::open(tmp.path(), Some(repo_games), None, 41_000).expect("host");
-        host.data_server
-            .publish_observed_vitals(Some(0.92), Some(0.84), None);
+        host.data_server.publish_observed_vitals_with_identity(
+            Some(maelstrom_core::data_service::ObservationIdentity {
+                observation_id: "vitals-4242".to_string(),
+                game_id: "w101".to_string(),
+                provider_id: "test-sensors".to_string(),
+                provider_present: true,
+                target_pid: Some(4242),
+                target_hwnd: Some(9999),
+                captured_ms: 1_795_762_289_000,
+            }),
+            Some(0.92),
+            Some(0.84),
+            None,
+        );
         let mut ts = 41_001u64;
         let mut call = |req: serde_json::Value| -> serde_json::Value {
             let out = host.handle_command(&req.to_string(), ts);

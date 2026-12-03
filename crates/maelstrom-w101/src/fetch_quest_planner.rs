@@ -922,7 +922,10 @@ impl FetchQuestPlanner {
             && !current_stage.is_empty()
             && !current_stage.eq_ignore_ascii_case(baseline_stage);
 
-        if obs.quest_completed || objective_changed || stage_advanced {
+        // A completion flag is a claim like any other: it must name this quest and be fresh.
+        let completed = identity_matches && objective_fresh && obs.quest_completed;
+
+        if completed || objective_changed || stage_advanced {
             self.phase = FetchQuestPhase::Completed;
             return FetchQuestStepDecision::Completed(self.build_completion_receipt(
                 if obs.quest_completed {
@@ -1337,6 +1340,26 @@ mod tests {
                 phase: FetchQuestPhase::VerifyJournalAdvance,
                 ..
             }
+        ));
+
+        // A completion flag with no quest title, or on a stale reading, proves nothing.
+        for (title, observed_ms) in [(None, 2_000), (Some("The Lore of Magic"), 0)] {
+            let mut p = advance_to_verify();
+            let mut claim = base_obs(2_000);
+            claim.quest_title = title.map(str::to_string);
+            claim.objective_observed_ms = observed_ms;
+            claim.quest_completed = true;
+            assert!(matches!(
+                p.step(&claim),
+                FetchQuestStepDecision::AwaitVerification { .. }
+            ));
+        }
+        let mut p_done = advance_to_verify();
+        let mut done = base_obs(2_000);
+        done.quest_completed = true;
+        assert!(matches!(
+            p_done.step(&done),
+            FetchQuestStepDecision::Completed(_)
         ));
 
         // 5. Positive control: matching quest title (case-insensitive) + fresh changed objective completes.
