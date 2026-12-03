@@ -4,12 +4,11 @@
 //! 1. Window Snap & Hold:
 //!    - Actively tracks the target client window (`WizardGraphicalClient.exe`).
 //!    - Enforces focus lock during active automation, preventing uncommanded focus loss from interrupting navigation.
-//! 2. Inverted Safety Policy:
-//!    - In Wizard101, an abrupt dead-stop in open roam is a critical hazard: roaming mobs will intercept the idle player,
-//!      or combat planning timers will expire causing round forfeiture.
-//!    - Rather than an immediate dead-drop abort, when an unexpected interruption or navigation timeout occurs,
-//!      the inverted safety manager executes a bounded evasive retreat maneuver (e.g. stepping back out of mob paths)
-//!      before safely halting and releasing all keys.
+//! 2. Safety policy on persistent focus loss:
+//!    - Default is `ImmediateSafeStop`: halt and release all keys (owner decision 2026-12-02).
+//!    - `HazardEvasiveRetreat` (a bounded backwards key pulse before halting) remains only as an
+//!      explicit opt-in. Its premise, that standing still in open roam invites mob aggro, is
+//!      unmeasured, and no evidence shows W101 moves on a posted key while unfocused.
 //! 3. Graceful User Takeover:
 //!    - If sustained user interaction is detected (e.g. mouse moved away or manual alt-tab for > threshold), the
 //!      supervisor yields ownership immediately without fighting the user, entering a gentle paused state.
@@ -332,10 +331,10 @@ impl Default for FocusSupervisorConfig {
             focus_lock_enabled: true,
             snap_grace_ms: 750.0,
             user_takeover_threshold_ms: 400.0,
-            inverted_safety: InvertedSafetyPolicy::HazardEvasiveRetreat {
-                retreat_key_code: 0x53, // 'S' key (backward movement)
-                retreat_duration_ms: 350.0,
-            },
+            // Owner decision 2026-12-02: no backwards step on focus loss; stop and release all
+            // keys. The only planned backwards move is stepping off the world gate after
+            // arriving from the house, which belongs to the travel routine, not focus handling.
+            inverted_safety: InvertedSafetyPolicy::ImmediateSafeStop,
             session_budget_ms: None,
             runaway_cycle_threshold: 20,
         }
@@ -645,6 +644,27 @@ mod tests {
         assert!(out.may_actuate);
         assert!(!out.should_release_all);
         assert_eq!(out.evasive_action, None);
+    }
+
+    /// Owner decision 2026-12-02: by default, focus loss past the grace window stops and
+    /// releases everything; it never emits a backwards key pulse.
+    #[test]
+    fn default_policy_stops_without_a_retreat_key_on_persistent_focus_loss() {
+        let controller = MockFocusController::new(0x1001);
+        let mut supervisor = DispatchSupervisor::new(OperatingMode::Normal);
+        supervisor.start(100.0);
+        let mut focus_sup = FocusSupervisor::new(0x1001, FocusSupervisorConfig::default(), 100.0);
+        controller.set_foreground(0x9999);
+        controller.set_snap_success(false);
+
+        let holding = focus_sup.step(150.0, false, true, &controller, &mut supervisor);
+        assert_eq!(holding.state, FocusState::SnapHolding);
+        let out = focus_sup.step(2_000.0, false, true, &controller, &mut supervisor);
+        assert_eq!(out.state, FocusState::SafeHalt);
+        assert_eq!(out.evasive_action, None);
+        assert!(out.should_release_all);
+        assert!(!out.may_actuate);
+        assert_eq!(focus_sup.evasive_retreats_count(), 0);
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //!    - Network manipulation (packet crafting/injection/interception) is EXCLUDED.
 //!    - Installed on-disk game files remain strictly READ-ONLY.
 //! 2. Inverted Safety & Focus Snap-and-Hold:
-//!    - Enforces window focus lock; if focus is lost in open roam, executes bounded hazard evasive retreat before halting.
+//!    - Enforces window focus lock; if focus stays lost past the grace window, halts and releases all keys.
 //!    - Yields immediately upon sustained user takeover.
 
 use std::env;
@@ -60,7 +60,7 @@ OPTIONS:
     --repl                     Launch interactive CLI command/card REPL (supported offline and live).
     --combat-farm              Register and start the CombatFarmingLoop subsystem immediately.
     --focus-lock <BOOL>        Enable or disable active window focus snap-and-hold (default: true).
-    --inverted-safety <BOOL>   Enable or disable hazard evasive retreat on focus loss (default: true).
+    --inverted-safety <BOOL>   Opt in to a backwards key pulse before halting on focus loss (default: false).
     --overlay <BOOL>           Enable secondary Wizard101 Deckbook HUD overlay (default: true).
     --status                   Display platform capabilities and W101 client exception authorization status.
     --preflight <EXE>          Read-only PE/hash pre-screen; fails closed on patch mismatch. Optional --expect-hash <SHA256>.
@@ -1066,7 +1066,7 @@ fn run_legacy_w101_cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
     let mut ticks: Option<usize> = None;
     let mut tick_ms: u64 = 50;
     let mut focus_lock = true;
-    let mut inverted_safety = true;
+    let mut inverted_safety = false;
     let mut overlay_enabled = true;
 
     let mut i = 0;
@@ -1124,7 +1124,7 @@ fn run_legacy_w101_cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
                 if i >= args.len() {
                     return Err("Missing argument for --inverted-safety".into());
                 }
-                inverted_safety = args[i].parse().unwrap_or(true);
+                inverted_safety = args[i].parse().unwrap_or(false);
             }
             "--overlay" => {
                 i += 1;

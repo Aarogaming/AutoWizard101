@@ -15,9 +15,11 @@ pub const MAX_FRAME_BYTES: usize = 262_144;
 pub fn canonicalize_pipe_root_key(data_root: &Path) -> String {
     use std::path::{Component, PathBuf};
 
-    let base = std::fs::canonicalize(data_root)
-        .or_else(|_| std::path::absolute(data_root))
-        .unwrap_or_else(|_| data_root.to_path_buf());
+    // `std::path::absolute` is `GetFullPathNameW` on Windows, which is what .NET's
+    // `Path.GetFullPath` calls. `fs::canonicalize` must not be used: it resolves junctions,
+    // `subst` drives and mapped drives (to an extended UNC path), which .NET does not, so the
+    // two hosts would derive different pipe names for the same data root.
+    let base = std::path::absolute(data_root).unwrap_or_else(|_| data_root.to_path_buf());
     let mut normalized = PathBuf::new();
     for comp in base.components() {
         match comp {
@@ -42,7 +44,17 @@ pub fn canonicalize_pipe_root_key(data_root: &Path) -> String {
         }
         s.pop();
     }
-    s.to_ascii_uppercase()
+    // .NET `ToUpperInvariant` is a simple 1:1 case map; keep characters whose full Unicode
+    // uppercase expands (e.g. `ß` -> `SS`) unchanged, as .NET does.
+    s.chars()
+        .map(|c| {
+            let mut up = c.to_uppercase();
+            match (up.next(), up.next()) {
+                (Some(u), None) => u,
+                _ => c,
+            }
+        })
+        .collect()
 }
 
 /// Computes the deterministic `JobDeckWire` pipe name for `data_root`:
@@ -1212,6 +1224,8 @@ impl RustJobDeckHost {
                 })
                 .to_string()
             }
+            // Owner decision 2026-12-02: this explicit command may clear the Escape hard-stop and
+            // human takeover; nothing else may clear them automatically. Refused under `stopped`.
             "ll-hook-reset" => {
                 if self.stopped {
                     return serde_json::json!({ "ok": false, "error": "stopped-latch-active" })
@@ -5533,6 +5547,39 @@ mod tests {
         assert_eq!(a, b);
         assert_eq!(b, c);
         assert_eq!(canonicalize_pipe_root_key(Path::new(r"C:\")), r"C:\");
+    }
+
+    /// .NET `GetFullPath` neither resolves links nor folds case beyond a 1:1 map, so the pipe
+    /// key must not either (grounding 5b1afeb2).
+    #[test]
+    fn pipe_root_key_keeps_links_unresolved_and_uppercases_like_dotnet() {
+        assert_eq!(
+            canonicalize_pipe_root_key(Path::new(r"C:\Maelstrom\café")),
+            r"C:\MAELSTROM\CAFÉ"
+        );
+        assert_eq!(
+            canonicalize_pipe_root_key(Path::new(r"C:\Maelstrom\straße")),
+            r"C:\MAELSTROM\STRAßE"
+        );
+
+        #[cfg(windows)]
+        {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let target = tmp.path().join("target");
+            std::fs::create_dir_all(&target).expect("target dir");
+            let link = tmp.path().join("link");
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&target)
+                .output()
+                .is_ok_and(|o| o.status.success());
+            // Directory junctions need no elevation, so a failure here is a real test failure.
+            assert!(made, "mklink /J failed");
+            let key = canonicalize_pipe_root_key(&link);
+            assert!(key.ends_with(r"\LINK"), "{key}");
+            assert_ne!(pipe_name_for_root(&link), pipe_name_for_root(&target));
+        }
     }
 
     #[test]
