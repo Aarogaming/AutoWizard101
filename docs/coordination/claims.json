@@ -8346,7 +8346,8 @@
       "task_id": "CORE-W101-PATCH-RUST-COVERAGE-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "local-agent",
-      "state": "active",
+      "state": "released",
+      "release_note": "Audit report committed at 4bb7772d with Local-Gate passed (board, claims, response, encoding). python tools/check_project_board.py --allow-missing-local --strict-claims exit 0; check_response_format.py --strict 2 marked/0 warnings; check_text_encoding.py --quiet 0 violations; 58 backticked cited paths verified to exist. No build, dependency, live, capture, input, install or game action. See docs/coordination/results/W101-PATCH-RUST-COVERAGE-AUDIT-01.md.",
       "owned_paths": [
         "docs/coordination/results/W101-PATCH-RUST-COVERAGE-AUDIT-01.md"
       ],
