@@ -9,17 +9,107 @@ use crate::client_preflight::sha256_hex;
 pub const MIN_FRAME_BYTES: usize = 2;
 pub const MAX_FRAME_BYTES: usize = 262_144;
 
+/// Normalizes `data_root` identically to .NET's
+/// `Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataRoot)).ToUpperInvariant()`
+/// even when `data_root` does not yet exist, contains forward slashes, or has `.`/`..` segments.
+pub fn canonicalize_pipe_root_key(data_root: &Path) -> String {
+    use std::path::{Component, PathBuf};
+
+    let base = std::fs::canonicalize(data_root)
+        .or_else(|_| std::path::absolute(data_root))
+        .unwrap_or_else(|_| data_root.to_path_buf());
+    let mut normalized = PathBuf::new();
+    for comp in base.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                let _ = normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    let mut s = normalized.to_string_lossy().trim().replace('/', "\\");
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        s = format!(r"\\{unc}");
+    } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        s = stripped.to_string();
+    }
+    // Match Path.TrimEndingDirectorySeparator: keep trailing `\` on a bare drive root like `C:\`.
+    while s.ends_with('\\') {
+        let is_drive_root = s.len() == 3 && s.as_bytes()[1] == b':';
+        if is_drive_root {
+            break;
+        }
+        s.pop();
+    }
+    s.to_ascii_uppercase()
+}
+
 /// Computes the deterministic `JobDeckWire` pipe name for `data_root`:
 /// `\\.\pipe\maelstrom-deck-<SHA256_UPPER_HEX_24>`.
 pub fn pipe_name_for_root(data_root: &Path) -> String {
-    let abs = std::fs::canonicalize(data_root).unwrap_or_else(|_| data_root.to_path_buf());
-    let mut s = abs.to_string_lossy().trim().to_string();
-    if let Some(stripped) = s.strip_prefix(r"\\?\") {
-        s = stripped.to_string();
-    }
-    let trimmed = s.trim_end_matches(['\\', '/']).to_ascii_uppercase();
-    let digest = sha256_hex(trimmed.as_bytes()).to_ascii_uppercase();
+    let key = canonicalize_pipe_root_key(data_root);
+    let digest = sha256_hex(key.as_bytes()).to_ascii_uppercase();
     format!(r"\\.\pipe\maelstrom-deck-{}", &digest[..24])
+}
+
+/// Passively enumerates active `\\.\pipe\maelstrom-*` Windows named-pipe listeners without
+/// connecting to, writing to, or spawning any host process.
+pub fn discover_active_maelstrom_pipes() -> Vec<String> {
+    let mut pipes = Vec::new();
+    #[cfg(windows)]
+    {
+        if let Ok(entries) = std::fs::read_dir(r"\\.\pipe\") {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.to_ascii_lowercase().starts_with("maelstrom-") {
+                    pipes.push(format!(r"\\.\pipe\{name}"));
+                }
+            }
+        }
+    }
+    pipes.sort();
+    pipes.dedup();
+    pipes
+}
+
+/// Read-only diagnostic report for Windows named-pipe listener and endpoint discovery.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PipeEndpointDiagnostics {
+    pub data_root_input: String,
+    pub canonical_key: String,
+    pub expected_pipe_name: String,
+    pub expected_pipe_listening: bool,
+    pub active_maelstrom_pipes: Vec<String>,
+    pub diagnostic_hint: String,
+}
+
+/// Diagnoses whether a `JobDeckWire` named pipe is listening for `data_root` and lists all
+/// active `maelstrom-*` listeners so data-root spelling mismatches are immediately visible.
+pub fn diagnose_pipe_endpoint(data_root: &Path) -> PipeEndpointDiagnostics {
+    let canonical_key = canonicalize_pipe_root_key(data_root);
+    let expected_pipe_name = pipe_name_for_root(data_root);
+    let active_maelstrom_pipes = discover_active_maelstrom_pipes();
+    let expected_pipe_listening = active_maelstrom_pipes
+        .iter()
+        .any(|p| p.eq_ignore_ascii_case(&expected_pipe_name));
+    let diagnostic_hint = if expected_pipe_listening {
+        "Expected maelstrom named-pipe listener is active.".to_string()
+    } else if !active_maelstrom_pipes.is_empty() {
+        "Another maelstrom pipe is active; verify MAELSTROM_DATA_ROOT spelling/path matches the running host."
+            .to_string()
+    } else {
+        "No maelstrom named-pipe listener is active; open Maelstrom Card Deck or start --deck-host / --serve-pipe."
+            .to_string()
+    };
+    PipeEndpointDiagnostics {
+        data_root_input: data_root.to_string_lossy().to_string(),
+        canonical_key,
+        expected_pipe_name,
+        expected_pipe_listening,
+        active_maelstrom_pipes,
+        diagnostic_hint,
+    }
 }
 
 /// Writes one 4-byte little-endian length-prefixed JSON frame.
@@ -5433,5 +5523,59 @@ mod tests {
         let disp_2: serde_json::Value =
             serde_json::from_str(&host.handle_command(&disp_req.to_string(), 104)).expect("disp 2");
         assert_eq!(disp_2["ok"], false, "{disp_2}");
+    }
+
+    #[test]
+    fn pipe_name_for_root_matches_dotnet_job_deck_wire_across_slashes_and_nonexistent_paths() {
+        let a = pipe_name_for_root(Path::new(r"C:\MaelstromNonExistentTest\sub\..\data\"));
+        let b = pipe_name_for_root(Path::new("c:/maelstromnonexistenttest/data"));
+        let c = pipe_name_for_root(Path::new(r"C:\MaelstromNonExistentTest\data"));
+        assert_eq!(a, b);
+        assert_eq!(b, c);
+        assert_eq!(canonicalize_pipe_root_key(Path::new(r"C:\")), r"C:\");
+    }
+
+    #[test]
+    fn diagnose_pipe_endpoint_detects_missing_and_active_named_pipe_listener() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let before = diagnose_pipe_endpoint(tmp.path());
+        assert!(!before.expected_pipe_listening);
+
+        #[cfg(windows)]
+        {
+            let pipe = before.expected_pipe_name.clone();
+            let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+            let server_pipe = pipe.clone();
+            let handle = std::thread::spawn(move || {
+                let _ = ready_tx.send(());
+                serve_single_named_pipe_request(&server_pipe, |_| {
+                    r#"{"ok":true,"pong":true}"#.to_string()
+                })
+            });
+            ready_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("ready");
+
+            let mut detected = false;
+            for _ in 0..50 {
+                let diag = diagnose_pipe_endpoint(tmp.path());
+                if diag.expected_pipe_listening {
+                    detected = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            // Send one ping so the single-request server exits cleanly.
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&pipe)
+            {
+                let _ = write_frame(&mut f, br#"{"command":"ping"}"#);
+                let _ = read_frame(&mut f);
+            }
+            let _ = handle.join();
+            assert!(detected, "expected active listener to be discovered");
+        }
     }
 }

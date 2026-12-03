@@ -82,6 +82,8 @@ OPTIONS:
                                Observe-mode qualification receipt per workspace (offline by default; --live-observe needs --hwnd).
     --replay-recording --manifest <PATH> --recording-dir <DIR> [--mode pixels_only|ui_tree_only|telemetry_only|fused_all] [--ablate-all] [--decision-time-ms <MS>] [--data-dir <DIR>] [--out <PATH>]
                                Verify hash-pinned PROP-RECORDING-ENV-01 manifest, publish synchronized replay ticks (may_dispatch=false), and emit receipt.
+    --diagnose-pipes [--data-dir <DIR>]
+                               Read-only Windows named-pipe listener discovery and canonical JobDeckWire endpoint check.
     --mpck <inspect|verify|diff|replay|admit|pack|convert-si> ...
                                Report-first Maelstrom Pack Cartridge (.mpck) inspector, verifier, compiler & .si v3 converter.
     --scorecard <REPORT_JSON> [--baseline <BASELINE_JSON>]
@@ -494,6 +496,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if !receipt.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
             std::process::exit(1);
         }
+        return Ok(());
+    }
+
+    if args.iter().any(|a| a == "--diagnose-pipes") {
+        let data_dir = args
+            .iter()
+            .position(|a| a == "--data-dir")
+            .and_then(|i| args.get(i + 1))
+            .map(std::path::PathBuf::from);
+        let active = maelstrom_platform::deck_pipe_server::discover_active_maelstrom_pipes();
+        let endpoint = data_dir
+            .as_deref()
+            .map(maelstrom_platform::deck_pipe_server::diagnose_pipe_endpoint);
+        let out = serde_json::json!({
+            "ok": true,
+            "active_maelstrom_pipes": active,
+            "endpoint": endpoint,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&out).unwrap_or_else(|_| out.to_string())
+        );
         return Ok(());
     }
 
