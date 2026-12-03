@@ -344,6 +344,17 @@ impl MaelstromDataServer {
     }
 
     pub fn publish_domain_json(&mut self, topic_bit: u32, json: &str) -> Result<u64, String> {
+        let (rev, _) = self.publish_domain_json_with_delivery(topic_bit, json)?;
+        Ok(rev)
+    }
+
+    /// Publishes one JSON-encoded domain payload, notifies all matching topic subscribers, and
+    /// returns `(new_domain_revision, subscribers_notified)`.
+    pub fn publish_domain_json_with_delivery(
+        &mut self,
+        topic_bit: u32,
+        json: &str,
+    ) -> Result<(u64, usize), String> {
         let rev = match topic_bit {
             bit if bit == DataTopic::Context as u32 => {
                 let next: ContextDomainState =
@@ -378,8 +389,17 @@ impl MaelstromDataServer {
             _ => return Err(format!("invalid DataTopic bit: {}", topic_bit)),
         };
 
-        let _ = self.notify_topic_subscribers(DataTopicMask::from_u32(topic_bit));
-        Ok(rev)
+        let notified = self.notify_topic_subscribers(DataTopicMask::from_u32(topic_bit));
+        Ok((rev, notified))
+    }
+
+    /// Returns the number of registered topic subscribers whose mask intersects `mask`.
+    pub fn topic_subscriber_count(&self, mask: DataTopicMask) -> usize {
+        let clamped = DataTopicMask::from_u32(mask.0);
+        self.topic_subscribers
+            .iter()
+            .filter(|(sub_mask, _)| sub_mask.intersects(clamped))
+            .count()
     }
 
     /// Ingests a validated, timestamped [`AdapterInternalSnapshot`] into the `Context` domain,

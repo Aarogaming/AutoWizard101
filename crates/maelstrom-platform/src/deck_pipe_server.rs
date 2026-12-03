@@ -464,6 +464,15 @@ pub struct RustJobDeckHost {
     content_gate_mode: maelstrom_core::privacy_gate::ContentGateMode,
     egress_policy: maelstrom_core::privacy_gate::EgressPolicy,
     data_server: crate::data_server::MaelstromDataServer,
+    /// Bounded registry of pipe-managed topic subscribers (capped at 32) allowing external
+    /// callers over `--serve-pipe` to verify actual pushed subscriber notification counts.
+    pipe_subscribers: std::collections::BTreeMap<
+        String,
+        (
+            maelstrom_core::data_service::DataTopicMask,
+            std::sync::mpsc::Receiver<maelstrom_core::data_service::CategorizedDataSnapshot>,
+        ),
+    >,
     recording_provider: Option<maelstrom_core::recording_env::RecordedEncounterProvider>,
     paused: bool,
     stopped: bool,
@@ -532,6 +541,7 @@ impl RustJobDeckHost {
             content_gate_mode: maelstrom_core::privacy_gate::ContentGateMode::SfwStrict,
             egress_policy: maelstrom_core::privacy_gate::EgressPolicy::LocalOnly,
             data_server: crate::data_server::MaelstromDataServer::new("wizard101"),
+            pipe_subscribers: std::collections::BTreeMap::new(),
             recording_provider: None,
             paused: false,
             stopped: false,
@@ -770,9 +780,9 @@ impl RustJobDeckHost {
                 };
                 let encoded = serde_json::to_string(&empty)
                     .map_err(|e| format!("serialize cleared knowledge: {e}"))?;
-                let rev = self
+                let (rev, notified) = self
                     .data_server
-                    .publish_domain_json(DataTopic::Knowledge as u32, &encoded)?;
+                    .publish_domain_json_with_delivery(DataTopic::Knowledge as u32, &encoded)?;
                 return Ok(serde_json::json!({
                     "ok": true,
                     "game_id": game_id,
@@ -781,6 +791,7 @@ impl RustJobDeckHost {
                     "committed": true,
                     "cleared_prior_game_knowledge": prior_had_tables,
                     "preserved_prior_knowledge": false,
+                    "subscribers_notified": notified,
                     "loaded_world_topology": false,
                     "loaded_combat_knowledge": false,
                     "loaded_quest_anchors": false,
@@ -800,6 +811,7 @@ impl RustJobDeckHost {
                 "committed": false,
                 "cleared_prior_game_knowledge": false,
                 "preserved_prior_knowledge": prior_rev > 0,
+                "subscribers_notified": 0,
                 "loaded_world_topology": false,
                 "loaded_combat_knowledge": false,
                 "loaded_quest_anchors": false,
@@ -813,13 +825,22 @@ impl RustJobDeckHost {
 
         let encoded =
             serde_json::to_string(&kn).map_err(|e| format!("serialize staged knowledge: {e}"))?;
-        let _ = self
+        let (_, notified) = self
             .data_server
-            .publish_domain_json(DataTopic::Knowledge as u32, &encoded)?;
-        Ok(self.knowledge_summary_json())
+            .publish_domain_json_with_delivery(DataTopic::Knowledge as u32, &encoded)?;
+        let mut summary = self.knowledge_summary_json();
+        if let Some(obj) = summary.as_object_mut() {
+            obj.insert(
+                "subscribers_notified".to_string(),
+                serde_json::json!(notified),
+            );
+        }
+        Ok(summary)
     }
 
     fn knowledge_summary_json(&self) -> serde_json::Value {
+        use maelstrom_core::data_service::{DataTopic, DataTopicMask};
+
         let kn = self.data_server.categorized.knowledge();
         let tables_loaded = [
             kn.world_topology_json.is_some(),
@@ -840,6 +861,9 @@ impl RustJobDeckHost {
             // (qualify-pack) must check this count rather than `ok`.
             "tables_loaded": tables_loaded,
             "revision": kn.revision,
+            "knowledge_subscribers": self
+                .data_server
+                .topic_subscriber_count(DataTopicMask::from_topic(DataTopic::Knowledge)),
             "loaded_world_topology": kn.world_topology_json.is_some(),
             "loaded_combat_knowledge": kn.combat_knowledge_json.is_some(),
             "loaded_quest_anchors": kn.quest_anchors_json.is_some(),
@@ -1261,6 +1285,9 @@ impl RustJobDeckHost {
                     "data-knowledge-summary",
                     "data-ingest-adapter-snapshot",
                     "data-subscriber-readback",
+                    "data-subscribe",
+                    "data-poll-subscriber",
+                    "data-unsubscribe",
                     "client-build-status",
                     "client-build-capture-baseline",
                     "qualify-pack",
@@ -4323,6 +4350,136 @@ impl RustJobDeckHost {
                     .to_string(),
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
+            }
+            "data-subscribe" => {
+                use maelstrom_core::data_service::DataTopicMask;
+
+                const MAX_PIPE_SUBSCRIBERS: usize = 32;
+                let subscriber_id = parsed
+                    .get("subscriber_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("");
+                let raw_mask = parsed
+                    .get("topic_mask")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(DataTopicMask::ALL.0 as u64) as u32;
+                let mask = DataTopicMask::from_u32(raw_mask);
+                if subscriber_id.is_empty() {
+                    serde_json::json!({ "ok": false, "error": "subscriber_id required" })
+                        .to_string()
+                } else if mask.0 == 0 {
+                    serde_json::json!({ "ok": false, "error": "topic_mask must select at least one domain" })
+                        .to_string()
+                } else if self.pipe_subscribers.contains_key(subscriber_id) {
+                    serde_json::json!({ "ok": false, "error": format!("subscriber '{subscriber_id}' already exists") })
+                        .to_string()
+                } else if self.pipe_subscribers.len() >= MAX_PIPE_SUBSCRIBERS {
+                    serde_json::json!({ "ok": false, "error": "pipe subscriber cap reached" })
+                        .to_string()
+                } else {
+                    let rx = self.data_server.subscribe_topics(mask);
+                    // Drain the synchronous subscribe baseline so subsequent `data-poll-subscriber`
+                    // calls count only newly pushed deliveries.
+                    let initial_seq = rx.try_recv().ok().map(|s| s.sequence).unwrap_or(0);
+                    self.pipe_subscribers
+                        .insert(subscriber_id.to_string(), (mask, rx));
+                    serde_json::json!({
+                        "ok": true,
+                        "subscriber_id": subscriber_id,
+                        "topic_mask": mask.0,
+                        "initial_sequence": initial_seq,
+                        "active_subscribers": self.pipe_subscribers.len(),
+                    })
+                    .to_string()
+                }
+            }
+            "data-poll-subscriber" => {
+                const MAX_POLL_NOTIFICATIONS: usize = 64;
+                let subscriber_id = parsed
+                    .get("subscriber_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("");
+                let Some((mask, rx)) = self.pipe_subscribers.get(subscriber_id) else {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": format!("unknown subscriber_id '{subscriber_id}'"),
+                    })
+                    .to_string();
+                };
+                let mut notifications = Vec::new();
+                let mut truncated = false;
+                while let Ok(snap) = rx.try_recv() {
+                    if notifications.len() >= MAX_POLL_NOTIFICATIONS {
+                        truncated = true;
+                        break;
+                    }
+                    let knowledge_summary = snap.knowledge.as_ref().map(|kn| {
+                        let tables = [
+                            kn.world_topology_json.is_some(),
+                            kn.combat_knowledge_json.is_some(),
+                            kn.quest_anchors_json.is_some(),
+                            kn.activity_catalog_json.is_some(),
+                            kn.fishing_catalog_json.is_some(),
+                            kn.pet_and_chest_catalog_json.is_some(),
+                            kn.gardening_and_bazaar_catalog_json.is_some(),
+                        ]
+                        .iter()
+                        .filter(|loaded| **loaded)
+                        .count();
+                        serde_json::json!({
+                            "game_id": kn.game_id,
+                            "revision": kn.revision,
+                            "tables_loaded": tables,
+                            "anchor_count": kn.anchor_count,
+                        })
+                    });
+                    let context_summary = snap.context.as_ref().map(|ctx| {
+                        serde_json::json!({
+                            "revision": ctx.revision,
+                            "zone": ctx.zone,
+                            "observation_id": ctx.observation_identity.as_ref().map(|id| id.observation_id.as_str()),
+                        })
+                    });
+                    let resources_summary = snap.resources.as_ref().map(|res| {
+                        serde_json::json!({
+                            "revision": res.revision,
+                            "observed_vitals": res.observed_vitals,
+                            "observation_id": res.observation_identity.as_ref().map(|id| id.observation_id.as_str()),
+                        })
+                    });
+                    notifications.push(serde_json::json!({
+                        "sequence": snap.sequence,
+                        "topic_mask": snap.topic_mask,
+                        "knowledge": knowledge_summary,
+                        "context": context_summary,
+                        "resources": resources_summary,
+                    }));
+                }
+                serde_json::json!({
+                    "ok": true,
+                    "subscriber_id": subscriber_id,
+                    "topic_mask": mask.0,
+                    "delivered_count": notifications.len(),
+                    "truncated": truncated,
+                    "notifications": notifications,
+                })
+                .to_string()
+            }
+            "data-unsubscribe" => {
+                let subscriber_id = parsed
+                    .get("subscriber_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("");
+                let removed = self.pipe_subscribers.remove(subscriber_id).is_some();
+                serde_json::json!({
+                    "ok": removed,
+                    "subscriber_id": subscriber_id,
+                    "active_subscribers": self.pipe_subscribers.len(),
+                })
+                .to_string()
             }
             "client-build-status" | "client-build-capture-baseline" => {
                 let install_root = parsed
@@ -7639,5 +7796,134 @@ mod tests {
         .expect("final sum");
         assert_eq!(final_sum["revision"].as_u64(), Some(rev_after_reloc));
         assert_eq!(final_sum["tables_loaded"], 7);
+    }
+
+    #[test]
+    fn pipe_data_subscribe_and_poll_proves_real_notification_counts_across_valid_and_rejected_switches(
+    ) {
+        use maelstrom_core::data_service::DataTopic;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo_games = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo")
+            .join("games");
+        let w101_dir = repo_games.join("w101");
+        let mut host =
+            RustJobDeckHost::open(tmp.path(), Some(repo_games.clone()), None, 9000).expect("host");
+
+        // 1. Register a real pipe Knowledge subscriber.
+        let sub: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "data-subscribe",
+                    "subscriber_id": "kn-qual",
+                    "topic_mask": DataTopic::Knowledge as u32,
+                })
+                .to_string(),
+                9001,
+            ),
+        )
+        .expect("subscribe");
+        assert_eq!(sub["ok"], true, "{sub}");
+
+        // 2. Valid w101 select notifies subscriber once and delivers 7 tables.
+        let sel_w101: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "adapter-select", "slug": "w101" }).to_string(),
+            9002,
+        ))
+        .expect("sel w101");
+        assert_eq!(sel_w101["ok"], true, "{sel_w101}");
+        assert_eq!(
+            sel_w101["knowledge"]["subscribers_notified"], 1,
+            "{sel_w101}"
+        );
+
+        let poll1: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "data-poll-subscriber",
+                    "subscriber_id": "kn-qual",
+                })
+                .to_string(),
+                9003,
+            ),
+        )
+        .expect("poll1");
+        assert_eq!(poll1["delivered_count"], 1, "{poll1}");
+        assert_eq!(poll1["notifications"][0]["knowledge"]["game_id"], "w101");
+        assert_eq!(poll1["notifications"][0]["knowledge"]["tables_loaded"], 7);
+
+        // 3. Valid switch to dodge notifies once (cleared to 0 tables); spoofed w101 import
+        //    fails and delivers 0 notifications.
+        let sel_dodge: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "adapter-select", "slug": "dodge" }).to_string(),
+            9004,
+        ))
+        .expect("sel dodge");
+        assert_eq!(sel_dodge["ok"], true, "{sel_dodge}");
+        assert_eq!(sel_dodge["knowledge"]["subscribers_notified"], 1);
+        let poll2: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "data-poll-subscriber",
+                    "subscriber_id": "kn-qual",
+                })
+                .to_string(),
+                9005,
+            ),
+        )
+        .expect("poll2");
+        assert_eq!(poll2["delivered_count"], 1, "{poll2}");
+        assert_eq!(poll2["notifications"][0]["knowledge"]["game_id"], "dodge");
+        assert_eq!(poll2["notifications"][0]["knowledge"]["tables_loaded"], 0);
+
+        let spoof: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "data-load-workspace-knowledge",
+                    "game_id": "dodge",
+                    "workspace_dir": w101_dir.to_string_lossy(),
+                })
+                .to_string(),
+                9006,
+            ),
+        )
+        .expect("spoof");
+        assert_eq!(spoof["ok"], false, "{spoof}");
+        let poll3: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "data-poll-subscriber",
+                    "subscriber_id": "kn-qual",
+                })
+                .to_string(),
+                9007,
+            ),
+        )
+        .expect("poll3");
+        assert_eq!(poll3["delivered_count"], 0, "{poll3}");
+
+        // 4. Unsubscribe drops the receiver cleanly so subsequent switch notifies 0 subscribers.
+        let unsub: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "data-unsubscribe",
+                    "subscriber_id": "kn-qual",
+                })
+                .to_string(),
+                9008,
+            ),
+        )
+        .expect("unsub");
+        assert_eq!(unsub["ok"], true);
+        let sel_w101_after: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "adapter-select", "slug": "w101" }).to_string(),
+            9009,
+        ))
+        .expect("sel w101 after");
+        assert_eq!(sel_w101_after["knowledge"]["subscribers_notified"], 0);
     }
 }
