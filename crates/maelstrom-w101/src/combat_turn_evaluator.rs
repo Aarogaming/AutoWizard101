@@ -1638,6 +1638,14 @@ impl CombatTurnEvaluator {
             Option<OutcomeDistribution>,
         )> = None;
         for opt in ranked {
+            // A Pass ranked above every mapped card is the evaluator's decision for this turn
+            // (stunned, saving pips); playing the next card down would override it. Stop and
+            // dispatch nothing.
+            if matches!(opt.decision, CombatDecision::Pass { .. }) {
+                return Err(RecordingEnvError::IllegalAction {
+                    action_id: String::from("evaluator-chose-pass"),
+                });
+            }
             if let CombatDecision::PlayCard {
                 slot_index,
                 target_index,
@@ -3598,8 +3606,9 @@ mod encounter_triage_tests {
         assert_eq!(snap.dispatches_per_window["win-beta"], 2);
     }
 
-    #[test]
-    fn multi_window_arbiter_combat_driver_fails_closed_on_missing_binding_or_expired_deadline() {
+    /// One recorded window `win-neg` (encounter `enc-neg`, revision 1, legal `strike:boss`) with a
+    /// turn deadline of 1500 ms, shared by the arbiter driver's negative tests.
+    fn single_window_neg_arbiter() -> MultiWindowEncounterArbiter {
         use maelstrom_core::recording_env::{
             ClockAlignment, FieldProvenance, LegalActionCandidate, NeutralRecordedObservation,
             ObservationBinding, RecordedAssetKind, RecordedAssetRef, RecordedEncounterProvider,
@@ -3690,6 +3699,12 @@ mod encounter_triage_tests {
         arbiter
             .set_turn_deadline("win-neg", 1000, ReplayProviderMode::PixelsOnly, 1500)
             .expect("deadline");
+        arbiter
+    }
+
+    #[test]
+    fn multi_window_arbiter_combat_driver_fails_closed_on_missing_binding_or_expired_deadline() {
+        let mut arbiter = single_window_neg_arbiter();
 
         let eval = CombatTurnEvaluator::new(MagicSchool::Fire, 1.0);
         let pips = CombatPips::new(2, 2, 0);
@@ -3745,6 +3760,83 @@ mod encounter_triage_tests {
             ),
             Err(RecordingEnvError::DecisionDeadlineExpired { .. })
         ));
+        assert_eq!(arbiter.snapshot().total_dispatches, 0);
+    }
+
+    /// A Pass the evaluator ranks first must not be replaced by the next mapped card.
+    /// The only card here is a weak, unlikely strike that scores below Pass. Without the
+    /// check the driver skipped the unmapped Pass and dispatched `strike:boss` anyway.
+    #[test]
+    fn multi_window_arbiter_combat_driver_honours_a_top_ranked_pass() {
+        let eval = CombatTurnEvaluator::new(MagicSchool::Fire, 1.0);
+        let pips = CombatPips::new(4, 0, 0);
+        let mut player = CombatantState::new(0, "wizard-self", MagicSchool::Fire, 2000.0);
+        player.max_health = 2000.0;
+        let mut boss = CombatantState::new(4, "boss", MagicSchool::Ice, 800.0);
+        boss.max_health = 800.0;
+        let enemies = [boss];
+        let mut strike = CombatCardCandidate::new(
+            0,
+            "Strike",
+            MagicSchool::Fire,
+            1,
+            SpellCardType::DamageSingle,
+        );
+        strike.base_damage = 0.1;
+        strike.accuracy = 0.05;
+        let hand = [strike];
+        let ranked = eval
+            .evaluate_encounter_options(
+                Some(&pips),
+                &hand,
+                &player,
+                &enemies,
+                &[],
+                &[],
+                &EncounterTriageContext {
+                    ordered_interrupts: &[],
+                    mitigation_expiries: &[],
+                    party_vitals: &[],
+                    outcome_distributions: &BTreeMap::new(),
+                },
+            )
+            .expect("ranked");
+        assert!(
+            matches!(ranked[0].decision, CombatDecision::Pass { .. }),
+            "fixture must rank Pass first: {:?}",
+            ranked[0].decision
+        );
+
+        let mut arbiter = single_window_neg_arbiter();
+        let mut binding = BTreeMap::new();
+        binding.insert(
+            (0usize, 4usize),
+            (String::from("strike:boss"), Some(String::from("boss"))),
+        );
+        let mut inputs = BTreeMap::new();
+        inputs.insert(
+            String::from("win-neg"),
+            WindowCombatTurnInput {
+                pips: Some(&pips),
+                hand: &hand,
+                player: &player,
+                enemies: &enemies,
+                allies: &[],
+                friendly_slots: &[],
+                action_binding: binding,
+                outcome_distributions: BTreeMap::new(),
+            },
+        );
+        let result = eval.execute_next_arbiter_combat_turn(
+            &mut arbiter,
+            &inputs,
+            1100,
+            ReplayProviderMode::PixelsOnly,
+        );
+        assert!(
+            matches!(&result, Err(RecordingEnvError::IllegalAction { action_id }) if action_id == "evaluator-chose-pass"),
+            "{result:?}"
+        );
         assert_eq!(arbiter.snapshot().total_dispatches, 0);
     }
 }
