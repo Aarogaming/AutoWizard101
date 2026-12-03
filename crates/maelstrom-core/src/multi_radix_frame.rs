@@ -1150,9 +1150,9 @@ pub struct MultiRadixGateDecision {
     pub trigger_card_title_read: bool,
     /// `true` when the caller should execute a full-resolution target-prompt/recipient read.
     pub trigger_target_prompt_read: bool,
-    /// Dirty cell count inside `hand_roi`.
+    /// Cells inside `hand_roi` that differ from the band at its last read trigger.
     pub hand_changed_cells: u16,
-    /// Dirty cell count inside `prompt_roi`.
+    /// Cells inside `prompt_roi` that differ from the band at its last read trigger.
     pub prompt_changed_cells: u16,
     /// Peak `4×4` macro-quadrant Haar detail tile index (`0..16`).
     pub haar_peak_tile: u8,
@@ -1166,6 +1166,11 @@ pub struct MultiRadixGateDecision {
 pub struct MultiRadixHandTriggerGate {
     config: MultiRadixHandGateConfig,
     prev_cells: [u16; GRID_CELLS],
+    /// The hand band as it was at its last read trigger. Comparing against this, not the previous
+    /// frame, lets a fade slower than the per-cell threshold still add up to a read.
+    hand_read_cells: [u16; GRID_CELLS],
+    /// The prompt band as it was at its last read trigger.
+    prompt_read_cells: [u16; GRID_CELLS],
     initialized: bool,
     frames_seen: u64,
     duplicates_skipped: u64,
@@ -1187,6 +1192,8 @@ impl MultiRadixHandTriggerGate {
         Ok(Self {
             config,
             prev_cells: [0u16; GRID_CELLS],
+            hand_read_cells: [0u16; GRID_CELLS],
+            prompt_read_cells: [0u16; GRID_CELLS],
             initialized: false,
             frames_seen: 0,
             duplicates_skipped: 0,
@@ -1194,7 +1201,8 @@ impl MultiRadixHandTriggerGate {
         })
     }
 
-    /// Evaluates one full-resolution BGRA8 frame against the previous `64×64` projection.
+    /// Evaluates one full-resolution BGRA8 frame: duplicates against the previous `64×64`
+    /// projection, band changes against each band's last read.
     ///
     /// Skips duplicate frames (`duplicate_frame == true` with both triggers `false`) so repeated
     /// frames incur zero downstream OCR latency.
@@ -1211,6 +1219,8 @@ impl MultiRadixHandTriggerGate {
         let haar = compute_haar_wavelet_energy_64x64(&next_cells, self.config.haar_energy_floor);
         if !self.initialized {
             self.prev_cells = next_cells;
+            self.hand_read_cells = next_cells;
+            self.prompt_read_cells = next_cells;
             self.initialized = true;
             return Ok(MultiRadixGateDecision {
                 duplicate_frame: false,
@@ -1242,23 +1252,31 @@ impl MultiRadixHandTriggerGate {
         }
 
         let (hand_changed, _) = diff_grid_roi_cells(
-            &self.prev_cells,
+            &self.hand_read_cells,
             &next_cells,
             self.config.hand_roi,
             self.config.cell_delta_threshold,
         );
         let (prompt_changed, _) = diff_grid_roi_cells(
-            &self.prev_cells,
+            &self.prompt_read_cells,
             &next_cells,
             self.config.prompt_roi,
             self.config.cell_delta_threshold,
         );
         self.prev_cells = next_cells;
+        let read_hand = hand_changed >= self.config.min_changed_cells;
+        let read_prompt = prompt_changed >= self.config.min_changed_cells;
+        if read_hand {
+            self.hand_read_cells = next_cells;
+        }
+        if read_prompt {
+            self.prompt_read_cells = next_cells;
+        }
 
         Ok(MultiRadixGateDecision {
             duplicate_frame: false,
-            trigger_card_title_read: hand_changed >= self.config.min_changed_cells,
-            trigger_target_prompt_read: prompt_changed >= self.config.min_changed_cells,
+            trigger_card_title_read: read_hand,
+            trigger_target_prompt_read: read_prompt,
             hand_changed_cells: hand_changed,
             prompt_changed_cells: prompt_changed,
             haar_peak_tile: haar.peak_tile_index,
@@ -1544,7 +1562,7 @@ mod tests {
         );
         assert_eq!(gate.state().confirmed_recipient, None);
 
-        // 6. Recipient confirmation updates independently without erasing selection.
+        // 6. A later read replaces all four facts, so the caller passes what it still sees.
         gate.apply_full_res_reads(None, Some("Wild Blade"), None, Some("Ally Escort"));
         assert_eq!(
             gate.state().selected_card_title.as_deref(),
@@ -1554,6 +1572,24 @@ mod tests {
             gate.state().confirmed_recipient.as_deref(),
             Some("Ally Escort")
         );
+
+        // A fade of 3 luma a frame is under the per-cell threshold of 8 but still adds up.
+        let mut fading = frame.clone();
+        let mut reads = 0;
+        for _ in 0..6 {
+            for y in 80..112usize {
+                for x in 32..96usize {
+                    let i = (y * (w as usize) + x) * 4;
+                    for channel in 0..3 {
+                        fading[i + channel] -= 3;
+                    }
+                }
+            }
+            let d = gate.evaluate_frame_bgra(&fading, w, h).expect("fade");
+            assert!(!d.trigger_target_prompt_read);
+            reads += u32::from(d.trigger_card_title_read);
+        }
+        assert_eq!(reads, 2, "18 luma of drift in 3-luma steps");
 
         // 7. Invalid dimensions / bad ROI config fail closed.
         assert!(gate.evaluate_frame_bgra(&[], 0, 0).is_err());
