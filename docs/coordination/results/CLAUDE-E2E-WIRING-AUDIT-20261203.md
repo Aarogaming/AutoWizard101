@@ -310,3 +310,16 @@ The rest of the commit read as claimed: empty journals are marked interrupted, a
 leaves its operation interrupted and its input lease refused. A torn journal is only listed as damaged and
 left unchanged, not reconciled; Studio does not display that list.
 
+## E-020 — Observation endpoint served resource defaults and stale dispatch authority
+
+Gemini's `ac781eeb` closed E-017c: the sibling pipe now serves context, resources, actions and governance,
+with boot snapshots withheld until a domain changes. But a changed resources domain carried every boot
+default with it (full health and mana, Fire, level 1), and some lease releases and input latches published
+no governance change, so `may_dispatch` could stay true. Fixed: resource fields still at their default and
+the legacy vital ratios are omitted (`observed_vitals` is the measured reading), the resident loop corrects
+published authority after each command, and replayed context never reports `may_dispatch`.
+
+Limits: a latch set while no command arrives shows only with the next one; a real value equal to a default is
+also omitted; context frames still carry actions and governance as they stood. E-017a (the core defaults)
+and E-017b remain open. Offline tests only.
+

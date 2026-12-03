@@ -310,6 +310,19 @@ fn resident_observations_endpoint_serves_multi_topic_resources_actions_and_gover
         0.55
     );
 
+    // Boot defaults riding along with the observed vitals are not served as observations.
+    for key in [
+        "health_ratio",
+        "mana_ratio",
+        "wizard_school",
+        "wizard_level",
+    ] {
+        assert!(
+            res_latest["latest"]["payload"].get(key).is_none(),
+            "{key}: {res_latest}"
+        );
+    }
+
     // 3. Governance (`pause` -> `resume`) and Actions (`step`) publish into `topic_events`
     //    without polluting Context `frames`.
     assert_eq!(call(&p, json!({"command": "pause"}))["ok"], true);

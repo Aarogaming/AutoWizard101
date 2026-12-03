@@ -739,6 +739,7 @@ pub fn serve_resident_named_pipe_loop(
                     .to_string();
             }
             let result = host.handle_command(raw, 0);
+            host.sync_host_governance();
             for update in updates.try_iter() {
                 if let Err(e) = serde_json::to_value(update)
                     .map_err(|e| e.to_string())
@@ -960,6 +961,41 @@ impl RustJobDeckHost {
     /// so resident observation consumers (`-observations`) and topic subscribers see live
     /// dispatch authority changes (`E-017c`).
     fn publish_host_governance(&mut self, pause_trigger: &str) {
+        let next = self.host_governance(pause_trigger);
+        if let Ok(encoded) = serde_json::to_string(&next) {
+            let _ = self.data_server.publish_domain_json_with_delivery(
+                maelstrom_core::data_service::DataTopic::Governance as u32,
+                &encoded,
+            );
+        }
+    }
+
+    /// Corrects an already published dispatch authority that a lease release or input latch has
+    /// since changed on a path that publishes nothing itself. Runs after each resident command,
+    /// so a latch set between commands shows with the next one.
+    fn sync_host_governance(&mut self) {
+        let current = self.data_server.categorized.governance();
+        if current.dispatch_state
+            == maelstrom_core::data_service::GovernanceDomainState::default().dispatch_state
+        {
+            return;
+        }
+        let next = self.host_governance("HostStateSync");
+        if (&next.dispatch_state, next.may_dispatch, next.explicit_latch)
+            != (
+                &current.dispatch_state,
+                current.may_dispatch,
+                current.explicit_latch,
+            )
+        {
+            self.publish_host_governance("HostStateSync");
+        }
+    }
+
+    fn host_governance(
+        &self,
+        pause_trigger: &str,
+    ) -> maelstrom_core::data_service::GovernanceDomainState {
         use std::sync::atomic::Ordering;
         let hard_stop = self.ll_hook_state.hard_stop.load(Ordering::Acquire);
         let takeover = self.ll_hook_state.human_takeover.load(Ordering::Acquire);
@@ -975,14 +1011,18 @@ impl RustJobDeckHost {
         };
         next.pause_trigger = pause_trigger.to_string();
         next.explicit_latch = self.paused || self.stopped || hard_stop;
-        next.may_dispatch =
-            self.lease.is_some() && !self.paused && !self.stopped && !hard_stop && !takeover;
-        if let Ok(encoded) = serde_json::to_string(&next) {
-            let _ = self.data_server.publish_domain_json_with_delivery(
-                maelstrom_core::data_service::DataTopic::Governance as u32,
-                &encoded,
-            );
-        }
+        next.may_dispatch = self.lease.is_some()
+            && !self.paused
+            && !self.stopped
+            && !hard_stop
+            && !takeover
+            && self
+                .data_server
+                .categorized
+                .context()
+                .replay_namespace
+                .is_none();
+        next
     }
 
     /// Publishes host operation/lease action receipts into `DataTopic::Actions` so resident
@@ -11558,6 +11598,30 @@ mod tests {
                 "step-1 journal must not be appended on restart"
             );
         }
+    }
+
+    #[test]
+    fn published_dispatch_authority_follows_latches_and_silent_lease_release() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut host = RustJobDeckHost::open(dir.path(), None, None, 1).expect("host");
+        let lease = host.handle_command(r#"{"command":"lease-acquire","owner":"t"}"#, 2);
+        assert!(lease.contains("\"ok\":true"), "{lease}");
+        assert!(host.data_server.categorized.governance().may_dispatch);
+
+        host.ll_hook_state
+            .hard_stop
+            .store(true, std::sync::atomic::Ordering::Release);
+        host.sync_host_governance();
+        let latched = host.data_server.categorized.governance().clone();
+        assert_eq!(latched.dispatch_state, "Stopped");
+        assert!(!latched.may_dispatch);
+
+        host.ll_hook_state.reset_all();
+        host.lease = None;
+        host.sync_host_governance();
+        let released = host.data_server.categorized.governance();
+        assert_eq!(released.dispatch_state, "Observe");
+        assert!(!released.may_dispatch);
     }
 
     #[test]
