@@ -84,6 +84,16 @@ internal static class W101AccountScheduleRunner
         return IsDailyCircuitDue(nowUtcTicks, baseline, intervalMinutes);
     }
 
+    internal static async Task<OperationReceipt> RunCancellableAsync(
+        OperationScheduler scheduler,
+        PreparedDeckJob job,
+        CancellationToken token)
+    {
+        var ticket = scheduler.Submit(job.Request, job.Execute);
+        using var cancel = token.Register(ticket.Cancel);
+        return await ticket.Completion.ConfigureAwait(false);
+    }
+
     internal static async Task<W101AccountScheduleState> RunScheduleAsync(
         OperationScheduler scheduler,
         W101WholeGameBindings bindings,
@@ -114,7 +124,7 @@ internal static class W101AccountScheduleRunner
                     enableActions,
                     dailyCircuitRequestJson,
                     dailyOptions);
-                var outcome = await scheduler.Submit(dailyJob.Request, dailyJob.Execute).Completion.ConfigureAwait(false);
+                var outcome = await RunCancellableAsync(scheduler, dailyJob, token).ConfigureAwait(false);
                 bool crown = outcome.Message?.Contains("crown", StringComparison.OrdinalIgnoreCase) == true;
                 bool verifiedSuccess = outcome.State == OperationState.Completed && !crown;
                 long finishedTicks = bindings.UtcTicks();
@@ -159,7 +169,7 @@ internal static class W101AccountScheduleRunner
                     bindings,
                     enableActions,
                     autopilotOptions);
-                var outcome = await scheduler.Submit(autoJob.Request, autoJob.Execute).Completion.ConfigureAwait(false);
+                var outcome = await RunCancellableAsync(scheduler, autoJob, token).ConfigureAwait(false);
                 bool crown = outcome.Message?.Contains("crown", StringComparison.OrdinalIgnoreCase) == true;
                 state = state with
                 {

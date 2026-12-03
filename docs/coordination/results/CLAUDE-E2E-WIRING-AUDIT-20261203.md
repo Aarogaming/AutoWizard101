@@ -206,6 +206,16 @@ nothing for an unlisted name and callers keep the name as given. `maelstrom-w101
 Still open: the list covers few zones; names such as PetPavilion now pass through unchanged, and nothing
 checks that a passed-through name exists.
 
+## E-013 — A running account schedule could not be stopped
+
+Found reviewing `dc7f434a`, which wired `account-schedule` into the C# deck (E-004). The command ran
+on the deck's single request thread until the whole schedule ended, so stop, pause and status could not
+be received; stop and pause did not reach it, and cancelling the schedule did not cancel the operation
+it had submitted. Fixed: it starts in the background; stop, pause, drain and disposal cancel it, and
+cancellation reaches the submitted operation; connect and disconnect wait for it; status reports
+`running` and `lastError`. Tested offline at the runner level; starting it on a connected host has not
+been tried.
+
 ## Pending sections
 
 Logic traces of the resident host, the C# application entry and the data service.

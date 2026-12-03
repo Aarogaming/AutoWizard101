@@ -38,6 +38,36 @@ public sealed class Phase2DataHubAndScheduleTests
     }
 
     [Fact]
+    public async Task CancellingTheAccountScheduleCancelsItsSubmittedOperation()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "maelstrom-phase2-cancel-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            await using var scheduler = new OperationScheduler(dir);
+            using var stop = new CancellationTokenSource();
+            var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var request = new OperationRequest(Guid.NewGuid().ToString("N"), "test.wait", "1", 30, WritesGame: false, "t", new Dictionary<string, string>());
+            var job = new PreparedDeckJob(request, async (_, token) =>
+            {
+                running.SetResult();
+                await Task.Delay(Timeout.Infinite, token);
+                return OperationOutcome.Completed("unreachable");
+            });
+
+            var pending = W101AccountScheduleRunner.RunCancellableAsync(scheduler, job, stop.Token);
+            await running.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            stop.Cancel();
+
+            Assert.Equal(OperationState.Cancelled, (await pending.WaitAsync(TimeSpan.FromSeconds(10))).State);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
     public async Task AccountScheduleRunner_SplitsLastAttempted_LastVerifiedCollection_AndNextEligible()
     {
         string dir = Path.Combine(Path.GetTempPath(), "maelstrom-phase2-sched-" + Guid.NewGuid().ToString("N"));

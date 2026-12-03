@@ -446,7 +446,9 @@ internal static class W101WholeGameHostAdapter
     internal static object ReadAccountScheduleStatus(
         string defaultRoot,
         string? payloadJson = null,
-        Func<long>? utcTicks = null)
+        Func<long>? utcTicks = null,
+        bool running = false,
+        string? lastError = null)
     {
         var opts = ParseAccountScheduleCommandOptions(payloadJson, Path.Combine(defaultRoot, "account-schedule-state.json"));
         var state = W101AccountScheduleRunner.LoadCheckpoint(opts.CheckpointPath);
@@ -459,6 +461,8 @@ internal static class W101WholeGameHostAdapter
             checkpointPath = opts.CheckpointPath,
             checkpointExists = File.Exists(opts.CheckpointPath),
             isDailyCircuitDue = due,
+            running,
+            lastError,
             state,
         };
     }

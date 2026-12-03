@@ -19,6 +19,9 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private readonly Func<(GameWindow? Window, bool Ready)> _deckbookWindow;
     private readonly object _gate = new();
     private readonly CancellationTokenSource _stop = new();
+    private CancellationTokenSource? _scheduleStop;
+    private Task _schedule = Task.CompletedTask;
+    private string? _scheduleError;
     private readonly Task _server;
     private readonly Task _refreshLoop;
     private readonly DeckObservationRefresh _refresh = new();
@@ -235,7 +238,9 @@ internal sealed class JobDeckHost : IAsyncDisposable
                     "qualification-preflight" => RunQualificationPreflight(args),
                     "account-schedule-status" => W101WholeGameHostAdapter.ReadAccountScheduleStatus(
                         _dataRoot,
-                        args.ValueKind == JsonValueKind.Object ? args.GetRawText() : null),
+                        args.ValueKind == JsonValueKind.Object ? args.GetRawText() : null,
+                        running: !_schedule.IsCompleted,
+                        lastError: _scheduleError),
                     "adapter-list" => _adapters.ListSummaries(),
                     "adapter-inspect" => _adapters.Inspect(
                         args.ValueKind == JsonValueKind.Object && args.TryGetProperty("gameId", out var gid) && gid.ValueKind == JsonValueKind.String
@@ -434,6 +439,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private object Stop()
     {
         _lifecycle.SetExplicitStop(true);
+        _scheduleStop?.Cancel();
         _watchCombat = false;
         _learningUntil = null; _learningRun = null;
         _observationGeneration++; _pendingStart = null; _observer?.Cancel();
@@ -443,6 +449,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private object Pause()
     {
         _lifecycle.SetExplicitPause(true);
+        _scheduleStop?.Cancel();
         _watchCombat = false;
         _learningUntil = null; _learningRun = null;
         // A reserved start must not advance once the operator has paused.
@@ -473,7 +480,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
     }
     private object Connect(JsonElement args)
     {
-        if (_observer is not null || Deck.State.ActiveOperation != null || Deck.State.Status is "Running" or "Waiting")
+        if (_observer is not null || !_schedule.IsCompleted || Deck.State.ActiveOperation != null || Deck.State.Status is "Running" or "Waiting")
             throw new InvalidOperationException("Stop active work before changing the selected game.");
         bool OptIn(string name) => args.TryGetProperty(name, out var value) && value.GetBoolean();
         var observation = OptIn("enableClientObservation");
@@ -510,7 +517,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
     }
     private object Disconnect()
     {
-        if (_observer is not null || Deck.State.ActiveOperation is not null) throw new InvalidOperationException("Stop and wait for cleanup before disconnecting.");
+        if (_observer is not null || !_schedule.IsCompleted || Deck.State.ActiveOperation is not null) throw new InvalidOperationException("Stop and wait for cleanup before disconnecting.");
         _watchCombat = false; _lastAdvisory = null;
         _idleCheckEnabled = false;
         _observationGeneration++; _pendingStart = null;
@@ -778,13 +785,12 @@ internal sealed class JobDeckHost : IAsyncDisposable
     }
 
     /// <summary>
-    /// Executes <see cref="W101AccountScheduleRunner"/> outside <see cref="_gate"/> after
-    /// validating connection, idle state, and explicit actuation opt-in (E-004).
+    /// Starts <see cref="W101AccountScheduleRunner"/> in the background after validating connection,
+    /// idle state, and explicit actuation opt-in (E-004). It returns at once so that this
+    /// single-request server can still receive stop and pause, which cancel the schedule.
     /// </summary>
     private object RunAccountSchedule(JsonElement args)
     {
-        W101WholeGameBindings bindings;
-        bool effectiveEnableActions;
         string? payloadJson = args.ValueKind == JsonValueKind.Object ? args.GetRawText() : null;
 
         lock (_gate)
@@ -800,21 +806,34 @@ internal sealed class JobDeckHost : IAsyncDisposable
             if (IsBusy)
                 throw new InvalidOperationException("An operation is already active.");
 
-            bindings = BuildConnectedWholeGameBindings();
+            var bindings = BuildConnectedWholeGameBindings();
             bool requestedActions = args.ValueKind == JsonValueKind.Object &&
                 args.TryGetProperty("enableActions", out var ea) &&
                 ea.ValueKind == JsonValueKind.True;
-            effectiveEnableActions = requestedActions && _questEnabled;
-        }
+            bool effectiveEnableActions = requestedActions && _questEnabled;
 
-        return W101WholeGameHostAdapter.ExecuteWholeGameCommandAsync(
-            "account-schedule",
-            _scheduler,
-            bindings,
-            _dataRoot,
-            enableActions: effectiveEnableActions,
-            payloadJson: payloadJson,
-            token: _stop.Token).GetAwaiter().GetResult();
+            _scheduleStop?.Dispose();
+            _scheduleStop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            var token = _scheduleStop.Token;
+            _scheduleError = null;
+            _schedule = Task.Run(async () =>
+            {
+                try
+                {
+                    await W101WholeGameHostAdapter.ExecuteWholeGameCommandAsync(
+                        "account-schedule",
+                        _scheduler,
+                        bindings,
+                        _dataRoot,
+                        enableActions: effectiveEnableActions,
+                        payloadJson: payloadJson,
+                        token: token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { _scheduleError = "cancelled"; }
+                catch (Exception ex) { _scheduleError = ex.Message; }
+            });
+            return new { command = "account-schedule", started = true, enableActions = effectiveEnableActions };
+        }
     }
     private object ReadSharedTreeSnapshot()
     {
@@ -1418,7 +1437,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
     {
         _stop.Cancel();
         lock (_gate) { _observationGeneration++; _pendingStart = null; _observer?.Cancel(); }
-        try { await _server.ConfigureAwait(false); await _refreshLoop.ConfigureAwait(false); await _observation.ConfigureAwait(false); }
+        try { await _server.ConfigureAwait(false); await _refreshLoop.ConfigureAwait(false); await _observation.ConfigureAwait(false); await _schedule.ConfigureAwait(false); }
         finally
         {
             _capabilityRouter.Inspector.Dispose();
@@ -1428,15 +1447,15 @@ internal sealed class JobDeckHost : IAsyncDisposable
             try { await Deck.DisposeAsync().ConfigureAwait(false); } finally { _stop.Dispose(); }
         }
     }
-    internal bool IsBusy { get { lock (_gate) return _observer != null || Deck.IsBusy; } }
+    internal bool IsBusy { get { lock (_gate) return _observer != null || !_schedule.IsCompleted || Deck.IsBusy; } }
     internal async Task StopAndDrainAsync()
     {
         Task observation, deck;
         lock (_gate)
         {
-            _draining = true; _observationGeneration++; _pendingStart = null; _observer?.Cancel();
+            _draining = true; _observationGeneration++; _pendingStart = null; _observer?.Cancel(); _scheduleStop?.Cancel();
             try { Deck.Stop(); } catch (IOException) { } catch (UnauthorizedAccessException) { } catch (InvalidDataException) { }
-            observation = _observation; deck = Deck.DrainAsync();
+            observation = Task.WhenAll(_observation, _schedule); deck = Deck.DrainAsync();
         }
         try { try { await observation.ConfigureAwait(false); } finally { await deck.ConfigureAwait(false); } }
         finally { lock (_gate) _draining = false; }
