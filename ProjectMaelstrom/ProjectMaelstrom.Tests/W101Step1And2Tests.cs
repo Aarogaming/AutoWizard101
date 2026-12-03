@@ -152,4 +152,112 @@ public sealed class W101Step1And2Tests
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
         }
     }
+
+    [Fact]
+    public async Task WholeGameHostAdapter_RequiresActiveLeaseAndReportsFailedKeyRelease()
+    {
+        var target = new WizwalkerTarget(0x4100, 4100, 100, "WizardGraphicalClient", "unused", "digest");
+        string dir = Path.Combine(Path.GetTempPath(), "maelstrom-wg-lease-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            // 1. Without a valid GameInputLease (observe request), both key pulse and click refuse fail-closed.
+            var observeReq = new OperationRequest(Guid.NewGuid().ToString("N"), "test.observe", "1", 30, WritesGame: false, "t", new Dictionary<string, string>());
+            var observeCtx = new OperationContext(observeReq, dir, Input: null);
+            int sendCalls = 0;
+            var refusedKey = await W101WholeGameHostAdapter.SendKeyPulseAsync(
+                observeCtx, target, "W", () => 10.0, () => true, CancellationToken.None,
+                sendKey: (_, _, _) => { sendCalls++; return true; },
+                delay: (_, _) => Task.CompletedTask);
+            Assert.False(refusedKey.Accepted);
+            Assert.True(refusedKey.InputReleased);
+            Assert.Equal(0, sendCalls);
+
+            var refusedClick = await W101WholeGameHostAdapter.ClickNormalizedAsync(
+                observeCtx, target, new RectangleF(0.1f, 0.1f, 0.1f, 0.1f), () => 10.0, () => true, CancellationToken.None);
+            Assert.False(refusedClick.Accepted);
+            Assert.True(refusedClick.InputReleased);
+
+            // 2. Under a real scheduler GameInputLease, a failed key-up MUST return InputReleased=false.
+            await using var scheduler = new OperationScheduler(dir, Path.Combine(dir, "locks"));
+            var writeReq = new OperationRequest(Guid.NewGuid().ToString("N"), "test.write", "1", 30, WritesGame: true, "t", new Dictionary<string, string>());
+            RoutineReceipt? keyUpFailReceipt = null;
+            RoutineReceipt? keyUpOkReceipt = null;
+            var ticket = scheduler.Submit(writeReq, async (ctx, ct) =>
+            {
+                keyUpFailReceipt = await W101WholeGameHostAdapter.SendKeyPulseAsync(
+                    ctx, target, "W", () => 20.0, () => true, ct,
+                    sendKey: (_, _, isRelease) => !isRelease, // key-down succeeds, key-up fails!
+                    delay: (_, _) => Task.CompletedTask);
+                keyUpOkReceipt = await W101WholeGameHostAdapter.SendKeyPulseAsync(
+                    ctx, target, "W", () => 30.0, () => true, ct,
+                    sendKey: (_, _, _) => true,
+                    delay: (_, _) => Task.CompletedTask);
+                return new OperationOutcome(OperationState.Completed, "done", []);
+            });
+            var outcome = await ticket.Completion;
+            Assert.Equal(OperationState.Completed, outcome.State);
+            Assert.NotNull(keyUpFailReceipt);
+            Assert.True(keyUpFailReceipt!.Accepted);
+            Assert.False(keyUpFailReceipt.InputReleased);
+            Assert.NotNull(keyUpOkReceipt);
+            Assert.True(keyUpOkReceipt!.Accepted);
+            Assert.True(keyUpOkReceipt.InputReleased);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public async Task JobDeckHost_WiresExtendedRoutinesAndAccountScheduleFailClosed()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "maelstrom-wg-host-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            await using var scheduler = new OperationScheduler(dir, Path.Combine(dir, "locks"));
+            await using var host = new JobDeckHost(dir, scheduler);
+
+            // 1. Extended whole-game routines are wired on the real host and blocked when disconnected.
+            var catalog = host.Deck.Catalog.ToDictionary(r => r.Id, StringComparer.Ordinal);
+            Assert.True(catalog["w101.autopilot"].Available);
+            Assert.True(catalog["w101.daily-circuit"].Available);
+            Assert.True(catalog["w101.fishing"].Available);
+            Assert.True(catalog["w101.silver-chest"].Available);
+            Assert.True(catalog["w101.fairgrounds.unified"].Available);
+
+            var autopilotCard = JobDeckRoutines.NewCard(catalog["w101.autopilot"]);
+            var autopilotBlock = host.Deck.Routines["w101.autopilot"].Eligibility?.Invoke(autopilotCard, null);
+            Assert.NotNull(autopilotBlock);
+            Assert.Contains("Connect Wizard101", autopilotBlock, StringComparison.OrdinalIgnoreCase);
+
+            // 2. Read-only account-schedule-status works disconnected and dispatches zero work.
+            var statusReply = await Maelstrom.DeckApi.JobDeckWire.CallAsync(
+                dir,
+                System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+                    new JobDeckRequest("account-schedule-status", System.Text.Json.JsonSerializer.SerializeToElement(new { }, JobDeckRules.Json)),
+                    JobDeckRules.Json));
+            Assert.True(statusReply.GetProperty("ok").GetBoolean(), statusReply.GetProperty("error").ToString());
+            var statusResult = statusReply.GetProperty("result");
+            Assert.False(statusResult.GetProperty("checkpointExists").GetBoolean());
+            Assert.True(statusResult.GetProperty("isDailyCircuitDue").GetBoolean());
+            Assert.Empty(OperationScheduler.History(dir));
+
+            // 3. Mutating account-schedule command fails closed when disconnected.
+            var runReply = await Maelstrom.DeckApi.JobDeckWire.CallAsync(
+                dir,
+                System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+                    new JobDeckRequest("account-schedule", System.Text.Json.JsonSerializer.SerializeToElement(new { enableActions = true }, JobDeckRules.Json)),
+                    JobDeckRules.Json));
+            Assert.False(runReply.GetProperty("ok").GetBoolean());
+            Assert.Contains("Connect Wizard101", runReply.GetProperty("error").GetString() ?? "", StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(OperationScheduler.History(dir));
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
 }

@@ -42,9 +42,9 @@ internal static class W101WholeGameHostAdapter
         var acoustic = acousticListener;
 
         var keySender = sendKeyPulse ?? ((ctx, key, ready, tok) =>
-            SendKeyPulseAsync(target, key, activeClock, ready, tok));
+            SendKeyPulseAsync(ctx, target, key, activeClock, ready, tok));
         var clicker = clickControl ?? ((ctx, rect, ready, tok) =>
-            ClickNormalizedAsync(target, rect, activeClock, ready, tok));
+            ClickNormalizedAsync(ctx, target, rect, activeClock, ready, tok));
         var mover = moveTowardWaypoint ?? ((ctx, wp, zone, ready, tok) =>
             Task.FromResult(new W101WaypointStepResult(
                 Reached: false,
@@ -195,7 +195,14 @@ internal static class W101WholeGameHostAdapter
         Func<JobCardSpec, JobFacts?, PreparedDeckJob>? farming = null,
         Func<JobCardSpec, JobFacts?, string?>? farmingBlock = null,
         Func<WizwalkerTarget?>? inspectCurrentWizard = null,
-        Func<W101UiTreeResult?>? inspectionEvidence = null)
+        Func<W101UiTreeResult?>? inspectionEvidence = null,
+        Func<JobCardSpec, JobFacts?, string?>? autopilotBlock = null,
+        Func<JobCardSpec, JobFacts?, string?>? dailyCircuitBlock = null,
+        Func<JobCardSpec, JobFacts?, string?>? fishingBlock = null,
+        Func<JobCardSpec, JobFacts?, string?>? silverChestBlock = null,
+        Func<JobCardSpec, JobFacts?, string?>? petGameBlock = null,
+        Func<JobCardSpec, JobFacts?, string?>? unifiedFairgroundsBlock = null,
+        bool includePetGames = true)
     {
         ArgumentNullException.ThrowIfNull(resolveBindings);
         ArgumentNullException.ThrowIfNull(actionsEnabled);
@@ -226,6 +233,7 @@ internal static class W101WholeGameHostAdapter
                 return W101WholeGameConductor.ComposeAutopilotJob(
                     b, actionsEnabled(), new W101AutopilotOptions(timeout, maxTicks));
             },
+            autopilotBlock: autopilotBlock,
             dailyCircuit: (card, _) =>
             {
                 var b = resolveBindings();
@@ -241,6 +249,7 @@ internal static class W101WholeGameHostAdapter
                 return W101WholeGameConductor.ComposeDailyCircuitJob(
                     b, actionsEnabled(), reqJson, new W101DailyCircuitOptions(timeout, true, wilt));
             },
+            dailyCircuitBlock: dailyCircuitBlock,
             fishing: (card, _) =>
             {
                 var b = resolveBindings();
@@ -256,6 +265,7 @@ internal static class W101WholeGameHostAdapter
                 return W101FishingOperation.Prepare(b.Target, actionsEnabled(), rt,
                     new W101FishingOptions(maxFish, 32, energyCost, slot, string.IsNullOrWhiteSpace(school) ? null : school.Trim(), timeout));
             },
+            fishingBlock: fishingBlock,
             silverChest: (card, _) =>
             {
                 var b = resolveBindings();
@@ -269,7 +279,8 @@ internal static class W101WholeGameHostAdapter
                 return W101SilverChestOperation.Prepare(b.Target, actionsEnabled(), rt,
                     new W101SilverChestLimits(maxSteps, maxFailures, timeout));
             },
-            petGame: (card, _) =>
+            silverChestBlock: silverChestBlock,
+            petGame: includePetGames ? (card, _) =>
             {
                 var b = resolveBindings();
                 string gameName = card.RoutineId switch
@@ -284,7 +295,8 @@ internal static class W101WholeGameHostAdapter
                     b.ObservePetGame ?? ((_, _) => Task.FromResult(new W101PetGameSnapshot(Guid.NewGuid().ToString("N"), b.UtcTicks(), true, gameName, 0))),
                     b.SendKeyPulse, b.ClickControl, b.Clock, b.Delay, b.Router);
                 return W101PetGameOperation.Prepare(b.Target, actionsEnabled(), rt, new W101PetGameOptions(AuthorizeLiveSnackFeeding: false));
-            },
+            } : null,
+            petGameBlock: includePetGames ? petGameBlock : null,
             unifiedFairgrounds: (card, _) =>
             {
                 var b = resolveBindings();
@@ -297,7 +309,8 @@ internal static class W101WholeGameHostAdapter
                     b.ClickMouseWithButton ?? ((ctx, rect, _, ready, tok) => b.ClickControl(ctx, rect, ready, tok)),
                     b.Clock, b.Delay, b.Router, b.ChargeReleaseControl);
                 return W101FairgroundsMinigameOperation.Prepare(b.Target, actionsEnabled(), rt, new W101FairgroundsMinigameOptions(maxSteps, timeout));
-            });
+            },
+            unifiedFairgroundsBlock: unifiedFairgroundsBlock);
     }
 
     internal static async Task<object> ExecuteWholeGameCommandAsync(
@@ -316,8 +329,33 @@ internal static class W101WholeGameHostAdapter
             return W101LiveQualificationHarness.RunPreflight(repoRoot, bindings?.Target);
         }
 
+        if (string.Equals(subCommand, "account-schedule-status", StringComparison.OrdinalIgnoreCase))
+        {
+            return ReadAccountScheduleStatus(repoRoot, payloadJson, bindings?.UtcTicks);
+        }
+
         if (bindings is null)
             throw new InvalidOperationException($"Command '{subCommand}' requires active W101WholeGameBindings.");
+
+        if (string.Equals(subCommand, "account-schedule", StringComparison.OrdinalIgnoreCase))
+        {
+            var opts = ParseAccountScheduleCommandOptions(payloadJson, Path.Combine(repoRoot, "account-schedule-state.json"));
+            var state = await W101AccountScheduleRunner.RunScheduleAsync(
+                scheduler,
+                bindings,
+                enableActions,
+                opts.DailyCircuitRequestJson,
+                opts.CheckpointPath,
+                opts.ScheduleOptions,
+                token: token).ConfigureAwait(false);
+            return new
+            {
+                command = subCommand,
+                checkpointPath = opts.CheckpointPath,
+                enableActions,
+                state,
+            };
+        }
 
         if (string.Equals(subCommand, "estate-tapestry", StringComparison.OrdinalIgnoreCase))
         {
@@ -401,33 +439,132 @@ internal static class W101WholeGameHostAdapter
         }
     }
 
-    private static async Task<RoutineReceipt> SendKeyPulseAsync(
+    /// <summary>
+    /// Read-only inspection of the persisted <see cref="W101AccountScheduleRunner"/> checkpoint
+    /// and daily-circuit eligibility; dispatches zero inputs and submits no scheduler work.
+    /// </summary>
+    internal static object ReadAccountScheduleStatus(
+        string defaultRoot,
+        string? payloadJson = null,
+        Func<long>? utcTicks = null)
+    {
+        var opts = ParseAccountScheduleCommandOptions(payloadJson, Path.Combine(defaultRoot, "account-schedule-state.json"));
+        var state = W101AccountScheduleRunner.LoadCheckpoint(opts.CheckpointPath);
+        long nowTicks = (utcTicks ?? (() => DateTime.UtcNow.Ticks))();
+        bool due = W101AccountScheduleRunner.IsDailyCircuitDue(
+            nowTicks, state, opts.ScheduleOptions.DailyCircuitIntervalMinutes);
+        return new
+        {
+            command = "account-schedule-status",
+            checkpointPath = opts.CheckpointPath,
+            checkpointExists = File.Exists(opts.CheckpointPath),
+            isDailyCircuitDue = due,
+            state,
+        };
+    }
+
+    internal sealed record W101AccountScheduleCommandOptions(
+        string CheckpointPath,
+        string DailyCircuitRequestJson,
+        W101AccountScheduleOptions ScheduleOptions);
+
+    /// <summary>
+    /// Parses bounded account-schedule parameters from an optional JSON payload.
+    /// Clamps cycle and interval limits to prevent unbounded runs and requires a concrete checkpoint path.
+    /// </summary>
+    internal static W101AccountScheduleCommandOptions ParseAccountScheduleCommandOptions(
+        string? payloadJson,
+        string defaultCheckpointPath)
+    {
+        string checkpointPath = Path.GetFullPath(defaultCheckpointPath);
+        string dailyRequestJson = "{\"wizards\":[]}";
+        int intervalMinutes = 240;
+        int maxCycles = 2;
+        bool enableDaily = true;
+        bool enableAutopilot = true;
+
+        if (!string.IsNullOrWhiteSpace(payloadJson))
+        {
+            using var doc = JsonDocument.Parse(payloadJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                var root = doc.RootElement;
+                if (root.TryGetProperty("checkpointPath", out var cpEl) &&
+                    cpEl.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(cpEl.GetString()))
+                {
+                    checkpointPath = Path.GetFullPath(cpEl.GetString()!);
+                }
+                if (root.TryGetProperty("dailyCircuitRequestJson", out var reqEl) &&
+                    reqEl.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(reqEl.GetString()))
+                {
+                    dailyRequestJson = reqEl.GetString()!;
+                }
+                if (root.TryGetProperty("dailyCircuitIntervalMinutes", out var intEl) && intEl.TryGetInt32(out int parsedInt))
+                    intervalMinutes = Math.Clamp(parsedInt, 1, 1440);
+                if (root.TryGetProperty("maxScheduleCycles", out var cycEl) && cycEl.TryGetInt32(out int parsedCycles))
+                    maxCycles = Math.Clamp(parsedCycles, 1, 16);
+                if (root.TryGetProperty("enableDailyCircuit", out var edEl) && edEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    enableDaily = edEl.GetBoolean();
+                if (root.TryGetProperty("enableQuestAutopilot", out var eaEl) && eaEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    enableAutopilot = eaEl.GetBoolean();
+            }
+        }
+
+        return new W101AccountScheduleCommandOptions(
+            checkpointPath,
+            dailyRequestJson,
+            new W101AccountScheduleOptions(intervalMinutes, maxCycles, enableDaily, enableAutopilot));
+    }
+
+    /// <summary>
+    /// Fail-closed single-input-owner lease gate enforced before any native key or mouse dispatch.
+    /// </summary>
+    internal static bool HasDispatchLease(OperationContext? ctx) =>
+        ctx is not null &&
+        ctx.Request.WritesGame &&
+        !ctx.Request.DelegatedInput &&
+        ctx.Input is { CanDispatch: true } &&
+        ReferenceEquals(ctx.Input, GameInputLease.Current);
+
+    internal static async Task<RoutineReceipt> SendKeyPulseAsync(
+        OperationContext ctx,
         WizwalkerTarget target,
         string key,
         Func<double> clock,
         Func<bool> ready,
-        CancellationToken token)
+        CancellationToken token,
+        Func<WizwalkerTarget, string, bool, bool>? sendKey = null,
+        Func<int, CancellationToken, Task>? delay = null)
     {
-        if (!ready() || !W101ModuleInput.Send(target, key, false))
+        var sender = sendKey ?? W101ModuleInput.Send;
+        var wait = delay ?? Task.Delay;
+        if (!HasDispatchLease(ctx) || !ready() || !sender(target, key, false))
             return new(Guid.NewGuid().ToString("N"), key, clock(), false, true);
+
+        bool released = false;
         try
         {
-            await Task.Delay(40, token).ConfigureAwait(false);
+            await wait(40, token).ConfigureAwait(false);
         }
         finally
         {
-            _ = W101ModuleInput.Send(target, key, true);
+            released = sender(target, key, true);
         }
-        return new(Guid.NewGuid().ToString("N"), key, clock(), true, true);
+        return new(Guid.NewGuid().ToString("N"), key, clock(), true, released);
     }
 
-    private static async Task<RoutineReceipt> ClickNormalizedAsync(
+    internal static async Task<RoutineReceipt> ClickNormalizedAsync(
+        OperationContext ctx,
         WizwalkerTarget target,
         RectangleF bounds,
         Func<double> clock,
         Func<bool> ready,
         CancellationToken token)
     {
+        if (!HasDispatchLease(ctx))
+            return new(Guid.NewGuid().ToString("N"), "click", clock(), false, true);
         var size = GameWindows.ClientSize(target.Window);
         if (size.Width <= 0 || size.Height <= 0)
             return new(Guid.NewGuid().ToString("N"), "click-invalid-size", clock(), false, true);
@@ -439,7 +576,7 @@ internal static class W101WholeGameHostAdapter
             SendMessageTimeoutW((nint)target.Handle, 0x201u, 1u, lParam, 0x23, 200, out _) == 0)
             return new(Guid.NewGuid().ToString("N"), "click", clock(), false, true);
 
-        bool released;
+        bool released = false;
         try
         {
             await Task.Delay(40, token).ConfigureAwait(false);

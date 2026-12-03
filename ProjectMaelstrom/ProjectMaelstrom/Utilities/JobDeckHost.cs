@@ -66,16 +66,6 @@ internal sealed class JobDeckHost : IAsyncDisposable
         _dataRoot = Path.GetFullPath(dataRoot); _scheduler = scheduler;
         _deckbookWindow = deckbookWindow ?? CurrentDeckbookWindow;
         _liveInputRuntime = liveInputRuntime;
-        var routines = JobDeckRoutines.Create(PrepareQuest, travel: PrepareTravel,
-            dance: PrepareDance, danceBlock: (card, _) => W101PetDanceCard.Block(card, _danceEnabled && _session != null && _launch != null),
-            battle: PrepareBattle, battleBlock: (card, facts) => BattleBlock(card, facts),
-            fairgrounds: PrepareFairgrounds, fairgroundsBlock: (card, facts) => FairgroundsBlock(card, facts),
-            potions: PreparePotions, potionsBlock: (card, facts) => PotionsBlock(card, facts),
-            // Farming has no adapter: no telemetry producer exists yet to verify a farming
-            // routine's result (JobFactCatalog has no zone/kill/loot fact), so it stays
-            // "Preparation only" rather than report fabricated success.
-            inventory: PrepareInventory, inventoryBlock: (card, facts) => InventoryBlock(card, facts),
-            inspectCurrentWizard: () => _session?.Target, inspectionEvidence: () => Volatile.Read(ref _questReading));
         try
         {
             if (fileAdapter is null) _dataServiceBridge = new MaelstromRustBridge();
@@ -98,6 +88,26 @@ internal sealed class JobDeckHost : IAsyncDisposable
         if (!_offlinePack) _adapters.Discover(gamesDirectory);
         _dataHub = new ProjectMaelstrom.Data.MaelstromDataHub(bridge: _dataServiceBridge, subscriber: _dataSubscriber, seedDefaultW101Packs: !_offlinePack);
         _capabilityRouter = new ProjectMaelstrom.Routing.MaelstromCapabilityRouter(_dataHub);
+        var routines = W101WholeGameHostAdapter.CreateExtendedRoutines(
+            resolveBindings: BuildConnectedWholeGameBindings,
+            actionsEnabled: () => _session is not null && _launch is not null && _questEnabled,
+            quest: PrepareQuest, travel: PrepareTravel,
+            dance: PrepareDance, danceBlock: (card, _) => W101PetDanceCard.Block(card, _danceEnabled && _session != null && _launch != null),
+            battle: PrepareBattle, battleBlock: (card, facts) => BattleBlock(card, facts),
+            fairgrounds: PrepareFairgrounds, fairgroundsBlock: (card, facts) => FairgroundsBlock(card, facts),
+            potions: PreparePotions, potionsBlock: (card, facts) => PotionsBlock(card, facts),
+            // Farming has no adapter: no telemetry producer exists yet to verify a farming
+            // routine's result (JobFactCatalog has no zone/kill/loot fact), so it stays
+            // "Preparation only" rather than report fabricated success.
+            inventory: PrepareInventory, inventoryBlock: (card, facts) => InventoryBlock(card, facts),
+            inspectCurrentWizard: () => _session?.Target, inspectionEvidence: () => Volatile.Read(ref _questReading),
+            autopilotBlock: (_, _) => WholeGameBlock("Whole-game autopilot", _questEnabled),
+            dailyCircuitBlock: (_, _) => WholeGameBlock("Daily circuit", _questEnabled),
+            fishingBlock: (_, _) => WholeGameBlock("Acoustic fishing", _questEnabled),
+            silverChestBlock: (_, _) => WholeGameBlock("Silver chest solver", _questEnabled),
+            petGameBlock: (_, _) => WholeGameBlock("Pet game", _danceEnabled),
+            unifiedFairgroundsBlock: (_, _) => WholeGameBlock("Unified fairgrounds", _fairgroundsEnabled),
+            includePetGames: false);
         var w101Lifecycle = new W101LifecycleAdapter(
             planningHandProbe: _ => Volatile.Read(ref _questReading)?.CombatContext?.PlanningVisible == true);
         _lifecycle = new MaelstromHostLifecycle([w101Lifecycle]);
@@ -160,13 +170,15 @@ internal sealed class JobDeckHost : IAsyncDisposable
         {
             if (request.Command == "actuate")
                 return new(true, Actuate(request.Arguments));
+            if (request.Command == "account-schedule")
+                return new(true, RunAccountSchedule(request.Arguments));
 
             lock (_gate)
             {
-                if ((_stop.IsCancellationRequested || _draining) && request.Command is not ("state" or "catalog" or "snapshot" or "preview" or "validate-routine" or "capabilities" or "deckbook" or "combat-readiness" or "data-service" or "adapter-list" or "adapter-inspect" or "system-introspect"))
+                if ((_stop.IsCancellationRequested || _draining) && request.Command is not ("state" or "catalog" or "snapshot" or "preview" or "validate-routine" or "capabilities" or "deckbook" or "combat-readiness" or "data-service" or "adapter-list" or "adapter-inspect" or "system-introspect" or "account-schedule-status"))
                     throw new InvalidOperationException("The deck owner is draining work. New actions are blocked.");
                 var args = request.Arguments;
-                if (_watchCombat && request.Command is not ("connect" or "disconnect" or "pause" or "stop" or "state" or "snapshot" or "data-service" or "coach-status" or "windows" or "catalog" or "combat-readiness" or "observe" or "history" or "capabilities" or "adapter-list" or "adapter-inspect" or "system-introspect"))
+                if (_watchCombat && request.Command is not ("connect" or "disconnect" or "pause" or "stop" or "state" or "snapshot" or "data-service" or "coach-status" or "windows" or "catalog" or "combat-readiness" or "observe" or "history" or "capabilities" or "adapter-list" or "adapter-inspect" or "system-introspect" or "account-schedule-status"))
                     throw new InvalidOperationException("The combat watch connection is read-only.");
                 if (_offlinePack && request.Command is not ("catalog" or "state" or "step" or "step-card" or "start" or "stop" or "pause" or "preview" or "history" or "deal" or "replace"))
                     throw new InvalidOperationException("This host serves an offline file workspace.");
@@ -221,6 +233,9 @@ internal sealed class JobDeckHost : IAsyncDisposable
                     "record-decision" => RecordDecisionFromDeck(args),
                     "import-manifest" => ImportManifestFromDeck(args),
                     "qualification-preflight" => RunQualificationPreflight(args),
+                    "account-schedule-status" => W101WholeGameHostAdapter.ReadAccountScheduleStatus(
+                        _dataRoot,
+                        args.ValueKind == JsonValueKind.Object ? args.GetRawText() : null),
                     "adapter-list" => _adapters.ListSummaries(),
                     "adapter-inspect" => _adapters.Inspect(
                         args.ValueKind == JsonValueKind.Object && args.TryGetProperty("gameId", out var gid) && gid.ValueKind == JsonValueKind.String
@@ -735,6 +750,71 @@ internal sealed class JobDeckHost : IAsyncDisposable
               ?? ToolIntegrationService.FindWorkspace(AppContext.BaseDirectory)
               ?? AppContext.BaseDirectory;
         return W101LiveQualificationHarness.RunPreflight(repoRoot, _session?.Target);
+    }
+
+    /// <summary>
+    /// Fail-closed readiness gate for whole-game routines registered on <see cref="JobDeckHost"/>.
+    /// Requires a connected W101 window session and an explicit domain opt-in flag.
+    /// </summary>
+    private string? WholeGameBlock(string routineName, bool domainOptIn)
+    {
+        if (_session is null || _launch is null)
+            return $"Connect Wizard101 first before running {routineName}.";
+        if (!domainOptIn)
+            return $"Explicitly enable {routineName} actions before running.";
+        return null;
+    }
+
+    private W101WholeGameBindings BuildConnectedWholeGameBindings()
+    {
+        var session = _session ?? throw new InvalidOperationException("Connect Wizard101 before running whole-game routines.");
+        string? repoRoot = ToolIntegrationService.FindWorkspace(Environment.CurrentDirectory)
+            ?? ToolIntegrationService.FindWorkspace(AppContext.BaseDirectory);
+        return W101WholeGameHostAdapter.BuildLiveBindings(
+            session.Target,
+            _dataHub,
+            _capabilityRouter,
+            repoRoot: repoRoot);
+    }
+
+    /// <summary>
+    /// Executes <see cref="W101AccountScheduleRunner"/> outside <see cref="_gate"/> after
+    /// validating connection, idle state, and explicit actuation opt-in (E-004).
+    /// </summary>
+    private object RunAccountSchedule(JsonElement args)
+    {
+        W101WholeGameBindings bindings;
+        bool effectiveEnableActions;
+        string? payloadJson = args.ValueKind == JsonValueKind.Object ? args.GetRawText() : null;
+
+        lock (_gate)
+        {
+            if (_stop.IsCancellationRequested || _draining)
+                throw new InvalidOperationException("The deck owner is draining work. New actions are blocked.");
+            if (_watchCombat)
+                throw new InvalidOperationException("The combat watch connection is read-only.");
+            if (_offlinePack)
+                throw new InvalidOperationException("This host serves an offline file workspace.");
+            if (_session is null || _launch is null)
+                throw new InvalidOperationException("Connect Wizard101 before running the account schedule.");
+            if (IsBusy)
+                throw new InvalidOperationException("An operation is already active.");
+
+            bindings = BuildConnectedWholeGameBindings();
+            bool requestedActions = args.ValueKind == JsonValueKind.Object &&
+                args.TryGetProperty("enableActions", out var ea) &&
+                ea.ValueKind == JsonValueKind.True;
+            effectiveEnableActions = requestedActions && _questEnabled;
+        }
+
+        return W101WholeGameHostAdapter.ExecuteWholeGameCommandAsync(
+            "account-schedule",
+            _scheduler,
+            bindings,
+            _dataRoot,
+            enableActions: effectiveEnableActions,
+            payloadJson: payloadJson,
+            token: _stop.Token).GetAwaiter().GetResult();
     }
     private object ReadSharedTreeSnapshot()
     {
