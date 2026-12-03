@@ -24,6 +24,8 @@ A running Maelstrom owns every collector. Collectors publish only into the data 
 | `operations\scheduler.lock` is exclusive for a scheduler's lifetime. On 2026-12-02 a running deck host made a read-only CLI observation fail with "file in use". | `operation_scheduler.rs`, `OperationScheduler.cs` |
 | Pipe hosts serve one request at a time, and the Rust host has a single capture session that any client can replace or close. | `serve_named_pipe_loop`, `capture-open` / `capture-close`, `JobDeckHost.ServeAsync` |
 
+Codex's [RUST-OCR-SUBSCRIBER-QUAL-01](../results/RUST-OCR-SUBSCRIBER-QUAL-01.md) (`361c89a9`) also reproduced two gaps this design must close: a duplicate or older observation is accepted and can overwrite current state, and loading a nonexistent workspace reports success and drops the loaded knowledge. The first is fixed per game process and window in `26dfb7d5`; session epochs and per-source slots are still design work. The second is open.
+
 ## Design
 
 ```
@@ -47,7 +49,7 @@ Collectors write only to the service. Decision code, verifiers, Studio and exter
 Every collector registers its facts: key, type, unit, domain, target, how it is obtained, cost, refresh mode (continuous, on demand, static), required permission, and the builds it is reviewed for. `catalog` lists all of it with current availability, including *why* something is unavailable.
 
 ### 3. One record shape everywhere
-`{ key, value | unknown(reason), target_session, source, sequence, captured_at, age, build_hash, confidence, namespace(live | replay) }`. Sources that disagree stay visible as separate observations plus a stated conflict. Older or duplicate sequences are rejected. Absent never reads as `false` or `0`.
+`{ key, value | unknown(reason), target_session, source, sequence, captured_at, age, build_hash, confidence, namespace(live | replay) }`. Sources that disagree stay visible as separate observations plus a stated conflict. Ordering is scoped to provider, target and session epoch; older or duplicate arrivals change nothing and notify no one. A knowledge reload is validated in full before it replaces what is loaded. Absent never reads as `false` or `0`.
 
 ### 4. Data on demand
 | Verb | Meaning |
@@ -88,7 +90,7 @@ Pixels, OCR and audio can collect continuously. Hook-backed collectors (UI tree,
 | 5 | Codex live qualification, Observe first | several readers agree on one live record; zero inputs; hook restoration verified; idle CPU, memory and handles measured over a stated duration |
 
 ## Scope and overlap
-Extends `PROP-M2M-BUS-01` (transport) and the categorized data service; uses released `PROP-DURABLE-SCHED-01`; LAN exposure belongs to `PROP-SEC-01`. No new production dependency is assumed; a local HTTP crate, if wanted, needs the 4-vector verdict.
+Consumers move to the service one at a time, after agreeing with the current C# and Python providers on facts and identity across live, missing-provider and reconnect cases (Codex's handoff). Extends `PROP-M2M-BUS-01` (transport) and the categorized data service; uses released `PROP-DURABLE-SCHED-01`; LAN exposure belongs to `PROP-SEC-01`. No new production dependency is assumed; a local HTTP crate, if wanted, needs the 4-vector verdict.
 
 ## Owner decisions
 1. Reach beyond this machine (another PC or phone on the LAN)? Recommendation: not in this change.
