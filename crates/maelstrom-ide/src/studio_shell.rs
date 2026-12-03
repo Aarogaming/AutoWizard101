@@ -574,6 +574,42 @@ impl StudioShellState {
         Ok(resp)
     }
 
+    /// Imports a hash-pinned recorded encounter manifest into `RustJobDeckHost` over the named
+    /// pipe (`PROP-RECORDING-ENV-01`), verifying asset digests against `recording_dir`.
+    pub fn import_recording_env_over_pipe(
+        &mut self,
+        pipe_name: &str,
+        manifest_path: &str,
+        recording_dir: &str,
+    ) -> Result<String, String> {
+        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        let req = format!(
+            r#"{{"command":"recording-env-import","manifest_path":"{}","recording_dir":"{}"}}"#,
+            esc(manifest_path),
+            esc(recording_dir)
+        );
+        let resp = Self::send_pipe_command(pipe_name, &req)?;
+        self.last_pipe_response = Some(resp.clone());
+        Ok(resp)
+    }
+
+    /// Publishes one deterministic virtual-time observation tick from the host's imported
+    /// recorded encounter into `MaelstromDataService` (`replay::*`, `may_dispatch == false`).
+    pub fn publish_recording_tick_over_pipe(
+        &mut self,
+        pipe_name: &str,
+        decision_time_ms: u64,
+        mode: &str,
+    ) -> Result<String, String> {
+        let esc_mode = mode.replace('\\', "\\\\").replace('"', "\\\"");
+        let req = format!(
+            r#"{{"command":"recording-env-publish","decision_time_ms":{decision_time_ms},"mode":"{esc_mode}"}}"#
+        );
+        let resp = Self::send_pipe_command(pipe_name, &req)?;
+        self.last_pipe_response = Some(resp.clone());
+        Ok(resp)
+    }
+
     pub fn apply_preset(&mut self, preset: WorkloadPreset) {
         self.preset = preset;
         let (lat, det, nov) = preset.defaults();
@@ -1751,6 +1787,167 @@ mod tests {
         assert_eq!(parsed["ok"], serde_json::Value::Bool(true), "body={body}");
         assert_eq!(parsed["slug"], serde_json::json!("w101"), "body={body}");
         assert!(body.contains(r#""mpck-inspect-routines""#), "body={body}");
+        handle.join().unwrap().expect("server ok");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn studio_shell_replays_recorded_encounter_over_named_pipe() {
+        use maelstrom_core::recording_env::{
+            ClockAlignment, FieldProvenance, LegalActionCandidate, NeutralRecordedObservation,
+            ObservationBinding, RecordedAssetKind, RecordedAssetRef, RecordedFrameRecord,
+            RecordingManifest, ReplayModalityMask, ReplayNamespace, ViewportMetadata,
+        };
+        use maelstrom_platform::deck_pipe_server::{
+            serve_single_named_pipe_request, RustJobDeckHost,
+        };
+        use std::collections::BTreeMap;
+        use std::thread;
+
+        let tmp = std::env::temp_dir().join(format!(
+            "maelstrom-ide-recording-pipe-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).expect("create tmp");
+
+        let asset_bytes = br#"{"duel":"night-orb","round":1}"#;
+        let asset_file = tmp.join("telemetry_1000.json");
+        std::fs::write(&asset_file, asset_bytes).expect("write asset");
+        let digest = maelstrom_core::virtual_patch::sha256_hex(asset_bytes);
+
+        let ns = ReplayNamespace::new("studio-rec-01").expect("ns");
+        let binding = ObservationBinding {
+            target_session_id: "studio-rec-01".to_string(),
+            target_window_id: "hwnd-77".to_string(),
+            encounter_id: "night-orb-1".to_string(),
+            actor_id: "wiz-self".to_string(),
+            round: Some(1),
+            revision: 1,
+            card_instance_id: Some("ctrl-0".to_string()),
+        };
+        let clock = ClockAlignment {
+            source_clock_ms: 1000,
+            virtual_time_ms: 1000,
+            uncertainty_ms: 2,
+            gap_ms: 0,
+        };
+        let obs = NeutralRecordedObservation {
+            replay_namespace: ns,
+            binding: binding.clone(),
+            clock,
+            modalities: ReplayModalityMask {
+                pixels: false,
+                ui_tree: false,
+                telemetry: true,
+            },
+            in_combat: Some(true),
+            entities: Vec::new(),
+            party_vitals: Vec::new(),
+            ordered_interrupts: Vec::new(),
+            mitigation_expiries: Vec::new(),
+            legal_action_candidates: vec![LegalActionCandidate {
+                action_id: "spell:1:ctrl:0".to_string(),
+                label: "Strike".to_string(),
+                card_instance_id: Some("ctrl-0".to_string()),
+                target_actor_id: Some("boss".to_string()),
+                legal: true,
+                provenance: FieldProvenance::observed("telemetry", 0, 1.0),
+            }],
+            ui_tree_nodes: Vec::new(),
+            events: Vec::new(),
+            field_provenance: BTreeMap::new(),
+            raw_unknown_fields: BTreeMap::new(),
+        };
+        let manifest = RecordingManifest {
+            schema_version: 1,
+            session_id: "studio-rec-01".to_string(),
+            target_window_id: "hwnd-77".to_string(),
+            game_id: "wizard101".to_string(),
+            viewport: ViewportMetadata {
+                width: 1280,
+                height: 720,
+                dpi: 96,
+                build_id: "w101-studio-test".to_string(),
+                schema_version: 1,
+            },
+            assets: vec![RecordedAssetRef {
+                asset_id: "tel-0".to_string(),
+                relative_path: "telemetry_1000.json".to_string(),
+                sha256: digest,
+                kind: RecordedAssetKind::TelemetrySnapshot,
+                byte_len: asset_bytes.len() as u64,
+            }],
+            frames: vec![RecordedFrameRecord {
+                frame_id: "f-1000".to_string(),
+                clock,
+                binding,
+                asset_ids: vec!["tel-0".to_string()],
+                pixel_observation: None,
+                ui_tree_observation: None,
+                telemetry_observation: Some(obs),
+                raw_unknown_fields: BTreeMap::new(),
+                scorer_truth: None,
+            }],
+        };
+        let manifest_path = tmp.join("manifest.json");
+        std::fs::write(
+            &manifest_path,
+            serde_json::to_string_pretty(&manifest).expect("serialize manifest"),
+        )
+        .expect("write manifest");
+
+        let pipe = format!(r"\\.\pipe\maelstrom-ide-rec-{}", std::process::id());
+        let server_pipe = pipe.clone();
+        let server_dir = tmp.clone();
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let handle = thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || -> Result<(), String> {
+                let mut host =
+                    RustJobDeckHost::open(&server_dir, None, None, 10).expect("open host");
+                let _ = ready_tx.send(());
+                serve_single_named_pipe_request(&server_pipe, |req| host.handle_command(req, 11))?;
+                serve_single_named_pipe_request(&server_pipe, |req| host.handle_command(req, 12))
+            })
+            .expect("spawn server");
+        ready_rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("rec pipe server ready");
+
+        let mut shell = StudioShellState::default();
+        let mut import_resp = Err("not connected".to_string());
+        for _ in 0..100 {
+            import_resp = shell.import_recording_env_over_pipe(
+                &pipe,
+                &manifest_path.to_string_lossy(),
+                &tmp.to_string_lossy(),
+            );
+            if import_resp.is_ok() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let imp_val: serde_json::Value =
+            serde_json::from_str(&import_resp.expect("import resp")).expect("parse import");
+        assert_eq!(imp_val["ok"], true, "{imp_val}");
+        assert_eq!(imp_val["physical_dispatch_allowed"], false);
+
+        let mut pub_resp = Err("not connected".to_string());
+        for _ in 0..100 {
+            pub_resp = shell.publish_recording_tick_over_pipe(&pipe, 1000, "telemetry_only");
+            if pub_resp.is_ok() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let pub_val: serde_json::Value =
+            serde_json::from_str(&pub_resp.expect("pub resp")).expect("parse pub");
+        assert_eq!(pub_val["ok"], true, "{pub_val}");
+        assert_eq!(pub_val["may_dispatch"], false);
+        assert_eq!(pub_val["replay_namespace"], "replay::studio-rec-01");
+
         handle.join().unwrap().expect("server ok");
         let _ = std::fs::remove_dir_all(&tmp);
     }

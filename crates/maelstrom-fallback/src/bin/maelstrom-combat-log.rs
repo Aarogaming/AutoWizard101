@@ -1219,32 +1219,32 @@ fn reconcile_cast(
     Ok((release["receipt"].clone(), json!(damage_over_time)))
 }
 
-fn project_read_to_recording_manifest(
-    value: &Value,
-    raw_bytes: &[u8],
-    relative_path: &str,
-) -> Result<maelstrom_core::recording_env::RecordingManifest> {
+fn build_frame_from_read(
+    read: &Read,
+    session_id: &str,
+    revision: u64,
+    gap_ms: u64,
+    asset_id: &str,
+    scorer_truth: Option<maelstrom_core::recording_env::ScorerTruthLabel>,
+) -> Result<maelstrom_core::recording_env::RecordedFrameRecord> {
     use maelstrom_core::recording_env::{
         ClockAlignment, FieldProvenance, LegalActionCandidate, NeutralEntityState,
-        NeutralRecordedObservation, ObservationBinding, PartyVitalEntry, RecordedAssetKind,
-        RecordedAssetRef, RecordedFrameRecord, RecordingManifest, ReplayModalityMask,
-        ReplayNamespace, UiTreeNodeRef, ViewportMetadata,
+        NeutralRecordedObservation, ObservationBinding, PartyVitalEntry, RecordedFrameRecord,
+        ReplayModalityMask, ReplayNamespace, UiTreeNodeRef,
     };
     use std::collections::BTreeMap;
 
-    let read = parse(value)?;
     let duel_id = read.combat_context.duel_candidates.id.trim();
     if duel_id.is_empty() {
         return Err("duel_id is empty".into());
     }
-    let session_id = format!("w101-duel-{duel_id}");
-    let ns = ReplayNamespace::new(&session_id).map_err(|e| format!("{e:?}"))?;
+    let ns = ReplayNamespace::new(session_id).map_err(|e| format!("{e:?}"))?;
     let virtual_time_ms = read.observed_utc_ticks / 10_000;
     let clock = ClockAlignment {
         source_clock_ms: virtual_time_ms,
         virtual_time_ms,
         uncertainty_ms: 0,
-        gap_ms: 0,
+        gap_ms,
     };
 
     let actor_id = read
@@ -1257,7 +1257,7 @@ fn project_read_to_recording_manifest(
         .unwrap_or_else(|| "unknown-player".to_string());
 
     let binding = ObservationBinding {
-        target_session_id: session_id.clone(),
+        target_session_id: session_id.to_string(),
         target_window_id: read
             .target
             .get("WindowHandle")
@@ -1267,7 +1267,7 @@ fn project_read_to_recording_manifest(
         encounter_id: duel_id.to_string(),
         actor_id: actor_id.clone(),
         round: read.combat_context.duel_candidates.round,
-        revision: 1,
+        revision,
         card_instance_id: None,
     };
 
@@ -1377,11 +1377,41 @@ fn project_read_to_recording_manifest(
         raw_unknown_fields: BTreeMap::new(),
     });
 
+    Ok(RecordedFrameRecord {
+        frame_id: format!("read-{revision}-{}", read.observed_utc_ticks),
+        clock,
+        binding,
+        asset_ids: vec![asset_id.to_string()],
+        pixel_observation: None,
+        ui_tree_observation: ui_tree_obs,
+        telemetry_observation: Some(telemetry_obs),
+        raw_unknown_fields: BTreeMap::new(),
+        scorer_truth,
+    })
+}
+
+fn project_read_to_recording_manifest(
+    value: &Value,
+    raw_bytes: &[u8],
+    relative_path: &str,
+) -> Result<maelstrom_core::recording_env::RecordingManifest> {
+    use maelstrom_core::recording_env::{
+        RecordedAssetKind, RecordedAssetRef, RecordingManifest, ViewportMetadata,
+    };
+
+    let read = parse(value)?;
+    let duel_id = read.combat_context.duel_candidates.id.trim();
+    if duel_id.is_empty() {
+        return Err("duel_id is empty".into());
+    }
+    let session_id = format!("w101-duel-{duel_id}");
+    let frame = build_frame_from_read(&read, &session_id, 1, 0, "planning-read-0", None)?;
     let sha256 = maelstrom_core::virtual_patch::sha256_hex(raw_bytes);
+
     Ok(RecordingManifest {
         schema_version: 1,
         session_id,
-        target_window_id: binding.target_window_id.clone(),
+        target_window_id: frame.binding.target_window_id.clone(),
         game_id: "wizard101".to_string(),
         viewport: ViewportMetadata {
             width: 1280,
@@ -1400,18 +1430,141 @@ fn project_read_to_recording_manifest(
             kind: RecordedAssetKind::TelemetrySnapshot,
             byte_len: raw_bytes.len() as u64,
         }],
-        frames: vec![RecordedFrameRecord {
-            frame_id: format!("read-{}", read.observed_utc_ticks),
-            clock,
-            binding,
-            asset_ids: vec!["planning-read-0".to_string()],
-            pixel_observation: None,
-            ui_tree_observation: ui_tree_obs,
-            telemetry_observation: Some(telemetry_obs),
-            raw_unknown_fields: BTreeMap::new(),
-            scorer_truth: None,
-        }],
+        frames: vec![frame],
     })
+}
+
+fn project_bundle_to_recording_manifest(
+    bundle: &Value,
+    raw_bytes: &[u8],
+    relative_path: &str,
+) -> Result<maelstrom_core::recording_env::RecordingManifest> {
+    use maelstrom_core::recording_env::{
+        RecordedAssetKind, RecordedAssetRef, RecordingManifest, ScorerTruthLabel, ViewportMetadata,
+    };
+
+    let before = parse(&bundle["before"])?;
+    let after = parse(&bundle["after"])?;
+    let before_round = before.numbered_round()?;
+    let after_round = after.numbered_round()?;
+    let later = (!bundle["later"].is_null())
+        .then(|| parse(&bundle["later"]))
+        .transpose()?;
+
+    let same_duel = |read: &Read| {
+        read.target == before.target
+            && read.duel().id == before.duel().id
+            && read.player().owner_id == before.player().owner_id
+    };
+    if !same_duel(&after)
+        || before_round.checked_add(1) != Some(after_round)
+        || before.observed_utc_ticks >= after.observed_utc_ticks
+        || later.as_ref().is_some_and(|read| {
+            !same_duel(read)
+                || read.duel().round.is_none()
+                || after_round.checked_add(1) != read.duel().round
+                || after.observed_utc_ticks >= read.observed_utc_ticks
+        })
+    {
+        return Err("Bundle frames fail monotonic/same-duel consistency checks".into());
+    }
+
+    let duel_id = before.duel().id.trim();
+    let session_id = format!("w101-bundle-{duel_id}");
+    let before_ms = before.observed_utc_ticks / 10_000;
+    let after_ms = after.observed_utc_ticks / 10_000;
+
+    // Extract out-of-band scorer truth from `cast` when present (strictly stripped on import).
+    let scorer_truth = bundle["cast"]
+        .get("maelstromCast")
+        .and_then(|c| c.as_object())
+        .and_then(|cast_obj| {
+            let spell_id = cast_obj.get("spellId").and_then(|v| v.as_u64())?;
+            let ctrl = cast_obj.get("controlIndex").and_then(|v| v.as_u64())?;
+            let target = cast_obj
+                .get("targetOwnerId")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            Some(ScorerTruthLabel {
+                decision_time_ms: before_ms,
+                filmed_action_id: format!("spell:{spell_id}:ctrl:{ctrl}"),
+                filmed_target_actor_id: target,
+                observed_outcome: "ongoing".to_string(),
+                horizon_turns: 1,
+            })
+        });
+
+    let f_before =
+        build_frame_from_read(&before, &session_id, 1, 0, "combat-bundle-0", scorer_truth)?;
+    let f_after = build_frame_from_read(
+        &after,
+        &session_id,
+        2,
+        after_ms.saturating_sub(before_ms),
+        "combat-bundle-0",
+        None,
+    )?;
+    let mut frames = vec![f_before, f_after];
+    if let Some(ref later_read) = later {
+        let later_ms = later_read.observed_utc_ticks / 10_000;
+        frames.push(build_frame_from_read(
+            later_read,
+            &session_id,
+            3,
+            later_ms.saturating_sub(after_ms),
+            "combat-bundle-0",
+            None,
+        )?);
+    }
+
+    let sha256 = maelstrom_core::virtual_patch::sha256_hex(raw_bytes);
+    let target_window_id = frames[0].binding.target_window_id.clone();
+    Ok(RecordingManifest {
+        schema_version: 1,
+        session_id,
+        target_window_id,
+        game_id: "wizard101".to_string(),
+        viewport: ViewportMetadata {
+            width: 1280,
+            height: 720,
+            dpi: 96,
+            build_id: before
+                .gear_id
+                .clone()
+                .unwrap_or_else(|| "unknown-w101-build".to_string()),
+            schema_version: 1,
+        },
+        assets: vec![RecordedAssetRef {
+            asset_id: "combat-bundle-0".to_string(),
+            relative_path: relative_path.to_string(),
+            sha256,
+            kind: RecordedAssetKind::TelemetrySnapshot,
+            byte_len: raw_bytes.len() as u64,
+        }],
+        frames,
+    })
+}
+
+fn export_recording_bundle(
+    bundle_path: &std::path::Path,
+    out_path: &std::path::Path,
+) -> Result<()> {
+    let mut data = Vec::new();
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    File::open(bundle_path)?
+        .take(LIMIT + 1)
+        .read_to_end(&mut data)?;
+    if data.len() as u64 > LIMIT {
+        return Err("Saved evidence exceeded 8 MiB".into());
+    }
+    let value: Value = serde_json::from_slice(&data)?;
+    let rel = bundle_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("combat-bundle.json");
+    let manifest = project_bundle_to_recording_manifest(&value, &data, rel)?;
+    std::fs::write(out_path, serde_json::to_string_pretty(&manifest)?)?;
+    Ok(())
 }
 
 fn export_recording_env(read_path: &std::path::Path, out_path: &std::path::Path) -> Result<()> {
@@ -1448,6 +1601,9 @@ fn main() -> Result<()> {
     if let [mode, read_path, out_path] = args.as_slice() {
         if mode == "--export-recording-env" {
             return export_recording_env(read_path.as_ref(), out_path.as_ref());
+        }
+        if mode == "--export-recording-bundle" {
+            return export_recording_bundle(read_path.as_ref(), out_path.as_ref());
         }
     }
     let (args, samples) = match args.as_slice() {
@@ -1892,5 +2048,56 @@ mod tests {
             .expect("telemetry obs");
         assert!(obs.modalities.telemetry && !obs.modalities.pixels);
         assert!(!obs.entities.is_empty());
+    }
+
+    #[test]
+    fn exports_multi_frame_bundle_with_causal_separation_and_rejects_bad_bundles() {
+        use maelstrom_core::recording_env::{RecordedEncounterProvider, ReplayProviderMode};
+        use std::collections::BTreeMap;
+
+        let mut before = planning_read(json!(true));
+        before["ObservedUtcTicks"] = json!(10_000_000);
+        let mut after = before.clone();
+        after["ObservedUtcTicks"] = json!(25_000_000);
+        after["CombatContext"]["DuelCandidates"]["Round"] = json!(2);
+        let mut later = after.clone();
+        later["ObservedUtcTicks"] = json!(40_000_000);
+        later["CombatContext"]["DuelCandidates"]["Round"] = json!(3);
+
+        let bundle = json!({
+            "cast": { "schemaVersion": 1, "duelId": "duel", "round": 1, "maelstromCast": { "spellId": 1, "controlIndex": 0 } },
+            "before": before,
+            "after": after,
+            "later": later,
+        });
+        let raw = serde_json::to_vec(&bundle).expect("serialize bundle");
+        let manifest = project_bundle_to_recording_manifest(&bundle, &raw, "bundle.json")
+            .expect("bundle manifest");
+        assert_eq!(manifest.frames.len(), 3);
+        assert_eq!(manifest.frames[1].clock.gap_ms, 1500);
+        assert_eq!(manifest.frames[2].clock.gap_ms, 1500);
+
+        let mut hashes = BTreeMap::new();
+        hashes.insert(
+            "combat-bundle-0".to_string(),
+            maelstrom_core::virtual_patch::sha256_hex(&raw),
+        );
+        let provider = RecordedEncounterProvider::import(manifest, &hashes).expect("import");
+        // Causal barrier: observing at before_ms (1000) returns round 1 (revision 1), not round 2.
+        let obs1 = provider
+            .observe_up_to(1000, ReplayProviderMode::TelemetryOnly)
+            .expect("obs1");
+        assert_eq!(obs1.binding.round, Some(1));
+        assert_eq!(obs1.binding.revision, 1);
+
+        // Negative: non-monotonic timestamps fail closed.
+        let mut bad_time = bundle.clone();
+        bad_time["after"]["ObservedUtcTicks"] = bad_time["before"]["ObservedUtcTicks"].clone();
+        assert!(project_bundle_to_recording_manifest(&bad_time, &raw, "bad.json").is_err());
+
+        // Negative: cross-duel mismatch fails closed.
+        let mut bad_duel = bundle.clone();
+        bad_duel["after"]["CombatContext"]["DuelCandidates"]["DuelId"] = json!("other-duel");
+        assert!(project_bundle_to_recording_manifest(&bad_duel, &raw, "bad.json").is_err());
     }
 }
