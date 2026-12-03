@@ -237,42 +237,23 @@ impl TeleportGatekeeper {
     }
 }
 
-/// Hand-set lower bound on gate hops from a canonical zone to The Commons, following the starter
-/// GOAP repertoire and `games/w101/world_topology.json` (some pack routes are longer). Returns
-/// `None` for an unrecognised zone, or one neither source connects, so it never justifies
-/// `RecallToCommons` (E-012).
-fn hops_to_commons(zone: &str) -> Option<usize> {
-    use crate::quest_domain::*;
-
-    let canonical = resolve_canonical_zone(zone)?;
-    Some(match canonical {
-        ZONE_COMMONS => 0,
-        ZONE_HEADMASTER_OFFICE
-        | ZONE_RAVENWOOD
-        | ZONE_GOLEM_COURT
-        | ZONE_SHOPPING_DISTRICT
-        | ZONE_UNICORN_WAY
-        | ZONE_OLDE_TOWN
-        | ZONE_PET_PAVILION
-        | ZONE_NIGHTSIDE => 1,
-        ZONE_TRITON_AVENUE
-        | ZONE_FIRECAT_ALLEY
-        | ZONE_CYCLOPS_LANE
-        | ZONE_COLOSSUS_BOULEVARD
-        | ZONE_CRAB_ALLEY
-        | ZONE_SUNKEN_CITY
-        | ZONE_BAZAAR => 2,
-        // Known outer Spiral worlds are at least 3 transitions from Wizard City's Commons hub.
-        ZONE_KROKOTOPIA | ZONE_MARLEYBONE | ZONE_MOOSHU | ZONE_DRAGONSPYRE | ZONE_GRIZZLEHEIM
-        | ZONE_WYSTERIA | ZONE_CELESTIA | ZONE_ZAFARIA | ZONE_AVALON | ZONE_AZTECA
-        | ZONE_KHRYSALIS | ZONE_POLARIS | ZONE_MIRAGE | ZONE_EMPYREA | ZONE_KARAMELLE
-        | ZONE_LEMURIA | ZONE_NOVUS | ZONE_WALLARU => 3,
-        _ => return None,
-    })
+/// Computes exact minimum gate hops from `zone` to The Commons directly from `topology`
+/// (`WorldTopologyPack` / `games/w101/world_topology.json`, P-16). Returns `None` for any
+/// unrecognised zone or any zone with no sourced link path to `COMMONS`, so unsourced zones
+/// never justify `RecallToCommons` (E-012).
+pub fn hops_to_commons_in(
+    topology: &crate::world_topology_pack::WorldTopologyPack,
+    zone: &str,
+) -> Option<usize> {
+    let canonical = resolve_canonical_zone(zone).unwrap_or_else(|| zone.trim());
+    topology
+        .hop_distance_between(canonical, "COMMONS")
+        .or_else(|| topology.hop_distance_between(zone, "COMMONS"))
 }
 
 impl TeleportGatekeeper {
-    /// Evaluates whether fast-travel provides substantial topological shortcut savings over walking.
+    /// Evaluates whether fast-travel provides substantial topological shortcut savings over walking,
+    /// using the default `WorldTopologyPack::w101_default()` topology graph.
     pub fn evaluate_fast_travel(
         &self,
         now_ms: f64,
@@ -280,6 +261,28 @@ impl TeleportGatekeeper {
         destination_zone: &str,
         planned_hops_count: usize,
         in_combat: bool,
+    ) -> TeleportDecision {
+        let topology = crate::world_topology_pack::WorldTopologyPack::w101_default();
+        self.evaluate_fast_travel_with_topology(
+            now_ms,
+            current_zone,
+            destination_zone,
+            planned_hops_count,
+            in_combat,
+            &topology,
+        )
+    }
+
+    /// Evaluates whether fast-travel provides substantial topological shortcut savings over walking,
+    /// deriving gate-hop counts directly from the supplied `topology` pack (`world_topology.json`).
+    pub fn evaluate_fast_travel_with_topology(
+        &self,
+        now_ms: f64,
+        current_zone: &str,
+        destination_zone: &str,
+        planned_hops_count: usize,
+        in_combat: bool,
+        topology: &crate::world_topology_pack::WorldTopologyPack,
     ) -> TeleportDecision {
         if in_combat || !self.is_teleport_ready(now_ms) {
             return TeleportDecision::None;
@@ -318,7 +321,7 @@ impl TeleportGatekeeper {
 
         // 2. Evaluate Recall to Commons ("Go to Commons")
         if self.config.allow_commons_recall && !start.eq_ignore_ascii_case(ZONE_COMMONS) {
-            if let Some(hop_savings) = hops_to_commons(start) {
+            if let Some(hop_savings) = hops_to_commons_in(topology, start) {
                 if hop_savings >= self.config.min_hop_savings_for_teleport {
                     let events = vec![
                         InputEvent::KeyDown {
@@ -536,8 +539,33 @@ mod tests {
         // Unread mana fails closed on mark_location.
         let mut unread_gk = TeleportGatekeeper::default();
         assert_eq!(
-            unread_gk.mark_location(10.0, "PetPavilion", Pose2D::new(0.0, 0.0, 0.0), None, None,),
+            unread_gk.mark_location(10.0, "PetPavilion", Pose2D::new(0.0, 0.0, 0.0), None, None),
             Err(TeleportRejectionReason::InsufficientMana)
         );
+    }
+
+    #[test]
+    fn test_hops_to_commons_matches_world_topology_json() {
+        let raw = include_str!("../../../games/w101/world_topology.json");
+        let pack: crate::world_topology_pack::WorldTopologyPack =
+            serde_json::from_str(raw).expect("parse games/w101/world_topology.json");
+
+        assert_eq!(hops_to_commons_in(&pack, "The Commons"), Some(0));
+        assert_eq!(hops_to_commons_in(&pack, "PetPavilion"), Some(1));
+        assert_eq!(hops_to_commons_in(&pack, "Nightside"), Some(1));
+        assert_eq!(hops_to_commons_in(&pack, "Olde Town"), Some(2));
+        assert_eq!(hops_to_commons_in(&pack, "Colossus Boulevard"), Some(2));
+        assert_eq!(hops_to_commons_in(&pack, "Sunken City"), Some(2));
+        assert_eq!(hops_to_commons_in(&pack, "Triton Avenue"), Some(3));
+        assert_eq!(hops_to_commons_in(&pack, "Bazaar"), Some(3));
+        assert_eq!(hops_to_commons_in(&pack, "Crab Alley"), Some(4));
+        assert_eq!(hops_to_commons_in(&pack, "Krokotopia"), Some(3));
+
+        // Zones absent from world_topology.json return None.
+        assert_eq!(hops_to_commons_in(&pack, "Haunted Cave"), None);
+        assert_eq!(hops_to_commons_in(&pack, "Dark Cave"), None);
+        assert_eq!(hops_to_commons_in(&pack, "Dorm"), None);
+        assert_eq!(hops_to_commons_in(&pack, "InventedZone"), None);
+        assert_eq!(hops_to_commons_in(&pack, ""), None);
     }
 }

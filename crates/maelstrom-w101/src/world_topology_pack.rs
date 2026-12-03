@@ -5,7 +5,7 @@
 //! into a JSON-serializable pack (`world_topology.json`) loadable via `OnboardingRegistry` and
 //! `MaelstromDataHub`.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -3169,6 +3169,78 @@ impl WorldTopologyPack {
         } else {
             self.anchors.push(anchor);
         }
+    }
+
+    /// Resolves any known zone ID, internal path, display name, or `WizardCity_<Zone>` token
+    /// strictly against `self.zones`. Returns `None` for empty or unrecognised zone names (never
+    /// falling back to `"COMMONS"`; audit E-012 / P-16).
+    pub fn resolve_known_zone(&self, raw: &str) -> Option<&str> {
+        let needle = norm_token(raw);
+        if needle.is_empty() {
+            return None;
+        }
+        let stripped_wc = raw
+            .trim()
+            .strip_prefix("WizardCity_")
+            .or_else(|| raw.trim().strip_prefix("wizardcity_"))
+            .map(norm_token)
+            .filter(|s| !s.is_empty());
+
+        for z in &self.zones {
+            let matches_token = |tok: &str| {
+                norm_token(&z.zone_id) == tok
+                    || norm_token(&z.display_name) == tok
+                    || z.aliases.iter().any(|al| norm_token(al) == tok)
+            };
+            if matches_token(&needle) || stripped_wc.as_deref().is_some_and(matches_token) {
+                return Some(z.zone_id.as_str());
+            }
+        }
+        None
+    }
+
+    /// Computes the exact minimum unweighted gate-hop count between two known zones in `self.links`
+    /// via BFS. Returns `None` if either zone is unknown or no directed/bidirectional path exists
+    /// in this topology pack (P-16).
+    pub fn hop_distance_between(&self, from_zone: &str, to_zone: &str) -> Option<usize> {
+        let start = self.resolve_known_zone(from_zone)?;
+        let goal = self.resolve_known_zone(to_zone)?;
+        if start == goal {
+            return Some(0);
+        }
+
+        let mut adj: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for l in &self.links {
+            let (Some(u), Some(v)) = (
+                self.resolve_known_zone(&l.from_zone),
+                self.resolve_known_zone(&l.to_zone),
+            ) else {
+                continue;
+            };
+            adj.entry(u).or_default().push(v);
+            if l.bidirectional {
+                adj.entry(v).or_default().push(u);
+            }
+        }
+
+        let mut visited: BTreeSet<&str> = BTreeSet::new();
+        let mut queue: VecDeque<(&str, usize)> = VecDeque::new();
+        visited.insert(start);
+        queue.push_back((start, 0));
+
+        while let Some((cur, dist)) = queue.pop_front() {
+            if let Some(neighbors) = adj.get(cur) {
+                for &next in neighbors {
+                    if next == goal {
+                        return Some(dist + 1);
+                    }
+                    if visited.insert(next) {
+                        queue.push_back((next, dist + 1));
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// Resolves any zone ID, internal path, or display name to its canonical `zone_id`.

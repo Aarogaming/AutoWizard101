@@ -743,24 +743,24 @@ pub fn resolve_canonical_zone(name: &str) -> Option<&'static str> {
         "wizardcity_craballey" | "crab alley" | "craballey" => ZONE_CRAB_ALLEY,
         "wizardcity_sunkencity" | "sunken city" | "sunkencity" => ZONE_SUNKEN_CITY,
         "wizardcity_dorm" | "dorm" | "dorm room" | "wizardcity_dormroom" => ZONE_DORM,
-        "krokotopia" | "kt" => ZONE_KROKOTOPIA,
-        "marleybone" | "mb" => ZONE_MARLEYBONE,
-        "mooshu" | "ms" => ZONE_MOOSHU,
-        "dragonspyre" | "ds" => ZONE_DRAGONSPYRE,
-        "grizzleheim" | "gh" | "wintertusk" => ZONE_GRIZZLEHEIM,
+        "krokotopia" => ZONE_KROKOTOPIA,
+        "marleybone" => ZONE_MARLEYBONE,
+        "mooshu" => ZONE_MOOSHU,
+        "dragonspyre" => ZONE_DRAGONSPYRE,
+        "grizzleheim" | "wintertusk" => ZONE_GRIZZLEHEIM,
         "wysteria" => ZONE_WYSTERIA,
-        "celestia" | "cl" => ZONE_CELESTIA,
-        "zafaria" | "zf" => ZONE_ZAFARIA,
-        "avalon" | "av" => ZONE_AVALON,
-        "azteca" | "az" => ZONE_AZTECA,
-        "khrysalis" | "kr" => ZONE_KHRYSALIS,
-        "polaris" | "po" => ZONE_POLARIS,
-        "mirage" | "mr" => ZONE_MIRAGE,
-        "empyrea" | "em" => ZONE_EMPYREA,
-        "karamelle" | "km" => ZONE_KARAMELLE,
-        "lemuria" | "lm" => ZONE_LEMURIA,
-        "novus" | "nv" => ZONE_NOVUS,
-        "wallaru" | "wl" => ZONE_WALLARU,
+        "celestia" => ZONE_CELESTIA,
+        "zafaria" => ZONE_ZAFARIA,
+        "avalon" => ZONE_AVALON,
+        "azteca" => ZONE_AZTECA,
+        "khrysalis" => ZONE_KHRYSALIS,
+        "polaris" => ZONE_POLARIS,
+        "mirage" => ZONE_MIRAGE,
+        "empyrea" => ZONE_EMPYREA,
+        "karamelle" => ZONE_KARAMELLE,
+        "lemuria" => ZONE_LEMURIA,
+        "novus" => ZONE_NOVUS,
+        "wallaru" => ZONE_WALLARU,
         _ => return None,
     })
 }
@@ -1258,6 +1258,8 @@ mod zone_name_tests {
         );
         assert_eq!(resolve_canonical_zone("Bazaar"), Some(ZONE_BAZAAR));
         assert_eq!(resolve_canonical_zone("Krokotopia"), Some(ZONE_KROKOTOPIA));
+        assert_eq!(resolve_canonical_zone("kt"), None);
+        assert_eq!(resolve_canonical_zone("wl"), None);
         assert!(is_known_canonical_zone("Pet Pavilion"));
         assert!(!is_known_canonical_zone("SomewhereElse"));
         assert_eq!(resolve_canonical_zone("SomewhereElse"), None);
