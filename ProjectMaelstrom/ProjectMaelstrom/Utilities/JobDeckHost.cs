@@ -402,13 +402,14 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private object Start(string requestId, bool continuous, long? expectedRevision = null)
     {
         if (!Guid.TryParseExact(requestId, "N", out var id)) throw new ArgumentException("A request ID (32 hex digits) is required.");
-        _lifecycle.SetExplicitStop(false);
-        _lifecycle.SetExplicitPause(false);
         requestId = id.ToString("N");
         var state = Deck.State;
         if ((state.RunRequests ?? []).Contains(requestId, StringComparer.OrdinalIgnoreCase)) return state;
         if (_pendingStart is { } pending && pending.RequestId == requestId) return new { status = "Observing", operationId = _observer?.Request.Id };
         if (_observer != null || state.ActiveOperation != null) throw new InvalidOperationException("An operation is already active.");
+        // Only a new start lifts an operator pause or stop; a replayed request ID changes nothing.
+        _lifecycle.SetExplicitStop(false);
+        _lifecycle.SetExplicitPause(false);
         var factsStale = Deck.Facts is not { } facts || DateTime.UtcNow - facts.ObservedUtc > TimeSpan.FromSeconds(2);
         if (_session != null && state.Deck.Cards.Any(c => c.InDeck &&
             UsesStartObservation(c, _questEnabled, _fairgroundsEnabled, factsStale) &&
