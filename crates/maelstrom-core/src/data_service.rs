@@ -8,6 +8,7 @@
 //! 5. `Actions`: Registered capabilities, active operation/input lease, latches, and last receipt.
 //! 6. `Governance`: Operating mode, dispatch gate state, recovery phase, and backend safety policy.
 
+use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -657,6 +658,14 @@ impl CategorizedDataSnapshot {
     }
 }
 
+/// Upper bound on tracked ingestion targets. Past it the target with the oldest accepted capture
+/// is forgotten, so the map cannot grow without limit as game clients restart.
+const MAX_INGEST_TARGETS: usize = 64;
+
+/// A target session is one game client: `(game_id, target_pid, target_hwnd)`. A restarted client
+/// has a new process or window, so it starts a fresh ordering.
+type IngestTarget = (String, Option<u32>, Option<u64>);
+
 /// Central 6-domain store tracking monotonic `sequence` and per-domain `revision` counters.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct CategorizedDataStore {
@@ -667,6 +676,10 @@ pub struct CategorizedDataStore {
     resources: ResourcesDomainState,
     actions: ActionsDomainState,
     governance: GovernanceDomainState,
+    /// Last accepted `(captured_ms, observation_id)` per target. `ContextDomainState` is a single
+    /// slot shared by all providers, so ordering is enforced per target, across providers.
+    #[serde(skip)]
+    ingest_watermarks: BTreeMap<IngestTarget, (u64, String)>,
 }
 
 impl CategorizedDataStore {
@@ -692,12 +705,37 @@ impl CategorizedDataStore {
     /// stale zone/pose/prompt/boolean observations when `snapshot.identity.provider_present`
     /// is `false`, preventing absent providers from fabricating `false` observations or leaking
     /// stale state from an earlier snapshot.
+    ///
+    /// Fails closed, changing nothing, on a repeated `observation_id` or a `captured_ms` that is
+    /// not newer than the last accepted one for the same target.
     pub fn ingest_adapter_snapshot(
         &mut self,
         snapshot: &AdapterInternalSnapshot,
     ) -> Result<u64, String> {
         snapshot.validate()?;
+        let identity = &snapshot.identity;
+        let target: IngestTarget = (
+            identity.game_id.clone(),
+            identity.target_pid,
+            identity.target_hwnd,
+        );
+        if let Some((last_ms, last_id)) = self.ingest_watermarks.get(&target) {
+            if *last_id == identity.observation_id {
+                return Err(alloc::format!(
+                    "duplicate observation_id {last_id} for this target"
+                ));
+            }
+            if identity.captured_ms <= *last_ms {
+                return Err(alloc::format!(
+                    "stale observation: captured_ms {} is not newer than {last_ms}",
+                    identity.captured_ms
+                ));
+            }
+        }
         let mut next = self.context.clone();
+        // A live observation must not keep an earlier recording's label or payload.
+        next.replay_namespace = None;
+        next.recorded_observation_json = None;
         next.observed_ms = snapshot.identity.captured_ms as f64;
         next.observation_identity = Some(snapshot.identity.clone());
         next.observed_booleans = snapshot.booleans;
@@ -739,6 +777,21 @@ impl CategorizedDataStore {
             next.fishing_pond_active = false;
         }
 
+        self.ingest_watermarks.insert(
+            target,
+            (identity.captured_ms, identity.observation_id.clone()),
+        );
+        if self.ingest_watermarks.len() > MAX_INGEST_TARGETS {
+            let oldest = self
+                .ingest_watermarks
+                .iter()
+                .min_by_key(|(_, (ms, _))| *ms)
+                .map(|(key, _)| key.clone());
+            if let Some(key) = oldest {
+                self.ingest_watermarks.remove(&key);
+            }
+        }
+
         Ok(self.publish_context(next))
     }
 
@@ -759,7 +812,8 @@ impl CategorizedDataStore {
         }
         let encoded = serde_json::to_string(obs)
             .map_err(|e| alloc::format!("serialize NeutralRecordedObservation: {e}"))?;
-        let mut next_ctx = self.context.clone();
+        // Start empty: live zone, pose, prompt and identity must not appear under a replay label.
+        let mut next_ctx = ContextDomainState::default();
         next_ctx.observed_ms = obs.clock.virtual_time_ms as f64;
         next_ctx.in_combat = obs.in_combat.unwrap_or(false);
         next_ctx.observed_booleans.in_combat = obs.in_combat;
@@ -956,6 +1010,83 @@ mod tests {
             .expect_err("absent provider must reject observed booleans");
         assert!(err.contains("unknown (None)"));
         assert_eq!(store.sequence(), 0);
+    }
+
+    /// Codex's RUST-OCR-SUBSCRIBER-QUAL-01 reproducer: a resubmitted observation succeeded, and a
+    /// distinct one a millisecond older replaced the current prompt with stale text.
+    #[test]
+    fn duplicate_and_stale_observations_change_nothing() {
+        let at = |id: &str, provider: &str, hwnd: u64, ms: u64, prompt: &str| {
+            let mut snap = AdapterInternalSnapshot::absent_provider(
+                id,
+                "wizard101",
+                provider,
+                Some(7),
+                Some(hwnd),
+                ms,
+            );
+            snap.identity.provider_present = true;
+            snap.active_ui_prompt = Some(prompt.to_string());
+            snap
+        };
+        let mut store = CategorizedDataStore::new();
+        store
+            .ingest_adapter_snapshot(&at("a", "ocr", 1, 1_000, "Open Harbor"))
+            .expect("first");
+        let before = store.clone();
+
+        for rejected in [
+            at("a", "ocr", 1, 1_000, "Open Harbor"),
+            at("a", "ocr", 1, 2_000, "restamped retry"),
+            at("b", "ocr", 1, 999, "older text"),
+            at("c", "ui-tree", 1, 999, "older text from another provider"),
+            at("d", "ui-tree", 1, 1_000, "same instant"),
+        ] {
+            assert!(store.ingest_adapter_snapshot(&rejected).is_err());
+            assert_eq!(store, before);
+        }
+
+        // Another game window keeps its own ordering; the first still rejects its past.
+        store
+            .ingest_adapter_snapshot(&at("e", "ocr", 2, 500, "second window"))
+            .expect("independent target");
+        assert!(store
+            .ingest_adapter_snapshot(&at("f", "ocr", 1, 999, "still old"))
+            .is_err());
+        store
+            .ingest_adapter_snapshot(&at("g", "ocr", 1, 1_001, "newer"))
+            .expect("newer");
+        assert_eq!(store.context().active_ui_prompt.as_deref(), Some("newer"));
+
+        for n in 0..(MAX_INGEST_TARGETS as u64 + 5) {
+            store
+                .ingest_adapter_snapshot(&at("h", "ocr", 100 + n, 10_000 + n, "x"))
+                .expect("new target");
+        }
+        assert_eq!(store.ingest_watermarks.len(), MAX_INGEST_TARGETS);
+    }
+
+    #[test]
+    fn live_and_replay_context_never_carry_into_each_other() {
+        let mut store = CategorizedDataStore::new();
+        let mut replayed = store.context().clone();
+        replayed.replay_namespace = Some("replay::s1".to_string());
+        replayed.recorded_observation_json = Some("{}".to_string());
+        store.publish_context(replayed);
+
+        let mut live = AdapterInternalSnapshot::absent_provider(
+            "live-1",
+            "wizard101",
+            "ocr",
+            Some(7),
+            Some(1),
+            1_000,
+        );
+        live.identity.provider_present = true;
+        live.zone = Some("WizardCity/WC_Hub".to_string());
+        store.ingest_adapter_snapshot(&live).expect("live");
+        assert_eq!(store.context().replay_namespace, None);
+        assert_eq!(store.context().recorded_observation_json, None);
     }
 
     #[test]

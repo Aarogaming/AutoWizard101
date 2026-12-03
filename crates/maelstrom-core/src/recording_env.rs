@@ -1749,6 +1749,39 @@ mod tests {
     }
 
     #[test]
+    fn publishing_a_recording_drops_live_context() {
+        use crate::data_service::{AdapterInternalSnapshot, CategorizedDataStore};
+        let mut live = AdapterInternalSnapshot::absent_provider(
+            "live-1",
+            "wizard101",
+            "ocr",
+            Some(7),
+            Some(1),
+            1_000,
+        );
+        live.identity.provider_present = true;
+        live.zone = Some("LiveOnlyZone".to_string());
+        live.active_ui_prompt = Some("live prompt".to_string());
+        live.booleans.dialogue_open = Some(true);
+        let mut store = CategorizedDataStore::new();
+        store.ingest_adapter_snapshot(&live).expect("live");
+
+        let (manifest, hashes) = sample_manifest();
+        let provider = RecordedEncounterProvider::import(manifest, &hashes).expect("import");
+        let obs = provider
+            .observe_up_to(1000, ReplayProviderMode::FusedAll)
+            .expect("obs");
+        store.publish_recorded_observation(&obs).expect("publish");
+
+        let ctx = store.context();
+        assert!(ctx.replay_namespace.is_some());
+        assert_eq!(ctx.observation_identity, None);
+        assert_ne!(ctx.zone, "LiveOnlyZone");
+        assert_eq!(ctx.active_ui_prompt, None);
+        assert_eq!(ctx.observed_booleans.dialogue_open, None);
+    }
+
+    #[test]
     fn admission_negative_corrupt_hash_stale_identity_and_cross_window_leakage() {
         let (manifest, mut hashes) = sample_manifest();
         hashes.insert("png-1000".to_string(), hex_digest('f'));
