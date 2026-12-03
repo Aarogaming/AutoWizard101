@@ -1521,6 +1521,23 @@ fn derive_runner_tick_verified(runner: &PlatformRuntimeRunner) -> bool {
 }
 
 #[cfg(feature = "w101-builtin")]
+fn stop_on_hard_stop(
+    runner: &mut PlatformRuntimeRunner,
+    ll_hooks: Option<&std::sync::Arc<maelstrom_platform::ll_input_hooks::LlHookSharedState>>,
+    now_ms: f64,
+) -> bool {
+    let latched =
+        ll_hooks.is_some_and(|ll| ll.hard_stop.load(std::sync::atomic::Ordering::Acquire));
+    if latched {
+        println!(
+            "[MaelstromRunner] Low-level Escape hard-stop latched; stopping runner and releasing inputs."
+        );
+        runner.stop(now_ms);
+    }
+    latched
+}
+
+#[cfg(feature = "w101-builtin")]
 fn run_runner_session(
     runner: &mut PlatformRuntimeRunner,
     repl_mode: bool,
@@ -1538,7 +1555,7 @@ fn run_runner_session(
     }
 
     if repl_mode {
-        run_interactive_repl(runner)?;
+        run_interactive_repl(runner, ll_hooks)?;
         runner.detach();
         return Ok(());
     }
@@ -1553,14 +1570,10 @@ fn run_runner_session(
         } else {
             start_instant.elapsed().as_secs_f64() * 1000.0
         };
+        if stop_on_hard_stop(runner, ll_hooks, now_ms) {
+            break;
+        }
         if let Some(ll) = ll_hooks {
-            if ll.hard_stop.load(Ordering::Acquire) {
-                println!(
-                    "[MaelstromRunner] Low-level Escape hard-stop latched; stopping runner and releasing inputs."
-                );
-                runner.stop(now_ms);
-                break;
-            }
             if ll.human_takeover.load(Ordering::Acquire) {
                 println!(
                     "[MaelstromRunner] Low-level human takeover latched; pausing runner and releasing inputs."
@@ -1675,6 +1688,7 @@ fn run_runner_session(
 #[cfg(feature = "w101-builtin")]
 fn run_interactive_repl(
     runner: &mut PlatformRuntimeRunner,
+    ll_hooks: Option<&std::sync::Arc<maelstrom_platform::ll_input_hooks::LlHookSharedState>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut session = CliSessionExecutor::new();
     let stdin = io::stdin();
@@ -1686,6 +1700,10 @@ fn run_interactive_repl(
         io::stdout().flush()?;
         let mut line = String::new();
         if stdin.lock().read_line(&mut line)? == 0 {
+            break;
+        }
+        // Typing at the prompt is itself human input, so only the Escape hard-stop applies here.
+        if stop_on_hard_stop(runner, ll_hooks, now_ms) {
             break;
         }
         let trimmed = line.trim();
@@ -2618,6 +2636,15 @@ mod tests {
         assert_eq!(r_stop.cycle_count(), 0);
         assert_eq!(r_stop.engine().supervisor().state(), DispatchState::Stopped);
         assert!(r_stop.actuator().is_clean());
+
+        // The same check guards the REPL, where typing sets only the takeover latch.
+        let mut r_repl = build_runner();
+        let ll_repl = LlHookSharedState::new(super::RUNNER_LL_EXEMPT_TAG);
+        ll_repl.record_keyboard(0x41, 0);
+        assert!(!super::stop_on_hard_stop(&mut r_repl, Some(&ll_repl), 1.0));
+        ll_repl.record_keyboard(VK_ESCAPE, 0);
+        assert!(super::stop_on_hard_stop(&mut r_repl, Some(&ll_repl), 2.0));
+        assert_eq!(r_repl.engine().supervisor().state(), DispatchState::Stopped);
 
         // 2. LL mouse takeover pauses before tick 1 and latches ExplicitlyPaused.
         let mut r_pause = build_runner();
