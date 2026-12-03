@@ -682,6 +682,12 @@ impl RustJobDeckHost {
     /// Transactionally stages and commits knowledge tables from `ws_path` into
     /// `self.data_server` without mutating resident state or notifying subscribers on error.
     ///
+    /// Enforces pack-identity binding before publishing:
+    /// - `ws_path/manifest.json` must exist, parse as a valid [`AdapterManifest`], and declare
+    ///   `game_id == requested game_id` (allowing valid relocated pack copies while blocking
+    ///   cross-game directory spoofing such as importing `games/w101` under `dodge`/`minecraft`).
+    /// - When `expected_dest_game_id` is `Some(dest)`, `requested game_id` must match `dest`.
+    ///
     /// When `ws_path` is a valid workspace directory with zero knowledge tables (for example
     /// `dodge` or `minecraft`) and `game_id` differs from the currently active knowledge
     /// `game_id`, clears the previous game's stale knowledge tables and publishes an empty
@@ -690,13 +696,43 @@ impl RustJobDeckHost {
         &mut self,
         game_id: &str,
         ws_path: &Path,
+        expected_dest_game_id: Option<&str>,
     ) -> Result<serde_json::Value, String> {
+        use maelstrom_core::adapter_manifest::AdapterManifest;
         use maelstrom_core::data_service::{DataTopic, KnowledgeDomainState};
 
         if !ws_path.is_dir() {
             return Err(format!(
                 "workspace_dir does not exist or is not a directory: {}",
                 ws_path.display()
+            ));
+        }
+
+        if let Some(dest_id) = expected_dest_game_id {
+            if dest_id != game_id {
+                return Err(format!(
+                    "destination adapter identity mismatch: selected workspace is '{dest_id}', requested '{game_id}'"
+                ));
+            }
+        }
+
+        let manifest_path = ws_path.join("manifest.json");
+        let manifest_raw = std::fs::read_to_string(&manifest_path).map_err(|e| {
+            format!(
+                "workspace_dir missing readable manifest.json '{}': {e}",
+                manifest_path.display()
+            )
+        })?;
+        let source_manifest = AdapterManifest::from_json(&manifest_raw).map_err(|e| {
+            format!(
+                "invalid source pack manifest '{}': {e:?}",
+                manifest_path.display()
+            )
+        })?;
+        if source_manifest.game_id != game_id {
+            return Err(format!(
+                "source pack identity mismatch: manifest declares game_id '{}', requested '{game_id}'",
+                source_manifest.game_id
             ));
         }
 
@@ -1419,6 +1455,7 @@ impl RustJobDeckHost {
                                 match self.sync_workspace_knowledge_transactional(
                                     &manifest.game_id,
                                     &ws_path,
+                                    Some(&manifest.game_id),
                                 ) {
                                     Ok(summary) => Some(summary),
                                     Err(err) => {
@@ -4211,7 +4248,22 @@ impl RustJobDeckHost {
                     serde_json::json!({ "ok": false, "error": "game_id and workspace_dir required" })
                         .to_string()
                 } else {
-                    match self.sync_workspace_knowledge_transactional(game_id, Path::new(ws_dir)) {
+                    let expected_dest = match self.selected_workspace.as_deref() {
+                        Some(sel_slug) => match self.mcp.read_workspace_manifest(sel_slug) {
+                            Ok(sel_manifest) => Ok(Some(sel_manifest.game_id)),
+                            Err(e) => Err(format!(
+                                "selected workspace '{sel_slug}' manifest unavailable: {e}"
+                            )),
+                        },
+                        None => Ok(None),
+                    };
+                    match expected_dest.and_then(|dest| {
+                        self.sync_workspace_knowledge_transactional(
+                            game_id,
+                            Path::new(ws_dir),
+                            dest.as_deref(),
+                        )
+                    }) {
                         Ok(summary) => summary.to_string(),
                         Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                     }
@@ -7423,5 +7475,169 @@ mod tests {
         assert_eq!(planned["ok"], true, "{planned}");
         assert_eq!(planned["physical_input_dispatched"], false);
         assert!(planned["decision"]["ObserveOnly"].is_object(), "{planned}");
+    }
+
+    #[test]
+    fn knowledge_import_enforces_pack_identity_preserves_state_on_mismatch_and_allows_relocated_valid_pack(
+    ) {
+        use maelstrom_core::data_service::{DataTopic, DataTopicMask};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo_games = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo")
+            .join("games");
+        let w101_dir = repo_games.join("w101");
+
+        let mut host =
+            RustJobDeckHost::open(tmp.path(), Some(repo_games.clone()), None, 8000).expect("host");
+        let kn_rx = host.subscribe_data_topics(DataTopicMask::from_topic(DataTopic::Knowledge));
+        let _ = kn_rx.try_recv().expect("initial knowledge");
+
+        // 1. Select w101 -> loads 7 tables.
+        let sel_w101: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "adapter-select", "slug": "w101" }).to_string(),
+            8001,
+        ))
+        .expect("sel w101");
+        assert_eq!(sel_w101["ok"], true, "{sel_w101}");
+        let _ = kn_rx.try_recv().expect("w101 notification");
+
+        // 2. Switch to dodge -> clears W101 tables; then attempt to spoof w101 dir under dodge OR w101.
+        for other_slug in ["dodge", "minecraft"] {
+            let sel_other: serde_json::Value = serde_json::from_str(&host.handle_command(
+                &serde_json::json!({ "command": "adapter-select", "slug": other_slug }).to_string(),
+                8002,
+            ))
+            .expect("sel other");
+            assert_eq!(sel_other["ok"], true, "{sel_other}");
+            let _ = kn_rx.try_recv().expect("clear notification");
+            let before_summary: serde_json::Value = serde_json::from_str(&host.handle_command(
+                &serde_json::json!({ "command": "data-knowledge-summary" }).to_string(),
+                8003,
+            ))
+            .expect("before summary");
+            assert_eq!(before_summary["tables_loaded"], 0, "{before_summary}");
+            assert_eq!(before_summary["anchor_count"], 0, "{before_summary}");
+            let before_rev = before_summary["revision"].as_u64().expect("rev");
+
+            // Spoof attempt A: pass selected game_id (`dodge`/`minecraft`) with `games/w101` path.
+            let spoof_a: serde_json::Value = serde_json::from_str(
+                &host.handle_command(
+                    &serde_json::json!({
+                        "command": "data-load-workspace-knowledge",
+                        "game_id": other_slug,
+                        "workspace_dir": w101_dir.to_string_lossy(),
+                    })
+                    .to_string(),
+                    8004,
+                ),
+            )
+            .expect("spoof a");
+            assert_eq!(spoof_a["ok"], false, "{spoof_a}");
+            assert!(
+                spoof_a["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("source pack identity mismatch")),
+                "{spoof_a}"
+            );
+
+            // Spoof attempt B: pass `game_id: "w101"` while `dodge`/`minecraft` is selected.
+            let spoof_b: serde_json::Value = serde_json::from_str(
+                &host.handle_command(
+                    &serde_json::json!({
+                        "command": "data-load-workspace-knowledge",
+                        "game_id": "w101",
+                        "workspace_dir": w101_dir.to_string_lossy(),
+                    })
+                    .to_string(),
+                    8005,
+                ),
+            )
+            .expect("spoof b");
+            assert_eq!(spoof_b["ok"], false, "{spoof_b}");
+            assert!(
+                spoof_b["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("destination adapter identity mismatch")),
+                "{spoof_b}"
+            );
+
+            // Neither rejected import mutated revision, tables, anchors, or notified subscribers.
+            assert!(
+                kn_rx.try_recv().is_err(),
+                "mismatched import must not notify subscribers"
+            );
+            let after_summary: serde_json::Value = serde_json::from_str(&host.handle_command(
+                &serde_json::json!({ "command": "data-knowledge-summary" }).to_string(),
+                8006,
+            ))
+            .expect("after summary");
+            assert_eq!(after_summary["revision"].as_u64(), Some(before_rev));
+            assert_eq!(after_summary["tables_loaded"], 0);
+            assert_eq!(after_summary["anchor_count"], 0);
+            assert_eq!(after_summary["game_id"], other_slug);
+        }
+
+        // 3. Relocated valid pack copy (arbitrary directory name with intact w101 manifest)
+        //    succeeds when w101 is selected, while a manifest-less copy fails closed.
+        let relocated = tmp.path().join("relocated-pack-copy");
+        std::fs::create_dir_all(&relocated).expect("mkdir relocated");
+        for entry in std::fs::read_dir(&w101_dir).expect("readdir w101") {
+            let entry = entry.expect("entry");
+            if entry.path().is_file() {
+                std::fs::copy(entry.path(), relocated.join(entry.file_name())).expect("copy");
+            }
+        }
+        let sel_w101_again: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "adapter-select", "slug": "w101" }).to_string(),
+            8007,
+        ))
+        .expect("sel w101 again");
+        assert_eq!(sel_w101_again["ok"], true);
+        let _ = kn_rx.try_recv().expect("w101 notification");
+
+        let reloc_ok: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "data-load-workspace-knowledge",
+                    "game_id": "w101",
+                    "workspace_dir": relocated.to_string_lossy(),
+                })
+                .to_string(),
+                8008,
+            ),
+        )
+        .expect("reloc ok");
+        assert_eq!(reloc_ok["ok"], true, "{reloc_ok}");
+        assert_eq!(reloc_ok["tables_loaded"], 7, "{reloc_ok}");
+        let rev_after_reloc = reloc_ok["revision"].as_u64().expect("rev");
+        let _ = kn_rx.try_recv().expect("relocated notification");
+
+        // Removing manifest.json from the relocated copy fails closed and preserves state.
+        std::fs::remove_file(relocated.join("manifest.json")).expect("rm manifest");
+        let no_manifest: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "data-load-workspace-knowledge",
+                    "game_id": "w101",
+                    "workspace_dir": relocated.to_string_lossy(),
+                })
+                .to_string(),
+                8009,
+            ),
+        )
+        .expect("no manifest");
+        assert_eq!(no_manifest["ok"], false, "{no_manifest}");
+        assert!(kn_rx.try_recv().is_err());
+        let final_sum: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "data-knowledge-summary" }).to_string(),
+            8010,
+        ))
+        .expect("final sum");
+        assert_eq!(final_sum["revision"].as_u64(), Some(rev_after_reloc));
+        assert_eq!(final_sum["tables_loaded"], 7);
     }
 }
