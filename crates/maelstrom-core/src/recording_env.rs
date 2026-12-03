@@ -20,8 +20,14 @@
 //!    observed consequences; alternate actions branch into a [`LabeledSimulationBranch`] carrying
 //!    explicit ruleset ID, opponent assumptions, and an explicit `unknown_prob` bucket.
 //! 6. **Fail-Closed Validation:** Empty timelines, zero-sample calibration summaries, invalid
-//!    probability distributions, stale session/window bindings, or cross-window leakage always
-//!    return `Err(RecordingEnvError::...)` rather than `Ok`.
+//!    probability distributions, stale session/window bindings, expired deadlines, or cross-window
+//!    leakage always return `Err(RecordingEnvError::...)` rather than `Ok`.
+//! 7. **Multi-Window Encounter Arbitration (`PROP-RECORDING-ENV-01` Req. 4 & 5):**
+//!    [`MultiWindowEncounterArbiter`] coordinates `N >= 1` simultaneous recorded encounters across
+//!    distinct `target_window_id`s. Any registered window may be observed concurrently without
+//!    focus churn, while virtual dispatch requires an explicit [`WindowSwitchReceipt`] to the
+//!    intended window, exact `(encounter_id, revision)` binding, unexpired [`WindowTurnDeadline`],
+//!    and preserves exactly-once virtual receipts across `A -> B -> A` window switches.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -73,6 +79,32 @@ pub enum RecordingEnvError {
     },
     InvalidDistribution(String),
     EmptyCalibrationSample,
+    EmptyArbiter,
+    UnknownWindow {
+        window_id: String,
+    },
+    DuplicateWindowRegistration {
+        window_id: String,
+    },
+    DuplicateSessionRegistration {
+        session_id: String,
+    },
+    WindowFocusMismatch {
+        active_window: String,
+        requested_window: String,
+    },
+    StaleBindingMismatch {
+        window_id: String,
+        expected_encounter_id: String,
+        actual_encounter_id: String,
+        expected_revision: u64,
+        actual_revision: u64,
+    },
+    DecisionDeadlineExpired {
+        window_id: String,
+        decision_time_ms: u64,
+        deadline_ms: u64,
+    },
 }
 
 /// Explicit replay namespace preventing recorded facts from ever dispatching physical input.
@@ -905,13 +937,27 @@ impl RecordedEncounterProvider {
         })
     }
 
-    /// Scores a virtual receipt against isolated scorer truth. If the action matches the filmed
-    /// cast, returns the observed consequence; otherwise labels the outcome as a simulation branch.
+    /// Returns `true` if a virtual dispatch receipt has already been recorded for the given
+    /// `(observed_frame_time_ms, revision)` turn key.
+    pub fn has_dispatched_frame(&self, observed_frame_time_ms: u64, revision: u64) -> bool {
+        self.emitted_receipts
+            .contains(&(observed_frame_time_ms, revision))
+    }
+
+    /// Scores a virtual receipt against isolated scorer truth. Fails closed if the receipt belongs
+    /// to a different replay namespace. If the action matches the filmed cast, returns the
+    /// observed consequence; otherwise labels the outcome as a simulation branch.
     pub fn score_virtual_dispatch(
         &self,
         receipt: &VirtualDispatchReceipt,
         alternate_branch: Option<OutcomeDistribution>,
     ) -> Result<ReplayDecisionScore, RecordingEnvError> {
+        if receipt.replay_namespace != self.namespace {
+            return Err(RecordingEnvError::StaleIdentity {
+                expected_session: self.namespace.as_str().to_string(),
+                actual_session: receipt.replay_namespace.as_str().to_string(),
+            });
+        }
         let truth = self.scorer_truth.get(&receipt.observed_frame_time_ms);
         match truth {
             Some(label) if label.filmed_action_id == receipt.action_id => Ok(ReplayDecisionScore {
@@ -951,6 +997,483 @@ impl RecordedEncounterProvider {
                     },
                 })
             }
+        }
+    }
+}
+
+/// Explicit turn decision deadline bound to a registered encounter window and observed frame.
+/// Enforces `PROP-RECORDING-ENV-01` Requirement 4 multi-actor scheduling deadlines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowTurnDeadline {
+    pub window_id: String,
+    pub encounter_id: String,
+    pub observed_frame_time_ms: u64,
+    pub revision: u64,
+    pub deadline_ms: u64,
+}
+
+/// Immutable audit receipt emitted whenever [`MultiWindowEncounterArbiter`] switches active focus
+/// between registered replay windows. Never performs physical OS window activation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowSwitchReceipt {
+    pub switch_seq: u64,
+    pub from_window_id: Option<String>,
+    pub to_window_id: String,
+    pub switch_time_ms: u64,
+    pub observed_encounter_id: String,
+    pub observed_revision: u64,
+    pub physical_window_activated: bool,
+}
+
+/// Explicitly bound virtual dispatch request for [`MultiWindowEncounterArbiter`].
+/// Caller must supply the intended `target_window_id`, `expected_encounter_id`, and
+/// `expected_revision` so stale or cross-window dispatches fail closed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MultiWindowDispatchRequest {
+    pub target_window_id: String,
+    pub expected_encounter_id: String,
+    pub expected_revision: u64,
+    pub decision_time_ms: u64,
+    pub mode: ReplayProviderMode,
+    pub action_id: String,
+    pub target_actor_id: Option<String>,
+}
+
+/// Verified cross-window virtual dispatch receipt tying a [`VirtualDispatchReceipt`] to the
+/// active window, encounter ID, actor ID, and switch sequence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MultiWindowDispatchReceipt {
+    pub target_window_id: String,
+    pub encounter_id: String,
+    pub actor_id: String,
+    pub switch_seq: u64,
+    pub receipt: VirtualDispatchReceipt,
+}
+
+/// Next window selected by the earliest-deadline-first multi-window scheduler.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledWindowSlot {
+    pub window_id: String,
+    pub encounter_id: String,
+    pub revision: u64,
+    pub deadline_ms: u64,
+    pub slack_ms: u64,
+    pub requires_window_switch: bool,
+}
+
+/// Read-only diagnostic summary of a [`MultiWindowEncounterArbiter`] session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MultiWindowArbiterSnapshot {
+    pub registered_windows: Vec<String>,
+    pub active_window_id: Option<String>,
+    pub switch_count: u64,
+    pub total_dispatches: usize,
+    pub dispatches_per_window: BTreeMap<String, usize>,
+}
+
+/// Coordinates simultaneous recorded encounters across `N >= 1` distinct windows with strict
+/// cross-window isolation, earliest-deadline-first scheduling, and exactly-once virtual receipts.
+///
+/// # Safety & Fail-Closed Invariants
+/// 1. **Concurrent Observe, Exclusive Dispatch Focus:** Any registered window may be observed at
+///    any time via [`Self::observe_window`] or [`Self::observe_all_windows`] without changing
+///    active focus. Dispatching via [`Self::dispatch_to_window`] requires an explicit prior
+///    [`Self::switch_active_window`] targeting the same window; otherwise returns
+///    [`RecordingEnvError::WindowFocusMismatch`].
+/// 2. **Unique Window & Session Bindings:** Duplicate `target_window_id` or `session_id`
+///    registrations are rejected so replay namespaces and window slots never collide.
+/// 3. **Exact Binding & Deadline Enforcement:** Every dispatch re-verifies `target_window_id`,
+///    `encounter_id`, `revision`, and any active [`WindowTurnDeadline`] before delegating to the
+///    window's [`RecordedEncounterProvider::record_virtual_dispatch`].
+/// 4. **Zero Physical Actuation:** Neither [`Self::switch_active_window`] nor
+///    [`Self::dispatch_to_window`] can trigger OS focus changes or input; receipts always record
+///    `physical_window_activated = false` and `physical_input_dispatched = false`.
+#[derive(Debug, Clone, Default)]
+pub struct MultiWindowEncounterArbiter {
+    windows: BTreeMap<String, RecordedEncounterProvider>,
+    registered_sessions: BTreeSet<String>,
+    active_window_id: Option<String>,
+    switch_log: Vec<WindowSwitchReceipt>,
+    deadlines: BTreeMap<String, WindowTurnDeadline>,
+    dispatch_log: Vec<MultiWindowDispatchReceipt>,
+    dispatches_per_window: BTreeMap<String, usize>,
+    calibrators: BTreeMap<String, ReplayCalibrationAccumulator>,
+}
+
+impl MultiWindowEncounterArbiter {
+    /// Creates an empty multi-window encounter arbiter.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a validated [`RecordedEncounterProvider`] under its manifest `target_window_id`.
+    /// Fails closed on duplicate `target_window_id` or duplicate `session_id`.
+    pub fn register_window(
+        &mut self,
+        provider: RecordedEncounterProvider,
+    ) -> Result<(), RecordingEnvError> {
+        let window_id = provider.manifest().target_window_id.clone();
+        let session_id = provider.manifest().session_id.clone();
+        if self.windows.contains_key(&window_id) {
+            return Err(RecordingEnvError::DuplicateWindowRegistration { window_id });
+        }
+        if self.registered_sessions.contains(&session_id) {
+            return Err(RecordingEnvError::DuplicateSessionRegistration { session_id });
+        }
+        self.registered_sessions.insert(session_id);
+        self.dispatches_per_window.insert(window_id.clone(), 0);
+        self.calibrators
+            .insert(window_id.clone(), ReplayCalibrationAccumulator::default());
+        self.windows.insert(window_id, provider);
+        Ok(())
+    }
+
+    pub fn window_count(&self) -> usize {
+        self.windows.len()
+    }
+
+    pub fn active_window_id(&self) -> Option<&str> {
+        self.active_window_id.as_deref()
+    }
+
+    pub fn switch_log(&self) -> &[WindowSwitchReceipt] {
+        &self.switch_log
+    }
+
+    pub fn dispatch_log(&self) -> &[MultiWindowDispatchReceipt] {
+        &self.dispatch_log
+    }
+
+    /// Returns a read-only summary of registered windows, focus state, switches, and dispatches.
+    pub fn snapshot(&self) -> MultiWindowArbiterSnapshot {
+        MultiWindowArbiterSnapshot {
+            registered_windows: self.windows.keys().cloned().collect(),
+            active_window_id: self.active_window_id.clone(),
+            switch_count: self.switch_log.len() as u64,
+            total_dispatches: self.dispatch_log.len(),
+            dispatches_per_window: self.dispatches_per_window.clone(),
+        }
+    }
+
+    /// Observes a single registered window at `decision_time_ms` without altering active focus.
+    /// Re-verifies that the observed binding matches `window_id` to prevent cross-window leakage.
+    pub fn observe_window(
+        &self,
+        window_id: &str,
+        decision_time_ms: u64,
+        mode: ReplayProviderMode,
+    ) -> Result<NeutralRecordedObservation, RecordingEnvError> {
+        let Some(provider) = self.windows.get(window_id) else {
+            return Err(RecordingEnvError::UnknownWindow {
+                window_id: window_id.to_string(),
+            });
+        };
+        let obs = provider.observe_up_to(decision_time_ms, mode)?;
+        if obs.binding.target_window_id != window_id {
+            return Err(RecordingEnvError::CrossWindowLeakage {
+                expected_window: window_id.to_string(),
+                actual_window: obs.binding.target_window_id,
+            });
+        }
+        Ok(obs)
+    }
+
+    /// Observes all registered windows simultaneously at `decision_time_ms`.
+    /// Fails closed with [`RecordingEnvError::EmptyArbiter`] when zero windows are registered.
+    pub fn observe_all_windows(
+        &self,
+        decision_time_ms: u64,
+        mode: ReplayProviderMode,
+    ) -> Result<BTreeMap<String, NeutralRecordedObservation>, RecordingEnvError> {
+        if self.windows.is_empty() {
+            return Err(RecordingEnvError::EmptyArbiter);
+        }
+        let mut out = BTreeMap::new();
+        for window_id in self.windows.keys() {
+            let obs = self.observe_window(window_id, decision_time_ms, mode)?;
+            out.insert(window_id.clone(), obs);
+        }
+        Ok(out)
+    }
+
+    /// Explicitly switches active virtual focus to `window_id` after freshly verifying an
+    /// observation is readable at `switch_time_ms`. If verification fails, active focus is left
+    /// unchanged.
+    pub fn switch_active_window(
+        &mut self,
+        window_id: &str,
+        switch_time_ms: u64,
+        mode: ReplayProviderMode,
+    ) -> Result<WindowSwitchReceipt, RecordingEnvError> {
+        let obs = self.observe_window(window_id, switch_time_ms, mode)?;
+        let from_window_id = self.active_window_id.clone();
+        let switch_seq = (self.switch_log.len() as u64) + 1;
+        let receipt = WindowSwitchReceipt {
+            switch_seq,
+            from_window_id,
+            to_window_id: window_id.to_string(),
+            switch_time_ms,
+            observed_encounter_id: obs.binding.encounter_id,
+            observed_revision: obs.binding.revision,
+            physical_window_activated: false,
+        };
+        self.active_window_id = Some(window_id.to_string());
+        self.switch_log.push(receipt.clone());
+        Ok(receipt)
+    }
+
+    /// Binds a turn decision deadline to the frame currently observed on `window_id` at
+    /// `decision_time_ms`. Fails closed if `deadline_ms < decision_time_ms`.
+    pub fn set_turn_deadline(
+        &mut self,
+        window_id: &str,
+        decision_time_ms: u64,
+        mode: ReplayProviderMode,
+        deadline_ms: u64,
+    ) -> Result<WindowTurnDeadline, RecordingEnvError> {
+        let obs = self.observe_window(window_id, decision_time_ms, mode)?;
+        if deadline_ms < decision_time_ms {
+            return Err(RecordingEnvError::DecisionDeadlineExpired {
+                window_id: window_id.to_string(),
+                decision_time_ms,
+                deadline_ms,
+            });
+        }
+        let deadline = WindowTurnDeadline {
+            window_id: window_id.to_string(),
+            encounter_id: obs.binding.encounter_id,
+            observed_frame_time_ms: obs.clock.virtual_time_ms,
+            revision: obs.binding.revision,
+            deadline_ms,
+        };
+        self.deadlines
+            .insert(window_id.to_string(), deadline.clone());
+        Ok(deadline)
+    }
+
+    /// Earliest-deadline-first scheduler across registered windows.
+    ///
+    /// - Fails closed with [`RecordingEnvError::EmptyArbiter`] when zero windows are registered.
+    /// - Fails closed with [`RecordingEnvError::DecisionDeadlineExpired`] if any undispatched
+    ///   turn deadline has already expired (`now_ms > deadline_ms`).
+    /// - Breaks equal-deadline ties in favor of the already-active window (avoiding focus churn),
+    ///   then lexicographically by `window_id`.
+    /// - Returns `Ok(None)` when no undispatched deadlines remain.
+    pub fn next_urgent_window(
+        &self,
+        now_ms: u64,
+        mode: ReplayProviderMode,
+    ) -> Result<Option<ScheduledWindowSlot>, RecordingEnvError> {
+        if self.windows.is_empty() {
+            return Err(RecordingEnvError::EmptyArbiter);
+        }
+        let mut best: Option<ScheduledWindowSlot> = None;
+        for (window_id, deadline) in &self.deadlines {
+            let Some(provider) = self.windows.get(window_id) else {
+                continue;
+            };
+            if provider.has_dispatched_frame(deadline.observed_frame_time_ms, deadline.revision) {
+                continue;
+            }
+            if now_ms > deadline.deadline_ms {
+                return Err(RecordingEnvError::DecisionDeadlineExpired {
+                    window_id: window_id.clone(),
+                    decision_time_ms: now_ms,
+                    deadline_ms: deadline.deadline_ms,
+                });
+            }
+            let obs = self.observe_window(window_id, now_ms, mode)?;
+            if obs.binding.encounter_id != deadline.encounter_id
+                || obs.binding.revision != deadline.revision
+            {
+                continue;
+            }
+            let requires_window_switch = self.active_window_id.as_deref() != Some(window_id);
+            let candidate = ScheduledWindowSlot {
+                window_id: window_id.clone(),
+                encounter_id: deadline.encounter_id.clone(),
+                revision: deadline.revision,
+                deadline_ms: deadline.deadline_ms,
+                slack_ms: deadline.deadline_ms - now_ms,
+                requires_window_switch,
+            };
+            let take = match &best {
+                None => true,
+                Some(curr) => {
+                    (
+                        candidate.deadline_ms,
+                        candidate.requires_window_switch,
+                        &candidate.window_id,
+                    ) < (
+                        curr.deadline_ms,
+                        curr.requires_window_switch,
+                        &curr.window_id,
+                    )
+                }
+            };
+            if take {
+                best = Some(candidate);
+            }
+        }
+        Ok(best)
+    }
+
+    /// Executes an exactly-once virtual dispatch on the intended window after enforcing:
+    /// 1. Window registration,
+    /// 2. Active virtual focus match (`WindowFocusMismatch`),
+    /// 3. Fresh observation binding match on `(window_id, encounter_id, revision)`,
+    /// 4. Active turn deadline enforcement (`DecisionDeadlineExpired`), and
+    /// 5. Provider-level action/target legality and exactly-once turn receipts.
+    pub fn dispatch_to_window(
+        &mut self,
+        req: &MultiWindowDispatchRequest,
+    ) -> Result<MultiWindowDispatchReceipt, RecordingEnvError> {
+        if !self.windows.contains_key(&req.target_window_id) {
+            return Err(RecordingEnvError::UnknownWindow {
+                window_id: req.target_window_id.clone(),
+            });
+        }
+        let active = self.active_window_id.as_deref();
+        if active != Some(req.target_window_id.as_str()) {
+            return Err(RecordingEnvError::WindowFocusMismatch {
+                active_window: active.unwrap_or("<none>").to_string(),
+                requested_window: req.target_window_id.clone(),
+            });
+        }
+
+        let obs = self.observe_window(&req.target_window_id, req.decision_time_ms, req.mode)?;
+        if obs.binding.encounter_id != req.expected_encounter_id
+            || obs.binding.revision != req.expected_revision
+        {
+            return Err(RecordingEnvError::StaleBindingMismatch {
+                window_id: req.target_window_id.clone(),
+                expected_encounter_id: req.expected_encounter_id.clone(),
+                actual_encounter_id: obs.binding.encounter_id,
+                expected_revision: req.expected_revision,
+                actual_revision: obs.binding.revision,
+            });
+        }
+
+        if let Some(deadline) = self.deadlines.get(&req.target_window_id) {
+            if deadline.encounter_id == obs.binding.encounter_id
+                && deadline.revision == obs.binding.revision
+                && req.decision_time_ms > deadline.deadline_ms
+            {
+                return Err(RecordingEnvError::DecisionDeadlineExpired {
+                    window_id: req.target_window_id.clone(),
+                    decision_time_ms: req.decision_time_ms,
+                    deadline_ms: deadline.deadline_ms,
+                });
+            }
+        }
+
+        let Some(provider) = self.windows.get_mut(&req.target_window_id) else {
+            return Err(RecordingEnvError::UnknownWindow {
+                window_id: req.target_window_id.clone(),
+            });
+        };
+        let receipt = provider.record_virtual_dispatch(
+            req.decision_time_ms,
+            req.mode,
+            &req.action_id,
+            req.target_actor_id.clone(),
+        )?;
+
+        let counter = self
+            .dispatches_per_window
+            .entry(req.target_window_id.clone())
+            .or_insert(0);
+        *counter += 1;
+
+        let multi_receipt = MultiWindowDispatchReceipt {
+            target_window_id: req.target_window_id.clone(),
+            encounter_id: obs.binding.encounter_id,
+            actor_id: obs.binding.actor_id,
+            switch_seq: self.switch_log.len() as u64,
+            receipt,
+        };
+        self.dispatch_log.push(multi_receipt.clone());
+        Ok(multi_receipt)
+    }
+
+    /// Scores a [`MultiWindowDispatchReceipt`] strictly against its owning window's isolated
+    /// scorer truth. Cross-window receipt forgery fails closed via namespace verification.
+    pub fn score_dispatch(
+        &self,
+        receipt: &MultiWindowDispatchReceipt,
+        alternate_branch: Option<OutcomeDistribution>,
+    ) -> Result<ReplayDecisionScore, RecordingEnvError> {
+        let Some(provider) = self.windows.get(&receipt.target_window_id) else {
+            return Err(RecordingEnvError::UnknownWindow {
+                window_id: receipt.target_window_id.clone(),
+            });
+        };
+        provider.score_virtual_dispatch(&receipt.receipt, alternate_branch)
+    }
+
+    /// Records a calibration sample into a specific window's isolated accumulator.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_window_calibration(
+        &mut self,
+        window_id: &str,
+        encounter_id: &str,
+        decision_time_ms: u64,
+        chosen_action_id: &str,
+        action_legal: bool,
+        target_matched: bool,
+        abstained: bool,
+        reaction_latency_ms: f64,
+        predicted: &OutcomeDistribution,
+        actual_outcome: &str,
+    ) -> Result<(), RecordingEnvError> {
+        let Some(acc) = self.calibrators.get_mut(window_id) else {
+            return Err(RecordingEnvError::UnknownWindow {
+                window_id: window_id.to_string(),
+            });
+        };
+        acc.record_sample(
+            encounter_id,
+            decision_time_ms,
+            chosen_action_id,
+            action_legal,
+            target_matched,
+            abstained,
+            reaction_latency_ms,
+            predicted,
+            actual_outcome,
+        )
+    }
+
+    /// Finalizes calibration summaries for every registered window. Fails closed if the arbiter is
+    /// empty or if any window has zero calibration samples.
+    pub fn finalize_all_calibrations(
+        &self,
+    ) -> Result<BTreeMap<String, ReplayCalibrationSummary>, RecordingEnvError> {
+        if self.windows.is_empty() {
+            return Err(RecordingEnvError::EmptyArbiter);
+        }
+        let mut out = BTreeMap::new();
+        for (window_id, acc) in &self.calibrators {
+            out.insert(window_id.clone(), acc.finalize()?);
+        }
+        Ok(out)
+    }
+
+    /// Resets all registered providers, focus state, switch audit log, deadlines, dispatches, and
+    /// per-window calibrators for deterministic replay reruns.
+    pub fn reset_all(&mut self) {
+        for provider in self.windows.values_mut() {
+            provider.reset();
+        }
+        self.active_window_id = None;
+        self.switch_log.clear();
+        self.deadlines.clear();
+        self.dispatch_log.clear();
+        for count in self.dispatches_per_window.values_mut() {
+            *count = 0;
+        }
+        for acc in self.calibrators.values_mut() {
+            *acc = ReplayCalibrationAccumulator::default();
         }
     }
 }
@@ -1422,5 +1945,339 @@ mod tests {
         assert_eq!(summary.sample_count, 2);
         assert_eq!(summary.counterexamples.len(), 1);
         assert_eq!(summary.counterexamples[0].reason, "target-mismatch");
+    }
+
+    fn sample_window_provider(
+        session_id: &str,
+        window_id: &str,
+        encounter_id: &str,
+        filmed_action: &str,
+        filmed_target: &str,
+    ) -> RecordedEncounterProvider {
+        let (mut manifest, hashes) = sample_manifest();
+        manifest.session_id = session_id.to_string();
+        manifest.target_window_id = window_id.to_string();
+        let ns = ReplayNamespace::new(session_id).expect("ns");
+        for frame in &mut manifest.frames {
+            frame.binding.target_session_id = session_id.to_string();
+            frame.binding.target_window_id = window_id.to_string();
+            frame.binding.encounter_id = encounter_id.to_string();
+            for obs in [
+                frame.pixel_observation.as_mut(),
+                frame.ui_tree_observation.as_mut(),
+                frame.telemetry_observation.as_mut(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                obs.replay_namespace = ns.clone();
+                obs.binding = frame.binding.clone();
+            }
+            if let Some(truth) = frame.scorer_truth.as_mut() {
+                truth.filmed_action_id = filmed_action.to_string();
+                truth.filmed_target_actor_id = Some(filmed_target.to_string());
+            }
+        }
+        RecordedEncounterProvider::import(manifest, &hashes).expect("window provider import")
+    }
+
+    #[test]
+    fn admission_multi_window_two_fight_observe_switch_and_exactly_once_dispatch() {
+        let mut arbiter = MultiWindowEncounterArbiter::new();
+        arbiter
+            .register_window(sample_window_provider(
+                "sess-alpha",
+                "win-alpha",
+                "enc-alpha",
+                "strike:boss-sentinel",
+                "boss-sentinel",
+            ))
+            .expect("register alpha");
+        arbiter
+            .register_window(sample_window_provider(
+                "sess-beta",
+                "win-beta",
+                "enc-beta",
+                "mend:ally-escort",
+                "ally-escort",
+            ))
+            .expect("register beta");
+        assert_eq!(arbiter.window_count(), 2);
+        assert_eq!(arbiter.active_window_id(), None);
+
+        // Both fights are concurrently observable before any window holds dispatch focus.
+        let both = arbiter
+            .observe_all_windows(1000, ReplayProviderMode::FusedAll)
+            .expect("observe all");
+        assert_eq!(both.len(), 2);
+        assert_eq!(both["win-alpha"].binding.encounter_id, "enc-alpha");
+        assert_eq!(both["win-beta"].binding.encounter_id, "enc-beta");
+
+        // Dispatch without switching focus fails closed.
+        let req_beta = MultiWindowDispatchRequest {
+            target_window_id: "win-beta".to_string(),
+            expected_encounter_id: "enc-beta".to_string(),
+            expected_revision: 1,
+            decision_time_ms: 1050,
+            mode: ReplayProviderMode::FusedAll,
+            action_id: "mend:ally-escort".to_string(),
+            target_actor_id: Some("ally-escort".to_string()),
+        };
+        assert!(matches!(
+            arbiter.dispatch_to_window(&req_beta),
+            Err(RecordingEnvError::WindowFocusMismatch { .. })
+        ));
+
+        // Earliest-deadline-first scheduler picks win-beta (deadline 1400) before win-alpha (1800).
+        arbiter
+            .set_turn_deadline("win-alpha", 1000, ReplayProviderMode::FusedAll, 1800)
+            .expect("alpha deadline");
+        arbiter
+            .set_turn_deadline("win-beta", 1000, ReplayProviderMode::FusedAll, 1400)
+            .expect("beta deadline");
+        let next = arbiter
+            .next_urgent_window(1000, ReplayProviderMode::FusedAll)
+            .expect("schedule 1")
+            .expect("slot 1");
+        assert_eq!(next.window_id, "win-beta");
+        assert_eq!(next.slack_ms, 400);
+        assert!(next.requires_window_switch);
+
+        // Explicit virtual switch to win-beta, then exactly-once virtual dispatch.
+        let sw1 = arbiter
+            .switch_active_window("win-beta", 1040, ReplayProviderMode::FusedAll)
+            .expect("switch beta");
+        assert!(!sw1.physical_window_activated);
+        assert_eq!(sw1.switch_seq, 1);
+        assert_eq!(sw1.from_window_id, None);
+        assert_eq!(sw1.to_window_id, "win-beta");
+
+        let rcpt_beta = arbiter
+            .dispatch_to_window(&req_beta)
+            .expect("dispatch beta");
+        assert!(!rcpt_beta.receipt.physical_input_dispatched);
+        assert_eq!(rcpt_beta.target_window_id, "win-beta");
+        assert_eq!(rcpt_beta.encounter_id, "enc-beta");
+
+        // Attempting to dispatch to win-alpha while win-beta is focused fails closed.
+        let req_alpha = MultiWindowDispatchRequest {
+            target_window_id: "win-alpha".to_string(),
+            expected_encounter_id: "enc-alpha".to_string(),
+            expected_revision: 1,
+            decision_time_ms: 1120,
+            mode: ReplayProviderMode::FusedAll,
+            action_id: "strike:boss-sentinel".to_string(),
+            target_actor_id: Some("boss-sentinel".to_string()),
+        };
+        assert!(matches!(
+            arbiter.dispatch_to_window(&req_alpha),
+            Err(RecordingEnvError::WindowFocusMismatch { .. })
+        ));
+
+        // Scheduler now promotes win-alpha; switch and land exactly one action on win-alpha.
+        let next2 = arbiter
+            .next_urgent_window(1100, ReplayProviderMode::FusedAll)
+            .expect("schedule 2")
+            .expect("slot 2");
+        assert_eq!(next2.window_id, "win-alpha");
+        let sw2 = arbiter
+            .switch_active_window("win-alpha", 1110, ReplayProviderMode::FusedAll)
+            .expect("switch alpha");
+        assert_eq!(sw2.from_window_id.as_deref(), Some("win-beta"));
+        assert_eq!(sw2.switch_seq, 2);
+
+        let rcpt_alpha = arbiter
+            .dispatch_to_window(&req_alpha)
+            .expect("dispatch alpha");
+        assert_eq!(rcpt_alpha.target_window_id, "win-alpha");
+        assert_eq!(
+            arbiter
+                .next_urgent_window(1200, ReplayProviderMode::FusedAll)
+                .expect("all dispatched"),
+            None
+        );
+
+        // Switching A -> B -> A must NOT allow a second dispatch on the same turn revision.
+        arbiter
+            .switch_active_window("win-beta", 1210, ReplayProviderMode::FusedAll)
+            .expect("switch back to beta");
+        arbiter
+            .switch_active_window("win-alpha", 1220, ReplayProviderMode::FusedAll)
+            .expect("switch back to alpha");
+        let mut retry_alpha = req_alpha.clone();
+        retry_alpha.decision_time_ms = 1230;
+        assert!(matches!(
+            arbiter.dispatch_to_window(&retry_alpha),
+            Err(RecordingEnvError::DuplicateVirtualDispatch { .. })
+        ));
+
+        let snap = arbiter.snapshot();
+        assert_eq!(snap.total_dispatches, 2);
+        assert_eq!(snap.dispatches_per_window["win-alpha"], 1);
+        assert_eq!(snap.dispatches_per_window["win-beta"], 1);
+
+        // Scoring matches isolated per-window truth and rejects forged cross-window receipts.
+        let score_alpha = arbiter
+            .score_dispatch(&rcpt_alpha, None)
+            .expect("score alpha");
+        assert!(score_alpha.matched_filmed_action && score_alpha.matched_filmed_target);
+        let score_beta = arbiter
+            .score_dispatch(&rcpt_beta, None)
+            .expect("score beta");
+        assert!(score_beta.matched_filmed_action && score_beta.matched_filmed_target);
+
+        let mut forged = rcpt_alpha.clone();
+        forged.target_window_id = "win-beta".to_string();
+        assert!(matches!(
+            arbiter.score_dispatch(&forged, None),
+            Err(RecordingEnvError::StaleIdentity { .. })
+        ));
+    }
+
+    #[test]
+    fn admission_multi_window_negative_empty_duplicate_stale_binding_and_expired_deadline() {
+        let mut arbiter = MultiWindowEncounterArbiter::new();
+        assert!(matches!(
+            arbiter.observe_all_windows(1000, ReplayProviderMode::FusedAll),
+            Err(RecordingEnvError::EmptyArbiter)
+        ));
+        assert!(matches!(
+            arbiter.next_urgent_window(1000, ReplayProviderMode::FusedAll),
+            Err(RecordingEnvError::EmptyArbiter)
+        ));
+        assert!(matches!(
+            arbiter.finalize_all_calibrations(),
+            Err(RecordingEnvError::EmptyArbiter)
+        ));
+
+        arbiter
+            .register_window(sample_window_provider(
+                "sess-a",
+                "win-a",
+                "enc-a",
+                "strike:boss-sentinel",
+                "boss-sentinel",
+            ))
+            .expect("register win-a");
+        // Duplicate window ID and duplicate session ID both fail closed.
+        assert!(matches!(
+            arbiter.register_window(sample_window_provider(
+                "sess-other",
+                "win-a",
+                "enc-other",
+                "strike:boss-sentinel",
+                "boss-sentinel",
+            )),
+            Err(RecordingEnvError::DuplicateWindowRegistration { .. })
+        ));
+        assert!(matches!(
+            arbiter.register_window(sample_window_provider(
+                "sess-a",
+                "win-b",
+                "enc-b",
+                "strike:boss-sentinel",
+                "boss-sentinel",
+            )),
+            Err(RecordingEnvError::DuplicateSessionRegistration { .. })
+        ));
+
+        // Failed switch before first frame leaves active focus untouched.
+        assert!(matches!(
+            arbiter.switch_active_window("win-a", 500, ReplayProviderMode::FusedAll),
+            Err(RecordingEnvError::NoObservationAtTime { .. })
+        ));
+        assert_eq!(arbiter.active_window_id(), None);
+        assert!(arbiter.switch_log().is_empty());
+
+        arbiter
+            .switch_active_window("win-a", 1000, ReplayProviderMode::FusedAll)
+            .expect("switch win-a");
+        arbiter
+            .set_turn_deadline("win-a", 1000, ReplayProviderMode::FusedAll, 1500)
+            .expect("deadline win-a");
+
+        // Wrong encounter ID or stale revision fails closed.
+        assert!(matches!(
+            arbiter.dispatch_to_window(&MultiWindowDispatchRequest {
+                target_window_id: "win-a".to_string(),
+                expected_encounter_id: "enc-wrong".to_string(),
+                expected_revision: 1,
+                decision_time_ms: 1100,
+                mode: ReplayProviderMode::FusedAll,
+                action_id: "strike:boss-sentinel".to_string(),
+                target_actor_id: Some("boss-sentinel".to_string()),
+            }),
+            Err(RecordingEnvError::StaleBindingMismatch { .. })
+        ));
+        assert!(matches!(
+            arbiter.dispatch_to_window(&MultiWindowDispatchRequest {
+                target_window_id: "win-a".to_string(),
+                expected_encounter_id: "enc-a".to_string(),
+                expected_revision: 99,
+                decision_time_ms: 1100,
+                mode: ReplayProviderMode::FusedAll,
+                action_id: "strike:boss-sentinel".to_string(),
+                target_actor_id: Some("boss-sentinel".to_string()),
+            }),
+            Err(RecordingEnvError::StaleBindingMismatch { .. })
+        ));
+
+        // Expired undispatched deadline fails closed in both scheduler and dispatch.
+        assert!(matches!(
+            arbiter.next_urgent_window(1501, ReplayProviderMode::FusedAll),
+            Err(RecordingEnvError::DecisionDeadlineExpired { .. })
+        ));
+        assert!(matches!(
+            arbiter.dispatch_to_window(&MultiWindowDispatchRequest {
+                target_window_id: "win-a".to_string(),
+                expected_encounter_id: "enc-a".to_string(),
+                expected_revision: 1,
+                decision_time_ms: 1501,
+                mode: ReplayProviderMode::FusedAll,
+                action_id: "strike:boss-sentinel".to_string(),
+                target_actor_id: Some("boss-sentinel".to_string()),
+            }),
+            Err(RecordingEnvError::DecisionDeadlineExpired { .. })
+        ));
+
+        // Per-window calibration fails closed when empty, succeeds once populated, and clears on reset_all.
+        assert!(matches!(
+            arbiter.finalize_all_calibrations(),
+            Err(RecordingEnvError::EmptyCalibrationSample)
+        ));
+        let dist = OutcomeDistribution {
+            horizon_turns: 2,
+            win_prob: 0.7,
+            loss_prob: 0.1,
+            ongoing_prob: 0.2,
+            unknown_prob: 0.0,
+            ruleset_id: "beacon-two-window-v1".to_string(),
+            opponent_assumptions: vec!["telegraphed-interrupt".to_string()],
+        };
+        arbiter
+            .record_window_calibration(
+                "win-a",
+                "enc-a",
+                1000,
+                "strike:boss-sentinel",
+                true,
+                true,
+                false,
+                25.0,
+                &dist,
+                "win",
+            )
+            .expect("cal sample");
+        let summaries = arbiter.finalize_all_calibrations().expect("summaries");
+        assert_eq!(summaries["win-a"].sample_count, 1);
+
+        arbiter.reset_all();
+        assert_eq!(arbiter.active_window_id(), None);
+        assert!(arbiter.switch_log().is_empty());
+        assert!(arbiter.dispatch_log().is_empty());
+        assert!(matches!(
+            arbiter.finalize_all_calibrations(),
+            Err(RecordingEnvError::EmptyCalibrationSample)
+        ));
     }
 }
