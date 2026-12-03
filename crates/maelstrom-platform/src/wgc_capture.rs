@@ -15,8 +15,10 @@
 pub const WGC_FRAME_POOL_BUFFERS: i32 = 2;
 
 /// Default bounded wait window (ms) for the first usable DWM frame after `StartCapture()`.
-/// Cold WGC + D3D11 session startup on 60 Hz / HDR displays commonly takes 1–3 compositor frames
-/// (16–150 ms); 1500 ms provides generous headroom while remaining strictly bounded.
+/// No measurement of first-frame latency exists yet (Codex's P-1 run only showed it is not
+/// immediate after `StartCapture()`); 1500 ms is a policy bound, generous for a 60 Hz compositor
+/// and still short enough to keep the pipe responsive. Record `waited_ms` from live receipts
+/// before tightening it.
 pub const DEFAULT_WGC_FIRST_FRAME_WAIT_MS: u64 = 1_500;
 
 /// Maximum caller-requested WGC wait window (ms) accepted over the local pipe.
