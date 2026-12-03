@@ -57,12 +57,21 @@ pub struct SchedulerPacingReport {
     pub next_edf_task_id: Option<String>,
 }
 
+/// Unreadable or torn operation journal discovered during startup reconciliation (`P-17`).
+/// Never silently skipped and never blindly appended onto corrupt bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DamagedOperationJournal {
+    pub operation_id: String,
+    pub error: String,
+}
+
 /// Exclusive single-owner durable operation scheduler.
 pub struct DurableOperationScheduler {
     data_root: PathBuf,
     _lock_file: File,
     pending_count: usize,
     reconciled_interrupted: Vec<String>,
+    damaged_journals: Vec<DamagedOperationJournal>,
     pacing_envelope: Option<maelstrom_core::durable_scheduler::SessionPacingEnvelope>,
     active_elapsed_ms: u64,
     cooldown_started_ms: Option<u64>,
@@ -81,12 +90,14 @@ impl DurableOperationScheduler {
             .map_err(|e| format!("open scheduler.lock: {e}"))?;
         lock_scheduler_file(&lock_file)?;
 
-        let reconciled_interrupted = reconcile_interrupted_journals(data_root, now_ms)?;
+        let (reconciled_interrupted, damaged_journals) =
+            reconcile_interrupted_journals(data_root, now_ms)?;
         Ok(Self {
             data_root: data_root.to_path_buf(),
             _lock_file: lock_file,
             pending_count: 0,
             reconciled_interrupted,
+            damaged_journals,
             pacing_envelope: None,
             active_elapsed_ms: 0,
             cooldown_started_ms: None,
@@ -95,6 +106,11 @@ impl DurableOperationScheduler {
 
     pub fn reconciled_interrupted(&self) -> &[String] {
         &self.reconciled_interrupted
+    }
+
+    /// Returns any torn or unreadable operation journals encountered on startup reconciliation.
+    pub fn damaged_journals(&self) -> &[DamagedOperationJournal] {
+        &self.damaged_journals
     }
 
     /// Scans `<data_root>/operations/` for previously persisted host operation journals
@@ -441,44 +457,67 @@ fn read_journal_file(path: &Path) -> Result<Vec<OperationJournalEntry>, String> 
     Ok(entries)
 }
 
-fn reconcile_interrupted_journals(data_root: &Path, now_ms: u64) -> Result<Vec<String>, String> {
+/// Startup reconciliation over `<data_root>/operations/*/journal.jsonl`:
+/// - Non-terminal (`Queued`/`Running`) journals receive a synced `Interrupted` record (never auto-restarted).
+/// - Empty 0-byte/whitespace-only journals (process loss after file creation, before first write)
+///   receive a synced `Interrupted` record tagged with the directory's `operation_id`.
+/// - Unparseable/torn journals are recorded in `damaged` and left untouched (fail closed, no silent skip).
+fn reconcile_interrupted_journals(
+    data_root: &Path,
+    now_ms: u64,
+) -> Result<(Vec<String>, Vec<DamagedOperationJournal>), String> {
     let ops_dir = data_root.join("operations");
     let mut interrupted = Vec::new();
+    let mut damaged = Vec::new();
     let entries = match fs::read_dir(&ops_dir) {
         Ok(e) => e,
-        Err(_) => return Ok(interrupted),
+        Err(_) => return Ok((interrupted, damaged)),
     };
     for entry in entries.flatten() {
         let journal_path = entry.path().join("journal.jsonl");
         if !journal_path.is_file() {
             continue;
         }
-        let Ok(records) = read_journal_file(&journal_path) else {
-            continue;
+        let dir_op_id = entry.file_name().to_string_lossy().to_string();
+        let records = match read_journal_file(&journal_path) {
+            Ok(r) => r,
+            Err(err) => {
+                damaged.push(DamagedOperationJournal {
+                    operation_id: dir_op_id,
+                    error: err,
+                });
+                continue;
+            }
         };
-        let Some(last) = records.last() else {
-            continue;
-        };
-        if !last.state.is_terminal() {
-            let rec = OperationJournalEntry {
+        let rec = match records.last() {
+            None => OperationJournalEntry {
+                operation_id: dir_op_id,
+                kind: "unknown".into(),
+                state: OperationState::Interrupted,
+                timestamp_ms: now_ms,
+                detail: "reconciled-empty-journal-on-startup".into(),
+            },
+            Some(last) if !last.state.is_terminal() => OperationJournalEntry {
                 operation_id: last.operation_id.clone(),
                 kind: last.kind.clone(),
                 state: OperationState::Interrupted,
                 timestamp_ms: now_ms,
                 detail: "reconciled-interrupted-on-startup".into(),
-            };
-            let line = serde_json::to_string(&rec).map_err(|e| format!("serialize: {e}"))?;
-            let mut f = OpenOptions::new()
-                .append(true)
-                .open(&journal_path)
-                .map_err(|e| format!("reconcile open: {e}"))?;
-            writeln!(f, "{line}").map_err(|e| format!("reconcile write: {e}"))?;
-            f.sync_all().map_err(|e| format!("reconcile flush: {e}"))?;
-            interrupted.push(last.operation_id.clone());
-        }
+            },
+            Some(_) => continue,
+        };
+        let line = serde_json::to_string(&rec).map_err(|e| format!("serialize: {e}"))?;
+        let mut f = OpenOptions::new()
+            .append(true)
+            .open(&journal_path)
+            .map_err(|e| format!("reconcile open: {e}"))?;
+        writeln!(f, "{line}").map_err(|e| format!("reconcile write: {e}"))?;
+        f.sync_all().map_err(|e| format!("reconcile flush: {e}"))?;
+        interrupted.push(rec.operation_id);
     }
     interrupted.sort();
-    Ok(interrupted)
+    damaged.sort_by(|a, b| a.operation_id.cmp(&b.operation_id));
+    Ok((interrupted, damaged))
 }
 
 #[cfg(windows)]
@@ -709,5 +748,50 @@ mod tests {
 
         let reopened = DurableOperationScheduler::open(dir.path(), 20).expect("reopen");
         assert_eq!(reopened.highest_prefixed_operation_seq(), 4);
+    }
+
+    #[test]
+    fn reconciliation_handles_empty_and_torn_journals_without_silent_skip_or_corruption() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        // 1. Empty 0-byte journal (crash right after create before first writeln).
+        let empty_dir = dir.path().join("operations").join("step-2");
+        fs::create_dir_all(&empty_dir).expect("mkdir step-2");
+        fs::write(empty_dir.join("journal.jsonl"), "").expect("write empty");
+
+        // 2. Torn trailing JSON line (crash mid-write).
+        let torn_dir = dir.path().join("operations").join("step-5");
+        fs::create_dir_all(&torn_dir).expect("mkdir step-5");
+        let torn_raw = "{\"operation_id\":\"step-5\",\"kind\":\"deck.step\",\"state\":\"queued\",\"timestamp_ms\":10,\"detail\":\"queued\"}\n{\"operation_id\":\"step-5\",\"state\":\"run";
+        fs::write(torn_dir.join("journal.jsonl"), torn_raw).expect("write torn");
+
+        {
+            let sched = DurableOperationScheduler::open(dir.path(), 999).expect("open 1");
+            assert_eq!(sched.reconciled_interrupted(), &["step-2"]);
+            let empty_entries = sched.read_journal("step-2").expect("read step-2");
+            assert_eq!(empty_entries.len(), 1);
+            assert_eq!(empty_entries[0].state, OperationState::Interrupted);
+            assert_eq!(
+                empty_entries[0].detail,
+                "reconciled-empty-journal-on-startup"
+            );
+
+            assert_eq!(sched.damaged_journals().len(), 1);
+            assert_eq!(sched.damaged_journals()[0].operation_id, "step-5");
+            // Torn file must remain unmodified (never blindly appended onto corrupt bytes).
+            assert_eq!(
+                fs::read_to_string(torn_dir.join("journal.jsonl")).expect("read torn raw"),
+                torn_raw
+            );
+            // Sequence counter still advances past both empty and damaged journals.
+            assert_eq!(sched.highest_prefixed_operation_seq(), 5);
+        }
+
+        // Second restart is idempotent for step-2 (already terminal Interrupted) and still reports step-5 damaged.
+        let sched2 = DurableOperationScheduler::open(dir.path(), 1_000).expect("open 2");
+        assert!(sched2.reconciled_interrupted().is_empty());
+        assert_eq!(sched2.read_journal("step-2").expect("read 2").len(), 1);
+        assert_eq!(sched2.damaged_journals().len(), 1);
+        assert_eq!(sched2.damaged_journals()[0].operation_id, "step-5");
     }
 }

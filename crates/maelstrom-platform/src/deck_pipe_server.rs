@@ -1804,6 +1804,8 @@ impl RustJobDeckHost {
                 "stopped": self.stopped,
                 "deck_len": self.deck.len(),
                 "steps_executed": self.step_counter,
+                "reconciled_interrupted_count": self.scheduler.reconciled_interrupted().len(),
+                "damaged_journal_count": self.scheduler.damaged_journals().len(),
             })
             .to_string(),
             "snapshot" => serde_json::json!({
@@ -1926,6 +1928,7 @@ impl RustJobDeckHost {
             "reconciled-interrupted" => serde_json::json!({
                 "ok": true,
                 "interrupted": self.scheduler.reconciled_interrupted(),
+                "damaged": self.scheduler.damaged_journals(),
             })
             .to_string(),
             "os-capabilities" => {
@@ -6371,49 +6374,18 @@ impl RustJobDeckHost {
             None
         };
 
-        // 4. Honest multi-view agreement check across genuinely independent sources (E-015c).
-        //    Never synthesize two views with identical `frame_live` labels from the same tick.
-        //    Sensor and audio labels name different things, so this cannot report Confirmed until
-        //    both sources observe a shared fact.
-        let mut views = Vec::new();
-        if tick_sensor_report
-            .as_ref()
-            .is_some_and(|r| !r.readings.is_empty())
-        {
-            views.push(maelstrom_core::multiview_agreement::SensorViewObservation {
-                view: maelstrom_core::multiview_agreement::SensorViewKind::Template,
-                value_label: String::from("sensors_measured"),
-                revision: self.step_counter,
-                session_id: Some(String::from("host-session")),
-                capture_ms: Some(now_ms),
-                source_observation_id: loaned_frame
-                    .as_ref()
-                    .map(|f| format!("frame-{}", f.frame_seq)),
-            });
-        }
-        if audio_ring_len > 0 {
-            views.push(maelstrom_core::multiview_agreement::SensorViewObservation {
-                view: maelstrom_core::multiview_agreement::SensorViewKind::AudioCue,
-                value_label: String::from("audio_active"),
-                revision: self.step_counter,
-                session_id: Some(String::from("host-session")),
-                capture_ms: Some(now_ms),
-                source_observation_id: Some(format!(
-                    "audio-ring-{audio_ring_len}-{}",
-                    self.step_counter
-                )),
-            });
-        }
-        let multiview_policy = maelstrom_core::multiview_agreement::MultiViewAgreementPolicy {
-            min_distinct_views: 2,
-            require_distinct_source_observations: true,
-            ..maelstrom_core::multiview_agreement::MultiViewAgreementPolicy::default()
-        };
-        let multiview_verdict =
-            maelstrom_core::multiview_agreement::evaluate_multiview_agreement_with_policy(
-                &views,
-                &multiview_policy,
-            );
+        // 4. Honest multi-view agreement check on a shared discrete fact (P-17 / E-015c):
+        //    compares manifest OCR `hud.prompt_text` from this frame against resident provider
+        //    `active_ui_prompt` (`UiTree`) with distinct source observation IDs and <= 250 ms
+        //    capture skew. Fails closed as `Unknown` when either view is absent, stale,
+        //    unattributed (`provider_present == false`), or conflicting.
+        let multiview_verdict = evaluate_tick_prompt_multiview(
+            readings,
+            loaned_frame.as_ref().map(|f| f.frame_seq),
+            self.data_server.categorized.context(),
+            self.step_counter,
+            now_ms,
+        );
 
         // Reclaim loaned frame slot cleanly at tick end (zero allocation on next tick).
         if let Some(frame) = loaned_frame {
@@ -6455,6 +6427,70 @@ impl RustJobDeckHost {
             Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
         }
     }
+}
+
+/// Evaluates `UQ-DAAAM` multi-view agreement for one host tick on the shared discrete prompt fact:
+/// - `SensorViewKind::Ocr`: manifest `"hud.prompt_text"` text reading from the current pooled frame.
+/// - `SensorViewKind::UiTree`: resident `ContextDomainState::active_ui_prompt` published by a
+///   present, timestamped provider (`observation_identity.provider_present && captured_ms > 0`).
+///
+/// Fails closed (`MultiViewVerdict::Unknown`) unless both independent modalities report the exact
+/// same trimmed prompt text from distinct source observations within `max_capture_skew_ms` (250 ms).
+fn evaluate_tick_prompt_multiview(
+    readings: Option<&std::collections::BTreeMap<String, crate::adapter_sensors::SensorFactValue>>,
+    frame_seq: Option<u64>,
+    ctx: &maelstrom_core::data_service::ContextDomainState,
+    step_counter: u64,
+    now_ms: u64,
+) -> maelstrom_core::multiview_agreement::MultiViewVerdict {
+    use maelstrom_core::multiview_agreement::{
+        evaluate_multiview_agreement_with_policy, MultiViewAgreementPolicy, SensorViewKind,
+        SensorViewObservation,
+    };
+
+    let mut views = Vec::new();
+    if let (Some(map), Some(seq)) = (readings, frame_seq) {
+        if let Some(crate::adapter_sensors::SensorFactValue::Text(prompt)) =
+            map.get("hud.prompt_text")
+        {
+            let trimmed = prompt.trim();
+            if !trimmed.is_empty() {
+                views.push(SensorViewObservation {
+                    view: SensorViewKind::Ocr,
+                    value_label: trimmed.to_string(),
+                    revision: step_counter,
+                    session_id: Some(String::from("host-session")),
+                    capture_ms: Some(now_ms),
+                    source_observation_id: Some(format!("frame-{seq}")),
+                });
+            }
+        }
+    }
+    if let (Some(prompt), Some(id)) = (
+        ctx.active_ui_prompt.as_deref(),
+        ctx.observation_identity.as_ref(),
+    ) {
+        let trimmed = prompt.trim();
+        let obs_id = id.observation_id.trim();
+        if !trimmed.is_empty() && id.provider_present && !obs_id.is_empty() && id.captured_ms > 0 {
+            let provider = id.provider_id.trim();
+            views.push(SensorViewObservation {
+                view: SensorViewKind::UiTree,
+                value_label: trimmed.to_string(),
+                revision: step_counter,
+                session_id: Some(String::from("host-session")),
+                capture_ms: Some(id.captured_ms),
+                source_observation_id: Some(format!("provider:{provider}:{obs_id}")),
+            });
+        }
+    }
+
+    let policy = MultiViewAgreementPolicy {
+        min_distinct_views: 2,
+        require_distinct_source_observations: true,
+        ..MultiViewAgreementPolicy::default()
+    };
+    evaluate_multiview_agreement_with_policy(&views, &policy)
 }
 
 fn parse_ui_detection_boxes(
@@ -11420,5 +11456,153 @@ mod tests {
                 "step-1 journal must not be appended on restart"
             );
         }
+    }
+
+    #[test]
+    fn tick_prompt_multiview_confirms_shared_prompt_and_fails_closed_on_conflict_skew_or_absence() {
+        use maelstrom_core::data_service::{ContextDomainState, ObservationIdentity};
+        use maelstrom_core::multiview_agreement::MultiViewVerdict;
+
+        let mut ocr_readings = std::collections::BTreeMap::new();
+        ocr_readings.insert(
+            "hud.prompt_text".to_string(),
+            crate::adapter_sensors::SensorFactValue::Text("  Press X to Talk  ".to_string()),
+        );
+
+        let make_ctx = |prompt: Option<&str>, present: bool, captured_ms: u64| ContextDomainState {
+            active_ui_prompt: prompt.map(str::to_string),
+            observation_identity: Some(ObservationIdentity {
+                observation_id: "obs-ui-42".into(),
+                game_id: "w101".into(),
+                provider_id: "w101.ui_tree".into(),
+                provider_present: present,
+                target_pid: Some(1234),
+                target_hwnd: Some(5678),
+                captured_ms,
+            }),
+            ..ContextDomainState::default()
+        };
+
+        // 1. Fresh matching OCR + present UiTree provider -> Confirmed.
+        let confirmed = evaluate_tick_prompt_multiview(
+            Some(&ocr_readings),
+            Some(7),
+            &make_ctx(Some("Press X to Talk"), true, 1_100),
+            10,
+            1_200,
+        );
+        assert_eq!(
+            confirmed,
+            MultiViewVerdict::Confirmed {
+                value_label: "Press X to Talk".to_string(),
+                agreeing_views: 2,
+            }
+        );
+
+        // 2. Conflicting labels -> Unknown with both labels surfaced.
+        let conflict = evaluate_tick_prompt_multiview(
+            Some(&ocr_readings),
+            Some(7),
+            &make_ctx(Some("Press X to Enter"), true, 1_100),
+            10,
+            1_200,
+        );
+        match conflict {
+            MultiViewVerdict::Unknown {
+                distinct_labels, ..
+            } => {
+                assert_eq!(distinct_labels.len(), 2);
+            }
+            other => panic!("expected Unknown on conflict, got {other:?}"),
+        }
+
+        // 3. Stale UiTree capture skew (> 250 ms) -> Unknown.
+        let stale = evaluate_tick_prompt_multiview(
+            Some(&ocr_readings),
+            Some(7),
+            &make_ctx(Some("Press X to Talk"), true, 900),
+            10,
+            1_200,
+        );
+        assert!(
+            matches!(stale, MultiViewVerdict::Unknown { .. }),
+            "{stale:?}"
+        );
+
+        // 4. Provider absent (`provider_present == false`) -> fails closed as Unknown.
+        let absent_provider = evaluate_tick_prompt_multiview(
+            Some(&ocr_readings),
+            Some(7),
+            &make_ctx(Some("Press X to Talk"), false, 1_150),
+            10,
+            1_200,
+        );
+        assert!(
+            matches!(absent_provider, MultiViewVerdict::Unknown { .. }),
+            "{absent_provider:?}"
+        );
+
+        // 5. Single view only (missing frame / OCR) -> Unknown.
+        let single_view = evaluate_tick_prompt_multiview(
+            None,
+            None,
+            &make_ctx(Some("Press X to Talk"), true, 1_150),
+            10,
+            1_200,
+        );
+        assert!(
+            matches!(single_view, MultiViewVerdict::Unknown { .. }),
+            "{single_view:?}"
+        );
+    }
+
+    #[test]
+    fn host_status_and_reconciled_interrupted_surface_empty_and_damaged_journals() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        // Pre-seed a crashed Running journal (step-1), an empty journal (step-2), and a torn journal (step-4).
+        let op1 = dir.path().join("operations").join("step-1");
+        std::fs::create_dir_all(&op1).expect("mkdir op1");
+        std::fs::write(
+            op1.join("journal.jsonl"),
+            "{\"operation_id\":\"step-1\",\"kind\":\"deck.step\",\"state\":\"running\",\"timestamp_ms\":10,\"detail\":\"started\"}\n",
+        )
+        .expect("write op1");
+
+        let op2 = dir.path().join("operations").join("step-2");
+        std::fs::create_dir_all(&op2).expect("mkdir op2");
+        std::fs::write(op2.join("journal.jsonl"), "").expect("write op2");
+
+        let op4 = dir.path().join("operations").join("step-4");
+        std::fs::create_dir_all(&op4).expect("mkdir op4");
+        std::fs::write(
+            op4.join("journal.jsonl"),
+            "{\"operation_id\":\"step-4\",\"state\":",
+        )
+        .expect("write op4");
+
+        let mut host = RustJobDeckHost::open(dir.path(), None, None, 500).expect("open host");
+
+        let status: serde_json::Value =
+            serde_json::from_str(&host.handle_command(r#"{"command":"status"}"#, 501))
+                .expect("status");
+        assert_eq!(status["ok"], true);
+        assert_eq!(status["steps_executed"], 4);
+        assert_eq!(status["reconciled_interrupted_count"], 2);
+        assert_eq!(status["damaged_journal_count"], 1);
+
+        let rec: serde_json::Value = serde_json::from_str(
+            &host.handle_command(r#"{"command":"reconciled-interrupted"}"#, 502),
+        )
+        .expect("reconciled");
+        assert_eq!(rec["ok"], true);
+        assert_eq!(rec["interrupted"], serde_json::json!(["step-1", "step-2"]));
+        assert_eq!(rec["damaged"].as_array().map(Vec::len), Some(1));
+        assert_eq!(rec["damaged"][0]["operation_id"], "step-4");
+
+        let next_step: serde_json::Value =
+            serde_json::from_str(&host.handle_command(r#"{"command":"step"}"#, 503)).expect("step");
+        assert_eq!(next_step["ok"], true);
+        assert_eq!(next_step["operation_id"], "step-5");
     }
 }
