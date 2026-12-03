@@ -204,6 +204,20 @@ pub fn evaluate_attach_packet(
         return make_hard_block("guarded_impl profile requires a resolved target HWND".to_string());
     }
 
+    // With no window nothing below can check identity, so neither Play nor a caller's identity
+    // expectation may pass.
+    if resolved_hwnd.is_none() {
+        if packet.mode == OnboardPermissionMode::Play {
+            return make_hard_block("Play mode requires a resolved target HWND".to_string());
+        }
+        if packet.expected_build_fingerprint.is_some() || packet.expected_image_sha256.is_some() {
+            return make_hard_block(
+                "identity expectation supplied but no target window resolved to check it"
+                    .to_string(),
+            );
+        }
+    }
+
     if let Some(hwnd) = resolved_hwnd {
         if packet.mode == OnboardPermissionMode::Play {
             let edge = crate::win_edge_guards::inspect_window_edge_guards(hwnd);
@@ -230,6 +244,10 @@ pub fn evaluate_attach_packet(
                 Ok(sample) => resolved_pid = Some(sample.process_id),
                 Err(err) => return make_hard_block(err),
             }
+        } else if packet.expected_image_sha256.is_some() {
+            return make_hard_block(
+                "expected_image_sha256 cannot be checked against an unpinned manifest".to_string(),
+            );
         } else if resolved_pid.is_none() {
             resolved_pid = probe
                 .sample_hwnd(hwnd)
@@ -469,5 +487,57 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("manifest pinned"));
+
+        // 4. No window means no identity check: Play and caller expectations are refused.
+        let mut unresolved = AttachPacket::observe_dry_run("minecraft");
+        unresolved.mode = OnboardPermissionMode::Play;
+        let play_rep = evaluate_attach_packet(
+            Some(&games),
+            &unresolved,
+            true,
+            &good_probe,
+            None,
+            None,
+            false,
+        );
+        assert!(play_rep
+            .block_reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("resolved target HWND"));
+        unresolved.mode = OnboardPermissionMode::Observe;
+        unresolved.expected_image_sha256 = Some(sha_good.into());
+        let blind_rep = evaluate_attach_packet(
+            Some(&games),
+            &unresolved,
+            false,
+            &good_probe,
+            None,
+            None,
+            false,
+        );
+        assert_eq!(blind_rep.disposition, OnboardTerminalDisposition::HardBlock);
+
+        // 5. A digest expectation against an unpinned manifest is refused, not dropped.
+        fs::write(
+            mc.join("manifest.json"),
+            r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","game_build_fingerprint":"auto"}"#,
+        )
+        .unwrap();
+        unresolved.hwnd = Some(0x4242);
+        let auto_rep = evaluate_attach_packet(
+            Some(&games),
+            &unresolved,
+            false,
+            &good_probe,
+            None,
+            None,
+            false,
+        );
+        assert!(auto_rep
+            .block_reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("unpinned manifest"));
     }
 }

@@ -222,3 +222,15 @@ been tried.
 ## Pending sections
 
 Logic traces of the resident host, the C# application entry and the data service.
+
+## E-014 — Onboard attach could pass without checking identity
+
+Found while reviewing Gemini's `4a74a922` (ADAPTER-STALE-PIN), whose digest enforcement reads as claimed
+in `verify_target_identity`, `preflight-window` and attach with a resolved window.
+
+- With no resolved window, a Play-mode attach still completed with `live_ready` true, and a caller's
+  `expected_build_fingerprint` or `expected_image_sha256` was silently ignored. The same digest was also
+  ignored against an unpinned (`auto`) manifest with a window.
+- Fixed: all three are now hard blocks. Offline tests with a mock process probe; platform tests passed.
+- Open: `AdapterManifest::pin_build_fingerprint` in `maelstrom-core` still produces a 16-hex pin and
+  `pin_manifest_from_executable` overwrites it with the full digest (the core file had uncommitted changes).
