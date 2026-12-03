@@ -1586,6 +1586,33 @@ impl RustJobDeckHost {
         crate::ll_input_hooks::LlHookThreadGuard::start_shared(self.ll_hook_state())
     }
 
+    /// True while physical Escape or user takeover forbids dispatch.
+    fn ll_latched(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        self.ll_hook_state.hard_stop.load(Ordering::Acquire)
+            || self.ll_hook_state.human_takeover.load(Ordering::Acquire)
+    }
+
+    /// Why live input may not go to `hwnd` under `manifest`: the window's process must satisfy the
+    /// manifest's build pin at dispatch time, and the latches are read again after that check.
+    fn live_dispatch_refusal(
+        &self,
+        hwnd: u64,
+        manifest: &maelstrom_core::adapter_manifest::AdapterManifest,
+    ) -> Option<String> {
+        let rule = crate::client_probe::TargetIdentityRule {
+            expected_build_fingerprint: manifest.game_build_fingerprint.clone().unwrap_or_default(),
+            expected_image_sha256: None,
+        };
+        let probe = crate::client_probe::WindowsClientProcessProbe;
+        if let Err(err) = crate::client_probe::verify_target_identity(&probe, hwnd, manifest, &rule)
+        {
+            return Some(format!("target-identity: {err}"));
+        }
+        self.ll_latched()
+            .then(|| "ll-hook-takeover-or-hard-stop".to_string())
+    }
+
     pub fn ll_hook_state(&self) -> std::sync::Arc<crate::ll_input_hooks::LlHookSharedState> {
         std::sync::Arc::clone(&self.ll_hook_state)
     }
@@ -2694,6 +2721,9 @@ impl RustJobDeckHost {
                         Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string(),
                     }
                 } else {
+                    if let Some(err) = self.live_dispatch_refusal(hwnd, &manifest) {
+                        return serde_json::json!({ "ok": false, "error": err }).to_string();
+                    }
                     let act = crate::safe_input_actuator::FailSafeInputActuator::new_native(
                         crate::safe_input_actuator::SafeActuatorConfig::default(),
                     );
@@ -2706,6 +2736,9 @@ impl RustJobDeckHost {
             "actuate-relative-look" => {
                 if self.stopped || self.paused || self.lease.is_none() {
                     return serde_json::json!({ "ok": false, "error": "host-not-leased-or-paused" }).to_string();
+                }
+                if self.ll_latched() {
+                    return serde_json::json!({ "ok": false, "error": "ll-hook-takeover-or-hard-stop" }).to_string();
                 }
                 let hwnd = parsed
                     .get("hwnd")
@@ -2753,6 +2786,21 @@ impl RustJobDeckHost {
                     );
                     act.dispatch_guarded_relative_look(hwnd, dx, dy, &guard, &lease_tok, now_ms)
                 } else {
+                    // Live camera input names its pack, so the target build can be checked.
+                    let slug = parsed
+                        .get("slug")
+                        .and_then(|v| v.as_str())
+                        .or(self.selected_workspace.as_deref())
+                        .unwrap_or("");
+                    let manifest = match self.mcp.read_workspace_manifest(slug) {
+                        Ok(m) => m,
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "error": e }).to_string()
+                        }
+                    };
+                    if let Some(err) = self.live_dispatch_refusal(hwnd, &manifest) {
+                        return serde_json::json!({ "ok": false, "error": err }).to_string();
+                    }
                     let act = crate::safe_input_actuator::FailSafeInputActuator::new_native(
                         crate::safe_input_actuator::SafeActuatorConfig::default(),
                     );
@@ -3718,6 +3766,11 @@ impl RustJobDeckHost {
                     now_ms,
                     5_000,
                 );
+                if live {
+                    if let Some(err) = self.live_dispatch_refusal(hwnd, &manifest) {
+                        return serde_json::json!({ "ok": false, "error": err }).to_string();
+                    }
+                }
                 let empty_facts = std::collections::BTreeMap::new();
                 let receipts = if dry_run {
                     let mock =
@@ -10875,6 +10928,44 @@ mod tests {
                 .contains("vital."),
             "{eval_old}"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn live_dispatch_checks_latches_and_the_target_build() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let games = tmp.path().join("games");
+        std::fs::create_dir_all(games.join("mc")).unwrap();
+        std::fs::write(
+            games.join("mc").join("manifest.json"),
+            r#"{"schema_version":1,"game_id":"minecraft","pack_revision":"0.2.0","game_build_fingerprint":"mc-1.21.4","requires_functions":{"MoveForward":{"trigger":{"Key":87},"revision":1,"status":"Verified","provenance":"ManualSeed"}}}"#,
+        )
+        .unwrap();
+        let data = tmp.path().join("data");
+        let mut host = RustJobDeckHost::open(&data, Some(games), None, 0).expect("host");
+        assert!(host
+            .handle_command(r#"{"command":"lease-acquire"}"#, 1)
+            .contains(r#""ok":true"#));
+        // A window that cannot be sampled receives no live input, by any of the three routes.
+        for request in [
+            r#"{"command":"actuate-manifest-action","slug":"mc","hwnd":1,"action_id":"MoveForward","dry_run":false}"#,
+            r#"{"command":"leaf-execute-sequence","slug":"mc","hwnd":1,"actions":["MoveForward"],"dry_run":false}"#,
+            r#"{"command":"actuate-relative-look","slug":"mc","hwnd":1,"dx":5,"pointer_locked":true,"foreground_verified":true,"dry_run":false}"#,
+        ] {
+            let out = host.handle_command(request, 2);
+            assert!(out.contains("target-identity:"), "{out}");
+        }
+        // Escape or takeover blocks camera input too, including through steering.
+        host.ll_hook_state()
+            .hard_stop
+            .store(true, std::sync::atomic::Ordering::Release);
+        for request in [
+            r#"{"command":"actuate-relative-look","hwnd":1,"dx":5,"pointer_locked":true,"foreground_verified":true,"dry_run":true}"#,
+            r#"{"command":"steer-relative-look","hwnd":1,"angle_error_rad":0.1,"pointer_locked":true,"foreground_verified":true,"dry_run":true}"#,
+        ] {
+            let out = host.handle_command(request, 3);
+            assert!(out.contains("ll-hook-takeover-or-hard-stop"), "{out}");
+        }
     }
 
     #[cfg(windows)]
