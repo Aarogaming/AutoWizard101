@@ -95,7 +95,7 @@ Path: `maelstrom-runner` (feature `w101-builtin`, no `--dry-run`) → `run_legac
 | E-005a | No input lease was taken before native dispatch, so the runner could drive a client alongside the resident host. | fixed in `a9ca8e8e` (`--data-dir` plus byte-0 lease); Rust gate passed |
 | E-005b | `run_runner_session` passes `verified = true` as a literal on every tick. The focus supervisor's runaway watchdog counts unverified cycles, so it cannot trigger; the supervisor's verification gate always passes. | open |
 | E-005c | The loop supplies no pose, hazards, pips, hand, player or enemies, so pose-driven steering has no input there. | open |
-| E-005d | With a hand read from pixels, the runner invents 4 pips, a Fire wizard, one Storm enemy with 1000 health, and card school, cost and damage. Combat choices then rest on made-up inputs; only the health and mana gauges gate them. | open, needs a decision before any live combat through this path |
+| E-005d | With a hand read from pixels, the runner invents 4 pips, a Fire wizard, one Storm enemy with 1000 health, and card school, cost and damage. Combat choices then rest on made-up inputs; only the health and mana gauges gate them. | fixed in `db848882`: no invented combat data, so no turn is planned until a host supplies it (E-006) |
 | E-005e | The actuator's default does not require the window to be foreground, no low-level hooks are installed on this path, and there is no countdown; Escape is polled and the focus supervisor runs. | open |
 | E-005f | Route hops record `arrival_error_units: 0.0` and `succeeded: true` as training samples without measuring arrival error. | open |
 
@@ -115,7 +115,9 @@ only when a host supplies the combat data.
   plans no turn until real combat data is supplied.
 
 Limit: damage that happens while the gauge is hidden is not detected; the 5 s bound is the only guard.
-Not carried over: the C# autopilot and the Rust `quest_combat_autopilot` tick.
+Not carried over at `db848882`: the C# autopilot and the Rust `quest_combat_autopilot` tick.
+Gemini's `440441dd` then made both ticks hold on unread vitals. Its C# hub gave a reading no age, so a
+single old reading counted indefinitely; Claude's follow-up stamps each gauge and expires it after 5 s.
 
 ## E-007 — Full gate on `60cb5517`
 
@@ -139,6 +141,20 @@ handler does not read (the one hit is a C# result object in `MaelstromCli`, not 
 compared: `evaluate-sensors`, `host-tick`, `leaf-execute-sequence`, `preflight-window`,
 `recording-env-import`, and senders that build commands dynamically. Missing optional fields were not
 judged.
+
+## E-009 — Progression chain still fills unread vitals with full
+
+Found while reviewing `440441dd`; read from source, no test run.
+
+- `W101ProgressionConductorOperation` falls back to `1.0` for health and mana when neither facts nor the
+  hub supply them. Its `awaiting_owner_vitals` flag covers only a character switch, so a gauge that was
+  never read reaches the supervisor as full.
+- Its pose request treats `vitalsKnown` the same way, and `ProgressionStepDispatcher`'s dungeon step
+  reads both ratios with a `1.0` default.
+- `ProgressionContext` in Rust takes plain numbers, so the autopilot tick substitutes `1.0` for the
+  supervisor and gates the resulting engage actions afterwards.
+
+Status: open. The owner rule (2026-12-03) says unread vitals may roam, never engage.
 
 ## Pending sections
 

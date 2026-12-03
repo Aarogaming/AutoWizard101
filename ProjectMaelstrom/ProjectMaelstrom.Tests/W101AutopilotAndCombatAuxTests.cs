@@ -430,6 +430,37 @@ public sealed class W101AutopilotAndCombatAuxTests : IDisposable
     }
 
     [Fact]
+    public void AutopilotCarriesAReadingBrieflyThenTreatsItAsUnread()
+    {
+        using var hub = new MaelstromDataHub();
+        var readAt = DateTime.UtcNow;
+        hub.PublishFacts(new JobFacts("wizard101", "window-1", readAt, new()
+        {
+            ["health_ratio"] = JsonSerializer.SerializeToElement(0.8),
+            ["mana_ratio"] = JsonSerializer.SerializeToElement(0.6),
+        }, "test"));
+        // A later frame with no gauges in it must not refresh the old reading.
+        hub.PublishFacts(new JobFacts("wizard101", "window-1", readAt.AddSeconds(6), new()
+        {
+            ["area"] = JsonSerializer.SerializeToElement("Commons"),
+        }, "test"));
+
+        JsonElement At(double seconds)
+        {
+            using var doc = JsonDocument.Parse(W101AutopilotOperation.BuildSnapshotRequestFromBorrow(
+                hub.Borrow(), readAt.AddSeconds(seconds).Ticks));
+            return doc.RootElement.GetProperty("snapshot").Clone();
+        }
+
+        var recent = At(3);
+        Assert.Equal(0.8, recent.GetProperty("health_ratio").GetDouble(), 3);
+        Assert.Equal(0.6, recent.GetProperty("mana_ratio").GetDouble(), 3);
+        var old = At(6);
+        Assert.Equal(JsonValueKind.Null, old.GetProperty("health_ratio").ValueKind);
+        Assert.Equal(JsonValueKind.Null, old.GetProperty("mana_ratio").ValueKind);
+    }
+
+    [Fact]
     public async Task AutopilotNeverDefaultsUnreadVitalsToFullAndHoldsCombatUntilBothGaugesAreRead()
     {
         using var hub = new MaelstromDataHub();

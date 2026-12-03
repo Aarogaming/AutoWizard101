@@ -747,6 +747,8 @@ internal sealed class MaelstromDataHub : IDisposable
                 };
             }
 
+            updated = updated with { ObservedVitals = StampNewReadings(updated.ObservedVitals, previous.ObservedVitals, DateTime.UtcNow.Ticks) };
+
             var next = PreserveOwnerVitals(updated);
             if (next.Revision <= _resourcesDomain.Revision)
             {
@@ -1157,7 +1159,7 @@ internal sealed class MaelstromDataHub : IDisposable
             changed |= DataTopic.Context;
         }
 
-        if (TryProjectResourcesFromFacts(values, facts.WizardSubject, _resourcesDomain, acceptVitals, out var nextResources) || identityChanged)
+        if (TryProjectResourcesFromFacts(values, facts.WizardSubject, _resourcesDomain, acceptVitals, facts.ObservedUtc.Ticks, out var nextResources) || identityChanged)
         {
             _resourcesDomain = nextResources;
             updatedResources = nextResources;
@@ -1417,11 +1419,31 @@ internal sealed class MaelstromDataHub : IDisposable
             }
             : next;
 
+    // A publisher that changes a reading without saying when it was read gets the publish time.
+    private static DataObservedVitalsSnapshot? StampNewReadings(
+        DataObservedVitalsSnapshot? next,
+        DataObservedVitalsSnapshot? previous,
+        long nowUtcTicks)
+    {
+        if (next is null)
+            return null;
+        static long Stamp(double? value, long ticks, double? oldValue, long oldTicks, long now) =>
+            value is null ? 0 : ticks == 0 || (value != oldValue && ticks == oldTicks) ? now : ticks;
+        return next with
+        {
+            HealthObservedUtcTicks = Stamp(next.HealthRatio, next.HealthObservedUtcTicks,
+                previous?.HealthRatio, previous?.HealthObservedUtcTicks ?? 0, nowUtcTicks),
+            ManaObservedUtcTicks = Stamp(next.ManaRatio, next.ManaObservedUtcTicks,
+                previous?.ManaRatio, previous?.ManaObservedUtcTicks ?? 0, nowUtcTicks),
+        };
+    }
+
     private bool TryProjectResourcesFromFacts(
         IReadOnlyDictionary<string, JsonElement>? values,
         W101WizardSubject? wizardSubject,
         DataResourcesSnapshot current,
         bool acceptVitals,
+        long observedUtcTicks,
         out DataResourcesSnapshot nextResources)
     {
         nextResources = current;
@@ -1454,20 +1476,24 @@ internal sealed class MaelstromDataHub : IDisposable
 
         double healthRatio = current.HealthRatio;
         double? observedHealth = current.ObservedVitals?.HealthRatio;
+        long healthTicks = current.ObservedVitals?.HealthObservedUtcTicks ?? 0;
         if (acceptVitals && ReadVitalRatio(values, "health") is { } hpRatio)
         {
             healthRatio = hpRatio;
             observedHealth = hpRatio;
+            healthTicks = observedUtcTicks;
             _missingOwnerVitals &= ~MissingWizardVitals.Health;
             touched = true;
         }
 
         double manaRatio = current.ManaRatio;
         double? observedMana = current.ObservedVitals?.ManaRatio;
+        long manaTicks = current.ObservedVitals?.ManaObservedUtcTicks ?? 0;
         if (acceptVitals && ReadVitalRatio(values, "mana") is { } mpRatio)
         {
             manaRatio = mpRatio;
             observedMana = mpRatio;
+            manaTicks = observedUtcTicks;
             _missingOwnerVitals &= ~MissingWizardVitals.Mana;
             touched = true;
         }
@@ -1568,7 +1594,7 @@ internal sealed class MaelstromDataHub : IDisposable
         }
 
         DataObservedVitalsSnapshot? observedVitals = (observedHealth.HasValue || observedMana.HasValue || current.ObservedVitals?.EnergyRatio is not null)
-            ? new DataObservedVitalsSnapshot(observedHealth, observedMana, current.ObservedVitals?.EnergyRatio)
+            ? new DataObservedVitalsSnapshot(observedHealth, observedMana, current.ObservedVitals?.EnergyRatio, healthTicks, manaTicks)
             : null;
 
         nextResources = current with

@@ -86,24 +86,35 @@ internal static class W101AutopilotOperation
         return new(request, (context, token) => RunAsync(context, target, runtime, frozenOpts, token));
     }
 
-    internal static string BuildSnapshotRequestFromBorrow(DataBorrow borrow)
+    // Owner 2026-12-03: a briefly lost gauge may be deduced from a recent reading; an old one may not.
+    // Same window as VITALS_CARRY_MS in autonomous_game_engine.rs.
+    internal const int VitalsCarryMs = 5000;
+
+    internal static string BuildSnapshotRequestFromBorrow(DataBorrow borrow, long? nowUtcTicks = null)
     {
+        long now = nowUtcTicks ?? DateTime.UtcNow.Ticks;
+        bool Recent(long ticks) => ticks > 0 && Math.Abs(now - ticks) <= TimeSpan.FromMilliseconds(VitalsCarryMs).Ticks;
         var facts = borrow.LatestFacts?.Values;
         var ctx = borrow.ContextDomain;
         var intent = borrow.IntentDomain;
         var res = borrow.ResourcesDomain;
 
         // Owner 2026-12-03 rule: never default unread health/mana to full (1.0).
-        // Emit null whenever a gauge was not observed or belongs to an unresolved owner switch.
+        // Emit null whenever a gauge was not read recently or belongs to an unresolved owner switch.
         bool healthMissingForOwner = borrow.MissingOwnerVitals?.HasFlag(MissingWizardVitals.Health) == true;
         bool manaMissingForOwner = borrow.MissingOwnerVitals?.HasFlag(MissingWizardVitals.Mana) == true;
 
+        var observed = res?.ObservedVitals;
+        // Adapter facts that the hub does not project are only as recent as the frame carrying them.
+        var recentFacts = borrow.LatestFacts is { } latest && Recent(latest.ObservedUtc.Ticks) ? facts : null;
         double? rawHp = healthMissingForOwner
             ? null
-            : (res?.ObservedVitals?.HealthRatio ?? ReadDouble(facts, "health_ratio") ?? ReadDouble(facts, "vital.health_ratio"));
+            : (Recent(observed?.HealthObservedUtcTicks ?? 0) ? observed!.HealthRatio : null)
+                ?? ReadDouble(recentFacts, "health_ratio") ?? ReadDouble(recentFacts, "vital.health_ratio");
         double? rawMana = manaMissingForOwner
             ? null
-            : (res?.ObservedVitals?.ManaRatio ?? ReadDouble(facts, "mana_ratio") ?? ReadDouble(facts, "vital.mana_ratio"));
+            : (Recent(observed?.ManaObservedUtcTicks ?? 0) ? observed!.ManaRatio : null)
+                ?? ReadDouble(recentFacts, "mana_ratio") ?? ReadDouble(recentFacts, "vital.mana_ratio");
 
         double? hpRatio = rawHp is { } h && double.IsFinite(h) ? Math.Clamp(h, 0.0, 1.0) : null;
         double? manaRatio = rawMana is { } m && double.IsFinite(m) ? Math.Clamp(m, 0.0, 1.0) : null;

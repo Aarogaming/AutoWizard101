@@ -73,7 +73,10 @@ internal sealed record DataIntentSnapshot(
 internal sealed record DataObservedVitalsSnapshot(
     [property: JsonPropertyName("health_ratio")] double? HealthRatio = null,
     [property: JsonPropertyName("mana_ratio")] double? ManaRatio = null,
-    [property: JsonPropertyName("energy_ratio")] double? EnergyRatio = null);
+    [property: JsonPropertyName("energy_ratio")] double? EnergyRatio = null,
+    // When each gauge was last read (UTC ticks). 0 = age unknown, which consumers treat as unread.
+    [property: JsonPropertyName("health_observed_utc_ticks")] long HealthObservedUtcTicks = 0,
+    [property: JsonPropertyName("mana_observed_utc_ticks")] long ManaObservedUtcTicks = 0);
 
 internal sealed record DataResourcesSnapshot(
     [property: JsonPropertyName("revision")] long Revision = 0,
