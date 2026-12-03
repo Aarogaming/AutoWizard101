@@ -25,6 +25,7 @@
 //!      `NavigationAndCostmap`, `SensorsAndMcpQueues`, `PlcAndCandidateProposals`), highlighting
 //!      changed blocks with high-contrast borders and waking VLMs strictly on threshold deltas.
 
+use alloc::string::{String, ToString};
 use serde::{Deserialize, Serialize};
 
 /// Width and height (`64` cells) of the canonical Multi-Radix Spatial Grid.
@@ -962,6 +963,349 @@ pub fn compute_haar_wavelet_energy_64x64(
     }
 }
 
+/// Rectangular region in `64×64` multi-radix cell coordinates (`0..=64`, half-open `[x0, x1) × [y0, y1)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GridRoiRect {
+    /// Left inclusive column (`0..64`).
+    pub x0: u8,
+    /// Top inclusive row (`0..64`).
+    pub y0: u8,
+    /// Right exclusive column (`1..=64`, must satisfy `x0 < x1`).
+    pub x1: u8,
+    /// Bottom exclusive row (`1..=64`, must satisfy `y0 < y1`).
+    pub y1: u8,
+}
+
+impl GridRoiRect {
+    /// Returns `true` iff this cell rectangle is non-empty and within `0..=64`.
+    #[inline]
+    #[must_use]
+    pub const fn is_valid(self) -> bool {
+        self.x0 < self.x1
+            && self.y0 < self.y1
+            && (self.x1 as usize) <= GRID_SIDE
+            && (self.y1 as usize) <= GRID_SIDE
+    }
+}
+
+/// hot_path
+///
+/// Projects an arbitrary full-resolution BGRA8 frame (`width × height`) onto a `64×64` `u16`
+/// Rec.601 luma grid (`0..=255`) using integer area sampling with zero heap allocations.
+///
+/// Fails closed if `width == 0`, `height == 0`, dimensions overflow, or `bgra.len() != width * height * 4`.
+pub fn project_bgra_to_64x64_luma(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    out_cells: &mut [u16; GRID_CELLS],
+) -> Result<(), &'static str> {
+    if width == 0 || height == 0 {
+        return Err("bgra dimensions must be non-zero");
+    }
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or("bgra dimensions overflow")?;
+    if bgra.len() != expected {
+        return Err("bgra slice length does not match width*height*4");
+    }
+
+    let w = width as usize;
+    let h = height as usize;
+    let mut gy = 0usize;
+    while gy < GRID_SIDE {
+        let y0 = (gy * h) / GRID_SIDE;
+        let y1 = (((gy + 1) * h) / GRID_SIDE).max(y0 + 1).min(h);
+        let mut gx = 0usize;
+        while gx < GRID_SIDE {
+            let x0 = (gx * w) / GRID_SIDE;
+            let x1 = (((gx + 1) * w) / GRID_SIDE).max(x0 + 1).min(w);
+            let mut sum_luma: u64 = 0;
+            let mut count: u64 = 0;
+            let mut y = y0;
+            while y < y1 {
+                let row_base = y * w * 4;
+                let mut x = x0;
+                while x < x1 {
+                    let idx = row_base + x * 4;
+                    let b = u64::from(bgra[idx]);
+                    let g = u64::from(bgra[idx + 1]);
+                    let r = u64::from(bgra[idx + 2]);
+                    // Rec.601 integer luma projection in 0..=255.
+                    sum_luma += (299 * r + 587 * g + 114 * b) / 1000;
+                    count += 1;
+                    x += 1;
+                }
+                y += 1;
+            }
+            out_cells[gy * GRID_SIDE + gx] = if count > 0 {
+                (sum_luma / count) as u16
+            } else {
+                0
+            };
+            gx += 1;
+        }
+        gy += 1;
+    }
+    Ok(())
+}
+
+/// hot_path
+///
+/// Compares `prev` and `next` `64×64` grids inside `roi`, returning
+/// `(changed_cells, total_abs_delta)` where a cell counts as changed iff
+/// `|next - prev| >= cell_delta_threshold`. Returns `(0, 0)` on invalid `roi`.
+#[must_use]
+pub fn diff_grid_roi_cells(
+    prev: &[u16; GRID_CELLS],
+    next: &[u16; GRID_CELLS],
+    roi: GridRoiRect,
+    cell_delta_threshold: u16,
+) -> (u16, u64) {
+    if !roi.is_valid() {
+        return (0, 0);
+    }
+    let mut changed = 0u16;
+    let mut total_delta = 0u64;
+    let mut y = roi.y0 as usize;
+    while y < roi.y1 as usize {
+        let row = y * GRID_SIDE;
+        let mut x = roi.x0 as usize;
+        while x < roi.x1 as usize {
+            let d = prev[row + x].abs_diff(next[row + x]);
+            if d >= cell_delta_threshold {
+                changed = changed.saturating_add(1);
+            }
+            total_delta = total_delta.saturating_add(u64::from(d));
+            x += 1;
+        }
+        y += 1;
+    }
+    (changed, total_delta)
+}
+
+/// Simultaneous, orthogonal hand/selection/target-prompt/recipient observation state.
+///
+/// Keeps all four facts independent so simultaneous UI states (e.g. a selected card plus an
+/// active "choose a friendly target" prompt while the recipient is still unknown) are never
+/// collapsed into a mutually exclusive phase and unknown recipients are never fabricated.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SimultaneousHandTargetState {
+    /// Currently hovered card title, if observed (`None` when unknown/not hovered).
+    pub hovered_card_title: Option<String>,
+    /// Currently selected card title, if observed (`None` when unknown/not selected).
+    pub selected_card_title: Option<String>,
+    /// Active target-selection prompt text, if observed (`None` when not prompting).
+    pub awaiting_target_prompt: Option<String>,
+    /// Independently confirmed spell recipient, if observed (`None` while target is unknown).
+    pub confirmed_recipient: Option<String>,
+}
+
+/// Configuration for [`MultiRadixHandTriggerGate`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MultiRadixHandGateConfig {
+    /// `64×64` grid ROI covering the combat card hand / hover / selection band.
+    pub hand_roi: GridRoiRect,
+    /// `64×64` grid ROI covering the target-selection prompt / recipient banner band.
+    pub prompt_roi: GridRoiRect,
+    /// Per-cell absolute luma delta required to mark a cell dirty (`0..=255`).
+    pub cell_delta_threshold: u16,
+    /// Minimum dirty cells inside an ROI to trigger a full-resolution OCR/title read.
+    pub min_changed_cells: u16,
+    /// Wavelet detail energy floor passed to [`compute_haar_wavelet_energy_64x64`].
+    pub haar_energy_floor: u32,
+}
+
+impl Default for MultiRadixHandGateConfig {
+    fn default() -> Self {
+        Self {
+            // Default lower-center hand band and upper-center prompt band in 64x64 grid space
+            // (must be calibrated per workspace/recording; never treated as verified coordinates).
+            hand_roi: GridRoiRect {
+                x0: 10,
+                y0: 36,
+                x1: 54,
+                y1: 60,
+            },
+            prompt_roi: GridRoiRect {
+                x0: 14,
+                y0: 8,
+                x1: 50,
+                y1: 24,
+            },
+            cell_delta_threshold: 8,
+            min_changed_cells: 4,
+            haar_energy_floor: 64,
+        }
+    }
+}
+
+/// Output of one [`MultiRadixHandTriggerGate::evaluate_frame_bgra`] call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MultiRadixGateDecision {
+    /// `true` when the projected `64×64` frame is identical to the previous frame (`0` delta).
+    pub duplicate_frame: bool,
+    /// `true` when the caller should execute a full-resolution card-title/hover/selection read.
+    pub trigger_card_title_read: bool,
+    /// `true` when the caller should execute a full-resolution target-prompt/recipient read.
+    pub trigger_target_prompt_read: bool,
+    /// Dirty cell count inside `hand_roi`.
+    pub hand_changed_cells: u16,
+    /// Dirty cell count inside `prompt_roi`.
+    pub prompt_changed_cells: u16,
+    /// Peak `4×4` macro-quadrant Haar detail tile index (`0..16`).
+    pub haar_peak_tile: u8,
+}
+
+/// Event-gated `64×64` multi-radix hand/prompt change detector that skips duplicate frames and
+/// triggers full-resolution card-title and target-prompt reads strictly on band changes.
+///
+/// Read-only perception gate: owns zero input or actuation authority.
+#[derive(Debug, Clone)]
+pub struct MultiRadixHandTriggerGate {
+    config: MultiRadixHandGateConfig,
+    prev_cells: [u16; GRID_CELLS],
+    initialized: bool,
+    frames_seen: u64,
+    duplicates_skipped: u64,
+    state: SimultaneousHandTargetState,
+}
+
+impl MultiRadixHandTriggerGate {
+    /// Creates a new gate after validating `config` ROIs fail-closed.
+    pub fn new(config: MultiRadixHandGateConfig) -> Result<Self, &'static str> {
+        if !config.hand_roi.is_valid() {
+            return Err("invalid hand_roi in MultiRadixHandGateConfig");
+        }
+        if !config.prompt_roi.is_valid() {
+            return Err("invalid prompt_roi in MultiRadixHandGateConfig");
+        }
+        if config.min_changed_cells == 0 {
+            return Err("min_changed_cells must be >= 1");
+        }
+        Ok(Self {
+            config,
+            prev_cells: [0u16; GRID_CELLS],
+            initialized: false,
+            frames_seen: 0,
+            duplicates_skipped: 0,
+            state: SimultaneousHandTargetState::default(),
+        })
+    }
+
+    /// Evaluates one full-resolution BGRA8 frame against the previous `64×64` projection.
+    ///
+    /// Skips duplicate frames (`duplicate_frame == true` with both triggers `false`) so repeated
+    /// frames incur zero downstream OCR latency.
+    pub fn evaluate_frame_bgra(
+        &mut self,
+        bgra: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<MultiRadixGateDecision, &'static str> {
+        let mut next_cells = [0u16; GRID_CELLS];
+        project_bgra_to_64x64_luma(bgra, width, height, &mut next_cells)?;
+        self.frames_seen = self.frames_seen.saturating_add(1);
+
+        let haar = compute_haar_wavelet_energy_64x64(&next_cells, self.config.haar_energy_floor);
+        if !self.initialized {
+            self.prev_cells = next_cells;
+            self.initialized = true;
+            return Ok(MultiRadixGateDecision {
+                duplicate_frame: false,
+                trigger_card_title_read: true,
+                trigger_target_prompt_read: true,
+                hand_changed_cells: 0,
+                prompt_changed_cells: 0,
+                haar_peak_tile: haar.peak_tile_index,
+            });
+        }
+
+        let whole = GridRoiRect {
+            x0: 0,
+            y0: 0,
+            x1: GRID_SIDE as u8,
+            y1: GRID_SIDE as u8,
+        };
+        let (_, total_whole_delta) = diff_grid_roi_cells(&self.prev_cells, &next_cells, whole, 1);
+        if total_whole_delta == 0 {
+            self.duplicates_skipped = self.duplicates_skipped.saturating_add(1);
+            return Ok(MultiRadixGateDecision {
+                duplicate_frame: true,
+                trigger_card_title_read: false,
+                trigger_target_prompt_read: false,
+                hand_changed_cells: 0,
+                prompt_changed_cells: 0,
+                haar_peak_tile: haar.peak_tile_index,
+            });
+        }
+
+        let (hand_changed, _) = diff_grid_roi_cells(
+            &self.prev_cells,
+            &next_cells,
+            self.config.hand_roi,
+            self.config.cell_delta_threshold,
+        );
+        let (prompt_changed, _) = diff_grid_roi_cells(
+            &self.prev_cells,
+            &next_cells,
+            self.config.prompt_roi,
+            self.config.cell_delta_threshold,
+        );
+        self.prev_cells = next_cells;
+
+        Ok(MultiRadixGateDecision {
+            duplicate_frame: false,
+            trigger_card_title_read: hand_changed >= self.config.min_changed_cells,
+            trigger_target_prompt_read: prompt_changed >= self.config.min_changed_cells,
+            hand_changed_cells: hand_changed,
+            prompt_changed_cells: prompt_changed,
+            haar_peak_tile: haar.peak_tile_index,
+        })
+    }
+
+    /// Updates orthogonal hover/selection/prompt/recipient facts from full-resolution reads.
+    /// Blank or whitespace-only strings are normalized to `None` (unknown) fail-closed.
+    pub fn apply_full_res_reads(
+        &mut self,
+        hovered_card_title: Option<&str>,
+        selected_card_title: Option<&str>,
+        awaiting_target_prompt: Option<&str>,
+        confirmed_recipient: Option<&str>,
+    ) {
+        let norm = |opt: Option<&str>| {
+            opt.map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+        };
+        self.state = SimultaneousHandTargetState {
+            hovered_card_title: norm(hovered_card_title),
+            selected_card_title: norm(selected_card_title),
+            awaiting_target_prompt: norm(awaiting_target_prompt),
+            confirmed_recipient: norm(confirmed_recipient),
+        };
+    }
+
+    /// Current simultaneous hover/selection/prompt/recipient state.
+    #[must_use]
+    pub fn state(&self) -> &SimultaneousHandTargetState {
+        &self.state
+    }
+
+    /// Total frames evaluated by this gate.
+    #[must_use]
+    pub const fn frames_seen(&self) -> u64 {
+        self.frames_seen
+    }
+
+    /// Total duplicate frames skipped with zero full-res OCR triggers.
+    #[must_use]
+    pub const fn duplicates_skipped(&self) -> u64 {
+        self.duplicates_skipped
+    }
+}
+
 #[cfg(kani)]
 mod kani_proofs {
     use super::*;
@@ -1123,5 +1467,99 @@ mod tests {
         let haar = compute_haar_wavelet_energy_64x64(frame.ro_cells(), 100);
         assert_eq!(haar.peak_tile_index, 6);
         assert_eq!(haar.active_tiles_above_floor, 1);
+    }
+
+    #[test]
+    fn multi_radix_hand_gate_skips_duplicates_isolates_bands_and_keeps_simultaneous_facts() {
+        let mut gate = MultiRadixHandTriggerGate::new(MultiRadixHandGateConfig::default())
+            .expect("valid default config");
+        let (w, h) = (128u32, 128u32);
+        let mut frame = vec![30u8; (w * h * 4) as usize];
+        for px in frame.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+
+        // 1. First frame initializes and requests both full-res reads.
+        let d1 = gate.evaluate_frame_bgra(&frame, w, h).expect("frame 1");
+        assert!(!d1.duplicate_frame);
+        assert!(d1.trigger_card_title_read);
+        assert!(d1.trigger_target_prompt_read);
+
+        // 2. Identical duplicate frame skips BOTH reads.
+        let d2 = gate.evaluate_frame_bgra(&frame, w, h).expect("frame 2 dup");
+        assert!(d2.duplicate_frame);
+        assert!(!d2.trigger_card_title_read);
+        assert!(!d2.trigger_target_prompt_read);
+        assert_eq!(gate.duplicates_skipped(), 1);
+
+        // 3. Paint a bright card hover/selection change strictly inside hand_roi (y in 80..112, x in 32..96).
+        for y in 80..112usize {
+            for x in 32..96usize {
+                let i = (y * (w as usize) + x) * 4;
+                frame[i] = 220;
+                frame[i + 1] = 220;
+                frame[i + 2] = 220;
+            }
+        }
+        let d3 = gate
+            .evaluate_frame_bgra(&frame, w, h)
+            .expect("frame 3 hand change");
+        assert!(!d3.duplicate_frame);
+        assert!(d3.trigger_card_title_read);
+        assert!(!d3.trigger_target_prompt_read);
+        assert!(d3.hand_changed_cells >= 4);
+
+        // 4. Paint a target-selection prompt strictly inside prompt_roi (y in 20..40, x in 36..92).
+        for y in 20..40usize {
+            for x in 36..92usize {
+                let i = (y * (w as usize) + x) * 4;
+                frame[i] = 240;
+                frame[i + 1] = 240;
+                frame[i + 2] = 240;
+            }
+        }
+        let d4 = gate
+            .evaluate_frame_bgra(&frame, w, h)
+            .expect("frame 4 prompt change");
+        assert!(!d4.duplicate_frame);
+        assert!(!d4.trigger_card_title_read);
+        assert!(d4.trigger_target_prompt_read);
+        assert!(d4.prompt_changed_cells >= 4);
+
+        // 5. Simultaneous facts: card selected AND awaiting target prompt while recipient stays unknown.
+        gate.apply_full_res_reads(
+            None,
+            Some("Wild Blade"),
+            Some("Choose a friendly target"),
+            Some("   "),
+        );
+        assert_eq!(gate.state().hovered_card_title, None);
+        assert_eq!(
+            gate.state().selected_card_title.as_deref(),
+            Some("Wild Blade")
+        );
+        assert_eq!(
+            gate.state().awaiting_target_prompt.as_deref(),
+            Some("Choose a friendly target")
+        );
+        assert_eq!(gate.state().confirmed_recipient, None);
+
+        // 6. Recipient confirmation updates independently without erasing selection.
+        gate.apply_full_res_reads(None, Some("Wild Blade"), None, Some("Ally Escort"));
+        assert_eq!(
+            gate.state().selected_card_title.as_deref(),
+            Some("Wild Blade")
+        );
+        assert_eq!(
+            gate.state().confirmed_recipient.as_deref(),
+            Some("Ally Escort")
+        );
+
+        // 7. Invalid dimensions / bad ROI config fail closed.
+        assert!(gate.evaluate_frame_bgra(&[], 0, 0).is_err());
+        let mut bad_cfg = MultiRadixHandGateConfig::default();
+        bad_cfg.hand_roi.x0 = 50;
+        bad_cfg.hand_roi.x1 = 10;
+        assert!(MultiRadixHandTriggerGate::new(bad_cfg).is_err());
     }
 }
