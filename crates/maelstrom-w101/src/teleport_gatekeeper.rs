@@ -321,8 +321,16 @@ impl TeleportGatekeeper {
 
         // 2. Evaluate Recall to Commons ("Go to Commons")
         if self.config.allow_commons_recall && !start.eq_ignore_ascii_case(ZONE_COMMONS) {
-            if let Some(hop_savings) = hops_to_commons_in(topology, start) {
-                if hop_savings >= self.config.min_hop_savings_for_teleport {
+            // Savings are the planned walk minus the walk that remains after landing in the
+            // Commons; a destination with no sourced route from there never justifies the recall.
+            // A starting zone with no sourced route is not trusted either (E-012).
+            if let (Some(_), Some(remaining_hops)) = (
+                hops_to_commons_in(topology, start),
+                hops_to_commons_in(topology, dest),
+            ) {
+                if planned_hops_count.saturating_sub(remaining_hops)
+                    >= self.config.min_hop_savings_for_teleport
+                {
                     let events = vec![
                         InputEvent::KeyDown {
                             key_code: self.config.commons_key_code,
@@ -567,5 +575,37 @@ mod tests {
         assert_eq!(hops_to_commons_in(&pack, "Dorm"), None);
         assert_eq!(hops_to_commons_in(&pack, "InventedZone"), None);
         assert_eq!(hops_to_commons_in(&pack, ""), None);
+    }
+
+    #[test]
+    fn recall_to_commons_counts_the_walk_left_after_landing() {
+        let gatekeeper = TeleportGatekeeper::default();
+        // One gate from the destination: recalling to the Commons would only move away.
+        assert_eq!(
+            gatekeeper.evaluate_fast_travel(0.0, "Crab Alley", "Triton Avenue", 1, false),
+            TeleportDecision::None
+        );
+        // A destination with no sourced route from the Commons cannot show a saving.
+        assert_eq!(
+            gatekeeper.evaluate_fast_travel(0.0, "Crab Alley", "InventedZone", 6, false),
+            TeleportDecision::None
+        );
+    }
+
+    #[test]
+    fn runtime_topology_gives_the_same_commons_distances_as_the_json_pack() {
+        let raw = include_str!("../../../games/w101/world_topology.json");
+        let json: crate::world_topology_pack::WorldTopologyPack =
+            serde_json::from_str(raw).expect("parse games/w101/world_topology.json");
+        let built_in = crate::world_topology_pack::WorldTopologyPack::w101_default();
+        assert_eq!(json.zones.len(), built_in.zones.len());
+        for zone in &json.zones {
+            assert_eq!(
+                hops_to_commons_in(&built_in, &zone.zone_id),
+                hops_to_commons_in(&json, &zone.zone_id),
+                "{}",
+                zone.zone_id
+            );
+        }
     }
 }
