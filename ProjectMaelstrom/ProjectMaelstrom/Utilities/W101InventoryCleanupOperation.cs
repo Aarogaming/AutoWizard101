@@ -49,7 +49,8 @@ internal sealed record W101InventoryUiSnapshot(
     RectangleF? QuickSellButtonBounds = null,
     RectangleF? BazaarSellButtonBounds = null,
     RectangleF? GoldSinkBuyButtonBounds = null,
-    bool GoldObservedFromScreen = true);
+    // False unless a producer says it read CurrentGold off this frame; stored gold never buys.
+    bool GoldObservedFromScreen = false);
 
 internal sealed record W101InventoryActionStep(
     string Kind, // "EquipUpgrade","LockItem","MoveToBank","SellAtBazaar","QuickSell","GoldSinkPurchase"

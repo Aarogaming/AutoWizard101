@@ -575,8 +575,11 @@ public sealed class W101E2EProgressionDeckInventoryCombatTests : IDisposable
         Assert.Equal(4, sentPoints.Count); // 2 down+up pairs
     }
 
-    [Fact]
-    public async Task InventoryCleanupRefusesGoldSinkPurchaseWhenGoldCameFromStoredResourcesInsteadOfScreen()
+    [Theory]
+    [InlineData(false, "gold-sink-gold-not-observed-from-screen", false)]
+    [InlineData(true, "gold-sink-purchase-unverified", true)]
+    public async Task InventoryCleanupBuysFromGoldSinkOnlyWhenGoldWasReadFromScreen(
+        bool fromScreen, string expected, bool clicked)
     {
         bool backpackOpen = true;
         int clicksDispatched = 0;
@@ -601,7 +604,7 @@ public sealed class W101E2EProgressionDeckInventoryCombatTests : IDisposable
                     BazaarAccessible: true,
                     Items: [],
                     GoldSinkBuyButtonBounds: buyBtn,
-                    GoldObservedFromScreen: false));
+                    GoldObservedFromScreen: fromScreen));
             },
             (_, key, ready, _) =>
             {
@@ -624,8 +627,8 @@ public sealed class W101E2EProgressionDeckInventoryCombatTests : IDisposable
         var receipt = await scheduler.Submit(job.Request, job.Execute).Completion;
 
         Assert.Equal(OperationState.Failed, receipt.State);
-        Assert.Equal("gold-sink-gold-not-observed-from-screen", receipt.Message);
-        Assert.Equal(0, clicksDispatched);
+        Assert.Equal(expected, receipt.Message);
+        Assert.Equal(clicked, clicksDispatched > 0);
     }
 
     public void Dispose()
