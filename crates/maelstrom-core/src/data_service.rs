@@ -325,6 +325,10 @@ pub struct ContextDomainState {
     /// Number of internal UI-tree nodes reported in the last adapter snapshot.
     #[serde(default)]
     pub ui_node_count: usize,
+    /// Tri-state observed heading in radians (`None` when omitted or provider absent,
+    /// distinguishing an unobserved heading from an observed `0.0` rad heading).
+    #[serde(default)]
+    pub observed_yaw_rad: Option<f64>,
 }
 
 impl Default for ContextDomainState {
@@ -353,6 +357,7 @@ impl Default for ContextDomainState {
             observation_identity: None,
             observed_booleans: ObservedContextBooleans::default(),
             ui_node_count: 0,
+            observed_yaw_rad: None,
         }
     }
 }
@@ -459,6 +464,23 @@ impl Default for IntentDomainState {
     }
 }
 
+/// Tri-state observed HUD vitals preserving `None` (unknown) when a globe/bar is absent
+/// or obscured so `ResourcesDomainState` never retains stale numbers after the HUD disappears.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ObservedResourceVitals {
+    pub health_ratio: Option<f64>,
+    pub mana_ratio: Option<f64>,
+    pub energy_ratio: Option<f64>,
+}
+
+impl ObservedResourceVitals {
+    /// Returns `true` when every vital ratio is unknown (`None`).
+    pub const fn all_unknown(&self) -> bool {
+        self.health_ratio.is_none() && self.mana_ratio.is_none() && self.energy_ratio.is_none()
+    }
+}
+
 /// Domain 4 (`Resources`): Character vitals, energy, currency, bag capacity, stats, and cooldowns.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -468,6 +490,9 @@ pub struct ResourcesDomainState {
     pub wizard_level: u32,
     pub health_ratio: f64,
     pub mana_ratio: f64,
+    /// Tri-state observed vital ratios (`None` when unobserved or after HUD disappears).
+    #[serde(default)]
+    pub observed_vitals: ObservedResourceVitals,
     pub energy_current: u32,
     pub energy_max: u32,
     pub potions: u32,
@@ -499,6 +524,7 @@ impl Default for ResourcesDomainState {
             wizard_level: 1,
             health_ratio: 1.0,
             mana_ratio: 1.0,
+            observed_vitals: ObservedResourceVitals::default(),
             energy_current: 0,
             energy_max: 100,
             potions: 0,
@@ -662,6 +688,9 @@ impl CategorizedDataSnapshot {
 /// is forgotten, so the map cannot grow without limit as game clients restart.
 const MAX_INGEST_TARGETS: usize = 64;
 
+/// Upper bound on per-`(target, provider_id)` context slots kept for non-clobbering merges.
+const MAX_PROVIDER_SLOTS: usize = 64;
+
 /// A target session is one game client: `(game_id, target_pid, target_hwnd)`. A restarted client
 /// has a new process or window, so it starts a fresh ordering.
 type IngestTarget = (String, Option<u32>, Option<u64>);
@@ -680,6 +709,11 @@ pub struct CategorizedDataStore {
     /// slot shared by all providers, so ordering is enforced per target, across providers.
     #[serde(skip)]
     ingest_watermarks: BTreeMap<IngestTarget, (u64, String)>,
+    /// Latest live snapshot per `(target, provider_id)` used by [`Self::ingest_provider_patch`]
+    /// so a partial sensor publication (e.g. OCR prompt) never wipes fields contributed by a
+    /// sibling provider (e.g. memory pose/zone) for the same target.
+    #[serde(skip)]
+    provider_slots: BTreeMap<(IngestTarget, String), AdapterInternalSnapshot>,
 }
 
 impl CategorizedDataStore {
@@ -747,6 +781,7 @@ impl CategorizedDataStore {
                 .clone()
                 .unwrap_or_else(|| "Unknown".to_string());
             next.position = snapshot.position;
+            next.observed_yaw_rad = snapshot.yaw_rad;
             next.yaw_rad = snapshot.yaw_rad.unwrap_or(0.0);
             next.active_ui_prompt = snapshot.active_ui_prompt.clone();
             // Legacy non-optional booleans reflect observed values when present and default
@@ -763,6 +798,7 @@ impl CategorizedDataStore {
         } else {
             next.zone = "Unknown".to_string();
             next.position = None;
+            next.observed_yaw_rad = None;
             next.yaw_rad = 0.0;
             next.active_ui_prompt = None;
             next.observed_booleans = ObservedContextBooleans::default();
@@ -775,6 +811,186 @@ impl CategorizedDataStore {
             next.tutorial_active = false;
             next.silver_chest_open = false;
             next.fishing_pond_active = false;
+            // Clear observed vitals when an absent-provider snapshot arrives so Resources
+            // does not keep stale observed ratios after the HUD disappears.
+            if !self.resources.observed_vitals.all_unknown() {
+                let mut cleared_res = self.resources.clone();
+                cleared_res.observed_vitals = ObservedResourceVitals::default();
+                let _ = self.publish_resources(cleared_res);
+            }
+        }
+
+        self.ingest_watermarks.insert(
+            target,
+            (identity.captured_ms, identity.observation_id.clone()),
+        );
+        if self.ingest_watermarks.len() > MAX_INGEST_TARGETS {
+            let oldest = self
+                .ingest_watermarks
+                .iter()
+                .min_by_key(|(_, (ms, _))| *ms)
+                .map(|(key, _)| key.clone());
+            if let Some(key) = oldest {
+                self.ingest_watermarks.remove(&key);
+            }
+        }
+
+        Ok(self.publish_context(next))
+    }
+
+    /// Publishes tri-state observed HUD vitals (`Some(0.0..=1.0)` when measured, `None` when
+    /// absent/unknown) so `ResourcesDomainState` distinguishes unknown vitals from stale numbers.
+    pub fn publish_observed_vitals(
+        &mut self,
+        health_ratio: Option<f64>,
+        mana_ratio: Option<f64>,
+        energy_ratio: Option<f64>,
+    ) -> u64 {
+        let norm = |v: Option<f64>| v.filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 1.0));
+        let observed = ObservedResourceVitals {
+            health_ratio: norm(health_ratio),
+            mana_ratio: norm(mana_ratio),
+            energy_ratio: norm(energy_ratio),
+        };
+        let mut next = self.resources.clone();
+        next.observed_vitals = observed;
+        if let Some(hr) = observed.health_ratio {
+            next.health_ratio = hr;
+        }
+        if let Some(mr) = observed.mana_ratio {
+            next.mana_ratio = mr;
+        }
+        self.publish_resources(next)
+    }
+
+    /// Non-clobbering per-provider ingestion into `ContextDomainState`: enforces the same
+    /// per-target duplicate/stale watermark and live/replay isolation as
+    /// [`Self::ingest_adapter_snapshot`], while keeping each `provider_id` in its own bounded
+    /// slot for `target` so a partial sensor publication (e.g. OCR prompt) never overwrites
+    /// fields supplied by a sibling provider (e.g. pose/zone/combat) on the same target.
+    ///
+    /// When `snapshot.identity.provider_present == false`, removes ONLY that provider's slot
+    /// and recomputes the merged context from any remaining live providers for `target` (or
+    /// clears to all-unknown if no live provider remains).
+    pub fn ingest_provider_patch(
+        &mut self,
+        snapshot: &AdapterInternalSnapshot,
+    ) -> Result<u64, String> {
+        snapshot.validate()?;
+        let identity = &snapshot.identity;
+        let target: IngestTarget = (
+            identity.game_id.clone(),
+            identity.target_pid,
+            identity.target_hwnd,
+        );
+        if let Some((last_ms, last_id)) = self.ingest_watermarks.get(&target) {
+            if *last_id == identity.observation_id {
+                return Err(alloc::format!(
+                    "duplicate observation_id {last_id} for this target"
+                ));
+            }
+            if identity.captured_ms <= *last_ms {
+                return Err(alloc::format!(
+                    "stale observation: captured_ms {} is not newer than {last_ms}",
+                    identity.captured_ms
+                ));
+            }
+        }
+
+        let slot_key = (target.clone(), identity.provider_id.clone());
+        if identity.provider_present {
+            self.provider_slots.insert(slot_key, snapshot.clone());
+            if self.provider_slots.len() > MAX_PROVIDER_SLOTS {
+                let oldest = self
+                    .provider_slots
+                    .iter()
+                    .min_by_key(|(_, snap)| snap.identity.captured_ms)
+                    .map(|(k, _)| k.clone());
+                if let Some(k) = oldest {
+                    self.provider_slots.remove(&k);
+                }
+            }
+        } else {
+            self.provider_slots.remove(&slot_key);
+        }
+
+        // Merge all active providers for `target` in chronological order (newest wins per field).
+        let mut active: Vec<&AdapterInternalSnapshot> = self
+            .provider_slots
+            .iter()
+            .filter(|((t, _), _)| t == &target)
+            .map(|(_, s)| s)
+            .collect();
+        active.sort_by(|a, b| {
+            a.identity
+                .captured_ms
+                .cmp(&b.identity.captured_ms)
+                .then_with(|| a.identity.provider_id.cmp(&b.identity.provider_id))
+        });
+
+        let mut next = ContextDomainState {
+            revision: self.context.revision,
+            transition_epoch: self.context.transition_epoch,
+            observed_ms: identity.captured_ms as f64,
+            observation_identity: Some(identity.clone()),
+            ..ContextDomainState::default()
+        };
+
+        for src in &active {
+            if let Some(z) = &src.zone {
+                next.zone = z.clone();
+            }
+            if let Some(p) = src.position {
+                next.position = Some(p);
+            }
+            if let Some(y) = src.yaw_rad {
+                next.observed_yaw_rad = Some(y);
+                next.yaw_rad = y;
+            }
+            if let Some(prompt) = &src.active_ui_prompt {
+                next.active_ui_prompt = Some(prompt.clone());
+            }
+            if src.ui_node_count > 0 {
+                next.ui_node_count = src.ui_node_count;
+            }
+            if let Some(v) = src.booleans.loading {
+                next.observed_booleans.loading = Some(v);
+                next.loading = v;
+            }
+            if let Some(v) = src.booleans.grounded {
+                next.observed_booleans.grounded = Some(v);
+                next.grounded = v;
+            }
+            if let Some(v) = src.booleans.in_combat {
+                next.observed_booleans.in_combat = Some(v);
+                next.in_combat = v;
+            }
+            if let Some(v) = src.booleans.in_dungeon_instance {
+                next.observed_booleans.in_dungeon_instance = Some(v);
+                next.in_dungeon_instance = v;
+            }
+            if let Some(v) = src.booleans.dialogue_open {
+                next.observed_booleans.dialogue_open = Some(v);
+                next.dialogue_open = v;
+            }
+            if let Some(v) = src.booleans.tutorial_active {
+                next.observed_booleans.tutorial_active = Some(v);
+                next.tutorial_active = v;
+            }
+            if let Some(v) = src.booleans.silver_chest_open {
+                next.observed_booleans.silver_chest_open = Some(v);
+                next.silver_chest_open = v;
+            }
+            if let Some(v) = src.booleans.fishing_pond_active {
+                next.observed_booleans.fishing_pond_active = Some(v);
+                next.fishing_pond_active = v;
+            }
+        }
+
+        if active.is_empty() && !self.resources.observed_vitals.all_unknown() {
+            let mut cleared_res = self.resources.clone();
+            cleared_res.observed_vitals = ObservedResourceVitals::default();
+            let _ = self.publish_resources(cleared_res);
         }
 
         self.ingest_watermarks.insert(
@@ -813,6 +1029,7 @@ impl CategorizedDataStore {
         let encoded = serde_json::to_string(obs)
             .map_err(|e| alloc::format!("serialize NeutralRecordedObservation: {e}"))?;
         // Start empty: live zone, pose, prompt and identity must not appear under a replay label.
+        self.provider_slots.clear();
         let mut next_ctx = ContextDomainState::default();
         next_ctx.observed_ms = obs.clock.virtual_time_ms as f64;
         next_ctx.in_combat = obs.in_combat.unwrap_or(false);
@@ -1097,5 +1314,143 @@ mod tests {
             .build_subscriber_readback("qual-sub-1")
             .expect_err("snapshot without observation_identity must fail closed");
         assert!(err.contains("observation_identity"));
+    }
+
+    #[test]
+    fn omitted_yaw_is_none_while_observed_zero_yaw_is_some_zero() {
+        let mut store = CategorizedDataStore::new();
+        let mut omitted = AdapterInternalSnapshot::absent_provider(
+            "yaw-omit-1",
+            "wizard101",
+            "ocr",
+            Some(59852),
+            Some(1),
+            1000,
+        );
+        omitted.identity.provider_present = true;
+        omitted.active_ui_prompt = Some("Press X".to_string());
+        store.ingest_adapter_snapshot(&omitted).expect("omitted");
+        assert_eq!(store.context().observed_yaw_rad, None);
+
+        let mut explicit_zero = omitted.clone();
+        explicit_zero.identity.observation_id = "yaw-zero-2".to_string();
+        explicit_zero.identity.captured_ms = 2000;
+        explicit_zero.yaw_rad = Some(0.0);
+        store
+            .ingest_adapter_snapshot(&explicit_zero)
+            .expect("explicit zero");
+        assert_eq!(store.context().observed_yaw_rad, Some(0.0));
+    }
+
+    #[test]
+    fn observed_resource_vitals_clear_to_unknown_when_hud_disappears() {
+        let mut store = CategorizedDataStore::new();
+        assert!(store.resources().observed_vitals.all_unknown());
+
+        store.publish_observed_vitals(Some(0.95), Some(0.80), None);
+        assert_eq!(store.resources().observed_vitals.health_ratio, Some(0.95));
+        assert_eq!(store.resources().observed_vitals.mana_ratio, Some(0.80));
+        assert_eq!(store.resources().observed_vitals.energy_ratio, None);
+
+        // HUD disappears -> explicit unknown vitals AND absent-provider snapshot clear observed_vitals.
+        let absent = AdapterInternalSnapshot::absent_provider(
+            "hud-gone-1",
+            "wizard101",
+            "rust-host-sensors:wgc-cached",
+            Some(59852),
+            Some(1),
+            3000,
+        );
+        store.ingest_adapter_snapshot(&absent).expect("absent");
+        assert!(store.resources().observed_vitals.all_unknown());
+    }
+
+    #[test]
+    fn ingest_provider_patch_merges_sibling_providers_and_clears_only_lost_provider() {
+        let mut store = CategorizedDataStore::new();
+
+        // Provider 1 (pose/zone/combat) arrives first.
+        let pose = AdapterInternalSnapshot {
+            identity: ObservationIdentity {
+                observation_id: "pose-1".to_string(),
+                game_id: "wizard101".to_string(),
+                provider_id: "w101-memory".to_string(),
+                provider_present: true,
+                target_pid: Some(59852),
+                target_hwnd: Some(10),
+                captured_ms: 1000,
+            },
+            zone: Some("WizardCity/WC_Hub".to_string()),
+            position: Some([1.0, 2.0, 3.0]),
+            yaw_rad: Some(1.5),
+            booleans: ObservedContextBooleans {
+                in_combat: Some(false),
+                grounded: Some(true),
+                ..ObservedContextBooleans::default()
+            },
+            active_ui_prompt: None,
+            ui_node_count: 0,
+            ui_tree_nodes: Vec::new(),
+        };
+        store.ingest_provider_patch(&pose).expect("pose patch");
+
+        // Provider 2 (OCR prompt only) arrives next: must NOT clobber pose/zone/combat!
+        let ocr = AdapterInternalSnapshot {
+            identity: ObservationIdentity {
+                observation_id: "ocr-2".to_string(),
+                game_id: "wizard101".to_string(),
+                provider_id: "rust-host-sensors:wgc-cached".to_string(),
+                provider_present: true,
+                target_pid: Some(59852),
+                target_hwnd: Some(10),
+                captured_ms: 1050,
+            },
+            zone: None,
+            position: None,
+            yaw_rad: None,
+            booleans: ObservedContextBooleans::default(),
+            active_ui_prompt: Some("Open Harbor".to_string()),
+            ui_node_count: 0,
+            ui_tree_nodes: Vec::new(),
+        };
+        store.ingest_provider_patch(&ocr).expect("ocr patch");
+
+        assert_eq!(store.context().zone, "WizardCity/WC_Hub");
+        assert_eq!(store.context().position, Some([1.0, 2.0, 3.0]));
+        assert_eq!(store.context().observed_yaw_rad, Some(1.5));
+        assert_eq!(store.context().observed_booleans.in_combat, Some(false));
+        assert_eq!(
+            store.context().active_ui_prompt.as_deref(),
+            Some("Open Harbor")
+        );
+
+        // Losing OCR provider clears only prompt while preserving memory pose/zone.
+        let ocr_lost = AdapterInternalSnapshot::absent_provider(
+            "ocr-lost-3",
+            "wizard101",
+            "rust-host-sensors:wgc-cached",
+            Some(59852),
+            Some(10),
+            1100,
+        );
+        store.ingest_provider_patch(&ocr_lost).expect("ocr lost");
+        assert_eq!(store.context().active_ui_prompt, None);
+        assert_eq!(store.context().zone, "WizardCity/WC_Hub");
+        assert_eq!(store.context().observed_yaw_rad, Some(1.5));
+
+        // Losing the remaining memory provider clears everything to unknown.
+        let pose_lost = AdapterInternalSnapshot::absent_provider(
+            "pose-lost-4",
+            "wizard101",
+            "w101-memory",
+            Some(59852),
+            Some(10),
+            1150,
+        );
+        store.ingest_provider_patch(&pose_lost).expect("pose lost");
+        assert_eq!(store.context().zone, "Unknown");
+        assert_eq!(store.context().position, None);
+        assert_eq!(store.context().observed_yaw_rad, None);
+        assert!(store.context().observed_booleans.all_unknown());
     }
 }
