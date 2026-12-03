@@ -255,6 +255,10 @@ pub fn classify_build_drift(
     if reviewed.is_empty() {
         return Err("reviewed_exe_sha256 must not be empty".to_string());
     }
+    // The summary slices this by byte index, and it arrives from pipe and MCP callers.
+    if !reviewed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("reviewed_exe_sha256 must be hexadecimal".to_string());
+    }
 
     let exe_changed = !observed.exe_sha256.eq_ignore_ascii_case(reviewed);
     let latest_file_list_changed =
@@ -339,6 +343,52 @@ pub fn classify_build_drift(
         wad_changes,
         summary,
         source_tag: BUILD_DRIFT_SOURCE_TAG.to_string(),
+    })
+}
+
+/// Bounded answer to a `client-build-status` query. A full [`InstallBuildSnapshot`] of the local
+/// install carries 2694 WAD entries (about 306 KB of JSON on 2026-12-02), more than one 256 KiB
+/// pipe frame, so only the count travels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildStatusReport {
+    pub tier: PatchTier,
+    pub reviewed_exe_sha256: String,
+    pub exe_sha256: String,
+    pub exe_relative_path: String,
+    pub exe_byte_len: u64,
+    pub exe_changed: bool,
+    pub latest_file_list_sha256: Option<String>,
+    pub wad_count: usize,
+    pub pe_valid: bool,
+    pub signature_scan_ok: bool,
+    pub signature_scan_reason: String,
+    pub summary: String,
+    pub source_tag: String,
+}
+
+/// Inspects an install read-only and classifies it against `reviewed_exe_sha256`. No baseline is
+/// taken, so asset drift is not checked (the summary says so); nothing is written.
+pub fn read_build_status(
+    install_root: &Path,
+    exe_rel_path: Option<&str>,
+    reviewed_exe_sha256: &str,
+) -> Result<BuildStatusReport, String> {
+    let observed = inspect_install_directory(install_root, exe_rel_path)?;
+    let drift = classify_build_drift(observed, reviewed_exe_sha256, None)?;
+    Ok(BuildStatusReport {
+        tier: drift.tier,
+        reviewed_exe_sha256: drift.reviewed_exe_sha256,
+        exe_sha256: drift.observed.exe_sha256,
+        exe_relative_path: drift.observed.exe_relative_path,
+        exe_byte_len: drift.observed.exe_byte_len,
+        exe_changed: drift.exe_changed,
+        latest_file_list_sha256: drift.observed.latest_file_list_sha256,
+        wad_count: drift.observed.wad_metadata.len(),
+        pe_valid: drift.observed.pe_valid,
+        signature_scan_ok: drift.observed.signature_scan_ok,
+        signature_scan_reason: drift.observed.signature_scan_reason,
+        summary: drift.summary,
+        source_tag: drift.source_tag,
     })
 }
 
@@ -529,6 +579,14 @@ mod tests {
 
         let mut out = BTreeMap::new();
         assert!(collect_wad_metadata(&game_data, 600, &mut out).is_err());
+
+        let report = read_build_status(tmp.path(), None, &snap.exe_sha256).expect("status");
+        assert_eq!(report.wad_count, 601);
+        assert!(!report.exe_changed);
+        let json = serde_json::to_string(&report).expect("encode");
+        assert!(json.len() < 2_048 && !json.contains("Zone0000"), "{json}");
+        // A non-hex reviewed value is refused rather than sliced.
+        assert!(read_build_status(tmp.path(), None, "aaaaaaaaaaa\u{e9}").is_err());
 
         let reviewed = snap.exe_sha256.clone();
         let unbased = classify_build_drift(snap.clone(), &reviewed, None).expect("classify");

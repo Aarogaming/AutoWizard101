@@ -398,6 +398,14 @@ pub struct MpckInvokeWasmArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CheckClientBuildStatusArgs {
+    pub install_root: String,
+    pub reviewed_exe_sha256: String,
+    #[serde(default)]
+    pub exe_relative_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct EvaluateTargetTrackingArgs {
     pub samples_json: String,
     pub target_class_id: Option<usize>,
@@ -1160,6 +1168,20 @@ impl MaelstromMcpServer {
             &args.mpck_path,
             &args.sidecar_root,
             args.fuel_budget.unwrap_or(10_000),
+        )
+    }
+
+    #[tool(
+        description = "Hash an installed client executable read-only and classify it Tier 0-3 against a reviewed SHA-256; promotes nothing and does not check asset drift (Observe)"
+    )]
+    async fn check_client_build_status(
+        &self,
+        Parameters(args): Parameters<CheckClientBuildStatusArgs>,
+    ) -> String {
+        self.check_client_build_status_sync(
+            &args.install_root,
+            &args.reviewed_exe_sha256,
+            args.exe_relative_path.as_deref(),
         )
     }
 
@@ -2332,6 +2354,29 @@ impl MaelstromMcpServer {
         }
     }
 
+    pub fn check_client_build_status_sync(
+        &self,
+        install_root: &str,
+        reviewed_exe_sha256: &str,
+        exe_relative_path: Option<&str>,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("check_client_build_status") {
+            return denied;
+        }
+        if install_root.trim().is_empty() {
+            return serde_json::json!({ "ok": false, "error": "install_root required" })
+                .to_string();
+        }
+        match crate::client_build::read_build_status(
+            std::path::Path::new(install_root),
+            exe_relative_path.filter(|path| !path.trim().is_empty()),
+            reviewed_exe_sha256,
+        ) {
+            Ok(report) => serde_json::json!({ "ok": true, "classification": report }).to_string(),
+            Err(error) => serde_json::json!({ "ok": false, "error": error }).to_string(),
+        }
+    }
+
     pub fn evaluate_conformal_drift_sync(
         &self,
         calibration_residuals: &[f64],
@@ -2719,7 +2764,10 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 60);
+        assert_eq!(server.tool_router.list_all().len(), 61);
+        assert!(server
+            .check_client_build_status_sync("", "abc123", None)
+            .contains("install_root required"));
 
         let trk_resp = server.evaluate_target_tracking_replay_sync(
             r#"[{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.22,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.20,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.24,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.22,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.26,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.24,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.25}]}]"#,
@@ -2846,13 +2894,13 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 60);
+        assert_eq!(catalog.len(), 61);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            36
+            37
         );
         assert_eq!(
             catalog
