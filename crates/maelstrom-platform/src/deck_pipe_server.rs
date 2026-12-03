@@ -296,6 +296,49 @@ const PIPE_STOP_POLL_INTERVAL_MS: u32 = 25;
 /// `VITALS_CARRY_MS`.
 const RESIDENT_VITALS_CARRY_MS: u64 = 5_000;
 
+/// Evaluates whether resident observed vitals are still within the 5-second carry window
+/// (`RESIDENT_VITALS_CARRY_MS`, owner decision 2026-12-03, audit E-010) across two distinct clock
+/// domains (never subtracting across unrelated clocks):
+/// 1. Observation clock domain:
+///    - Context lag: `ctx_captured_ms - res_captured_ms <= 5_000 ms` (newer frame without vitals).
+///    - Explicit eval lag: when caller supplies JSON `"now_ms"` (`eval_obs_now_ms = Some(t)`),
+///      `t - res_captured_ms <= 5_000 ms` (advancing observation time with no newer frame).
+/// 2. Host monotonic clock domain:
+///    - When a monotonic host clock is injected (`--serve-pipe` / `--run-host`), fails closed if
+///      no host receive stamp was recorded or if `current_host_ms - recorded_host_ms > 5_000 ms`.
+///    - Otherwise, when both a host receive stamp and command `now_ms` are present, enforces
+///      `current_host_ms - recorded_host_ms <= 5_000 ms`.
+/// Always fails closed if `res_captured_ms == 0`.
+fn resident_vitals_recent(
+    ctx_captured_ms: u64,
+    res_captured_ms: u64,
+    eval_obs_now_ms: Option<u64>,
+    recorded_host_ms: Option<u64>,
+    current_host_ms: Option<u64>,
+    strict_host_clock: bool,
+) -> bool {
+    if res_captured_ms == 0 {
+        return false;
+    }
+    if ctx_captured_ms.saturating_sub(res_captured_ms) > RESIDENT_VITALS_CARRY_MS {
+        return false;
+    }
+    if let Some(obs_now) = eval_obs_now_ms {
+        if obs_now.saturating_sub(res_captured_ms) > RESIDENT_VITALS_CARRY_MS {
+            return false;
+        }
+    }
+    if let Some(cur) = current_host_ms {
+        match recorded_host_ms {
+            Some(rec) if cur.saturating_sub(rec) <= RESIDENT_VITALS_CARRY_MS => {}
+            Some(_) => return false,
+            None if strict_host_clock => return false,
+            None => {}
+        }
+    }
+    true
+}
+
 /// RAII wrapper ensuring Win32 `HANDLE` values (pipe and manual-reset event handles) are
 /// always closed on every normal and error exit path.
 #[cfg(windows)]
@@ -778,6 +821,12 @@ pub struct RustJobDeckHost {
     /// Orders published sensor evaluations. Separate from `step_counter`, which `status`
     /// reports as executed steps; reading sensors executes none.
     sensor_publish_seq: u64,
+    /// Optional constructor-injected monotonic host clock (milliseconds) wired by live bootstrap
+    /// entrypoints (`--serve-pipe`, `--run-host`) so resident vitals expire after 5 s of wall time
+    /// even when no newer frame arrives and callers omit `now_ms` (audit E-010).
+    host_clock_ms: Option<Box<dyn Fn() -> u64 + Send + Sync>>,
+    /// Host monotonic timestamp recorded when the current resident `observed_vitals` arrived.
+    vitals_recorded_host_ms: Option<u64>,
 }
 
 impl RustJobDeckHost {
@@ -847,7 +896,29 @@ impl RustJobDeckHost {
             stopped: false,
             step_counter: 0,
             sensor_publish_seq: 0,
+            host_clock_ms: None,
+            vitals_recorded_host_ms: None,
         })
+    }
+
+    /// Injects a monotonic host millisecond clock (e.g. `Instant::now()` from binary bootstrap)
+    /// used to bound resident vitals carry-over when no newer frames arrive (audit E-010).
+    pub fn with_monotonic_clock<F>(mut self, clock: F) -> Self
+    where
+        F: Fn() -> u64 + Send + Sync + 'static,
+    {
+        self.host_clock_ms = Some(Box::new(clock));
+        self
+    }
+
+    fn effective_host_ms(&self, cmd_now_ms: u64) -> Option<u64> {
+        if let Some(clock) = &self.host_clock_ms {
+            Some(clock())
+        } else if cmd_now_ms > 0 {
+            Some(cmd_now_ms)
+        } else {
+            None
+        }
     }
 
     /// Subscribes an in-process consumer (scheduler, coach, recorder, HUD, or test) to the host's
@@ -1043,6 +1114,11 @@ impl RustJobDeckHost {
                 mana_ratio,
                 energy_ratio,
             );
+            if health_ratio.is_some() || mana_ratio.is_some() || energy_ratio.is_some() {
+                self.vitals_recorded_host_ms = self.effective_host_ms(captured_ms);
+            } else {
+                self.vitals_recorded_host_ms = None;
+            }
         }
 
         Ok(receipt)
@@ -1493,6 +1569,7 @@ impl RustJobDeckHost {
         self.active_onboard = None;
         self.diff_lineage.clear_observations();
         self.target_tracker = Default::default();
+        self.vitals_recorded_host_ms = None;
         self.aer_tracker = Default::default();
         self.foveated_sensors = Default::default();
         self.connected_hwnd = hwnd;
@@ -3201,11 +3278,20 @@ impl RustJobDeckHost {
                             // Readings nobody attributed to a window belong to no target.
                             _ => false,
                         };
+                        let explicit_obs_now_ms = parsed.get("now_ms").and_then(|v| v.as_u64());
+                        let req_now_ms = explicit_obs_now_ms.unwrap_or(now_ms);
+                        let current_host_ms = self.effective_host_ms(now_ms);
                         let vitals_recent = matches!(
                             (id, res.observation_identity.as_ref()),
                             (Some(ctx_id), Some(res_id))
-                                if ctx_id.captured_ms.saturating_sub(res_id.captured_ms)
-                                    <= RESIDENT_VITALS_CARRY_MS
+                                if resident_vitals_recent(
+                                    ctx_id.captured_ms,
+                                    res_id.captured_ms,
+                                    explicit_obs_now_ms,
+                                    self.vitals_recorded_host_ms,
+                                    current_host_ms,
+                                    self.host_clock_ms.is_some(),
+                                )
                         );
                         let (health_ratio, mana_ratio) = if vitals_match_target && vitals_recent {
                             (
@@ -3223,10 +3309,6 @@ impl RustJobDeckHost {
                             "vitals_recent": vitals_recent,
                             "tracked_quest": quest,
                         }));
-                        let req_now_ms = parsed
-                            .get("now_ms")
-                            .and_then(|v| v.as_u64())
-                            .unwrap_or(now_ms);
                         let build_hash = parsed
                             .get("build_hash")
                             .and_then(|v| v.as_str())
@@ -4078,14 +4160,22 @@ impl RustJobDeckHost {
                         }
                         _ => false,
                     };
+                    let explicit_obs_now_ms = parsed.get("now_ms").and_then(|v| v.as_u64());
+                    let current_host_ms = self.effective_host_ms(now_ms);
                     let vitals_recent = matches!(
                         (
                             resident_ctx.observation_identity.as_ref(),
                             resident_res.observation_identity.as_ref(),
                         ),
                         (Some(ctx_id), Some(res_id))
-                            if ctx_id.captured_ms.saturating_sub(res_id.captured_ms)
-                                <= RESIDENT_VITALS_CARRY_MS
+                            if resident_vitals_recent(
+                                ctx_id.captured_ms,
+                                res_id.captured_ms,
+                                explicit_obs_now_ms,
+                                self.vitals_recorded_host_ms,
+                                current_host_ms,
+                                self.host_clock_ms.is_some(),
+                            )
                     );
                     if vitals_match_target && vitals_recent {
                         if let Some(hr) = resident_res.observed_vitals.health_ratio {
@@ -4981,11 +5071,32 @@ impl RustJobDeckHost {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
                 match snap_res.and_then(|snap| {
-                    if merge_provider_slot {
+                    let snap_has_any_vital = snap.observed_vitals.as_ref().is_some_and(|v| {
+                        v.health_ratio.is_some()
+                            || v.mana_ratio.is_some()
+                            || v.energy_ratio.is_some()
+                    });
+                    let res = if merge_provider_slot {
                         self.data_server.ingest_provider_patch(snap)
                     } else {
                         self.data_server.ingest_adapter_snapshot(snap)
+                    }?;
+                    let after_res = self.data_server.categorized.resources();
+                    let after_has_any_vital = after_res.observed_vitals.health_ratio.is_some()
+                        || after_res.observed_vitals.mana_ratio.is_some()
+                        || after_res.observed_vitals.energy_ratio.is_some();
+                    if !after_has_any_vital {
+                        self.vitals_recorded_host_ms = None;
+                    } else if snap_has_any_vital
+                        && after_res
+                            .observation_identity
+                            .as_ref()
+                            .map(|id| id.observation_id.as_str())
+                            == Some(res.identity.observation_id.as_str())
+                    {
+                        self.vitals_recorded_host_ms = self.effective_host_ms(now_ms);
                     }
+                    Ok(res)
                 }) {
                     Ok(receipt) => serde_json::json!({
                         "ok": true,
@@ -10783,5 +10894,250 @@ mod tests {
         assert!(status(&mut host).hooks_attached);
         drop(guard);
         assert!(!status(&mut host).hooks_attached);
+    }
+
+    #[cfg(feature = "w101-builtin")]
+    #[test]
+    fn resident_vitals_expire_on_eval_clock_and_host_wall_clock_without_newer_frames() {
+        use maelstrom_w101::fetch_quest_planner::{FetchQuestPermission, FetchQuestPlannerConfig};
+        use maelstrom_w101::quest_intent::VerifiedQuestAllowlist;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let games_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games");
+        let host_clock = Arc::new(AtomicU64::new(100));
+        let clock_clone = Arc::clone(&host_clock);
+        let mut host = RustJobDeckHost::open(dir.path(), Some(games_dir), None, 0)
+            .expect("open")
+            .with_monotonic_clock(move || clock_clone.load(Ordering::Acquire));
+
+        let mut call = |req: serde_json::Value, call_now_ms: u64| -> serde_json::Value {
+            serde_json::from_str(&host.handle_command(&req.to_string(), call_now_ms))
+                .expect("json reply")
+        };
+
+        assert_eq!(
+            call(
+                serde_json::json!({ "command": "adapter-select", "slug": "w101" }),
+                0
+            )["ok"],
+            true
+        );
+
+        let mut cfg = FetchQuestPlannerConfig::observe_pinned(
+            "build-sha-pinned",
+            4242,
+            9999,
+            "corr-e010-wall-1",
+            VerifiedQuestAllowlist {
+                allow_mainline: true,
+                ..VerifiedQuestAllowlist::default()
+            },
+        );
+        cfg.permission = FetchQuestPermission::Play;
+
+        // Ingest one frame with readable vitals at captured_ms=5_000 and host wall-clock=100ms.
+        assert_eq!(
+            call(
+                serde_json::json!({
+                    "command": "data-ingest-adapter-snapshot",
+                    "merge_provider_slot": false,
+                    "snapshot": {
+                        "identity": {
+                            "observation_id": "wall-1",
+                            "game_id": "w101",
+                            "provider_id": "recorded-journal",
+                            "provider_present": true,
+                            "target_pid": 4242,
+                            "target_hwnd": 9999,
+                            "captured_ms": 5_000
+                        },
+                        "booleans": { "loading": false, "in_combat": false, "dialogue_open": false },
+                        "observed_vitals": { "health_ratio": 0.92, "mana_ratio": 0.80 },
+                        "tracked_quest": {
+                            "quest_id": "quest-A",
+                            "stage_id": "stage-1",
+                            "quest_title": "Red Rosa",
+                            "objective_text": "Talk To Merle Ambrose in The Commons",
+                            "observed_ms": 5_000,
+                            "quest_completed": false,
+                            "source": "recorded-journal"
+                        }
+                    }
+                }),
+                0
+            )["ok"],
+            true
+        );
+
+        // 1. Fresh at now_ms=5_050 and wall-clock=5_100 (exactly at 5_000ms wall-clock boundary).
+        host_clock.store(5_100, Ordering::Release);
+        let fresh_plan = call(
+            serde_json::json!({
+                "command": "w101-fetch-quest-plan-step",
+                "config": cfg,
+                "reset_session": true,
+                "use_resident_context": true,
+                "now_ms": 5_050,
+                "build_hash": "build-sha-pinned",
+                "window_focused": true,
+                "user_takeover_active": false,
+                "is_mainline": true,
+            }),
+            0,
+        );
+        assert_eq!(
+            fresh_plan["resident_context"]["vitals_recent"], true,
+            "{fresh_plan}"
+        );
+        let env = fresh_plan["decision"]["ProposeEnvelope"]["envelope"].clone();
+        let fresh_eval = call(
+            serde_json::json!({
+                "command": "fn-request-eval",
+                "slug": "w101",
+                "use_resident_context": true,
+                "now_ms": 5_050,
+                "envelope": env,
+            }),
+            0,
+        );
+        assert_eq!(
+            fresh_eval["receipt"]["outcome"]["kind"], "resolved",
+            "{fresh_eval}"
+        );
+
+        // 2. With NO newer frame arriving and wall-clock still <= 5_000ms, advancing eval now_ms past
+        //    captured_ms + 5_000 (10_001) expires vitals on BOTH planner and executor.
+        let eval_clock_stale_plan = call(
+            serde_json::json!({
+                "command": "w101-fetch-quest-plan-step",
+                "config": cfg,
+                "reset_session": true,
+                "use_resident_context": true,
+                "now_ms": 10_001,
+                "build_hash": "build-sha-pinned",
+                "window_focused": true,
+                "user_takeover_active": false,
+                "is_mainline": true,
+            }),
+            0,
+        );
+        assert_eq!(
+            eval_clock_stale_plan["resident_context"]["vitals_recent"], false,
+            "{eval_clock_stale_plan}"
+        );
+        assert_eq!(
+            eval_clock_stale_plan["decision"]["Halted"], "UnreadVitals",
+            "{eval_clock_stale_plan}"
+        );
+
+        let mut env_eval_stale = env.clone();
+        env_eval_stale["idempotency_key"] = serde_json::json!("corr-e010-wall-1:eval-stale");
+        let eval_clock_stale_exec = call(
+            serde_json::json!({
+                "command": "fn-request-eval",
+                "slug": "w101",
+                "use_resident_context": true,
+                "now_ms": 10_001,
+                "envelope": env_eval_stale,
+            }),
+            0,
+        );
+        assert_eq!(
+            eval_clock_stale_exec["receipt"]["outcome"]["kind"], "rejected_precondition",
+            "{eval_clock_stale_exec}"
+        );
+
+        // 3. Even when callers omit now_ms (0) and NO newer frame arrives, advancing the monotonic
+        //    host wall-clock past 5_000ms (100 -> 5_101) expires vitals on BOTH planner and executor.
+        host_clock.store(5_101, Ordering::Release);
+        let wall_stale_plan = call(
+            serde_json::json!({
+                "command": "w101-fetch-quest-plan-step",
+                "config": cfg,
+                "reset_session": true,
+                "use_resident_context": true,
+                "now_ms": 5_050,
+                "build_hash": "build-sha-pinned",
+                "window_focused": true,
+                "user_takeover_active": false,
+                "is_mainline": true,
+            }),
+            0,
+        );
+        assert_eq!(
+            wall_stale_plan["resident_context"]["vitals_recent"], false,
+            "{wall_stale_plan}"
+        );
+        assert_eq!(
+            wall_stale_plan["decision"]["Halted"], "UnreadVitals",
+            "{wall_stale_plan}"
+        );
+
+        let mut env_wall_stale = env.clone();
+        env_wall_stale["idempotency_key"] = serde_json::json!("corr-e010-wall-1:wall-stale");
+        let wall_stale_exec = call(
+            serde_json::json!({
+                "command": "fn-request-eval",
+                "slug": "w101",
+                "use_resident_context": true,
+                "envelope": env_wall_stale,
+            }),
+            0,
+        );
+        assert_eq!(
+            wall_stale_exec["receipt"]["outcome"]["kind"], "rejected_precondition",
+            "{wall_stale_exec}"
+        );
+
+        // 4. A frame carrying NO gauges must NOT refresh vitals_recorded_host_ms.
+        assert_eq!(
+            call(
+                serde_json::json!({
+                    "command": "data-ingest-adapter-snapshot",
+                    "merge_provider_slot": false,
+                    "snapshot": {
+                        "identity": {
+                            "observation_id": "wall-2-no-gauges",
+                            "game_id": "w101",
+                            "provider_id": "recorded-journal",
+                            "provider_present": true,
+                            "target_pid": 4242,
+                            "target_hwnd": 9999,
+                            "captured_ms": 5_100
+                        },
+                        "booleans": { "loading": false, "in_combat": false, "dialogue_open": false },
+                        "tracked_quest": {
+                            "quest_id": "quest-A",
+                            "stage_id": "stage-1",
+                            "quest_title": "Red Rosa",
+                            "objective_text": "Talk To Merle Ambrose in The Commons",
+                            "observed_ms": 5_100,
+                            "quest_completed": false,
+                            "source": "recorded-journal"
+                        }
+                    }
+                }),
+                0
+            )["ok"],
+            true
+        );
+        let mut env_after_no_gauge = env;
+        env_after_no_gauge["idempotency_key"] =
+            serde_json::json!("corr-e010-wall-1:after-no-gauge");
+        let still_stale_exec = call(
+            serde_json::json!({
+                "command": "fn-request-eval",
+                "slug": "w101",
+                "use_resident_context": true,
+                "envelope": env_after_no_gauge,
+            }),
+            0,
+        );
+        assert_eq!(
+            still_stale_exec["receipt"]["outcome"]["kind"], "rejected_precondition",
+            "{still_stale_exec}"
+        );
     }
 }

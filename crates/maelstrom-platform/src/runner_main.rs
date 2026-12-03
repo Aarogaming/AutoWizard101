@@ -552,8 +552,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .ok_or("Missing data root directory for --serve-pipe-once")?,
         );
         let pipe = maelstrom_platform::deck_pipe_server::pipe_name_for_root(dir);
+        let started = std::time::Instant::now();
         let mut host =
-            maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, None, None, 0)?;
+            maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, None, None, 0)?
+                .with_monotonic_clock(move || {
+                    started.elapsed().as_millis().min(u64::MAX as u128) as u64
+                });
         println!("deck_pipe_server: listening on {pipe}");
         maelstrom_platform::deck_pipe_server::serve_single_named_pipe_request(&pipe, |req| {
             host.handle_command(req, 0)
@@ -583,8 +587,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             });
         let with_ll_hooks = args.iter().any(|a| a == "--with-ll-hooks");
         let pipe = maelstrom_platform::deck_pipe_server::pipe_name_for_root(dir);
+        let started = std::time::Instant::now();
         let mut host =
-            maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, games_dir, None, 0)?;
+            maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, games_dir, None, 0)?
+                .with_monotonic_clock(move || {
+                    started.elapsed().as_millis().min(u64::MAX as u128) as u64
+                });
         let _ll_guard = if with_ll_hooks {
             Some(host.attach_ll_hooks()?)
         } else {
@@ -646,8 +654,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|i| args.get(i + 1))
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(0);
+        let started = std::time::Instant::now();
         let mut host =
-            maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, games_dir, None, 0)?;
+            maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, games_dir, None, 0)?
+                .with_monotonic_clock(move || {
+                    started.elapsed().as_millis().min(u64::MAX as u128) as u64
+                });
         if let Some(ws) = slug.as_deref() {
             let sel = host.handle_command(
                 &serde_json::json!({ "command": "adapter-select", "slug": ws }).to_string(),
