@@ -49,8 +49,12 @@ pub struct ProgressionContext {
     pub in_combat: bool,
     pub in_dungeon_instance: bool,
     pub is_safe_from_mobs: bool,
-    pub health_ratio: f64,
-    pub mana_ratio: f64,
+    /// Observed health ratio in `0.0..=1.0`, or `None` when unread/stale.
+    /// Owner 2026-12-03 rule: unread vitals may roam, never engage; never default to full (`1.0`).
+    pub health_ratio: Option<f64>,
+    /// Observed mana ratio in `0.0..=1.0`, or `None` when unread/stale.
+    /// Owner 2026-12-03 rule: unread vitals may roam, never engage; never default to full (`1.0`).
+    pub mana_ratio: Option<f64>,
     pub potions_available: u32,
     /// A character switch invalidated cached health or mana. Wait for this wizard's readings.
     pub awaiting_owner_vitals: bool,
@@ -80,8 +84,8 @@ impl Default for ProgressionContext {
             in_combat: false,
             in_dungeon_instance: false,
             is_safe_from_mobs: true,
-            health_ratio: 1.0,
-            mana_ratio: 1.0,
+            health_ratio: None,
+            mana_ratio: None,
             potions_available: 2,
             awaiting_owner_vitals: false,
             awaiting_owner_potions: false,
@@ -260,6 +264,19 @@ impl ProgressionSupervisor {
         None
     }
 
+    /// Returns `Some(r)` only when `ratio` is a finite observed reading in `0.0..=1.0`.
+    fn valid_vital_ratio(ratio: Option<f64>) -> Option<f64> {
+        ratio.filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
+    }
+
+    /// Formats an optional vital ratio for telemetry rationales (`"75%"` vs `"unread"`).
+    fn format_vital_pct(ratio: Option<f64>) -> String {
+        match ratio {
+            Some(v) => format!("{:.0}%", v * 100.0),
+            None => String::from("unread"),
+        }
+    }
+
     /// Evaluates the full `ProgressionContext` and returns the highest-priority `ProgressionDecision`.
     pub fn evaluate(&self, ctx: &ProgressionContext) -> ProgressionDecision {
         let stage = Self::classify_stage(ctx);
@@ -298,8 +315,12 @@ impl ProgressionSupervisor {
         }
 
         // 3. Out-of-combat vitals check (potions first, Commons refill fallback).
-        let vitals_low = ctx.health_ratio < self.config.min_safe_health_ratio
-            || ctx.mana_ratio < self.config.min_safe_mana_ratio;
+        // Unread gauges (`None`) never falsely trigger recovery, while any observed low gauge does.
+        let observed_hp = Self::valid_vital_ratio(ctx.health_ratio);
+        let observed_mp = Self::valid_vital_ratio(ctx.mana_ratio);
+        let both_vitals_read = observed_hp.is_some() && observed_mp.is_some();
+        let vitals_low = observed_hp.is_some_and(|hp| hp < self.config.min_safe_health_ratio)
+            || observed_mp.is_some_and(|mp| mp < self.config.min_safe_mana_ratio);
         if ctx.awaiting_owner_vitals || (vitals_low && ctx.awaiting_owner_potions) {
             return ProgressionDecision {
                 stage,
@@ -310,14 +331,14 @@ impl ProgressionSupervisor {
             };
         }
         if vitals_low {
+            let hp_label = Self::format_vital_pct(observed_hp);
+            let mp_label = Self::format_vital_pct(observed_mp);
             if ctx.potions_available > 0 {
                 return ProgressionDecision {
                     stage,
                     action: ProgressionAction::ConsumePotion,
                     rationale: format!(
-                        "Vitals low (hp={:.0}%, mana={:.0}%); consuming potion ({} left)",
-                        ctx.health_ratio * 100.0,
-                        ctx.mana_ratio * 100.0,
+                        "Vitals low (hp={hp_label}, mana={mp_label}); consuming potion ({} left)",
                         ctx.potions_available
                     ),
                 };
@@ -327,9 +348,7 @@ impl ProgressionSupervisor {
                     stage,
                     action: ProgressionAction::DivertToCommonsRefill,
                     rationale: format!(
-                        "Vitals low (hp={:.0}%, mana={:.0}%) with 0 potions; diverting to Commons refill",
-                        ctx.health_ratio * 100.0,
-                        ctx.mana_ratio * 100.0
+                        "Vitals low (hp={hp_label}, mana={mp_label}) with 0 potions; diverting to Commons refill"
                     ),
                 };
             }
@@ -447,6 +466,18 @@ impl ProgressionSupervisor {
                     ),
                 },
                 QuestArchetype::DefeatCount | QuestArchetype::DefeatAndCollect => {
+                    // Owner 2026-12-03 rule: unread vitals may roam, never engage.
+                    if !both_vitals_read {
+                        return ProgressionDecision {
+                            stage,
+                            action: ProgressionAction::AwaitResourceEvidence,
+                            rationale: format!(
+                                "Health or mana gauge is unread; holding mob engagement for '{}' in '{}'",
+                                q.world_target(),
+                                q.target_zone
+                            ),
+                        };
+                    }
                     let target = q.world_target();
                     ProgressionDecision {
                         stage,
@@ -461,17 +492,30 @@ impl ProgressionSupervisor {
                         ),
                     }
                 }
-                QuestArchetype::BossSigilInstance => ProgressionDecision {
-                    stage,
-                    action: ProgressionAction::EnterSigilInstance {
-                        zone: q.target_zone.clone(),
-                        target: q.target_entity_or_landmark.clone(),
-                    },
-                    rationale: format!(
-                        "Entering boss sigil '{}' in '{}'",
-                        q.target_entity_or_landmark, q.target_zone
-                    ),
-                },
+                QuestArchetype::BossSigilInstance => {
+                    // Owner 2026-12-03 rule: unread vitals may roam, never engage.
+                    if !both_vitals_read {
+                        return ProgressionDecision {
+                            stage,
+                            action: ProgressionAction::AwaitResourceEvidence,
+                            rationale: format!(
+                                "Health or mana gauge is unread; holding boss sigil entry '{}' in '{}'",
+                                q.target_entity_or_landmark, q.target_zone
+                            ),
+                        };
+                    }
+                    ProgressionDecision {
+                        stage,
+                        action: ProgressionAction::EnterSigilInstance {
+                            zone: q.target_zone.clone(),
+                            target: q.target_entity_or_landmark.clone(),
+                        },
+                        rationale: format!(
+                            "Entering boss sigil '{}' in '{}'",
+                            q.target_entity_or_landmark, q.target_zone
+                        ),
+                    }
+                }
             };
         }
 
@@ -508,7 +552,7 @@ mod tests {
         ctx.awaiting_owner_vitals = false;
         let ordinary = ProgressionContext::default();
         assert_eq!(supervisor.evaluate(&ctx), supervisor.evaluate(&ordinary));
-        ctx.health_ratio = 0.01;
+        ctx.health_ratio = Some(0.01);
         assert_eq!(
             supervisor.evaluate(&ctx).action,
             ProgressionAction::AwaitResourceEvidence
@@ -576,6 +620,8 @@ mod tests {
         ] {
             fact.target_entity_or_landmark = String::from(display);
             let ctx = ProgressionContext {
+                health_ratio: Some(1.0),
+                mana_ratio: Some(1.0),
                 active_quest: Some(fact.clone()),
                 ..Default::default()
             };
@@ -650,6 +696,8 @@ mod tests {
         ] {
             let mut ctx = ProgressionContext {
                 is_safe_from_mobs: false,
+                health_ratio: Some(1.0),
+                mana_ratio: Some(1.0),
                 active_quest: Some(W101QuestFact {
                     quest_title: String::from("Tracked quest"),
                     is_mainline: true,
@@ -681,7 +729,8 @@ mod tests {
             dialogue_open: true,
             in_combat: true,
             tutorial_active: true,
-            health_ratio: 0.12,
+            health_ratio: Some(0.12),
+            mana_ratio: Some(1.0),
             potions_available: 1,
             ..Default::default()
         };
@@ -721,7 +770,8 @@ mod tests {
 
         // 2. Active combat beats low health potion / inventory cleanup
         ctx.tutorial_active = false;
-        ctx.health_ratio = 0.15;
+        ctx.health_ratio = Some(0.15);
+        ctx.mana_ratio = Some(1.0);
         ctx.backpack_used = 78;
         let d2 = sup.evaluate(&ctx);
         assert_eq!(d2.action, ProgressionAction::ExecuteCombatTurn);
@@ -737,7 +787,7 @@ mod tests {
         );
 
         // 4. Healthy, backpack >= 85% triggers inventory cleanup
-        ctx.health_ratio = 1.0;
+        ctx.health_ratio = Some(1.0);
         assert!(matches!(
             sup.evaluate(&ctx).action,
             ProgressionAction::DivertToInventoryCleanup { .. }
@@ -784,6 +834,112 @@ mod tests {
         assert!(matches!(
             sup.evaluate(&ctx).action,
             ProgressionAction::EnterSigilInstance { .. }
+        ));
+    }
+
+    #[test]
+    fn unread_vitals_hold_mob_and_sigil_engagement_while_allowing_safe_roaming() {
+        let sup = ProgressionSupervisor::default();
+
+        // Default struct & omitted JSON fields deserialize as None (never 1.0).
+        let default_ctx = ProgressionContext::default();
+        assert_eq!(default_ctx.health_ratio, None);
+        assert_eq!(default_ctx.mana_ratio, None);
+        let parsed: ProgressionContext = serde_json::from_str(r#"{"level":10}"#).expect("json");
+        assert_eq!(parsed.health_ratio, None);
+        assert_eq!(parsed.mana_ratio, None);
+
+        // Mob engagement holds fail-closed when either or both gauges are unread or non-finite.
+        let mob_quest = W101QuestFact {
+            quest_title: "Defeat Lost Souls in Unicorn Way (0 of 3)".into(),
+            is_mainline: true,
+            archetype: QuestArchetype::DefeatCount,
+            target_entity_or_landmark: "Lost Souls".into(),
+            target_zone: "Unicorn Way".into(),
+            current_count: 0,
+            required_count: 3,
+            fallback_bearing_deg: None,
+        };
+        for (hp, mp) in [
+            (None, None),
+            (Some(1.0), None),
+            (None, Some(1.0)),
+            (Some(f64::NAN), Some(1.0)),
+            (Some(1.0), Some(-0.1)),
+        ] {
+            let ctx = ProgressionContext {
+                level: 10,
+                health_ratio: hp,
+                mana_ratio: mp,
+                active_quest: Some(mob_quest.clone()),
+                ..Default::default()
+            };
+            assert_eq!(
+                sup.evaluate(&ctx).action,
+                ProgressionAction::AwaitResourceEvidence,
+                "hp={hp:?}, mp={mp:?} must hold mob engagement"
+            );
+        }
+
+        // Boss sigil entry holds fail-closed while vitals are unread.
+        let sigil_ctx = ProgressionContext {
+            level: 10,
+            active_deck_tag: DeckProfileTag::BossFeint,
+            health_ratio: Some(0.95),
+            mana_ratio: None,
+            active_quest: Some(W101QuestFact {
+                quest_title: "Enter Haunted Tower".into(),
+                is_mainline: true,
+                archetype: QuestArchetype::BossSigilInstance,
+                target_entity_or_landmark: "Harvest Lord".into(),
+                target_zone: "Triton Avenue".into(),
+                current_count: 0,
+                required_count: 1,
+                fallback_bearing_deg: None,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            sup.evaluate(&sigil_ctx).action,
+            ProgressionAction::AwaitResourceEvidence
+        );
+
+        // Safe roaming (TalkToNpc) remains allowed when vitals are unread.
+        let talk_ctx = ProgressionContext {
+            level: 10,
+            health_ratio: None,
+            mana_ratio: None,
+            active_quest: Some(W101QuestFact {
+                quest_title: "Talk to Merle Ambrose in The Commons".into(),
+                is_mainline: true,
+                archetype: QuestArchetype::TalkToNpc,
+                target_entity_or_landmark: "Merle Ambrose".into(),
+                target_zone: "The Commons".into(),
+                current_count: 0,
+                required_count: 1,
+                fallback_bearing_deg: None,
+            }),
+            ..Default::default()
+        };
+        assert!(matches!(
+            sup.evaluate(&talk_ctx).action,
+            ProgressionAction::NavigateAndInteract {
+                archetype: QuestArchetype::TalkToNpc,
+                ..
+            }
+        ));
+
+        // Once both gauges are read and healthy, engagement proceeds.
+        let ready_ctx = ProgressionContext {
+            level: 10,
+            health_ratio: Some(0.95),
+            mana_ratio: Some(0.85),
+            active_quest: Some(mob_quest),
+            ..Default::default()
+        };
+        assert!(matches!(
+            sup.evaluate(&ready_ctx).action,
+            ProgressionAction::EngageQuestMobs { .. }
         ));
     }
 }

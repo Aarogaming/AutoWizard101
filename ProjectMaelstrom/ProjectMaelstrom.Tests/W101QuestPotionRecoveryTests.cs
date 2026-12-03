@@ -98,7 +98,7 @@ public sealed class W101QuestPotionRecoveryTests
                 JsonSerializer.SerializeToElement(new { }), "replay");
             if (scenario == "immediate")
             {
-                var proposal = await new MaelstromCapabilityRouter(hub).DispatchAsync(new CapabilityRequest("progression.evaluate"));
+                var proposal = await new MaelstromCapabilityRouter(hub, utcTicks: () => now).DispatchAsync(new CapabilityRequest("progression.evaluate"));
                 decision = W101ProgressionConductorOperation.ParseDecisionJson(Assert.IsType<string>(proposal.Payload))!;
                 Assert.Equal("ConsumePotion", decision.ActionKind);
             }

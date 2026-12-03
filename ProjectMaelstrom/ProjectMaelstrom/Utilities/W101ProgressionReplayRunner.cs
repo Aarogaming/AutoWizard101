@@ -227,7 +227,7 @@ internal static class W101ProgressionReplayRunner
                 continue;
             }
 
-            string progReq = W101ProgressionConductorOperation.BuildProgressionRequestFromBorrow(borrow, session);
+            string progReq = W101ProgressionConductorOperation.BuildProgressionRequestFromBorrow(borrow, session, nowTicks);
             var progOutcome = await router.DispatchAsync(
                 new CapabilityRequest("progression.evaluate", CombatTurnRequestJson: progReq),
                 token).ConfigureAwait(false);
@@ -254,6 +254,8 @@ internal static class W101ProgressionReplayRunner
 
             if (inDungeon && decision.ActionKind is "NavigateAndInteract" or "EngageQuestMobs" or "EnterSigilInstance")
             {
+                var (dungeonHp, dungeonMana) = MaelstromDataHub.ReadRecentObservedVitals(borrow, nowTicks);
+                int dungeonPotions = Math.Max(0, MaelstromDataHub.ReadUsablePotions(frame.Facts) ?? borrow.ResourcesDomain?.Potions ?? 0);
                 var dungeonReq = JsonSerializer.Serialize(new
                 {
                     context = new
@@ -268,9 +270,9 @@ internal static class W101ProgressionReplayRunner
                         active_deck_tag = session.ActiveDeckTag,
                         in_combat = (frame.MetaTags ?? []).Any(t => t.Equals("combat", StringComparison.OrdinalIgnoreCase)),
                         dialogue_open = frame.Facts?.TryGetValue("dialogue", out var dg) == true && dg.ValueKind == JsonValueKind.True,
-                        health_ratio = 0.70,
-                        mana_ratio = 0.80,
-                        potions_available = 2,
+                        health_ratio = dungeonHp,
+                        mana_ratio = dungeonMana,
+                        potions_available = dungeonPotions,
                     },
                 });
                 var dOutcome = await router.DispatchAsync(
@@ -297,7 +299,7 @@ internal static class W101ProgressionReplayRunner
                      "DivertToCommonsRefill" or "DivertToInventoryCleanup" or "DivertToGoldSink" or "TakeMilestoneDetour")
             {
                 var pose = new W101NavigationPose(frame.Zone, frame.X, frame.Y, frame.Z, frame.YawRad, frame.TransitionEpoch, false);
-                string navReq = W101ProgressionConductorOperation.BuildNavigationLegRequestFromBorrow(borrow, decision, session, pose);
+                string navReq = W101ProgressionConductorOperation.BuildNavigationLegRequestFromBorrow(borrow, decision, session, pose, nowTicks);
                 var navOutcome = await router.DispatchAsync(
                     new CapabilityRequest("nav.plan-leg", CombatTurnRequestJson: navReq),
                     token).ConfigureAwait(false);

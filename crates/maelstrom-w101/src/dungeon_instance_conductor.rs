@@ -39,8 +39,12 @@ pub struct DungeonInstanceContext {
     pub room_puzzle_prompt: Option<String>,
     pub room_cleared: bool,
     pub dungeon_objective_complete: bool,
-    pub health_ratio: f64,
-    pub mana_ratio: f64,
+    /// Observed health ratio in `0.0..=1.0`, or `None` when unread/stale.
+    /// Owner 2026-12-03 rule: unread vitals may roam, never engage; never default to full (`1.0`).
+    pub health_ratio: Option<f64>,
+    /// Observed mana ratio in `0.0..=1.0`, or `None` when unread/stale.
+    /// Owner 2026-12-03 rule: unread vitals may roam, never engage; never default to full (`1.0`).
+    pub mana_ratio: Option<f64>,
     pub potions_available: u32,
     pub red_wisp_nearby: Option<(f64, f64, f64)>,
     pub blue_wisp_nearby: Option<(f64, f64, f64)>,
@@ -64,8 +68,8 @@ impl Default for DungeonInstanceContext {
             room_puzzle_prompt: None,
             room_cleared: false,
             dungeon_objective_complete: false,
-            health_ratio: 1.0,
-            mana_ratio: 1.0,
+            health_ratio: None,
+            mana_ratio: None,
             potions_available: 2,
             red_wisp_nearby: None,
             blue_wisp_nearby: None,
@@ -101,6 +105,8 @@ pub enum DungeonInstanceAction {
         next_floor_index: u32,
     },
     ExitCompletedDungeon,
+    /// Health or mana gauge is unread/stale; hold encounter pull until both gauges are observed.
+    AwaitVitalsEvidence,
     EmergencyExitDungeon {
         reason: String,
     },
@@ -120,11 +126,27 @@ pub struct DungeonInstanceDecision {
 pub struct DungeonInstanceConductor;
 
 impl DungeonInstanceConductor {
+    /// Returns `Some(r)` only when `ratio` is a finite observed reading in `0.0..=1.0`.
+    fn valid_vital_ratio(ratio: Option<f64>) -> Option<f64> {
+        ratio.filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
+    }
+
+    /// Formats an optional vital ratio for telemetry rationales (`"75%"` vs `"unread"`).
+    fn format_vital_pct(ratio: Option<f64>) -> String {
+        match ratio {
+            Some(v) => format!("{:.0}%", v * 100.0),
+            None => "unread".to_string(),
+        }
+    }
+
     pub fn evaluate(ctx: &DungeonInstanceContext) -> DungeonInstanceDecision {
         let effective_boss_room = ctx.is_boss_room
             || ctx.boss_name.is_some()
             || (ctx.total_expected_floors > 0
                 && ctx.current_floor_index + 1 >= ctx.total_expected_floors);
+        let observed_hp = Self::valid_vital_ratio(ctx.health_ratio);
+        let observed_mp = Self::valid_vital_ratio(ctx.mana_ratio);
+        let both_vitals_read = observed_hp.is_some() && observed_mp.is_some();
 
         // 1. Active combat inside the dungeon always takes priority.
         if ctx.in_combat {
@@ -167,7 +189,8 @@ impl DungeonInstanceConductor {
         }
 
         // 4. Harvest hallway wisps between rooms BEFORE spending scarce potion flasks!
-        if ctx.health_ratio < 0.80 {
+        // Evaluate only observed gauges so unread vitals never trigger spurious wisp/potion actions.
+        if let Some(hp) = observed_hp.filter(|v| *v < 0.80) {
             if let Some(coords) = ctx.red_wisp_nearby {
                 return DungeonInstanceDecision {
                     dungeon_name: ctx.dungeon_name.clone(),
@@ -179,12 +202,12 @@ impl DungeonInstanceConductor {
                     },
                     rationale: format!(
                         "Health {:.0}% < 80% -> collecting dungeon red health wisp before next pull",
-                        ctx.health_ratio * 100.0
+                        hp * 100.0
                     ),
                 };
             }
         }
-        if ctx.mana_ratio < 0.65 {
+        if let Some(mp) = observed_mp.filter(|v| *v < 0.65) {
             if let Some(coords) = ctx.blue_wisp_nearby {
                 return DungeonInstanceDecision {
                     dungeon_name: ctx.dungeon_name.clone(),
@@ -196,14 +219,14 @@ impl DungeonInstanceConductor {
                     },
                     rationale: format!(
                         "Mana {:.0}% < 65% -> collecting dungeon blue mana wisp before next pull",
-                        ctx.mana_ratio * 100.0
+                        mp * 100.0
                     ),
                 };
             }
         }
 
         // 5. Critical low vitals with no wisps: drink potion if available, else emergency exit.
-        if ctx.health_ratio < 0.35 || ctx.mana_ratio < 0.15 {
+        if observed_hp.is_some_and(|v| v < 0.35) || observed_mp.is_some_and(|v| v < 0.15) {
             if ctx.potions_available > 0 {
                 return DungeonInstanceDecision {
                     dungeon_name: ctx.dungeon_name.clone(),
@@ -211,13 +234,13 @@ impl DungeonInstanceConductor {
                     is_boss_room: effective_boss_room,
                     action: DungeonInstanceAction::DrinkPotionBeforeRoom,
                     rationale: format!(
-                        "Vitals low (HP {:.0}%, Mana {:.0}%) with no wisps -> consuming potion flask",
-                        ctx.health_ratio * 100.0,
-                        ctx.mana_ratio * 100.0
+                        "Vitals low (HP {}, Mana {}) with no wisps -> consuming potion flask",
+                        Self::format_vital_pct(observed_hp),
+                        Self::format_vital_pct(observed_mp)
                     ),
                 };
             }
-            if ctx.health_ratio < 0.15 || ctx.mana_ratio < 0.05 {
+            if observed_hp.is_some_and(|v| v < 0.15) || observed_mp.is_some_and(|v| v < 0.05) {
                 return DungeonInstanceDecision {
                     dungeon_name: ctx.dungeon_name.clone(),
                     floor_index: ctx.current_floor_index,
@@ -302,6 +325,20 @@ impl DungeonInstanceConductor {
         }
 
         // 9. Engage current floor encounter!
+        // Owner 2026-12-03 rule: unread vitals may roam, never engage.
+        if !both_vitals_read {
+            return DungeonInstanceDecision {
+                dungeon_name: ctx.dungeon_name.clone(),
+                floor_index: ctx.current_floor_index,
+                is_boss_room: effective_boss_room,
+                action: DungeonInstanceAction::AwaitVitalsEvidence,
+                rationale: format!(
+                    "Health or mana gauge is unread; holding encounter pull on floor {} of '{}'",
+                    ctx.current_floor_index + 1,
+                    ctx.dungeon_name
+                ),
+            };
+        }
         let target_name = ctx.boss_name.clone().unwrap_or_else(|| {
             format!("{} Floor {}", ctx.dungeon_name, ctx.current_floor_index + 1)
         });

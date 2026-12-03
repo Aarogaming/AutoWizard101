@@ -17,8 +17,8 @@ fn test_dungeon_conductor_harvests_wisps_swaps_boss_deck_and_protects_instance_p
         dungeon_name: "Mount Olympus".to_string(),
         current_floor_index: 1,
         total_expected_floors: 3,
-        health_ratio: 0.55,
-        mana_ratio: 0.80,
+        health_ratio: Some(0.55),
+        mana_ratio: Some(0.80),
         potions_available: 2,
         red_wisp_nearby: Some((120.0, -45.0, 0.0)),
         ..Default::default()
@@ -42,8 +42,8 @@ fn test_dungeon_conductor_harvests_wisps_swaps_boss_deck_and_protects_instance_p
         boss_school: Some(MagicSchool::Fire),
         wizard_school: MagicSchool::Fire,
         active_deck_tag: DeckProfileTag::MobAoE,
-        health_ratio: 0.95,
-        mana_ratio: 0.90,
+        health_ratio: Some(0.95),
+        mana_ratio: Some(0.90),
         ..Default::default()
     };
     let boss_dec = DungeonInstanceConductor::evaluate(&boss_ctx);
@@ -67,6 +67,59 @@ fn test_dungeon_conductor_harvests_wisps_swaps_boss_deck_and_protects_instance_p
             floor_index: 2,
             is_boss_room: true,
             target_name: "Apollo".to_string(),
+        }
+    );
+}
+
+#[test]
+fn test_dungeon_conductor_holds_encounter_pull_when_vitals_unread_but_allows_safe_actions() {
+    // Default struct & omitted JSON fields deserialize as None (never 1.0).
+    let default_ctx = DungeonInstanceContext::default();
+    assert_eq!(default_ctx.health_ratio, None);
+    assert_eq!(default_ctx.mana_ratio, None);
+    let parsed: DungeonInstanceContext =
+        serde_json::from_str(r#"{"dungeon_name":"Haunted Tower","total_expected_floors":2}"#)
+            .expect("json");
+    assert_eq!(parsed.health_ratio, None);
+    assert_eq!(parsed.mana_ratio, None);
+    assert_eq!(
+        DungeonInstanceConductor::evaluate(&parsed).action,
+        DungeonInstanceAction::AwaitVitalsEvidence
+    );
+
+    // Partial vitals (health read, mana unread) still holds encounter pull.
+    let partial = DungeonInstanceContext {
+        dungeon_name: "Haunted Tower".to_string(),
+        current_floor_index: 0,
+        total_expected_floors: 2,
+        health_ratio: Some(0.95),
+        mana_ratio: None,
+        ..Default::default()
+    };
+    assert_eq!(
+        DungeonInstanceConductor::evaluate(&partial).action,
+        DungeonInstanceAction::AwaitVitalsEvidence
+    );
+
+    // Safe non-engagement dungeon actions (cleared floor advance, puzzle) still proceed while unread.
+    let cleared = DungeonInstanceContext {
+        room_cleared: true,
+        ..partial.clone()
+    };
+    assert_eq!(
+        DungeonInstanceConductor::evaluate(&cleared).action,
+        DungeonInstanceAction::AdvanceToNextFloor {
+            next_floor_index: 1,
+        }
+    );
+    let puzzle = DungeonInstanceContext {
+        room_puzzle_prompt: Some("Light Brazier".to_string()),
+        ..partial
+    };
+    assert_eq!(
+        DungeonInstanceConductor::evaluate(&puzzle).action,
+        DungeonInstanceAction::SolveRoomPuzzle {
+            prompt: "Light Brazier".to_string(),
         }
     );
 }

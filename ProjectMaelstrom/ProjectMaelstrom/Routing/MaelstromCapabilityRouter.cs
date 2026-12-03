@@ -112,6 +112,7 @@ internal sealed class MaelstromCapabilityRegistry
 internal sealed class MaelstromCapabilityRouter
 {
     private readonly MaelstromDataHub _hub;
+    private readonly Func<long>? _utcTicks;
     private readonly object _streamSync = new();
     private readonly Dictionary<string, W101ObservationSubscriber> _streamSubscribers = new(StringComparer.OrdinalIgnoreCase);
     internal MaelstromDataHub Hub => _hub;
@@ -122,9 +123,11 @@ internal sealed class MaelstromCapabilityRouter
 
     internal MaelstromCapabilityRouter(
         MaelstromDataHub hub,
-        MaelstromDataHubObservationPump? observationPump = null)
+        MaelstromDataHubObservationPump? observationPump = null,
+        Func<long>? utcTicks = null)
     {
         _hub = hub ?? throw new ArgumentNullException(nameof(hub));
+        _utcTicks = utcTicks;
         Inspector = new MaelstromDataHubInspector(hub);
         ObservationPump = observationPump ?? new MaelstromDataHubObservationPump(hub);
         RegisterBuiltins();
@@ -230,7 +233,7 @@ internal sealed class MaelstromCapabilityRouter
 
         Registry.Register(
             new("progression.evaluate", "Progression", false, "Evaluate Tutorial-to-Endgame progression action via Rust ProgressionSupervisor FFI."),
-            (req, borrow, _, _) => Task.FromResult(RouteProgressionEvaluate(req, borrow)));
+            (req, borrow, nowTicks, _) => Task.FromResult(RouteProgressionEvaluate(req, borrow, nowTicks)));
 
         Registry.Register(
             new("inventory.plan-cleanup", "Inventory", false, "Plan gear upgrades, banking, Bazaar/quick-sell, and gold-cap sinks via Rust InventoryManager FFI."),
@@ -407,7 +410,7 @@ internal sealed class MaelstromCapabilityRouter
         if (!Registry.TryGet(request.Capability, out var descriptor, out var handler) || descriptor is null || handler is null)
             return new CapabilityOutcome(false, request.Capability, $"unknown-capability:{request.Capability}", borrow);
 
-        long nowTicks = DateTime.UtcNow.Ticks;
+        long nowTicks = _utcTicks?.Invoke() ?? DateTime.UtcNow.Ticks;
         if (descriptor.RequiresFreshBorrow && !borrow.CanAct(nowTicks, borrow.TransitionEpoch))
             return new CapabilityOutcome(false, request.Capability, "stale-or-loading-borrow", borrow);
         if (request.ExpectedTransitionEpoch is { } expected && !borrow.CanAct(nowTicks, expected))
@@ -1064,11 +1067,11 @@ internal sealed class MaelstromCapabilityRouter
         return new(ok, req.Capability, ok ? "built-deck-profile" : "deck-build-failed", borrow, planJson);
     }
 
-    private CapabilityOutcome RouteProgressionEvaluate(CapabilityRequest req, DataBorrow borrow)
+    private CapabilityOutcome RouteProgressionEvaluate(CapabilityRequest req, DataBorrow borrow, long nowTicks)
     {
         string payload = !string.IsNullOrWhiteSpace(req.CombatTurnRequestJson)
             ? req.CombatTurnRequestJson
-            : W101ProgressionConductorOperation.BuildProgressionRequestFromBorrow(borrow);
+            : W101ProgressionConductorOperation.BuildProgressionRequestFromBorrow(borrow, nowUtcTicks: nowTicks);
 
         string decisionJson = MaelstromRustBridge.EvaluateProgressionJson(payload);
         bool ok = !string.IsNullOrWhiteSpace(decisionJson) && !decisionJson.Contains("\"error\"", StringComparison.Ordinal);

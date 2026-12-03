@@ -83,7 +83,8 @@ internal sealed record W101ProgressionRuntime(
     Func<double> Clock,
     Func<int, CancellationToken, Task> Delay,
     MaelstromCapabilityRouter? Router = null,
-    MaelstromDataHub? Hub = null);
+    MaelstromDataHub? Hub = null,
+    Func<long>? UtcTicks = null);
 
 /// <summary>
 /// Session supervisory mode per <c>AGENTS.md</c>:
@@ -265,7 +266,10 @@ internal static partial class W101ProgressionConductorOperation
     /// Projects an immutable <see cref="DataBorrow"/> snapshot + session continuity state into
     /// the JSON request schema expected by Rust <c>ProgressionSupervisor::evaluate</c>.
     /// </summary>
-    internal static string BuildProgressionRequestFromBorrow(DataBorrow borrow, W101ProgressionSessionState? session = null)
+    internal static string BuildProgressionRequestFromBorrow(
+        DataBorrow borrow,
+        W101ProgressionSessionState? session = null,
+        long? nowUtcTicks = null)
     {
         session ??= HydrateSessionFromBorrow(borrow);
         var facts = borrow.LatestFacts?.Values;
@@ -274,11 +278,11 @@ internal static partial class W101ProgressionConductorOperation
         int currentGold = Math.Max(0, ReadIntFact(facts, "gold.current") ?? borrow.ResourcesDomain?.GoldCurrent ?? 0);
         int maxGold = Math.Max(50_000, session.MaxGold);
 
-        // After an owner change only the hub's owner-bound projection can supply vitals.
+        // Owner 2026-12-03 rule: never default unread or stale health/mana to full (1.0).
+        // After an owner change only the hub's owner-bound projection can supply vitals or potions.
         var vitalFacts = borrow.MissingOwnerVitals.HasValue ? null : facts;
         var missing = borrow.MissingOwnerVitals.GetValueOrDefault();
-        double healthRatio = MaelstromDataHub.ReadVitalRatio(vitalFacts, "health") ?? borrow.ResourcesDomain?.HealthRatio ?? 1.0;
-        double manaRatio = MaelstromDataHub.ReadVitalRatio(vitalFacts, "mana") ?? borrow.ResourcesDomain?.ManaRatio ?? 1.0;
+        var (healthRatio, manaRatio) = MaelstromDataHub.ReadRecentObservedVitals(borrow, nowUtcTicks ?? DateTime.UtcNow.Ticks);
         int potions = Math.Max(0, MaelstromDataHub.ReadUsablePotions(vitalFacts) ?? borrow.ResourcesDomain?.Potions ?? 0);
 
         int backpackMax = Math.Max(1, ReadIntFact(facts, "inventory.capacity") ?? borrow.ResourcesDomain?.BackpackMax ?? 80);
@@ -322,8 +326,8 @@ internal static partial class W101ProgressionConductorOperation
             in_combat = inCombat,
             in_dungeon_instance = inDungeon,
             is_safe_from_mobs = isSafeZone && !inCombat,
-            health_ratio = Math.Clamp(healthRatio, 0.0, 1.0),
-            mana_ratio = Math.Clamp(manaRatio, 0.0, 1.0),
+            health_ratio = healthRatio,
+            mana_ratio = manaRatio,
             potions_available = potions,
             awaiting_owner_vitals = (missing & (MissingWizardVitals.Health | MissingWizardVitals.Mana)) != 0,
             awaiting_owner_potions = (missing & MissingWizardVitals.Potions) != 0,
@@ -851,7 +855,8 @@ internal static partial class W101ProgressionConductorOperation
                     }
                 }
 
-                string reqJson = BuildProgressionRequestFromBorrow(borrow, session);
+                long evalNowTicks = runtime.UtcTicks?.Invoke() ?? DateTime.UtcNow.Ticks;
+                string reqJson = BuildProgressionRequestFromBorrow(borrow, session, evalNowTicks);
                 string decisionJson;
                 if (runtime.Router is not null)
                 {
@@ -1074,7 +1079,8 @@ internal static partial class W101ProgressionConductorOperation
         DataBorrow borrow,
         W101ProgressionDecisionView decision,
         W101ProgressionSessionState? session = null,
-        W101NavigationPose? poseOverride = null)
+        W101NavigationPose? poseOverride = null,
+        long? nowUtcTicks = null)
     {
         session ??= HydrateSessionFromBorrow(borrow);
         var facts = borrow.LatestFacts?.Values;
@@ -1092,15 +1098,15 @@ internal static partial class W101ProgressionConductorOperation
         double currentYaw = poseOverride?.YawRad ?? ReadDoubleFact(facts, "player.yaw") ?? 0.0;
         ulong epoch = (ulong)Math.Max(1L, poseOverride?.TransitionEpoch ?? borrow.TransitionEpoch);
 
-        bool scoped = borrow.MissingOwnerVitals.HasValue;
-        double healthRatio = (scoped ? borrow.ResourcesDomain?.HealthRatio : MaelstromDataHub.ReadVitalRatio(facts, "health")) ?? 1.0;
-        double manaRatio = (scoped ? borrow.ResourcesDomain?.ManaRatio : MaelstromDataHub.ReadVitalRatio(facts, "mana")) ?? 1.0;
-        bool vitalsKnown = (borrow.MissingOwnerVitals.GetValueOrDefault() & (MissingWizardVitals.Health | MissingWizardVitals.Mana)) == 0;
-        bool vitalsSafe = vitalsKnown && healthRatio >= 0.35 && manaRatio >= 0.15;
+        long now = nowUtcTicks ?? DateTime.UtcNow.Ticks;
+        var (healthRatio, manaRatio) = MaelstromDataHub.ReadRecentObservedVitals(borrow, now);
+        bool vitalsKnown = (borrow.MissingOwnerVitals.GetValueOrDefault() & (MissingWizardVitals.Health | MissingWizardVitals.Mana)) == 0
+            && healthRatio.HasValue && manaRatio.HasValue;
+        bool vitalsSafe = vitalsKnown && healthRatio!.Value >= 0.35 && manaRatio!.Value >= 0.15;
 
         bool commonsReady = ReadBoolFact(facts, "teleport.commons_ready") ?? true;
         bool homeReady = ReadBoolFact(facts, "teleport.home_ready") ?? true;
-        bool freshGuide = W101QuestGuidanceFacts.Fresh(borrow, DateTime.UtcNow.Ticks);
+        bool freshGuide = W101QuestGuidanceFacts.Fresh(borrow, now);
         double? arrowHeading = freshGuide && ReadBoolFact(facts, "quest.guide_arrow_active") == true
             ? ReadDoubleFact(facts, "quest.guide_arrow_heading")
             : null;
@@ -1139,7 +1145,7 @@ internal static partial class W101ProgressionConductorOperation
             active_bookmark = bookmarkObj,
             seek_combat_mobs = seekCombatMobs,
             vitals_safe = vitalsSafe,
-            mana_ratio = Math.Clamp(manaRatio, 0.0, 1.0),
+            mana_ratio = Math.Clamp(manaRatio ?? 0.0, 0.0, 1.0),
             commons_teleport_ready = commonsReady,
             home_teleport_ready = homeReady,
             quest_arrow_active = arrowActive,

@@ -17,6 +17,8 @@ public sealed class W101CombatExitOrderingTests
     {
         var values = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(fields)!;
         values["quest.objective"] = JsonSerializer.SerializeToElement(Quest);
+        values.TryAdd("health_ratio", JsonSerializer.SerializeToElement(1.0));
+        values.TryAdd("mana_ratio", JsonSerializer.SerializeToElement(1.0));
         return hub.PublishFacts(new JobFacts("wizard101", target, stamp, values, "offline"));
     }
 

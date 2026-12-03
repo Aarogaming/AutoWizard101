@@ -1830,6 +1830,51 @@ internal sealed class MaelstromDataHub : IDisposable
         return list.ToArray();
     }
 
+    /// <summary>
+    /// Owner 2026-12-03 rule: a briefly lost gauge reading may carry for at most 5 seconds before
+    /// being treated as unread. Matches <c>VITALS_CARRY_MS</c> in Rust <c>autonomous_game_engine.rs</c>.
+    /// </summary>
+    internal const int VitalsCarryMs = 5000;
+
+    /// <summary>
+    /// Returns recently observed health and mana ratios in <c>[0, 1]</c>, or <c>null</c> for any
+    /// gauge that is unread, expired past <paramref name="carryMs"/>, non-finite, or invalidated by
+    /// a wizard/target owner switch. Never defaults unread vitals to full (<c>1.0</c>).
+    /// </summary>
+    internal static (double? HealthRatio, double? ManaRatio) ReadRecentObservedVitals(
+        DataBorrow borrow,
+        long nowUtcTicks,
+        int carryMs = VitalsCarryMs)
+    {
+        long windowTicks = TimeSpan.FromMilliseconds(Math.Max(0, carryMs)).Ticks;
+        bool Recent(long ticks) => ticks > 0 && Math.Abs(nowUtcTicks - ticks) <= windowTicks;
+
+        var missing = borrow.MissingOwnerVitals.GetValueOrDefault();
+        bool healthMissingForOwner = (missing & MissingWizardVitals.Health) != 0;
+        bool manaMissingForOwner = (missing & MissingWizardVitals.Mana) != 0;
+        // After an owner switch, raw LatestFacts may belong to an unverified or former owner;
+        // only the hub's owner-bound ObservedVitals projection may supply vitals.
+        bool ownerScoped = borrow.MissingOwnerVitals.HasValue;
+
+        var observed = borrow.ResourcesDomain?.ObservedVitals;
+        var recentFacts = !ownerScoped && borrow.LatestFacts is { } latest && Recent(latest.ObservedUtc.Ticks)
+            ? latest.Values
+            : null;
+
+        double? rawHp = healthMissingForOwner
+            ? null
+            : (Recent(observed?.HealthObservedUtcTicks ?? 0) ? observed!.HealthRatio : null)
+                ?? ReadVitalRatio(recentFacts, "health");
+        double? rawMana = manaMissingForOwner
+            ? null
+            : (Recent(observed?.ManaObservedUtcTicks ?? 0) ? observed!.ManaRatio : null)
+                ?? ReadVitalRatio(recentFacts, "mana");
+
+        double? hp = rawHp is { } h && double.IsFinite(h) ? Math.Clamp(h, 0.0, 1.0) : null;
+        double? mp = rawMana is { } m && double.IsFinite(m) ? Math.Clamp(m, 0.0, 1.0) : null;
+        return (hp, mp);
+    }
+
     /// <summary>Prefer a current/maximum pair, then an explicit fraction, then percentage points.</summary>
     internal static double? ReadVitalRatio(IReadOnlyDictionary<string, JsonElement>? values, string resource)
     {
@@ -1838,7 +1883,7 @@ internal sealed class MaelstromDataHub : IDisposable
         if (ReadDoubleFact(values, resource, true) is { } current &&
             ReadDoubleFact(values, resource + ".max", true) is > 0.0 and var maximum)
             return Math.Clamp(current / maximum, 0.0, 1.0);
-        if (ReadDoubleFact(values, resource + "_ratio", true) is { } fraction)
+        if ((ReadDoubleFact(values, resource + "_ratio", true) ?? ReadDoubleFact(values, "vital." + resource + "_ratio", true)) is { } fraction)
             return Math.Clamp(fraction, 0.0, 1.0);
         return ReadDoubleFact(values, resource + ".percent", true) is { } percent ? Math.Clamp(percent / 100.0, 0.0, 1.0) : null;
     }

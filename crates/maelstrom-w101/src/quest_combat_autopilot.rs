@@ -494,7 +494,6 @@ impl AutopilotOrchestrator {
                         .iter()
                         .any(|bp| bp.boss_name.eq_ignore_ascii_case(name))
                 });
-            let (d_hp, d_mp) = vitals.unwrap_or((1.0, 1.0));
             let dctx = DungeonInstanceContext {
                 dungeon_name: s
                     .dungeon_name
@@ -507,8 +506,8 @@ impl AutopilotOrchestrator {
                 boss_school: s.target_enemy_school,
                 wizard_school: s.wizard_school,
                 active_deck_tag: s.active_deck_tag,
-                health_ratio: d_hp,
-                mana_ratio: d_mp,
+                health_ratio: s.health_ratio,
+                mana_ratio: s.mana_ratio,
                 potions_available: s.potions_available,
                 room_cleared: s.current_dungeon_floor_cleared,
                 red_wisp_nearby: s
@@ -521,7 +520,7 @@ impl AutopilotOrchestrator {
             };
             let decision = DungeonInstanceConductor::evaluate(&dctx);
             match decision.action {
-                DungeonInstanceAction::DrinkPotionBeforeRoom if vitals.is_some() => {
+                DungeonInstanceAction::DrinkPotionBeforeRoom => {
                     return AutopilotDecision {
                         crown_blocked: false,
                         engagement_held: false,
@@ -532,7 +531,17 @@ impl AutopilotOrchestrator {
                         rationale: decision.rationale,
                     };
                 }
-                DungeonInstanceAction::DrinkPotionBeforeRoom => {}
+                DungeonInstanceAction::AwaitVitalsEvidence => {
+                    return AutopilotDecision {
+                        crown_blocked: false,
+                        engagement_held: true,
+                        resolved_quest,
+                        action: AutopilotTickAction::WaitForTransition {
+                            reason: "vitals-unreadable-engagement-hold".to_string(),
+                        },
+                        rationale: decision.rationale,
+                    };
+                }
                 DungeonInstanceAction::SwapDungeonDeck { to, .. } => {
                     return AutopilotDecision {
                         crown_blocked: false,
@@ -857,7 +866,6 @@ impl AutopilotOrchestrator {
         let _ = topology.zones.len();
 
         // 10. ProgressionSupervisor arbitration (Inventory/Gold overflow, Deck swap, Milestones, Quest Nav/Pull)
-        let (sup_hp, sup_mp) = vitals.unwrap_or((1.0, 1.0));
         let sup_ctx = ProgressionContext {
             level: s.wizard_level,
             school: s.wizard_school,
@@ -865,8 +873,8 @@ impl AutopilotOrchestrator {
             in_combat: s.in_combat,
             in_dungeon_instance: s.in_dungeon_instance,
             is_safe_from_mobs: s.is_safe_from_mobs,
-            health_ratio: sup_hp,
-            mana_ratio: sup_mp,
+            health_ratio: s.health_ratio,
+            mana_ratio: s.mana_ratio,
             potions_available: s.potions_available,
             backpack_used: s.backpack_used,
             backpack_max: s.backpack_max.max(1),
@@ -885,6 +893,15 @@ impl AutopilotOrchestrator {
         let sup = ProgressionSupervisor::default();
         let sup_dec = sup.evaluate(&sup_ctx);
         match sup_dec.action {
+            ProgressionAction::AwaitResourceEvidence => AutopilotDecision {
+                crown_blocked: false,
+                engagement_held: true,
+                resolved_quest,
+                action: AutopilotTickAction::WaitForTransition {
+                    reason: "vitals-unreadable-engagement-hold".to_string(),
+                },
+                rationale: sup_dec.rationale,
+            },
             ProgressionAction::DivertToInventoryCleanup { .. } => AutopilotDecision {
                 crown_blocked: false,
                 engagement_held: false,

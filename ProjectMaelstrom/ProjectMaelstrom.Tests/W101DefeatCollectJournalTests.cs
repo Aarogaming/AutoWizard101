@@ -18,6 +18,8 @@ public sealed class W101DefeatCollectJournalTests
         var observation = JsonSerializer.SerializeToElement(new { stableQuestContext = new { objectiveText = objective } });
         var values = W101RecordedFacts.Read(observation).ToDictionary();
         if (suppliedZone is not null) values["quest.area"] = JsonSerializer.SerializeToElement(suppliedZone);
+        values["health_ratio"] = JsonSerializer.SerializeToElement(1.0);
+        values["mana_ratio"] = JsonSerializer.SerializeToElement(1.0);
         var now = DateTime.UtcNow;
         var facts = new JobFacts("wizard101", "archive", now, values, "offline");
         var borrow = new DataBorrow(1, 1, now.Ticks, 2000, false, true, "Bastion", [], null, facts);

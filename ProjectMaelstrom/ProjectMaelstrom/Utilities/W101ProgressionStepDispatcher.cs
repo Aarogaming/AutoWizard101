@@ -73,7 +73,8 @@ internal static class W101ProgressionStepDispatcher
             (ctx, decision, session, token) => ExecuteStepAsync(ctx, decision, session, bindings, token),
             bindings.Clock,
             bindings.Delay,
-            bindings.Router);
+            bindings.Router,
+            UtcTicks: bindings.UtcTicks);
     }
 
     internal static async Task<OperationOutcome> ExecuteStepAsync(
@@ -496,9 +497,10 @@ internal static class W101ProgressionStepDispatcher
         CancellationToken token)
     {
         var facts = borrow.LatestFacts?.Values;
-        double hpRatio = ReadFactRatio(borrow, "health", "health.max", 1.0);
-        double manaRatio = ReadFactRatio(borrow, "mana", "mana.max", 1.0);
-        int potions = MaelstromDataHub.ReadUsablePotions(facts) ?? borrow.ResourcesDomain?.Potions ?? 0;
+        long nowTicks = bindings.UtcTicks?.Invoke() ?? DateTime.UtcNow.Ticks;
+        var (hpRatio, manaRatio) = MaelstromDataHub.ReadRecentObservedVitals(borrow, nowTicks);
+        var vitalFacts = borrow.MissingOwnerVitals.HasValue ? null : facts;
+        int potions = Math.Max(0, MaelstromDataHub.ReadUsablePotions(vitalFacts) ?? borrow.ResourcesDomain?.Potions ?? 0);
         bool inCombat = borrow.InCombat;
         bool dialogue = ReadFactBool(borrow, "dialogue") ?? false;
         string? puzzlePrompt = ReadFactString(facts, "dungeon.puzzle_prompt");
@@ -653,6 +655,9 @@ internal static class W101ProgressionStepDispatcher
                     return OperationOutcome.Completed($"engaged-dungeon-floor:{targetName}");
                 }
 
+            case "AwaitVitalsEvidence":
+                return new OperationOutcome(OperationState.Interrupted, "dungeon-awaiting-vitals-evidence", []);
+
             case "ExitCompletedDungeon":
             case "EmergencyExitDungeon":
                 {
@@ -804,14 +809,6 @@ internal static class W101ProgressionStepDispatcher
         facts is not null && facts.TryGetValue(key, out var el) && el.ValueKind == JsonValueKind.String
             ? el.GetString()
             : null;
-
-    private static double ReadFactRatio(DataBorrow borrow, string curKey, string maxKey, double fallback)
-    {
-        var f = borrow.LatestFacts?.Values;
-        if (ReadFactDouble(f, curKey) is { } cur && ReadFactDouble(f, maxKey) is > 0 and var max)
-            return Math.Clamp(cur / max, 0.0, 1.0);
-        return fallback;
-    }
 
     private static double[]? ReadWispCoords(IReadOnlyDictionary<string, JsonElement>? facts, string key)
     {
