@@ -1474,8 +1474,20 @@ fn project_bundle_to_recording_manifest(
     let before_ms = before.observed_utc_ticks / 10_000;
     let after_ms = after.observed_utc_ticks / 10_000;
 
+    // A cast that names a different duel or round than `before` must not become scorer truth.
+    let cast = &bundle["cast"];
+    if cast.get("maelstromCast").is_some()
+        && (cast.get("duelId").and_then(Value::as_str) != Some(duel_id)
+            || cast.get("round").and_then(Value::as_u64) != Some(u64::from(before_round)))
+    {
+        return Err("Bundle cast does not match the before frame's duel and round".into());
+    }
+
     // Extract out-of-band scorer truth from `cast` when present (strictly stripped on import).
-    let scorer_truth = bundle["cast"]
+    // `observed_outcome` is "ongoing" at a 1-turn horizon because `after` is checked above to be
+    // the same duel one round later. Recorded legal candidates carry no target, so a filmed
+    // target can never be matched by a receipt yet.
+    let scorer_truth = cast
         .get("maelstromCast")
         .and_then(|c| c.as_object())
         .and_then(|cast_obj| {
@@ -2076,6 +2088,7 @@ mod tests {
         assert_eq!(manifest.frames.len(), 3);
         assert_eq!(manifest.frames[1].clock.gap_ms, 1500);
         assert_eq!(manifest.frames[2].clock.gap_ms, 1500);
+        assert!(manifest.frames[0].scorer_truth.is_some());
 
         let mut hashes = BTreeMap::new();
         hashes.insert(
@@ -2099,5 +2112,14 @@ mod tests {
         let mut bad_duel = bundle.clone();
         bad_duel["after"]["CombatContext"]["DuelCandidates"]["DuelId"] = json!("other-duel");
         assert!(project_bundle_to_recording_manifest(&bad_duel, &raw, "bad.json").is_err());
+
+        // Negative: a cast from another duel or round cannot become scorer truth.
+        for (key, value) in [("duelId", json!("other-duel")), ("round", json!(2))] {
+            let mut bad_cast = bundle.clone();
+            bad_cast["cast"][key] = value;
+            let err = project_bundle_to_recording_manifest(&bad_cast, &raw, "bad.json")
+                .expect_err("mismatched cast must fail");
+            assert!(err.to_string().contains("cast does not match"), "{err}");
+        }
     }
 }
