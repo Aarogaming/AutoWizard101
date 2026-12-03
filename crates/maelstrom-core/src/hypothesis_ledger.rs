@@ -188,12 +188,16 @@ impl HypothesisLedger {
         Self::default()
     }
 
+    /// Builds a ledger from existing entries. Every entry must pass `check_invariants`, so a
+    /// hand-constructed or serde-deserialized [`Hypothesis`] cannot enter with an unearned status.
+    /// (The Python constructor checks only duplicates and the size limit; this is stricter.)
     pub fn from_hypotheses<I>(hypotheses: I) -> Result<Self, LedgerError>
     where
         I: IntoIterator<Item = Hypothesis>,
     {
         let mut items = BTreeMap::new();
         for item in hypotheses {
+            check_invariants(&item)?;
             if items.contains_key(&item.id) {
                 return Err(LedgerError(format!("duplicate hypothesis id {}", item.id)));
             }
@@ -500,8 +504,9 @@ impl HypothesisLedger {
             serde_json::Value::Array(hypotheses),
         );
         root.insert("version".to_string(), serde_json::json!(LEDGER_VERSION));
-        let mut rendered = serde_json::to_string_pretty(&serde_json::Value::Object(root))
+        let pretty = serde_json::to_string_pretty(&serde_json::Value::Object(root))
             .map_err(|e| LedgerError(format!("serialize ledger: {e}")))?;
+        let mut rendered = escape_non_ascii(&pretty);
         rendered.push('\n');
         Ok(rendered)
     }
@@ -533,6 +538,57 @@ impl HypothesisLedger {
         }
         Self::from_hypotheses(parsed)
     }
+}
+
+/// Rejects an entry whose ID does not match its content, or whose status lacks what the
+/// transition rules require to reach it.
+fn check_invariants(item: &Hypothesis) -> Result<(), LedgerError> {
+    let refuse = |message: &str| Err(LedgerError(message.to_string()));
+    if item.id != hypothesis_id(&item.build_hash, item.kind, &item.subject) {
+        return Err(LedgerError(format!(
+            "hypothesis id {} does not match its content",
+            item.id
+        )));
+    }
+    if item
+        .falsification_attempts
+        .iter()
+        .any(|a| a.would_disprove.trim().is_empty() || a.result.trim().is_empty())
+    {
+        return refuse("falsification_attempts must be a list of {would_disprove, result}");
+    }
+    match item.status {
+        HypothesisStatus::Holds
+            if item.falsification_attempts.is_empty() || item.evidence.is_empty() =>
+        {
+            refuse("a holds hypothesis needs a falsification attempt and evidence")
+        }
+        HypothesisStatus::Broken if item.evidence.is_empty() => {
+            refuse("a broken hypothesis needs evidence")
+        }
+        HypothesisStatus::Investigating if item.permission.trim().is_empty() => {
+            refuse("an investigating hypothesis needs a recorded permission")
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Python's `json.dumps` default (`ensure_ascii`) writes everything outside `' '..='~'` as
+/// UTF-16 `\uXXXX` escapes. `serde_json` already escapes C0 controls the same way, so only DEL
+/// and non-ASCII are left; in rendered JSON those occur only inside strings.
+fn escape_non_ascii(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if c < '\u{7f}' {
+            out.push(c);
+        } else {
+            let mut units = [0u16; 2];
+            for unit in c.encode_utf16(&mut units) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        }
+    }
+    out
 }
 
 fn require_string(
@@ -580,13 +636,6 @@ fn parse_hypothesis_value(value: &serde_json::Value) -> Result<Hypothesis, Ledge
 
     let status = HypothesisStatus::parse(&status_raw)?;
     let kind = HypothesisKind::parse(&kind_raw)?;
-    let expected_id = hypothesis_id(&build_hash, kind, &subject);
-    if id != expected_id {
-        return Err(LedgerError(format!(
-            "hypothesis id {id} does not match its content"
-        )));
-    }
-
     let Some(attempts_arr) = obj.get("falsification_attempts").and_then(|v| v.as_array()) else {
         return Err(LedgerError(
             "falsification_attempts must be a list of {would_disprove, result}".to_string(),
@@ -614,11 +663,6 @@ fn parse_hypothesis_value(value: &serde_json::Value) -> Result<Hypothesis, Ledge
                 "falsification_attempts must be a list of {would_disprove, result}".to_string(),
             ));
         };
-        if would_disprove.trim().is_empty() || result.trim().is_empty() {
-            return Err(LedgerError(
-                "falsification_attempts must be a list of {would_disprove, result}".to_string(),
-            ));
-        }
         attempts.push(FalsificationAttempt {
             would_disprove: would_disprove.to_string(),
             result: result.to_string(),
@@ -627,23 +671,6 @@ fn parse_hypothesis_value(value: &serde_json::Value) -> Result<Hypothesis, Ledge
 
     let evidence = require_string_list(obj, "evidence")?;
     let history = require_string_list(obj, "history")?;
-
-    // Reject hand-edited files claiming statuses that violate transition invariants.
-    if status == HypothesisStatus::Holds && (attempts.is_empty() || evidence.is_empty()) {
-        return Err(LedgerError(
-            "a holds hypothesis needs a falsification attempt and evidence".to_string(),
-        ));
-    }
-    if status == HypothesisStatus::Broken && evidence.is_empty() {
-        return Err(LedgerError(
-            "a broken hypothesis needs evidence".to_string(),
-        ));
-    }
-    if status == HypothesisStatus::Investigating && permission.trim().is_empty() {
-        return Err(LedgerError(
-            "an investigating hypothesis needs a recorded permission".to_string(),
-        ));
-    }
 
     Ok(Hypothesis {
         id,
@@ -768,6 +795,15 @@ mod tests {
         // Tamper status directly to "holds" without falsification attempt -> rejected.
         let tampered_holds = raw.replace("\"status\": \"open\"", "\"status\": \"holds\"");
         assert!(HypothesisLedger::from_json(&tampered_holds).is_err());
+
+        // The in-memory constructor refuses the same states as the parser.
+        let mut unearned = created[0].clone();
+        unearned.status = HypothesisStatus::Holds;
+        assert!(HypothesisLedger::from_hypotheses([unearned]).is_err());
+        let mut renamed = created[0].clone();
+        renamed.subject.push('x');
+        assert!(HypothesisLedger::from_hypotheses([renamed]).is_err());
+        assert!(HypothesisLedger::from_hypotheses([created[0].clone()]).is_ok());
 
         // Tamper ID -> rejected.
         let tampered_id = raw.replace(&created[0].id, "000000000000");

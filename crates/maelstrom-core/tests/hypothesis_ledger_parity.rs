@@ -4,7 +4,7 @@
 //!
 //! Runs the exact same sequence of diff findings, adversarial transitions, reopenings,
 //! promotion-blocker queries, and tampered-JSON rejections through both implementations and
-//! asserts bit-for-bit JSON and blocker parity.
+//! asserts identical JSON text and blocker parity.
 
 use std::path::Path;
 use std::process::Command;
@@ -46,7 +46,8 @@ fn rust_hypothesis_ledger_matches_python_oracle_lifecycle_and_rejections() {
             classification: "added".to_string(),
             class_name: "CombatHand".to_string(),
             method_name: "ReadPipCount".to_string(),
-            detail: "new method in candidate build".to_string(),
+            detail: "new method in candidate build \u{e9} \u{2014} \u{1f600} \u{7f} \u{1b}"
+                .to_string(),
         },
     ];
 
@@ -138,7 +139,7 @@ findings = [
     DiffFinding("matched", "Duel", "GetRound", "0x1000", "0x1000", "identical body"),
     DiffFinding("candidate", "Duel", "ReadCombatants", "0x2000", "0x2010", "body hash differed (+8 stride)"),
     DiffFinding("removed", "Window", "LegacyRead", "0x3000", None, "not found in candidate decompile"),
-    DiffFinding("added", "CombatHand", "ReadPipCount", None, "0x4000", "new method in candidate build"),
+    DiffFinding("added", "CombatHand", "ReadPipCount", None, "0x4000", "new method in candidate build é — \U0001f600 \x7f \x1b"),
 ]
 
 ledger = hl.Ledger()
@@ -200,6 +201,7 @@ print(json.dumps(out))
     assert_eq!(empty_blockers_rust, py_empty);
     assert_eq!(rust_blockers, py_blockers);
     assert_eq!(&rust_json_val, py_ledger_val);
+    assert_eq!(rust_json_str, py_raw_json);
 
     // Rust must also parse the Python-emitted JSON identically.
     let parsed_from_py = HypothesisLedger::from_json(py_raw_json).expect("rust parses py json");
