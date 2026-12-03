@@ -505,6 +505,73 @@ impl DialogueStateMachine {
         }
     }
 
+    /// Handles an incoming dialogue page using a caller-supplied [`crate::quest_intent::VerifiedQuestAllowlist`]
+    /// so quest acceptance is gated by real verified allowlist policy rather than an unconditional Accept.
+    pub fn on_dialogue_page_with_allowlist(
+        &mut self,
+        text: impl Into<String>,
+        is_final: bool,
+        is_reward: bool,
+        quest_title: &str,
+        is_mainline: Option<bool>,
+        initial_objective: Option<&str>,
+        allowlist: &crate::quest_intent::VerifiedQuestAllowlist,
+    ) -> Option<&'static str> {
+        if !is_final || is_reward {
+            return self.on_dialogue_page(text, is_final, is_reward, quest_title);
+        }
+        if let DialogueState::PagingDialogue {
+            ref mut page_index,
+            ref mut dialogue_text,
+        } = self.state
+        {
+            if *page_index >= 25 {
+                self.state = DialogueState::StuckBackoff {
+                    failed_attempts: *page_index,
+                    cooldown_ms: 3000,
+                };
+                return Some("PROPOSAL:Dialogue:Dismiss");
+            }
+            *dialogue_text = text.into();
+            self.state = DialogueState::QuestOffer {
+                quest_title: quest_title.to_string(),
+            };
+            match allowlist.evaluate_offer(quest_title, is_mainline, initial_objective) {
+                crate::quest_intent::QuestOfferDecision::Accept => Some("PROPOSAL:Dialogue:Accept"),
+                crate::quest_intent::QuestOfferDecision::Decline { .. } => {
+                    Some("PROPOSAL:Dialogue:Decline")
+                }
+                crate::quest_intent::QuestOfferDecision::WithholdUnknown { .. } => {
+                    Some("PROPOSAL:Dialogue:Dismiss")
+                }
+            }
+        } else {
+            None
+        }
+    }
+
+    /// Pure-state timed backoff expiry check (no ambient clock): transitions `StuckBackoff`
+    /// back to `Idle` only once `now_ms >= entered_ms + cooldown_ms`, remaining in backoff
+    /// fail-closed on non-monotonic timestamps (`now_ms < entered_ms`).
+    pub fn try_clear_backoff(&mut self, entered_ms: u64, now_ms: u64) -> bool {
+        if let DialogueState::StuckBackoff {
+            failed_attempts,
+            cooldown_ms,
+        } = self.state
+        {
+            let timer = crate::quest_intent::TimedStuckBackoff::enter(
+                entered_ms,
+                cooldown_ms,
+                failed_attempts,
+            );
+            if timer.is_expired(now_ms) {
+                self.finish_interaction();
+                return true;
+            }
+        }
+        false
+    }
+
     /// Completes turn-in or acceptance, returning to Idle state.
     pub fn finish_interaction(&mut self) {
         self.state = DialogueState::Idle;
@@ -832,5 +899,52 @@ mod tests {
         assert_eq!(wallaru_enter.archetype, QuestArchetype::BossSigilInstance);
         assert_eq!(wallaru_enter.target_entity_or_landmark, "Nightmare");
         assert_eq!(wallaru_enter.target_zone, "The Dreaming");
+    }
+
+    #[test]
+    fn test_dialogue_allowlist_policy_and_timed_backoff_clear() {
+        let allowlist =
+            crate::quest_intent::VerifiedQuestAllowlist::mainline_and_titles(["Prospector Zeke"]);
+        let mut dsm = DialogueStateMachine::new(QuestAcceptPolicy::AcceptMainlineOnly);
+        dsm.on_prompt_detected("Press X to Talk");
+        assert_eq!(dsm.dispatch_interact(), Some("PROPOSAL:Interact:X"));
+
+        // Unlisted side quest is declined rather than unconditionally accepted.
+        let declined = dsm.on_dialogue_page_with_allowlist(
+            "Will you help?",
+            true,
+            false,
+            "Random Side Quest",
+            Some(false),
+            Some("Talk To Penny in Olde Town"),
+            &allowlist,
+        );
+        assert_eq!(declined, Some("PROPOSAL:Dialogue:Decline"));
+
+        // Allowlisted quest is accepted cleanly.
+        dsm.finish_interaction();
+        dsm.on_prompt_detected("Press X to Talk");
+        let _ = dsm.dispatch_interact();
+        let accepted = dsm.on_dialogue_page_with_allowlist(
+            "Find the Smiths!",
+            true,
+            false,
+            "Prospector Zeke",
+            Some(false),
+            Some("Find Smith in Wizard City (0 of 10)"),
+            &allowlist,
+        );
+        assert_eq!(accepted, Some("PROPOSAL:Dialogue:Accept"));
+
+        // Pure-state timed backoff holds until cooldown_ms elapses and clears cleanly after.
+        dsm.finish_interaction();
+        assert!(!dsm.on_interact_failed());
+        assert!(!dsm.on_interact_failed());
+        assert!(dsm.on_interact_failed());
+        assert!(matches!(dsm.state, DialogueState::StuckBackoff { .. }));
+        assert!(!dsm.try_clear_backoff(1_000, 999));
+        assert!(!dsm.try_clear_backoff(1_000, 3_499));
+        assert!(dsm.try_clear_backoff(1_000, 3_500));
+        assert_eq!(dsm.state, DialogueState::Idle);
     }
 }

@@ -55,6 +55,7 @@ pub mod player_mimicry_card_synthesizer;
 pub mod progression_supervisor;
 pub mod quest_combat_autopilot;
 pub mod quest_domain;
+pub mod quest_intent;
 pub mod quest_interpreter;
 pub mod quest_objective_executor;
 #[path = "../../../MaelstromNavigation/rust/w101_quest_route_synthesizer.rs"]
