@@ -174,8 +174,11 @@ Found while tracing the data service; read from source, no test run.
 - Proposed: ignore resident vitals that lag the newest context observation by more than 5 s.
 
 Status: fixed with E-011. The fetch-quest executor test now ends with a later frame carrying no gauges
-and expects both the planner and the executor to treat the vitals as lost. Limit: with no newer frame at
-all, the lag stays zero; nothing compares the reading against a wall clock.
+and expects both the planner and the executor to treat the vitals as lost. Gemini's `afd78691` then
+closed the no-newer-frame case: the resident hosts (`--serve-pipe`, `--serve-pipe-once`, `--run-host`)
+inject a monotonic clock and a reading expires 5 s after it was received. Offline tests only. Limit:
+when providers are merged, a field kept from a sibling slot (at most 2 s older) shares the newer
+reading's stamp.
 
 ## E-011 — `--with-ll-hooks` never fed the host's latches
 
