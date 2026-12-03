@@ -20,6 +20,8 @@ use maelstrom_platform::operation_scheduler::DurableOperationScheduler;
 
 const CHILD_DIR_ENV: &str = "MAELSTROM_P17_CHILD_DIR";
 const CHILD_LEASE_ENV: &str = "MAELSTROM_P17_ACQUIRE_LEASE";
+const CHILD_REQ_ID_ENV: &str = "MAELSTROM_P17_REQUEST_ID";
+const CHILD_EFFECT_FILE_ENV: &str = "MAELSTROM_P17_EFFECT_FILE";
 const READY_MARKER: &str = "MAELSTROM_P17_IN_OPERATION";
 
 /// Child helper entrypoint invoked by the parent tests via `current_exe()`.
@@ -30,6 +32,13 @@ fn child_hold_running_operation() {
         return;
     };
     let acquire_lease = std::env::var(CHILD_LEASE_ENV).as_deref() == Ok("1");
+    let request_id = std::env::var(CHILD_REQ_ID_ENV)
+        .ok()
+        .filter(|s| !s.is_empty());
+    let effect_file = std::env::var(CHILD_EFFECT_FILE_ENV)
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
     let data_root = PathBuf::from(dir_str);
 
     let _lease = if acquire_lease {
@@ -40,25 +49,55 @@ fn child_hold_running_operation() {
 
     let mut sched = DurableOperationScheduler::open(&data_root, 1_000).expect("child open sched");
     let cancel = Arc::new(AtomicBool::new(false));
-    let _ = sched.run_sequential("step-1", "deck.step", &cancel, 1_001, |_| {
-        println!("{READY_MARKER}");
-        let _ = std::io::stdout().flush();
-        // Bounded fallback wait so an orphaned child can never linger if the parent aborts.
-        std::thread::sleep(Duration::from_secs(15));
-        Ok("unexpected-normal-exit".into())
-    });
+    let _ = sched.run_sequential_with_request_id(
+        "step-1",
+        request_id.as_deref(),
+        "deck.step",
+        &cancel,
+        1_001,
+        |_| {
+            if let Some(ref path) = effect_file {
+                let mut f = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .expect("open effect file");
+                writeln!(f, "delivered-effect").expect("write effect");
+                f.sync_all().expect("sync effect");
+            }
+            println!("{READY_MARKER}");
+            let _ = std::io::stdout().flush();
+            // Bounded fallback wait so an orphaned child can never linger if the parent aborts.
+            std::thread::sleep(Duration::from_secs(15));
+            Ok("unexpected-normal-exit".into())
+        },
+    );
 }
 
-fn spawn_mid_operation_child_and_kill(data_root: &std::path::Path, acquire_lease: bool) {
+fn spawn_mid_operation_child_and_kill_opts(
+    data_root: &std::path::Path,
+    acquire_lease: bool,
+    request_id: Option<&str>,
+    effect_file: Option<&std::path::Path>,
+) {
     let exe = std::env::current_exe().expect("current_exe");
-    let mut child = Command::new(exe)
-        .args(["--exact", "child_hold_running_operation", "--nocapture"])
+    let mut cmd = Command::new(exe);
+    cmd.args(["--exact", "child_hold_running_operation", "--nocapture"])
         .env(CHILD_DIR_ENV, data_root)
         .env(CHILD_LEASE_ENV, if acquire_lease { "1" } else { "0" })
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("spawn child");
+        .stderr(Stdio::inherit());
+    if let Some(req_id) = request_id {
+        cmd.env(CHILD_REQ_ID_ENV, req_id);
+    } else {
+        cmd.env_remove(CHILD_REQ_ID_ENV);
+    }
+    if let Some(path) = effect_file {
+        cmd.env(CHILD_EFFECT_FILE_ENV, path);
+    } else {
+        cmd.env_remove(CHILD_EFFECT_FILE_ENV);
+    }
+    let mut child = cmd.spawn().expect("spawn child");
 
     let stdout = child.stdout.take().expect("child stdout");
     let mut reader = BufReader::new(stdout);
@@ -90,6 +129,10 @@ fn spawn_mid_operation_child_and_kill(data_root: &std::path::Path, acquire_lease
         !status.success(),
         "killed child must report abnormal exit status, got {status:?}"
     );
+}
+
+fn spawn_mid_operation_child_and_kill(data_root: &std::path::Path, acquire_lease: bool) {
+    spawn_mid_operation_child_and_kill_opts(data_root, acquire_lease, None, None);
 }
 
 #[test]
@@ -195,4 +238,84 @@ fn process_loss_while_holding_input_lease_blocks_lease_reacquire_fail_closed() {
             .expect("observe step 2");
     assert_eq!(step2["ok"], true, "{step2}");
     assert_eq!(step2["operation_id"], "step-2");
+}
+
+#[test]
+fn process_loss_after_external_effect_with_request_id_requires_reconciliation_on_retry() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let effect_path = tmp.path().join("external-effect.log");
+    spawn_mid_operation_child_and_kill_opts(
+        tmp.path(),
+        false,
+        Some("effect-req-1"),
+        Some(&effect_path),
+    );
+
+    // Confirm the bounded external file effect flushed exactly once before TerminateProcess.
+    let initial_effect = std::fs::read_to_string(&effect_path).expect("read effect");
+    assert_eq!(initial_effect.lines().count(), 1);
+
+    let mut host = RustJobDeckHost::open(tmp.path(), None, None, 2_000).expect("restart");
+
+    let rec: serde_json::Value = serde_json::from_str(
+        &host.handle_command(r#"{"command":"reconciled-interrupted"}"#, 2_001),
+    )
+    .expect("reconciled");
+    assert_eq!(rec["interrupted"], serde_json::json!(["step-1"]));
+
+    let journal_before = std::fs::read(
+        tmp.path()
+            .join("operations")
+            .join("step-1")
+            .join("journal.jsonl"),
+    )
+    .expect("read reconciled journal bytes");
+
+    // 1. Caller lookup by stable request_id reports reconciliation_required=true.
+    let lookup: serde_json::Value = serde_json::from_str(&host.handle_command(
+        r#"{"command":"lookup-request","request_id":"effect-req-1"}"#,
+        2_002,
+    ))
+    .expect("lookup-request");
+    assert_eq!(lookup["ok"], true, "{lookup}");
+    assert_eq!(lookup["found"], true);
+    assert_eq!(lookup["reconciliation_required"], true);
+    assert_eq!(lookup["operation_id"], "step-1");
+    assert_eq!(lookup["state"], "interrupted");
+
+    // 2. Retrying step with the same request_id fails closed with reconciliation-required,
+    //    never advises allocating a fresh ID, creates no step-2, and leaves both the journal and
+    //    the external effect file byte-identical.
+    let retry: serde_json::Value = serde_json::from_str(
+        &host.handle_command(r#"{"command":"step","request_id":"effect-req-1"}"#, 2_003),
+    )
+    .expect("retry step");
+    assert_eq!(retry["ok"], false, "{retry}");
+    assert_eq!(retry["reconciliation_required"], true, "{retry}");
+    let err = retry["error"].as_str().unwrap_or("");
+    assert!(err.contains("reconciliation-required"), "{retry}");
+    assert!(!err.contains("allocate a fresh ID"), "{retry}");
+    assert!(
+        !tmp.path()
+            .join("operations")
+            .join("step-2")
+            .join("journal.jsonl")
+            .exists(),
+        "reconciliation-required retry must not allocate step-2"
+    );
+    let journal_after = std::fs::read(
+        tmp.path()
+            .join("operations")
+            .join("step-1")
+            .join("journal.jsonl"),
+    )
+    .expect("read journal after retry");
+    assert_eq!(journal_before, journal_after);
+    assert_eq!(
+        std::fs::read_to_string(&effect_path)
+            .expect("read effect after retry")
+            .lines()
+            .count(),
+        1
+    );
 }

@@ -1801,6 +1801,7 @@ impl RustJobDeckHost {
                     "stop",
                     "step",
                     "journal",
+                    "lookup-request",
                     "reconciled-interrupted",
                     "lease-status",
                     "lease-acquire",
@@ -2014,31 +2015,131 @@ impl RustJobDeckHost {
                     })
                     .to_string();
                 }
+                let caller_request_id: Option<&str> = match parsed.get("request_id") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(serde_json::Value::String(s)) => {
+                        match crate::operation_scheduler::validate_request_id(s) {
+                            Ok(valid) => Some(valid),
+                            Err(err) => {
+                                return serde_json::json!({ "ok": false, "error": err }).to_string()
+                            }
+                        }
+                    }
+                    Some(_) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": "invalid request_id: expected string"
+                        })
+                        .to_string();
+                    }
+                };
+                if let Some(req_id) = caller_request_id {
+                    match self.scheduler.lookup_request_id(req_id) {
+                        Ok(crate::operation_scheduler::CallerRequestLookup::NotFound) => {}
+                        Ok(crate::operation_scheduler::CallerRequestLookup::Terminal {
+                            binding,
+                            state,
+                            ..
+                        }) => {
+                            if binding.kind != "deck.step" {
+                                return serde_json::json!({
+                                    "ok": false,
+                                    "error": format!(
+                                        "request_id '{}' is already bound to kind '{}', not 'deck.step'",
+                                        binding.request_id, binding.kind
+                                    )
+                                })
+                                .to_string();
+                            }
+                            return serde_json::json!({
+                                "ok": true,
+                                "operation_id": binding.operation_id,
+                                "request_id": binding.request_id,
+                                "state": state,
+                                "replayed": true,
+                            })
+                            .to_string();
+                        }
+                        Ok(
+                            crate::operation_scheduler::CallerRequestLookup::ReconciliationRequired {
+                                binding,
+                                state,
+                                reason,
+                            },
+                        ) => {
+                            return serde_json::json!({
+                                "ok": false,
+                                "reconciliation_required": true,
+                                "operation_id": binding.operation_id,
+                                "request_id": binding.request_id,
+                                "state": state,
+                                "error": format!("reconciliation-required: {reason}"),
+                            })
+                            .to_string();
+                        }
+                        Err(e) => {
+                            return serde_json::json!({
+                                "ok": false,
+                                "reconciliation_required": e.contains("reconciliation-required"),
+                                "error": e,
+                            })
+                            .to_string();
+                        }
+                    }
+                }
                 self.step_counter += 1;
                 let op_id = format!("step-{}", self.step_counter);
                 let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-                match self
-                    .scheduler
-                    .run_sequential(&op_id, "deck.step", &cancel, now_ms, |_| {
-                        Ok("observe-step-complete".into())
-                    }) {
-                    Ok(st) => {
+                match self.scheduler.run_sequential_with_request_id(
+                    &op_id,
+                    caller_request_id,
+                    "deck.step",
+                    &cancel,
+                    now_ms,
+                    |_| Ok("observe-step-complete".into()),
+                ) {
+                    Ok(crate::operation_scheduler::SequentialRunOutcome::Executed {
+                        operation_id,
+                        state: st,
+                    }) => {
                         let accepted = st == crate::operation_scheduler::OperationState::Succeeded;
                         self.publish_host_action_receipt(
-                            Some(&op_id),
+                            Some(&operation_id),
                             "deck.step",
                             accepted,
                             true,
                             "observe-step-complete",
                         );
-                        serde_json::json!({
+                        let mut resp = serde_json::json!({
                             "ok": true,
-                            "operation_id": op_id,
+                            "operation_id": operation_id,
                             "state": st,
-                        })
-                        .to_string()
+                        });
+                        if let Some(req_id) = caller_request_id {
+                            resp["request_id"] = serde_json::json!(req_id);
+                            resp["replayed"] = serde_json::json!(false);
+                        }
+                        resp.to_string()
                     }
-                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    Ok(crate::operation_scheduler::SequentialRunOutcome::ReplayedTerminal {
+                        operation_id,
+                        request_id,
+                        state: st,
+                        ..
+                    }) => serde_json::json!({
+                        "ok": true,
+                        "operation_id": operation_id,
+                        "request_id": request_id,
+                        "state": st,
+                        "replayed": true,
+                    })
+                    .to_string(),
+                    Err(e) => serde_json::json!({
+                        "ok": false,
+                        "reconciliation_required": e.contains("reconciliation-required"),
+                        "error": e,
+                    })
+                    .to_string(),
                 }
             }
             "journal" => {
@@ -2051,6 +2152,71 @@ impl RustJobDeckHost {
                         serde_json::json!({ "ok": true, "entries": entries }).to_string()
                     }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "lookup-request" => {
+                let req_id = match parsed.get("request_id").and_then(|v| v.as_str()) {
+                    Some(raw) => match crate::operation_scheduler::validate_request_id(raw) {
+                        Ok(valid) => valid,
+                        Err(err) => {
+                            return serde_json::json!({ "ok": false, "error": err }).to_string()
+                        }
+                    },
+                    None => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "error": "missing or invalid request_id"
+                        })
+                        .to_string();
+                    }
+                };
+                match self.scheduler.lookup_request_id(req_id) {
+                    Ok(crate::operation_scheduler::CallerRequestLookup::NotFound) => {
+                        serde_json::json!({
+                            "ok": true,
+                            "found": false,
+                            "request_id": req_id,
+                        })
+                        .to_string()
+                    }
+                    Ok(crate::operation_scheduler::CallerRequestLookup::Terminal {
+                        binding,
+                        state,
+                        entries,
+                    }) => serde_json::json!({
+                        "ok": true,
+                        "found": true,
+                        "reconciliation_required": false,
+                        "request_id": binding.request_id,
+                        "operation_id": binding.operation_id,
+                        "kind": binding.kind,
+                        "state": state,
+                        "entries": entries,
+                    })
+                    .to_string(),
+                    Ok(
+                        crate::operation_scheduler::CallerRequestLookup::ReconciliationRequired {
+                            binding,
+                            state,
+                            reason,
+                        },
+                    ) => serde_json::json!({
+                        "ok": true,
+                        "found": true,
+                        "reconciliation_required": true,
+                        "request_id": binding.request_id,
+                        "operation_id": binding.operation_id,
+                        "kind": binding.kind,
+                        "state": state,
+                        "reason": reason,
+                    })
+                    .to_string(),
+                    Err(e) => serde_json::json!({
+                        "ok": false,
+                        "reconciliation_required": e.contains("reconciliation-required"),
+                        "error": e,
+                    })
+                    .to_string(),
                 }
             }
             "reconciled-interrupted" => serde_json::json!({
@@ -11776,5 +11942,103 @@ mod tests {
             serde_json::from_str(&host.handle_command(r#"{"command":"step"}"#, 503)).expect("step");
         assert_eq!(next_step["ok"], true);
         assert_eq!(next_step["operation_id"], "step-5");
+    }
+
+    #[test]
+    fn lost_pipe_reply_step_replay_and_lookup_request_preserve_single_operation() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        // 1. Initial step with caller request_id executes once (`step-1`, `replayed: false`).
+        {
+            let mut host = RustJobDeckHost::open(dir.path(), None, None, 100).expect("open 1");
+            let missing: serde_json::Value = serde_json::from_str(&host.handle_command(
+                r#"{"command":"lookup-request","request_id":"lost-reply-1"}"#,
+                101,
+            ))
+            .expect("lookup missing");
+            assert_eq!(missing["ok"], true);
+            assert_eq!(missing["found"], false);
+
+            // Blank or non-string request_id fails closed without advancing step_counter.
+            let bad_blank: serde_json::Value = serde_json::from_str(
+                &host.handle_command(r#"{"command":"step","request_id":"   "}"#, 102),
+            )
+            .expect("bad blank");
+            assert_eq!(bad_blank["ok"], false);
+            let bad_type: serde_json::Value = serde_json::from_str(
+                &host.handle_command(r#"{"command":"step","request_id":42}"#, 103),
+            )
+            .expect("bad type");
+            assert_eq!(bad_type["ok"], false);
+
+            let first: serde_json::Value = serde_json::from_str(
+                &host.handle_command(r#"{"command":"step","request_id":"lost-reply-1"}"#, 104),
+            )
+            .expect("first step");
+            assert_eq!(first["ok"], true, "{first}");
+            assert_eq!(first["operation_id"], "step-1");
+            assert_eq!(first["request_id"], "lost-reply-1");
+            assert_eq!(first["replayed"], false);
+
+            // Simulate caller retrying after a lost pipe reply: replays step-1 without creating step-2.
+            let replay: serde_json::Value = serde_json::from_str(
+                &host.handle_command(r#"{"command":"step","request_id":"lost-reply-1"}"#, 105),
+            )
+            .expect("replay step");
+            assert_eq!(replay["ok"], true, "{replay}");
+            assert_eq!(replay["operation_id"], "step-1");
+            assert_eq!(replay["request_id"], "lost-reply-1");
+            assert_eq!(replay["state"], "succeeded");
+            assert_eq!(replay["replayed"], true);
+
+            assert!(
+                !dir.path()
+                    .join("operations")
+                    .join("step-2")
+                    .join("journal.jsonl")
+                    .exists(),
+                "replayed request_id must not create step-2"
+            );
+            assert_eq!(host.scheduler.read_journal("step-1").unwrap().len(), 3);
+        }
+
+        // 2. Across restart, lookup-request and replay still resolve to step-1 and never lift pause.
+        {
+            let mut host2 = RustJobDeckHost::open(dir.path(), None, None, 200).expect("open 2");
+            let found: serde_json::Value = serde_json::from_str(&host2.handle_command(
+                r#"{"command":"lookup-request","request_id":"lost-reply-1"}"#,
+                201,
+            ))
+            .expect("lookup after restart");
+            assert_eq!(found["ok"], true, "{found}");
+            assert_eq!(found["found"], true);
+            assert_eq!(found["reconciliation_required"], false);
+            assert_eq!(found["operation_id"], "step-1");
+            assert_eq!(found["state"], "succeeded");
+
+            let replay_after_restart: serde_json::Value = serde_json::from_str(
+                &host2.handle_command(r#"{"command":"step","request_id":"lost-reply-1"}"#, 202),
+            )
+            .expect("replay after restart");
+            assert_eq!(replay_after_restart["ok"], true);
+            assert_eq!(replay_after_restart["operation_id"], "step-1");
+            assert_eq!(replay_after_restart["replayed"], true);
+            assert_eq!(host2.scheduler.read_journal("step-1").unwrap().len(), 3);
+
+            // Pause latch still blocks replayed step requests (never lifts pause).
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(
+                    &host2.handle_command(r#"{"command":"pause"}"#, 203)
+                )
+                .unwrap()["ok"],
+                true
+            );
+            let paused_replay: serde_json::Value = serde_json::from_str(
+                &host2.handle_command(r#"{"command":"step","request_id":"lost-reply-1"}"#, 204),
+            )
+            .expect("paused replay");
+            assert_eq!(paused_replay["ok"], false);
+            assert_eq!(paused_replay["error"], "host-paused-or-stopped");
+        }
     }
 }

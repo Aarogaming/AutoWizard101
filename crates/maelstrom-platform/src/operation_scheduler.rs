@@ -65,6 +65,68 @@ pub struct DamagedOperationJournal {
     pub error: String,
 }
 
+/// Durable binding from a stable caller `request_id` to the exact `operation_id` and `kind`
+/// allocated for its first attempt (`LOST-PIPE-REPLY`, `EXPLICIT-RETRY-AFTER-EFFECT`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallerRequestBinding {
+    pub request_id: String,
+    pub operation_id: String,
+    pub kind: String,
+    pub created_ms: u64,
+}
+
+/// Fail-closed lookup result for a stable caller `request_id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallerRequestLookup {
+    /// No persisted binding exists for this `request_id`.
+    NotFound,
+    /// Bound operation reached a verified non-interrupted terminal state (`Succeeded`, `Failed`, `Cancelled`).
+    Terminal {
+        binding: CallerRequestBinding,
+        state: OperationState,
+        entries: Vec<OperationJournalEntry>,
+    },
+    /// Bound operation was `Interrupted`, left non-terminal, or has a missing/damaged journal:
+    /// external outcome is unknown and the caller must verify the external effect before retrying.
+    ReconciliationRequired {
+        binding: CallerRequestBinding,
+        state: Option<OperationState>,
+        reason: String,
+    },
+}
+
+/// Outcome returned by [`DurableOperationScheduler::run_sequential_with_request_id`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SequentialRunOutcome {
+    /// Executed a new sequential operation under `operation_id`.
+    Executed {
+        operation_id: String,
+        state: OperationState,
+    },
+    /// Replayed an existing verified terminal result for `request_id` without re-executing `work`.
+    ReplayedTerminal {
+        operation_id: String,
+        request_id: String,
+        state: OperationState,
+        entries: Vec<OperationJournalEntry>,
+    },
+}
+
+/// Validates a caller-supplied idempotency key (`1..=128` trimmed printable chars).
+pub fn validate_request_id(raw: &str) -> Result<&str, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() != raw.len() || trimmed.len() > 128 {
+        return Err(
+            "invalid request_id: must be 1..=128 non-blank characters without surrounding whitespace"
+                .into(),
+        );
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err("invalid request_id: control characters are not permitted".into());
+    }
+    Ok(trimmed)
+}
+
 /// Exclusive single-owner durable operation scheduler.
 pub struct DurableOperationScheduler {
     data_root: PathBuf,
@@ -185,15 +247,19 @@ impl DurableOperationScheduler {
         if self.pending_count >= MAX_QUEUE_CAPACITY {
             return Err("scheduler queue capacity (32) exceeded".into());
         }
-        // E-015d: refuse to append a fresh sequential run onto an existing operation journal.
+        // E-015d & EXPLICIT-RETRY-AFTER-EFFECT: refuse to append a fresh sequential run onto an
+        // existing operation journal. When the existing journal is interrupted, non-terminal, empty,
+        // or damaged, return an explicit `reconciliation-required` error instead of advising a
+        // fresh ID (which would risk duplicating an unknown external effect).
         let journal_path = self
             .data_root
             .join("operations")
             .join(operation_id)
             .join("journal.jsonl");
         if journal_path.exists() {
-            return Err(format!(
-                "operation_id '{operation_id}' already has an existing journal; allocate a fresh ID"
+            return Err(classify_existing_journal_refusal(
+                operation_id,
+                &journal_path,
             ));
         }
         if let Some(env) = self.pacing_envelope {
@@ -290,6 +356,187 @@ impl DurableOperationScheduler {
                 .join(operation_id)
                 .join("journal.jsonl"),
         )
+    }
+
+    fn request_key_path(&self, request_id: &str) -> PathBuf {
+        let digest = crate::client_preflight::sha256_hex(request_id.as_bytes());
+        self.data_root
+            .join("operations")
+            .join("request_keys")
+            .join(format!("{digest}.json"))
+    }
+
+    /// Looks up a previously submitted stable caller `request_id` (`LOST-PIPE-REPLY`).
+    ///
+    /// Fails closed to [`CallerRequestLookup::ReconciliationRequired`] whenever the linked
+    /// operation journal is `Interrupted`, non-terminal, empty, missing, or damaged.
+    pub fn lookup_request_id(&self, request_id: &str) -> Result<CallerRequestLookup, String> {
+        let key = validate_request_id(request_id)?;
+        let path = self.request_key_path(key);
+        if !path.is_file() {
+            return Ok(CallerRequestLookup::NotFound);
+        }
+        let raw = fs::read_to_string(&path)
+            .map_err(|e| format!("read request key '{}': {e}", path.display()))?;
+        let binding: CallerRequestBinding = serde_json::from_str(&raw)
+            .map_err(|e| format!("reconciliation-required: damaged request key '{key}': {e}"))?;
+        if binding.request_id != key {
+            return Err(format!(
+                "reconciliation-required: request key digest collision for '{key}'"
+            ));
+        }
+        let journal_path = self
+            .data_root
+            .join("operations")
+            .join(&binding.operation_id)
+            .join("journal.jsonl");
+        if !journal_path.is_file() {
+            return Ok(CallerRequestLookup::ReconciliationRequired {
+                binding,
+                state: None,
+                reason:
+                    "bound operation journal is missing; verify external effect before retrying"
+                        .into(),
+            });
+        }
+        match read_journal_file(&journal_path) {
+            Err(err) => Ok(CallerRequestLookup::ReconciliationRequired {
+                binding,
+                state: None,
+                reason: format!(
+                    "bound operation journal is damaged ({err}); verify external effect before retrying"
+                ),
+            }),
+            Ok(entries) => match entries.last() {
+                None => Ok(CallerRequestLookup::ReconciliationRequired {
+                    binding,
+                    state: None,
+                    reason:
+                        "bound operation journal is empty; verify external effect before retrying"
+                            .into(),
+                }),
+                Some(last)
+                    if !last.state.is_terminal() || last.state == OperationState::Interrupted =>
+                {
+                    let st = last.state;
+                    Ok(CallerRequestLookup::ReconciliationRequired {
+                        binding,
+                        state: Some(st),
+                        reason: format!(
+                            "bound operation ended in {st:?} with unknown external outcome; verify external effect before retrying"
+                        ),
+                    })
+                }
+                Some(last) => Ok(CallerRequestLookup::Terminal {
+                    binding,
+                    state: last.state,
+                    entries,
+                }),
+            },
+        }
+    }
+
+    /// Executes one bounded operation sequentially with optional stable caller `request_id`
+    /// idempotency (`LOST-PIPE-REPLY` + `EXPLICIT-RETRY-AFTER-EFFECT`).
+    ///
+    /// - Replaying a `request_id` whose operation reached `Succeeded`/`Failed`/`Cancelled` returns
+    ///   [`SequentialRunOutcome::ReplayedTerminal`] without invoking `work` (and refuses if `kind`
+    ///   differs).
+    /// - Replaying a `request_id` whose operation was `Interrupted`, left non-terminal, or has a
+    ///   missing/damaged journal fails closed with `"reconciliation-required: ..."` without
+    ///   invoking `work`.
+    /// - For a new `request_id`, persists the `request_id -> operation_id` binding with `sync_all`
+    ///   *before* starting `work` so a mid-operation crash is guaranteed to resolve as
+    ///   `ReconciliationRequired` on retry.
+    pub fn run_sequential_with_request_id<F>(
+        &mut self,
+        operation_id: &str,
+        request_id: Option<&str>,
+        kind: &str,
+        cancel: &Arc<AtomicBool>,
+        now_ms: u64,
+        work: F,
+    ) -> Result<SequentialRunOutcome, String>
+    where
+        F: FnOnce(&Arc<AtomicBool>) -> Result<String, String>,
+    {
+        if let Some(raw_key) = request_id {
+            let key = validate_request_id(raw_key)?;
+            match self.lookup_request_id(key)? {
+                CallerRequestLookup::Terminal {
+                    binding,
+                    state,
+                    entries,
+                } => {
+                    if binding.kind != kind {
+                        return Err(format!(
+                            "request_id '{key}' is already bound to kind '{}' (operation_id '{}'), not '{kind}'",
+                            binding.kind, binding.operation_id
+                        ));
+                    }
+                    return Ok(SequentialRunOutcome::ReplayedTerminal {
+                        operation_id: binding.operation_id,
+                        request_id: binding.request_id,
+                        state,
+                        entries,
+                    });
+                }
+                CallerRequestLookup::ReconciliationRequired {
+                    binding,
+                    state,
+                    reason,
+                } => {
+                    return Err(format!(
+                        "reconciliation-required: request_id '{}' (operation_id '{}', state={state:?}): {reason}",
+                        binding.request_id, binding.operation_id
+                    ));
+                }
+                CallerRequestLookup::NotFound => {
+                    if self.pending_count >= MAX_QUEUE_CAPACITY {
+                        return Err("scheduler queue capacity (32) exceeded".into());
+                    }
+                    let journal_path = self
+                        .data_root
+                        .join("operations")
+                        .join(operation_id)
+                        .join("journal.jsonl");
+                    if journal_path.exists() {
+                        return Err(classify_existing_journal_refusal(
+                            operation_id,
+                            &journal_path,
+                        ));
+                    }
+                    // Persist binding durably before starting work so crash-recovery always finds it.
+                    let key_path = self.request_key_path(key);
+                    if let Some(parent) = key_path.parent() {
+                        fs::create_dir_all(parent)
+                            .map_err(|e| format!("create request_keys dir: {e}"))?;
+                    }
+                    let binding = CallerRequestBinding {
+                        request_id: key.to_string(),
+                        operation_id: operation_id.to_string(),
+                        kind: kind.to_string(),
+                        created_ms: now_ms,
+                    };
+                    let encoded = serde_json::to_string(&binding)
+                        .map_err(|e| format!("serialize request key: {e}"))?;
+                    let mut f = OpenOptions::new()
+                        .create_new(true)
+                        .write(true)
+                        .open(&key_path)
+                        .map_err(|e| format!("create request key '{key}': {e}"))?;
+                    f.write_all(encoded.as_bytes())
+                        .map_err(|e| format!("write request key '{key}': {e}"))?;
+                    f.sync_all()
+                        .map_err(|e| format!("flush request key '{key}': {e}"))?;
+                }
+            }
+        }
+        let state = self.run_sequential(operation_id, kind, cancel, now_ms, work)?;
+        Ok(SequentialRunOutcome::Executed {
+            operation_id: operation_id.to_string(),
+            state,
+        })
     }
 
     /// Evaluates one PLC card scan + `WindowedWatchdog` + `<1 ms` `ACH` cycle inside the durable
@@ -439,6 +686,31 @@ impl DurableOperationScheduler {
         let log: WorkflowEventLog =
             serde_json::from_str(&raw).map_err(|e| format!("parse milestones: {e}"))?;
         Ok(log.resume_from_step())
+    }
+}
+
+fn classify_existing_journal_refusal(operation_id: &str, journal_path: &Path) -> String {
+    match read_journal_file(journal_path) {
+        Err(err) => format!(
+            "reconciliation-required: operation_id '{operation_id}' has a damaged journal ({err}) with unknown external outcome; verify external effect before retrying"
+        ),
+        Ok(records) => match records.last() {
+            None => format!(
+                "reconciliation-required: operation_id '{operation_id}' has an empty journal with unknown external outcome; verify external effect before retrying"
+            ),
+            Some(last)
+                if !last.state.is_terminal() || last.state == OperationState::Interrupted =>
+            {
+                format!(
+                    "reconciliation-required: operation_id '{operation_id}' ended in {:?} with unknown external outcome; verify external effect before retrying",
+                    last.state
+                )
+            }
+            Some(last) => format!(
+                "operation_id '{operation_id}' already reached terminal state {:?}; inspect its journal before issuing a new operation",
+                last.state
+            ),
+        },
     }
 }
 
@@ -738,16 +1010,172 @@ mod tests {
                     .expect("tick-4"),
                 OperationState::Succeeded
             );
-            // Reusing an existing operation ID must fail closed instead of appending onto it.
+            // Reusing an existing operation ID must fail closed instead of appending onto it,
+            // and must never advise blindly allocating a fresh ID.
             let dup = sched
                 .run_sequential("step-1", "deck.step", &cancel, 13, |_| Ok("dup".into()))
                 .expect_err("duplicate operation_id must be rejected");
-            assert!(dup.contains("already has an existing journal"), "{dup}");
+            assert!(dup.contains("already reached terminal state"), "{dup}");
+            assert!(!dup.contains("allocate a fresh ID"), "{dup}");
             assert_eq!(sched.read_journal("step-1").expect("read").len(), 3);
         }
 
         let reopened = DurableOperationScheduler::open(dir.path(), 20).expect("reopen");
         assert_eq!(reopened.highest_prefixed_operation_seq(), 4);
+    }
+
+    #[test]
+    fn interrupted_and_request_id_retries_require_reconciliation_and_replay_terminals_once() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cancel = Arc::new(AtomicBool::new(false));
+
+        // 1. Completed request_id replays terminal result without re-running work, and rejects kind mismatch.
+        let mut executions = 0usize;
+        {
+            let mut sched = DurableOperationScheduler::open(dir.path(), 10).expect("open 1");
+            let first = sched
+                .run_sequential_with_request_id(
+                    "step-1",
+                    Some("req-complete-1"),
+                    "deck.step",
+                    &cancel,
+                    11,
+                    |_| {
+                        executions += 1;
+                        Ok("done".into())
+                    },
+                )
+                .expect("first run");
+            assert_eq!(
+                first,
+                SequentialRunOutcome::Executed {
+                    operation_id: "step-1".into(),
+                    state: OperationState::Succeeded,
+                }
+            );
+            assert_eq!(executions, 1);
+
+            let replay = sched
+                .run_sequential_with_request_id(
+                    "step-2",
+                    Some("req-complete-1"),
+                    "deck.step",
+                    &cancel,
+                    12,
+                    |_| {
+                        executions += 1;
+                        Ok("must-not-run".into())
+                    },
+                )
+                .expect("replay terminal");
+            match replay {
+                SequentialRunOutcome::ReplayedTerminal {
+                    operation_id,
+                    request_id,
+                    state,
+                    entries,
+                } => {
+                    assert_eq!(operation_id, "step-1");
+                    assert_eq!(request_id, "req-complete-1");
+                    assert_eq!(state, OperationState::Succeeded);
+                    assert_eq!(entries.len(), 3);
+                }
+                other => panic!("expected ReplayedTerminal, got {other:?}"),
+            }
+            assert_eq!(executions, 1, "replayed request must not re-run work");
+
+            let wrong_kind = sched
+                .run_sequential_with_request_id(
+                    "tick-2",
+                    Some("req-complete-1"),
+                    "host.tick",
+                    &cancel,
+                    13,
+                    |_| Ok("must-not-run".into()),
+                )
+                .expect_err("kind mismatch must fail closed");
+            assert!(wrong_kind.contains("already bound to kind"), "{wrong_kind}");
+        }
+
+        // 2. Seed an interrupted operation bound to `req-crashed-2` and verify both same-ID and
+        //    fresh-ID retries fail closed with `reconciliation-required` (never advising fresh ID).
+        {
+            let sched = DurableOperationScheduler::open(dir.path(), 20).expect("open 2");
+            let key_dir = dir.path().join("operations").join("request_keys");
+            fs::create_dir_all(&key_dir).expect("mkdir keys");
+            let digest = crate::client_preflight::sha256_hex(b"req-crashed-2");
+            fs::write(
+                key_dir.join(format!("{digest}.json")),
+                serde_json::to_string(&CallerRequestBinding {
+                    request_id: "req-crashed-2".into(),
+                    operation_id: "step-2".into(),
+                    kind: "deck.step".into(),
+                    created_ms: 21,
+                })
+                .expect("serialize binding"),
+            )
+            .expect("write binding");
+            sched
+                .append_journal("step-2", "deck.step", OperationState::Queued, 21, "queued")
+                .expect("q");
+            sched
+                .append_journal(
+                    "step-2",
+                    "deck.step",
+                    OperationState::Running,
+                    22,
+                    "started",
+                )
+                .expect("r");
+        }
+
+        let mut reopened = DurableOperationScheduler::open(dir.path(), 30).expect("reopen 3");
+        assert_eq!(reopened.reconciled_interrupted(), &["step-2"]);
+
+        let same_id_err = reopened
+            .run_sequential("step-2", "deck.step", &cancel, 31, |_| Ok("dup".into()))
+            .expect_err("interrupted same-ID retry must require reconciliation");
+        assert!(
+            same_id_err.contains("reconciliation-required"),
+            "{same_id_err}"
+        );
+        assert!(
+            !same_id_err.contains("allocate a fresh ID"),
+            "{same_id_err}"
+        );
+
+        let lookup = reopened
+            .lookup_request_id("req-crashed-2")
+            .expect("lookup crashed");
+        assert!(
+            matches!(
+                lookup,
+                CallerRequestLookup::ReconciliationRequired {
+                    state: Some(OperationState::Interrupted),
+                    ..
+                }
+            ),
+            "{lookup:?}"
+        );
+
+        let fresh_id_same_key_err = reopened
+            .run_sequential_with_request_id(
+                "step-3",
+                Some("req-crashed-2"),
+                "deck.step",
+                &cancel,
+                32,
+                |_| panic!("must never execute work while reconciliation is required"),
+            )
+            .expect_err("interrupted request_id retry must require reconciliation");
+        assert!(
+            fresh_id_same_key_err.contains("reconciliation-required"),
+            "{fresh_id_same_key_err}"
+        );
+        assert!(
+            !fresh_id_same_key_err.contains("allocate a fresh ID"),
+            "{fresh_id_same_key_err}"
+        );
     }
 
     #[test]
