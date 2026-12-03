@@ -195,8 +195,13 @@ pub fn sensor_rois_from_request(
 /// `evaluate-sensors` request for qualify-pack. Without ROIs every manifest sensor reads
 /// `missing-roi`, so the workspace's `hud-calib.json` is sent when present. Requests
 /// `use_cached_frame: true` so sensors measure the exact same frame verified by the preceding
-/// `capture-frame-meta` step (same-frame timestamp, client dimensions, ROI rects, and readings).
-fn sensor_qualification_request(slug: &str, ws_dir: &Path) -> serde_json::Value {
+/// `capture-frame-meta` step (same-frame timestamp, client dimensions, ROI rects, detected orbs,
+/// optional bounded `.bmp` HUD crop export, and readings).
+fn sensor_qualification_request(
+    slug: &str,
+    ws_dir: &Path,
+    export_hud_crop_path: Option<&Path>,
+) -> serde_json::Value {
     let mut req = serde_json::json!({
         "command": "evaluate-sensors",
         "slug": slug,
@@ -205,6 +210,9 @@ fn sensor_qualification_request(slug: &str, ws_dir: &Path) -> serde_json::Value 
     });
     if let Ok(calib) = std::fs::read_to_string(ws_dir.join("hud-calib.json")) {
         req["hud_calib"] = serde_json::json!(calib);
+    }
+    if let Some(crop_path) = export_hud_crop_path {
+        req["export_hud_crop_path"] = serde_json::json!(crop_path.to_string_lossy());
     }
     req
 }
@@ -238,7 +246,17 @@ fn fail_step_on_missing_rois(step: &mut serde_json::Value) {
     let mut measured = 0usize;
     for (sensor, value) in readings {
         match value["kind"].as_str() {
-            Some("ratio" | "text" | "matched") => measured += 1,
+            Some("ratio" | "matched") => measured += 1,
+            Some("text") => {
+                if value["value"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty())
+                {
+                    measured += 1;
+                } else {
+                    unresolved.insert(sensor.clone(), serde_json::json!("empty-ocr-text"));
+                }
+            }
             Some("unknown") => {
                 unresolved.insert(sensor.clone(), value["value"].clone());
             }
@@ -640,11 +658,14 @@ impl RustJobDeckHost {
                 if let Some(step) = steps.last_mut() {
                     fail_step_without_frame(step);
                 }
+                let hud_crop_out = out_dir
+                    .unwrap_or(&self.data_root)
+                    .join(format!("hud_crop_{slug}.bmp"));
                 run_step(
                     self,
                     &mut steps,
                     "evaluate-sensors",
-                    sensor_qualification_request(slug, &ws_dir),
+                    sensor_qualification_request(slug, &ws_dir, Some(&hud_crop_out)),
                 );
                 if let Some(step) = steps.last_mut() {
                     fail_step_on_missing_rois(step);
@@ -1154,18 +1175,52 @@ impl RustJobDeckHost {
                             return serde_json::json!({ "ok": false, "error": err }).to_string()
                         }
                     };
-                    let readings = crate::adapter_sensors::evaluate_manifest_sensors(
-                        &manifest, &rois, &bgra, width, height,
-                    );
-                    return serde_json::json!({
+                    let (readings, detected_orbs) =
+                        crate::adapter_sensors::evaluate_manifest_sensors_detailed(
+                            &manifest, &rois, &bgra, width, height,
+                        );
+                    let mut resp = serde_json::json!({
                         "ok": true,
                         "frame_source": "inline",
                         "width": width,
                         "height": height,
                         "roi_rects": rois,
+                        "detected_orbs": detected_orbs,
                         "readings": readings,
-                    })
-                    .to_string();
+                    });
+                    if let Some(crop_path) = parsed
+                        .get("export_hud_crop_path")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        if let Some(crop_rect) =
+                            crate::adapter_sensors::compute_bounded_hud_export_crop(
+                                width, height, &rois,
+                            )
+                        {
+                            match crate::adapter_sensors::write_bgra_crop_bmp(
+                                &bgra,
+                                width,
+                                height,
+                                crop_rect,
+                                Path::new(crop_path),
+                            ) {
+                                Ok(written) => {
+                                    resp["exported_hud_crop"] = serde_json::json!({
+                                        "path": crop_path,
+                                        "x": written.x,
+                                        "y": written.y,
+                                        "width": written.width,
+                                        "height": written.height,
+                                    });
+                                }
+                                Err(err) => {
+                                    resp["export_hud_crop_error"] = serde_json::json!(err);
+                                }
+                            }
+                        }
+                    }
+                    return resp.to_string();
                 }
 
                 #[cfg(windows)]
@@ -1205,14 +1260,15 @@ impl RustJobDeckHost {
                                         .to_string()
                                 }
                             };
-                            let readings = crate::adapter_sensors::evaluate_manifest_sensors(
-                                &manifest,
-                                &rois,
-                                &frame.bgra,
-                                frame.width,
-                                frame.height,
-                            );
-                            return serde_json::json!({
+                            let (readings, detected_orbs) =
+                                crate::adapter_sensors::evaluate_manifest_sensors_detailed(
+                                    &manifest,
+                                    &rois,
+                                    &frame.bgra,
+                                    frame.width,
+                                    frame.height,
+                                );
+                            let mut resp = serde_json::json!({
                                 "ok": true,
                                 "frame_source": frame_source,
                                 "frame_seq": frame.frame_seq,
@@ -1220,9 +1276,46 @@ impl RustJobDeckHost {
                                 "width": frame.width,
                                 "height": frame.height,
                                 "roi_rects": rois,
+                                "detected_orbs": detected_orbs,
                                 "readings": readings,
-                            })
-                            .to_string();
+                            });
+                            if let Some(crop_path) = parsed
+                                .get("export_hud_crop_path")
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.trim().is_empty())
+                            {
+                                if let Some(crop_rect) =
+                                    crate::adapter_sensors::compute_bounded_hud_export_crop(
+                                        frame.width,
+                                        frame.height,
+                                        &rois,
+                                    )
+                                {
+                                    match crate::adapter_sensors::write_bgra_crop_bmp(
+                                        &frame.bgra,
+                                        frame.width,
+                                        frame.height,
+                                        crop_rect,
+                                        Path::new(crop_path),
+                                    ) {
+                                        Ok(written) => {
+                                            resp["exported_hud_crop"] = serde_json::json!({
+                                                "path": crop_path,
+                                                "x": written.x,
+                                                "y": written.y,
+                                                "width": written.width,
+                                                "height": written.height,
+                                                "frame_seq": frame.frame_seq,
+                                                "frame_timestamp_ms": frame.frame_timestamp_ms,
+                                            });
+                                        }
+                                        Err(err) => {
+                                            resp["export_hud_crop_error"] = serde_json::json!(err);
+                                        }
+                                    }
+                                }
+                            }
+                            return resp.to_string();
                         }
                         Ok(None) => {
                             return serde_json::json!({
@@ -5431,11 +5524,13 @@ mod tests {
         let mut host =
             RustJobDeckHost::open(tmp.path(), Some(games_dir.clone()), None, 0).expect("open host");
         let (w, h) = (1280u32, 720u32);
-        let frame = vec![0u8; (w * h * 4) as usize];
-        let evaluate = |host: &mut RustJobDeckHost, mut req: serde_json::Value| {
+        let blank_frame = vec![0u8; (w * h * 4) as usize];
+        let evaluate_frame = |host: &mut RustJobDeckHost,
+                              mut req: serde_json::Value,
+                              pixels: &[u8]| {
             req["width"] = serde_json::json!(w);
             req["height"] = serde_json::json!(h);
-            req["bgra"] = serde_json::json!(frame);
+            req["bgra"] = serde_json::json!(pixels);
             let detail: serde_json::Value =
                 serde_json::from_str(&host.handle_command(&req.to_string(), 1)).expect("json");
             let mut step = serde_json::json!({ "step": "evaluate-sensors", "ok": detail["ok"], "detail": detail });
@@ -5443,9 +5538,53 @@ mod tests {
             step
         };
 
-        let calibrated = evaluate(
+        // 1. A blank/uniform frame (absent HUD) MUST fail closed instead of reporting Ratio(0.0).
+        let blank_res = evaluate_frame(
             &mut host,
-            sensor_qualification_request("w101", &games_dir.join("w101")),
+            sensor_qualification_request("w101", &games_dir.join("w101"), None),
+            &blank_frame,
+        );
+        assert_eq!(blank_res["ok"], false, "blank frame passed: {blank_res}");
+        assert_eq!(
+            blank_res["unresolved_sensors"]["vital.health_ratio"],
+            serde_json::json!("hud-absent-uniform-roi")
+        );
+        assert_eq!(
+            blank_res["unresolved_sensors"]["vital.mana_ratio"],
+            serde_json::json!("hud-absent-uniform-roi")
+        );
+
+        // 2. Frame with visible red health orb & blue mana orb inside bottom-left W101 search ROIs
+        //    passes, reports detected_orbs, and exports a bounded .bmp crop of the exact frame.
+        let mut hud_frame = vec![240u8; (w * h * 4) as usize];
+        let paint_disk = |buf: &mut [u8], cx: f64, cy: f64, rad: f64, bgr: (u8, u8, u8)| {
+            for y in 0..h {
+                for x in 0..w {
+                    let dist = ((f64::from(x) - cx).powi(2) + (f64::from(y) - cy).powi(2)).sqrt();
+                    let idx = ((y * w + x) * 4) as usize;
+                    if dist >= rad - 1.5 && dist <= rad + 1.5 {
+                        buf[idx] = 15;
+                        buf[idx + 1] = 15;
+                        buf[idx + 2] = 15;
+                        buf[idx + 3] = 255;
+                    } else if dist < rad - 1.5 {
+                        buf[idx] = bgr.0;
+                        buf[idx + 1] = bgr.1;
+                        buf[idx + 2] = bgr.2;
+                        buf[idx + 3] = 255;
+                    }
+                }
+            }
+        };
+        // At 1280x720 (height-ratio 1.0): health center ~(39, 656) r=26, mana center ~(78, 676) r=19.
+        paint_disk(&mut hud_frame, 39.0, 656.0, 26.0, (25, 30, 220));
+        paint_disk(&mut hud_frame, 78.0, 676.0, 19.0, (225, 55, 40));
+
+        let crop_out = tmp.path().join("hud_crop_w101.bmp");
+        let calibrated = evaluate_frame(
+            &mut host,
+            sensor_qualification_request("w101", &games_dir.join("w101"), Some(&crop_out)),
+            &hud_frame,
         );
         assert_eq!(calibrated["ok"], true, "{calibrated}");
         assert_eq!(calibrated["detail"]["width"], serde_json::json!(w));
@@ -5467,6 +5606,25 @@ mod tests {
                 .unwrap_or(0)
                 > 0,
             "missing hud.mana pixel roi_rect: {calibrated}"
+        );
+        assert!(
+            calibrated["detail"]["detected_orbs"]["vital.health_ratio"]["radius"]
+                .as_u64()
+                .unwrap_or(0)
+                > 0,
+            "missing detected health orb: {calibrated}"
+        );
+        assert!(
+            calibrated["detail"]["detected_orbs"]["vital.mana_ratio"]["radius"]
+                .as_u64()
+                .unwrap_or(0)
+                > 0,
+            "missing detected mana orb: {calibrated}"
+        );
+        assert!(
+            crop_out.exists(),
+            "expected bounded .bmp HUD crop at {}",
+            crop_out.display()
         );
         assert_eq!(
             calibrated["unresolved_sensors"]["vital.energy_ratio"],
@@ -5498,6 +5656,11 @@ mod tests {
             "x": unknown("unsupported-sensor-kind"),
         }));
         assert_eq!(unsupported_only["ok"], false, "{unsupported_only}");
+        let empty_ocr_only = verdict(serde_json::json!({
+            "hud.prompt_text": { "kind": "text", "value": "" },
+            "vital.health_ratio": unknown("hud-absent-uniform-roi"),
+        }));
+        assert_eq!(empty_ocr_only["ok"], false, "{empty_ocr_only}");
         let mixed_valid = verdict(serde_json::json!({
             "vital.health_ratio": { "kind": "ratio", "value": 0.8 },
             "vital.energy_ratio": unknown("missing-roi:fishing.energyOrb"),
@@ -5505,9 +5668,10 @@ mod tests {
         assert_eq!(mixed_valid["ok"], true, "{mixed_valid}");
         assert_eq!(mixed_valid["measured_sensors"], 1);
 
-        let uncalibrated = evaluate(
+        let uncalibrated = evaluate_frame(
             &mut host,
             serde_json::json!({ "command": "evaluate-sensors", "slug": "w101" }),
+            &hud_frame,
         );
         assert_eq!(uncalibrated["ok"], false, "{uncalibrated}");
     }
@@ -5528,10 +5692,15 @@ mod tests {
             "shared w101 manifest must carry verified build pin"
         );
 
-        let req = sensor_qualification_request("w101", &w101_dir);
+        let crop_p = Path::new("logs/hud_crop_w101.bmp");
+        let req = sensor_qualification_request("w101", &w101_dir, Some(crop_p));
         assert_eq!(req["use_cached_frame"], serde_json::json!(true));
         assert_eq!(req["wait_ms"], serde_json::json!(0));
         assert!(req["hud_calib"].as_str().is_some());
+        assert_eq!(
+            req["export_hud_crop_path"],
+            serde_json::json!("logs/hud_crop_w101.bmp")
+        );
     }
 
     #[test]

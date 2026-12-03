@@ -160,22 +160,432 @@ pub fn evaluate_ocr_region_bgra(
     Ok(res.text.trim().to_string())
 }
 
-/// Evaluates all `BarGauge` and `OcrRegion` sensors declared in `manifest.provides_data`.
-pub fn evaluate_manifest_sensors(
+/// Dominant hue channel for circular liquid orb gauges (`orientation = "orb-red" | "orb-blue" | "orb-green"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrbHue {
+    Red,
+    Blue,
+    Green,
+}
+
+impl OrbHue {
+    /// Parses a manifest `BarGauge.orientation` value into an [`OrbHue`] when orb mode is declared.
+    pub fn from_orientation(orientation: &str) -> Option<Self> {
+        match orientation.trim().to_ascii_lowercase().as_str() {
+            "orb-red" => Some(Self::Red),
+            "orb-blue" => Some(Self::Blue),
+            "orb-green" => Some(Self::Green),
+            _ => None,
+        }
+    }
+}
+
+/// Pixel-space geometry of a dynamically located circular liquid orb inside one BGRA frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetectedOrbGeometry {
+    pub center_x: u32,
+    pub center_y: u32,
+    pub radius: u32,
+    pub waterline_y: u32,
+    pub liquid_pixels: usize,
+}
+
+/// Combined fill ratio and located orb geometry returned by [`evaluate_orb_gauge_bgra`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct OrbGaugeMeasurement {
+    pub ratio: f64,
+    pub orb: DetectedOrbGeometry,
+}
+
+/// Maximum exported HUD crop dimensions (bounded review artifact written by `--qualify-pack`).
+pub const MAX_HUD_EXPORT_CROP_W: u32 = 640;
+pub const MAX_HUD_EXPORT_CROP_H: u32 = 480;
+
+fn is_orb_liquid_pixel(r: i32, g: i32, b: i32, hue: OrbHue) -> bool {
+    match hue {
+        // Red/crimson orb liquid (including glossy top pink-red highlight; rejects warm tan wood/white sky).
+        OrbHue::Red => {
+            (r >= 85 && (r - b) >= 35 && (r - g) >= 35)
+                || (r >= 200 && (r - g) >= 25 && (r - b) >= 20)
+        }
+        // Royal-blue to indigo-violet orb liquid (rejects white sky, yellow text, and orange backgrounds).
+        OrbHue::Blue => b >= 75 && (b - g) >= 25 && (b + 20) >= r,
+        // Green/yellow-green orb liquid.
+        OrbHue::Green => g >= 85 && (g - b) >= 35 && (g + 20) >= r,
+    }
+}
+
+/// Yellow numeric HUD overlay pixels (e.g. W101 globe numbers) excluded from fill chords.
+fn is_yellow_overlay_digit(r: i32, g: i32, b: i32) -> bool {
+    r >= 165 && g >= 145 && b <= 95
+}
+
+fn is_dark_orb_rim(r: i32, g: i32, b: i32) -> bool {
+    r <= 48 && g <= 48 && b <= 48
+}
+
+/// Dynamically locates a circular liquid orb inside `roi` and measures its vertical waterline fill
+/// ratio `[0.0, 1.0]`.
+///
+/// # Fail-Closed Semantics (`P1-REV3-GLOBES`)
+/// - Uniform / blank ROIs (`max_luma - min_luma < 12.0`, e.g., all-white or all-black frames) fail
+///   closed with `Err("hud-absent-uniform-roi")` instead of reporting `0.0`.
+/// - ROIs with insufficient hue-matched liquid pixels (`< 32` pixels or no dense liquid row) fail
+///   closed with `Err("hud-orb-not-detected")` instead of reporting `0.0`.
+/// - Excludes bright yellow overlay digits from chord sampling so centered numbers do not bias fill.
+pub fn evaluate_orb_gauge_bgra(
+    bgra: &[u8],
+    frame_w: u32,
+    frame_h: u32,
+    roi: SensorRoiRect,
+    hue: OrbHue,
+) -> Result<OrbGaugeMeasurement, String> {
+    let expected = (frame_w as usize)
+        .checked_mul(frame_h as usize)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| "frame dimensions overflow".to_string())?;
+    if bgra.len() != expected {
+        return Err(format!("bgra len {} != expected {expected}", bgra.len()));
+    }
+    if roi.width < 8
+        || roi.height < 8
+        || roi.x + roi.width > frame_w
+        || roi.y + roi.height > frame_h
+    {
+        return Err("roi out of frame bounds or smaller than 8x8".into());
+    }
+
+    let mut lum_min = 255.0_f64;
+    let mut lum_max = 0.0_f64;
+    let mut total_liq = 0usize;
+    let mut liq_rows: Vec<(u32, u32, u32, usize)> = Vec::new();
+
+    for y in roi.y..(roi.y + roi.height) {
+        let row_base = (y as usize) * (frame_w as usize) * 4;
+        let mut min_x = u32::MAX;
+        let mut max_x = 0u32;
+        let mut row_cnt = 0usize;
+        for x in roi.x..(roi.x + roi.width) {
+            let idx = row_base + (x as usize) * 4;
+            let b = i32::from(bgra[idx]);
+            let g = i32::from(bgra[idx + 1]);
+            let r = i32::from(bgra[idx + 2]);
+            let luma = 0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b);
+            if luma < lum_min {
+                lum_min = luma;
+            }
+            if luma > lum_max {
+                lum_max = luma;
+            }
+            if is_orb_liquid_pixel(r, g, b, hue) {
+                if x < min_x {
+                    min_x = x;
+                }
+                if x > max_x {
+                    max_x = x;
+                }
+                row_cnt += 1;
+                total_liq += 1;
+            }
+        }
+        // Require at least 6 hue-matched pixels on a row to suppress isolated specular/noise flecks.
+        if row_cnt >= 6 {
+            liq_rows.push((y, min_x, max_x, row_cnt));
+        }
+    }
+
+    if lum_max - lum_min < 12.0 {
+        return Err("hud-absent-uniform-roi".into());
+    }
+    if total_liq < 32 || liq_rows.is_empty() {
+        return Err("hud-orb-not-detected".into());
+    }
+
+    let Some(&(_best_y, lx0, lx1, _)) = liq_rows.iter().max_by_key(|r| r.3) else {
+        return Err("hud-orb-not-detected".into());
+    };
+    let cx = f64::from(lx0 + lx1) * 0.5;
+    let diam = f64::from((lx1.saturating_sub(lx0) + 1).max(16));
+    let rad = diam * 0.5;
+    let top_liq = liq_rows[0].0;
+    let bot_liq = liq_rows[liq_rows.len() - 1].0;
+
+    // Probe upward from top_liq near cx through any dark empty upper interior and dark top bezel
+    // rim, recording the highest connected dark row (stopping once non-dark background is reached
+    // after seeing the rim/empty glass).
+    let search_top = roi
+        .y
+        .max((f64::from(bot_liq) - diam * 1.15).round().max(0.0) as u32);
+    let cx_i = cx.round() as u32;
+    let probe_x0 = roi.x.max(cx_i.saturating_sub(6));
+    let probe_x1 = (roi.x + roi.width - 1).min(cx_i.saturating_add(6));
+    let mut top_rim: Option<u32> = None;
+    let mut non_dark_after_rim = 0u32;
+    for y in (search_top..=top_liq).rev() {
+        let row_base = (y as usize) * (frame_w as usize) * 4;
+        let mut dark_hits = 0usize;
+        for x in probe_x0..=probe_x1 {
+            let idx = row_base + (x as usize) * 4;
+            if is_dark_orb_rim(
+                i32::from(bgra[idx + 2]),
+                i32::from(bgra[idx + 1]),
+                i32::from(bgra[idx]),
+            ) {
+                dark_hits += 1;
+            }
+        }
+        if dark_hits >= 4 {
+            top_rim = Some(y);
+            non_dark_after_rim = 0;
+        } else if top_rim.is_some() {
+            non_dark_after_rim += 1;
+            if non_dark_after_rim >= 2 {
+                break;
+            }
+        }
+    }
+
+    let cy = match top_rim {
+        Some(rim_y) => f64::from(rim_y) + rad,
+        None => {
+            if f64::from(bot_liq.saturating_sub(top_liq)) >= diam * 0.85 {
+                f64::from(top_liq + bot_liq) * 0.5
+            } else {
+                f64::from(bot_liq) - rad
+            }
+        }
+    };
+
+    // Measure vertical waterline across the inner 85% disk [cy - 0.85*rad, cy + 0.85*rad].
+    let inner_r = rad * 0.85;
+    let y_top = roi.y.max((cy - inner_r).round().max(0.0) as u32);
+    let y_bot = (roi.y + roi.height - 1).min((cy + inner_r).round().max(0.0) as u32);
+    let mut waterline_y: Option<u32> = None;
+    for y in y_top..=y_bot {
+        let dy = f64::from(y) - cy;
+        let half_w = (inner_r * inner_r - dy * dy).max(0.0).sqrt();
+        let rx0 = roi.x.max((cx - half_w).round().max(0.0) as u32);
+        let rx1 = (roi.x + roi.width - 1).min((cx + half_w).round().max(0.0) as u32);
+        let row_base = (y as usize) * (frame_w as usize) * 4;
+        let mut chord_liq = 0usize;
+        let mut chord_tot = 0usize;
+        for x in rx0..=rx1 {
+            let idx = row_base + (x as usize) * 4;
+            let b = i32::from(bgra[idx]);
+            let g = i32::from(bgra[idx + 1]);
+            let r = i32::from(bgra[idx + 2]);
+            if is_yellow_overlay_digit(r, g, b) {
+                continue;
+            }
+            chord_tot += 1;
+            if is_orb_liquid_pixel(r, g, b, hue) {
+                chord_liq += 1;
+            }
+        }
+        // >= 25% of non-text circular chord hue-matched identifies the top liquid waterline row.
+        if chord_tot >= 4 && chord_liq * 4 >= chord_tot {
+            waterline_y = Some(y);
+            break;
+        }
+    }
+
+    let Some(wl_y) = waterline_y else {
+        return Err("hud-orb-not-detected".into());
+    };
+    let span = f64::from(y_bot.saturating_sub(y_top).max(1));
+    let ratio = (f64::from(y_bot.saturating_sub(wl_y)) / span).clamp(0.0, 1.0);
+    Ok(OrbGaugeMeasurement {
+        ratio,
+        orb: DetectedOrbGeometry {
+            center_x: cx.round().clamp(0.0, f64::from(frame_w - 1)) as u32,
+            center_y: cy.round().clamp(0.0, f64::from(frame_h - 1)) as u32,
+            radius: rad.round().max(1.0) as u32,
+            waterline_y: wl_y,
+            liquid_pixels: total_liq,
+        },
+    })
+}
+
+/// Computes a bounded review crop rectangle (capped at [`MAX_HUD_EXPORT_CROP_W`] ×
+/// [`MAX_HUD_EXPORT_CROP_H`]) covering lower-left globe ROIs (`hud.health` / `hud.mana`) when
+/// present, or the clamped bounding box of resolved ROIs otherwise.
+pub fn compute_bounded_hud_export_crop(
+    frame_w: u32,
+    frame_h: u32,
+    rois: &BTreeMap<String, SensorRoiRect>,
+) -> Option<SensorRoiRect> {
+    if frame_w == 0 || frame_h == 0 {
+        return None;
+    }
+    let has_globe_roi = rois.contains_key("hud.health") || rois.contains_key("hud.mana");
+    let (mut x1, mut y1, mut x2, mut y2) = if has_globe_roi {
+        let base_w = 500u32.min(frame_w);
+        let base_h = 350u32.min(frame_h);
+        (0u32, frame_h.saturating_sub(base_h), base_w, frame_h)
+    } else if let Some(first) = rois.values().next() {
+        (
+            first.x,
+            first.y,
+            first.x.saturating_add(first.width),
+            first.y.saturating_add(first.height),
+        )
+    } else {
+        let base_w = 500u32.min(frame_w);
+        let base_h = 350u32.min(frame_h);
+        (0u32, frame_h.saturating_sub(base_h), base_w, frame_h)
+    };
+
+    for (key, r) in rois {
+        if has_globe_roi && key != "hud.health" && key != "hud.mana" && key != "fishing.energyOrb" {
+            continue;
+        }
+        x1 = x1.min(r.x);
+        y1 = y1.min(r.y);
+        x2 = x2.max(r.x.saturating_add(r.width));
+        y2 = y2.max(r.y.saturating_add(r.height));
+    }
+    x1 = x1.min(frame_w - 1);
+    y1 = y1.min(frame_h - 1);
+    let width = x2
+        .min(frame_w)
+        .saturating_sub(x1)
+        .clamp(1, MAX_HUD_EXPORT_CROP_W.min(frame_w - x1));
+    let height = y2
+        .min(frame_h)
+        .saturating_sub(y1)
+        .clamp(1, MAX_HUD_EXPORT_CROP_H.min(frame_h - y1));
+    Some(SensorRoiRect {
+        x: x1,
+        y: y1,
+        width,
+        height,
+    })
+}
+
+/// Writes a bounded top-down 32-bit BGRA uncompressed `.bmp` crop from `bgra` to `out_path`
+/// without any external image-codec dependency. Rejects non-`.bmp` paths and `..` traversal segments.
+pub fn write_bgra_crop_bmp(
+    bgra: &[u8],
+    frame_w: u32,
+    frame_h: u32,
+    crop: SensorRoiRect,
+    out_path: &std::path::Path,
+) -> Result<SensorRoiRect, String> {
+    if out_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| !e.eq_ignore_ascii_case("bmp"))
+        .unwrap_or(true)
+    {
+        return Err("export_hud_crop_path must end with .bmp".into());
+    }
+    if out_path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("export_hud_crop_path must not contain '..' segments".into());
+    }
+    let expected = (frame_w as usize)
+        .checked_mul(frame_h as usize)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| "frame dimensions overflow".to_string())?;
+    if bgra.len() != expected {
+        return Err(format!("bgra len {} != expected {expected}", bgra.len()));
+    }
+    if crop.width == 0
+        || crop.height == 0
+        || crop.width > MAX_HUD_EXPORT_CROP_W
+        || crop.height > MAX_HUD_EXPORT_CROP_H
+        || crop.x + crop.width > frame_w
+        || crop.y + crop.height > frame_h
+    {
+        return Err("crop rect out of bounds or exceeds bounded export limit".into());
+    }
+
+    let pixel_bytes = (crop.width as u32)
+        .checked_mul(crop.height)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| "crop byte size overflow".to_string())?;
+    let file_size = 54u32
+        .checked_add(pixel_bytes)
+        .ok_or_else(|| "bmp file size overflow".to_string())?;
+
+    let mut buf = Vec::with_capacity(file_size as usize);
+    // BITMAPFILEHEADER (14 bytes)
+    buf.extend_from_slice(b"BM");
+    buf.extend_from_slice(&file_size.to_le_bytes());
+    buf.extend_from_slice(&0u16.to_le_bytes());
+    buf.extend_from_slice(&0u16.to_le_bytes());
+    buf.extend_from_slice(&54u32.to_le_bytes());
+    // BITMAPINFOHEADER (40 bytes), negative biHeight encodes top-down scanline order.
+    buf.extend_from_slice(&40u32.to_le_bytes());
+    buf.extend_from_slice(&(crop.width as i32).to_le_bytes());
+    buf.extend_from_slice(&(-(crop.height as i32)).to_le_bytes());
+    buf.extend_from_slice(&1u16.to_le_bytes());
+    buf.extend_from_slice(&32u16.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+    buf.extend_from_slice(&pixel_bytes.to_le_bytes());
+    buf.extend_from_slice(&2835i32.to_le_bytes()); // 72 DPI
+    buf.extend_from_slice(&2835i32.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+
+    for dy in 0..crop.height {
+        let start = (((crop.y + dy) as usize) * (frame_w as usize) + (crop.x as usize)) * 4;
+        let end = start + (crop.width as usize) * 4;
+        buf.extend_from_slice(&bgra[start..end]);
+    }
+
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("create hud crop dir {}: {e}", parent.display()))?;
+        }
+    }
+    std::fs::write(out_path, &buf)
+        .map_err(|e| format!("write hud crop {}: {e}", out_path.display()))?;
+    Ok(crop)
+}
+
+/// Evaluates all `BarGauge` (including circular `orb-red`/`orb-blue`/`orb-green` gauges) and
+/// `OcrRegion` sensors declared in `manifest.provides_data`, returning both typed readings and
+/// dynamically located orb geometries for any orb sensors.
+pub fn evaluate_manifest_sensors_detailed(
     manifest: &AdapterManifest,
     rois: &BTreeMap<String, SensorRoiRect>,
     bgra: &[u8],
     frame_w: u32,
     frame_h: u32,
-) -> BTreeMap<String, SensorFactValue> {
+) -> (
+    BTreeMap<String, SensorFactValue>,
+    BTreeMap<String, DetectedOrbGeometry>,
+) {
     let mut out = BTreeMap::new();
+    let mut orbs = BTreeMap::new();
     for (fact_id, sensor) in &manifest.provides_data {
         let val = match sensor {
-            SensorBinding::BarGauge { roi_key, .. } => match rois.get(roi_key) {
-                Some(&roi) => match evaluate_bar_gauge_bgra(bgra, frame_w, frame_h, roi) {
-                    Ok(ratio) => SensorFactValue::Ratio(ratio),
-                    Err(e) => SensorFactValue::Unknown(e),
-                },
+            SensorBinding::BarGauge {
+                roi_key,
+                orientation,
+                ..
+            } => match rois.get(roi_key) {
+                Some(&roi) => {
+                    if let Some(hue) = OrbHue::from_orientation(orientation) {
+                        match evaluate_orb_gauge_bgra(bgra, frame_w, frame_h, roi, hue) {
+                            Ok(measured) => {
+                                orbs.insert(fact_id.clone(), measured.orb);
+                                SensorFactValue::Ratio(measured.ratio)
+                            }
+                            Err(e) => SensorFactValue::Unknown(e),
+                        }
+                    } else {
+                        match evaluate_bar_gauge_bgra(bgra, frame_w, frame_h, roi) {
+                            Ok(ratio) => SensorFactValue::Ratio(ratio),
+                            Err(e) => SensorFactValue::Unknown(e),
+                        }
+                    }
+                }
                 None => SensorFactValue::Unknown(format!("missing-roi:{roi_key}")),
             },
             SensorBinding::OcrRegion { roi_key, .. } => match rois.get(roi_key) {
@@ -189,7 +599,18 @@ pub fn evaluate_manifest_sensors(
         };
         out.insert(fact_id.clone(), val);
     }
-    out
+    (out, orbs)
+}
+
+/// Evaluates all `BarGauge` and `OcrRegion` sensors declared in `manifest.provides_data`.
+pub fn evaluate_manifest_sensors(
+    manifest: &AdapterManifest,
+    rois: &BTreeMap<String, SensorRoiRect>,
+    bgra: &[u8],
+    frame_w: u32,
+    frame_h: u32,
+) -> BTreeMap<String, SensorFactValue> {
+    evaluate_manifest_sensors_detailed(manifest, rois, bgra, frame_w, frame_h).0
 }
 
 /// Anchored logical-pixel ROI specification from `games/<id>/hud-calib.json`.
@@ -804,16 +1225,21 @@ mod tests {
         );
     }
 
-    /// Normalized `{x, y, width, height}` entries (0f7d0547, used by `games/w101/hud-calib.json`)
-    /// scale with the frame, and coordinates outside `[0, 1]` are rejected.
+    /// Normalized `{x, y, width, height}` entries scale with the frame, coordinates outside
+    /// `[0, 1]` are rejected, and `games/w101/hud-calib.json` bottom-left-anchored globe search
+    /// ROIs enclose Codex's measured live W101 globe centers at `2544x1372`.
     #[test]
     fn parses_normalized_hud_calib_entries_and_rejects_out_of_range() {
-        let w101 = include_str!("../../../games/w101/hud-calib.json");
+        let normalized_doc = r#"{
+            "schemaVersion": 1,
+            "gameId": "sample",
+            "hud": {
+                "health": { "x": 0.015, "y": 0.80, "width": 0.055, "height": 0.14 }
+            }
+        }"#;
         for (w, h) in [(1280u32, 720u32), (1920, 1080)] {
-            let rois = parse_hud_calib_rois(w101, w, h, None).expect("w101 hud-calib");
+            let rois = parse_hud_calib_rois(normalized_doc, w, h, None).expect("norm hud-calib");
             let health = rois["hud.health"];
-            // health is { x: 0.015, y: 0.80, width: 0.055, height: 0.14 }
-            // Edges round outward by under a pixel each, so check edges, not sizes.
             let near = |px: u32, frac: f64, dim: u32| (px as f64 - frac * dim as f64).abs() < 1.0;
             assert!(
                 near(health.x, 0.015, w) && near(health.y, 0.80, h),
@@ -824,6 +1250,27 @@ mod tests {
                 "{health:?}"
             );
         }
+
+        // Verify games/w101/hud-calib.json encloses live P1-REV3-GLOBES centers (75,1251) and (148,1288) at 2544x1372.
+        let w101 = include_str!("../../../games/w101/hud-calib.json");
+        let rois_2544 = parse_hud_calib_rois(w101, 2544, 1372, None).expect("w101 2544x1372");
+        let h_rect = rois_2544["hud.health"];
+        let m_rect = rois_2544["hud.mana"];
+        assert!(
+            h_rect.x <= 75
+                && 75 < h_rect.x + h_rect.width
+                && h_rect.y <= 1251
+                && 1251 < h_rect.y + h_rect.height,
+            "hud.health {h_rect:?} must enclose live health center (75, 1251)"
+        );
+        assert!(
+            m_rect.x <= 148
+                && 148 < m_rect.x + m_rect.width
+                && m_rect.y <= 1288
+                && 1288 < m_rect.y + m_rect.height,
+            "hud.mana {m_rect:?} must enclose live mana center (148, 1288)"
+        );
+
         for bad in [
             r#"{ "x": 0.9, "y": 0.1, "width": 0.2, "height": 0.1 }"#,
             r#"{ "x": -0.1, "y": 0.1, "width": 0.2, "height": 0.1 }"#,
@@ -836,6 +1283,134 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn dynamic_orb_locator_measures_fill_rejects_absent_hud_and_exports_bounded_bmp_crop() {
+        let (fw, fh) = (200u32, 200u32);
+        let roi = SensorRoiRect {
+            x: 10,
+            y: 10,
+            width: 140,
+            height: 140,
+        };
+
+        // 1. Blank white (like hud-after.png) and blank black frames fail closed as Unknown, never 0.0.
+        let white = vec![255u8; (fw * fh * 4) as usize];
+        assert_eq!(
+            evaluate_orb_gauge_bgra(&white, fw, fh, roi, OrbHue::Red).unwrap_err(),
+            "hud-absent-uniform-roi"
+        );
+        let black = vec![0u8; (fw * fh * 4) as usize];
+        assert_eq!(
+            evaluate_orb_gauge_bgra(&black, fw, fh, roi, OrbHue::Blue).unwrap_err(),
+            "hud-absent-uniform-roi"
+        );
+
+        // 2. Non-uniform greyscale checkerboard with no orb liquid fails closed as hud-orb-not-detected.
+        let mut grey_tex = vec![40u8; (fw * fh * 4) as usize];
+        for y in 0..fh {
+            for x in 0..fw {
+                if (x + y) % 2 == 0 {
+                    let i = ((y * fw + x) * 4) as usize;
+                    grey_tex[i] = 180;
+                    grey_tex[i + 1] = 180;
+                    grey_tex[i + 2] = 180;
+                    grey_tex[i + 3] = 255;
+                }
+            }
+        }
+        assert_eq!(
+            evaluate_orb_gauge_bgra(&grey_tex, fw, fh, roi, OrbHue::Red).unwrap_err(),
+            "hud-orb-not-detected"
+        );
+
+        // 3. Synthetic circular orbs (full 1.0 and half 0.5) with dark rim + yellow overlay digits.
+        let paint_orb = |fill_frac: f64, hue: OrbHue| -> Vec<u8> {
+            let mut buf = vec![240u8; (fw * fh * 4) as usize];
+            let (cx, cy, rad) = (82.0_f64, 84.0_f64, 40.0_f64);
+            let waterline = cy + rad - fill_frac * (2.0 * rad);
+            for y in 0..fh {
+                for x in 0..fw {
+                    let dx = f64::from(x) - cx;
+                    let dy = f64::from(y) - cy;
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    let i = ((y * fw + x) * 4) as usize;
+                    if dist >= rad - 2.0 && dist <= rad + 2.0 {
+                        // Dark circular bezel rim
+                        buf[i] = 15;
+                        buf[i + 1] = 15;
+                        buf[i + 2] = 15;
+                        buf[i + 3] = 255;
+                    } else if dist < rad - 2.0 {
+                        if (dy.abs() < 6.0) && (dx.abs() < 16.0) {
+                            // Centered bright yellow HUD digits (must not bias fill ratio)
+                            buf[i] = 10;
+                            buf[i + 1] = 230;
+                            buf[i + 2] = 250;
+                            buf[i + 3] = 255;
+                        } else if f64::from(y) >= waterline {
+                            match hue {
+                                OrbHue::Red => {
+                                    buf[i] = 30;
+                                    buf[i + 1] = 35;
+                                    buf[i + 2] = 220;
+                                }
+                                OrbHue::Blue => {
+                                    buf[i] = 225;
+                                    buf[i + 1] = 60;
+                                    buf[i + 2] = 45;
+                                }
+                                OrbHue::Green => {
+                                    buf[i] = 25;
+                                    buf[i + 1] = 210;
+                                    buf[i + 2] = 60;
+                                }
+                            }
+                            buf[i + 3] = 255;
+                        } else {
+                            // Empty dark orb upper interior
+                            buf[i] = 30;
+                            buf[i + 1] = 30;
+                            buf[i + 2] = 30;
+                            buf[i + 3] = 255;
+                        }
+                    }
+                }
+            }
+            buf
+        };
+
+        let full_red = paint_orb(1.0, OrbHue::Red);
+        let m_full =
+            evaluate_orb_gauge_bgra(&full_red, fw, fh, roi, OrbHue::Red).expect("full red");
+        assert!(m_full.ratio >= 0.92, "expected ~1.0, got {}", m_full.ratio);
+        assert!((m_full.orb.center_x as i32 - 82).abs() <= 2);
+        assert!((m_full.orb.center_y as i32 - 84).abs() <= 4);
+
+        let half_blue = paint_orb(0.5, OrbHue::Blue);
+        let m_half =
+            evaluate_orb_gauge_bgra(&half_blue, fw, fh, roi, OrbHue::Blue).expect("half blue");
+        assert!(
+            (m_half.ratio - 0.5).abs() <= 0.10,
+            "expected ~0.5, got {}",
+            m_half.ratio
+        );
+
+        // 4. Bounded BMP crop export round-trips header & pixels and rejects traversal / bad ext.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let bad_ext = tmp.path().join("crop.png");
+        assert!(write_bgra_crop_bmp(&full_red, fw, fh, roi, &bad_ext).is_err());
+        let bad_trav = tmp.path().join("../escape.bmp");
+        assert!(write_bgra_crop_bmp(&full_red, fw, fh, roi, &bad_trav).is_err());
+
+        let bmp_path = tmp.path().join("hud_crop_w101.bmp");
+        let written_rect =
+            write_bgra_crop_bmp(&full_red, fw, fh, roi, &bmp_path).expect("write bmp");
+        assert_eq!(written_rect, roi);
+        let bytes = std::fs::read(&bmp_path).expect("read bmp");
+        assert_eq!(&bytes[0..2], b"BM");
+        assert_eq!(bytes.len(), 54 + (roi.width * roi.height * 4) as usize);
     }
 
     #[test]

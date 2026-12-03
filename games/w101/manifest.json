@@ -14,12 +14,12 @@
     "vital.health_ratio": {
       "kind": "bar_gauge",
       "roi_key": "hud.health",
-      "orientation": "vertical"
+      "orientation": "orb-red"
     },
     "vital.mana_ratio": {
       "kind": "bar_gauge",
       "roi_key": "hud.mana",
-      "orientation": "vertical"
+      "orientation": "orb-blue"
     },
     "vital.energy_ratio": {
       "kind": "bar_gauge",

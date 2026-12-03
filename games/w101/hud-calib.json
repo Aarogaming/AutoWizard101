@@ -2,8 +2,24 @@
   "schemaVersion": 1,
   "gameId": "w101",
   "hud": {
-    "health": { "x": 0.015, "y": 0.80, "width": 0.055, "height": 0.14 },
-    "mana": { "x": 0.075, "y": 0.84, "width": 0.045, "height": 0.11 },
+    "health": {
+      "anchor": "bottom-left",
+      "dx": 4,
+      "dy": -108,
+      "dw": 74,
+      "dh": 82,
+      "scaleMode": "height-ratio",
+      "referenceHeight": 720
+    },
+    "mana": {
+      "anchor": "bottom-left",
+      "dx": 50,
+      "dy": -74,
+      "dw": 56,
+      "dh": 62,
+      "scaleMode": "height-ratio",
+      "referenceHeight": 720
+    },
     "interactionPrompt": { "x": 0.32, "y": 0.72, "width": 0.36, "height": 0.08 },
     "questObjective": { "x": 0.74, "y": 0.16, "width": 0.24, "height": 0.12 }
   },
