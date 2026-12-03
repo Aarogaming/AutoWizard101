@@ -1,10 +1,138 @@
 //! `winrt_ocr`: Native Windows Runtime OCR (`Windows.Media.Ocr.OcrEngine`) over BGRA8 frames,
 //! replacing C#'s `Windows.Media.Ocr` dependency in `MaelstromVision.cs`.
+//!
+//! Tight HUD/label crops without surrounding quiet margins or with small glyph height often cause
+//! `Windows.Media.Ocr.OcrEngine` to return empty text on the first pass. When an initial pass
+//! returns empty text, [`recognize_bgra_text`] automatically retries once with a border-sampled
+//! quiet margin (`OCR_QUIET_PAD_PX`) and 2x nearest-neighbor upscale for compact crops so tight
+//! positive crops read reliably while blank frames continue to return empty text.
+
+/// Quiet border width (in destination pixels per side) added on tight-crop OCR retry.
+/// 24 px provides enough whitespace around compact HUD labels for WinRT line segmentation.
+pub const OCR_QUIET_PAD_PX: u32 = 24;
+
+/// Crops narrower than this width or shorter than this height are upscaled 2x on retry so
+/// WinRT OCR sees readable glyph heights (~>= 24 px).
+pub const OCR_UPSCALE_MIN_WIDTH: u32 = 160;
+pub const OCR_UPSCALE_MIN_HEIGHT: u32 = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OcrRecognitionResult {
     pub text: String,
     pub lines: Vec<String>,
+}
+
+/// Samples perimeter pixels of a BGRA8 image to estimate the quiet border fill color `(b, g, r, a)`.
+fn average_border_bgra(bgra: &[u8], width: u32, height: u32) -> [u8; 4] {
+    let mut sum_b = 0u64;
+    let mut sum_g = 0u64;
+    let mut sum_r = 0u64;
+    let mut count = 0u64;
+
+    let mut sample = |x: u32, y: u32| {
+        let idx = ((y as usize) * (width as usize) + (x as usize)) * 4;
+        if idx + 3 < bgra.len() {
+            sum_b += u64::from(bgra[idx]);
+            sum_g += u64::from(bgra[idx + 1]);
+            sum_r += u64::from(bgra[idx + 2]);
+            count += 1;
+        }
+    };
+
+    for x in 0..width {
+        sample(x, 0);
+        if height > 1 {
+            sample(x, height - 1);
+        }
+    }
+    for y in 1..height.saturating_sub(1) {
+        sample(0, y);
+        if width > 1 {
+            sample(width - 1, y);
+        }
+    }
+
+    if count == 0 {
+        [0, 0, 0, 255]
+    } else {
+        [
+            (sum_b / count) as u8,
+            (sum_g / count) as u8,
+            (sum_r / count) as u8,
+            255,
+        ]
+    }
+}
+
+/// Pads and optionally nearest-neighbor upscales a BGRA8 crop for tight-crop WinRT OCR retry.
+///
+/// Fails closed on zero dimensions, scale 0, overflow, or mismatched `bgra.len()`.
+pub fn pad_and_scale_bgra_for_ocr(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    pad_px: u32,
+    scale: u32,
+) -> Result<(Vec<u8>, u32, u32), String> {
+    if width == 0 || height == 0 || scale == 0 {
+        return Err("pad_and_scale_bgra_for_ocr requires non-zero dimensions and scale".into());
+    }
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| "image dimensions overflow".to_string())?;
+    if bgra.len() != expected {
+        return Err(format!(
+            "bgra len {} does not match {}x{}x4",
+            bgra.len(),
+            width,
+            height
+        ));
+    }
+
+    let scaled_w = width
+        .checked_mul(scale)
+        .ok_or_else(|| "scaled width overflow".to_string())?;
+    let scaled_h = height
+        .checked_mul(scale)
+        .ok_or_else(|| "scaled height overflow".to_string())?;
+    let pad2 = pad_px
+        .checked_mul(2)
+        .ok_or_else(|| "pad overflow".to_string())?;
+    let out_w = scaled_w
+        .checked_add(pad2)
+        .ok_or_else(|| "padded width overflow".to_string())?;
+    let out_h = scaled_h
+        .checked_add(pad2)
+        .ok_or_else(|| "padded height overflow".to_string())?;
+    let out_len = (out_w as usize)
+        .checked_mul(out_h as usize)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| "padded buffer size overflow".to_string())?;
+
+    let fill = average_border_bgra(bgra, width, height);
+    let mut out = vec![0u8; out_len];
+    for px in out.chunks_exact_mut(4) {
+        px.copy_from_slice(&fill);
+    }
+
+    for sy in 0..height {
+        for sx in 0..width {
+            let src_idx = ((sy as usize) * (width as usize) + (sx as usize)) * 4;
+            let pixel = [bgra[src_idx], bgra[src_idx + 1], bgra[src_idx + 2], 255u8];
+            let base_y = pad_px + sy * scale;
+            let base_x = pad_px + sx * scale;
+            for oy in 0..scale {
+                let dst_row = ((base_y + oy) as usize) * (out_w as usize);
+                for ox in 0..scale {
+                    let dst_idx = (dst_row + (base_x + ox) as usize) * 4;
+                    out[dst_idx..dst_idx + 4].copy_from_slice(&pixel);
+                }
+            }
+        }
+    }
+
+    Ok((out, out_w, out_h))
 }
 
 /// Returns `true` if `Windows.Media.Ocr.OcrEngine` can be initialized for the user's profile languages.
@@ -18,9 +146,8 @@ pub fn is_winrt_ocr_available() -> bool {
     false
 }
 
-/// Runs `Windows.Media.Ocr` on an `width x height` BGRA8 pixel slice.
 #[cfg(windows)]
-pub fn recognize_bgra_text(
+fn recognize_bgra_once(
     bgra: &[u8],
     width: u32,
     height: u32,
@@ -64,9 +191,7 @@ pub fn recognize_bgra_text(
     let async_op = engine
         .RecognizeAsync(&bitmap)
         .map_err(|e| format!("OcrEngine::RecognizeAsync: {e}"))?;
-    let res = async_op
-        .get()
-        .map_err(|e| format!("OcrResult::get: {e}"))?;
+    let res = async_op.get().map_err(|e| format!("OcrResult::get: {e}"))?;
 
     let text = res
         .Text()
@@ -75,6 +200,28 @@ pub fn recognize_bgra_text(
     let lines = text.lines().map(|s| s.to_string()).collect();
 
     Ok(OcrRecognitionResult { text, lines })
+}
+
+/// Runs `Windows.Media.Ocr` on an `width x height` BGRA8 pixel slice, with one automatic
+/// quiet-border padded (+2x upscaled for compact crops) retry when the raw pass returns empty text.
+#[cfg(windows)]
+pub fn recognize_bgra_text(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<OcrRecognitionResult, String> {
+    let first = recognize_bgra_once(bgra, width, height)?;
+    if !first.text.trim().is_empty() {
+        return Ok(first);
+    }
+    let scale = if width < OCR_UPSCALE_MIN_WIDTH || height < OCR_UPSCALE_MIN_HEIGHT {
+        2
+    } else {
+        1
+    };
+    let (padded, out_w, out_h) =
+        pad_and_scale_bgra_for_ocr(bgra, width, height, OCR_QUIET_PAD_PX, scale)?;
+    recognize_bgra_once(&padded, out_w, out_h)
 }
 
 #[cfg(not(windows))]
@@ -89,6 +236,27 @@ pub fn recognize_bgra_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pad_and_scale_bgra_extends_border_color_and_scales_cleanly() {
+        // 4x2 crop with white border and a black pixel inside.
+        let mut src = vec![255u8; 4 * 2 * 4];
+        // Pixel (1, 0) dark.
+        src[4] = 0;
+        src[5] = 0;
+        src[6] = 0;
+        src[7] = 255;
+
+        let (out, w, h) = pad_and_scale_bgra_for_ocr(&src, 4, 2, 4, 2).expect("pad and scale");
+        assert_eq!(w, 4 * 2 + 8);
+        assert_eq!(h, 2 * 2 + 8);
+        assert_eq!(out.len(), (w * h * 4) as usize);
+        // Top-left corner pad pixel should be bright (average of 7 white + 1 black border pixels).
+        assert!(out[0] > 200 && out[1] > 200 && out[2] > 200 && out[3] == 255);
+        // Scaled dark pixel at (pad + 2, pad + 0) should be black.
+        let idx = ((4 * w + 6) as usize) * 4;
+        assert_eq!(&out[idx..idx + 4], &[0, 0, 0, 255]);
+    }
 
     #[test]
     fn winrt_ocr_validates_bounds_and_runs_on_blank_frame() {

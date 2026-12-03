@@ -474,6 +474,127 @@ impl RustJobDeckHost {
         })
     }
 
+    /// Subscribes an in-process consumer (scheduler, coach, recorder, HUD, or test) to the host's
+    /// categorized data server without replacing or restarting the server.
+    pub fn subscribe_data_topics(
+        &mut self,
+        mask: maelstrom_core::data_service::DataTopicMask,
+    ) -> std::sync::mpsc::Receiver<maelstrom_core::data_service::CategorizedDataSnapshot> {
+        self.data_server.subscribe_topics(mask)
+    }
+
+    /// Publishes measured sensor readings from `evaluate-sensors` into the resident
+    /// `MaelstromDataServer` (`DataTopic::Context` and, when vitals are observed,
+    /// `DataTopic::Resources`) while preserving `None` for all unobserved booleans.
+    fn publish_sensor_readings_to_data_server(
+        &mut self,
+        slug: &str,
+        frame_source: &str,
+        frame_seq: Option<u64>,
+        captured_ms: u64,
+        readings: &std::collections::BTreeMap<String, crate::adapter_sensors::SensorFactValue>,
+    ) -> Result<maelstrom_core::data_service::DataIngestionReceipt, String> {
+        use crate::adapter_sensors::SensorFactValue;
+        use maelstrom_core::data_service::{
+            AdapterInternalSnapshot, DataTopic, ObservationIdentity, ObservedContextBooleans,
+        };
+
+        let mut any_measured = false;
+        let mut active_prompt: Option<String> = None;
+        let mut health_ratio: Option<f64> = None;
+        let mut mana_ratio: Option<f64> = None;
+
+        for (fact_id, value) in readings {
+            match value {
+                SensorFactValue::Ratio(r) => {
+                    any_measured = true;
+                    if fact_id == "vital.health_ratio" {
+                        health_ratio = Some(*r);
+                    } else if fact_id == "vital.mana_ratio" {
+                        mana_ratio = Some(*r);
+                    }
+                }
+                SensorFactValue::Text(t) if !t.trim().is_empty() => {
+                    any_measured = true;
+                    if active_prompt.is_none()
+                        && (fact_id.contains("prompt")
+                            || fact_id.contains("dialogue")
+                            || fact_id.contains("quest"))
+                    {
+                        active_prompt = Some(t.trim().to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        self.step_counter = self.step_counter.saturating_add(1);
+        let game_id = if slug.trim().is_empty() {
+            "unknown"
+        } else {
+            slug.trim()
+        };
+        let ts_ms = captured_ms.max(1);
+        let obs_id = format!(
+            "sensor:{}:{}:{}",
+            game_id,
+            frame_seq.unwrap_or(self.step_counter),
+            ts_ms
+        );
+        let provider_id = format!("rust-host-sensors:{frame_source}");
+        let target_pid = self.preflight_owner.map(|(_, pid)| pid);
+        let target_hwnd = self.connected_hwnd;
+
+        let snapshot = if any_measured {
+            AdapterInternalSnapshot {
+                identity: ObservationIdentity {
+                    observation_id: obs_id,
+                    game_id: game_id.to_string(),
+                    provider_id,
+                    provider_present: true,
+                    target_pid,
+                    target_hwnd,
+                    captured_ms: ts_ms,
+                },
+                zone: None,
+                position: None,
+                yaw_rad: None,
+                booleans: ObservedContextBooleans::default(),
+                active_ui_prompt: active_prompt,
+                ui_node_count: 0,
+                ui_tree_nodes: Vec::new(),
+            }
+        } else {
+            AdapterInternalSnapshot::absent_provider(
+                obs_id,
+                game_id,
+                provider_id,
+                target_pid,
+                target_hwnd,
+                ts_ms,
+            )
+        };
+
+        let receipt = self.data_server.ingest_adapter_snapshot(snapshot)?;
+
+        if health_ratio.is_some() || mana_ratio.is_some() {
+            let mut next_res = self.data_server.categorized.resources().clone();
+            if let Some(hr) = health_ratio {
+                next_res.health_ratio = hr;
+            }
+            if let Some(mr) = mana_ratio {
+                next_res.mana_ratio = mr;
+            }
+            if let Ok(encoded) = serde_json::to_string(&next_res) {
+                let _ = self
+                    .data_server
+                    .publish_domain_json(DataTopic::Resources as u32, &encoded);
+            }
+        }
+
+        Ok(receipt)
+    }
+
     fn knowledge_summary_json(&self) -> serde_json::Value {
         let kn = self.data_server.categorized.knowledge();
         let tables_loaded = [
@@ -911,6 +1032,8 @@ impl RustJobDeckHost {
                     "mpck-inspect-routines",
                     "data-load-workspace-knowledge",
                     "data-knowledge-summary",
+                    "data-ingest-adapter-snapshot",
+                    "data-subscriber-readback",
                     "qualify-pack",
                     "recording-env-import",
                     "recording-env-publish",
@@ -1144,18 +1267,19 @@ impl RustJobDeckHost {
                     .get("slug")
                     .and_then(|v| v.as_str())
                     .or(self.selected_workspace.as_deref())
-                    .unwrap_or("");
+                    .unwrap_or("")
+                    .to_string();
                 let manifest =
                     if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
                         match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
-                        Ok(m) => m,
-                        Err(e) => {
-                            return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
-                                .to_string()
+                            Ok(m) => m,
+                            Err(e) => {
+                                return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
+                                    .to_string()
+                            }
                         }
-                    }
                     } else {
-                        match self.mcp.read_workspace_manifest(slug) {
+                        match self.mcp.read_workspace_manifest(&slug) {
                             Ok(m) => m,
                             Err(e) => {
                                 return serde_json::json!({ "ok": false, "error": e }).to_string()
@@ -1179,6 +1303,15 @@ impl RustJobDeckHost {
                         crate::adapter_sensors::evaluate_manifest_sensors_detailed(
                             &manifest, &rois, &bgra, width, height,
                         );
+                    let ingestion_receipt = self
+                        .publish_sensor_readings_to_data_server(
+                            &slug,
+                            "inline",
+                            None,
+                            now_ms.max(1),
+                            &readings,
+                        )
+                        .ok();
                     let mut resp = serde_json::json!({
                         "ok": true,
                         "frame_source": "inline",
@@ -1187,6 +1320,7 @@ impl RustJobDeckHost {
                         "roi_rects": rois,
                         "detected_orbs": detected_orbs,
                         "readings": readings,
+                        "ingestion_receipt": ingestion_receipt,
                     });
                     if let Some(crop_path) = parsed
                         .get("export_hud_crop_path")
@@ -1224,109 +1358,129 @@ impl RustJobDeckHost {
                 }
 
                 #[cfg(windows)]
-                if let Some(capturer) = self.wgc_capturer.as_ref() {
-                    let use_cached = parsed
-                        .get("use_cached_frame")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false);
-                    let wait_ms = parsed
-                        .get("wait_ms")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(0)
-                        .min(crate::wgc_capture::MAX_WGC_WAIT_MS);
-                    let grabbed = if use_cached {
-                        if let Some(cached) = capturer.latest_cached_frame() {
-                            Ok(Some((cached, "wgc-cached")))
+                {
+                    let grabbed_opt = self.wgc_capturer.as_ref().map(|capturer| {
+                        let use_cached = parsed
+                            .get("use_cached_frame")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        let wait_ms = parsed
+                            .get("wait_ms")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(0)
+                            .min(crate::wgc_capture::MAX_WGC_WAIT_MS);
+                        if use_cached {
+                            if let Some(cached) = capturer.latest_cached_frame() {
+                                Ok(Some((cached, "wgc-cached")))
+                            } else {
+                                capturer
+                                    .grab_frame_with_timeout(wait_ms)
+                                    .map(|(f, _)| f.map(|frame| (frame, "wgc-fresh")))
+                            }
                         } else {
                             capturer
                                 .grab_frame_with_timeout(wait_ms)
                                 .map(|(f, _)| f.map(|frame| (frame, "wgc-fresh")))
                         }
-                    } else {
-                        capturer
-                            .grab_frame_with_timeout(wait_ms)
-                            .map(|(f, _)| f.map(|frame| (frame, "wgc-fresh")))
-                    };
-                    match grabbed {
-                        Ok(Some((frame, frame_source))) => {
-                            let rois = match sensor_rois_from_request(
-                                &parsed,
-                                frame.width,
-                                frame.height,
-                            ) {
-                                Ok(rois) => rois,
-                                Err(err) => {
-                                    return serde_json::json!({ "ok": false, "error": err })
-                                        .to_string()
-                                }
-                            };
-                            let (readings, detected_orbs) =
-                                crate::adapter_sensors::evaluate_manifest_sensors_detailed(
-                                    &manifest,
-                                    &rois,
-                                    &frame.bgra,
+                    });
+                    if let Some(grabbed) = grabbed_opt {
+                        match grabbed {
+                            Ok(Some((frame, frame_source))) => {
+                                let rois = match sensor_rois_from_request(
+                                    &parsed,
                                     frame.width,
                                     frame.height,
-                                );
-                            let mut resp = serde_json::json!({
-                                "ok": true,
-                                "frame_source": frame_source,
-                                "frame_seq": frame.frame_seq,
-                                "frame_timestamp_ms": frame.frame_timestamp_ms,
-                                "width": frame.width,
-                                "height": frame.height,
-                                "roi_rects": rois,
-                                "detected_orbs": detected_orbs,
-                                "readings": readings,
-                            });
-                            if let Some(crop_path) = parsed
-                                .get("export_hud_crop_path")
-                                .and_then(|v| v.as_str())
-                                .filter(|s| !s.trim().is_empty())
-                            {
-                                if let Some(crop_rect) =
-                                    crate::adapter_sensors::compute_bounded_hud_export_crop(
-                                        frame.width,
-                                        frame.height,
+                                ) {
+                                    Ok(rois) => rois,
+                                    Err(err) => {
+                                        return serde_json::json!({ "ok": false, "error": err })
+                                            .to_string()
+                                    }
+                                };
+                                let (readings, detected_orbs) =
+                                    crate::adapter_sensors::evaluate_manifest_sensors_detailed(
+                                        &manifest,
                                         &rois,
-                                    )
-                                {
-                                    match crate::adapter_sensors::write_bgra_crop_bmp(
                                         &frame.bgra,
                                         frame.width,
                                         frame.height,
-                                        crop_rect,
-                                        Path::new(crop_path),
-                                    ) {
-                                        Ok(written) => {
-                                            resp["exported_hud_crop"] = serde_json::json!({
-                                                "path": crop_path,
-                                                "x": written.x,
-                                                "y": written.y,
-                                                "width": written.width,
-                                                "height": written.height,
-                                                "frame_seq": frame.frame_seq,
-                                                "frame_timestamp_ms": frame.frame_timestamp_ms,
-                                            });
-                                        }
-                                        Err(err) => {
-                                            resp["export_hud_crop_error"] = serde_json::json!(err);
+                                    );
+                                let captured_ms = if frame.frame_timestamp_ms > 0 {
+                                    frame.frame_timestamp_ms
+                                } else {
+                                    now_ms.max(1)
+                                };
+                                let ingestion_receipt = self
+                                    .publish_sensor_readings_to_data_server(
+                                        &slug,
+                                        frame_source,
+                                        Some(frame.frame_seq),
+                                        captured_ms,
+                                        &readings,
+                                    )
+                                    .ok();
+                                let mut resp = serde_json::json!({
+                                    "ok": true,
+                                    "frame_source": frame_source,
+                                    "frame_seq": frame.frame_seq,
+                                    "frame_timestamp_ms": frame.frame_timestamp_ms,
+                                    "width": frame.width,
+                                    "height": frame.height,
+                                    "roi_rects": rois,
+                                    "detected_orbs": detected_orbs,
+                                    "readings": readings,
+                                    "ingestion_receipt": ingestion_receipt,
+                                });
+                                if let Some(crop_path) = parsed
+                                    .get("export_hud_crop_path")
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.trim().is_empty())
+                                {
+                                    if let Some(crop_rect) =
+                                        crate::adapter_sensors::compute_bounded_hud_export_crop(
+                                            frame.width,
+                                            frame.height,
+                                            &rois,
+                                        )
+                                    {
+                                        match crate::adapter_sensors::write_bgra_crop_bmp(
+                                            &frame.bgra,
+                                            frame.width,
+                                            frame.height,
+                                            crop_rect,
+                                            Path::new(crop_path),
+                                        ) {
+                                            Ok(written) => {
+                                                resp["exported_hud_crop"] = serde_json::json!({
+                                                    "path": crop_path,
+                                                    "x": written.x,
+                                                    "y": written.y,
+                                                    "width": written.width,
+                                                    "height": written.height,
+                                                    "frame_seq": frame.frame_seq,
+                                                    "frame_timestamp_ms": frame.frame_timestamp_ms,
+                                                });
+                                            }
+                                            Err(err) => {
+                                                resp["export_hud_crop_error"] =
+                                                    serde_json::json!(err);
+                                            }
                                         }
                                     }
                                 }
+                                return resp.to_string();
                             }
-                            return resp.to_string();
-                        }
-                        Ok(None) => {
-                            return serde_json::json!({
-                                "ok": false,
-                                "pending": true,
-                                "error": "no-wgc-frame-ready",
-                            })
-                            .to_string()
-                        }
-                        Err(e) => {
-                            return serde_json::json!({ "ok": false, "error": e }).to_string()
+                            Ok(None) => {
+                                return serde_json::json!({
+                                    "ok": false,
+                                    "pending": true,
+                                    "error": "no-wgc-frame-ready",
+                                })
+                                .to_string()
+                            }
+                            Err(e) => {
+                                return serde_json::json!({ "ok": false, "error": e }).to_string()
+                            }
                         }
                     }
                 }
@@ -2802,18 +2956,19 @@ impl RustJobDeckHost {
                     .get("slug")
                     .and_then(|v| v.as_str())
                     .or(self.selected_workspace.as_deref())
-                    .unwrap_or("");
+                    .unwrap_or("")
+                    .to_string();
                 let manifest =
                     if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
                         match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
-                        Ok(m) => m,
-                        Err(e) => {
-                            return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
-                                .to_string()
+                            Ok(m) => m,
+                            Err(e) => {
+                                return serde_json::json!({ "ok": false, "error": format!("{e:?}") })
+                                    .to_string()
+                            }
                         }
-                    }
                     } else {
-                        match self.mcp.read_workspace_manifest(slug) {
+                        match self.mcp.read_workspace_manifest(&slug) {
                             Ok(m) => m,
                             Err(e) => {
                                 return serde_json::json!({ "ok": false, "error": e }).to_string()
@@ -3655,25 +3810,135 @@ impl RustJobDeckHost {
                 }
             }
             "data-load-workspace-knowledge" => {
+                use maelstrom_core::data_service::DataTopic;
+
                 let game_id = parsed.get("game_id").and_then(|v| v.as_str()).unwrap_or("");
                 let ws_dir = parsed
                     .get("workspace_dir")
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
                 if game_id.trim().is_empty() || ws_dir.trim().is_empty() {
-                    serde_json::json!({ "ok": false, "error": "game_id and workspace_dir required" }).to_string()
+                    serde_json::json!({ "ok": false, "error": "game_id and workspace_dir required" })
+                        .to_string()
                 } else {
-                    self.data_server = crate::data_server::MaelstromDataServer::new(game_id);
-                    match self
-                        .data_server
-                        .load_workspace_knowledge_dir(game_id, Path::new(ws_dir))
-                    {
-                        Ok(_) => self.knowledge_summary_json().to_string(),
-                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    let ws_path = Path::new(ws_dir);
+                    if !ws_path.is_dir() {
+                        // Fail closed before mutating `self.data_server`: preserve existing
+                        // knowledge tables, revision, target identity, and attached subscribers.
+                        serde_json::json!({
+                            "ok": false,
+                            "error": format!("workspace_dir does not exist or is not a directory: {ws_dir}"),
+                        })
+                        .to_string()
+                    } else {
+                        // Transactional staging: parse and validate every candidate knowledge file
+                        // on a scratch server before committing to the resident `self.data_server`.
+                        let mut staged = crate::data_server::MaelstromDataServer::new(game_id);
+                        match staged.load_workspace_knowledge_dir(game_id, ws_path) {
+                            Ok(_) => {
+                                let kn = staged.categorized.knowledge().clone();
+                                let staged_tables = [
+                                    kn.world_topology_json.is_some(),
+                                    kn.combat_knowledge_json.is_some(),
+                                    kn.quest_anchors_json.is_some(),
+                                    kn.activity_catalog_json.is_some(),
+                                    kn.fishing_catalog_json.is_some(),
+                                    kn.pet_and_chest_catalog_json.is_some(),
+                                    kn.gardening_and_bazaar_catalog_json.is_some(),
+                                ]
+                                .iter()
+                                .filter(|loaded| **loaded)
+                                .count();
+                                if staged_tables == 0 {
+                                    // Valid workspace directory without knowledge tables (e.g.
+                                    // dodge/minecraft): do not wipe prior committed knowledge or
+                                    // drop existing subscribers.
+                                    let prior_rev =
+                                        self.data_server.categorized.knowledge().revision;
+                                    serde_json::json!({
+                                        "ok": true,
+                                        "game_id": game_id,
+                                        "tables_loaded": 0,
+                                        "revision": prior_rev,
+                                        "committed": false,
+                                        "preserved_prior_knowledge": prior_rev > 0,
+                                        "loaded_world_topology": false,
+                                        "loaded_combat_knowledge": false,
+                                        "loaded_quest_anchors": false,
+                                        "loaded_activity_catalog": false,
+                                        "loaded_fishing_catalog": false,
+                                        "loaded_pet_and_chest_catalog": false,
+                                        "loaded_gardening_and_bazaar_catalog": false,
+                                        "anchor_count": 0,
+                                    })
+                                    .to_string()
+                                } else {
+                                    match serde_json::to_string(&kn) {
+                                        Ok(encoded) => match self.data_server.publish_domain_json(
+                                            DataTopic::Knowledge as u32,
+                                            &encoded,
+                                        ) {
+                                            Ok(_) => self.knowledge_summary_json().to_string(),
+                                            Err(e) => {
+                                                serde_json::json!({ "ok": false, "error": e })
+                                                    .to_string()
+                                            }
+                                        },
+                                        Err(e) => serde_json::json!({
+                                            "ok": false,
+                                            "error": format!("serialize staged knowledge: {e}"),
+                                        })
+                                        .to_string(),
+                                    }
+                                }
+                            }
+                            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                        }
                     }
                 }
             }
             "data-knowledge-summary" => self.knowledge_summary_json().to_string(),
+            "data-ingest-adapter-snapshot" => {
+                use maelstrom_core::data_service::AdapterInternalSnapshot;
+
+                let snap_res: Result<AdapterInternalSnapshot, String> =
+                    if let Some(val) = parsed.get("snapshot") {
+                        serde_json::from_value(val.clone())
+                            .map_err(|e| format!("invalid snapshot payload: {e}"))
+                    } else if let Some(raw) = parsed.get("snapshot_json").and_then(|v| v.as_str()) {
+                        serde_json::from_str(raw).map_err(|e| format!("invalid snapshot_json: {e}"))
+                    } else {
+                        Err("snapshot or snapshot_json required".to_string())
+                    };
+                match snap_res.and_then(|snap| self.data_server.ingest_adapter_snapshot(snap)) {
+                    Ok(receipt) => serde_json::json!({
+                        "ok": true,
+                        "receipt": receipt,
+                    })
+                    .to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "data-subscriber-readback" => {
+                use maelstrom_core::data_service::{DataTopic, DataTopicMask};
+
+                let subscriber_id = parsed
+                    .get("subscriber_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let snap = self
+                    .data_server
+                    .categorized
+                    .snapshot_filtered(DataTopicMask::from_topic(DataTopic::Context));
+                match snap.build_subscriber_readback(subscriber_id) {
+                    Ok(readback) => serde_json::json!({
+                        "ok": true,
+                        "readback": readback,
+                    })
+                    .to_string(),
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
             "qualify-pack" => {
                 let slug = parsed
                     .get("slug")
@@ -5940,5 +6205,260 @@ mod tests {
             let _ = handle.join();
             assert!(detected, "expected active listener to be discovered");
         }
+    }
+
+    #[test]
+    fn transactional_workspace_knowledge_reload_preserves_state_and_subscribers_on_failure() {
+        use maelstrom_core::data_service::{DataTopic, DataTopicMask};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates dir")
+            .parent()
+            .expect("repo root");
+        let games_dir = repo_root.join("games");
+        let w101_dir = games_dir.join("w101");
+
+        let mut host =
+            RustJobDeckHost::open(tmp.path(), Some(games_dir.clone()), None, 1000).expect("host");
+        let kn_rx = host.subscribe_data_topics(DataTopicMask::from_topic(DataTopic::Knowledge));
+        let _ = kn_rx.try_recv().expect("initial knowledge snapshot");
+
+        // 1. Valid load commits revision 1 and notifies the existing subscriber once.
+        let ok1: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "data-load-workspace-knowledge",
+                    "game_id": "w101",
+                    "workspace_dir": w101_dir.to_string_lossy(),
+                })
+                .to_string(),
+                1001,
+            ),
+        )
+        .expect("json");
+        assert_eq!(ok1["ok"], true, "{ok1}");
+        assert_eq!(ok1["tables_loaded"], 7, "{ok1}");
+        assert_eq!(ok1["revision"], 1, "{ok1}");
+        let sub_snap1 = kn_rx.try_recv().expect("subscriber rev 1");
+        assert_eq!(sub_snap1.knowledge.as_ref().expect("kn").revision, 1);
+        assert!(
+            kn_rx.try_recv().is_err(),
+            "expected exactly one notification"
+        );
+
+        // 2. Nonexistent workspace must fail closed and preserve revision 1 + subscriber.
+        let missing_dir = tmp.path().join("no-such-workspace");
+        let fail_missing: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "data-load-workspace-knowledge",
+                    "game_id": "ghost",
+                    "workspace_dir": missing_dir.to_string_lossy(),
+                })
+                .to_string(),
+                1002,
+            ),
+        )
+        .expect("json");
+        assert_eq!(fail_missing["ok"], false, "{fail_missing}");
+        assert!(kn_rx.try_recv().is_err(), "failed reload must not notify");
+
+        let summary_after_missing: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "data-knowledge-summary" }).to_string(),
+            1003,
+        ))
+        .expect("summary");
+        assert_eq!(summary_after_missing["tables_loaded"], 7);
+        assert_eq!(summary_after_missing["revision"], 1);
+        assert_eq!(summary_after_missing["anchor_count"], ok1["anchor_count"]);
+
+        // 3. Corrupt JSON workspace must also fail closed and preserve revision 1 + subscriber.
+        let bad_dir = tmp.path().join("corrupt-ws");
+        std::fs::create_dir_all(&bad_dir).expect("mkdir");
+        std::fs::write(bad_dir.join("world_topology.json"), "{ not valid json").expect("write");
+        let fail_corrupt: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "data-load-workspace-knowledge",
+                    "game_id": "corrupt",
+                    "workspace_dir": bad_dir.to_string_lossy(),
+                })
+                .to_string(),
+                1004,
+            ),
+        )
+        .expect("json");
+        assert_eq!(fail_corrupt["ok"], false, "{fail_corrupt}");
+        assert!(kn_rx.try_recv().is_err(), "corrupt reload must not notify");
+
+        // 4. Subsequent valid reload must reach the SAME surviving subscriber once at revision 2.
+        let ok2: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "data-load-workspace-knowledge",
+                    "game_id": "w101",
+                    "workspace_dir": w101_dir.to_string_lossy(),
+                })
+                .to_string(),
+                1005,
+            ),
+        )
+        .expect("json");
+        assert_eq!(ok2["ok"], true, "{ok2}");
+        assert_eq!(ok2["revision"], 2, "{ok2}");
+        let sub_snap2 = kn_rx.try_recv().expect("surviving subscriber rev 2");
+        assert_eq!(sub_snap2.knowledge.as_ref().expect("kn").revision, 2);
+        assert!(
+            kn_rx.try_recv().is_err(),
+            "expected exactly one notification"
+        );
+    }
+
+    #[test]
+    fn evaluate_sensors_publishes_to_data_subscribers_and_marks_empty_ocr_unknown() {
+        use maelstrom_core::data_service::{DataTopic, DataTopicMask};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut host = RustJobDeckHost::open(tmp.path(), None, None, 2000).expect("host");
+        let ctx_rx = host.subscribe_data_topics(DataTopicMask::from_topic(DataTopic::Context));
+        let res_rx = host.subscribe_data_topics(DataTopicMask::from_topic(DataTopic::Resources));
+        let _ = ctx_rx.try_recv().expect("initial ctx");
+        let _ = res_rx.try_recv().expect("initial res");
+
+        let manifest_json = r#"{
+            "schema_version": 1,
+            "game_id": "sensor-pub-test",
+            "pack_revision": "0.1.0",
+            "provides_data": {
+                "ui.prompt_text": { "kind": "ocr_region", "roi_key": "hud.prompt" },
+                "vital.health_ratio": { "kind": "bar_gauge", "roi_key": "hud.health", "orientation": "horizontal" }
+            }
+        }"#;
+
+        // 32x16 frame: top half solid white (blank OCR), bottom half bright red bar (100% active).
+        let (w, h) = (32u32, 16u32);
+        let mut bgra = vec![255u8; (w * h * 4) as usize];
+        for y in 8..16usize {
+            for x in 0..32usize {
+                let i = (y * (w as usize) + x) * 4;
+                bgra[i] = 10;
+                bgra[i + 1] = 10;
+                bgra[i + 2] = 240;
+                bgra[i + 3] = 255;
+            }
+        }
+        let resp: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "evaluate-sensors",
+                    "slug": "sensor-pub-test",
+                    "manifest_json": manifest_json,
+                    "width": w,
+                    "height": h,
+                    "bgra": bgra,
+                    "rois": {
+                        "hud.prompt": { "x": 0, "y": 0, "width": 32, "height": 8 },
+                        "hud.health": { "x": 0, "y": 8, "width": 32, "height": 8 }
+                    }
+                })
+                .to_string(),
+                2050,
+            ),
+        )
+        .expect("eval json");
+
+        assert_eq!(resp["ok"], true, "{resp}");
+        assert_eq!(
+            resp["readings"]["ui.prompt_text"]["kind"], "unknown",
+            "{resp}"
+        );
+        assert_eq!(
+            resp["readings"]["vital.health_ratio"]["kind"], "ratio",
+            "{resp}"
+        );
+        assert!(resp["ingestion_receipt"]["identity"]["observation_id"].is_string());
+
+        let delivered_ctx = ctx_rx
+            .try_recv()
+            .expect("context subscriber received sensor update");
+        let readback = delivered_ctx
+            .build_subscriber_readback("coach-sub")
+            .expect("readback");
+        assert_eq!(
+            readback.identity.observation_id,
+            resp["ingestion_receipt"]["identity"]["observation_id"]
+                .as_str()
+                .expect("obs id")
+        );
+        assert!(readback.observed_booleans.all_unknown());
+
+        let delivered_res = res_rx
+            .try_recv()
+            .expect("resources subscriber received vital ratio");
+        let res = delivered_res.resources.expect("resources domain");
+        assert!((res.health_ratio - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn pipe_ingest_adapter_snapshot_and_subscriber_readback_round_trip() {
+        use maelstrom_core::data_service::{AdapterInternalSnapshot, DataTopic, DataTopicMask};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut host = RustJobDeckHost::open(tmp.path(), None, None, 3000).expect("host");
+        let ctx_rx = host.subscribe_data_topics(DataTopicMask::from_topic(DataTopic::Context));
+        let _ = ctx_rx.try_recv().expect("initial ctx");
+
+        let absent = AdapterInternalSnapshot::absent_provider(
+            "pipe-absent-001",
+            "wizard101",
+            "uia-raw-view",
+            Some(59852),
+            Some(1_888_684_710),
+            1_764_731_000_000,
+        );
+        let ingest_resp: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "data-ingest-adapter-snapshot",
+                    "snapshot": absent,
+                })
+                .to_string(),
+                3001,
+            ),
+        )
+        .expect("ingest json");
+        assert_eq!(ingest_resp["ok"], true, "{ingest_resp}");
+        assert_eq!(
+            ingest_resp["receipt"]["identity"]["provider_present"],
+            false
+        );
+        assert_eq!(ingest_resp["receipt"]["subscribers_notified"], 1);
+
+        let readback_resp: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "data-subscriber-readback",
+                    "subscriber_id": "pipe-qual-sub",
+                })
+                .to_string(),
+                3002,
+            ),
+        )
+        .expect("readback json");
+        assert_eq!(readback_resp["ok"], true, "{readback_resp}");
+        assert_eq!(
+            readback_resp["readback"]["identity"],
+            ingest_resp["receipt"]["identity"]
+        );
+        assert!(readback_resp["readback"]["observed_booleans"]["in_combat"].is_null());
+
+        let delivered = ctx_rx.try_recv().expect("in-process subscriber delivery");
+        let sub_rb = delivered
+            .build_subscriber_readback("inproc-sub")
+            .expect("inproc readback");
+        assert_eq!(sub_rb.identity.observation_id, "pipe-absent-001");
+        assert!(sub_rb.observed_booleans.all_unknown());
     }
 }

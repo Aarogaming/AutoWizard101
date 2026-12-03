@@ -653,7 +653,10 @@ pub fn evaluate_manifest_sensors_detailed(
             },
             SensorBinding::OcrRegion { roi_key, .. } => match rois.get(roi_key) {
                 Some(&roi) => match evaluate_ocr_region_bgra(bgra, frame_w, frame_h, roi) {
-                    Ok(txt) => SensorFactValue::Text(txt),
+                    // Fail closed: an empty or whitespace-only OCR string is not a measured text
+                    // fact and must report Unknown so qualification never counts blank OCR as ok.
+                    Ok(txt) if !txt.trim().is_empty() => SensorFactValue::Text(txt),
+                    Ok(_) => SensorFactValue::Unknown("ocr-empty-text".into()),
                     Err(e) => SensorFactValue::Unknown(e),
                 },
                 None => SensorFactValue::Unknown(format!("missing-roi:{roi_key}")),
@@ -1709,5 +1712,41 @@ mod tests {
         let d_flat = compute_roi_luma_edge_density_bgra(&flat, 32, 8, r_box).expect("flat");
         let d_tex = compute_roi_luma_edge_density_bgra(&textured, 32, 8, r_box).expect("textured");
         assert!(d_flat < 0.01 && d_tex > 0.8);
+    }
+
+    #[test]
+    fn empty_ocr_region_reports_unknown_instead_of_empty_text() {
+        let manifest = AdapterManifest::from_json(
+            r#"{
+                "schema_version": 1,
+                "game_id": "ocr-test",
+                "pack_revision": "0.1.0",
+                "provides_data": {
+                    "ui.prompt_text": { "kind": "ocr_region", "roi_key": "hud.prompt" }
+                }
+            }"#,
+        )
+        .expect("manifest");
+        let mut rois = BTreeMap::new();
+        rois.insert(
+            "hud.prompt".to_string(),
+            SensorRoiRect {
+                x: 0,
+                y: 0,
+                width: 64,
+                height: 32,
+            },
+        );
+        let blank = vec![255u8; 64 * 32 * 4];
+        let readings = evaluate_manifest_sensors(&manifest, &rois, &blank, 64, 32);
+        match readings.get("ui.prompt_text") {
+            Some(SensorFactValue::Unknown(reason)) => {
+                #[cfg(windows)]
+                assert_eq!(reason, "ocr-empty-text");
+                #[cfg(not(windows))]
+                assert!(!reason.is_empty());
+            }
+            other => panic!("blank OCR frame must report Unknown, got {other:?}"),
+        }
     }
 }
