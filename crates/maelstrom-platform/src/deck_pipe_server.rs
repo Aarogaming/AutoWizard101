@@ -3457,6 +3457,14 @@ impl RustJobDeckHost {
                         {
                             let dir = Path::new(dir_str);
                             for asset in &manifest.assets {
+                                // Never read outside the recording directory; import rejects
+                                // the unsafe path afterwards.
+                                if !maelstrom_core::recording_env::is_safe_relative_asset_path(
+                                    &asset.relative_path,
+                                ) {
+                                    hashes.remove(&asset.asset_id);
+                                    continue;
+                                }
                                 match std::fs::read(dir.join(&asset.relative_path)) {
                                     Ok(bytes) => {
                                         hashes.insert(
@@ -5387,6 +5395,12 @@ mod tests {
         std::fs::remove_file(rec_dir.join("a0.json")).expect("remove asset");
         let missing = host.handle_command(&dir_req.to_string(), 101);
         assert!(missing.contains("MissingAsset"), "{missing}");
+        // An asset path that leaves the recording directory is never read and fails import,
+        // even when the caller supplies the matching digest.
+        let mut escape_req = dir_req.clone();
+        escape_req["manifest"]["assets"][0]["relative_path"] = serde_json::json!("../a0.json");
+        let escape = host.handle_command(&escape_req.to_string(), 101);
+        assert!(escape.contains("unsafe relative_path"), "{escape}");
         // Re-import the caller-supplied manifest so the rest of the test runs on it.
         assert!(host
             .handle_command(&import_req.to_string(), 101)

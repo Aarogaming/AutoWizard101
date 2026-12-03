@@ -608,6 +608,17 @@ fn is_valid_sha256_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// True when `path` is a plain relative path that stays inside the recording directory: not
+/// empty, no leading `/` or `\` (a rooted path replaces the base on `Path::join`), no `:`
+/// (drive letters, alternate data streams) and no `..` segment. Callers check this before
+/// reading an asset from disk; [`RecordedEncounterProvider::import`] checks it again.
+pub fn is_safe_relative_asset_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with(['/', '\\'])
+        && !path.contains(':')
+        && path.split(['/', '\\']).all(|seg| seg != "..")
+}
+
 /// Deterministic virtual-time provider over a hash-pinned [`RecordingManifest`].
 #[derive(Debug, Clone)]
 pub struct RecordedEncounterProvider {
@@ -647,6 +658,12 @@ impl RecordedEncounterProvider {
         // Verify all declared asset digests against supplied verified hashes.
         let mut declared_assets = BTreeSet::new();
         for asset in &manifest.assets {
+            if !is_safe_relative_asset_path(&asset.relative_path) {
+                return Err(RecordingEnvError::InvalidManifest(format!(
+                    "asset '{}' has unsafe relative_path '{}'",
+                    asset.asset_id, asset.relative_path
+                )));
+            }
             if !is_valid_sha256_hex(&asset.sha256) {
                 return Err(RecordingEnvError::InvalidManifest(format!(
                     "asset '{}' has invalid sha256 digest",
@@ -1290,6 +1307,30 @@ mod tests {
             alt_score.consequence,
             ConsequenceSource::LabeledSimulation { .. }
         ));
+    }
+
+    #[test]
+    fn asset_paths_must_stay_inside_the_recording_directory() {
+        for ok in [
+            "frames/1000.png",
+            r"trees\1000.json",
+            "a..b.json",
+            "a/.hidden",
+        ] {
+            assert!(is_safe_relative_asset_path(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "/etc/passwd",
+            r"\Windows\win.ini",
+            r"C:\x.json",
+            "c:x.json",
+            "../up.json",
+            r"frames\..\..\up.json",
+            "a.json:stream",
+        ] {
+            assert!(!is_safe_relative_asset_path(bad), "{bad}");
+        }
     }
 
     /// Codex reproducers on 1f053501: a retry 1 ms later on the same frame produced a second
