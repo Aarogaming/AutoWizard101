@@ -100,10 +100,12 @@ fn sensor_qualification_request(slug: &str, ws_dir: &Path) -> serde_json::Value 
     req
 }
 
-/// Lists sensors whose ROI never resolved (`missing-roi`) under `unresolved_sensors`, and fails a
-/// passing `evaluate-sensors` step when no sensor was measured at all. A partly calibrated pack
-/// (W101's `vital.energy_ratio` uses `fishing.energyOrb`, absent from `hud-calib.json`) still
-/// passes for the sensors it can read, with the gap listed in the receipt.
+/// Fails a passing `evaluate-sensors` step unless at least one reading is a typed measurement
+/// (`ratio`, `text` or `matched`), and lists every other reading with its reason under
+/// `unresolved_sensors` (sensor -> reason, e.g. `missing-roi:fishing.energyOrb`, an
+/// out-of-bounds ROI, `unsupported-sensor-kind`). Counting only "not missing-roi" let all-unknown
+/// readings pass (Codex P-1 offline follow-up, 2026-12-02). A partly calibrated pack still passes
+/// for the sensors it can read, with the gaps listed.
 fn fail_step_on_missing_rois(step: &mut serde_json::Value) {
     if step["ok"] != serde_json::json!(true) {
         return;
@@ -113,16 +115,25 @@ fn fail_step_on_missing_rois(step: &mut serde_json::Value) {
         step["error"] = serde_json::json!("no sensor readings");
         return;
     };
-    let unresolved: Vec<String> = readings
-        .iter()
-        .filter(|(_, v)| v.to_string().contains("missing-roi:"))
-        .map(|(k, _)| k.clone())
-        .collect();
-    if unresolved.len() == readings.len() {
-        step["ok"] = serde_json::json!(false);
-        step["error"] = serde_json::json!("no sensor ROI resolved; nothing was measured");
+    let mut unresolved = serde_json::Map::new();
+    let mut measured = 0usize;
+    for (sensor, value) in readings {
+        match value["kind"].as_str() {
+            Some("ratio" | "text" | "matched") => measured += 1,
+            Some("unknown") => {
+                unresolved.insert(sensor.clone(), value["value"].clone());
+            }
+            _ => {
+                unresolved.insert(sensor.clone(), serde_json::json!("unrecognized reading"));
+            }
+        }
     }
-    step["unresolved_sensors"] = serde_json::json!(unresolved);
+    if measured == 0 {
+        step["ok"] = serde_json::json!(false);
+        step["error"] = serde_json::json!("no sensor produced a measurement");
+    }
+    step["measured_sensors"] = serde_json::json!(measured);
+    step["unresolved_sensors"] = serde_json::Value::Object(unresolved);
 }
 
 /// Handles a single framed request on an in-process or OS pipe server using `handler`.
@@ -1453,6 +1464,19 @@ impl RustJobDeckHost {
                     .and_then(|v| v.as_str())
                     .or(self.selected_workspace.as_deref())
                     .unwrap_or("");
+                // A caller-supplied manifest declares its own bindings "Verified", so live
+                // dispatch takes bindings only from the workspace manifest on disk.
+                let live = !parsed
+                    .get("dry_run")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                if live && parsed.get("manifest_json").is_some() {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "manifest_json is dry-run only; live dispatch uses the workspace manifest"
+                    })
+                    .to_string();
+                }
                 let manifest =
                     if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
                         match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
@@ -2056,6 +2080,18 @@ impl RustJobDeckHost {
                     .and_then(|v| v.as_str())
                     .or(self.selected_workspace.as_deref())
                     .unwrap_or("");
+                // Same rule as actuate-manifest-action: live sequences use the workspace manifest.
+                let live = !parsed
+                    .get("dry_run")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                if live && parsed.get("manifest_json").is_some() {
+                    return serde_json::json!({
+                        "ok": false,
+                        "error": "manifest_json is dry-run only; live dispatch uses the workspace manifest"
+                    })
+                    .to_string();
+                }
                 let manifest =
                     if let Some(raw) = parsed.get("manifest_json").and_then(|v| v.as_str()) {
                         match maelstrom_core::adapter_manifest::AdapterManifest::from_json(raw) {
@@ -3412,21 +3448,31 @@ impl RustJobDeckHost {
                             .get("verified_hashes")
                             .and_then(|v| serde_json::from_value(v.clone()).ok())
                             .unwrap_or_default();
-                        if let Some(dir_str) = parsed.get("recording_dir").and_then(|v| v.as_str())
+                        // With a recording directory, every asset is hashed from its bytes and a
+                        // caller-supplied digest never overrides the file: otherwise a caller
+                        // could echo the manifest's own digests and skip verification. An
+                        // unreadable file is removed so import fails with MissingAsset.
+                        let hash_source = if let Some(dir_str) =
+                            parsed.get("recording_dir").and_then(|v| v.as_str())
                         {
                             let dir = Path::new(dir_str);
                             for asset in &manifest.assets {
-                                if !hashes.contains_key(&asset.asset_id) {
-                                    let p = dir.join(&asset.relative_path);
-                                    if let Ok(bytes) = std::fs::read(&p) {
+                                match std::fs::read(dir.join(&asset.relative_path)) {
+                                    Ok(bytes) => {
                                         hashes.insert(
                                             asset.asset_id.clone(),
                                             maelstrom_core::virtual_patch::sha256_hex(&bytes),
                                         );
                                     }
+                                    Err(_) => {
+                                        hashes.remove(&asset.asset_id);
+                                    }
                                 }
                             }
-                        }
+                            "computed-from-files"
+                        } else {
+                            "caller-supplied"
+                        };
                         match RecordedEncounterProvider::import(manifest, &hashes) {
                             Ok(provider) => {
                                 let ns = provider.namespace().as_str().to_string();
@@ -3439,6 +3485,7 @@ impl RustJobDeckHost {
                                     "frame_count": frames,
                                     "virtual_time_ms": start_ms,
                                     "physical_dispatch_allowed": false,
+                                    "hash_source": hash_source,
                                 })
                                 .to_string()
                             }
@@ -5185,10 +5232,41 @@ mod tests {
         );
         assert_eq!(calibrated["ok"], true, "{calibrated}");
         assert_eq!(
-            calibrated["unresolved_sensors"],
-            serde_json::json!(["vital.energy_ratio"]),
+            calibrated["unresolved_sensors"]["vital.energy_ratio"],
+            serde_json::json!("missing-roi:fishing.energyOrb"),
             "{calibrated}"
         );
+        assert!(
+            calibrated["measured_sensors"].as_u64().unwrap() >= 2,
+            "{calibrated}"
+        );
+
+        // Codex's verdict-helper probes (tagged SensorFactValue wire shape).
+        let verdict = |readings: serde_json::Value| {
+            let mut step = serde_json::json!({ "ok": true, "detail": { "readings": readings } });
+            fail_step_on_missing_rois(&mut step);
+            step
+        };
+        let unknown = |why: &str| serde_json::json!({ "kind": "unknown", "value": why });
+        let all_unknown_mixed = verdict(serde_json::json!({
+            "vital.health_ratio": unknown("roi out of bounds"),
+            "vital.energy_ratio": unknown("missing-roi:fishing.energyOrb"),
+        }));
+        assert_eq!(all_unknown_mixed["ok"], false, "{all_unknown_mixed}");
+        assert_eq!(
+            all_unknown_mixed["unresolved_sensors"]["vital.health_ratio"],
+            "roi out of bounds"
+        );
+        let unsupported_only = verdict(serde_json::json!({
+            "x": unknown("unsupported-sensor-kind"),
+        }));
+        assert_eq!(unsupported_only["ok"], false, "{unsupported_only}");
+        let mixed_valid = verdict(serde_json::json!({
+            "vital.health_ratio": { "kind": "ratio", "value": 0.8 },
+            "vital.energy_ratio": unknown("missing-roi:fishing.energyOrb"),
+        }));
+        assert_eq!(mixed_valid["ok"], true, "{mixed_valid}");
+        assert_eq!(mixed_valid["measured_sensors"], 1);
 
         let uncalibrated = evaluate(
             &mut host,
@@ -5295,6 +5373,24 @@ mod tests {
                 .expect("import resp");
         assert_eq!(import_resp["ok"], true, "{import_resp}");
         assert_eq!(import_resp["physical_dispatch_allowed"], false);
+        assert_eq!(import_resp["hash_source"], "caller-supplied");
+
+        // With recording_dir, the file's bytes decide: a caller digest echoing the manifest
+        // cannot cover a mismatching file, and a missing file fails as MissingAsset.
+        let rec_dir = tmp.path().join("rec");
+        std::fs::create_dir_all(&rec_dir).expect("rec dir");
+        std::fs::write(rec_dir.join("a0.json"), b"not the pinned bytes").expect("asset");
+        let mut dir_req = import_req.clone();
+        dir_req["recording_dir"] = serde_json::json!(rec_dir.to_string_lossy());
+        let mismatch = host.handle_command(&dir_req.to_string(), 101);
+        assert!(mismatch.contains("CorruptAssetHash"), "{mismatch}");
+        std::fs::remove_file(rec_dir.join("a0.json")).expect("remove asset");
+        let missing = host.handle_command(&dir_req.to_string(), 101);
+        assert!(missing.contains("MissingAsset"), "{missing}");
+        // Re-import the caller-supplied manifest so the rest of the test runs on it.
+        assert!(host
+            .handle_command(&import_req.to_string(), 101)
+            .contains(r#""ok":true"#));
 
         let pub_req = serde_json::json!({
             "command": "recording-env-publish",

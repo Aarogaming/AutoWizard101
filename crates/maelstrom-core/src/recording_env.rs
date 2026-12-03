@@ -433,6 +433,10 @@ pub struct RecordingManifest {
 pub struct VirtualDispatchReceipt {
     pub replay_namespace: ReplayNamespace,
     pub decision_time_ms: u64,
+    /// Virtual time of the recorded frame the decision observed. Receipts and scorer truth are
+    /// keyed on this, not on the query time, so retrying a moment later is the same decision.
+    #[serde(default)]
+    pub observed_frame_time_ms: u64,
     pub revision: u64,
     pub action_id: String,
     pub target_actor_id: Option<String>,
@@ -704,8 +708,10 @@ impl RecordedEncounterProvider {
                     });
                 }
             }
+            // Keyed on the frame's time so scoring finds the label for the frame a decision
+            // observed, whatever query time the caller used.
             if let Some(truth) = frame.scorer_truth.take() {
-                scorer_truth.insert(truth.decision_time_ms, truth);
+                scorer_truth.insert(frame.clock.virtual_time_ms, truth);
             }
         }
 
@@ -842,8 +848,10 @@ impl RecordedEncounterProvider {
         Ok(obs)
     }
 
-    /// Records an exactly-once virtual dispatch receipt for `(decision_time_ms, revision)`.
-    /// Rejects duplicate dispatches and illegal actions, and never dispatches physical OS input.
+    /// Records an exactly-once virtual dispatch receipt per observed frame and revision: a retry at
+    /// a later query time that still observes the same frame is a duplicate. The action and its
+    /// target must match one legal candidate exactly (an untargeted candidate needs no target).
+    /// Never dispatches physical OS input.
     pub fn record_virtual_dispatch(
         &mut self,
         decision_time_ms: u64,
@@ -852,7 +860,7 @@ impl RecordedEncounterProvider {
         target_actor_id: Option<String>,
     ) -> Result<VirtualDispatchReceipt, RecordingEnvError> {
         let obs = self.observe_up_to(decision_time_ms, mode)?;
-        let key = (decision_time_ms, obs.binding.revision);
+        let key = (obs.clock.virtual_time_ms, obs.binding.revision);
         if self.emitted_receipts.contains(&key) {
             return Err(RecordingEnvError::DuplicateVirtualDispatch {
                 decision_time_ms,
@@ -862,7 +870,7 @@ impl RecordedEncounterProvider {
         let is_legal = obs
             .legal_action_candidates
             .iter()
-            .any(|c| c.legal && c.action_id == action_id);
+            .any(|c| c.legal && c.action_id == action_id && c.target_actor_id == target_actor_id);
         if !is_legal {
             return Err(RecordingEnvError::IllegalAction {
                 action_id: action_id.to_string(),
@@ -872,6 +880,7 @@ impl RecordedEncounterProvider {
         Ok(VirtualDispatchReceipt {
             replay_namespace: self.namespace.clone(),
             decision_time_ms,
+            observed_frame_time_ms: obs.clock.virtual_time_ms,
             revision: obs.binding.revision,
             action_id: action_id.to_string(),
             target_actor_id,
@@ -886,7 +895,7 @@ impl RecordedEncounterProvider {
         receipt: &VirtualDispatchReceipt,
         alternate_branch: Option<OutcomeDistribution>,
     ) -> Result<ReplayDecisionScore, RecordingEnvError> {
-        let truth = self.scorer_truth.get(&receipt.decision_time_ms);
+        let truth = self.scorer_truth.get(&receipt.observed_frame_time_ms);
         match truth {
             Some(label) if label.filmed_action_id == receipt.action_id => Ok(ReplayDecisionScore {
                 decision_time_ms: receipt.decision_time_ms,
@@ -1280,6 +1289,49 @@ mod tests {
         assert!(matches!(
             alt_score.consequence,
             ConsequenceSource::LabeledSimulation { .. }
+        ));
+    }
+
+    /// Codex reproducers on 1f053501: a retry 1 ms later on the same frame produced a second
+    /// receipt, and a boss-targeted strike was accepted with the ally as its target.
+    #[test]
+    fn receipts_are_once_per_observed_frame_and_targets_must_match_a_candidate() {
+        let (manifest, hashes) = sample_manifest();
+        let mut provider = RecordedEncounterProvider::import(manifest, &hashes).expect("import");
+        let strike = |t: u64, target: &str, p: &mut RecordedEncounterProvider| {
+            p.record_virtual_dispatch(
+                t,
+                ReplayProviderMode::FusedAll,
+                "strike:boss-sentinel",
+                Some(target.to_string()),
+            )
+        };
+
+        assert!(matches!(
+            strike(1000, "ally-escort", &mut provider),
+            Err(RecordingEnvError::IllegalAction { .. })
+        ));
+        assert!(matches!(
+            provider.record_virtual_dispatch(
+                1000,
+                ReplayProviderMode::FusedAll,
+                "strike:boss-sentinel",
+                None
+            ),
+            Err(RecordingEnvError::IllegalAction { .. })
+        ));
+
+        // Query 1 ms after the frame: same frame, so the filmed truth still scores it.
+        let receipt = strike(1001, "boss-sentinel", &mut provider).expect("first receipt");
+        assert_eq!(receipt.observed_frame_time_ms, 1000);
+        let score = provider
+            .score_virtual_dispatch(&receipt, None)
+            .expect("score");
+        assert!(score.matched_filmed_action && score.matched_filmed_target);
+
+        assert!(matches!(
+            strike(1002, "boss-sentinel", &mut provider),
+            Err(RecordingEnvError::DuplicateVirtualDispatch { .. })
         ));
     }
 
