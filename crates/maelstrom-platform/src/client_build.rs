@@ -38,8 +38,10 @@ pub const MAX_EXE_BYTES: u64 = 512 * 1024 * 1024;
 /// Maximum `LatestFileList.bin` size read into memory for hashing (32 MiB cap).
 pub const MAX_LATEST_FILE_LIST_BYTES: u64 = 32 * 1024 * 1024;
 
-/// Upper bound on `.wad` archive metadata entries collected per install scan.
-pub const MAX_WAD_ENTRIES: usize = 512;
+/// Upper bound on `.wad` archive metadata entries collected per install scan. The local install
+/// listed 2694 archives under `Data/GameData` on 2026-12-02. A scan that would exceed the bound
+/// fails; it never classifies from a truncated list.
+pub const MAX_WAD_ENTRIES: usize = 16_384;
 
 /// Source tag embedded in every recorded drift ledger entry.
 pub const BUILD_DRIFT_SOURCE_TAG: &str = "client_build_detector_v1";
@@ -123,14 +125,17 @@ fn validate_relative_subpath(rel: &str) -> Result<&Path, String> {
     Ok(p)
 }
 
-fn collect_wad_metadata(dir: &Path, out: &mut BTreeMap<String, WadMetadataEntry>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if out.len() >= MAX_WAD_ENTRIES {
-            break;
-        }
+fn collect_wad_metadata(
+    dir: &Path,
+    limit: usize,
+    out: &mut BTreeMap<String, WadMetadataEntry>,
+) -> Result<(), String> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let unreadable = |e: std::io::Error| format!("wad scan of '{}' failed: {e}", dir.display());
+    for entry in fs::read_dir(dir).map_err(unreadable)? {
+        let entry = entry.map_err(unreadable)?;
         let path = entry.path();
         let is_wad = path
             .extension()
@@ -140,11 +145,12 @@ fn collect_wad_metadata(dir: &Path, out: &mut BTreeMap<String, WadMetadataEntry>
         if !is_wad {
             continue;
         }
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
+        let meta = entry.metadata().map_err(unreadable)?;
         if !meta.is_file() {
             continue;
+        }
+        if out.len() >= limit {
+            return Err(format!("install holds more than {limit} wad archives"));
         }
         let file_name = entry.file_name().to_string_lossy().into_owned();
         let modified_epoch_secs = meta
@@ -161,6 +167,7 @@ fn collect_wad_metadata(dir: &Path, out: &mut BTreeMap<String, WadMetadataEntry>
             },
         );
     }
+    Ok(())
 }
 
 /// Inspects an installed client directory read-only, hashing the executable and optional
@@ -216,8 +223,12 @@ pub fn inspect_install_directory(
     };
 
     let mut wad_map = BTreeMap::new();
-    collect_wad_metadata(&install_root.join("Data").join("GameData"), &mut wad_map);
-    collect_wad_metadata(install_root, &mut wad_map);
+    collect_wad_metadata(
+        &install_root.join("Data").join("GameData"),
+        MAX_WAD_ENTRIES,
+        &mut wad_map,
+    )?;
+    collect_wad_metadata(install_root, MAX_WAD_ENTRIES, &mut wad_map)?;
     let wad_metadata: Vec<WadMetadataEntry> = wad_map.into_values().collect();
 
     Ok(InstallBuildSnapshot {
@@ -287,7 +298,12 @@ pub fn classify_build_drift(
 
     let summary = match tier {
         PatchTier::Tier0AssetOrUnchanged => {
-            if wad_changes.is_empty() && latest_file_list_changed != Some(true) {
+            if baseline.is_none() {
+                format!(
+                    "Tier 0: executable SHA-256 ({}) matches reviewed build; no baseline, so asset drift was not checked.",
+                    &observed.exe_sha256[..12.min(observed.exe_sha256.len())]
+                )
+            } else if wad_changes.is_empty() && latest_file_list_changed != Some(true) {
                 format!(
                     "Tier 0: executable SHA-256 ({}) matches reviewed build with no asset drift.",
                     &observed.exe_sha256[..12.min(observed.exe_sha256.len())]
@@ -497,6 +513,28 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("client_build_detector_v1|tier=tier2_signature_or_layout_drift"));
+    }
+
+    #[test]
+    fn large_installs_are_listed_whole_and_missing_baselines_claim_nothing() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let exe = pe_with_matching_signatures(0x90);
+        create_synthetic_install(tmp.path(), &exe, b"wad", b"lfl");
+        let game_data = tmp.path().join("Data").join("GameData");
+        for index in 0..600 {
+            fs::write(game_data.join(format!("Zone{index:04}.wad")), b"z").expect("wad");
+        }
+        let snap = inspect_install_directory(tmp.path(), None).expect("inspect");
+        assert_eq!(snap.wad_metadata.len(), 601);
+
+        let mut out = BTreeMap::new();
+        assert!(collect_wad_metadata(&game_data, 600, &mut out).is_err());
+
+        let reviewed = snap.exe_sha256.clone();
+        let unbased = classify_build_drift(snap.clone(), &reviewed, None).expect("classify");
+        assert!(unbased.summary.contains("asset drift was not checked"));
+        let based = classify_build_drift(snap.clone(), &reviewed, Some(&snap)).expect("classify");
+        assert!(based.summary.contains("no asset drift"));
     }
 
     #[test]
