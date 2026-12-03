@@ -166,7 +166,27 @@ Found while tracing the data service; read from source, no test run.
   vitals belong to the same window, so the old reading satisfies preconditions indefinitely.
 - Proposed: ignore resident vitals that lag the newest context observation by more than 5 s.
 
-Status: open. `deck_pipe_server.rs` had uncommitted work from another agent when this was found.
+Status: fixed with E-011. The fetch-quest executor test now ends with a later frame carrying no gauges
+and expects both the planner and the executor to treat the vitals as lost. Limit: with no newer frame at
+all, the lag stays zero; nothing compares the reading against a wall clock.
+
+## E-011 — `--with-ll-hooks` never fed the host's latches
+
+Found while reviewing Gemini's `7ab82568`, which closed E-003 with a Studio latch display and an
+explicit reset button. The defect is older than that commit.
+
+- `--serve-pipe` and `--run-host` started `LlHookThreadGuard`, which wrote to a state it created itself.
+  Dispatch paths check `RustJobDeckHost`'s own `ll_hook_state`. Nothing connected the two, so physical
+  Escape and user takeover did not block the host, and `ll-hook-status` reported clear latches.
+- Fixed: `RustJobDeckHost::attach_ll_hooks` installs the hooks onto the host's latches; both runners use
+  it. `ll-hook-status` reports `hooks_attached`, and Studio shows when no hooks are installed. Studio also
+  drops its last latch reading after a failed query or a boss-key stop. The mouse hook now reads
+  `MSLLHOOKSTRUCT`, the structure `WH_MOUSE_LL` passes.
+- Tested offline: attachment shares the host's state and is reported. Physical Escape and mouse input have
+  not been tried (PIPELINE P-8).
+
+Still open: without `--with-ll-hooks` no hooks are installed, and no script or app path in the repository
+passes the flag. A takeover latch clears only through the explicit reset; there is no auto-resume here.
 
 ## Pending sections
 

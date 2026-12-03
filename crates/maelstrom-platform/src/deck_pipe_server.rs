@@ -291,6 +291,11 @@ pub fn serve_one_frame<S: Read + Write, F: FnMut(&str) -> String>(
 #[cfg(windows)]
 const PIPE_STOP_POLL_INTERVAL_MS: u32 = 25;
 
+/// How far resident vitals may lag the newest context observation and still be used. Frames that
+/// stop carrying the gauges must not leave an old reading in force. Same window as the engine's
+/// `VITALS_CARRY_MS`.
+const RESIDENT_VITALS_CARRY_MS: u64 = 5_000;
+
 /// RAII wrapper ensuring Win32 `HANDLE` values (pipe and manual-reset event handles) are
 /// always closed on every normal and error exit path.
 #[cfg(windows)]
@@ -1497,6 +1502,13 @@ impl RustJobDeckHost {
         self.stopped
     }
 
+    /// Installs the global keyboard/mouse hooks feeding this host's own latches, which its
+    /// dispatch paths check.
+    #[cfg(windows)]
+    pub fn attach_ll_hooks(&self) -> Result<crate::ll_input_hooks::LlHookThreadGuard, String> {
+        crate::ll_input_hooks::LlHookThreadGuard::start_shared(self.ll_hook_state())
+    }
+
     pub fn ll_hook_state(&self) -> std::sync::Arc<crate::ll_input_hooks::LlHookSharedState> {
         std::sync::Arc::clone(&self.ll_hook_state)
     }
@@ -2186,6 +2198,7 @@ impl RustJobDeckHost {
                     "human_takeover": self.ll_hook_state.human_takeover.load(Ordering::Acquire),
                     "hard_stop": self.ll_hook_state.hard_stop.load(Ordering::Acquire),
                     "exempt_tag": self.ll_hook_state.exempt_tag.load(Ordering::Acquire),
+                    "hooks_attached": self.ll_hook_state.attached.load(Ordering::Acquire),
                 })
                 .to_string()
             }
@@ -3192,7 +3205,13 @@ impl RustJobDeckHost {
                             // Readings nobody attributed to a window belong to no target.
                             _ => false,
                         };
-                        let (health_ratio, mana_ratio) = if vitals_match_target {
+                        let vitals_recent = matches!(
+                            (id, res.observation_identity.as_ref()),
+                            (Some(ctx_id), Some(res_id))
+                                if ctx_id.captured_ms.saturating_sub(res_id.captured_ms)
+                                    <= RESIDENT_VITALS_CARRY_MS
+                        );
+                        let (health_ratio, mana_ratio) = if vitals_match_target && vitals_recent {
                             (
                                 res.observed_vitals.health_ratio,
                                 res.observed_vitals.mana_ratio,
@@ -3205,6 +3224,7 @@ impl RustJobDeckHost {
                             "target_pid": id.and_then(|i| i.target_pid),
                             "target_hwnd": id.and_then(|i| i.target_hwnd),
                             "vitals_match_target": vitals_match_target,
+                            "vitals_recent": vitals_recent,
                             "tracked_quest": quest,
                         }));
                         let req_now_ms = parsed
@@ -4062,7 +4082,16 @@ impl RustJobDeckHost {
                         }
                         _ => false,
                     };
-                    if vitals_match_target {
+                    let vitals_recent = matches!(
+                        (
+                            resident_ctx.observation_identity.as_ref(),
+                            resident_res.observation_identity.as_ref(),
+                        ),
+                        (Some(ctx_id), Some(res_id))
+                            if ctx_id.captured_ms.saturating_sub(res_id.captured_ms)
+                                <= RESIDENT_VITALS_CARRY_MS
+                    );
+                    if vitals_match_target && vitals_recent {
                         if let Some(hr) = resident_res.observed_vitals.health_ratio {
                             ctx.ratios.insert("vital.health_ratio".to_string(), hr);
                         }
@@ -6451,6 +6480,8 @@ pub struct LlHookStatusSummary {
     pub human_takeover: bool,
     pub hard_stop: bool,
     pub exempt_tag: u64,
+    /// False when no hooks feed the latches, so `false` latches do not mean "no takeover".
+    pub hooks_attached: bool,
 }
 
 /// Parses a `RustJobDeckHost` `"ll-hook-status"` JSON response fail-closed: requires `ok == true`
@@ -6477,6 +6508,10 @@ pub fn parse_ll_hook_status_response(raw_json: &str) -> Result<LlHookStatusSumma
         human_takeover,
         hard_stop,
         exempt_tag,
+        hooks_attached: v
+            .get("hooks_attached")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false),
     })
 }
 
@@ -10669,5 +10704,88 @@ mod tests {
             }))["ok"],
             true
         );
+
+        // 7. Later frames that carry no gauges leave the old reading behind: past the carry window it
+        //    no longer satisfies the executor or reaches the planner.
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": false,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "m-6-no-gauges",
+                        "game_id": "w101",
+                        "provider_id": "recorded-journal",
+                        "provider_present": true,
+                        "target_pid": 4242,
+                        "target_hwnd": 9999,
+                        "captured_ms": 11_000
+                    },
+                    "booleans": { "loading": false, "in_combat": false, "dialogue_open": false },
+                    "tracked_quest": {
+                        "quest_id": "quest-A",
+                        "stage_id": "stage-1",
+                        "quest_title": "Red Rosa",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": 11_000,
+                        "quest_completed": false,
+                        "source": "recorded-journal"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+        let plan_old = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg,
+            "use_resident_context": true,
+            "now_ms": 11_050,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+        }));
+        assert_eq!(
+            plan_old["resident_context"]["vitals_recent"], false,
+            "{plan_old}"
+        );
+        let mut late = queued_envelope3.clone();
+        late["idempotency_key"] = serde_json::json!("corr-exec-mana-1:late");
+        let eval_old = call(serde_json::json!({
+            "command": "fn-request-eval",
+            "slug": "w101",
+            "use_resident_context": true,
+            "envelope": late,
+        }));
+        assert_eq!(
+            eval_old["receipt"]["outcome"]["kind"], "rejected_precondition",
+            "{eval_old}"
+        );
+        assert!(
+            eval_old["receipt"]["outcome"]["reason"]
+                .as_str()
+                .unwrap_or("")
+                .contains("vital."),
+            "{eval_old}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn attached_ll_hooks_feed_the_hosts_own_latches() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut host = RustJobDeckHost::open(tmp.path(), None, None, 0).expect("host");
+        let status = |host: &mut RustJobDeckHost| {
+            parse_ll_hook_status_response(
+                &host.handle_command(r#"{"command":"ll-hook-status"}"#, 1),
+            )
+            .expect("ll-hook-status")
+        };
+        assert!(!status(&mut host).hooks_attached);
+        let guard = host.attach_ll_hooks().expect("install hooks");
+        assert!(std::sync::Arc::ptr_eq(guard.state(), &host.ll_hook_state()));
+        assert!(status(&mut host).hooks_attached);
+        drop(guard);
+        assert!(!status(&mut host).hooks_attached);
     }
 }

@@ -351,7 +351,8 @@ impl IdeState {
         let raw = studio_shell::StudioShellState::send_pipe_command(
             &self.studio_shell.pipe_name,
             r#"{"command":"ll-hook-status"}"#,
-        )?;
+        )
+        .inspect_err(|_| self.host_ll_hook_status = None)?;
         match maelstrom_platform::deck_pipe_server::parse_ll_hook_status_response(&raw) {
             Ok(status) => {
                 self.host_ll_hook_status = Some(status);
@@ -461,6 +462,7 @@ impl IdeState {
         ) {
             Ok(resp) => {
                 self.studio_shell.last_pipe_response = Some(resp);
+                self.host_ll_hook_status = None;
                 if let Some(ref mut st) = self.host_live_status {
                     st.stopped = true;
                     st.paused = true;
@@ -922,7 +924,9 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                     }
                 });
                 if let Some(ll) = self.state.host_ll_hook_status {
-                    let ll_color = if ll.hard_stop {
+                    let ll_color = if !ll.hooks_attached {
+                        Color32::GRAY
+                    } else if ll.hard_stop {
                         Color32::RED
                     } else if ll.human_takeover {
                         Color32::YELLOW
@@ -932,8 +936,14 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                     ui.colored_label(
                         ll_color,
                         format!(
-                            "LL-Hook Latches: hard_stop={} | human_takeover={}",
-                            ll.hard_stop, ll.human_takeover
+                            "LL-Hook Latches: hooks={} | hard_stop={} | human_takeover={}",
+                            if ll.hooks_attached {
+                                "installed"
+                            } else {
+                                "NOT installed (Escape/takeover undetected)"
+                            },
+                            ll.hard_stop,
+                            ll.human_takeover
                         ),
                     );
                 } else {
@@ -1444,6 +1454,11 @@ mod tests {
         assert!(app.state.host_live_status.as_ref().unwrap().stopped);
 
         handle.join().unwrap();
+
+        // With the host gone, a failed query drops the last latch reading.
+        app.state.host_ll_hook_status = Some(cleared);
+        assert!(app.state.refresh_ll_hook_status_from_pipe().is_err());
+        assert!(app.state.host_ll_hook_status.is_none());
 
         // Fail-closed parser checks for stopped-latch-active and malformed responses.
         let refused = maelstrom_platform::deck_pipe_server::parse_ll_hook_reset_response(

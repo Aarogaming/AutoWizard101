@@ -52,6 +52,8 @@ pub struct LlHookSharedState {
     pub human_takeover: AtomicBool,
     pub hard_stop: AtomicBool,
     pub exempt_tag: AtomicUsize,
+    /// True only while installed hooks feed this state; clear latches mean nothing otherwise.
+    pub attached: AtomicBool,
 }
 
 impl LlHookSharedState {
@@ -60,6 +62,7 @@ impl LlHookSharedState {
             human_takeover: AtomicBool::new(false),
             hard_stop: AtomicBool::new(false),
             exempt_tag: AtomicUsize::new(exempt_tag),
+            attached: AtomicBool::new(false),
         })
     }
 
@@ -99,12 +102,18 @@ static GLOBAL_LL_HOOK_STATE: std::sync::Mutex<Option<Arc<LlHookSharedState>>> =
 #[cfg(windows)]
 impl LlHookThreadGuard {
     pub fn start(exempt_tag: usize) -> Result<Self, String> {
+        Self::start_shared(LlHookSharedState::new(exempt_tag))
+    }
+
+    /// Installs the hooks and feeds the caller's `state`, so whoever checks those latches sees
+    /// physical Escape and takeover.
+    pub fn start_shared(state: Arc<LlHookSharedState>) -> Result<Self, String> {
         use std::sync::mpsc;
         use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
         use windows::Win32::System::Threading::GetCurrentThreadId;
         use windows::Win32::UI::WindowsAndMessaging::{
             CallNextHookEx, GetMessageW, SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT,
-            MOUSEHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WH_MOUSE_LL,
+            MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL,
         };
 
         // SAFETY: Win32 `WH_KEYBOARD_LL` callback ABI; `lparam` is dereferenced only when `code >= 0 && lparam.0 != 0`.
@@ -124,8 +133,8 @@ impl LlHookThreadGuard {
 
         unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             if code >= 0 && lparam.0 != 0 {
-                // SAFETY: `code >= 0` guarantees `lparam` points to a valid `MOUSEHOOKSTRUCT` for `WH_MOUSE_LL`.
-                let ms = &*(lparam.0 as *const MOUSEHOOKSTRUCT);
+                // SAFETY: `code >= 0` guarantees `lparam` points to a valid `MSLLHOOKSTRUCT` for `WH_MOUSE_LL`.
+                let ms = &*(lparam.0 as *const MSLLHOOKSTRUCT);
                 if let Ok(guard) = GLOBAL_LL_HOOK_STATE.lock() {
                     if let Some(ref st) = *guard {
                         st.record_mouse(ms.dwExtraInfo);
@@ -136,7 +145,6 @@ impl LlHookThreadGuard {
             CallNextHookEx(None, code, wparam, lparam)
         }
 
-        let state = LlHookSharedState::new(exempt_tag);
         {
             let mut slot = GLOBAL_LL_HOOK_STATE
                 .lock()
@@ -179,6 +187,7 @@ impl LlHookThreadGuard {
         let thread_id = rx
             .recv()
             .map_err(|e| format!("ll hook init channel: {e}"))??;
+        state.attached.store(true, Ordering::Release);
         Ok(Self {
             state,
             thread_id,
@@ -203,6 +212,7 @@ impl Drop for LlHookThreadGuard {
         if let Some(handle) = self.join.take() {
             let _ = handle.join();
         }
+        self.state.attached.store(false, Ordering::Release);
         if let Ok(mut slot) = GLOBAL_LL_HOOK_STATE.lock() {
             *slot = None;
         }

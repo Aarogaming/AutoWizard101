@@ -586,7 +586,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mut host =
             maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, games_dir, None, 0)?;
         let _ll_guard = if with_ll_hooks {
-            Some(maelstrom_platform::ll_input_hooks::LlHookThreadGuard::start(0)?)
+            Some(host.attach_ll_hooks()?)
         } else {
             None
         };
@@ -669,7 +669,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         #[cfg(windows)]
         let _ll_guard = if with_ll_hooks {
-            Some(maelstrom_platform::ll_input_hooks::LlHookThreadGuard::start(0)?)
+            Some(host.attach_ll_hooks()?)
         } else {
             None
         };
