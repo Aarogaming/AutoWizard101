@@ -4041,13 +4041,13 @@ impl RustJobDeckHost {
                     })
                     .to_string()
                 } else {
-                    match crate::client_build::inspect_install_directory(
+                    // The bounded report, not the full snapshot: a real install's archive list
+                    // does not fit one pipe frame.
+                    match crate::client_build::read_build_status(
                         Path::new(install_root),
                         exe_rel,
-                    )
-                    .and_then(|obs| {
-                        crate::client_build::classify_build_drift(obs, reviewed_sha, None)
-                    }) {
+                        reviewed_sha,
+                    ) {
                         Ok(classification) => serde_json::json!({
                             "ok": true,
                             "classification": classification,
@@ -6695,6 +6695,8 @@ mod tests {
         pe[tbl + 20..tbl + 24].copy_from_slice(&((tbl + 40) as u32).to_le_bytes());
         pe[tbl + 36..tbl + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
         std::fs::write(install.join("Bin").join("WizardGraphicalClient.exe"), &pe).expect("write");
+        std::fs::create_dir_all(install.join("Data").join("GameData")).expect("mkdir GameData");
+        std::fs::write(install.join("Data").join("GameData").join("Root.wad"), b"w").expect("wad");
         let sha = maelstrom_core::virtual_patch::sha256_hex(&pe);
 
         let t0: serde_json::Value = serde_json::from_str(
@@ -6711,6 +6713,9 @@ mod tests {
         .expect("t0 json");
         assert_eq!(t0["ok"], true, "{t0}");
         assert_eq!(t0["classification"]["tier"], "tier0_asset_or_unchanged");
+        // Archives are counted, never listed: 2694 of them overflow MAX_FRAME_BYTES.
+        assert_eq!(t0["classification"]["wad_count"], 1);
+        assert!(!t0.to_string().contains("Root.wad"), "{t0}");
 
         let t2: serde_json::Value = serde_json::from_str(
             &host.handle_command(
