@@ -660,10 +660,20 @@ impl RustJobDeckHost {
 
         let receipt = self.data_server.ingest_provider_patch(snapshot)?;
 
-        if any_vital_sensor {
-            let _ =
-                self.data_server
-                    .publish_observed_vitals(health_ratio, mana_ratio, energy_ratio);
+        let resident_has_captured_vitals = self
+            .data_server
+            .categorized
+            .resources()
+            .observation_identity
+            .as_ref()
+            .is_some_and(|id| id.target_hwnd.is_some() || id.target_pid.is_some());
+        if any_vital_sensor && (frame_seq.is_some() || !resident_has_captured_vitals) {
+            let _ = self.data_server.publish_observed_vitals_with_identity(
+                Some(receipt.identity.clone()),
+                health_ratio,
+                mana_ratio,
+                energy_ratio,
+            );
         }
 
         Ok(receipt)
@@ -6623,6 +6633,81 @@ mod tests {
         assert!(host
             .publish_sensor_readings_to_data_server("w101", "wgc-cached", Some(1), 500, &readings)
             .is_err());
+
+        // Captured-window vitals carry target identity and cannot be overwritten or cleared by
+        // caller-supplied inline pixels (`frame_seq == None`).
+        let mut live_vitals = std::collections::BTreeMap::new();
+        live_vitals.insert(
+            "vital.health_ratio".to_string(),
+            crate::adapter_sensors::SensorFactValue::Ratio(0.84),
+        );
+        live_vitals.insert(
+            "vital.mana_ratio".to_string(),
+            crate::adapter_sensors::SensorFactValue::Ratio(0.62),
+        );
+        host.publish_sensor_readings_to_data_server(
+            "w101",
+            "wgc-cached",
+            Some(2),
+            1_000,
+            &live_vitals,
+        )
+        .expect("captured vitals");
+        let after_live = host.data_server.categorized.resources().clone();
+        assert_eq!(after_live.observed_vitals.health_ratio, Some(0.84));
+        assert_eq!(after_live.observed_vitals.mana_ratio, Some(0.62));
+        assert_eq!(
+            after_live
+                .observation_identity
+                .as_ref()
+                .and_then(|id| id.target_hwnd),
+            Some(42)
+        );
+
+        let mut inline_empty = std::collections::BTreeMap::new();
+        inline_empty.insert(
+            "vital.health_ratio".to_string(),
+            crate::adapter_sensors::SensorFactValue::Unknown("hud absent".to_string()),
+        );
+        inline_empty.insert(
+            "vital.mana_ratio".to_string(),
+            crate::adapter_sensors::SensorFactValue::Unknown("hud absent".to_string()),
+        );
+        host.publish_sensor_readings_to_data_server("w101", "inline", None, 0, &inline_empty)
+            .expect("inline eval");
+        // Resident captured-window vitals remain intact!
+        assert_eq!(
+            host.data_server
+                .categorized
+                .resources()
+                .observed_vitals
+                .health_ratio,
+            Some(0.84)
+        );
+        assert_eq!(
+            host.data_server
+                .categorized
+                .resources()
+                .observed_vitals
+                .mana_ratio,
+            Some(0.62)
+        );
+
+        // A newer captured frame with HUD absent DOES clear observed_vitals to unknown.
+        host.publish_sensor_readings_to_data_server(
+            "w101",
+            "wgc-cached",
+            Some(3),
+            1_500,
+            &inline_empty,
+        )
+        .expect("captured hud gone");
+        assert!(host
+            .data_server
+            .categorized
+            .resources()
+            .observed_vitals
+            .all_unknown());
     }
 
     #[test]

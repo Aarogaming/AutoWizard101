@@ -836,9 +836,13 @@ impl CategorizedDataStore {
             next.tutorial_active = false;
             next.silver_chest_open = false;
             next.fishing_pond_active = false;
-            // Clear observed vitals when an absent-provider snapshot arrives so Resources
-            // does not keep stale observed ratios after the HUD disappears.
-            if !self.resources.observed_vitals.all_unknown() {
+            // Clear observed vitals when an absent-provider snapshot arrives for the same target
+            // (or untargeted vitals) so Resources does not keep stale observed ratios after the
+            // HUD disappears, while never letting an unrelated target/inline call clear another
+            // window's captured vitals.
+            if !self.resources.observed_vitals.all_unknown()
+                && self.resources_vitals_owned_by_target(&target)
+            {
                 let mut cleared_res = self.resources.clone();
                 cleared_res.observed_vitals = ObservedResourceVitals::default();
                 cleared_res.observation_identity = Some(identity.clone());
@@ -1061,7 +1065,10 @@ impl CategorizedDataStore {
             }
         }
 
-        if active.is_empty() && !self.resources.observed_vitals.all_unknown() {
+        if active.is_empty()
+            && !self.resources.observed_vitals.all_unknown()
+            && self.resources_vitals_owned_by_target(&target)
+        {
             let mut cleared_res = self.resources.clone();
             cleared_res.observed_vitals = ObservedResourceVitals::default();
             cleared_res.observation_identity = Some(identity.clone());
@@ -1106,6 +1113,17 @@ impl CategorizedDataStore {
             self.remember_watermark(target, identity);
         }
         Ok(())
+    }
+
+    fn resources_vitals_owned_by_target(&self, target: &IngestTarget) -> bool {
+        match &self.resources.observation_identity {
+            None => true,
+            Some(res_id) => {
+                res_id.game_id == target.0
+                    && res_id.target_pid == target.1
+                    && res_id.target_hwnd == target.2
+            }
+        }
     }
 
     fn remember_provider_watermark(
