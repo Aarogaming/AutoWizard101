@@ -547,9 +547,9 @@ pub fn classify_episode_terminal(
         if hp <= 0 {
             return EpisodeTerminalVerdict::Defeat;
         }
-    }
-    if all_enemies_defeated == Some(true) {
-        return EpisodeTerminalVerdict::Victory;
+        if all_enemies_defeated == Some(true) {
+            return EpisodeTerminalVerdict::Victory;
+        }
     }
     if timed_out {
         return EpisodeTerminalVerdict::Timeout;
@@ -833,6 +833,19 @@ mod tests {
         assert_eq!(
             classify_episode_terminal(None, None, false, false),
             EpisodeTerminalVerdict::Unknown
+        );
+        // Unread player HP must NEVER claim Victory even if enemies appear defeated.
+        assert_eq!(
+            classify_episode_terminal(None, Some(true), false, false),
+            EpisodeTerminalVerdict::Unknown
+        );
+        assert_eq!(
+            classify_episode_terminal(None, Some(true), true, false),
+            EpisodeTerminalVerdict::ClipEndedMidFight
+        );
+        assert_eq!(
+            classify_episode_terminal(None, Some(true), false, true),
+            EpisodeTerminalVerdict::Timeout
         );
     }
 }

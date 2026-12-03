@@ -349,6 +349,7 @@ pub struct FetchQuestPlanner {
     active_intent: Option<W101QuestIntent>,
     active_guidance: Option<ResolvedFetchGuidance>,
     last_dialogue_text: Option<String>,
+    last_stop_reason: Option<FetchQuestStopReason>,
     loop_guard_counts: BTreeMap<(String, String, String, String), u32>,
 }
 
@@ -370,6 +371,7 @@ impl FetchQuestPlanner {
             active_intent: None,
             active_guidance: None,
             last_dialogue_text: None,
+            last_stop_reason: None,
             loop_guard_counts: BTreeMap::new(),
         }
     }
@@ -418,18 +420,33 @@ impl FetchQuestPlanner {
         self.active_intent = None;
         self.active_guidance = None;
         self.last_dialogue_text = None;
+        self.last_stop_reason = None;
+    }
+
+    fn halt(&mut self, reason: FetchQuestStopReason) -> FetchQuestStepDecision {
+        self.phase = FetchQuestPhase::Halted;
+        self.last_stop_reason = Some(reason.clone());
+        FetchQuestStepDecision::Halted(reason)
     }
 
     /// Evaluates one observation tick and returns a fail-closed [`FetchQuestStepDecision`].
     pub fn step(&mut self, obs: &FetchQuestObservation) -> FetchQuestStepDecision {
+        // Once halted, keep returning the original stop reason until the caller explicitly resets
+        // the cycle or session (never mask the original halt as StepBudgetExhausted).
+        if self.phase == FetchQuestPhase::Halted {
+            return FetchQuestStepDecision::Halted(
+                self.last_stop_reason
+                    .clone()
+                    .unwrap_or(FetchQuestStopReason::StepBudgetExhausted),
+            );
+        }
+
         if let Some(reason) = self.check_safety_preconditions(obs) {
-            self.phase = FetchQuestPhase::Halted;
-            return FetchQuestStepDecision::Halted(reason);
+            return self.halt(reason);
         }
 
         if self.total_steps >= self.config.max_total_steps {
-            self.phase = FetchQuestPhase::Halted;
-            return FetchQuestStepDecision::Halted(FetchQuestStopReason::StepBudgetExhausted);
+            return self.halt(FetchQuestStopReason::StepBudgetExhausted);
         }
         self.total_steps = self.total_steps.saturating_add(1);
 
@@ -441,16 +458,14 @@ impl FetchQuestPlanner {
 
         // All active phases before verification require a fresh tracked objective.
         if let Some(reason) = self.check_objective_freshness(obs) {
-            self.phase = FetchQuestPhase::Halted;
-            return FetchQuestStepDecision::Halted(reason);
+            return self.halt(reason);
         }
 
         // Once bound to a quest title, reject switching to an unrelated tracked quest in any
         // active phase so another quest's state cannot hijack navigation, dialogue, or arrival.
         if self.phase != FetchQuestPhase::ResolveObjective {
             if let Some(reason) = self.check_tracked_quest_mismatch(obs) {
-                self.phase = FetchQuestPhase::Halted;
-                return FetchQuestStepDecision::Halted(reason);
+                return self.halt(reason);
             }
         }
 
@@ -463,9 +478,11 @@ impl FetchQuestPlanner {
             FetchQuestPhase::Completed => FetchQuestStepDecision::Completed(
                 self.build_completion_receipt(obs.objective_text.clone(), obs.stage_id.clone()),
             ),
-            FetchQuestPhase::Halted => {
-                FetchQuestStepDecision::Halted(FetchQuestStopReason::StepBudgetExhausted)
-            }
+            FetchQuestPhase::Halted => FetchQuestStepDecision::Halted(
+                self.last_stop_reason
+                    .clone()
+                    .unwrap_or(FetchQuestStopReason::StepBudgetExhausted),
+            ),
         }
     }
 
@@ -531,8 +548,7 @@ impl FetchQuestPlanner {
                 | W101QuestIntentAction::UseObject
         );
         if !fetch_supported {
-            self.phase = FetchQuestPhase::Halted;
-            return FetchQuestStepDecision::Halted(FetchQuestStopReason::UnsupportedObjective {
+            return self.halt(FetchQuestStopReason::UnsupportedObjective {
                 detail: intent
                     .unsupported_reason
                     .unwrap_or_else(|| format!("{:?}", intent.action)),
@@ -550,12 +566,9 @@ impl FetchQuestPlanner {
                 screen_radians: rad,
             }
         } else {
-            self.phase = FetchQuestPhase::Halted;
-            return FetchQuestStepDecision::Halted(
-                FetchQuestStopReason::UnmappedTargetWithoutArrow {
-                    target: target_name,
-                },
-            );
+            return self.halt(FetchQuestStopReason::UnmappedTargetWithoutArrow {
+                target: target_name,
+            });
         };
 
         let title = obs.quest_title.as_deref().unwrap_or("").trim().to_string();
@@ -577,8 +590,7 @@ impl FetchQuestPlanner {
         let count = self.loop_guard_counts.entry(loop_key).or_insert(0);
         *count = count.saturating_add(1);
         if *count > self.config.max_repeat_same_key {
-            self.phase = FetchQuestPhase::Halted;
-            return FetchQuestStepDecision::Halted(FetchQuestStopReason::LoopGuardTripped);
+            return self.halt(FetchQuestStopReason::LoopGuardTripped);
         }
 
         self.active_quest_title = Some(title);
@@ -648,12 +660,9 @@ impl FetchQuestPlanner {
                 "FollowQuestArrow"
             }
             None => {
-                self.phase = FetchQuestPhase::Halted;
-                return FetchQuestStepDecision::Halted(
-                    FetchQuestStopReason::UnmappedTargetWithoutArrow {
-                        target: String::new(),
-                    },
-                );
+                return self.halt(FetchQuestStopReason::UnmappedTargetWithoutArrow {
+                    target: String::new(),
+                });
             }
         };
 
@@ -725,10 +734,7 @@ impl FetchQuestPlanner {
 
         // Premature or ambiguous reward screen: never press Space blindly on a reward screen!
         if obs.reward_screen_visible && !obs.dialogue_is_final {
-            self.phase = FetchQuestPhase::Halted;
-            return FetchQuestStepDecision::Halted(
-                FetchQuestStopReason::PrematureOrAmbiguousReward,
-            );
+            return self.halt(FetchQuestStopReason::PrematureOrAmbiguousReward);
         }
 
         if obs.dialogue_is_final {
@@ -796,10 +802,7 @@ impl FetchQuestPlanner {
                 }
                 QuestOfferDecision::Decline { reason }
                 | QuestOfferDecision::WithholdUnknown { reason } => {
-                    self.phase = FetchQuestPhase::Halted;
-                    return FetchQuestStepDecision::Halted(
-                        FetchQuestStopReason::OfferRejectedByPolicy { reason },
-                    );
+                    return self.halt(FetchQuestStopReason::OfferRejectedByPolicy { reason });
                 }
             }
         }
@@ -808,15 +811,11 @@ impl FetchQuestPlanner {
         let page_text = obs.dialogue_text.as_deref().unwrap_or("").trim();
         if let Some(prev) = self.last_dialogue_text.as_deref() {
             if !page_text.is_empty() && prev == page_text {
-                self.phase = FetchQuestPhase::Halted;
-                return FetchQuestStepDecision::Halted(FetchQuestStopReason::DuplicateDialoguePage);
+                return self.halt(FetchQuestStopReason::DuplicateDialoguePage);
             }
         }
         if self.dialogue_pages_advanced >= self.config.max_dialogue_pages {
-            self.phase = FetchQuestPhase::Halted;
-            return FetchQuestStepDecision::Halted(
-                FetchQuestStopReason::DialoguePageBudgetExceeded,
-            );
+            return self.halt(FetchQuestStopReason::DialoguePageBudgetExceeded);
         }
 
         self.last_dialogue_text = Some(page_text.to_string());
@@ -884,8 +883,7 @@ impl FetchQuestPlanner {
         // An observation explicitly naming a different quest ID or title must NEVER count as
         // advancement or completion for the active cycle — even when titles or objectives collide.
         if let Some(reason) = self.check_tracked_quest_mismatch(obs) {
-            self.phase = FetchQuestPhase::Halted;
-            return FetchQuestStepDecision::Halted(reason);
+            return self.halt(reason);
         }
 
         let expected_id = self.active_quest_id.as_deref().map(str::trim).unwrap_or("");
@@ -945,8 +943,7 @@ impl FetchQuestPlanner {
 
         self.verify_attempts = self.verify_attempts.saturating_add(1);
         if self.verify_attempts >= self.config.max_attempts_per_phase {
-            self.phase = FetchQuestPhase::Halted;
-            return FetchQuestStepDecision::Halted(FetchQuestStopReason::JournalDidNotAdvance);
+            return self.halt(FetchQuestStopReason::JournalDidNotAdvance);
         }
         FetchQuestStepDecision::AwaitVerification {
             phase: self.phase,
@@ -976,10 +973,19 @@ impl FetchQuestPlanner {
             payload: TypedFunctionRequest {
                 intent: intent.to_string(),
                 params,
-                preconditions: vec![FactPrecondition::RatioAtLeast {
-                    fact_id: "vital.health_ratio".to_string(),
-                    min: 0.01,
-                }],
+                preconditions: vec![
+                    FactPrecondition::RatioAtLeast {
+                        fact_id: "vital.health_ratio".to_string(),
+                        min: 0.01,
+                    },
+                    // Require an actively observed finite mana reading (>= 0.0) at execution time:
+                    // losing the mana observation fails closed (`missing ratio fact 'vital.mana_ratio'`),
+                    // while legitimately zero mana still permits non-combat quest navigation/turn-in.
+                    FactPrecondition::RatioAtLeast {
+                        fact_id: "vital.mana_ratio".to_string(),
+                        min: 0.0,
+                    },
+                ],
                 postcondition,
                 budget_ms: self.config.request_budget_ms.max(1),
             },
@@ -1484,5 +1490,104 @@ mod tests {
             p_loop.step(&repeat2),
             FetchQuestStepDecision::Halted(FetchQuestStopReason::LoopGuardTripped)
         );
+    }
+
+    #[test]
+    fn emitted_envelopes_require_observed_mana_and_halted_planner_preserves_original_reason() {
+        use maelstrom_core::adapter_manifest::AdapterManifest;
+        use maelstrom_core::operation_envelope::{
+            FactEvaluationContext, FunctionRequestRouter, FunctionResolutionOutcome,
+        };
+
+        // 1. Emitted envelope includes both vital.health_ratio and vital.mana_ratio preconditions,
+        //    and executor-side evaluation fails closed when mana observation is lost.
+        let mut planner = FetchQuestPlanner::new(base_config(FetchQuestPermission::Play));
+        let envelope = match planner.step(&base_obs(1_000)) {
+            FetchQuestStepDecision::ProposeEnvelope { envelope, .. } => envelope,
+            other => panic!("expected ProposeEnvelope, got {other:?}"),
+        };
+        assert_eq!(envelope.payload.preconditions.len(), 2);
+        assert!(envelope.payload.preconditions.iter().any(|p| matches!(
+            p,
+            FactPrecondition::RatioAtLeast { fact_id, .. } if fact_id == "vital.health_ratio"
+        )));
+        assert!(envelope.payload.preconditions.iter().any(|p| matches!(
+            p,
+            FactPrecondition::RatioAtLeast { fact_id, .. } if fact_id == "vital.mana_ratio"
+        )));
+
+        let mut router = FunctionRequestRouter::default();
+        let manifest = AdapterManifest::from_json(
+            r#"{
+                "schema_version": 1,
+                "game_id": "w101",
+                "pack_revision": "0.1.0",
+                "requires_functions": {
+                    "NavigateToAnchor": { "trigger": { "Key": 87 }, "revision": 1, "status": "Verified", "provenance": "ManualSeed" }
+                }
+            }"#,
+        )
+        .expect("manifest");
+        let mut ctx_missing_mana = FactEvaluationContext::default();
+        ctx_missing_mana
+            .ratios
+            .insert("vital.health_ratio".to_string(), 0.95);
+        let receipt_missing = router.resolve(&envelope, &manifest, &ctx_missing_mana, None);
+        assert!(
+            matches!(
+                receipt_missing.outcome,
+                FunctionResolutionOutcome::RejectedPrecondition {
+                    failed_index: 1,
+                    ref reason,
+                } if reason.contains("vital.mana_ratio")
+            ),
+            "expected mana precondition failure, got {:?}",
+            receipt_missing.outcome
+        );
+
+        // With both health and mana observed (including legitimately 0.0 mana), preconditions pass.
+        let mut fresh_env = envelope.clone();
+        fresh_env.idempotency_key = "corr-fetch-01:fetch:NavigateToAnchor:with-mana".to_string();
+        let mut ctx_with_mana = ctx_missing_mana.clone();
+        ctx_with_mana
+            .ratios
+            .insert("vital.mana_ratio".to_string(), 0.0);
+        let receipt_ok = router.resolve(&fresh_env, &manifest, &ctx_with_mana, None);
+        assert!(
+            !matches!(
+                receipt_ok.outcome,
+                FunctionResolutionOutcome::RejectedPrecondition { .. }
+            ),
+            "observed mana >= 0.0 should satisfy precondition, got {:?}",
+            receipt_ok.outcome
+        );
+
+        // 2. Subsequent ticks after ANY halt preserve the original FetchQuestStopReason without
+        //    masking it as StepBudgetExhausted or consuming additional step budget.
+        let mut p_halt = FetchQuestPlanner::new(base_config(FetchQuestPermission::Play));
+        let mut dup1 = base_obs(1_000);
+        dup1.dialogue_open = true;
+        dup1.dialogue_text = Some("Repeated line".to_string());
+        let _ = p_halt.step(&dup1);
+        let mut dup2 = base_obs(1_500);
+        dup2.dialogue_open = true;
+        dup2.dialogue_text = Some("Repeated line".to_string());
+        assert_eq!(
+            p_halt.step(&dup2),
+            FetchQuestStepDecision::Halted(FetchQuestStopReason::DuplicateDialoguePage)
+        );
+        let steps_at_halt = p_halt.total_steps();
+        // Follow-up tick with clean observation MUST still report DuplicateDialoguePage!
+        assert_eq!(
+            p_halt.step(&base_obs(2_000)),
+            FetchQuestStepDecision::Halted(FetchQuestStopReason::DuplicateDialoguePage)
+        );
+        assert_eq!(p_halt.total_steps(), steps_at_halt);
+        // Resetting clears the latch so a new cycle can proceed.
+        p_halt.reset_for_next_objective();
+        assert!(matches!(
+            p_halt.step(&base_obs(2_500)),
+            FetchQuestStepDecision::ProposeEnvelope { .. }
+        ));
     }
 }

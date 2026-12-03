@@ -4041,6 +4041,50 @@ impl RustJobDeckHost {
                         .unwrap_or(0) as u32,
                     ..FactEvaluationContext::default()
                 };
+                let use_resident_context = parsed
+                    .get("use_resident_context")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if use_resident_context {
+                    // Populate executor precondition facts from resident MaelstromDataServer,
+                    // enforcing the same target-window attribution rule on observed vitals so
+                    // unattributed or foreign-window vitals never satisfy preconditions.
+                    let resident_ctx = self.data_server.categorized.context();
+                    let resident_res = self.data_server.categorized.resources();
+                    let vitals_match_target = match (
+                        resident_ctx.observation_identity.as_ref(),
+                        resident_res.observation_identity.as_ref(),
+                    ) {
+                        (Some(ctx_id), Some(res_id)) => {
+                            ctx_id.game_id == res_id.game_id
+                                && ctx_id.target_pid == res_id.target_pid
+                                && ctx_id.target_hwnd == res_id.target_hwnd
+                        }
+                        _ => false,
+                    };
+                    if vitals_match_target {
+                        if let Some(hr) = resident_res.observed_vitals.health_ratio {
+                            ctx.ratios.insert("vital.health_ratio".to_string(), hr);
+                        }
+                        if let Some(mr) = resident_res.observed_vitals.mana_ratio {
+                            ctx.ratios.insert("vital.mana_ratio".to_string(), mr);
+                        }
+                        if let Some(er) = resident_res.observed_vitals.energy_ratio {
+                            ctx.ratios.insert("vital.energy_ratio".to_string(), er);
+                        }
+                    }
+                    if let Some(prompt) = &resident_ctx.active_ui_prompt {
+                        ctx.texts
+                            .insert("ui.interaction_prompt".to_string(), prompt.clone());
+                    }
+                    if let Some(obj) = resident_ctx
+                        .tracked_quest
+                        .as_ref()
+                        .and_then(|q| q.objective_text.as_ref())
+                    {
+                        ctx.texts.insert("quest.objective".to_string(), obj.clone());
+                    }
+                }
                 if let Some(rmap) = parsed.get("ratios").and_then(|v| v.as_object()) {
                     for (k, v) in rmap {
                         if let Some(f) = v.as_f64() {
@@ -10196,6 +10240,246 @@ mod tests {
         assert_eq!(
             step_a3["decision"]["Completed"]["next_stage_id"],
             "stage-a2"
+        );
+    }
+
+    #[cfg(feature = "w101-builtin")]
+    #[test]
+    fn queued_fetch_quest_proposal_fails_closed_at_executor_when_mana_observation_is_lost() {
+        use maelstrom_w101::fetch_quest_planner::{FetchQuestPermission, FetchQuestPlannerConfig};
+        use maelstrom_w101::quest_intent::VerifiedQuestAllowlist;
+        use std::path::Path;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo_games = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo")
+            .join("games");
+        let mut host =
+            RustJobDeckHost::open(tmp.path(), Some(repo_games), None, 43_000).expect("host");
+        let mut ts = 43_001u64;
+        let mut call = |req: serde_json::Value| -> serde_json::Value {
+            let out = host.handle_command(&req.to_string(), ts);
+            ts += 1;
+            serde_json::from_str(&out).expect("json reply")
+        };
+
+        let mut cfg = FetchQuestPlannerConfig::observe_pinned(
+            "build-sha-pinned",
+            4242,
+            9999,
+            "corr-exec-mana-1",
+            VerifiedQuestAllowlist {
+                allow_mainline: true,
+                ..VerifiedQuestAllowlist::default()
+            },
+        );
+        cfg.permission = FetchQuestPermission::Play;
+
+        // 1. Ingest resident context with BOTH health and mana observed -> planner queues proposal.
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": false,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "m-1",
+                        "game_id": "w101",
+                        "provider_id": "recorded-journal",
+                        "provider_present": true,
+                        "target_pid": 4242,
+                        "target_hwnd": 9999,
+                        "captured_ms": 5_000
+                    },
+                    "booleans": { "loading": false, "in_combat": false, "dialogue_open": false },
+                    "observed_vitals": { "health_ratio": 0.95, "mana_ratio": 0.80 },
+                    "tracked_quest": {
+                        "quest_id": "quest-A",
+                        "stage_id": "stage-1",
+                        "quest_title": "Red Rosa",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": 5_000,
+                        "quest_completed": false,
+                        "source": "recorded-journal"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+
+        let plan = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg,
+            "use_resident_context": true,
+            "now_ms": 5_050,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+        }));
+        assert_eq!(plan["ok"], true, "{plan}");
+        let queued_envelope = plan["decision"]["ProposeEnvelope"]["envelope"].clone();
+        assert!(!queued_envelope.is_null(), "{plan}");
+
+        // 2. Lose mana observation before execution (health still 0.95, mana becomes null).
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": false,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "m-2-lost-mana",
+                        "game_id": "w101",
+                        "provider_id": "recorded-journal",
+                        "provider_present": true,
+                        "target_pid": 4242,
+                        "target_hwnd": 9999,
+                        "captured_ms": 5_100
+                    },
+                    "booleans": { "loading": false, "in_combat": false, "dialogue_open": false },
+                    "observed_vitals": { "health_ratio": 0.95, "mana_ratio": null },
+                    "tracked_quest": {
+                        "quest_id": "quest-A",
+                        "stage_id": "stage-1",
+                        "quest_title": "Red Rosa",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": 5_100,
+                        "quest_completed": false,
+                        "source": "recorded-journal"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+
+        // 3. Executor-side fn-request-eval with resident context MUST reject queued proposal!
+        let eval_lost = call(serde_json::json!({
+            "command": "fn-request-eval",
+            "slug": "w101",
+            "use_resident_context": true,
+            "envelope": queued_envelope,
+        }));
+        assert_eq!(eval_lost["ok"], true, "{eval_lost}");
+        assert_eq!(
+            eval_lost["receipt"]["outcome"]["kind"], "rejected_precondition",
+            "{eval_lost}"
+        );
+        assert_eq!(eval_lost["receipt"]["outcome"]["failed_index"], 1);
+        assert!(
+            eval_lost["receipt"]["outcome"]["reason"]
+                .as_str()
+                .unwrap_or("")
+                .contains("vital.mana_ratio"),
+            "{eval_lost}"
+        );
+
+        // 4. Restoring mana observation lets a freshly keyed proposal clear preconditions.
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": false,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "m-3-restored-mana",
+                        "game_id": "w101",
+                        "provider_id": "recorded-journal",
+                        "provider_present": true,
+                        "target_pid": 4242,
+                        "target_hwnd": 9999,
+                        "captured_ms": 5_200
+                    },
+                    "booleans": { "loading": false, "in_combat": false, "dialogue_open": false },
+                    "observed_vitals": { "health_ratio": 0.95, "mana_ratio": 0.75 },
+                    "tracked_quest": {
+                        "quest_id": "quest-A",
+                        "stage_id": "stage-1",
+                        "quest_title": "Red Rosa",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": 5_200,
+                        "quest_completed": false,
+                        "source": "recorded-journal"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+        let plan2 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg,
+            "use_resident_context": true,
+            "now_ms": 5_250,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+        }));
+        let queued_envelope2 = plan2["decision"]["ProposeEnvelope"]["envelope"].clone();
+        let eval_restored = call(serde_json::json!({
+            "command": "fn-request-eval",
+            "slug": "w101",
+            "use_resident_context": true,
+            "envelope": queued_envelope2,
+        }));
+        assert_eq!(eval_restored["ok"], true, "{eval_restored}");
+        assert_ne!(
+            eval_restored["receipt"]["outcome"]["kind"], "rejected_precondition",
+            "{eval_restored}"
+        );
+
+        // 5. Legitimately zero observed mana (0.0) also clears preconditions (non-combat turn-in),
+        //    distinguishing observed zero from unobserved null.
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": false,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "m-4-zero-mana",
+                        "game_id": "w101",
+                        "provider_id": "recorded-journal",
+                        "provider_present": true,
+                        "target_pid": 4242,
+                        "target_hwnd": 9999,
+                        "captured_ms": 5_300
+                    },
+                    "booleans": { "loading": false, "in_combat": false, "dialogue_open": false },
+                    "observed_vitals": { "health_ratio": 0.95, "mana_ratio": 0.0 },
+                    "tracked_quest": {
+                        "quest_id": "quest-A",
+                        "stage_id": "stage-1",
+                        "quest_title": "Red Rosa",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": 5_300,
+                        "quest_completed": false,
+                        "source": "recorded-journal"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+        let plan3 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg,
+            "use_resident_context": true,
+            "now_ms": 5_350,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+        }));
+        let queued_envelope3 = plan3["decision"]["ProposeEnvelope"]["envelope"].clone();
+        let eval_zero = call(serde_json::json!({
+            "command": "fn-request-eval",
+            "slug": "w101",
+            "use_resident_context": true,
+            "envelope": queued_envelope3,
+        }));
+        assert_eq!(eval_zero["ok"], true, "{eval_zero}");
+        assert_ne!(
+            eval_zero["receipt"]["outcome"]["kind"], "rejected_precondition",
+            "{eval_zero}"
         );
     }
 }
