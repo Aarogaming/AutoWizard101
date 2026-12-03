@@ -393,6 +393,69 @@ pub fn evaluate_orb_gauge_bgra(
     let Some(wl_y) = waterline_y else {
         return Err("hud-orb-not-detected".into());
     };
+
+    // Shape checks: hue-matched scenery is not an orb. On the live P1-REV3-GLOBES frame
+    // (.local/p1-revision3-8676/hud-before.png at 2544x1372) the real globes span 0.67-0.76 of
+    // their search ROI's short side, with 0-3% liquid in the ring 1.15r-1.45r around them. With
+    // the same ROIs moved over orange scenery and the potion row, the "orb" spanned 0.90-1.0 of the
+    // ROI with 7-51% ring liquid and read 0.52-1.0 instead of failing. A located orb must fit inside
+    // its search window with margin, and its surrounding ring must be mostly free of liquid hue.
+    let roi_short = f64::from(roi.width.min(roi.height));
+    if diam > roi_short * 0.85 {
+        return Err("hud-orb-not-detected: candidate fills search roi".into());
+    }
+    let (mut ring_total, mut ring_liquid) = (0usize, 0usize);
+    for y in roi.y..(roi.y + roi.height) {
+        let row_base = (y as usize) * (frame_w as usize) * 4;
+        for x in roi.x..(roi.x + roi.width) {
+            let dist = (f64::from(x) - cx).hypot(f64::from(y) - cy);
+            if dist < rad * 1.15 || dist > rad * 1.45 {
+                continue;
+            }
+            let idx = row_base + (x as usize) * 4;
+            ring_total += 1;
+            if is_orb_liquid_pixel(
+                i32::from(bgra[idx + 2]),
+                i32::from(bgra[idx + 1]),
+                i32::from(bgra[idx]),
+                hue,
+            ) {
+                ring_liquid += 1;
+            }
+        }
+    }
+    // More than 15% liquid just outside the circle means the colour continues past the "rim".
+    if ring_total == 0 || ring_liquid * 100 > ring_total * 15 {
+        return Err("hud-orb-not-detected: liquid hue extends past orb rim".into());
+    }
+    // A disk leaves the corners of its bounding square (beyond 1.08r) mostly empty; a square
+    // patch fills them. The live globes measured 7-16% corner liquid, a filled square ~100%.
+    let (mut corner_total, mut corner_liquid) = (0usize, 0usize);
+    let sq_y0 = roi.y.max((cy - rad).round().max(0.0) as u32);
+    let sq_y1 = (roi.y + roi.height - 1).min((cy + rad).round().max(0.0) as u32);
+    let sq_x0 = roi.x.max((cx - rad).round().max(0.0) as u32);
+    let sq_x1 = (roi.x + roi.width - 1).min((cx + rad).round().max(0.0) as u32);
+    for y in sq_y0..=sq_y1 {
+        let row_base = (y as usize) * (frame_w as usize) * 4;
+        for x in sq_x0..=sq_x1 {
+            if (f64::from(x) - cx).hypot(f64::from(y) - cy) <= rad * 1.08 {
+                continue;
+            }
+            let idx = row_base + (x as usize) * 4;
+            corner_total += 1;
+            if is_orb_liquid_pixel(
+                i32::from(bgra[idx + 2]),
+                i32::from(bgra[idx + 1]),
+                i32::from(bgra[idx]),
+                hue,
+            ) {
+                corner_liquid += 1;
+            }
+        }
+    }
+    if corner_total > 0 && corner_liquid * 2 > corner_total {
+        return Err("hud-orb-not-detected: candidate is not round".into());
+    }
     let span = f64::from(y_bot.saturating_sub(y_top).max(1));
     let ratio = (f64::from(y_bot.saturating_sub(wl_y)) / span).clamp(0.0, 1.0);
     Ok(OrbGaugeMeasurement {
@@ -1411,6 +1474,60 @@ mod tests {
         let bytes = std::fs::read(&bmp_path).expect("read bmp");
         assert_eq!(&bytes[0..2], b"BM");
         assert_eq!(bytes.len(), 54 + (roi.width * roi.height * 4) as usize);
+    }
+
+    /// Hue-matched scenery with the HUD hidden must fail closed, not read as a gauge. Before the
+    /// shape checks, orange scenery and the potion row on the live P1-REV3-GLOBES frame read
+    /// 0.52-1.0 through the moved health/mana ROIs.
+    #[test]
+    fn dynamic_orb_locator_rejects_hue_matched_scenery() {
+        let (fw, fh) = (200u32, 200u32);
+        let roi = SensorRoiRect {
+            x: 10,
+            y: 10,
+            width: 140,
+            height: 140,
+        };
+        let set = |buf: &mut [u8], x: u32, y: u32, bgr: (u8, u8, u8)| {
+            let i = ((y * fw + x) * 4) as usize;
+            buf[i] = bgr.0;
+            buf[i + 1] = bgr.1;
+            buf[i + 2] = bgr.2;
+            buf[i + 3] = 255;
+        };
+
+        // 1. Orange fire filling the whole search window, with luma variation.
+        let mut fire = vec![240u8; (fw * fh * 4) as usize];
+        for y in 0..fh {
+            for x in 0..fw {
+                let g = 110 + ((x + y) % 60) as u8;
+                set(&mut fire, x, y, (40, g, 250));
+            }
+        }
+        let err = evaluate_orb_gauge_bgra(&fire, fw, fh, roi, OrbHue::Red).unwrap_err();
+        assert!(err.starts_with("hud-orb-not-detected"), "{err}");
+
+        // 2. A small red disk sitting inside a larger red square patch: the colour runs past the
+        //    disk's rim, so it is not an isolated orb (this case reaches the ring check).
+        let mut patch = vec![240u8; (fw * fh * 4) as usize];
+        let (cx, cy, rad) = (80.0_f64, 80.0_f64, 30.0_f64);
+        for y in 0..fh {
+            for x in 0..fw {
+                let dist = (f64::from(x) - cx).hypot(f64::from(y) - cy);
+                if dist < rad {
+                    set(&mut patch, x, y, (30, 35, 220));
+                } else if (35..125).contains(&x) && (35..125).contains(&y) {
+                    set(
+                        &mut patch,
+                        x,
+                        y,
+                        (40, 40, if (x + y) % 2 == 0 { 200 } else { 120 }),
+                    );
+                }
+            }
+        }
+        let err = evaluate_orb_gauge_bgra(&patch, fw, fh, roi, OrbHue::Red).unwrap_err();
+        assert!(err.starts_with("hud-orb-not-detected"), "{err}");
     }
 
     #[test]
