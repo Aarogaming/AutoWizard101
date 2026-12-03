@@ -385,7 +385,8 @@ impl ReplayIndexStore {
 
     /// Indexes a verified [`RecordedEncounterProvider`] manifest in SQLite (`PROP-RECORDING-ENV-01`).
     /// Fails closed if `manifest_sha256` is not 64 hex chars, `manifest_path` is empty, or the
-    /// manifest has zero frames.
+    /// manifest has zero frames. Re-indexing never clears `pinned_golden`: an unpinned re-index of
+    /// a golden fixture keeps the pin, so the purge cannot delete it.
     pub fn upsert_recorded_encounter(
         &self,
         provider: &RecordedEncounterProvider,
@@ -411,11 +412,23 @@ impl ReplayIndexStore {
             .unwrap_or(start_ms);
         self.conn
             .execute(
-                "INSERT OR REPLACE INTO recorded_encounters (
+                "INSERT INTO recorded_encounters (
                     session_id, replay_namespace, game_id, target_window_id, build_id,
                     manifest_path, manifest_sha256, frame_count, asset_count,
                     start_time_ms, end_time_ms, pinned_golden
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 ON CONFLICT(session_id) DO UPDATE SET
+                    replay_namespace = excluded.replay_namespace,
+                    game_id = excluded.game_id,
+                    target_window_id = excluded.target_window_id,
+                    build_id = excluded.build_id,
+                    manifest_path = excluded.manifest_path,
+                    manifest_sha256 = excluded.manifest_sha256,
+                    frame_count = excluded.frame_count,
+                    asset_count = excluded.asset_count,
+                    start_time_ms = excluded.start_time_ms,
+                    end_time_ms = excluded.end_time_ms,
+                    pinned_golden = MAX(recorded_encounters.pinned_golden, excluded.pinned_golden)",
                 params![
                     m.session_id,
                     provider.namespace().as_str(),
@@ -844,6 +857,10 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].session_id, "rec-golden");
 
+        // Re-indexing the golden fixture without the pin must not un-pin it.
+        store
+            .upsert_recorded_encounter(&p_golden, "golden.json", &sha, false)
+            .expect("re-index golden unpinned");
         let purged = store
             .purge_unpinned_recorded_encounters(5_000)
             .expect("purge");

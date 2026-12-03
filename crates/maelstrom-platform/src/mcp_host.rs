@@ -1604,7 +1604,7 @@ impl MaelstromMcpServer {
     > {
         use maelstrom_core::recording_env::{RecordedEncounterProvider, RecordingManifest};
         use std::collections::BTreeMap;
-        use std::path::{Component, Path};
+        use std::path::Path;
 
         let raw_bytes =
             std::fs::read(manifest_path).map_err(|e| format!("read '{manifest_path}': {e}"))?;
@@ -1615,10 +1615,9 @@ impl MaelstromMcpServer {
         let mut verified_hashes = BTreeMap::new();
         for asset in &manifest.assets {
             let rel = Path::new(&asset.relative_path);
+            // A rooted "\x" path is not `is_absolute` on Windows but replaces the base on join.
             if rel.is_absolute()
-                || rel
-                    .components()
-                    .any(|c| matches!(c, Component::ParentDir | Component::Prefix(_)))
+                || !maelstrom_core::recording_env::is_safe_relative_asset_path(&asset.relative_path)
             {
                 return Err(format!(
                     "asset '{}' has unsafe relative_path '{}'",
@@ -3032,5 +3031,19 @@ mod tests {
             ))
             .expect("corrupt json");
         assert_eq!(corrupt["ok"], false, "{corrupt}");
+
+        // A rooted asset path would escape recording_dir on join; it is refused before any read.
+        let mut rooted = manifest.clone();
+        rooted.assets[0].relative_path = String::from("/frame0.json");
+        let rooted_path = dir.path().join("rooted.json");
+        std::fs::write(&rooted_path, serde_json::to_string(&rooted).expect("json"))
+            .expect("write rooted manifest");
+        let escaped = observe.inspect_recorded_encounter_sync(
+            &rooted_path.to_string_lossy(),
+            &dir.path().to_string_lossy(),
+            Some(1000),
+            "telemetry_only",
+        );
+        assert!(escaped.contains("unsafe relative_path"), "{escaped}");
     }
 }
