@@ -213,9 +213,17 @@ pub fn evaluate_attach_packet(
                 );
             }
         }
-        if let Some(ref expected_fp) = packet.expected_build_fingerprint {
+        // Enforce pinned manifest build fingerprints by default even when the caller omits
+        // expected_build_fingerprint / expected_image_sha256 (ADAPTER-STALE-PIN).
+        let effective_expected_fp = packet.expected_build_fingerprint.as_deref().or_else(|| {
+            manifest
+                .game_build_fingerprint
+                .as_deref()
+                .filter(|fp| !fp.trim().is_empty() && !fp.trim().eq_ignore_ascii_case("auto"))
+        });
+        if let Some(expected_fp) = effective_expected_fp {
             let rule = TargetIdentityRule {
-                expected_build_fingerprint: expected_fp.clone(),
+                expected_build_fingerprint: expected_fp.to_string(),
                 expected_image_sha256: packet.expected_image_sha256.clone(),
             };
             match verify_target_identity(probe, hwnd, &manifest, &rule) {
@@ -400,5 +408,66 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("OsGameInputLease"));
+
+        // 3. A pinned manifest enforces its SHA-256 digest during onboard attach even when the
+        //    AttachPacket omits expected_build_fingerprint and expected_image_sha256 (ADAPTER-STALE-PIN).
+        let sha_good = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let sha_bad = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        fs::write(
+            mc.join("manifest.json"),
+            format!(
+                r#"{{
+                    "schema_version": 1,
+                    "game_id": "minecraft",
+                    "pack_revision": "0.2.0",
+                    "game_build_fingerprint": "mc-1.21.4-sha256:{sha_good}"
+                }}"#
+            ),
+        )
+        .unwrap();
+        let mut pinned_pkt = AttachPacket::observe_dry_run("minecraft");
+        pinned_pkt.hwnd = Some(0x4242);
+        let good_probe = MockClientProcessProbe {
+            sample: ClientMemorySample {
+                process_id: 9001,
+                image_hash: sha_good.into(),
+                module_base: 0x1000,
+                observed_blocks: Vec::new(),
+            },
+        };
+        let ok_rep = evaluate_attach_packet(
+            Some(&games),
+            &pinned_pkt,
+            false,
+            &good_probe,
+            None,
+            None,
+            false,
+        );
+        assert_eq!(ok_rep.disposition, OnboardTerminalDisposition::Complete);
+
+        let bad_probe = MockClientProcessProbe {
+            sample: ClientMemorySample {
+                process_id: 9002,
+                image_hash: sha_bad.into(),
+                module_base: 0x1000,
+                observed_blocks: Vec::new(),
+            },
+        };
+        let bad_rep = evaluate_attach_packet(
+            Some(&games),
+            &pinned_pkt,
+            false,
+            &bad_probe,
+            None,
+            None,
+            false,
+        );
+        assert_eq!(bad_rep.disposition, OnboardTerminalDisposition::HardBlock);
+        assert!(bad_rep
+            .block_reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("manifest pinned"));
     }
 }

@@ -2850,15 +2850,15 @@ impl RustJobDeckHost {
                             .and_then(|v| v.as_str())
                             .or(m.game_build_fingerprint.as_deref())
                             .unwrap_or("");
-                        let is_sha256_pin = expected_fp.len() == 64
-                            && expected_fp.bytes().all(|b| b.is_ascii_hexdigit());
+                        // Shared `verify_target_identity` enforces any digest embedded in
+                        // `m.game_build_fingerprint` (full 64-hex or legacy 16-hex) by default,
+                        // plus any explicit caller `expected_image_sha256` override.
                         let rule = crate::client_probe::TargetIdentityRule {
                             expected_build_fingerprint: expected_fp.to_owned(),
                             expected_image_sha256: parsed
                                 .get("expected_image_sha256")
                                 .and_then(|v| v.as_str())
-                                .map(str::to_owned)
-                                .or_else(|| is_sha256_pin.then(|| expected_fp.to_owned())),
+                                .map(str::to_owned),
                         };
                         let probe = crate::client_probe::WindowsClientProcessProbe;
                         let expected_pid =

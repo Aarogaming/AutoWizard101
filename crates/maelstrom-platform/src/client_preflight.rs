@@ -185,7 +185,8 @@ pub fn sha256_hex(data: &[u8]) -> String {
 
 /// Validates that `exe_path` is a bounded PE executable with at least one code section,
 /// computes its read-only SHA-256 digest, and pins `manifest_json`'s `game_build_fingerprint`
-/// (`PROP-ATTACH-01`) without mutating `exe_path` or promoting `Candidate` slots.
+/// to `<edition_tag>-sha256:<64hex>` (`PROP-ATTACH-01`, `ADAPTER-STALE-PIN`) without mutating
+/// `exe_path` or promoting `Candidate` slots.
 pub fn pin_manifest_from_executable(
     manifest_json: &str,
     exe_path: &Path,
@@ -200,7 +201,16 @@ pub fn pin_manifest_from_executable(
     let full_sha = sha256_hex(&bytes);
     let mut manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(manifest_json)
         .map_err(|e| format!("invalid manifest: {e:?}"))?;
-    let pinned = manifest.pin_build_fingerprint(edition_tag, &full_sha)?;
+    // Validate edition_tag, digest shape, and manifest readiness via core, then persist the full
+    // 64-hex SHA-256 digest so shared identity verification enforces full-digest matching by default.
+    let _ = manifest.pin_build_fingerprint(edition_tag, &full_sha)?;
+    let pinned = format!(
+        "{}-sha256:{}",
+        edition_tag.trim(),
+        full_sha.to_ascii_lowercase()
+    );
+    manifest.game_build_fingerprint = Some(pinned.clone());
+    manifest.validate_live_qualification_ready()?;
     let updated_json =
         serde_json::to_string_pretty(&manifest).map_err(|e| format!("serialize manifest: {e}"))?;
     Ok((pinned, full_sha, updated_json))
@@ -283,7 +293,7 @@ mod tests {
             "mc-1.21.4",
         )
         .expect("pin fingerprint");
-        assert!(pinned.starts_with("mc-1.21.4-sha256:"));
+        assert_eq!(pinned, format!("mc-1.21.4-sha256:{sha}"));
         assert_eq!(sha.len(), 64);
         assert!(updated_manifest.contains(&pinned));
         std::fs::remove_file(&path).unwrap();

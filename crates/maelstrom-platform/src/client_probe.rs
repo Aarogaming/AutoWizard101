@@ -70,9 +70,8 @@ impl ClientProcessProbe for WindowsClientProcessProbe {
         }
 
         // SAFETY: Read-only process handle (`PROCESS_QUERY_INFORMATION | PROCESS_VM_READ`); closed below.
-        let handle = unsafe {
-            OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid).ok()?
-        };
+        let handle =
+            unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid).ok()? };
 
         let mut module_base: u64 = 0;
         let mut image_hash = String::new();
@@ -141,7 +140,12 @@ impl ClientProcessProbe for WindowsClientProcessProbe {
                     image_size & 0xFFFF_FFFF,
                     !image_hash.is_empty(),
                 ),
-                ("w101.client_pose".to_string(), module_base, 0x10, !image_hash.is_empty()),
+                (
+                    "w101.client_pose".to_string(),
+                    module_base,
+                    0x10,
+                    !image_hash.is_empty(),
+                ),
             ]
         } else {
             Vec::new()
@@ -173,8 +177,65 @@ pub struct TargetIdentityRule {
     pub expected_image_sha256: Option<String>,
 }
 
+/// Image digest constraint extracted from `manifest.game_build_fingerprint` (`ADAPTER-STALE-PIN`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PinnedDigestExpectation {
+    /// Full 64-character lowercase SHA-256 digest (bare 64-hex or `<edition>-sha256:<64hex>`).
+    FullSha256(String),
+    /// Legacy 16-character lowercase SHA-256 prefix (`<edition>-sha256:<16hex>`).
+    LegacyPrefix16(String),
+}
+
+/// Parses an embedded SHA-256 expectation from a pinned `game_build_fingerprint`.
+///
+/// - Bare 64-hex -> `FullSha256`
+/// - `<edition>-sha256:<64hex>` or `sha256:<64hex>` -> `FullSha256`
+/// - Legacy `<edition>-sha256:<16hex>` or `sha256:<16hex>` -> `LegacyPrefix16`
+/// - Any malformed `sha256:<invalid>` suffix -> `Err` (fail closed)
+/// - Plain non-hash edition label (e.g. `"mc-1.21.4"`) -> `Ok(None)`
+pub fn parse_pinned_image_digest(
+    fingerprint: &str,
+) -> Result<Option<PinnedDigestExpectation>, String> {
+    let trimmed = fingerprint.trim();
+    if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(Some(PinnedDigestExpectation::FullSha256(
+            trimmed.to_ascii_lowercase(),
+        )));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let suffix = if let Some(rest) = lower.strip_prefix("sha256:") {
+        Some(rest)
+    } else if let Some((_, rest)) = lower.rsplit_once("-sha256:") {
+        Some(rest)
+    } else if let Some((_, rest)) = lower.rsplit_once("sha256:") {
+        Some(rest)
+    } else {
+        None
+    };
+    let Some(hex_digest) = suffix else {
+        return Ok(None);
+    };
+    let hex_digest = hex_digest.trim();
+    let is_hex = hex_digest.bytes().all(|b| b.is_ascii_hexdigit());
+    if is_hex && hex_digest.len() == 64 {
+        Ok(Some(PinnedDigestExpectation::FullSha256(
+            hex_digest.to_string(),
+        )))
+    } else if is_hex && hex_digest.len() == 16 {
+        Ok(Some(PinnedDigestExpectation::LegacyPrefix16(
+            hex_digest.to_string(),
+        )))
+    } else {
+        Err(format!(
+            "malformed sha256 pin in game_build_fingerprint '{trimmed}'; re-pin with a 64-hex SHA-256 digest"
+        ))
+    }
+}
+
 /// Verifies `manifest` and `hwnd` against `rule` using `probe` before any live attach.
-/// Fails closed on unpinned `"auto"` fingerprints, missing process samples, or SHA-256 mismatches.
+/// Fails closed on unpinned `"auto"` fingerprints, missing process samples, manifest-pinned
+/// digest mismatches (full 64-hex or legacy 16-hex prefix), malformed `sha256:` pins, or
+/// explicit caller `expected_image_sha256` mismatches (`ADAPTER-STALE-PIN`).
 pub fn verify_target_identity(
     probe: &dyn ClientProcessProbe,
     hwnd: u64,
@@ -185,17 +246,45 @@ pub fn verify_target_identity(
         return Err("target identity check requires a non-zero HWND".into());
     }
     manifest.validate_live_qualification_ready()?;
-    if manifest.game_build_fingerprint.as_deref() != Some(rule.expected_build_fingerprint.as_str()) {
+    if manifest.game_build_fingerprint.as_deref() != Some(rule.expected_build_fingerprint.as_str())
+    {
         return Err(format!(
             "manifest game_build_fingerprint {:?} != expected {:?}",
             manifest.game_build_fingerprint, rule.expected_build_fingerprint
         ));
     }
+    let pinned_digest = match manifest.game_build_fingerprint.as_deref() {
+        Some(fp) => parse_pinned_image_digest(fp)?,
+        None => None,
+    };
     let sample = probe
         .sample_hwnd(hwnd)
         .ok_or_else(|| format!("unable to sample target process for HWND 0x{hwnd:X}"))?;
     if sample.process_id == 0 {
         return Err("target process sample returned PID 0".into());
+    }
+    match pinned_digest {
+        Some(PinnedDigestExpectation::FullSha256(expected_sha)) => {
+            if sample.image_hash.is_empty()
+                || !sample.image_hash.eq_ignore_ascii_case(&expected_sha)
+            {
+                return Err(format!(
+                    "image SHA-256 '{}' != manifest pinned '{}'",
+                    sample.image_hash, expected_sha
+                ));
+            }
+        }
+        Some(PinnedDigestExpectation::LegacyPrefix16(prefix)) => {
+            let sampled_is_full_hex = sample.image_hash.len() == 64
+                && sample.image_hash.bytes().all(|b| b.is_ascii_hexdigit());
+            if !sampled_is_full_hex || !sample.image_hash[..16].eq_ignore_ascii_case(&prefix) {
+                return Err(format!(
+                    "image SHA-256 '{}' != manifest legacy 16-hex pin '{}' (re-pin with full 64-hex SHA-256)",
+                    sample.image_hash, prefix
+                ));
+            }
+        }
+        None => {}
     }
     if let Some(expected_sha) = &rule.expected_image_sha256 {
         if !sample.image_hash.eq_ignore_ascii_case(expected_sha) {
@@ -270,5 +359,108 @@ mod tests {
             expected_image_sha256: Some("cafebabe".into()),
         };
         assert!(verify_target_identity(&probe, 0x1001, &pinned_manifest, &bad_sha).is_err());
+    }
+
+    #[test]
+    fn producer_pinned_manifest_rejects_mismatched_binary_without_caller_override() {
+        fn synthetic_pe(code: &[u8]) -> Vec<u8> {
+            let mut data = vec![0u8; 0x58 + 40 + code.len()];
+            data[..2].copy_from_slice(b"MZ");
+            data[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+            data[0x40..0x44].copy_from_slice(b"PE\0\0");
+            data[0x46..0x48].copy_from_slice(&1u16.to_le_bytes());
+            let table = 0x58;
+            data[table..table + 5].copy_from_slice(b".text");
+            data[table + 8..table + 12].copy_from_slice(&(code.len() as u32).to_le_bytes());
+            data[table + 12..table + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+            data[table + 16..table + 20].copy_from_slice(&(code.len() as u32).to_le_bytes());
+            data[table + 20..table + 24].copy_from_slice(&((table + 40) as u32).to_le_bytes());
+            data[table + 36..table + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+            data[table + 40..].copy_from_slice(code);
+            data
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let bin_a = dir.path().join("client_a.exe");
+        let bin_b = dir.path().join("client_b.exe");
+        let bytes_a = synthetic_pe(b"\x90\x90\xC3");
+        let bytes_b = synthetic_pe(b"\x90\xCC\xC3");
+        std::fs::write(&bin_a, &bytes_a).expect("write a");
+        std::fs::write(&bin_b, &bytes_b).expect("write b");
+        let sha_a = crate::client_preflight::sha256_hex(&bytes_a);
+        let sha_b = crate::client_preflight::sha256_hex(&bytes_b);
+        assert_ne!(sha_a, sha_b);
+
+        // 1. Producer emits full 64-hex `<edition>-sha256:<64hex>` in updated manifest.
+        let (pinned, produced_sha, updated_json) =
+            crate::client_preflight::pin_manifest_from_executable(
+                r#"{"schema_version":1,"game_id":"fixture","pack_revision":"1.0.0","game_build_fingerprint":"auto"}"#,
+                &bin_a,
+                "fixture-1.0",
+            )
+            .expect("pin a");
+        assert_eq!(produced_sha, sha_a);
+        assert_eq!(pinned, format!("fixture-1.0-sha256:{sha_a}"));
+        let manifest = maelstrom_core::adapter_manifest::AdapterManifest::from_json(&updated_json)
+            .expect("parse updated manifest");
+
+        let probe_a = MockClientProcessProbe {
+            sample: ClientMemorySample {
+                process_id: 1001,
+                image_hash: sha_a.clone(),
+                module_base: 0x1000,
+                observed_blocks: Vec::new(),
+            },
+        };
+        let probe_b = MockClientProcessProbe {
+            sample: ClientMemorySample {
+                process_id: 1002,
+                image_hash: sha_b.clone(),
+                module_base: 0x1000,
+                observed_blocks: Vec::new(),
+            },
+        };
+
+        // Feed producer output directly into verify_target_identity with NO caller override!
+        let rule_no_override = TargetIdentityRule {
+            expected_build_fingerprint: pinned.clone(),
+            expected_image_sha256: None,
+        };
+        assert!(verify_target_identity(&probe_a, 0x2001, &manifest, &rule_no_override).is_ok());
+        let err_b = verify_target_identity(&probe_b, 0x2002, &manifest, &rule_no_override)
+            .expect_err("stale pin must reject mismatched binary without caller override");
+        assert!(err_b.contains("manifest pinned"), "{err_b}");
+
+        // 2. Legacy 16-hex `<edition>-sha256:<16hex>` pin also rejects mismatched binary without override.
+        let legacy_fp = format!("fixture-1.0-sha256:{}", &sha_a[..16]);
+        let mut legacy_manifest = manifest.clone();
+        legacy_manifest.game_build_fingerprint = Some(legacy_fp.clone());
+        let legacy_rule = TargetIdentityRule {
+            expected_build_fingerprint: legacy_fp,
+            expected_image_sha256: None,
+        };
+        assert!(verify_target_identity(&probe_a, 0x2001, &legacy_manifest, &legacy_rule).is_ok());
+        let legacy_err = verify_target_identity(&probe_b, 0x2002, &legacy_manifest, &legacy_rule)
+            .expect_err("legacy 16-hex pin must reject mismatched binary");
+        assert!(legacy_err.contains("legacy 16-hex pin"), "{legacy_err}");
+
+        // 3. Bare 64-hex pin enforces full digest without caller override.
+        let mut bare_manifest = manifest.clone();
+        bare_manifest.game_build_fingerprint = Some(sha_a.clone());
+        let bare_rule = TargetIdentityRule {
+            expected_build_fingerprint: sha_a,
+            expected_image_sha256: None,
+        };
+        assert!(verify_target_identity(&probe_a, 0x2001, &bare_manifest, &bare_rule).is_ok());
+        assert!(verify_target_identity(&probe_b, 0x2002, &bare_manifest, &bare_rule).is_err());
+
+        // 4. Malformed `sha256:` pin fails closed even if binary exists.
+        let mut bad_manifest = manifest;
+        bad_manifest.game_build_fingerprint = Some("fixture-1.0-sha256:1234".into());
+        let bad_rule = TargetIdentityRule {
+            expected_build_fingerprint: "fixture-1.0-sha256:1234".into(),
+            expected_image_sha256: None,
+        };
+        assert!(verify_target_identity(&probe_a, 0x2001, &bad_manifest, &bad_rule).is_err());
     }
 }
