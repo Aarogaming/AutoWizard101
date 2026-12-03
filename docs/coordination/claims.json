@@ -8330,6 +8330,16 @@
         "docs/coordination/tasks/CORE-THIRD-PARTY-AUDIT-01.md"
       ],
       "notes": "Third-party audit lane. Maintain an append-only state-snapshot log for the owner: current HEAD, dirty-path ownership, gate results, register drift and unresolved decisions. No code edits, live actions, dependency changes or edits to other lanes' dirty files."
+    },
+    {
+      "task_id": "CORE-W101-BUILD-REALIGN-PROP-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "local-agent",
+      "state": "active",
+      "owned_paths": [
+        "docs/coordination/drafts/PROP-W101-BUILD-REALIGN-01.md"
+      ],
+      "notes": "Proposal-only lane: prepare PROP-W101-BUILD-REALIGN-01 as a full-text draft and append the short entry to docs/coordination/PROPOSED_CHANGES.md as a shared coordination record. No implementation, dependency, build, live, capture, input, install or allowlist work."
     }
   ]
 }
