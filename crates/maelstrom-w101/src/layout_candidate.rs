@@ -16,10 +16,13 @@
 //!   [`ReviewSelection::apply_approved_to_content`]).
 //! - Any shifted or missing reviewed field emits [`CardRecheckVerdict::DowngradeToNeedsRecheck`]
 //!   so downstream decoders/cards stay degraded until reviewed AND backed by paired live evidence.
+//! - A reviewed field whose type name differs in the dump also downgrades, even at the same offset.
+//!   The verdict is advisory: no decoder or card reads it yet.
+//! - A field the dump reports twice with different values is treated as missing.
 //! - Missing fields in the type dump are reported explicitly in `missing_fields` and NEVER
 //!   fabricated as offset `0`.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -85,6 +88,8 @@ pub struct LayoutCandidateProposal {
     pub deltas: Vec<FieldOffsetDelta>,
     pub missing_fields: Vec<String>,
     pub unchanged_fields: Vec<String>,
+    /// Reviewed fields whose dump type name differs from the reviewed one (offset moved or not).
+    pub retyped_fields: Vec<String>,
     pub recheck_verdict: CardRecheckVerdict,
     pub patch_set: CandidatePatchSet,
 }
@@ -131,6 +136,7 @@ impl JsonVal {
 }
 
 struct JsonParser<'a> {
+    text: &'a str,
     src: &'a [u8],
     pos: usize,
 }
@@ -138,6 +144,7 @@ struct JsonParser<'a> {
 impl<'a> JsonParser<'a> {
     fn new(text: &'a str) -> Self {
         Self {
+            text,
             src: text.as_bytes(),
             pos: 0,
         }
@@ -238,14 +245,13 @@ impl<'a> JsonParser<'a> {
             } else if b < 0x20 {
                 return Err(format!("unescaped control byte 0x{b:02X} in string"));
             } else {
-                // Rewind 1 byte and decode full UTF-8 scalar cleanly.
+                // Rewind 1 byte and decode one scalar; the input is already valid UTF-8.
                 let start = self.pos - 1;
-                let rest = core::str::from_utf8(&self.src[start..])
-                    .map_err(|_| "invalid utf8 in json string".to_string())?;
-                let ch = rest
-                    .chars()
-                    .next()
-                    .ok_or_else(|| "empty utf8 scalar".to_string())?;
+                let ch = self
+                    .text
+                    .get(start..)
+                    .and_then(|rest| rest.chars().next())
+                    .ok_or_else(|| "invalid utf8 in json string".to_string())?;
                 out.push(ch);
                 self.pos = start + ch.len_utf8();
             }
@@ -342,7 +348,9 @@ impl<'a> JsonParser<'a> {
             }
             self.pos += 1;
             let val = self.parse_value(depth)?;
-            map.insert(key, val);
+            if map.insert(key, val).is_some() {
+                return Err(format!("duplicate object key before byte {}", self.pos));
+            }
             self.skip_ws();
             match self.peek() {
                 Some(b',') => {
@@ -433,29 +441,37 @@ pub fn parse_reviewed_layout_json(raw_json: &str) -> Result<ReviewedLayoutDocume
 
 /// Parses an offline `wiztype` JSON dump into a normalized `"ClassName::field" -> WiztypeFieldEntry` map.
 ///
-/// Accepts three common offline dump shapes:
-/// 1. `{"classes": {"ClassName": {"properties": {"field": {"offset": 128, "type": "..."}}}}}`
-/// 2. `{"types": [{"name": "ClassName", "fields": [{"name": "field", "offset": 128, "type": "..."}]}]}`
-/// 3. Flat `{"ClassName": {"field": 128}}` or `{"ClassName": {"field": {"offset": 128, "type": "..."}}}`
+/// Accepted shapes (the first two are what upstream `wiztype`'s `type_dump.py` writes):
+/// 1. v2: `{"version": 2, "classes": {"<hash>": {"name": "ClassName", "properties": {...}}}}`
+/// 2. v1: `{"ClassName": {"bases": [], "hash": 1, "properties": {"field": {"offset": 128, "type": "..."}}}}`
+/// 3. `{"types": [{"name": "ClassName", "fields": [{"name": "field", "offset": 128, "type": "..."}]}]}`
+/// 4. Flat `{"ClassName": {"field": 128}}` or `{"ClassName": {"field": {"offset": 128, "type": "..."}}}`
 ///
-/// Fails closed if the JSON is malformed or yields zero valid field entries.
+/// A key reported twice with different values is dropped, so it reads as missing.
+/// Fails closed if the JSON is malformed or yields zero usable field entries.
 pub fn parse_wiztype_dump(raw_json: &str) -> Result<BTreeMap<String, WiztypeFieldEntry>, String> {
     let val = JsonParser::parse_root(raw_json).map_err(|e| format!("invalid wiztype json: {e}"))?;
     let Some(root) = val.as_object() else {
         return Err("wiztype dump root must be a JSON object".to_string());
     };
 
-    let mut out = BTreeMap::new();
+    let mut out = DumpFields::default();
 
     if let Some(classes) = root.get("classes").and_then(JsonVal::as_object) {
-        for (class_name, class_val) in classes {
-            let props = class_val.as_object().and_then(|c| {
-                c.get("properties")
-                    .or_else(|| c.get("fields"))
-                    .and_then(JsonVal::as_object)
-            });
-            if let Some(props_map) = props {
-                insert_field_map(class_name, props_map, &mut out);
+        if root.get("version").is_some_and(|v| v.as_u64() != Some(2)) {
+            return Err("only wiztype v1 and v2 dumps are supported".to_string());
+        }
+        for (key, class_val) in classes {
+            let Some(class) = class_val.as_object() else {
+                continue;
+            };
+            let class_name = class.get("name").and_then(JsonVal::as_str).unwrap_or(key);
+            if let Some(props) = class
+                .get("properties")
+                .or_else(|| class.get("fields"))
+                .and_then(JsonVal::as_object)
+            {
+                insert_field_map(class_name, props, &mut out);
             }
         }
     } else if let Some(types) = root.get("types").and_then(JsonVal::as_array) {
@@ -475,58 +491,72 @@ pub fn parse_wiztype_dump(raw_json: &str) -> Result<BTreeMap<String, WiztypeFiel
                         continue;
                     };
                     if let Some(offset) = f_obj.get("offset").and_then(JsonVal::as_u64) {
-                        let type_name = f_obj
-                            .get("type")
-                            .or_else(|| f_obj.get("type_name"))
-                            .and_then(JsonVal::as_str)
-                            .map(ToString::to_string);
-                        out.insert(
-                            format!("{class_name}::{fname}"),
-                            WiztypeFieldEntry { offset, type_name },
-                        );
+                        out.insert(class_name, fname, offset, type_name_of(f_obj));
                     }
                 }
             }
         }
     } else {
         for (class_name, class_val) in root {
-            if let Some(fields_map) = class_val.as_object() {
-                insert_field_map(class_name, fields_map, &mut out);
+            if let Some(class) = class_val.as_object() {
+                // wiztype v1 nests fields under "properties" beside "bases" and "hash".
+                let fields = class
+                    .get("properties")
+                    .and_then(JsonVal::as_object)
+                    .filter(|props| !props.contains_key("offset"))
+                    .unwrap_or(class);
+                insert_field_map(class_name, fields, &mut out);
             }
         }
     }
 
-    if out.is_empty() {
+    for key in &out.conflicting {
+        out.fields.remove(key);
+    }
+    if out.fields.is_empty() {
         return Err("wiztype dump contained zero parseable field offsets".to_string());
     }
-    Ok(out)
+    Ok(out.fields)
+}
+
+#[derive(Default)]
+struct DumpFields {
+    fields: BTreeMap<String, WiztypeFieldEntry>,
+    conflicting: BTreeSet<String>,
+}
+
+impl DumpFields {
+    fn insert(&mut self, class_name: &str, field: &str, offset: u64, type_name: Option<String>) {
+        let key = format!("{class_name}::{field}");
+        let entry = WiztypeFieldEntry { offset, type_name };
+        if self
+            .fields
+            .insert(key.clone(), entry.clone())
+            .is_some_and(|previous| previous != entry)
+        {
+            self.conflicting.insert(key);
+        }
+    }
+}
+
+fn type_name_of(obj: &BTreeMap<String, JsonVal>) -> Option<String> {
+    obj.get("type")
+        .or_else(|| obj.get("type_name"))
+        .and_then(JsonVal::as_str)
+        .map(ToString::to_string)
 }
 
 fn insert_field_map(
     class_name: &str,
     fields_map: &BTreeMap<String, JsonVal>,
-    out: &mut BTreeMap<String, WiztypeFieldEntry>,
+    out: &mut DumpFields,
 ) {
     for (field_name, field_val) in fields_map {
         if let Some(offset) = field_val.as_u64() {
-            out.insert(
-                format!("{class_name}::{field_name}"),
-                WiztypeFieldEntry {
-                    offset,
-                    type_name: None,
-                },
-            );
+            out.insert(class_name, field_name, offset, None);
         } else if let Some(obj) = field_val.as_object() {
             if let Some(offset) = obj.get("offset").and_then(JsonVal::as_u64) {
-                let type_name = obj
-                    .get("type")
-                    .or_else(|| obj.get("type_name"))
-                    .and_then(JsonVal::as_str)
-                    .map(ToString::to_string);
-                out.insert(
-                    format!("{class_name}::{field_name}"),
-                    WiztypeFieldEntry { offset, type_name },
-                );
+                out.insert(class_name, field_name, offset, type_name_of(obj));
             }
         }
     }
@@ -581,6 +611,7 @@ pub fn propose_layout_candidate(
     let mut deltas = Vec::new();
     let mut missing_fields = Vec::new();
     let mut unchanged_fields = Vec::new();
+    let mut retyped_fields = Vec::new();
     let mut specs = Vec::new();
 
     for (field_key, old_entry) in &reviewed.fields {
@@ -588,8 +619,17 @@ pub fn propose_layout_candidate(
             missing_fields.push(field_key.clone());
             continue;
         };
+        let retyped = matches!(
+            (&old_entry.type_name, &observed.type_name),
+            (Some(reviewed), Some(seen)) if reviewed != seen
+        );
+        if retyped {
+            retyped_fields.push(field_key.clone());
+        }
         if observed.offset == old_entry.offset {
-            unchanged_fields.push(field_key.clone());
+            if !retyped {
+                unchanged_fields.push(field_key.clone());
+            }
             continue;
         }
         let delta_bytes = (observed.offset as i128 - old_entry.offset as i128)
@@ -636,11 +676,12 @@ pub fn propose_layout_candidate(
         });
     }
 
-    let recheck_verdict = if deltas.is_empty() && missing_fields.is_empty() {
-        CardRecheckVerdict::Stable
-    } else {
-        CardRecheckVerdict::DowngradeToNeedsRecheck
-    };
+    let recheck_verdict =
+        if deltas.is_empty() && missing_fields.is_empty() && retyped_fields.is_empty() {
+            CardRecheckVerdict::Stable
+        } else {
+            CardRecheckVerdict::DowngradeToNeedsRecheck
+        };
 
     let provenance = PatchProvenance {
         generator_id: LAYOUT_CANDIDATE_GENERATOR_ID.to_string(),
@@ -658,6 +699,7 @@ pub fn propose_layout_candidate(
         deltas,
         missing_fields,
         unchanged_fields,
+        retyped_fields,
         recheck_verdict,
         patch_set,
     })
@@ -850,6 +892,57 @@ mod tests {
         assert_eq!(proposal.missing_fields.len(), 2);
         assert!(proposal.deltas.is_empty());
         assert!(proposal.patch_set.hunks.is_empty());
+    }
+
+    #[test]
+    fn upstream_wiztype_v1_and_v2_shapes_resolve_class_names() {
+        let (_doc, layout_raw) = sample_reviewed_layout();
+        let classes = |name: &str| {
+            format!(
+                r#"{{"name":"{name}","bases":[],"hash":7,"properties":{{"position_x":{{"type":"float","offset":92,"enum_options":{{"A":1}}}}}}}}"#
+            )
+        };
+        let v2 = format!(
+            r#"{{"version":2,"classes":{{"1234":{}}}}}"#,
+            classes("ActorBody")
+        );
+        let v1 = format!(r#"{{"ActorBody":{}}}"#, classes("ActorBody"));
+        for dump in [v2, v1] {
+            let parsed = parse_wiztype_dump(&dump).expect("upstream shape");
+            assert_eq!(parsed.keys().collect::<Vec<_>>(), ["ActorBody::position_x"]);
+            let proposal =
+                propose_layout_candidate("games/w101/layout.json", "build", &layout_raw, &dump)
+                    .expect("propose");
+            assert_eq!(proposal.unchanged_fields, ["ActorBody::position_x"]);
+        }
+        assert!(parse_wiztype_dump(r#"{"version":3,"classes":{}}"#).is_err());
+    }
+
+    #[test]
+    fn retyped_conflicting_or_duplicated_fields_never_read_as_stable() {
+        let (_doc, layout_raw) = sample_reviewed_layout();
+        let retyped = r#"{
+            "Duel": { "round_number": {"offset": 72, "type": "float"}, "combatants_vec": 288 },
+            "ActorBody": { "position_x": 92 }
+        }"#;
+        let proposal =
+            propose_layout_candidate("games/w101/layout.json", "build", &layout_raw, retyped)
+                .expect("propose");
+        assert_eq!(proposal.retyped_fields, ["Duel::round_number"]);
+        assert_eq!(
+            proposal.recheck_verdict,
+            CardRecheckVerdict::DowngradeToNeedsRecheck
+        );
+
+        let conflicting = r#"{"types":[
+            {"name":"ActorBody","fields":[{"name":"position_x","offset":92},{"name":"position_y","offset":96}]},
+            {"name":"ActorBody","fields":[{"name":"position_x","offset":100}]}
+        ]}"#;
+        let parsed = parse_wiztype_dump(conflicting).expect("other fields remain");
+        assert_eq!(parsed.keys().collect::<Vec<_>>(), ["ActorBody::position_y"]);
+
+        let duplicated = r#"{"ActorBody":{"position_x":100,"position_x":92}}"#;
+        assert!(parse_wiztype_dump(duplicated).is_err());
     }
 
     #[test]
