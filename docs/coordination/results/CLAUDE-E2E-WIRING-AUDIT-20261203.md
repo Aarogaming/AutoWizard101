@@ -156,6 +156,18 @@ Found while reviewing `440441dd`; read from source, no test run.
 
 Status: open. The owner rule (2026-12-03) says unread vitals may roam, never engage.
 
+## E-010 — Resident data service keeps vitals with no age limit
+
+Found while tracing the data service; read from source, no test run.
+
+- A full adapter snapshot that carries no `observed_vitals` leaves the previous reading in
+  `ResourcesDomainState` while the context moves on.
+- The fetch-quest planner and `fn-request-eval` with `use_resident_context` check only that the
+  vitals belong to the same window, so the old reading satisfies preconditions indefinitely.
+- Proposed: ignore resident vitals that lag the newest context observation by more than 5 s.
+
+Status: open. `deck_pipe_server.rs` had uncommitted work from another agent when this was found.
+
 ## Pending sections
 
 Logic traces of the resident host, the C# application entry and the data service.
