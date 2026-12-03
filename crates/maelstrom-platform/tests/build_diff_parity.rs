@@ -67,6 +67,19 @@ fn rust_build_diff_and_update_hash_report_match_python_oracles_exactly() {
             ),
         ),
         (
+            "msvc-backtick-method-name",
+            "tick1111",
+            "ref4444",
+            concat!(
+                "// --- TMPCT::Init @ 14001000\n  return 1;\n",
+                "// --- TMPCT::`scalar_deleting_destructor' @ 14002000\n  return 2;\n",
+            ),
+            concat!(
+                "// --- TMPCT::Init @ 14009000\n  return 1;\n",
+                "// --- TMPCT::`scalar_deleting_destructor' @ 1400a000\n  return 3;\n",
+            ),
+        ),
+        (
             "empty-unrecognized-fail-closed",
             "empty1111",
             "ref2222",
@@ -137,6 +150,10 @@ print(json.dumps(out))
         );
         let py_val: Value = serde_json::from_slice(&output.stdout).expect("parse py output");
         assert_eq!(rust_val, py_val, "parity mismatch on case {label}");
+        if label.starts_with("msvc-backtick") {
+            assert_eq!(rust_report.pending.len(), 1, "{rust_findings:?}");
+            assert_eq!(rust_report.summary.get("matched").copied(), Some(1));
+        }
         if label.starts_with("duplicate-copies") {
             assert_eq!(rust_report.pending.len(), 2, "{rust_findings:?}");
         }

@@ -128,6 +128,18 @@ class BuildDiffTests(unittest.TestCase):
         self.assertEqual(len(parsed), 1)
         self.assertEqual(parsed[("A", "Dup")].address, "1000000")
 
+    def test_msvc_backtick_names_are_not_folded_into_the_previous_function(self):
+        def export(second: str) -> str:
+            return function("TMPCT", "Init", "1000000", "  return 1;\n") + function(
+                "TMPCT", "`scalar_deleting_destructor'", "2000000", second
+            )
+
+        findings = diff.diff_builds(export("  return 2;\n"), export("  return 3;\n"))
+        self.assertEqual(
+            [(f.method_name, f.classification) for f in findings],
+            [("Init", "matched"), ("`scalar_deleting_destructor'", "candidate")],
+        )
+
     def test_a_change_in_any_duplicate_copy_is_not_matched(self):
         def pair(second: str, order: bool = False) -> str:
             copies = [

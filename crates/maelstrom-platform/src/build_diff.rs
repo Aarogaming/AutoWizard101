@@ -111,7 +111,7 @@ fn is_valid_method_name(method_name: &str) -> bool {
         let inner = &bytes[1..bytes.len() - 1];
         return inner
             .iter()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b' ' | b'~' | b'-' | b':'));
+            .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b' ' | b'~' | b'-'));
     }
     is_method_start_char(bytes[0]) && bytes.iter().copied().all(is_method_char)
 }

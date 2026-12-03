@@ -27,8 +27,12 @@ from dataclasses import dataclass
 
 VERSION = "w101-build-diff-v1"
 
+# The method is an identifier or an MSVC backtick name such as `scalar_deleting_destructor'
+# (the Rust port, build_diff.rs, accepts the same set).
 _HEADER_RE = re.compile(
-    r"^// --- ([A-Za-z0-9_:]+)::([A-Za-z_~][A-Za-z0-9_~]*) @ ([0-9a-fA-F]+)", re.M
+    r"^// --- ([A-Za-z0-9_:]+)::(`[A-Za-z0-9_ ~\-]+'|[A-Za-z_~][A-Za-z0-9_~]*)"
+    r" @ ([0-9a-fA-F]+)",
+    re.M,
 )
 _LONG_HEX_RE = re.compile(r"\b(?:0x)?[0-9a-fA-F]{6,}\b")
 

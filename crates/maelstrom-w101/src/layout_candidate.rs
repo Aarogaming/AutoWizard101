@@ -12,8 +12,8 @@
 //!   RFC-8259 parser capped at [`MAX_JSON_DEPTH`] to prevent stack exhaustion on adversarial inputs).
 //! - Every proposed offset delta remains an unapplied in-memory `Candidate` until an explicit
 //!   human [`ReviewSelection`] approving its exact `hunk_digest` is passed to
-//!   [`apply_approved_layout_patch`] (which delegates strictly to
-//!   [`ReviewSelection::apply_approved_to_content`]).
+//!   [`apply_approved_layout_patch`] (which delegates to
+//!   [`ReviewSelection::apply_approved_to_content`] and refuses a partial move to a new build).
 //! - Any shifted or missing reviewed field emits [`CardRecheckVerdict::DowngradeToNeedsRecheck`]
 //!   so downstream decoders/cards stay degraded until reviewed AND backed by paired live evidence.
 //! - A reviewed field whose type name differs in the dump also downgrades, even at the same offset.
@@ -92,8 +92,8 @@ pub struct LayoutCandidateProposal {
     pub retyped_fields: Vec<String>,
     /// Index in `patch_set.hunks` of the candidate `build_hash` update hunk, if emitted.
     /// Emitted only when `candidate_build_hash != reviewed_build_hash`, at least one field shifted,
-    /// and zero tracked fields are missing or retyped; approving it requires approving every
-    /// shifted field hunk as well.
+    /// and zero tracked fields are missing or retyped. It and every shifted field hunk must be
+    /// approved together.
     pub build_hash_hunk_index: Option<usize>,
     pub recheck_verdict: CardRecheckVerdict,
     pub patch_set: CandidatePatchSet,
@@ -739,51 +739,42 @@ pub fn propose_layout_candidate(
 /// from `proposal.patch_set` to `current_layout_raw` via
 /// [`ReviewSelection::apply_approved_to_content`].
 ///
-/// Fails closed if a reviewer attempts to approve `build_hash_hunk_index` while leaving any
-/// shifted field offset hunk unapproved (preventing `candidate_build_hash` from being stamped
-/// onto partially updated offsets). Returns `Ok(None)` when no hunk is approved.
+/// When the candidate build hash differs from the reviewed one, offsets and `build_hash` change
+/// together or not at all: the result must carry the candidate hash and every shifted offset,
+/// otherwise this fails closed. A proposal with missing or retyped fields emits no `build_hash`
+/// hunk, so none of its hunks can be applied. A same-build correction keeps per-field approval.
+/// Returns `Ok(None)` when no hunk is approved.
 pub fn apply_approved_layout_patch(
     proposal: &LayoutCandidateProposal,
     current_layout_raw: &str,
     selection: &ReviewSelection,
 ) -> Result<Option<String>, VirtualPatchError> {
-    if let Some(hash_idx) = proposal.build_hash_hunk_index {
-        if let Some(hunk) = proposal.patch_set.hunks.get(hash_idx) {
-            // Check whether `selection` would modify `build_hash` without approving all field hunks.
-            let applied = selection.apply_approved_to_content(
-                &proposal.patch_set,
-                &proposal.layout_file_path,
-                Some(current_layout_raw),
-            )?;
-            let Some(updated) = applied else {
-                return Ok(None);
-            };
-            let hash_changed = updated.contains(&hunk.replace_block)
-                && !current_layout_raw.contains(&hunk.replace_block);
-            if hash_changed {
-                let all_fields_applied = (0..proposal.deltas.len()).all(|i| {
-                    proposal
-                        .patch_set
-                        .hunks
-                        .get(i)
-                        .map(|fh| updated.contains(&fh.replace_block))
-                        .unwrap_or(false)
-                });
-                if !all_fields_applied {
-                    return Err(VirtualPatchError::InvalidHunkAnchor {
-                        patch_index: hash_idx,
-                        reason: "cannot approve build_hash update while shifted field offset hunks remain unapproved".to_string(),
-                    });
-                }
-            }
-            return Ok(Some(updated));
-        }
-    }
-    selection.apply_approved_to_content(
+    let applied = selection.apply_approved_to_content(
         &proposal.patch_set,
         &proposal.layout_file_path,
         Some(current_layout_raw),
-    )
+    )?;
+    let Some(updated) = applied else {
+        return Ok(None);
+    };
+    if proposal.candidate_build_hash == proposal.reviewed_build_hash {
+        return Ok(Some(updated));
+    }
+    let complete = parse_reviewed_layout_json(&updated).is_ok_and(|doc| {
+        doc.build_hash == proposal.candidate_build_hash
+            && proposal.deltas.iter().all(|delta| {
+                doc.fields
+                    .get(&delta.field_key)
+                    .is_some_and(|field| field.offset == delta.new_offset)
+            })
+    });
+    if !complete {
+        return Err(VirtualPatchError::InvalidHunkAnchor {
+            patch_index: proposal.build_hash_hunk_index.unwrap_or(0),
+            reason: "a new build's offsets and build_hash must be approved together, with no missing or retyped fields".to_string(),
+        });
+    }
+    Ok(Some(updated))
 }
 
 #[cfg(test)]
@@ -889,7 +880,7 @@ mod tests {
             None
         );
 
-        // 3. Approving only hunk 0 updates only that field and leaves hunk 1 untouched.
+        // 3. Approving only hunk 0 would put a new offset under the old build hash.
         let mut partial_sel = ReviewSelection::new();
         partial_sel.record(ReviewDecision {
             patch_index: 0,
@@ -897,17 +888,36 @@ mod tests {
             expected_hunk_digest: proposal.patch_set.hunks[0].hunk_digest.clone(),
             reviewer_note: Some("verified combatants_vec +8 shift".to_string()),
         });
-        let updated_raw = apply_approved_layout_patch(&proposal, &layout_raw, &partial_sel)
-            .expect("apply partial")
-            .expect("updated content");
-        let updated_doc: ReviewedLayoutDocument =
-            serde_json::from_str(&updated_raw).expect("parse updated layout");
-        assert_eq!(updated_doc.fields["Duel::combatants_vec"].offset, 296);
-        assert_eq!(updated_doc.fields["Duel::round_number"].offset, 0x48);
-        assert_eq!(updated_doc.fields["ActorBody::position_x"].offset, 0x5C);
+        assert!(apply_approved_layout_patch(&proposal, &layout_raw, &partial_sel).is_err());
+
+        // A correction under the reviewed build hash keeps per-field approval.
+        let same_build = propose_layout_candidate(
+            "games/w101/reviewed_layout.json",
+            "7c889900reviewed",
+            &layout_raw,
+            wiztype_dump,
+        )
+        .expect("same build");
+        assert_eq!(same_build.build_hash_hunk_index, None);
+        let mut one_field = ReviewSelection::new();
+        one_field.record(ReviewDecision {
+            patch_index: 0,
+            disposition: ReviewDisposition::Approved,
+            expected_hunk_digest: same_build.patch_set.hunks[0].hunk_digest.clone(),
+            reviewer_note: None,
+        });
+        let corrected = apply_approved_layout_patch(&same_build, &layout_raw, &one_field)
+            .expect("apply correction")
+            .expect("corrected content");
+        let corrected: ReviewedLayoutDocument =
+            serde_json::from_str(&corrected).expect("parse corrected layout");
+        assert_eq!(corrected.fields["Duel::combatants_vec"].offset, 296);
+        assert_eq!(corrected.fields["Duel::round_number"].offset, 0x48);
+        assert_eq!(corrected.fields["ActorBody::position_x"].offset, 0x5C);
 
         // 4. Stale base content fails closed.
-        let stale_err = apply_approved_layout_patch(&proposal, &updated_raw, &partial_sel)
+        let stale_raw = format!("{layout_raw}\n");
+        let stale_err = apply_approved_layout_patch(&proposal, &stale_raw, &partial_sel)
             .expect_err("stale base must fail closed");
         assert!(matches!(
             stale_err,
@@ -985,6 +995,28 @@ mod tests {
         assert_eq!(proposal.missing_fields.len(), 2);
         assert!(proposal.deltas.is_empty());
         assert!(proposal.patch_set.hunks.is_empty());
+    }
+
+    #[test]
+    fn shifted_offsets_cannot_apply_while_other_fields_are_missing() {
+        let (_doc, layout_raw) = sample_reviewed_layout();
+        let proposal = propose_layout_candidate(
+            "games/w101/reviewed_layout.json",
+            "12fe6958partial",
+            &layout_raw,
+            r#"{"ActorBody":{"position_x":100}}"#,
+        )
+        .expect("one shifted, two missing");
+        assert_eq!(proposal.deltas.len(), 1);
+        assert_eq!(proposal.build_hash_hunk_index, None);
+        let mut selection = ReviewSelection::new();
+        selection.record(ReviewDecision {
+            patch_index: 0,
+            disposition: ReviewDisposition::Approved,
+            expected_hunk_digest: proposal.patch_set.hunks[0].hunk_digest.clone(),
+            reviewer_note: None,
+        });
+        assert!(apply_approved_layout_patch(&proposal, &layout_raw, &selection).is_err());
     }
 
     #[test]
