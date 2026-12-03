@@ -61,6 +61,231 @@ impl DataTopicMask {
     }
 }
 
+/// Stable identity linking an adapter's internal snapshot, the Rust ingestion receipt,
+/// and downstream subscriber readbacks so live qualification can verify end-to-end data flow.
+///
+/// Fails closed via [`ObservationIdentity::validate`] if any required identity string is blank
+/// or `captured_ms == 0` (un-timestamped snapshots are rejected).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ObservationIdentity {
+    pub observation_id: String,
+    pub game_id: String,
+    pub provider_id: String,
+    pub provider_present: bool,
+    pub target_pid: Option<u32>,
+    pub target_hwnd: Option<u64>,
+    pub captured_ms: u64,
+}
+
+impl ObservationIdentity {
+    /// Validates that required identity fields are populated and the observation is timestamped.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.observation_id.trim().is_empty() {
+            return Err("observation_identity.observation_id must not be empty".to_string());
+        }
+        if self.game_id.trim().is_empty() {
+            return Err("observation_identity.game_id must not be empty".to_string());
+        }
+        if self.provider_id.trim().is_empty() {
+            return Err("observation_identity.provider_id must not be empty".to_string());
+        }
+        if self.captured_ms == 0 {
+            return Err("observation_identity.captured_ms must be > 0".to_string());
+        }
+        Ok(())
+    }
+}
+
+/// Tri-state (`Option<bool>`) representation of context flags so an absent or partial provider
+/// preserves `None` (unknown) rather than fabricating `false` for unobserved booleans.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ObservedContextBooleans {
+    pub loading: Option<bool>,
+    pub grounded: Option<bool>,
+    pub in_combat: Option<bool>,
+    pub in_dungeon_instance: Option<bool>,
+    pub dialogue_open: Option<bool>,
+    pub tutorial_active: Option<bool>,
+    pub silver_chest_open: Option<bool>,
+    pub fishing_pond_active: Option<bool>,
+}
+
+impl ObservedContextBooleans {
+    /// Returns `true` when every context boolean is unobserved (`None`).
+    pub const fn all_unknown(&self) -> bool {
+        self.loading.is_none()
+            && self.grounded.is_none()
+            && self.in_combat.is_none()
+            && self.in_dungeon_instance.is_none()
+            && self.dialogue_open.is_none()
+            && self.tutorial_active.is_none()
+            && self.silver_chest_open.is_none()
+            && self.fishing_pond_active.is_none()
+    }
+
+    /// Returns how many of the 8 context booleans have an observed value (`Some(_)`).
+    pub const fn observed_count(&self) -> usize {
+        self.loading.is_some() as usize
+            + self.grounded.is_some() as usize
+            + self.in_combat.is_some() as usize
+            + self.in_dungeon_instance.is_some() as usize
+            + self.dialogue_open.is_some() as usize
+            + self.tutorial_active.is_some() as usize
+            + self.silver_chest_open.is_some() as usize
+            + self.fishing_pond_active.is_some() as usize
+    }
+}
+
+/// Neutral UI-tree node exported inside an [`AdapterInternalSnapshot`].
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AdapterUiTreeNode {
+    pub node_id: String,
+    pub class_name: Option<String>,
+    pub label: Option<String>,
+    pub visible: Option<bool>,
+}
+
+/// Timestamped internal observation snapshot emitted by a game adapter for ingestion into
+/// Rust's `DataTopic::Context` domain.
+///
+/// Fail-closed invariants enforced by [`AdapterInternalSnapshot::validate`]:
+/// - `identity` must pass [`ObservationIdentity::validate`] (non-blank IDs and `captured_ms > 0`).
+/// - When `identity.provider_present == false`, all `booleans` MUST remain `None` (unknown),
+///   `ui_node_count` MUST be `0`, `ui_tree_nodes` MUST be empty, and `zone`, `position`,
+///   `yaw_rad`, and `active_ui_prompt` MUST be `None` so an absent provider never fabricates state.
+/// - When `ui_tree_nodes` is non-empty, `ui_node_count` must match `ui_tree_nodes.len()`.
+/// - Any supplied `position` or `yaw_rad` values must be finite.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AdapterInternalSnapshot {
+    pub identity: ObservationIdentity,
+    pub zone: Option<String>,
+    pub position: Option<[f64; 3]>,
+    pub yaw_rad: Option<f64>,
+    pub booleans: ObservedContextBooleans,
+    pub active_ui_prompt: Option<String>,
+    pub ui_node_count: usize,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub ui_tree_nodes: Vec<AdapterUiTreeNode>,
+}
+
+impl AdapterInternalSnapshot {
+    /// Constructs a canonical absent-provider snapshot where `provider_present == false`
+    /// and every unobserved context boolean is preserved as `None` (unknown).
+    pub fn absent_provider(
+        observation_id: impl Into<String>,
+        game_id: impl Into<String>,
+        provider_id: impl Into<String>,
+        target_pid: Option<u32>,
+        target_hwnd: Option<u64>,
+        captured_ms: u64,
+    ) -> Self {
+        Self {
+            identity: ObservationIdentity {
+                observation_id: observation_id.into(),
+                game_id: game_id.into(),
+                provider_id: provider_id.into(),
+                provider_present: false,
+                target_pid,
+                target_hwnd,
+                captured_ms,
+            },
+            zone: None,
+            position: None,
+            yaw_rad: None,
+            booleans: ObservedContextBooleans::default(),
+            active_ui_prompt: None,
+            ui_node_count: 0,
+            ui_tree_nodes: Vec::new(),
+        }
+    }
+
+    /// Validates snapshot identity, numeric finiteness, UI-tree count consistency, and
+    /// absent-provider unknown-state invariants.
+    pub fn validate(&self) -> Result<(), String> {
+        self.identity.validate()?;
+        if let Some(pos) = self.position {
+            if !pos.iter().all(|v| v.is_finite()) {
+                return Err("adapter_snapshot.position must contain finite values".to_string());
+            }
+        }
+        if let Some(yaw) = self.yaw_rad {
+            if !yaw.is_finite() {
+                return Err("adapter_snapshot.yaw_rad must be finite".to_string());
+            }
+        }
+        if !self.ui_tree_nodes.is_empty() && self.ui_node_count != self.ui_tree_nodes.len() {
+            return Err(alloc::format!(
+                "adapter_snapshot.ui_node_count ({}) does not match ui_tree_nodes.len() ({})",
+                self.ui_node_count,
+                self.ui_tree_nodes.len()
+            ));
+        }
+        if !self.identity.provider_present {
+            if !self.booleans.all_unknown() {
+                return Err(
+                    "absent provider snapshot must preserve unknown (None) for all unobserved booleans"
+                        .to_string(),
+                );
+            }
+            if self.ui_node_count != 0 || !self.ui_tree_nodes.is_empty() {
+                return Err(
+                    "absent provider snapshot must not claim non-zero UI tree nodes".to_string(),
+                );
+            }
+            if self.zone.is_some()
+                || self.position.is_some()
+                || self.yaw_rad.is_some()
+                || self.active_ui_prompt.is_some()
+            {
+                return Err(
+                    "absent provider snapshot must not claim zone, pose, or UI prompt values"
+                        .to_string(),
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Receipt emitted by Rust upon accepting an [`AdapterInternalSnapshot`] into the data store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataIngestionReceipt {
+    pub identity: ObservationIdentity,
+    pub context_revision: u64,
+    pub server_sequence: u64,
+    pub observed_booleans: ObservedContextBooleans,
+    pub ui_node_count: usize,
+    pub subscribers_notified: usize,
+}
+
+/// Readback receipt constructed by a downstream subscriber from a delivered
+/// [`CategorizedDataSnapshot`], carrying the same [`ObservationIdentity`] and tri-state
+/// [`ObservedContextBooleans`] for end-to-end data-flow verification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubscriberReadbackReceipt {
+    pub subscriber_id: String,
+    pub identity: ObservationIdentity,
+    pub context_revision: u64,
+    pub snapshot_sequence: u64,
+    pub observed_booleans: ObservedContextBooleans,
+    pub ui_node_count: usize,
+}
+
+impl SubscriberReadbackReceipt {
+    /// Returns `true` when this subscriber readback carries the exact same observation identity,
+    /// context revision, tri-state booleans, and UI node count as `ingestion`.
+    pub fn matches_ingestion(&self, ingestion: &DataIngestionReceipt) -> bool {
+        self.identity == ingestion.identity
+            && self.context_revision == ingestion.context_revision
+            && self.observed_booleans == ingestion.observed_booleans
+            && self.ui_node_count == ingestion.ui_node_count
+    }
+}
+
 /// Domain 1 (`Context`): Live scene, zone, pose, and active UI prompt observations.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -90,6 +315,15 @@ pub struct ContextDomainState {
     /// Serialized [`crate::recording_env::NeutralRecordedObservation`] payload for replay subscribers.
     #[serde(default)]
     pub recorded_observation_json: Option<String>,
+    /// Observation identity of the most recently ingested [`AdapterInternalSnapshot`], if any.
+    #[serde(default)]
+    pub observation_identity: Option<ObservationIdentity>,
+    /// Tri-state observed booleans preserving `None` for unobserved signals.
+    #[serde(default)]
+    pub observed_booleans: ObservedContextBooleans,
+    /// Number of internal UI-tree nodes reported in the last adapter snapshot.
+    #[serde(default)]
+    pub ui_node_count: usize,
 }
 
 impl Default for ContextDomainState {
@@ -115,6 +349,9 @@ impl Default for ContextDomainState {
             sensor_vote_state: None,
             replay_namespace: None,
             recorded_observation_json: None,
+            observation_identity: None,
+            observed_booleans: ObservedContextBooleans::default(),
+            ui_node_count: 0,
         }
     }
 }
@@ -386,6 +623,40 @@ pub struct CategorizedDataSnapshot {
     pub governance: Option<GovernanceDomainState>,
 }
 
+impl CategorizedDataSnapshot {
+    /// Builds a fail-closed [`SubscriberReadbackReceipt`] from the `Context` payload in this
+    /// snapshot so downstream qualification can prove receipt of the exact [`ObservationIdentity`]
+    /// ingested by Rust.
+    ///
+    /// Fails closed if `subscriber_id` is blank, `context` is absent, or `observation_identity`
+    /// is missing/invalid.
+    pub fn build_subscriber_readback(
+        &self,
+        subscriber_id: &str,
+    ) -> Result<SubscriberReadbackReceipt, String> {
+        if subscriber_id.trim().is_empty() {
+            return Err("subscriber_id must not be empty".to_string());
+        }
+        let ctx = self
+            .context
+            .as_ref()
+            .ok_or_else(|| "snapshot does not include Context domain".to_string())?;
+        let identity = ctx
+            .observation_identity
+            .as_ref()
+            .ok_or_else(|| "context snapshot has no observation_identity".to_string())?;
+        identity.validate()?;
+        Ok(SubscriberReadbackReceipt {
+            subscriber_id: subscriber_id.to_string(),
+            identity: identity.clone(),
+            context_revision: ctx.revision,
+            snapshot_sequence: self.sequence,
+            observed_booleans: ctx.observed_booleans,
+            ui_node_count: ctx.ui_node_count,
+        })
+    }
+}
+
 /// Central 6-domain store tracking monotonic `sequence` and per-domain `revision` counters.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct CategorizedDataStore {
@@ -415,6 +686,62 @@ impl CategorizedDataStore {
         rev
     }
 
+    /// Ingests a validated [`AdapterInternalSnapshot`] into `ContextDomainState`.
+    ///
+    /// Preserves `None` (unknown) in `observed_booleans` for every unobserved flag and clears
+    /// stale zone/pose/prompt/boolean observations when `snapshot.identity.provider_present`
+    /// is `false`, preventing absent providers from fabricating `false` observations or leaking
+    /// stale state from an earlier snapshot.
+    pub fn ingest_adapter_snapshot(
+        &mut self,
+        snapshot: &AdapterInternalSnapshot,
+    ) -> Result<u64, String> {
+        snapshot.validate()?;
+        let mut next = self.context.clone();
+        next.observed_ms = snapshot.identity.captured_ms as f64;
+        next.observation_identity = Some(snapshot.identity.clone());
+        next.observed_booleans = snapshot.booleans;
+        next.ui_node_count = snapshot.ui_node_count;
+
+        if snapshot.identity.provider_present {
+            next.zone = snapshot
+                .zone
+                .clone()
+                .unwrap_or_else(|| "Unknown".to_string());
+            next.position = snapshot.position;
+            next.yaw_rad = snapshot.yaw_rad.unwrap_or(0.0);
+            next.active_ui_prompt = snapshot.active_ui_prompt.clone();
+            // Legacy non-optional booleans reflect observed values when present and default
+            // to false when unknown; callers requiring unknown-vs-false distinction MUST read
+            // `observed_booleans`.
+            next.loading = snapshot.booleans.loading.unwrap_or(false);
+            next.grounded = snapshot.booleans.grounded.unwrap_or(false);
+            next.in_combat = snapshot.booleans.in_combat.unwrap_or(false);
+            next.in_dungeon_instance = snapshot.booleans.in_dungeon_instance.unwrap_or(false);
+            next.dialogue_open = snapshot.booleans.dialogue_open.unwrap_or(false);
+            next.tutorial_active = snapshot.booleans.tutorial_active.unwrap_or(false);
+            next.silver_chest_open = snapshot.booleans.silver_chest_open.unwrap_or(false);
+            next.fishing_pond_active = snapshot.booleans.fishing_pond_active.unwrap_or(false);
+        } else {
+            next.zone = "Unknown".to_string();
+            next.position = None;
+            next.yaw_rad = 0.0;
+            next.active_ui_prompt = None;
+            next.observed_booleans = ObservedContextBooleans::default();
+            next.ui_node_count = 0;
+            next.loading = false;
+            next.grounded = false;
+            next.in_combat = false;
+            next.in_dungeon_instance = false;
+            next.dialogue_open = false;
+            next.tutorial_active = false;
+            next.silver_chest_open = false;
+            next.fishing_pond_active = false;
+        }
+
+        Ok(self.publish_context(next))
+    }
+
     /// Publishes a synchronized [`crate::recording_env::NeutralRecordedObservation`] through
     /// normal `DataTopic::Context` subscriptions while locking `GovernanceDomainState` to
     /// read-only replay (`may_dispatch = false`) so replay facts can never dispatch physical input.
@@ -435,6 +762,7 @@ impl CategorizedDataStore {
         let mut next_ctx = self.context.clone();
         next_ctx.observed_ms = obs.clock.virtual_time_ms as f64;
         next_ctx.in_combat = obs.in_combat.unwrap_or(false);
+        next_ctx.observed_booleans.in_combat = obs.in_combat;
         next_ctx.replay_namespace = Some(ns.to_string());
         next_ctx.recorded_observation_json = Some(encoded);
         let rev = self.publish_context(next_ctx);
@@ -541,5 +869,102 @@ impl CategorizedDataStore {
 
     pub fn governance(&self) -> &GovernanceDomainState {
         &self.governance
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absent_provider_snapshot_preserves_unknown_booleans_and_clears_stale_context() {
+        let mut store = CategorizedDataStore::new();
+
+        let live = AdapterInternalSnapshot {
+            identity: ObservationIdentity {
+                observation_id: "obs-live-1".to_string(),
+                game_id: "wizard101".to_string(),
+                provider_id: "w101-uia-memory".to_string(),
+                provider_present: true,
+                target_pid: Some(59852),
+                target_hwnd: Some(1_888_684_710),
+                captured_ms: 1_764_730_000_001,
+            },
+            zone: Some("WizardCity/WC_Hub".to_string()),
+            position: Some([10.0, 20.0, 0.0]),
+            yaw_rad: Some(1.25),
+            booleans: ObservedContextBooleans {
+                in_combat: Some(true),
+                grounded: Some(true),
+                ..ObservedContextBooleans::default()
+            },
+            active_ui_prompt: Some("Press X to Talk".to_string()),
+            ui_node_count: 1,
+            ui_tree_nodes: alloc::vec![AdapterUiTreeNode {
+                node_id: "root/hud".to_string(),
+                class_name: Some("Window".to_string()),
+                label: Some("HUD".to_string()),
+                visible: Some(true),
+            }],
+        };
+        let rev1 = store.ingest_adapter_snapshot(&live).expect("live snapshot");
+        assert_eq!(rev1, 1);
+        assert_eq!(store.context().observed_booleans.in_combat, Some(true));
+        assert_eq!(store.context().observed_booleans.dialogue_open, None);
+        assert_eq!(store.context().observed_booleans.observed_count(), 2);
+
+        let absent = AdapterInternalSnapshot::absent_provider(
+            "obs-absent-2",
+            "wizard101",
+            "uia-raw-view",
+            Some(59852),
+            Some(1_888_684_710),
+            1_764_730_000_500,
+        );
+        let rev2 = store
+            .ingest_adapter_snapshot(&absent)
+            .expect("absent provider snapshot");
+        assert_eq!(rev2, 2);
+        assert!(store.context().observed_booleans.all_unknown());
+        assert_eq!(store.context().zone, "Unknown");
+        assert_eq!(store.context().position, None);
+        assert_eq!(store.context().ui_node_count, 0);
+
+        let snap = store.snapshot_filtered(DataTopicMask::from_topic(DataTopic::Context));
+        let readback = snap
+            .build_subscriber_readback("qual-sub-1")
+            .expect("readback");
+        assert_eq!(readback.identity, absent.identity);
+        assert!(!readback.identity.provider_present);
+        assert!(readback.observed_booleans.all_unknown());
+    }
+
+    #[test]
+    fn absent_provider_claiming_observed_boolean_fails_closed() {
+        let mut store = CategorizedDataStore::new();
+        let mut bogus = AdapterInternalSnapshot::absent_provider(
+            "obs-bogus-1",
+            "wizard101",
+            "uia-raw-view",
+            Some(59852),
+            Some(1_888_684_710),
+            1_764_730_001_000,
+        );
+        bogus.booleans.in_combat = Some(false);
+        let err = store
+            .ingest_adapter_snapshot(&bogus)
+            .expect_err("absent provider must reject observed booleans");
+        assert!(err.contains("unknown (None)"));
+        assert_eq!(store.sequence(), 0);
+    }
+
+    #[test]
+    fn readback_without_observation_identity_fails_closed() {
+        let store = CategorizedDataStore::new();
+        let snap = store.snapshot_filtered(DataTopicMask::from_topic(DataTopic::Context));
+        let err = snap
+            .build_subscriber_readback("qual-sub-1")
+            .expect_err("snapshot without observation_identity must fail closed");
+        assert!(err.contains("observation_identity"));
     }
 }

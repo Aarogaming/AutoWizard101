@@ -13,9 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use maelstrom_core::data_service::{
-    ActionsDomainState, CategorizedDataSnapshot, CategorizedDataStore, ContextDomainState,
-    DataTopic, DataTopicMask, GovernanceDomainState, IntentDomainState, KnowledgeDomainState,
-    ResourcesDomainState,
+    ActionsDomainState, AdapterInternalSnapshot, CategorizedDataSnapshot, CategorizedDataStore,
+    ContextDomainState, DataIngestionReceipt, DataTopic, DataTopicMask, GovernanceDomainState,
+    IntentDomainState, KnowledgeDomainState, ResourcesDomainState,
 };
 #[cfg(feature = "w101-builtin")]
 use maelstrom_core::maelstrom_vm::MemoryBlockDescriptor;
@@ -367,8 +367,57 @@ impl MaelstromDataServer {
             _ => return Err(format!("invalid DataTopic bit: {}", topic_bit)),
         };
 
-        self.notify_topic_subscribers(DataTopicMask::from_u32(topic_bit));
+        let _ = self.notify_topic_subscribers(DataTopicMask::from_u32(topic_bit));
         Ok(rev)
+    }
+
+    /// Ingests a validated, timestamped [`AdapterInternalSnapshot`] into the `Context` domain,
+    /// delivers it to all active `DataTopic::Context` subscribers, updates the legacy broadcast
+    /// mirror, and returns a [`DataIngestionReceipt`] carrying the exact [`ObservationIdentity`]
+    /// and tri-state `observed_booleans` for downstream subscriber readback matching.
+    ///
+    /// Fails closed before mutating any state or notifying subscribers if `snapshot.validate()`
+    /// fails (for example, missing timestamp, blank identity, or an absent provider attempting
+    /// to fabricate an observed boolean instead of preserving `None`).
+    pub fn ingest_adapter_snapshot(
+        &mut self,
+        snapshot: AdapterInternalSnapshot,
+    ) -> Result<DataIngestionReceipt, String> {
+        let context_revision = self.categorized.ingest_adapter_snapshot(&snapshot)?;
+        let observed_booleans = self.categorized.context().observed_booleans;
+        let ui_node_count = self.categorized.context().ui_node_count;
+
+        self.latest.zone = self.categorized.context().zone.clone();
+        self.latest.position = self.categorized.context().position;
+        self.latest.in_combat = self.categorized.context().in_combat;
+        self.latest.derived_facts.insert(
+            "observation_id".to_string(),
+            snapshot.identity.observation_id.clone(),
+        );
+        self.latest.derived_facts.insert(
+            "provider_id".to_string(),
+            snapshot.identity.provider_id.clone(),
+        );
+        self.latest.derived_facts.insert(
+            "provider_present".to_string(),
+            snapshot.identity.provider_present.to_string(),
+        );
+        self.latest
+            .derived_facts
+            .insert("ui_node_count".to_string(), ui_node_count.to_string());
+
+        let subscribers_notified =
+            self.notify_topic_subscribers(DataTopicMask::from_topic(DataTopic::Context));
+        self.broadcast_current(snapshot.identity.captured_ms as f64);
+
+        Ok(DataIngestionReceipt {
+            identity: snapshot.identity,
+            context_revision,
+            server_sequence: self.sequence,
+            observed_booleans,
+            ui_node_count,
+            subscribers_notified,
+        })
     }
 
     pub fn snapshot_domains_json(&self, topic_mask: u32) -> String {
@@ -428,6 +477,7 @@ impl MaelstromDataServer {
         ctx.zone = self.latest.zone.clone();
         ctx.position = position;
         ctx.in_combat = in_combat;
+        ctx.observed_booleans.in_combat = Some(in_combat);
         if let Some(loading) = self
             .latest
             .derived_facts
@@ -435,6 +485,7 @@ impl MaelstromDataServer {
             .and_then(|s| s.parse::<bool>().ok())
         {
             ctx.loading = loading;
+            ctx.observed_booleans.loading = Some(loading);
         }
         if let Some(prompt) = self.latest.derived_facts.get("ui_tree_prompt") {
             ctx.active_ui_prompt = Some(prompt.clone());
@@ -489,7 +540,7 @@ impl MaelstromDataServer {
             .union(DataTopicMask::from_topic(DataTopic::Resources))
             .union(DataTopicMask::from_topic(DataTopic::Actions))
             .union(DataTopicMask::from_topic(DataTopic::Governance));
-        self.notify_topic_subscribers(tick_mask);
+        let _ = self.notify_topic_subscribers(tick_mask);
 
         self.broadcast_current(now_ms);
         &self.latest
@@ -507,15 +558,21 @@ impl MaelstromDataServer {
             .retain(|tx| tx.send(self.latest.clone()).is_ok());
     }
 
-    fn notify_topic_subscribers(&mut self, changed_mask: DataTopicMask) {
+    fn notify_topic_subscribers(&mut self, changed_mask: DataTopicMask) -> usize {
         let store = &self.categorized;
+        let mut notified = 0usize;
         self.topic_subscribers.retain(|(sub_mask, tx)| {
             if sub_mask.intersects(changed_mask) {
-                tx.send(store.snapshot_filtered(*sub_mask)).is_ok()
+                let delivered = tx.send(store.snapshot_filtered(*sub_mask)).is_ok();
+                if delivered {
+                    notified = notified.saturating_add(1);
+                }
+                delivered
             } else {
                 true
             }
         });
+        notified
     }
 }
 
@@ -644,5 +701,209 @@ mod tests {
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line).unwrap();
         assert!(line.contains("\"build_hash\":\"hash-ok\""));
+    }
+}
+
+#[cfg(test)]
+mod adapter_snapshot_tests {
+    use super::*;
+    use maelstrom_core::data_service::{
+        AdapterUiTreeNode, ObservationIdentity, ObservedContextBooleans,
+    };
+
+    #[test]
+    fn adapter_snapshot_ingestion_receipt_and_subscriber_readback_share_observation_identity() {
+        let mut srv = MaelstromDataServer::new("test-build-hash");
+        let ctx_rx = srv.subscribe_topics(DataTopicMask::from_topic(DataTopic::Context));
+        let res_rx = srv.subscribe_topics(DataTopicMask::from_topic(DataTopic::Resources));
+        // Drain initial subscribe snapshots.
+        let initial_ctx = ctx_rx.try_recv().expect("initial context snapshot");
+        assert!(initial_ctx
+            .build_subscriber_readback("w101-qual-sub")
+            .is_err());
+        let _ = res_rx.try_recv().expect("initial resources snapshot");
+
+        let snapshot = AdapterInternalSnapshot {
+            identity: ObservationIdentity {
+                observation_id: "w101-idle-obs-001".to_string(),
+                game_id: "wizard101".to_string(),
+                provider_id: "w101-internal-adapter".to_string(),
+                provider_present: true,
+                target_pid: Some(59852),
+                target_hwnd: Some(1_888_684_710),
+                captured_ms: 1_764_730_123_456,
+            },
+            zone: Some("WizardCity/WC_Hub".to_string()),
+            position: Some([12.5, -4.0, 0.0]),
+            yaw_rad: Some(0.75),
+            booleans: ObservedContextBooleans {
+                in_combat: Some(false),
+                grounded: Some(true),
+                dialogue_open: None,
+                ..ObservedContextBooleans::default()
+            },
+            active_ui_prompt: None,
+            ui_node_count: 2,
+            ui_tree_nodes: vec![
+                AdapterUiTreeNode {
+                    node_id: "root".to_string(),
+                    class_name: Some("Wizard Graphical Client".to_string()),
+                    label: Some("Wizard101".to_string()),
+                    visible: Some(true),
+                },
+                AdapterUiTreeNode {
+                    node_id: "root/hud/vitals".to_string(),
+                    class_name: Some("Window".to_string()),
+                    label: Some("Vitals".to_string()),
+                    visible: Some(true),
+                },
+            ],
+        };
+
+        let receipt = srv
+            .ingest_adapter_snapshot(snapshot.clone())
+            .expect("valid snapshot should ingest");
+        assert_eq!(receipt.identity, snapshot.identity);
+        assert_eq!(receipt.context_revision, 1);
+        assert_eq!(receipt.subscribers_notified, 1);
+        assert_eq!(receipt.ui_node_count, 2);
+        assert_eq!(receipt.observed_booleans.in_combat, Some(false));
+        assert_eq!(receipt.observed_booleans.grounded, Some(true));
+        assert_eq!(receipt.observed_booleans.dialogue_open, None);
+
+        // Resources-only subscriber must not receive Context snapshots.
+        assert!(res_rx.try_recv().is_err());
+
+        // Context subscriber receives snapshot and emits matching readback receipt.
+        let delivered = ctx_rx.try_recv().expect("context subscriber delivery");
+        let readback = delivered
+            .build_subscriber_readback("w101-qual-sub")
+            .expect("subscriber readback receipt");
+        assert!(readback.matches_ingestion(&receipt));
+        assert_eq!(readback.identity, snapshot.identity);
+        assert_eq!(readback.observed_booleans.dialogue_open, None);
+    }
+
+    #[test]
+    fn absent_provider_preserves_unknown_booleans_through_ingestion_and_subscriber_readback() {
+        let mut srv = MaelstromDataServer::new("test-build-hash");
+        let ctx_rx = srv.subscribe_topics(DataTopicMask::from_topic(DataTopic::Context));
+        let _ = ctx_rx.try_recv().expect("initial snapshot");
+
+        // Seed an earlier present observation so we prove absent-provider clears stale state.
+        let present = AdapterInternalSnapshot {
+            identity: ObservationIdentity {
+                observation_id: "w101-present-001".to_string(),
+                game_id: "wizard101".to_string(),
+                provider_id: "w101-internal-adapter".to_string(),
+                provider_present: true,
+                target_pid: Some(59852),
+                target_hwnd: Some(1_888_684_710),
+                captured_ms: 1_764_730_200_000,
+            },
+            zone: Some("WizardCity/WC_Hub".to_string()),
+            position: Some([1.0, 2.0, 3.0]),
+            yaw_rad: Some(0.5),
+            booleans: ObservedContextBooleans {
+                in_combat: Some(true),
+                loading: Some(false),
+                ..ObservedContextBooleans::default()
+            },
+            active_ui_prompt: Some("Talk".to_string()),
+            ui_node_count: 1,
+            ui_tree_nodes: vec![AdapterUiTreeNode {
+                node_id: "root/dialog".to_string(),
+                class_name: Some("Window".to_string()),
+                label: Some("Talk".to_string()),
+                visible: Some(true),
+            }],
+        };
+        let _ = srv.ingest_adapter_snapshot(present).expect("present");
+        let _ = ctx_rx.try_recv().expect("present delivery");
+
+        let absent = AdapterInternalSnapshot::absent_provider(
+            "w101-absent-002",
+            "wizard101",
+            "uia-raw-view",
+            Some(59852),
+            Some(1_888_684_710),
+            1_764_730_200_500,
+        );
+        let receipt = srv
+            .ingest_adapter_snapshot(absent.clone())
+            .expect("absent provider snapshot should ingest");
+        assert!(!receipt.identity.provider_present);
+        assert!(receipt.observed_booleans.all_unknown());
+        assert_eq!(receipt.ui_node_count, 0);
+        assert_eq!(receipt.subscribers_notified, 1);
+
+        let delivered = ctx_rx.try_recv().expect("absent delivery");
+        let ctx = delivered.context.as_ref().expect("context payload");
+        assert_eq!(ctx.zone, "Unknown");
+        assert_eq!(ctx.position, None);
+        assert!(ctx.observed_booleans.all_unknown());
+
+        let readback = delivered
+            .build_subscriber_readback("w101-qual-sub")
+            .expect("absent readback");
+        assert!(readback.matches_ingestion(&receipt));
+        assert!(!readback.identity.provider_present);
+        assert!(readback.observed_booleans.all_unknown());
+    }
+
+    #[test]
+    fn invalid_adapter_snapshots_fail_closed_without_notifying_subscribers() {
+        let mut srv = MaelstromDataServer::new("test-build-hash");
+        let ctx_rx = srv.subscribe_topics(DataTopicMask::from_topic(DataTopic::Context));
+        let _ = ctx_rx.try_recv().expect("initial snapshot");
+
+        // 1. Absent provider fabricating in_combat = Some(false) must be rejected.
+        let mut fabricated = AdapterInternalSnapshot::absent_provider(
+            "w101-bad-001",
+            "wizard101",
+            "uia-raw-view",
+            Some(59852),
+            Some(1_888_684_710),
+            1_764_730_300_000,
+        );
+        fabricated.booleans.in_combat = Some(false);
+        assert!(srv.ingest_adapter_snapshot(fabricated).is_err());
+
+        // 2. Un-timestamped snapshot (captured_ms == 0) must be rejected.
+        let untimestamped = AdapterInternalSnapshot::absent_provider(
+            "w101-bad-002",
+            "wizard101",
+            "uia-raw-view",
+            Some(59852),
+            Some(1_888_684_710),
+            0,
+        );
+        assert!(srv.ingest_adapter_snapshot(untimestamped).is_err());
+
+        // 3. Mismatched ui_node_count vs ui_tree_nodes must be rejected.
+        let mismatched_nodes = AdapterInternalSnapshot {
+            identity: ObservationIdentity {
+                observation_id: "w101-bad-003".to_string(),
+                game_id: "wizard101".to_string(),
+                provider_id: "w101-internal-adapter".to_string(),
+                provider_present: true,
+                target_pid: Some(59852),
+                target_hwnd: Some(1_888_684_710),
+                captured_ms: 1_764_730_300_500,
+            },
+            ui_node_count: 5,
+            ui_tree_nodes: vec![AdapterUiTreeNode {
+                node_id: "only-one".to_string(),
+                class_name: None,
+                label: None,
+                visible: None,
+            }],
+            ..AdapterInternalSnapshot::default()
+        };
+        assert!(srv.ingest_adapter_snapshot(mismatched_nodes).is_err());
+
+        // Subscriber must not have received anything from rejected snapshots.
+        assert!(ctx_rx.try_recv().is_err());
+        assert_eq!(srv.categorized.sequence(), 0);
     }
 }
