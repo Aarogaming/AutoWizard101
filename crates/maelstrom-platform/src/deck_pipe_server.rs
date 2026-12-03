@@ -1109,6 +1109,7 @@ impl RustJobDeckHost {
                     "data-ingest-adapter-snapshot",
                     "data-subscriber-readback",
                     "client-build-status",
+                    "client-build-capture-baseline",
                     "qualify-pack",
                     "recording-env-import",
                     "recording-env-publish",
@@ -4021,7 +4022,7 @@ impl RustJobDeckHost {
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
-            "client-build-status" => {
+            "client-build-status" | "client-build-capture-baseline" => {
                 let install_root = parsed
                     .get("install_root")
                     .and_then(|v| v.as_str())
@@ -4043,11 +4044,30 @@ impl RustJobDeckHost {
                 } else {
                     // The bounded report, not the full snapshot: a real install's archive list
                     // does not fit one pipe frame.
-                    match crate::client_build::read_build_status(
-                        Path::new(install_root),
-                        exe_rel,
-                        reviewed_sha,
-                    ) {
+                    let install = Path::new(install_root);
+                    let baseline = crate::client_build::baseline_path(&self.data_root, install);
+                    // Capture writes only under this host's data root; status reads it back.
+                    let report = if cmd.as_str() == "client-build-capture-baseline" {
+                        let replace = parsed
+                            .get("replace")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        crate::client_build::capture_baseline(
+                            install,
+                            exe_rel,
+                            reviewed_sha,
+                            &baseline,
+                            replace,
+                        )
+                    } else {
+                        crate::client_build::read_build_status(
+                            install,
+                            exe_rel,
+                            reviewed_sha,
+                            Some(&baseline),
+                        )
+                    };
+                    match report {
                         Ok(classification) => serde_json::json!({
                             "ok": true,
                             "classification": classification,
@@ -6733,6 +6753,37 @@ mod tests {
         assert_eq!(
             t2["classification"]["tier"],
             "tier2_signature_or_layout_drift"
+        );
+
+        let mut ask = |command: &str, replace: bool| -> serde_json::Value {
+            let request = serde_json::json!({
+                "command": command,
+                "install_root": install.to_string_lossy(),
+                "reviewed_exe_sha256": sha,
+                "replace": replace,
+            });
+            serde_json::from_str(&host.handle_command(&request.to_string(), 4004)).expect("json")
+        };
+        assert_eq!(
+            ask("client-build-status", false)["classification"]["baseline_checked"],
+            false
+        );
+        let captured = ask("client-build-capture-baseline", false);
+        assert_eq!(captured["ok"], true, "{captured}");
+        assert_eq!(ask("client-build-capture-baseline", false)["ok"], false);
+        std::fs::write(
+            install.join("Data").join("GameData").join("Root.wad"),
+            b"patched",
+        )
+        .expect("patch");
+        let drifted = ask("client-build-status", false);
+        assert_eq!(
+            drifted["classification"]["wad_change_count"], 1,
+            "{drifted}"
+        );
+        assert_eq!(
+            drifted["classification"]["wad_changes"][0],
+            "changed:Root.wad"
         );
     }
 }

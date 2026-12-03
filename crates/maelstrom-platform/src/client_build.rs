@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use maelstrom_core::repro_bundle::{EpisodeOutcome, EpisodeProvenanceHeader};
@@ -346,9 +346,15 @@ pub fn classify_build_drift(
     })
 }
 
+/// Upper bound on a stored baseline snapshot (the local install's is about 0.3 MB).
+pub const MAX_BASELINE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Changed archive names listed in a status report; the total is always reported.
+pub const MAX_LISTED_WAD_CHANGES: usize = 64;
+
 /// Bounded answer to a `client-build-status` query. A full [`InstallBuildSnapshot`] of the local
 /// install carries 2694 WAD entries (about 306 KB of JSON on 2026-12-02), more than one 256 KiB
-/// pipe frame, so only the count travels.
+/// pipe frame, so only counts and the first changed names travel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildStatusReport {
     pub tier: PatchTier,
@@ -359,6 +365,14 @@ pub struct BuildStatusReport {
     pub exe_changed: bool,
     pub latest_file_list_sha256: Option<String>,
     pub wad_count: usize,
+    /// `true` only when a baseline of the reviewed build was compared.
+    pub baseline_checked: bool,
+    /// Why a stored baseline was not used.
+    pub baseline_note: Option<String>,
+    pub latest_file_list_changed: Option<bool>,
+    /// `None` when no baseline was compared, which is not the same as zero changes.
+    pub wad_change_count: Option<usize>,
+    pub wad_changes: Vec<String>,
     pub pe_valid: bool,
     pub signature_scan_ok: bool,
     pub signature_scan_reason: String,
@@ -366,15 +380,68 @@ pub struct BuildStatusReport {
     pub source_tag: String,
 }
 
-/// Inspects an install read-only and classifies it against `reviewed_exe_sha256`. No baseline is
-/// taken, so asset drift is not checked (the summary says so); nothing is written.
-pub fn read_build_status(
-    install_root: &Path,
-    exe_rel_path: Option<&str>,
+/// Where the baseline for one install lives under a Maelstrom data root.
+pub fn baseline_path(data_root: &Path, install_root: &Path) -> PathBuf {
+    let key = install_root
+        .to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase();
+    data_root.join("client-build").join(format!(
+        "baseline-{}.json",
+        &sha256_hex(key.as_bytes())[..16]
+    ))
+}
+
+fn load_baseline(path: &Path) -> Result<Option<InstallBuildSnapshot>, String> {
+    let meta = match fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("baseline unavailable '{}': {e}", path.display())),
+    };
+    if !meta.is_file() || meta.len() > MAX_BASELINE_BYTES {
+        return Err(format!(
+            "baseline is not a bounded file: {}",
+            path.display()
+        ));
+    }
+    let bytes = fs::read(path).map_err(|e| format!("baseline read failed: {e}"))?;
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|e| format!("baseline is not a build snapshot: {e}"))
+}
+
+fn status_report(
+    observed: InstallBuildSnapshot,
     reviewed_exe_sha256: &str,
+    baseline: Option<InstallBuildSnapshot>,
 ) -> Result<BuildStatusReport, String> {
-    let observed = inspect_install_directory(install_root, exe_rel_path)?;
-    let drift = classify_build_drift(observed, reviewed_exe_sha256, None)?;
+    // A baseline describes the reviewed build's files; any other one would hide or invent drift.
+    let (baseline, baseline_note) = match baseline {
+        Some(base)
+            if !base
+                .exe_sha256
+                .eq_ignore_ascii_case(reviewed_exe_sha256.trim()) =>
+        {
+            (
+                None,
+                Some(
+                    "stored baseline belongs to a different executable than the reviewed one"
+                        .into(),
+                ),
+            )
+        }
+        Some(base) if base.exe_relative_path != observed.exe_relative_path => (
+            None,
+            Some("stored baseline was captured from a different executable path".into()),
+        ),
+        other => (other, None),
+    };
+    let drift = classify_build_drift(observed, reviewed_exe_sha256, baseline.as_ref())?;
+    let baseline_checked = baseline.is_some();
+    let wad_change_count = baseline_checked.then_some(drift.wad_changes.len());
+    let mut wad_changes = drift.wad_changes;
+    wad_changes.truncate(MAX_LISTED_WAD_CHANGES);
     Ok(BuildStatusReport {
         tier: drift.tier,
         reviewed_exe_sha256: drift.reviewed_exe_sha256,
@@ -384,12 +451,70 @@ pub fn read_build_status(
         exe_changed: drift.exe_changed,
         latest_file_list_sha256: drift.observed.latest_file_list_sha256,
         wad_count: drift.observed.wad_metadata.len(),
+        baseline_checked,
+        baseline_note,
+        latest_file_list_changed: drift.latest_file_list_changed,
+        wad_change_count,
+        wad_changes,
         pe_valid: drift.observed.pe_valid,
         signature_scan_ok: drift.observed.signature_scan_ok,
         signature_scan_reason: drift.observed.signature_scan_reason,
         summary: drift.summary,
         source_tag: drift.source_tag,
     })
+}
+
+/// Inspects an install read-only and classifies it against `reviewed_exe_sha256`. Asset drift is
+/// checked only when `baseline` names a stored snapshot of the reviewed build; a missing file
+/// means unchecked, an unreadable one fails the query. Nothing is written.
+pub fn read_build_status(
+    install_root: &Path,
+    exe_rel_path: Option<&str>,
+    reviewed_exe_sha256: &str,
+    baseline: Option<&Path>,
+) -> Result<BuildStatusReport, String> {
+    let stored = match baseline {
+        Some(path) => load_baseline(path)?,
+        None => None,
+    };
+    let observed = inspect_install_directory(install_root, exe_rel_path)?;
+    status_report(observed, reviewed_exe_sha256, stored)
+}
+
+/// Stores the current install as the asset baseline at `path`. Refused unless the executable is
+/// the reviewed one, and an existing baseline is replaced only when `replace` is set, so drift
+/// is never absorbed by accident.
+pub fn capture_baseline(
+    install_root: &Path,
+    exe_rel_path: Option<&str>,
+    reviewed_exe_sha256: &str,
+    path: &Path,
+    replace: bool,
+) -> Result<BuildStatusReport, String> {
+    let observed = inspect_install_directory(install_root, exe_rel_path)?;
+    if !observed
+        .exe_sha256
+        .eq_ignore_ascii_case(reviewed_exe_sha256.trim())
+    {
+        return Err(format!(
+            "baseline refused: installed executable {} is not the reviewed build",
+            observed.exe_sha256
+        ));
+    }
+    if path.exists() && !replace {
+        return Err("baseline already exists; pass replace to overwrite it".to_string());
+    }
+    let bytes = serde_json::to_vec(&observed).map_err(|e| format!("encode baseline: {e}"))?;
+    if bytes.len() as u64 > MAX_BASELINE_BYTES {
+        return Err("snapshot exceeds MAX_BASELINE_BYTES".to_string());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("create baseline directory: {e}"))?;
+    }
+    let staged = path.with_extension("json.tmp");
+    fs::write(&staged, &bytes).map_err(|e| format!("write baseline: {e}"))?;
+    fs::rename(&staged, path).map_err(|e| format!("publish baseline: {e}"))?;
+    status_report(observed.clone(), reviewed_exe_sha256, Some(observed))
 }
 
 /// Appends one source-tagged build-drift record into [`ReplayIndexStore`] (`episodes` table)
@@ -580,13 +705,44 @@ mod tests {
         let mut out = BTreeMap::new();
         assert!(collect_wad_metadata(&game_data, 600, &mut out).is_err());
 
-        let report = read_build_status(tmp.path(), None, &snap.exe_sha256).expect("status");
+        let report = read_build_status(tmp.path(), None, &snap.exe_sha256, None).expect("status");
+        assert!(!report.baseline_checked && report.wad_change_count.is_none());
         assert_eq!(report.wad_count, 601);
         assert!(!report.exe_changed);
         let json = serde_json::to_string(&report).expect("encode");
         assert!(json.len() < 2_048 && !json.contains("Zone0000"), "{json}");
         // A non-hex reviewed value is refused rather than sliced.
-        assert!(read_build_status(tmp.path(), None, "aaaaaaaaaaa\u{e9}").is_err());
+        assert!(read_build_status(tmp.path(), None, "aaaaaaaaaaa\u{e9}", None).is_err());
+
+        let store = tmp.path().join("data");
+        let path = baseline_path(&store, tmp.path());
+        let sha = snap.exe_sha256.clone();
+        let status = |reviewed: &str| read_build_status(tmp.path(), None, reviewed, Some(&path));
+        assert!(!status(&sha).expect("no file yet").baseline_checked);
+        assert!(capture_baseline(tmp.path(), None, "0000", &path, false).is_err());
+        assert!(!path.exists());
+        capture_baseline(tmp.path(), None, &sha, &path, false).expect("capture");
+        let clean = status(&sha).expect("clean");
+        assert_eq!(
+            (clean.baseline_checked, clean.wad_change_count),
+            (true, Some(0))
+        );
+
+        for index in 0..100 {
+            fs::write(game_data.join(format!("Zone{index:04}.wad")), b"zz").expect("patch");
+        }
+        let drifted = status(&sha).expect("drifted");
+        assert_eq!(drifted.wad_change_count, Some(100));
+        assert_eq!(drifted.wad_changes.len(), MAX_LISTED_WAD_CHANGES);
+        assert!(capture_baseline(tmp.path(), None, &sha, &path, false).is_err());
+        assert_eq!(status(&sha).expect("kept").wad_change_count, Some(100));
+        // A baseline of some other executable is reported as unused, never compared.
+        let other = status("0000").expect("other reviewed build");
+        assert!(!other.baseline_checked && other.baseline_note.is_some());
+        capture_baseline(tmp.path(), None, &sha, &path, true).expect("replace");
+        assert_eq!(status(&sha).expect("replaced").wad_change_count, Some(0));
+        fs::write(&path, b"not json").expect("corrupt");
+        assert!(status(&sha).is_err());
 
         let reviewed = snap.exe_sha256.clone();
         let unbased = classify_build_drift(snap.clone(), &reviewed, None).expect("classify");

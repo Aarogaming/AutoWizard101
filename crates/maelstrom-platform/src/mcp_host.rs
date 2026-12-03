@@ -403,6 +403,9 @@ pub struct CheckClientBuildStatusArgs {
     pub reviewed_exe_sha256: String,
     #[serde(default)]
     pub exe_relative_path: Option<String>,
+    /// Baseline snapshot written by the pipe `client-build-capture-baseline` command.
+    #[serde(default)]
+    pub baseline_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1172,7 +1175,7 @@ impl MaelstromMcpServer {
     }
 
     #[tool(
-        description = "Hash an installed client executable read-only and classify it Tier 0-3 against a reviewed SHA-256; promotes nothing and does not check asset drift (Observe)"
+        description = "Hash an installed client executable read-only and classify it Tier 0-3 against a reviewed SHA-256; checks asset drift only against a supplied baseline and writes nothing (Observe)"
     )]
     async fn check_client_build_status(
         &self,
@@ -1182,6 +1185,7 @@ impl MaelstromMcpServer {
             &args.install_root,
             &args.reviewed_exe_sha256,
             args.exe_relative_path.as_deref(),
+            args.baseline_path.as_deref(),
         )
     }
 
@@ -2359,6 +2363,7 @@ impl MaelstromMcpServer {
         install_root: &str,
         reviewed_exe_sha256: &str,
         exe_relative_path: Option<&str>,
+        baseline_path: Option<&str>,
     ) -> String {
         if let Err(denied) = self.authorize_tool("check_client_build_status") {
             return denied;
@@ -2371,6 +2376,9 @@ impl MaelstromMcpServer {
             std::path::Path::new(install_root),
             exe_relative_path.filter(|path| !path.trim().is_empty()),
             reviewed_exe_sha256,
+            baseline_path
+                .filter(|path| !path.trim().is_empty())
+                .map(std::path::Path::new),
         ) {
             Ok(report) => serde_json::json!({ "ok": true, "classification": report }).to_string(),
             Err(error) => serde_json::json!({ "ok": false, "error": error }).to_string(),
@@ -2766,7 +2774,7 @@ mod tests {
         assert!(server.get_info().capabilities.tools.is_some());
         assert_eq!(server.tool_router.list_all().len(), 61);
         assert!(server
-            .check_client_build_status_sync("", "abc123", None)
+            .check_client_build_status_sync("", "abc123", None, None)
             .contains("install_root required"));
 
         let trk_resp = server.evaluate_target_tracking_replay_sync(
