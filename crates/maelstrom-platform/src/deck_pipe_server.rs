@@ -713,11 +713,18 @@ pub fn serve_resident_named_pipe_loop(
             }
         }
     }));
-    let updates =
-        host.subscribe_data_topics(maelstrom_core::data_service::DataTopicMask::from_topic(
-            maelstrom_core::data_service::DataTopic::Context,
-        ));
-    let _ = updates.try_recv();
+    let resident_mask = maelstrom_core::data_service::DataTopicMask(
+        (maelstrom_core::data_service::DataTopic::Context as u32)
+            | (maelstrom_core::data_service::DataTopic::Resources as u32)
+            | (maelstrom_core::data_service::DataTopic::Actions as u32)
+            | (maelstrom_core::data_service::DataTopic::Governance as u32),
+    );
+    let updates = host.subscribe_data_topics(resident_mask);
+    if let Ok(initial) = updates.try_recv() {
+        if let Ok(v) = serde_json::to_value(initial) {
+            store.seed_revisions(&v);
+        }
+    }
     while !host.is_stopped() {
         if stop_file.is_some_and(|p| p.exists()) {
             break;
@@ -947,6 +954,67 @@ impl RustJobDeckHost {
         mask: maelstrom_core::data_service::DataTopicMask,
     ) -> std::sync::mpsc::Receiver<maelstrom_core::data_service::CategorizedDataSnapshot> {
         self.data_server.subscribe_topics(mask)
+    }
+
+    /// Publishes host pause/stop/lease/latch governance transitions into `DataTopic::Governance`
+    /// so resident observation consumers (`-observations`) and topic subscribers see live
+    /// dispatch authority changes (`E-017c`).
+    fn publish_host_governance(&mut self, pause_trigger: &str) {
+        use std::sync::atomic::Ordering;
+        let hard_stop = self.ll_hook_state.hard_stop.load(Ordering::Acquire);
+        let takeover = self.ll_hook_state.human_takeover.load(Ordering::Acquire);
+        let mut next = self.data_server.categorized.governance().clone();
+        next.dispatch_state = if self.stopped || hard_stop {
+            "Stopped".to_string()
+        } else if self.paused || takeover {
+            "Paused".to_string()
+        } else if self.lease.is_some() {
+            "Leased".to_string()
+        } else {
+            "Observe".to_string()
+        };
+        next.pause_trigger = pause_trigger.to_string();
+        next.explicit_latch = self.paused || self.stopped || hard_stop;
+        next.may_dispatch =
+            self.lease.is_some() && !self.paused && !self.stopped && !hard_stop && !takeover;
+        if let Ok(encoded) = serde_json::to_string(&next) {
+            let _ = self.data_server.publish_domain_json_with_delivery(
+                maelstrom_core::data_service::DataTopic::Governance as u32,
+                &encoded,
+            );
+        }
+    }
+
+    /// Publishes host operation/lease action receipts into `DataTopic::Actions` so resident
+    /// observation consumers (`-observations`) and topic subscribers receive live action state
+    /// (`E-017c`).
+    fn publish_host_action_receipt(
+        &mut self,
+        op_id: Option<&str>,
+        action_kind: &str,
+        accepted: bool,
+        released: bool,
+        summary: &str,
+    ) {
+        use std::sync::atomic::Ordering;
+        let hard_stop = self.ll_hook_state.hard_stop.load(Ordering::Acquire);
+        let takeover = self.ll_hook_state.human_takeover.load(Ordering::Acquire);
+        let mut next = self.data_server.categorized.actions().clone();
+        next.active_operation_id = op_id.map(str::to_string);
+        next.active_action_kind = Some(action_kind.to_string());
+        next.input_lease_held = self.lease.is_some();
+        next.latches_clean = !hard_stop && !takeover;
+        next.last_receipt_id = op_id.map(str::to_string);
+        next.last_receipt_action = Some(action_kind.to_string());
+        next.last_receipt_accepted = accepted;
+        next.last_receipt_released = released;
+        next.last_receipt_summary = Some(summary.to_string());
+        if let Ok(encoded) = serde_json::to_string(&next) {
+            let _ = self.data_server.publish_domain_json_with_delivery(
+                maelstrom_core::data_service::DataTopic::Actions as u32,
+                &encoded,
+            );
+        }
     }
 
     /// Deterministically discovers sandboxed `.wat`/`.wasm` sidecar modules under
@@ -1852,6 +1920,7 @@ impl RustJobDeckHost {
             }
             "pause" => {
                 self.paused = true;
+                self.publish_host_governance("OperatorPause");
                 serde_json::json!({ "ok": true, "paused": true }).to_string()
             }
             "resume" => {
@@ -1860,6 +1929,7 @@ impl RustJobDeckHost {
                         .to_string();
                 }
                 self.paused = false;
+                self.publish_host_governance("OperatorResume");
                 serde_json::json!({ "ok": true, "paused": false }).to_string()
             }
             "stop" => {
@@ -1874,6 +1944,14 @@ impl RustJobDeckHost {
                     self.wgc_capturer = None;
                     self.audio_pump = None;
                 }
+                self.publish_host_governance("OperatorStop");
+                self.publish_host_action_receipt(
+                    None,
+                    "host.stop",
+                    true,
+                    true,
+                    "stopped-and-lease-released",
+                );
                 serde_json::json!({ "ok": true, "stopped": true }).to_string()
             }
             "step" => {
@@ -1904,12 +1982,22 @@ impl RustJobDeckHost {
                     .run_sequential(&op_id, "deck.step", &cancel, now_ms, |_| {
                         Ok("observe-step-complete".into())
                     }) {
-                    Ok(st) => serde_json::json!({
-                        "ok": true,
-                        "operation_id": op_id,
-                        "state": st,
-                    })
-                    .to_string(),
+                    Ok(st) => {
+                        let accepted = st == crate::operation_scheduler::OperationState::Succeeded;
+                        self.publish_host_action_receipt(
+                            Some(&op_id),
+                            "deck.step",
+                            accepted,
+                            true,
+                            "observe-step-complete",
+                        );
+                        serde_json::json!({
+                            "ok": true,
+                            "operation_id": op_id,
+                            "state": st,
+                        })
+                        .to_string()
+                    }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             }
@@ -2308,6 +2396,14 @@ impl RustJobDeckHost {
                     Ok(lease) => {
                         let owner_str = lease.owner().to_string();
                         self.lease = Some(lease);
+                        self.publish_host_governance("LeaseAcquired");
+                        self.publish_host_action_receipt(
+                            None,
+                            "lease.acquire",
+                            true,
+                            false,
+                            &owner_str,
+                        );
                         serde_json::json!({ "ok": true, "owner": owner_str }).to_string()
                     }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
@@ -2315,6 +2411,14 @@ impl RustJobDeckHost {
             }
             "lease-release" => {
                 self.lease = None;
+                self.publish_host_governance("LeaseReleased");
+                self.publish_host_action_receipt(
+                    None,
+                    "lease.release",
+                    true,
+                    true,
+                    "lease-released",
+                );
                 serde_json::json!({ "ok": true, "held": false }).to_string()
             }
             "ll-hook-status" => {
@@ -2336,6 +2440,7 @@ impl RustJobDeckHost {
                         .to_string();
                 }
                 self.ll_hook_state.reset_all();
+                self.publish_host_governance("LlHookReset");
                 serde_json::json!({ "ok": true, "reset": true }).to_string()
             }
             "capture-open" => {

@@ -242,3 +242,142 @@ fn idle_serve_pipe_exits_quiescently_on_stop_file_without_client_and_executes_no
         .unwrap();
     assert_eq!(frame_count, 1, "no post-stop command may execute or record");
 }
+
+#[test]
+fn resident_observations_endpoint_serves_multi_topic_resources_actions_and_governance() {
+    let root = tempfile::tempdir().unwrap();
+    let p = pipe_name_for_root(root.path());
+    let r = format!("{p}-observations");
+
+    let h = Host::start(root.path());
+
+    // 1. Before any live update, topics-latest must return null for all 4 topics (no boot defaults).
+    let initial = call(&r, json!({"command": "topics-latest"}));
+    assert_eq!(initial["ok"], true, "{initial}");
+    for topic in ["context", "resources", "actions", "governance"] {
+        assert!(
+            initial["topics"][topic].is_null(),
+            "boot default leaked for topic {topic}: {initial}"
+        );
+    }
+
+    // Unknown topic must fail closed.
+    let bad_topic = call(&r, json!({"command": "topics-latest", "topic": "bogus"}));
+    assert_eq!(bad_topic["ok"], false, "{bad_topic}");
+    let bad_since = call(
+        &r,
+        json!({"command": "topics-since", "after": 0, "topic": "bogus"}),
+    );
+    assert_eq!(bad_since["ok"], false, "{bad_since}");
+
+    // 2. Context + observed_vitals snapshot updates both `context` and `resources` topics
+    //    and enriches the Context `frames` snapshot with `resources.observed_vitals`.
+    let ingest = call(
+        &p,
+        json!({
+            "command": "data-ingest-adapter-snapshot",
+            "snapshot": {
+                "identity": {
+                    "game_id": "w101",
+                    "provider_id": "hud-fixture",
+                    "target_pid": 100,
+                    "target_hwnd": 200,
+                    "observation_id": "obs-vitals-1",
+                    "provider_present": true,
+                    "captured_ms": 5_000
+                },
+                "zone": "WizardCity/Commons",
+                "observed_vitals": {
+                    "health_ratio": 0.72,
+                    "mana_ratio": 0.55
+                }
+            }
+        }),
+    );
+    assert_eq!(ingest["ok"], true, "{ingest}");
+
+    let res_latest = call(
+        &r,
+        json!({"command": "topics-latest", "topic": "resources"}),
+    );
+    assert_eq!(res_latest["ok"], true, "{res_latest}");
+    assert_eq!(
+        res_latest["latest"]["payload"]["observed_vitals"]["health_ratio"],
+        0.72
+    );
+    assert_eq!(
+        res_latest["latest"]["payload"]["observed_vitals"]["mana_ratio"],
+        0.55
+    );
+
+    // 3. Governance (`pause` -> `resume`) and Actions (`step`) publish into `topic_events`
+    //    without polluting Context `frames`.
+    assert_eq!(call(&p, json!({"command": "pause"}))["ok"], true);
+    let gov_paused = call(
+        &r,
+        json!({"command": "topics-latest", "topic": "governance"}),
+    );
+    assert_eq!(gov_paused["ok"], true, "{gov_paused}");
+    assert_eq!(gov_paused["latest"]["payload"]["dispatch_state"], "Paused");
+    assert_eq!(gov_paused["latest"]["payload"]["may_dispatch"], false);
+
+    assert_eq!(call(&p, json!({"command": "resume"}))["ok"], true);
+    let step = call(&p, json!({"command": "step"}));
+    assert_eq!(step["ok"], true, "{step}");
+
+    let act_latest = call(&r, json!({"command": "topics-latest", "topic": "actions"}));
+    assert_eq!(act_latest["ok"], true, "{act_latest}");
+    assert_eq!(
+        act_latest["latest"]["payload"]["last_receipt_action"],
+        "deck.step"
+    );
+    assert_eq!(
+        act_latest["latest"]["payload"]["last_receipt_accepted"],
+        true
+    );
+
+    // All four topics now populated in current epoch.
+    let all_latest = call(&r, json!({"command": "topics-latest"}));
+    for topic in ["context", "resources", "actions", "governance"] {
+        assert!(
+            all_latest["topics"][topic].is_object(),
+            "expected populated topic {topic}: {all_latest}"
+        );
+    }
+
+    // Context `frames` still contains ONLY the 1 Context-identified observation.
+    let frames_since = call(&r, json!({"command": "since", "after": 0}));
+    assert_eq!(frames_since["records"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        frames_since["records"][0]["snapshot"]["resources"]["observed_vitals"]["health_ratio"],
+        0.72
+    );
+
+    // `topics-since` replays all multi-topic events in durable seq order and supports topic filters.
+    let gov_history = call(
+        &r,
+        json!({"command": "topics-since", "after": 0, "topic": "governance"}),
+    );
+    assert_eq!(gov_history["ok"], true, "{gov_history}");
+    let gov_recs = gov_history["records"].as_array().unwrap();
+    assert_eq!(gov_recs.len(), 2, "{gov_history}");
+    assert_eq!(gov_recs[0]["payload"]["dispatch_state"], "Paused");
+    assert_eq!(gov_recs[1]["payload"]["dispatch_state"], "Observe");
+
+    // 4. After restart, current-epoch `topics-latest` starts clean (`null` for all 4 topics)
+    //    while `topics-since` retains durable history across epochs.
+    drop(h);
+    let _h2 = Host::start(root.path());
+    let restarted_latest = call(&r, json!({"command": "topics-latest"}));
+    for topic in ["context", "resources", "actions", "governance"] {
+        assert!(
+            restarted_latest["topics"][topic].is_null(),
+            "prior-epoch {topic} must not leak into restarted topics-latest: {restarted_latest}"
+        );
+    }
+    let restarted_history = call(&r, json!({"command": "topics-since", "after": 0}));
+    assert!(
+        restarted_history["records"].as_array().unwrap().len() >= 5,
+        "expected durable multi-topic history across restart: {restarted_history}"
+    );
+}
