@@ -386,7 +386,8 @@ impl ReplayIndexStore {
     /// Indexes a verified [`RecordedEncounterProvider`] manifest in SQLite (`PROP-RECORDING-ENV-01`).
     /// Fails closed if `manifest_sha256` is not 64 hex chars, `manifest_path` is empty, or the
     /// manifest has zero frames. Re-indexing never clears `pinned_golden`: an unpinned re-index of
-    /// a golden fixture keeps the pin, so the purge cannot delete it.
+    /// a golden fixture keeps the pin, so the purge cannot delete it. Different content
+    /// (`manifest_sha256`) under a pinned session is refused unless `pinned_golden` is true.
     pub fn upsert_recorded_encounter(
         &self,
         provider: &RecordedEncounterProvider,
@@ -403,6 +404,31 @@ impl ReplayIndexStore {
         }
         if manifest_sha256.len() != 64 || !manifest_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("manifest_sha256 must be a 64-character hex SHA-256 digest".to_string());
+        }
+        // A golden pin is bound to the content it was pinned with. Different content under a
+        // pinned session_id would silently change the benchmark, so it needs an explicit re-pin.
+        let existing: Option<(String, i32)> = self
+            .conn
+            .query_row(
+                "SELECT manifest_sha256, pinned_golden FROM recorded_encounters
+                 WHERE session_id = ?1",
+                params![m.session_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map(Some)
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                other => Err(other),
+            })
+            .map_err(|e| format!("sqlite read recorded_encounters: {e}"))?;
+        if let Some((old_sha, pinned)) = existing {
+            if pinned != 0 && !old_sha.eq_ignore_ascii_case(manifest_sha256) && !pinned_golden {
+                return Err(format!(
+                    "session '{}' is a pinned golden fixture with different content; \
+                     re-index with pinned_golden=true to replace it",
+                    m.session_id
+                ));
+            }
         }
         let start_ms = m.frames[0].clock.virtual_time_ms;
         let end_ms = m
@@ -861,6 +887,18 @@ mod tests {
         store
             .upsert_recorded_encounter(&p_golden, "golden.json", &sha, false)
             .expect("re-index golden unpinned");
+        // Different content under the pinned session must not inherit the pin silently.
+        let other_sha = "c".repeat(64);
+        let err = store
+            .upsert_recorded_encounter(&p_golden, "golden.json", &other_sha, false)
+            .expect_err("changed golden content must be refused");
+        assert!(err.contains("pinned golden fixture"), "{err}");
+        store
+            .upsert_recorded_encounter(&p_golden, "golden.json", &other_sha, true)
+            .expect("explicit re-pin of new content");
+        store
+            .upsert_recorded_encounter(&p_golden, "golden.json", &sha, true)
+            .expect("restore original golden content");
         let purged = store
             .purge_unpinned_recorded_encounters(5_000)
             .expect("purge");
