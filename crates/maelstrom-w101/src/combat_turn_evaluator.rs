@@ -26,6 +26,9 @@
 use crate::combat_coach::profile::SchoolTotals;
 use alloc::vec::Vec;
 use alloc::{collections::BTreeMap, string::String};
+use maelstrom_core::recording_env::{
+    MitigationExpiry, OrderedInterruptSpec, OutcomeDistribution, PartyVitalEntry, RecordingEnvError,
+};
 use serde::{Deserialize, Serialize};
 
 const EMERGENCY_HEALTH_RATIO: f64 = 0.20;
@@ -127,6 +130,7 @@ pub enum CounterConstraint {
     RequireDamageOverTime,
     CapDamagePerHit(f64),
     ForbidHealing,
+    ForbidAoE,
 }
 
 /// Declarative Boss Cheat Rule representing a scripted encounter mechanic.
@@ -957,6 +961,16 @@ pub fn hypergeometric_draw_prob(deck_total: u32, target_copies: u32, draws: u32)
     (1.0 - miss_prob).clamp(0.0, 1.0)
 }
 
+/// Multi-cue encounter context promoted from Beacon Watch escort qualification.
+#[derive(Debug, Clone)]
+pub struct EncounterTriageContext<'a> {
+    pub ordered_interrupts: &'a [OrderedInterruptSpec],
+    pub mitigation_expiries: &'a [MitigationExpiry],
+    pub party_vitals: &'a [PartyVitalEntry],
+    /// Optional validated N-turn outcome distributions keyed by `(slot_index, target_index)`.
+    pub outcome_distributions: &'a BTreeMap<(usize, usize), OutcomeDistribution>,
+}
+
 /// Concrete Turn-by-Turn Combat Evaluator.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CombatTurnEvaluator {
@@ -1350,6 +1364,199 @@ impl CombatTurnEvaluator {
         )
     }
 
+    /// Evaluates legal `(card, target)` options using the typed multi-cue encounter contracts
+    /// promoted from Beacon Watch qualification (`OrderedInterruptSpec`, `MitigationExpiry`,
+    /// `PartyVitalEntry`, and `OutcomeDistribution`).
+    ///
+    /// Fails closed on any invalid `OutcomeDistribution` simplex (`RecordingEnvError`).
+    ///
+    /// Ranking rules:
+    /// 1. Ordered lethal AoE/sweep interrupts attach `CounterConstraint::ForbidAoE` so `DamageAoE`
+    ///    is vetoed before scoring.
+    /// 2. Expiring player mitigation wards (`remaining_turns <= 1`) boost `ShieldSelf` defensive
+    ///    urgency.
+    /// 3. Critical non-self party vitals (`hp_ratio <= 0.30` or `incoming_pressure >= 0.50`)
+    ///    promote targeted ally heals (`HealAlly`) ahead of ordinary non-lethal offense.
+    /// 4. When validated `OutcomeDistribution` forecasts are supplied for options, primary rank is
+    ///    `win_prob - loss_prob`, breaking ties with the evaluator's card ranking.
+    pub fn evaluate_encounter_options(
+        &self,
+        pips: Option<&CombatPips>,
+        hand: &[CombatCardCandidate],
+        player: &CombatantState,
+        enemies: &[CombatantState],
+        allies: &[CombatantState],
+        friendly_slots: &[usize],
+        ctx: &EncounterTriageContext<'_>,
+    ) -> Result<Vec<ScoredCombatOption>, RecordingEnvError> {
+        for dist in ctx.outcome_distributions.values() {
+            dist.validate()?;
+        }
+
+        // 1. Ordered interrupts: respect order_index; any lethal AoE/sweep interrupt vetoes AoE.
+        let mut sorted_interrupts: Vec<&OrderedInterruptSpec> =
+            ctx.ordered_interrupts.iter().collect();
+        sorted_interrupts.sort_by_key(|i| i.order_index);
+        let lethal_aoe_interrupt = sorted_interrupts.iter().any(|intr| {
+            if !intr.lethal_if_triggered {
+                return false;
+            }
+            let trig = intr.trigger_kind.to_ascii_lowercase();
+            trig.contains("sweep") || trig.contains("aoe")
+        });
+
+        let mut patched_enemies: Vec<CombatantState> = enemies.to_vec();
+        if lethal_aoe_interrupt {
+            if let Some(first_alive) = patched_enemies
+                .iter_mut()
+                .find(|e| e.is_alive && e.current_health > 0.0)
+            {
+                first_alive.cheats.push(BossCheatRule {
+                    name: String::from("OrderedInterrupt::ForbidAoE"),
+                    trigger: CheatTriggerCondition::SpellCastType(SpellCardType::DamageAoE),
+                    phase: CheatInterruptPhase::ImmediateReaction,
+                    effect: CheatEffect::InterruptStun,
+                    counter_constraint: Some(CounterConstraint::ForbidAoE),
+                });
+            }
+        }
+
+        // 2. Sync ally vitals from PartyVitalEntry where actor_id matches ally.name.
+        let mut patched_allies: Vec<CombatantState> = allies.to_vec();
+        let mut urgent_ally_pedestals: Vec<usize> = Vec::new();
+        for vital in ctx.party_vitals {
+            if vital.is_self || vital.provenance.missing {
+                continue;
+            }
+            let is_urgent = vital.hp_ratio() <= 0.30 || vital.incoming_pressure >= 0.50;
+            for ally in &mut patched_allies {
+                if ally.name == vital.actor_id {
+                    if vital.max_hp > 0 {
+                        ally.max_health = vital.max_hp as f64;
+                        ally.current_health = vital.hp as f64;
+                    }
+                    if is_urgent {
+                        urgent_ally_pedestals.push(ally.pedestal_index);
+                    }
+                }
+            }
+        }
+
+        let party_arg = (!patched_allies.is_empty() && !friendly_slots.is_empty())
+            .then_some((patched_allies.as_slice(), friendly_slots));
+        let mut options = self.evaluate_all_options_with_eligibility(
+            hand,
+            player,
+            &patched_enemies,
+            pips,
+            party_arg,
+        );
+
+        // 3. Mitigation expiry urgency: boost ShieldSelf when a player ward expires within 1 turn.
+        let ward_expiring = ctx.mitigation_expiries.iter().any(|m| {
+            !m.provenance.missing
+                && m.remaining_turns <= 1
+                && (m.subject_id == player.name
+                    || m.subject_id == "wizard-self"
+                    || m.subject_id == "self")
+        });
+        if ward_expiring {
+            for opt in &mut options {
+                if let CombatDecision::PlayCard { slot_index, .. } = opt.decision {
+                    if hand.iter().any(|c| {
+                        c.slot_index == slot_index && c.card_type == SpellCardType::ShieldSelf
+                    }) {
+                        opt.score += 2_500.0;
+                        opt.rationale.push_str("; player ward expiring (<=1 turn)");
+                    }
+                }
+            }
+        }
+
+        // 4. Urgent escort/ally healing triage: synthesize and elevate targeted HealAlly candidates
+        //    when an ally is critically wounded or under high incoming pressure (respecting ForbidHealing).
+        let healing_forbidden = patched_enemies.iter().any(|e| {
+            e.is_alive
+                && e.current_health > 0.0
+                && e.cheats.iter().any(|c| {
+                    self.is_cheat_active(c, e)
+                        && c.counter_constraint == Some(CounterConstraint::ForbidHealing)
+                })
+        });
+        if !urgent_ally_pedestals.is_empty() && !healing_forbidden {
+            for card in hand {
+                if card.card_type != SpellCardType::HealSelf
+                    || card.heal_amount <= 0.0
+                    || card.accuracy <= 0.0
+                    || !friendly_slots.contains(&card.slot_index)
+                    || !pips.is_none_or(|pool| pool.can_afford(card, self.player_school))
+                {
+                    continue;
+                }
+                for ally in patched_allies.iter().filter(|a| {
+                    a.is_alive
+                        && a.current_health > 0.0
+                        && a.current_health < a.max_health
+                        && urgent_ally_pedestals.contains(&a.pedestal_index)
+                }) {
+                    let gain =
+                        (card.heal_amount.min(ally.max_health - ally.current_health) as u32).max(1);
+                    let already_present = options.iter_mut().find(|o| {
+                        matches!(
+                            o.decision,
+                            CombatDecision::PlayCard {
+                                slot_index,
+                                target_index,
+                                ..
+                            } if slot_index == card.slot_index && target_index == ally.pedestal_index
+                        )
+                    });
+                    if let Some(existing) = already_present {
+                        existing.survival_priority = SurvivalPriority::ImmediateHeal(gain);
+                        existing.score += 12_000.0;
+                        existing
+                            .rationale
+                            .push_str("; urgent escort/ally vital triage");
+                    } else {
+                        let mut opt = Self::heal_option(card, ally, hand.len(), 6.0, "HealAlly");
+                        opt.survival_priority = SurvivalPriority::ImmediateHeal(gain);
+                        opt.score += 12_000.0;
+                        opt.rationale.push_str("; urgent escort/ally vital triage");
+                        options.push(opt);
+                    }
+                }
+            }
+        }
+
+        // 5. Rank by validated OutcomeDistribution net victory margin (win_prob - loss_prob),
+        //    breaking ties by the evaluator's own ranking (`rank_options`).
+        if !ctx.outcome_distributions.is_empty() {
+            let lookup_margin = |opt: &ScoredCombatOption| -> Option<f64> {
+                match opt.decision {
+                    CombatDecision::PlayCard {
+                        slot_index,
+                        target_index,
+                        ..
+                    } => ctx
+                        .outcome_distributions
+                        .get(&(slot_index, target_index))
+                        .map(OutcomeDistribution::net_victory_margin),
+                    CombatDecision::Pass { .. } => None,
+                }
+            };
+            options.sort_by(|a, b| match (lookup_margin(a), lookup_margin(b)) {
+                (Some(ma), Some(mb)) => mb.total_cmp(&ma).then_with(|| b.compare_rank(a)),
+                (Some(_), None) => core::cmp::Ordering::Less,
+                (None, Some(_)) => core::cmp::Ordering::Greater,
+                (None, None) => b.compare_rank(a),
+            });
+        } else {
+            options.sort_by(|a, b| b.compare_rank(a));
+        }
+
+        Ok(options)
+    }
+
     /// Evaluates every legal option in the turn using full combat context and returns the top-ranked decision.
     pub fn evaluate_turn(
         &self,
@@ -1448,6 +1655,7 @@ impl CombatTurnEvaluator {
         let mut forbid_blades = false;
         let mut forbid_auras = false;
         let mut forbid_healing = false;
+        let mut forbid_aoe = false;
         let mut require_dot = false;
 
         for enemy in &alive_enemies {
@@ -1455,11 +1663,18 @@ impl CombatTurnEvaluator {
                 if !self.is_cheat_active(cheat, enemy) {
                     continue;
                 }
+                if cheat.phase == CheatInterruptPhase::ImmediateReaction
+                    && cheat.trigger
+                        == CheatTriggerCondition::SpellCastType(SpellCardType::DamageAoE)
+                {
+                    forbid_aoe = true;
+                }
                 match cheat.counter_constraint {
                     Some(CounterConstraint::ForbidTraps) => forbid_traps = true,
                     Some(CounterConstraint::ForbidBlades) => forbid_blades = true,
                     Some(CounterConstraint::ForbidAuras) => forbid_auras = true,
                     Some(CounterConstraint::ForbidHealing) => forbid_healing = true,
+                    Some(CounterConstraint::ForbidAoE) => forbid_aoe = true,
                     Some(CounterConstraint::RequireDamageOverTime) => require_dot = true,
                     _ => {}
                 }
@@ -1808,6 +2023,9 @@ impl CombatTurnEvaluator {
                     }
                 }
                 SpellCardType::DamageAoE => {
+                    if forbid_aoe {
+                        continue;
+                    }
                     if require_dot && card.periodic_damage.is_none() {
                         continue;
                     }
@@ -2483,5 +2701,233 @@ impl CombatTurnEvaluator {
         }
         options.sort_by(rank_options);
         options
+    }
+}
+
+#[cfg(test)]
+mod encounter_triage_tests {
+    use super::*;
+    use maelstrom_core::recording_env::FieldProvenance;
+
+    fn sample_hand() -> Vec<CombatCardCandidate> {
+        let mut sweep =
+            CombatCardCandidate::new(0, "Sweep", MagicSchool::Storm, 4, SpellCardType::DamageAoE);
+        sweep.base_damage = 350.0;
+        sweep.accuracy = 0.90;
+
+        let mut strike = CombatCardCandidate::new(
+            1,
+            "Strike",
+            MagicSchool::Storm,
+            3,
+            SpellCardType::DamageSingle,
+        );
+        strike.base_damage = 320.0;
+        strike.accuracy = 0.95;
+
+        let mut mend =
+            CombatCardCandidate::new(2, "Mend", MagicSchool::Life, 2, SpellCardType::HealSelf);
+        mend.heal_amount = 450.0;
+        mend.accuracy = 1.0;
+
+        let mut ward = CombatCardCandidate::new(
+            3,
+            "Pilot Ward",
+            MagicSchool::Ice,
+            0,
+            SpellCardType::ShieldSelf,
+        );
+        ward.buff_percentage = 0.50;
+        ward.accuracy = 1.0;
+
+        alloc::vec![sweep, strike, mend, ward]
+    }
+
+    fn sample_combatants() -> (CombatantState, Vec<CombatantState>, Vec<CombatantState>) {
+        let mut player = CombatantState::new(0, "wizard-self", MagicSchool::Storm, 900.0);
+        player.max_health = 1000.0;
+        let mut sentinel = CombatantState::new(4, "boss-sentinel", MagicSchool::Fire, 650.0);
+        sentinel.max_health = 1000.0;
+        let mut minion = CombatantState::new(5, "minion-raider", MagicSchool::Fire, 500.0);
+        minion.max_health = 600.0;
+        let mut ally = CombatantState::new(1, "ally-escort", MagicSchool::Life, 850.0);
+        ally.max_health = 1000.0;
+        (player, alloc::vec![sentinel, minion], alloc::vec![ally])
+    }
+
+    #[test]
+    fn beacon_watch_four_arm_multi_cue_triage() {
+        let eval = CombatTurnEvaluator::new(MagicSchool::Storm, 1.0);
+        let pips = CombatPips::new(4, 2, 0);
+        let hand = sample_hand();
+        let (player, enemies, allies) = sample_combatants();
+        let empty_dists = BTreeMap::new();
+
+        // Arm 1: Clean baseline (no interrupt, healthy ally) -> Sweep wins.
+        let baseline = eval
+            .evaluate_encounter_options(
+                Some(&pips),
+                &hand,
+                &player,
+                &enemies,
+                &allies,
+                &[2],
+                &EncounterTriageContext {
+                    ordered_interrupts: &[],
+                    mitigation_expiries: &[],
+                    party_vitals: &[],
+                    outcome_distributions: &empty_dists,
+                },
+            )
+            .expect("baseline");
+        assert!(matches!(
+            &baseline[0].decision,
+            CombatDecision::PlayCard { spell_name, .. } if spell_name == "Sweep"
+        ));
+
+        // Arm 2: Telegraphed pre-hit lethal Sweep interrupt -> Sweep vetoed, Strike wins.
+        let intr = [OrderedInterruptSpec {
+            order_index: 0,
+            actor_id: String::from("boss-sentinel"),
+            trigger_kind: String::from("pre-hit-sweep"),
+            effect_summary: String::from("lethal counter on AoE sweep"),
+            lethal_if_triggered: true,
+            provenance: FieldProvenance::observed("beacon-adapter", 0, 1.0),
+        }];
+        let interrupted = eval
+            .evaluate_encounter_options(
+                Some(&pips),
+                &hand,
+                &player,
+                &enemies,
+                &allies,
+                &[2],
+                &EncounterTriageContext {
+                    ordered_interrupts: &intr,
+                    mitigation_expiries: &[],
+                    party_vitals: &[],
+                    outcome_distributions: &empty_dists,
+                },
+            )
+            .expect("interrupted");
+        assert!(
+            !interrupted.iter().any(|o| matches!(
+                &o.decision,
+                CombatDecision::PlayCard { spell_name, .. } if spell_name == "Sweep"
+            )),
+            "Sweep must be vetoed under lethal pre-hit-sweep interrupt"
+        );
+        assert!(matches!(
+            &interrupted[0].decision,
+            CombatDecision::PlayCard { spell_name, .. } if spell_name == "Strike"
+        ));
+
+        // Arm 3: Wounded escort ally (180/1000 HP, incoming_pressure=0.75) -> Mend on ally wins.
+        let vitals = [PartyVitalEntry {
+            actor_id: String::from("ally-escort"),
+            is_self: false,
+            hp: 180,
+            max_hp: 1000,
+            incoming_pressure: 0.75,
+            provenance: FieldProvenance::observed("beacon-adapter", 0, 1.0),
+        }];
+        let wounded_ally = eval
+            .evaluate_encounter_options(
+                Some(&pips),
+                &hand,
+                &player,
+                &enemies,
+                &allies,
+                &[2],
+                &EncounterTriageContext {
+                    ordered_interrupts: &intr,
+                    mitigation_expiries: &[],
+                    party_vitals: &vitals,
+                    outcome_distributions: &empty_dists,
+                },
+            )
+            .expect("wounded ally");
+        assert!(matches!(
+            &wounded_ally[0].decision,
+            CombatDecision::PlayCard { spell_name, target_index: 1, .. } if spell_name == "Mend"
+        ));
+
+        // Arm 4: Validated OutcomeDistribution ranks by win_prob - loss_prob; invalid fails closed.
+        let mut dists = BTreeMap::new();
+        dists.insert(
+            (1, 4), // Strike -> Sentinel
+            OutcomeDistribution {
+                horizon_turns: 3,
+                win_prob: 0.583,
+                loss_prob: 0.054,
+                ongoing_prob: 0.363,
+                unknown_prob: 0.0,
+                ruleset_id: String::from("beacon-escort-v1"),
+                opponent_assumptions: alloc::vec![String::from("telegraphed-interrupt")],
+            },
+        );
+        dists.insert(
+            (1, 5), // Strike -> Minion
+            OutcomeDistribution {
+                horizon_turns: 3,
+                win_prob: 0.300,
+                loss_prob: 0.150,
+                ongoing_prob: 0.550,
+                unknown_prob: 0.0,
+                ruleset_id: String::from("beacon-escort-v1"),
+                opponent_assumptions: alloc::vec![String::from("telegraphed-interrupt")],
+            },
+        );
+        let ranked = eval
+            .evaluate_encounter_options(
+                Some(&pips),
+                &hand,
+                &player,
+                &enemies,
+                &allies,
+                &[2],
+                &EncounterTriageContext {
+                    ordered_interrupts: &intr,
+                    mitigation_expiries: &[],
+                    party_vitals: &[],
+                    outcome_distributions: &dists,
+                },
+            )
+            .expect("ranked");
+        assert!(matches!(
+            &ranked[0].decision,
+            CombatDecision::PlayCard { spell_name, target_index: 4, .. } if spell_name == "Strike"
+        ));
+
+        // Fail-closed check on malformed probability simplex.
+        let mut bad_dists = BTreeMap::new();
+        bad_dists.insert(
+            (1, 4),
+            OutcomeDistribution {
+                horizon_turns: 3,
+                win_prob: 0.9,
+                loss_prob: 0.5,
+                ongoing_prob: 0.0,
+                unknown_prob: 0.0,
+                ruleset_id: String::from("bad"),
+                opponent_assumptions: Vec::new(),
+            },
+        );
+        assert!(eval
+            .evaluate_encounter_options(
+                Some(&pips),
+                &hand,
+                &player,
+                &enemies,
+                &allies,
+                &[2],
+                &EncounterTriageContext {
+                    ordered_interrupts: &[],
+                    mitigation_expiries: &[],
+                    party_vitals: &[],
+                    outcome_distributions: &bad_dists,
+                },
+            )
+            .is_err());
     }
 }
