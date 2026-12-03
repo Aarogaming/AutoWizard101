@@ -436,6 +436,44 @@ impl DurableOperationScheduler {
         }
     }
 
+    /// Persists the `request_id -> operation_id` binding before work starts, so crash recovery
+    /// always finds it. The operation directory is created first: sequence recovery counts
+    /// directories, so a restart cannot hand this ID to another request while its journal is
+    /// still unwritten, which would replay that request's result as this one's.
+    fn reserve_request(
+        &self,
+        key: &str,
+        operation_id: &str,
+        kind: &str,
+        now_ms: u64,
+    ) -> Result<(), String> {
+        let ops_dir = self.data_root.join("operations");
+        fs::create_dir_all(&ops_dir).map_err(|e| format!("create operations dir: {e}"))?;
+        fs::create_dir(ops_dir.join(operation_id))
+            .map_err(|e| format!("reserve operation_id '{operation_id}': {e}"))?;
+        let key_path = self.request_key_path(key);
+        if let Some(parent) = key_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("create request_keys dir: {e}"))?;
+        }
+        let binding = CallerRequestBinding {
+            request_id: key.to_string(),
+            operation_id: operation_id.to_string(),
+            kind: kind.to_string(),
+            created_ms: now_ms,
+        };
+        let encoded =
+            serde_json::to_string(&binding).map_err(|e| format!("serialize request key: {e}"))?;
+        let mut f = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&key_path)
+            .map_err(|e| format!("create request key '{key}': {e}"))?;
+        f.write_all(encoded.as_bytes())
+            .map_err(|e| format!("write request key '{key}': {e}"))?;
+        f.sync_all()
+            .map_err(|e| format!("flush request key '{key}': {e}"))
+    }
+
     /// Executes one bounded operation sequentially with optional stable caller `request_id`
     /// idempotency (`LOST-PIPE-REPLY` + `EXPLICIT-RETRY-AFTER-EFFECT`).
     ///
@@ -506,29 +544,7 @@ impl DurableOperationScheduler {
                             &journal_path,
                         ));
                     }
-                    // Persist binding durably before starting work so crash-recovery always finds it.
-                    let key_path = self.request_key_path(key);
-                    if let Some(parent) = key_path.parent() {
-                        fs::create_dir_all(parent)
-                            .map_err(|e| format!("create request_keys dir: {e}"))?;
-                    }
-                    let binding = CallerRequestBinding {
-                        request_id: key.to_string(),
-                        operation_id: operation_id.to_string(),
-                        kind: kind.to_string(),
-                        created_ms: now_ms,
-                    };
-                    let encoded = serde_json::to_string(&binding)
-                        .map_err(|e| format!("serialize request key: {e}"))?;
-                    let mut f = OpenOptions::new()
-                        .create_new(true)
-                        .write(true)
-                        .open(&key_path)
-                        .map_err(|e| format!("create request key '{key}': {e}"))?;
-                    f.write_all(encoded.as_bytes())
-                        .map_err(|e| format!("write request key '{key}': {e}"))?;
-                    f.sync_all()
-                        .map_err(|e| format!("flush request key '{key}': {e}"))?;
+                    self.reserve_request(key, operation_id, kind, now_ms)?;
                 }
             }
         }
@@ -1176,6 +1192,26 @@ mod tests {
             !fresh_id_same_key_err.contains("allocate a fresh ID"),
             "{fresh_id_same_key_err}"
         );
+    }
+
+    #[test]
+    fn a_request_reserved_before_a_crash_keeps_its_operation_id() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        {
+            let sched = DurableOperationScheduler::open(dir.path(), 10).expect("open 1");
+            // The process dies after the binding is durable and before the journal exists.
+            sched
+                .reserve_request("req-early-crash", "step-1", "deck.step", 11)
+                .expect("reserve");
+        }
+        let reopened = DurableOperationScheduler::open(dir.path(), 20).expect("open 2");
+        assert_eq!(reopened.highest_prefixed_operation_seq(), 1);
+        assert!(matches!(
+            reopened
+                .lookup_request_id("req-early-crash")
+                .expect("lookup"),
+            CallerRequestLookup::ReconciliationRequired { state: None, .. }
+        ));
     }
 
     #[test]

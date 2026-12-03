@@ -331,3 +331,12 @@ host did not check the pause or stop latch at start, so a new schedule with acti
 while the operator halt was still in force. Fixed: it is refused until the deck is started again. 89
 related .NET tests and the format check passed; offline only.
 
+## E-022 — A crash while reserving a request ID could cross two requests
+
+Gemini's `84b66ba5` answers Codex's retry findings: an existing journal is no longer met with "allocate a
+fresh ID", and a caller `request_id` replays a finished result or demands reconciliation. Those read as
+claimed. But the binding was written before its operation had any directory, and a restarted host derives
+the next operation number from directories. After a crash in between, the next request received the same
+operation ID, and the first request would then read that journal as its own success. Fixed: the operation
+directory is created before the binding. Covered by an offline test; platform tests passed (212 library).
+
