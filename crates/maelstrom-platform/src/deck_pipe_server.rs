@@ -9130,6 +9130,47 @@ mod tests {
         assert_eq!(t4["phase"], "Completed");
         assert_eq!(t4["decision"]["Completed"]["verified_postcondition"], true);
 
+        // 4b. Unrelated tracked quest showing the exact same journal text change in
+        //     VerifyJournalAdvance must fail closed as TrackedQuestMismatch (never Completed).
+        let mut mismatch_cfg = cfg.clone();
+        mismatch_cfg.correlation_id = "corr-unrelated-quest-1".to_string();
+        mismatch_cfg.max_total_steps = 8;
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "w101-fetch-quest-plan-step",
+                "config": mismatch_cfg,
+                "observation": base_obs(7_000),
+            }))["phase"],
+            "NavigateToTarget"
+        );
+        let mut turn_in = base_obs(7_500);
+        turn_in.dialogue_open = true;
+        turn_in.dialogue_text = Some("Well done, young wizard!".to_string());
+        turn_in.dialogue_is_final = true;
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "w101-fetch-quest-plan-step",
+                "config": mismatch_cfg,
+                "observation": turn_in,
+            }))["phase"],
+            "VerifyJournalAdvance"
+        );
+        let mut unrelated_change = base_obs(8_000);
+        unrelated_change.quest_title = Some("Unrelated Side Quest".to_string());
+        unrelated_change.objective_text = Some("Go To Unicorn Way".to_string());
+        let unrelated_resp = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": mismatch_cfg,
+            "observation": unrelated_change,
+        }));
+        assert_eq!(unrelated_resp["ok"], false, "{unrelated_resp}");
+        assert_eq!(unrelated_resp["phase"], "Halted", "{unrelated_resp}");
+        assert_eq!(
+            unrelated_resp["decision"]["Halted"]["TrackedQuestMismatch"]["observed"],
+            "Unrelated Side Quest",
+            "{unrelated_resp}"
+        );
+
         // 5. Cross-game adapter-select clears all W101 quest planner sessions.
         assert_eq!(
             call(serde_json::json!({ "command": "adapter-select", "slug": "w101" }))["ok"],

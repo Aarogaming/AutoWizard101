@@ -231,6 +231,14 @@ pub enum FetchQuestStopReason {
     },
     /// Journal objective did not change after Accept/Complete within retry budget.
     JournalDidNotAdvance,
+    /// Observed journal/tracker switched to an unrelated quest title; its objective change or
+    /// completion must never be attributed to the active fetch-quest cycle.
+    TrackedQuestMismatch {
+        /// Active quest title bound at cycle start.
+        expected: String,
+        /// Unrelated quest title observed in the journal/tracker.
+        observed: String,
+    },
     /// Same `(quest_title, objective_text, target)` repeated past `max_repeat_same_key`.
     LoopGuardTripped,
     /// Total step budget (`max_total_steps`) exhausted.
@@ -412,6 +420,15 @@ impl FetchQuestPlanner {
         if let Some(reason) = self.check_objective_freshness(obs) {
             self.phase = FetchQuestPhase::Halted;
             return FetchQuestStepDecision::Halted(reason);
+        }
+
+        // Once bound to a quest title, reject switching to an unrelated tracked quest in any
+        // active phase so another quest's state cannot hijack navigation, dialogue, or arrival.
+        if self.phase != FetchQuestPhase::ResolveObjective {
+            if let Some(reason) = self.check_tracked_quest_mismatch(obs) {
+                self.phase = FetchQuestPhase::Halted;
+                return FetchQuestStepDecision::Halted(reason);
+            }
         }
 
         match self.phase {
@@ -794,13 +811,54 @@ impl FetchQuestPlanner {
         }
     }
 
+    fn check_tracked_quest_mismatch(
+        &self,
+        obs: &FetchQuestObservation,
+    ) -> Option<FetchQuestStopReason> {
+        let expected = self
+            .active_quest_title
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("");
+        let observed = obs.quest_title.as_deref().map(str::trim).unwrap_or("");
+        if !observed.is_empty() && !observed.eq_ignore_ascii_case(expected) {
+            return Some(FetchQuestStopReason::TrackedQuestMismatch {
+                expected: expected.to_string(),
+                observed: observed.to_string(),
+            });
+        }
+        None
+    }
+
     fn step_verify_journal_advance(
         &mut self,
         obs: &FetchQuestObservation,
     ) -> FetchQuestStepDecision {
+        // An observation explicitly naming a different tracked quest must NEVER count as
+        // advancement or completion for the active cycle.
+        if let Some(reason) = self.check_tracked_quest_mismatch(obs) {
+            self.phase = FetchQuestPhase::Halted;
+            return FetchQuestStepDecision::Halted(reason);
+        }
+
+        let expected_title = self
+            .active_quest_title
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("");
+        let observed_title = obs.quest_title.as_deref().map(str::trim).unwrap_or("");
         let baseline = self.baseline_objective.as_deref().unwrap_or("");
         let current = obs.objective_text.as_deref().map(str::trim).unwrap_or("");
-        let objective_changed = !current.is_empty() && current != baseline;
+        let title_matches_for_objective_change = expected_title.is_empty()
+            || (!observed_title.is_empty() && observed_title.eq_ignore_ascii_case(expected_title));
+        let objective_fresh = obs.objective_observed_ms > 0
+            && obs.now_ms >= obs.objective_observed_ms
+            && obs.now_ms.saturating_sub(obs.objective_observed_ms)
+                <= self.config.max_objective_age_ms;
+        let objective_changed = title_matches_for_objective_change
+            && objective_fresh
+            && !current.is_empty()
+            && current != baseline;
 
         if obs.quest_completed || objective_changed {
             self.phase = FetchQuestPhase::Completed;
@@ -1136,5 +1194,84 @@ mod tests {
             p_loop.step(&base_obs(3_000)),
             FetchQuestStepDecision::Halted(FetchQuestStopReason::LoopGuardTripped)
         );
+    }
+
+    #[test]
+    fn unrelated_tracked_quest_objective_change_never_counts_as_journal_advance() {
+        let advance_to_verify = || {
+            let mut planner = FetchQuestPlanner::new(base_config(FetchQuestPermission::Play));
+            let _ = planner.step(&base_obs(1_000));
+            let mut turn_in = base_obs(1_500);
+            turn_in.dialogue_open = true;
+            turn_in.dialogue_is_final = true;
+            turn_in.reward_screen_visible = true;
+            let _ = planner.step(&turn_in);
+            assert_eq!(planner.phase(), FetchQuestPhase::VerifyJournalAdvance);
+            planner
+        };
+
+        // 1. Same objective text change from an unrelated tracked quest must halt TrackedQuestMismatch.
+        let mut p_unrelated = advance_to_verify();
+        let mut unrelated_obs = base_obs(2_000);
+        unrelated_obs.quest_title = Some("Side Errand in Cyclops Lane".to_string());
+        unrelated_obs.objective_text = Some("Talk To Bartleby in Ravenwood".to_string());
+        assert_eq!(
+            p_unrelated.step(&unrelated_obs),
+            FetchQuestStepDecision::Halted(FetchQuestStopReason::TrackedQuestMismatch {
+                expected: "The Lore of Magic".to_string(),
+                observed: "Side Errand in Cyclops Lane".to_string(),
+            })
+        );
+        assert_eq!(p_unrelated.phase(), FetchQuestPhase::Halted);
+
+        // 2. Even `quest_completed=true` attributed to an unrelated quest title must fail closed.
+        let mut p_unrelated_done = advance_to_verify();
+        let mut unrelated_done = base_obs(2_000);
+        unrelated_done.quest_title = Some("Side Errand in Cyclops Lane".to_string());
+        unrelated_done.quest_completed = true;
+        assert_eq!(
+            p_unrelated_done.step(&unrelated_done),
+            FetchQuestStepDecision::Halted(FetchQuestStopReason::TrackedQuestMismatch {
+                expected: "The Lore of Magic".to_string(),
+                observed: "Side Errand in Cyclops Lane".to_string(),
+            })
+        );
+
+        // 3. Missing quest title with changed objective text (and quest_completed=false) cannot
+        //    prove which quest changed, so it stays in AwaitVerification rather than Completing.
+        let mut p_missing_title = advance_to_verify();
+        let mut missing_title = base_obs(2_000);
+        missing_title.quest_title = None;
+        missing_title.objective_text = Some("Talk To Bartleby in Ravenwood".to_string());
+        assert!(matches!(
+            p_missing_title.step(&missing_title),
+            FetchQuestStepDecision::AwaitVerification {
+                phase: FetchQuestPhase::VerifyJournalAdvance,
+                ..
+            }
+        ));
+
+        // 4. Stale objective timestamp in VerifyJournalAdvance must not count as a fresh advance.
+        let mut p_stale = advance_to_verify();
+        let mut stale_change = base_obs(10_000);
+        stale_change.objective_observed_ms = 1_000;
+        stale_change.objective_text = Some("Talk To Bartleby in Ravenwood".to_string());
+        assert!(matches!(
+            p_stale.step(&stale_change),
+            FetchQuestStepDecision::AwaitVerification {
+                phase: FetchQuestPhase::VerifyJournalAdvance,
+                ..
+            }
+        ));
+
+        // 5. Positive control: matching quest title (case-insensitive) + fresh changed objective completes.
+        let mut p_ok = advance_to_verify();
+        let mut same_quest = base_obs(2_000);
+        same_quest.quest_title = Some("the lore of magic".to_string());
+        same_quest.objective_text = Some("Talk To Bartleby in Ravenwood".to_string());
+        assert!(matches!(
+            p_ok.step(&same_quest),
+            FetchQuestStepDecision::Completed(_)
+        ));
     }
 }
