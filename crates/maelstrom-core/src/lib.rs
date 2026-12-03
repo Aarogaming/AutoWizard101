@@ -21,6 +21,7 @@ pub mod belief_state;
 #[cfg(feature = "std")]
 pub mod binary_bus;
 pub mod capability_token;
+pub mod card_instance_tracker;
 pub mod card_stack;
 pub mod causal_dag;
 pub mod classic_ml;
@@ -77,11 +78,11 @@ pub mod safety_veto;
 pub mod scan_machine;
 pub mod signal_cv;
 pub mod skeleton_autofill;
-pub mod state_hash;
 #[path = "../../../MaelstromNavigation/rust/core_spatial_index.rs"]
 pub mod spatial_index;
 #[path = "../../../MaelstromNavigation/rust/core_spline_path.rs"]
 pub mod spline_path;
+pub mod state_hash;
 #[path = "../../../MaelstromNavigation/rust/core_steering.rs"]
 pub mod steering;
 pub mod subsystem;
@@ -93,30 +94,29 @@ pub mod ui_transaction;
 pub mod universal_goal;
 pub mod viewport_grid;
 pub mod virtual_patch;
-pub mod windowed_watchdog;
 #[path = "../../../MaelstromNavigation/rust/core_waypoint_feedback.rs"]
 pub mod waypoint_feedback;
+pub mod windowed_watchdog;
 
-pub use costmap_kinematics::{
-    CostmapKinematicConfig, CostmapKinematicPlanner, KinematicLimits, KinematicTrajectory,
-    TrajectoryEvaluation,
-};
-pub use dispatch_supervisor::{
-    DispatchSnapshot, DispatchState, DispatchSupervisor, OperatingMode, PauseTrigger,
-};
-pub use locomotion_streamer::{LocomotionKey, LocomotionPhase, LocomotionStep, LocomotionStreamer};
 pub use adapter_manifest::{
     AdapterManifest, FailedSlotObservation, FunctionBinding, ManifestError, SensorBinding,
     SkeletonSlotState,
+};
+pub use costmap_kinematics::{
+    CostmapKinematicConfig, CostmapKinematicPlanner, KinematicLimits, KinematicTrajectory,
+    TrajectoryEvaluation,
 };
 pub use decision_record::{
     CandidateActionFeatures, CounterfactualReplayDiff, DecisionOutcomeRecord, DecisionRecord,
     EvidenceChain, FeatureValue, OutcomeLabel,
 };
-pub use rubric_frame::TickRubricFrame;
+pub use dispatch_supervisor::{
+    DispatchSnapshot, DispatchState, DispatchSupervisor, OperatingMode, PauseTrigger,
+};
 pub use knowledge_index::{
     KnowledgeEntityRecord, KnowledgeRelationshipRecord, KnowledgeRevisionIndex,
 };
+pub use locomotion_streamer::{LocomotionKey, LocomotionPhase, LocomotionStep, LocomotionStreamer};
 pub use mimicry::{
     BindingDiscoveryEngine, BindingRollbackReport, BindingStatus, BindingTrigger,
     ControlBindingProfile, DiscoveredBindingCandidate, GenericAutoCardSynthesizer,
@@ -133,6 +133,7 @@ pub use routine_graph::{
     RoutineBinding, RoutineDecision, RoutineEdge, RoutineError, RoutineGraph, RoutineNode,
     RoutineObservation, RoutineReceipt, RoutineRunner,
 };
+pub use rubric_frame::TickRubricFrame;
 pub use safety_veto::{SafetyVetoFilter, SafetyVetoOutcome, SafetyVetoReason, SafetyVetoStats};
 pub use spline_path::{
     path_length, plan_corridor_speed_profile, plan_speed_profile, smooth_polyline,
