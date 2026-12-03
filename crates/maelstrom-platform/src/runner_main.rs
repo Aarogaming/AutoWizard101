@@ -1432,7 +1432,6 @@ fn run_replay_recording_harness(
     out_path: Option<&Path>,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     use maelstrom_core::recording_env::RecordingManifest;
-    use std::path::Component;
 
     let raw_manifest = match std::fs::read_to_string(manifest_path) {
         Ok(s) => s,
@@ -1459,12 +1458,8 @@ fn run_replay_recording_harness(
         }));
     }
     for asset in &manifest.assets {
-        let rel = Path::new(&asset.relative_path);
-        if rel.is_absolute()
-            || rel
-                .components()
-                .any(|c| matches!(c, Component::ParentDir | Component::Prefix(_)))
-        {
+        // Shared check: also rejects rooted "/x" paths, which are not `is_absolute` on Windows.
+        if !maelstrom_core::recording_env::is_safe_relative_asset_path(&asset.relative_path) {
             return Ok(serde_json::json!({
                 "ok": false,
                 "error": format!("unsafe asset relative_path '{}'", asset.relative_path),
@@ -1752,6 +1747,28 @@ mod tests {
         )
         .expect("bad harness");
         assert_eq!(bad["ok"], false, "{bad}");
+
+        // Negative: a rooted asset path is refused before the host opens.
+        let mut rooted: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&manifest_path).expect("manifest"))
+                .expect("manifest json");
+        rooted["assets"][0]["relative_path"] = serde_json::json!("/tel0.json");
+        let rooted_path = dir.join("rooted.json");
+        std::fs::write(&rooted_path, rooted.to_string()).expect("write rooted");
+        let escaped = run_replay_recording_harness(
+            &rooted_path,
+            &dir,
+            &dir.join("host-data-rooted"),
+            "fused_all",
+            false,
+            None,
+            None,
+        )
+        .expect("rooted harness");
+        assert_eq!(escaped["ok"], false, "{escaped}");
+        assert!(escaped["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("unsafe asset relative_path")));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
