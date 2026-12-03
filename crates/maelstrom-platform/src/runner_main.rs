@@ -57,6 +57,7 @@ OPTIONS:
     --ticks <COUNT>            Number of perception-decision cycles to run (default: 10 in dry-run).
     --tick-ms <MS>             Target frame-lock interval in milliseconds (default: 50ms).
     --dry-run                  Run offline using mock window tracking and simulated frame capture.
+    --data-dir <DIR>           Required for a live run: holds the input owner's byte-0 lease.
     --repl                     Launch interactive CLI command/card REPL (supported offline and live).
     --combat-farm              Register and start the CombatFarmingLoop subsystem immediately.
     --focus-lock <BOOL>        Enable or disable active window focus snap-and-hold (default: true).
@@ -96,7 +97,7 @@ OPTIONS:
 
 EXAMPLES:
     maelstrom-runner --dry-run --ticks 25
-    maelstrom-runner --title WizardGraphicalClient --mode normal --ticks 50
+    maelstrom-runner --title WizardGraphicalClient --mode normal --ticks 50 --data-dir <DIR>
 "#
     );
 }
@@ -1146,6 +1147,7 @@ fn run_legacy_w101_cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
     let mut focus_lock = true;
     let mut inverted_safety = false;
     let mut overlay_enabled = true;
+    let mut data_dir: Option<std::path::PathBuf> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -1183,6 +1185,13 @@ fn run_legacy_w101_cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
             }
             "--dry-run" => {
                 dry_run = true;
+            }
+            "--data-dir" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err("Missing argument for --data-dir".into());
+                }
+                data_dir = Some(std::path::PathBuf::from(&args[i]));
             }
             "--repl" => {
                 repl_mode = true;
@@ -1302,6 +1311,15 @@ fn run_legacy_w101_cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
 
     #[cfg(windows)]
     {
+        // A live run is an input owner: it takes the same byte-0 lease as the resident host, so two
+        // controllers cannot drive one client. Declared first, so it is released after the runner.
+        let lease_dir = data_dir.ok_or(
+            "Live runs require --data-dir <DIR> (the input owner's lease directory); use --dry-run for offline runs.",
+        )?;
+        let _input_lease = maelstrom_platform::input_lease::OsGameInputLease::acquire(
+            "maelstrom-runner",
+            &lease_dir,
+        )?;
         let window_tracker = Arc::new(WinWindowTracker);
         let capturer = Arc::new(WinScreenCapturer);
         let actuator = Arc::new(FailSafeInputActuator::new_native(
@@ -2223,6 +2241,29 @@ mod tests {
         assert_eq!(parsed_updated.build_hash, "aabbccdd");
         assert_eq!(parsed_updated.fields["Duel::round_number"].offset, 80);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(all(windows, feature = "w101-builtin"))]
+    #[test]
+    fn live_runner_refuses_without_the_input_lease() {
+        // A title no window has, so a regression here could not drive a real client.
+        let title = vec![
+            "--title".to_string(),
+            "maelstrom-test-no-such-window".to_string(),
+        ];
+        let err = super::run_legacy_w101_cli(title.clone()).expect_err("no lease directory");
+        assert!(err.to_string().contains("--data-dir"), "{err}");
+
+        let dir =
+            std::env::temp_dir().join(format!("maelstrom-runner-lease-{}", std::process::id()));
+        let held = maelstrom_platform::input_lease::OsGameInputLease::acquire("other-owner", &dir)
+            .expect("first owner");
+        let mut args = title;
+        args.extend(["--data-dir".to_string(), dir.display().to_string()]);
+        let err = super::run_legacy_w101_cli(args).expect_err("lease already held");
+        assert!(!err.to_string().contains("Unknown option"), "{err}");
+        held.release().expect("release");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
