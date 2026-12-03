@@ -783,6 +783,10 @@ pub struct CategorizedDataStore {
     /// sibling provider (e.g. memory pose/zone) for the same target.
     #[serde(skip)]
     provider_slots: BTreeMap<(IngestTarget, String), AdapterInternalSnapshot>,
+    /// Highest accepted `tracked_quest.observed_ms` per target so a peer delivering a stale
+    /// cached journal inside a newer envelope can never regress the resident journal clock.
+    #[serde(skip)]
+    journal_observed_watermarks: BTreeMap<IngestTarget, u64>,
 }
 
 impl CategorizedDataStore {
@@ -857,7 +861,41 @@ impl CategorizedDataStore {
             next.observed_yaw_rad = snapshot.yaw_rad;
             next.yaw_rad = snapshot.yaw_rad.unwrap_or(0.0);
             next.active_ui_prompt = snapshot.active_ui_prompt.clone();
-            next.tracked_quest = snapshot.tracked_quest.clone();
+            match &snapshot.tracked_quest {
+                Some(q) => {
+                    let prev_wm = self
+                        .journal_observed_watermarks
+                        .get(&target)
+                        .copied()
+                        .unwrap_or(0);
+                    let same_target_existing = self
+                        .context
+                        .observation_identity
+                        .as_ref()
+                        .is_some_and(|id| {
+                            id.game_id == target.0
+                                && id.target_pid == target.1
+                                && id.target_hwnd == target.2
+                        });
+                    if prev_wm > 0
+                        && q.observed_ms < prev_wm
+                        && same_target_existing
+                        && self.context.tracked_quest.is_some()
+                    {
+                        // Do not regress an already-fresher same-target journal when a newer
+                        // envelope carries a stale cached `tracked_quest.observed_ms`.
+                        next.tracked_quest = self.context.tracked_quest.clone();
+                    } else {
+                        next.tracked_quest = Some(q.clone());
+                        if q.observed_ms > 0 {
+                            self.remember_journal_watermark(target.clone(), q.observed_ms);
+                        }
+                    }
+                }
+                None => {
+                    next.tracked_quest = None;
+                }
+            }
             // Legacy non-optional booleans reflect observed values when present and default
             // to false when unknown; callers requiring unknown-vs-false distinction MUST read
             // `observed_booleans`.
@@ -1064,6 +1102,13 @@ impl CategorizedDataStore {
             ..ContextDomainState::default()
         };
 
+        let journal_watermark = self
+            .journal_observed_watermarks
+            .get(&target)
+            .copied()
+            .unwrap_or(0);
+        let mut best_journal: Option<((u64, u64, &str, &str), &ObservedQuestJournal)> = None;
+
         for src in &active {
             if let Some(z) = &src.zone {
                 next.zone = z.clone();
@@ -1079,9 +1124,20 @@ impl CategorizedDataStore {
                 next.active_ui_prompt = Some(prompt.clone());
             }
             if let Some(quest) = &src.tracked_quest {
-                // Replace tracked_quest atomically per provenance-bound observation so a newer
-                // OCR-only reading never inherits an older provider's quest_id or stage_id.
-                next.tracked_quest = Some(quest.clone());
+                // Choose eligible same-target journal strictly by its own `observed_ms` (never
+                // allowing an older cached journal wrapped in a newer envelope to regress the
+                // journal clock), with deterministic total-order tie breaking.
+                if journal_watermark == 0 || quest.observed_ms >= journal_watermark {
+                    let rank = (
+                        quest.observed_ms,
+                        src.identity.captured_ms,
+                        src.identity.provider_id.as_str(),
+                        src.identity.observation_id.as_str(),
+                    );
+                    if best_journal.is_none_or(|(best_rank, _)| rank > best_rank) {
+                        best_journal = Some((rank, quest));
+                    }
+                }
             }
             if src.ui_node_count > 0 {
                 next.ui_node_count = src.ui_node_count;
@@ -1119,8 +1175,18 @@ impl CategorizedDataStore {
                 next.fishing_pond_active = v;
             }
         }
+        let active_is_empty = active.is_empty();
+        let winning_journal = best_journal.map(|(_, q)| q.clone());
+        drop(active);
+        if let Some(winning_quest) = winning_journal {
+            let winning_ms = winning_quest.observed_ms;
+            next.tracked_quest = Some(winning_quest);
+            if winning_ms > 0 {
+                self.remember_journal_watermark(target.clone(), winning_ms);
+            }
+        }
 
-        if active.is_empty()
+        if active_is_empty
             && !self.resources.observed_vitals.all_unknown()
             && self.resources_vitals_owned_by_target(&target)
         {
@@ -1198,6 +1264,26 @@ impl CategorizedDataStore {
                 .map(|(key, _)| key.clone());
             if let Some(key) = oldest {
                 self.provider_watermarks.remove(&key);
+            }
+        }
+    }
+
+    fn remember_journal_watermark(&mut self, target: IngestTarget, observed_ms: u64) {
+        let entry = self
+            .journal_observed_watermarks
+            .entry(target)
+            .or_insert(observed_ms);
+        if observed_ms > *entry {
+            *entry = observed_ms;
+        }
+        if self.journal_observed_watermarks.len() > MAX_INGEST_TARGETS {
+            let oldest = self
+                .journal_observed_watermarks
+                .iter()
+                .min_by_key(|(_, ms)| **ms)
+                .map(|(key, _)| key.clone());
+            if let Some(key) = oldest {
+                self.journal_observed_watermarks.remove(&key);
             }
         }
     }
@@ -1938,6 +2024,141 @@ mod tests {
         assert_eq!(
             after_ocr.objective_text.as_deref(),
             Some("Go To Unicorn Way")
+        );
+    }
+
+    #[test]
+    fn cross_provider_journal_selects_by_observed_ms_with_deterministic_ties_and_never_regresses() {
+        let make_patch = |obs_id: &str,
+                          provider: &str,
+                          captured_ms: u64,
+                          observed_ms: u64,
+                          stage: &str,
+                          source: &str| {
+            AdapterInternalSnapshot {
+                identity: ObservationIdentity {
+                    observation_id: obs_id.to_string(),
+                    game_id: "w101".to_string(),
+                    provider_id: provider.to_string(),
+                    provider_present: true,
+                    target_pid: Some(4242),
+                    target_hwnd: Some(9999),
+                    captured_ms,
+                },
+                tracked_quest: Some(ObservedQuestJournal {
+                    quest_id: Some("quest-rosa".to_string()),
+                    stage_id: Some(stage.to_string()),
+                    quest_title: Some("Red Rosa".to_string()),
+                    objective_text: Some("Talk To Red Rosa in Walruskberg Harbor".to_string()),
+                    observed_ms,
+                    quest_completed: Some(false),
+                    source: Some(source.to_string()),
+                }),
+                ..AdapterInternalSnapshot::default()
+            }
+        };
+
+        // 1. Exact Codex clock-divergence repro: fresh 1795762289936 must NOT regress to cached
+        //    1795762287941 wrapped in newer envelopes, and must advance on 1795762289938 & 1795762289940.
+        let mut store = CategorizedDataStore::new();
+        store
+            .ingest_provider_patch(&make_patch(
+                "rosa-1",
+                "recorded-ui-tree",
+                1_795_762_289_936,
+                1_795_762_289_936,
+                "stage-1",
+                "recorded-ui-tree",
+            ))
+            .expect("initial fresh");
+        assert_eq!(
+            store
+                .context()
+                .tracked_quest
+                .as_ref()
+                .map(|q| q.observed_ms),
+            Some(1_795_762_289_936)
+        );
+
+        // Two peers deliver stale cached 1795762287941 in NEWER envelopes (950 and 955).
+        store
+            .ingest_provider_patch(&make_patch(
+                "peer-a-stale",
+                "peer-cache-a",
+                1_795_762_289_950,
+                1_795_762_287_941,
+                "stage-0-stale",
+                "peer-cache-a",
+            ))
+            .expect("peer a");
+        store
+            .ingest_provider_patch(&make_patch(
+                "peer-b-stale",
+                "peer-cache-b",
+                1_795_762_289_955,
+                1_795_762_287_941,
+                "stage-0-stale",
+                "peer-cache-b",
+            ))
+            .expect("peer b");
+        let after_stale = store.context().tracked_quest.as_ref().expect("journal");
+        assert_eq!(after_stale.observed_ms, 1_795_762_289_936);
+        assert_eq!(after_stale.source.as_deref(), Some("recorded-ui-tree"));
+        assert_eq!(after_stale.stage_id.as_deref(), Some("stage-1"));
+
+        // Fresh observations 938 and 940 advance immediately even though peer-cache-b's envelope (955) is newer.
+        store
+            .ingest_provider_patch(&make_patch(
+                "rosa-2",
+                "recorded-ui-tree",
+                1_795_762_289_938,
+                1_795_762_289_938,
+                "stage-1",
+                "recorded-ui-tree",
+            ))
+            .expect("rosa 938");
+        assert_eq!(
+            store
+                .context()
+                .tracked_quest
+                .as_ref()
+                .map(|q| q.observed_ms),
+            Some(1_795_762_289_938)
+        );
+        store
+            .ingest_provider_patch(&make_patch(
+                "rosa-3",
+                "recorded-ui-tree",
+                1_795_762_289_940,
+                1_795_762_289_940,
+                "stage-2",
+                "recorded-ui-tree",
+            ))
+            .expect("rosa 940");
+        let after_fresh = store.context().tracked_quest.as_ref().expect("fresh");
+        assert_eq!(after_fresh.observed_ms, 1_795_762_289_940);
+        assert_eq!(after_fresh.stage_id.as_deref(), Some("stage-2"));
+        assert_eq!(after_fresh.source.as_deref(), Some("recorded-ui-tree"));
+
+        // 2. Deterministic tie-breaking on equal observed_ms regardless of arrival order.
+        let p_alpha = make_patch("t-a", "peer-alpha", 5_000, 5_000, "stage-alpha", "alpha");
+        let p_beta = make_patch("t-b", "peer-beta", 5_000, 5_000, "stage-beta", "beta");
+
+        let mut s_ab = CategorizedDataStore::new();
+        s_ab.ingest_provider_patch(&p_alpha).expect("a");
+        s_ab.ingest_provider_patch(&p_beta).expect("b");
+
+        let mut s_ba = CategorizedDataStore::new();
+        s_ba.ingest_provider_patch(&p_beta).expect("b");
+        s_ba.ingest_provider_patch(&p_alpha).expect("a");
+
+        assert_eq!(s_ab.context().tracked_quest, s_ba.context().tracked_quest);
+        assert_eq!(
+            s_ab.context()
+                .tracked_quest
+                .as_ref()
+                .and_then(|q| q.source.as_deref()),
+            Some("beta")
         );
     }
 }

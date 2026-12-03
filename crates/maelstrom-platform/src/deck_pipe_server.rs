@@ -9536,4 +9536,167 @@ mod tests {
             "stage-y"
         );
     }
+
+    #[cfg(feature = "w101-builtin")]
+    #[test]
+    fn stale_cached_peer_journal_in_newer_envelope_does_not_block_coach_stage_advance() {
+        use maelstrom_w101::fetch_quest_planner::{FetchQuestPermission, FetchQuestPlannerConfig};
+        use maelstrom_w101::quest_intent::VerifiedQuestAllowlist;
+        use std::path::Path;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo_games = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo")
+            .join("games");
+        let mut host =
+            RustJobDeckHost::open(tmp.path(), Some(repo_games), None, 41_000).expect("host");
+        host.data_server
+            .publish_observed_vitals(Some(0.92), Some(0.84), None);
+        let mut ts = 41_001u64;
+        let mut call = |req: serde_json::Value| -> serde_json::Value {
+            let out = host.handle_command(&req.to_string(), ts);
+            ts += 1;
+            serde_json::from_str(&out).expect("json reply")
+        };
+
+        let mut cfg = FetchQuestPlannerConfig::observe_pinned(
+            "build-sha-pinned",
+            4242,
+            9999,
+            "corr-clock-diverge-1",
+            VerifiedQuestAllowlist {
+                allow_mainline: true,
+                ..VerifiedQuestAllowlist::default()
+            },
+        );
+        cfg.permission = FetchQuestPermission::Play;
+
+        let ingest_journal = |call: &mut dyn FnMut(serde_json::Value) -> serde_json::Value,
+                              obs_id: &str,
+                              provider: &str,
+                              captured_ms: u64,
+                              observed_ms: u64,
+                              stage: &str,
+                              dialogue_open: bool| {
+            let resp = call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": true,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": obs_id,
+                        "game_id": "w101",
+                        "provider_id": provider,
+                        "provider_present": true,
+                        "target_pid": 4242,
+                        "target_hwnd": 9999,
+                        "captured_ms": captured_ms
+                    },
+                    "booleans": {
+                        "loading": false,
+                        "in_combat": false,
+                        "dialogue_open": dialogue_open
+                    },
+                    "tracked_quest": {
+                        "quest_id": "quest-rosa",
+                        "stage_id": stage,
+                        "quest_title": "Red Rosa",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": observed_ms,
+                        "quest_completed": false,
+                        "source": provider
+                    }
+                }
+            }));
+            assert_eq!(resp["ok"], true, "{obs_id}: {resp}");
+        };
+
+        // 1. Start cycle at stage-x (t=1795762289936) and advance to VerifyJournalAdvance.
+        ingest_journal(
+            &mut call,
+            "j-1",
+            "recorded-journal",
+            1_795_762_289_936,
+            1_795_762_289_936,
+            "stage-x",
+            false,
+        );
+        let s1 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg,
+            "use_resident_context": true,
+            "now_ms": 1_795_762_289_936u64,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+        }));
+        assert_eq!(s1["phase"], "NavigateToTarget", "{s1}");
+
+        ingest_journal(
+            &mut call,
+            "j-2",
+            "recorded-journal",
+            1_795_762_289_937,
+            1_795_762_289_937,
+            "stage-x",
+            true,
+        );
+        let s2 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg,
+            "use_resident_context": true,
+            "now_ms": 1_795_762_289_937u64,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+            "arrived_at_target": true,
+            "dialogue_text": "Done!",
+            "dialogue_is_final": true,
+            "reward_screen_visible": true,
+        }));
+        assert_eq!(s2["phase"], "VerifyJournalAdvance", "{s2}");
+
+        // 2. Peer delivers stale cached stage-x (observed_ms=1795762287941) in a NEWER envelope (950).
+        ingest_journal(
+            &mut call,
+            "stale-peer-1",
+            "stale-peer-cache",
+            1_795_762_289_950,
+            1_795_762_287_941,
+            "stage-x",
+            false,
+        );
+
+        // 3. Authoritative producer delivers fresh stage-y (observed_ms=1795762289940) whose
+        //    envelope is older than stale-peer-cache's 950, yet fact clock 940 > 7941 wins!
+        ingest_journal(
+            &mut call,
+            "j-3",
+            "recorded-journal",
+            1_795_762_289_940,
+            1_795_762_289_940,
+            "stage-y",
+            false,
+        );
+
+        // 4. Resident coach observes stage-y (NOT stale cached stage-x) and completes cleanly!
+        let s3 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg,
+            "use_resident_context": true,
+            "now_ms": 1_795_762_289_960u64,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+        }));
+        assert_eq!(s3["ok"], true, "{s3}");
+        assert_eq!(s3["phase"], "Completed", "{s3}");
+        assert_eq!(s3["decision"]["Completed"]["previous_stage_id"], "stage-x");
+        assert_eq!(s3["decision"]["Completed"]["next_stage_id"], "stage-y");
+    }
 }
