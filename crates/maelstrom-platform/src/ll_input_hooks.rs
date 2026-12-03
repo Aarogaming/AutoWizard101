@@ -7,6 +7,39 @@ use std::sync::Arc;
 
 pub const VK_ESCAPE: u32 = 0x1B;
 
+/// Win32 `WM_KEYDOWN` (`wParam` for `WH_KEYBOARD_LL`).
+pub const WM_KEYDOWN_MSG: usize = 0x0100;
+/// Win32 `WM_SYSKEYDOWN` (`wParam` for `WH_KEYBOARD_LL`, e.g. Alt-modified keys).
+pub const WM_SYSKEYDOWN_MSG: usize = 0x0104;
+/// Win32 `WM_MOUSEMOVE` (`wParam` for `WH_MOUSE_LL`).
+pub const WM_MOUSEMOVE_MSG: usize = 0x0200;
+/// Win32 mouse button release messages ignored so releasing a launch click cannot false-latch.
+pub const WM_LBUTTONUP_MSG: usize = 0x0202;
+pub const WM_RBUTTONUP_MSG: usize = 0x0205;
+pub const WM_MBUTTONUP_MSG: usize = 0x0208;
+pub const WM_XBUTTONUP_MSG: usize = 0x020C;
+
+/// Returns `true` only for key-press messages (`WM_KEYDOWN` / `WM_SYSKEYDOWN`).
+/// Key-up messages (`WM_KEYUP` / `WM_SYSKEYUP`) are ignored so releasing the launching
+/// Enter key immediately after `WH_KEYBOARD_LL` attaches does not spuriously abort a
+/// countdown or latch human takeover.
+pub fn is_keyboard_press_message(wparam: usize) -> bool {
+    matches!(wparam, WM_KEYDOWN_MSG | WM_SYSKEYDOWN_MSG)
+}
+
+/// Returns `true` for mouse motion (`WM_MOUSEMOVE`).
+pub fn is_mouse_move_message(wparam: usize) -> bool {
+    wparam == WM_MOUSEMOVE_MSG
+}
+
+/// Returns `true` for mouse button release messages (`WM_*BUTTONUP`).
+pub fn is_mouse_release_message(wparam: usize) -> bool {
+    matches!(
+        wparam,
+        WM_LBUTTONUP_MSG | WM_RBUTTONUP_MSG | WM_MBUTTONUP_MSG | WM_XBUTTONUP_MSG
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HookEventVerdict {
     /// Event carries Maelstrom's own `dwExtraInfo` tag; ignore.
@@ -49,7 +82,15 @@ impl HumanInputHookFilter {
 /// Shared atomic flags updated by the low-level Win32 hook thread.
 #[derive(Debug, Default)]
 pub struct LlHookSharedState {
+    /// Any non-exempt human input (mouse motion, mouse click, or key press).
     pub human_takeover: AtomicBool,
+    /// Non-exempt mouse motion (`WM_MOUSEMOVE`); consumed per tick in `NORMAL` mode so
+    /// `DispatchSupervisor` pauses and auto-resumes after sustained quiet (`AGENTS.md`).
+    pub mouse_activity: AtomicBool,
+    /// Non-exempt keyboard press or mouse button/wheel input; treated as explicit takeover
+    /// that never auto-resumes.
+    pub explicit_takeover: AtomicBool,
+    /// Untagged Escape key press; terminal hard-stop latch in all modes.
     pub hard_stop: AtomicBool,
     pub exempt_tag: AtomicUsize,
     /// True only while installed hooks feed this state; clear latches mean nothing otherwise.
@@ -60,6 +101,8 @@ impl LlHookSharedState {
     pub fn new(exempt_tag: usize) -> Arc<Self> {
         Arc::new(Self {
             human_takeover: AtomicBool::new(false),
+            mouse_activity: AtomicBool::new(false),
+            explicit_takeover: AtomicBool::new(false),
             hard_stop: AtomicBool::new(false),
             exempt_tag: AtomicUsize::new(exempt_tag),
             attached: AtomicBool::new(false),
@@ -70,19 +113,59 @@ impl LlHookSharedState {
         let filter = HumanInputHookFilter::new(self.exempt_tag.load(Ordering::Acquire));
         match filter.classify_keyboard(vk, extra_info) {
             HookEventVerdict::ExemptSelfInjected => {}
-            HookEventVerdict::HumanTakeover => self.human_takeover.store(true, Ordering::Release),
+            HookEventVerdict::HumanTakeover => {
+                self.explicit_takeover.store(true, Ordering::Release);
+                self.human_takeover.store(true, Ordering::Release);
+            }
             HookEventVerdict::HardStopEscape => {
+                self.explicit_takeover.store(true, Ordering::Release);
                 self.human_takeover.store(true, Ordering::Release);
                 self.hard_stop.store(true, Ordering::Release);
             }
         }
     }
 
+    /// Processes a raw `WH_KEYBOARD_LL` message (`wparam`, `vkCode`, `dwExtraInfo`),
+    /// ignoring key-up releases so the launching Enter key-up cannot spuriously trigger takeover.
+    pub fn record_keyboard_message(&self, wparam: usize, vk: u32, extra_info: usize) {
+        if is_keyboard_press_message(wparam) {
+            self.record_keyboard(vk, extra_info);
+        }
+    }
+
+    /// Records non-exempt mouse motion (sets both `mouse_activity` and `human_takeover`).
     pub fn record_mouse(&self, extra_info: usize) {
         let filter = HumanInputHookFilter::new(self.exempt_tag.load(Ordering::Acquire));
         if filter.classify_mouse(extra_info) == HookEventVerdict::HumanTakeover {
+            self.mouse_activity.store(true, Ordering::Release);
             self.human_takeover.store(true, Ordering::Release);
         }
+    }
+
+    /// Processes a raw `WH_MOUSE_LL` message (`wparam`, `dwExtraInfo`).
+    /// Mouse motion sets `mouse_activity` + `human_takeover`; button clicks / wheel set
+    /// `explicit_takeover` + `human_takeover`; button releases (`WM_*BUTTONUP`) are ignored.
+    pub fn record_mouse_message(&self, wparam: usize, extra_info: usize) {
+        if is_mouse_release_message(wparam) {
+            return;
+        }
+        if is_mouse_move_message(wparam) {
+            self.record_mouse(extra_info);
+            return;
+        }
+        let filter = HumanInputHookFilter::new(self.exempt_tag.load(Ordering::Acquire));
+        if filter.classify_mouse(extra_info) == HookEventVerdict::HumanTakeover {
+            self.explicit_takeover.store(true, Ordering::Release);
+            self.human_takeover.store(true, Ordering::Release);
+        }
+    }
+
+    /// Explicitly clears all takeover and hard-stop latches (used only by explicit operator reset).
+    pub fn reset_all(&self) {
+        self.human_takeover.store(false, Ordering::Release);
+        self.mouse_activity.store(false, Ordering::Release);
+        self.explicit_takeover.store(false, Ordering::Release);
+        self.hard_stop.store(false, Ordering::Release);
     }
 }
 
@@ -123,7 +206,7 @@ impl LlHookThreadGuard {
                 let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
                 if let Ok(guard) = GLOBAL_LL_HOOK_STATE.lock() {
                     if let Some(ref st) = *guard {
-                        st.record_keyboard(kb.vkCode, kb.dwExtraInfo);
+                        st.record_keyboard_message(wparam.0, kb.vkCode, kb.dwExtraInfo);
                     }
                 }
             }
@@ -137,7 +220,7 @@ impl LlHookThreadGuard {
                 let ms = &*(lparam.0 as *const MSLLHOOKSTRUCT);
                 if let Ok(guard) = GLOBAL_LL_HOOK_STATE.lock() {
                     if let Some(ref st) = *guard {
-                        st.record_mouse(ms.dwExtraInfo);
+                        st.record_mouse_message(wparam.0, ms.dwExtraInfo);
                     }
                 }
             }
@@ -234,13 +317,62 @@ mod tests {
         assert!(!state.human_takeover.load(Ordering::Acquire));
         assert!(!state.hard_stop.load(Ordering::Acquire));
 
-        // Untagged human mouse move triggers takeover (not hard stop).
+        // Untagged human mouse move triggers takeover + mouse_activity (not explicit/hard stop).
         state.record_mouse(0);
         assert!(state.human_takeover.load(Ordering::Acquire));
+        assert!(state.mouse_activity.load(Ordering::Acquire));
+        assert!(!state.explicit_takeover.load(Ordering::Acquire));
         assert!(!state.hard_stop.load(Ordering::Acquire));
 
-        // Untagged Escape triggers hard stop.
+        // Untagged Escape triggers hard stop + explicit takeover.
         state.record_keyboard(VK_ESCAPE, 0);
+        assert!(state.explicit_takeover.load(Ordering::Acquire));
         assert!(state.hard_stop.load(Ordering::Acquire));
+
+        state.reset_all();
+        assert!(!state.human_takeover.load(Ordering::Acquire));
+        assert!(!state.mouse_activity.load(Ordering::Acquire));
+        assert!(!state.explicit_takeover.load(Ordering::Acquire));
+        assert!(!state.hard_stop.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn ll_hook_ignores_key_and_button_releases_and_separates_mouse_move_from_clicks() {
+        const WM_KEYUP: usize = 0x0101;
+        const WM_SYSKEYUP: usize = 0x0105;
+        const WM_LBUTTONDOWN: usize = 0x0201;
+        const VK_RETURN: u32 = 0x0D;
+
+        let state = LlHookSharedState::new(0x4D41_454C);
+
+        // Releasing the launching Enter key or mouse button must not false-latch.
+        state.record_keyboard_message(WM_KEYUP, VK_RETURN, 0);
+        state.record_keyboard_message(WM_SYSKEYUP, VK_ESCAPE, 0);
+        state.record_mouse_message(WM_LBUTTONUP_MSG, 0);
+        state.record_mouse_message(WM_RBUTTONUP_MSG, 0);
+        assert!(!state.human_takeover.load(Ordering::Acquire));
+        assert!(!state.mouse_activity.load(Ordering::Acquire));
+        assert!(!state.explicit_takeover.load(Ordering::Acquire));
+        assert!(!state.hard_stop.load(Ordering::Acquire));
+
+        // Mouse motion sets mouse_activity + human_takeover only.
+        state.record_mouse_message(WM_MOUSEMOVE_MSG, 0);
+        assert!(state.mouse_activity.load(Ordering::Acquire));
+        assert!(state.human_takeover.load(Ordering::Acquire));
+        assert!(!state.explicit_takeover.load(Ordering::Acquire));
+        assert!(!state.hard_stop.load(Ordering::Acquire));
+
+        // Mouse click sets explicit_takeover + human_takeover.
+        state.reset_all();
+        state.record_mouse_message(WM_LBUTTONDOWN, 0);
+        assert!(!state.mouse_activity.load(Ordering::Acquire));
+        assert!(state.explicit_takeover.load(Ordering::Acquire));
+        assert!(state.human_takeover.load(Ordering::Acquire));
+
+        // Physical WM_KEYDOWN Escape sets hard_stop.
+        state.reset_all();
+        state.record_keyboard_message(WM_KEYDOWN_MSG, VK_ESCAPE, 0);
+        assert!(state.hard_stop.load(Ordering::Acquire));
+        assert!(state.explicit_takeover.load(Ordering::Acquire));
     }
 }

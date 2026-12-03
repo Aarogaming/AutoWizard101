@@ -1573,17 +1573,34 @@ fn run_runner_session(
         if stop_on_hard_stop(runner, ll_hooks, now_ms) {
             break;
         }
-        if let Some(ll) = ll_hooks {
-            if ll.human_takeover.load(Ordering::Acquire) {
-                println!(
-                    "[MaelstromRunner] Low-level human takeover latched; pausing runner and releasing inputs."
-                );
-                runner.pause(now_ms);
-                break;
+        let ll_mouse_moved = match (ll_hooks, runner.engine().supervisor().mode()) {
+            (Some(ll), OperatingMode::Safe) => {
+                if ll.human_takeover.load(Ordering::Acquire) {
+                    println!(
+                        "[MaelstromRunner] Low-level human takeover latched in SAFE mode; pausing runner and releasing inputs."
+                    );
+                    runner.pause(now_ms);
+                    break;
+                }
+                false
             }
-        }
+            (Some(ll), OperatingMode::Normal) => {
+                if ll.explicit_takeover.load(Ordering::Acquire) {
+                    println!(
+                        "[MaelstromRunner] Low-level keyboard/click takeover latched; pausing runner and releasing inputs."
+                    );
+                    runner.pause(now_ms);
+                    break;
+                }
+                // AGENTS.md NORMAL mode: mouse motion pauses dispatch via DispatchSupervisor and
+                // auto-resumes after >= 3s quiet + >= 3s countdown unless sustained takeover trips
+                // FocusSupervisor::UserTakeover.
+                ll.mouse_activity.swap(false, Ordering::AcqRel)
+            }
+            (None, _) => false,
+        };
         let frame_start = std::time::Instant::now();
-        let (mouse_moved, esc_pressed) = if verbose_dry_run {
+        let (probe_mouse_moved, esc_pressed) = if verbose_dry_run {
             (false, false)
         } else {
             activity_probe.poll()
@@ -1595,6 +1612,7 @@ fn run_runner_session(
             runner.stop(now_ms);
             break;
         }
+        let mouse_moved = probe_mouse_moved || ll_mouse_moved;
         let tick_verified = derive_runner_tick_verified(runner);
         let report = runner.tick(
             now_ms,
@@ -2601,7 +2619,7 @@ mod tests {
         use maelstrom_w101::combat_turn_evaluator::{CombatTurnEvaluator, MagicSchool};
         use std::sync::Arc;
 
-        let build_runner = || {
+        let build_runner = |mode: OperatingMode| {
             let tracker = Arc::new(MockWindowTracker::new());
             tracker.register_window("WizardGraphicalClient", 0x9300, (0, 0, 1280, 720));
             tracker.set_foreground(Some(0x9300));
@@ -2619,7 +2637,7 @@ mod tests {
                 AutonomousEngineConfig::default(),
                 CombatTurnEvaluator::new(MagicSchool::Fire, 1.0),
                 NormalizedInteractionScaler::new(InteractionViewport::new(1280, 720)),
-                OperatingMode::Normal,
+                mode,
                 42,
             );
             runner.attach().expect("attach");
@@ -2628,7 +2646,7 @@ mod tests {
         };
 
         // 1. LL Escape hard-stop stops before tick 1 and latches Stopped.
-        let mut r_stop = build_runner();
+        let mut r_stop = build_runner(OperatingMode::Normal);
         let ll_stop = LlHookSharedState::new(super::RUNNER_LL_EXEMPT_TAG);
         ll_stop.record_keyboard(VK_ESCAPE, 0);
         super::run_runner_session(&mut r_stop, false, false, 5, 10, true, Some(&ll_stop))
@@ -2638,7 +2656,7 @@ mod tests {
         assert!(r_stop.actuator().is_clean());
 
         // The same check guards the REPL, where typing sets only the takeover latch.
-        let mut r_repl = build_runner();
+        let mut r_repl = build_runner(OperatingMode::Normal);
         let ll_repl = LlHookSharedState::new(super::RUNNER_LL_EXEMPT_TAG);
         ll_repl.record_keyboard(0x41, 0);
         assert!(!super::stop_on_hard_stop(&mut r_repl, Some(&ll_repl), 1.0));
@@ -2646,17 +2664,78 @@ mod tests {
         assert!(super::stop_on_hard_stop(&mut r_repl, Some(&ll_repl), 2.0));
         assert_eq!(r_repl.engine().supervisor().state(), DispatchState::Stopped);
 
-        // 2. LL mouse takeover pauses before tick 1 and latches ExplicitlyPaused.
-        let mut r_pause = build_runner();
-        let ll_pause = LlHookSharedState::new(super::RUNNER_LL_EXEMPT_TAG);
-        ll_pause.record_mouse(0);
-        super::run_runner_session(&mut r_pause, false, false, 5, 10, true, Some(&ll_pause))
-            .expect("takeover session");
-        assert_eq!(r_pause.cycle_count(), 0);
+        // 2. SAFE mode: LL mouse movement pauses before tick 1 and latches ExplicitlyPaused.
+        let mut r_safe = build_runner(OperatingMode::Safe);
+        let ll_safe = LlHookSharedState::new(super::RUNNER_LL_EXEMPT_TAG);
+        ll_safe.record_mouse(0);
+        super::run_runner_session(&mut r_safe, false, false, 5, 10, true, Some(&ll_safe))
+            .expect("safe mode takeover session");
+        assert_eq!(r_safe.cycle_count(), 0);
         assert_eq!(
-            r_pause.engine().supervisor().state(),
+            r_safe.engine().supervisor().state(),
             DispatchState::ExplicitlyPaused
         );
-        assert!(r_pause.actuator().is_clean());
+        assert!(r_safe.actuator().is_clean());
+
+        // 3. NORMAL mode: explicit keyboard/click takeover pauses before tick 1 (never auto-resumes).
+        let mut r_key = build_runner(OperatingMode::Normal);
+        let ll_key = LlHookSharedState::new(super::RUNNER_LL_EXEMPT_TAG);
+        ll_key.record_keyboard(0x57, 0);
+        super::run_runner_session(&mut r_key, false, false, 5, 10, true, Some(&ll_key))
+            .expect("normal keyboard takeover session");
+        assert_eq!(r_key.cycle_count(), 0);
+        assert_eq!(
+            r_key.engine().supervisor().state(),
+            DispatchState::ExplicitlyPaused
+        );
+        assert!(r_key.actuator().is_clean());
+
+        // 4. NORMAL mode: LL mouse motion pauses dispatch (ImplicitlyPaused) and auto-resumes
+        // after >= 3s sustained quiet + >= 3s countdown (AGENTS.md).
+        let mut r_norm_pause = build_runner(OperatingMode::Normal);
+        let ll_norm_pause = LlHookSharedState::new(super::RUNNER_LL_EXEMPT_TAG);
+        ll_norm_pause.record_mouse(0);
+        // 1 tick at 100ms: consumes mouse_activity and enters ImplicitlyPaused.
+        super::run_runner_session(
+            &mut r_norm_pause,
+            false,
+            false,
+            1,
+            100,
+            true,
+            Some(&ll_norm_pause),
+        )
+        .expect("normal mouse pause tick");
+        assert_eq!(r_norm_pause.cycle_count(), 1);
+        assert_eq!(
+            r_norm_pause.engine().supervisor().state(),
+            DispatchState::ImplicitlyPaused
+        );
+        assert!(!ll_norm_pause
+            .mouse_activity
+            .load(std::sync::atomic::Ordering::Acquire));
+        assert!(r_norm_pause.actuator().is_clean());
+
+        // Run a fresh NORMAL session spanning 7.0s (7 ticks x 1000ms) with mouse motion before tick 1:
+        // tick 1 (1000ms) pauses, ticks 2..4 satisfy >=3s quiet, ticks 5..7 finish >=3s countdown -> Running.
+        let mut r_norm_resume = build_runner(OperatingMode::Normal);
+        let ll_norm_resume = LlHookSharedState::new(super::RUNNER_LL_EXEMPT_TAG);
+        ll_norm_resume.record_mouse(0);
+        super::run_runner_session(
+            &mut r_norm_resume,
+            false,
+            false,
+            8,
+            1_000,
+            true,
+            Some(&ll_norm_resume),
+        )
+        .expect("normal mouse resume session");
+        assert_eq!(r_norm_resume.cycle_count(), 8);
+        assert_eq!(
+            r_norm_resume.engine().supervisor().state(),
+            DispatchState::Running
+        );
+        assert!(r_norm_resume.actuator().is_clean());
     }
 }

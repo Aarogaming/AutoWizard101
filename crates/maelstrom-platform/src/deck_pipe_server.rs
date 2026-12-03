@@ -2209,11 +2209,7 @@ impl RustJobDeckHost {
                     return serde_json::json!({ "ok": false, "error": "stopped-latch-active" })
                         .to_string();
                 }
-                use std::sync::atomic::Ordering;
-                self.ll_hook_state
-                    .human_takeover
-                    .store(false, Ordering::Release);
-                self.ll_hook_state.hard_stop.store(false, Ordering::Release);
+                self.ll_hook_state.reset_all();
                 serde_json::json!({ "ok": true, "reset": true }).to_string()
             }
             "capture-open" => {
