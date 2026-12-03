@@ -8368,7 +8368,8 @@
       "task_id": "CORE-W101-FETCH-QUEST-PROP-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "local-agent",
-      "state": "active",
+      "state": "released",
+      "release_note": "Proposal committed at a855312f with Local-Gate passed (board, claims, response, encoding). python tools/check_project_board.py --allow-missing-local --strict-claims exit 0; check_response_format.py --strict 2 marked/0 warnings; check_text_encoding.py --quiet 0 violations; all 19 backticked draft paths verified to exist. No build, dependency, live, capture, input, install or game action. Full text: docs/coordination/drafts/PROP-W101-FETCH-QUEST-LOOP-01.md; short register entry appended to docs/coordination/PROPOSED_CHANGES.md as a shared record.",
       "owned_paths": [
         "docs/coordination/drafts/PROP-W101-FETCH-QUEST-LOOP-01.md"
       ],
