@@ -80,6 +80,8 @@ OPTIONS:
                                Execute self-contained AttachPacket onboarding chain with cleanup verification.
     --qualify-pack [--slug <ID|all>] [--live-observe --hwnd <H>] [--process <NAME>] [--games-dir <DIR>] [--data-dir <DIR>] [--out <DIR>]
                                Observe-mode qualification receipt per workspace (offline by default; --live-observe needs --hwnd).
+    --replay-recording --manifest <PATH> --recording-dir <DIR> [--mode pixels_only|ui_tree_only|telemetry_only|fused_all] [--ablate-all] [--decision-time-ms <MS>] [--data-dir <DIR>] [--out <PATH>]
+                               Verify hash-pinned PROP-RECORDING-ENV-01 manifest, publish synchronized replay ticks (may_dispatch=false), and emit receipt.
     --mpck <inspect|verify|diff|replay|admit|pack|convert-si> ...
                                Report-first Maelstrom Pack Cartridge (.mpck) inspector, verifier, compiler & .si v3 converter.
     --scorecard <REPORT_JSON> [--baseline <BASELINE_JSON>]
@@ -439,6 +441,57 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             serde_json::to_string_pretty(&summary).unwrap_or_else(|_| summary.to_string())
         );
         if !all_ok {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    if args.iter().any(|a| a == "--replay-recording") {
+        let get_flag = |flag: &str| -> Option<String> {
+            args.iter()
+                .position(|a| a == flag)
+                .and_then(|i| args.get(i + 1))
+                .cloned()
+        };
+        let Some(manifest_str) = get_flag("--manifest") else {
+            eprintln!("ERROR: --replay-recording requires --manifest <PATH>");
+            std::process::exit(2);
+        };
+        let Some(recording_dir_str) = get_flag("--recording-dir") else {
+            eprintln!("ERROR: --replay-recording requires --recording-dir <DIR>");
+            std::process::exit(2);
+        };
+        let mode = get_flag("--mode").unwrap_or_else(|| "fused_all".to_string());
+        let ablate_all = args.iter().any(|a| a == "--ablate-all");
+        let decision_time_ms = match get_flag("--decision-time-ms") {
+            Some(s) => match s.parse::<u64>() {
+                Ok(t) => Some(t),
+                Err(_) => {
+                    eprintln!("ERROR: --decision-time-ms must be an unsigned integer");
+                    std::process::exit(2);
+                }
+            },
+            None => None,
+        };
+        let data_dir = get_flag("--data-dir")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("maelstrom-replay-recording-session"));
+        let out_path = get_flag("--out").map(std::path::PathBuf::from);
+
+        let receipt = run_replay_recording_harness(
+            Path::new(&manifest_str),
+            Path::new(&recording_dir_str),
+            &data_dir,
+            &mode,
+            ablate_all,
+            decision_time_ms,
+            out_path.as_deref(),
+        )?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&receipt).unwrap_or_else(|_| receipt.to_string())
+        );
+        if !receipt.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
             std::process::exit(1);
         }
         return Ok(());
@@ -1365,6 +1418,174 @@ fn run_interactive_repl(
     Ok(())
 }
 
+/// Runs the fail-closed `PROP-RECORDING-ENV-01` recorded encounter replay harness through
+/// `RustJobDeckHost` (`recording-env-import` -> `recording-env-publish` -> `cleanup-verify`).
+/// Verifies asset path safety, real disk SHA-256 digests, `may_dispatch == false` lock on every
+/// published frame, single-provider ablation matrix when `ablate_all` is set, and zero held leases.
+fn run_replay_recording_harness(
+    manifest_path: &Path,
+    recording_dir: &Path,
+    data_dir: &Path,
+    mode: &str,
+    ablate_all: bool,
+    decision_time_ms: Option<u64>,
+    out_path: Option<&Path>,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    use maelstrom_core::recording_env::RecordingManifest;
+    use std::path::Component;
+
+    let raw_manifest = match std::fs::read_to_string(manifest_path) {
+        Ok(s) => s,
+        Err(e) => {
+            return Ok(serde_json::json!({
+                "ok": false,
+                "error": format!("read manifest '{}': {e}", manifest_path.display()),
+            }));
+        }
+    };
+    let manifest: RecordingManifest = match serde_json::from_str(&raw_manifest) {
+        Ok(m) => m,
+        Err(e) => {
+            return Ok(serde_json::json!({
+                "ok": false,
+                "error": format!("parse manifest '{}': {e}", manifest_path.display()),
+            }));
+        }
+    };
+    if manifest.frames.is_empty() {
+        return Ok(serde_json::json!({
+            "ok": false,
+            "error": "manifest contains zero frames",
+        }));
+    }
+    for asset in &manifest.assets {
+        let rel = Path::new(&asset.relative_path);
+        if rel.is_absolute()
+            || rel
+                .components()
+                .any(|c| matches!(c, Component::ParentDir | Component::Prefix(_)))
+        {
+            return Ok(serde_json::json!({
+                "ok": false,
+                "error": format!("unsafe asset relative_path '{}'", asset.relative_path),
+            }));
+        }
+    }
+
+    let _ = std::fs::create_dir_all(data_dir);
+    let mut host =
+        maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(data_dir, None, None, 0)?;
+
+    let import_req = serde_json::json!({
+        "command": "recording-env-import",
+        "manifest_path": manifest_path.to_string_lossy(),
+        "recording_dir": recording_dir.to_string_lossy(),
+    });
+    let import_raw = host.handle_command(&import_req.to_string(), 1);
+    let import_val: serde_json::Value =
+        serde_json::from_str(&import_raw).unwrap_or_else(|_| serde_json::json!({ "ok": false }));
+    let import_ok = import_val
+        .get("ok")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+        && import_val
+            .get("physical_dispatch_allowed")
+            .and_then(|v| v.as_bool())
+            == Some(false);
+    if !import_ok {
+        return Ok(serde_json::json!({
+            "ok": false,
+            "stage": "recording-env-import",
+            "import": import_val,
+        }));
+    }
+
+    let target_times: Vec<u64> = match decision_time_ms {
+        Some(t) => vec![t],
+        None => manifest
+            .frames
+            .iter()
+            .map(|f| f.clock.virtual_time_ms)
+            .collect(),
+    };
+    let modes: Vec<&str> = if ablate_all {
+        vec!["pixels_only", "ui_tree_only", "telemetry_only", "fused_all"]
+    } else {
+        vec![mode]
+    };
+
+    let mut ablation_results = Vec::new();
+    let mut dispatch_guard_intact = true;
+    let mut primary_mode_complete = false;
+    let mut tick_seq = 2u64;
+
+    for m in &modes {
+        let mut ticks = Vec::new();
+        let mut resolved = 0usize;
+        for &t in &target_times {
+            let pub_req = serde_json::json!({
+                "command": "recording-env-publish",
+                "decision_time_ms": t,
+                "mode": m,
+            });
+            let pub_raw = host.handle_command(&pub_req.to_string(), tick_seq);
+            tick_seq = tick_seq.saturating_add(1);
+            let pub_val: serde_json::Value = serde_json::from_str(&pub_raw)
+                .unwrap_or_else(|_| serde_json::json!({ "ok": false }));
+            let tick_ok = pub_val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+            if tick_ok {
+                resolved += 1;
+                if pub_val.get("may_dispatch").and_then(|v| v.as_bool()) != Some(false) {
+                    dispatch_guard_intact = false;
+                }
+            }
+            ticks.push(pub_val);
+        }
+        let mode_complete = resolved == target_times.len() && !target_times.is_empty();
+        if (!ablate_all && *m == mode) || (ablate_all && *m == "fused_all") {
+            primary_mode_complete = mode_complete;
+        }
+        ablation_results.push(serde_json::json!({
+            "mode": m,
+            "resolved_frames": resolved,
+            "total_frames": target_times.len(),
+            "complete": mode_complete,
+            "ticks": ticks,
+        }));
+    }
+
+    let cleanup_raw = host.handle_command(r#"{"command":"cleanup-verify"}"#, tick_seq);
+    let cleanup_val: serde_json::Value =
+        serde_json::from_str(&cleanup_raw).unwrap_or_else(|_| serde_json::json!({ "ok": false }));
+    let cleanup_ok = cleanup_val
+        .get("ok")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+        && cleanup_val.get("lease_held").and_then(|v| v.as_bool()) == Some(false);
+
+    let overall_ok = import_ok && primary_mode_complete && dispatch_guard_intact && cleanup_ok;
+    let receipt = serde_json::json!({
+        "ok": overall_ok,
+        "session_id": manifest.session_id,
+        "game_id": manifest.game_id,
+        "ablate_all": ablate_all,
+        "dispatch_guard_intact": dispatch_guard_intact,
+        "import": import_val,
+        "modes": ablation_results,
+        "cleanup": cleanup_val,
+    });
+    if let Some(out) = out_path {
+        if let Some(parent) = out.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(
+            out,
+            serde_json::to_string_pretty(&receipt).unwrap_or_else(|_| receipt.to_string()),
+        )?;
+    }
+    Ok(receipt)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1401,5 +1622,137 @@ mod tests {
             maelstrom_core::replay_scorecard::ReplayGateStatus::Pass
         );
         assert!(res.observed_cases >= 20);
+    }
+
+    #[test]
+    fn replay_recording_harness_verifies_hashes_publishes_and_runs_ablation_matrix() {
+        use maelstrom_core::recording_env::{
+            ClockAlignment, NeutralRecordedObservation, ObservationBinding, RecordedAssetKind,
+            RecordedAssetRef, RecordedFrameRecord, RecordingManifest, ReplayModalityMask,
+            ReplayNamespace, ViewportMetadata,
+        };
+        use std::collections::BTreeMap;
+
+        let dir =
+            std::env::temp_dir().join(format!("maelstrom-runner-rec-pos-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+
+        let asset_bytes = br#"{"duel":"runner-test","round":1}"#;
+        std::fs::write(dir.join("tel0.json"), asset_bytes).expect("write asset");
+        let digest = maelstrom_core::virtual_patch::sha256_hex(asset_bytes);
+
+        let ns = ReplayNamespace::new("runner-rec-01").expect("ns");
+        let binding = ObservationBinding {
+            target_session_id: "runner-rec-01".to_string(),
+            target_window_id: "hwnd-11".to_string(),
+            encounter_id: "enc-11".to_string(),
+            actor_id: "wiz-1".to_string(),
+            round: Some(1),
+            revision: 1,
+            card_instance_id: None,
+        };
+        let clock = ClockAlignment {
+            source_clock_ms: 1000,
+            virtual_time_ms: 1000,
+            uncertainty_ms: 1,
+            gap_ms: 0,
+        };
+        let obs = NeutralRecordedObservation {
+            replay_namespace: ns,
+            binding: binding.clone(),
+            clock,
+            modalities: ReplayModalityMask {
+                pixels: false,
+                ui_tree: false,
+                telemetry: true,
+            },
+            in_combat: Some(true),
+            entities: Vec::new(),
+            party_vitals: Vec::new(),
+            ordered_interrupts: Vec::new(),
+            mitigation_expiries: Vec::new(),
+            legal_action_candidates: Vec::new(),
+            ui_tree_nodes: Vec::new(),
+            events: Vec::new(),
+            field_provenance: BTreeMap::new(),
+            raw_unknown_fields: BTreeMap::new(),
+        };
+        let manifest = RecordingManifest {
+            schema_version: 1,
+            session_id: "runner-rec-01".to_string(),
+            target_window_id: "hwnd-11".to_string(),
+            game_id: "wizard101".to_string(),
+            viewport: ViewportMetadata {
+                width: 1280,
+                height: 720,
+                dpi: 96,
+                build_id: "w101-runner".to_string(),
+                schema_version: 1,
+            },
+            assets: vec![RecordedAssetRef {
+                asset_id: "tel0".to_string(),
+                relative_path: "tel0.json".to_string(),
+                sha256: digest,
+                kind: RecordedAssetKind::TelemetrySnapshot,
+                byte_len: asset_bytes.len() as u64,
+            }],
+            frames: vec![RecordedFrameRecord {
+                frame_id: "f0".to_string(),
+                clock,
+                binding,
+                asset_ids: vec!["tel0".to_string()],
+                pixel_observation: None,
+                ui_tree_observation: None,
+                telemetry_observation: Some(obs),
+                raw_unknown_fields: BTreeMap::new(),
+                scorer_truth: None,
+            }],
+        };
+        let manifest_path = dir.join("manifest.json");
+        std::fs::write(
+            &manifest_path,
+            serde_json::to_string_pretty(&manifest).expect("json"),
+        )
+        .expect("write manifest");
+        let receipt_path = dir.join("receipt.json");
+
+        let receipt = run_replay_recording_harness(
+            &manifest_path,
+            &dir,
+            &dir.join("host-data"),
+            "fused_all",
+            true,
+            None,
+            Some(&receipt_path),
+        )
+        .expect("harness");
+        assert_eq!(receipt["ok"], true, "{receipt}");
+        assert_eq!(receipt["dispatch_guard_intact"], true);
+        assert!(receipt_path.is_file());
+        let modes = receipt["modes"].as_array().expect("modes array");
+        assert_eq!(modes.len(), 4);
+        assert_eq!(modes[0]["mode"], "pixels_only");
+        assert_eq!(modes[0]["resolved_frames"], 0);
+        assert_eq!(modes[2]["mode"], "telemetry_only");
+        assert_eq!(modes[2]["resolved_frames"], 1);
+        assert_eq!(modes[3]["mode"], "fused_all");
+        assert_eq!(modes[3]["resolved_frames"], 1);
+
+        // Negative: tamper asset on disk -> fails closed.
+        std::fs::write(dir.join("tel0.json"), b"corrupted").expect("corrupt");
+        let bad = run_replay_recording_harness(
+            &manifest_path,
+            &dir,
+            &dir.join("host-data-bad"),
+            "fused_all",
+            false,
+            None,
+            None,
+        )
+        .expect("bad harness");
+        assert_eq!(bad["ok"], false, "{bad}");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
