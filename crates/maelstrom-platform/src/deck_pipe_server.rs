@@ -1175,6 +1175,9 @@ impl RustJobDeckHost {
                     "w101-scoped-hook-dryrun",
                     "w101-fishing-step",
                     "w101-gardening-status",
+                    "w101-parse-quest-intent",
+                    "w101-fetch-quest-plan-step",
+                    "w101-detect-quest-arrow",
                     "leaf-execute-sequence",
                     "autofill-skeleton",
                     "onboard-start",
@@ -2664,6 +2667,187 @@ impl RustJobDeckHost {
                 #[cfg(not(feature = "w101-builtin"))]
                 {
                     serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled; use mpck-invoke-wasm" }).to_string()
+                }
+            }
+            "w101-parse-quest-intent" => {
+                #[cfg(feature = "w101-builtin")]
+                {
+                    let objective = parsed
+                        .get("objective_text")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let intent = maelstrom_w101::quest_intent::W101QuestIntent::parse(objective);
+                    let anchor = intent
+                        .target
+                        .as_deref()
+                        .and_then(maelstrom_w101::quest_domain::find_spatial_anchor)
+                        .map(|a| {
+                            serde_json::json!({
+                                "name": a.name,
+                                "zone": a.zone,
+                                "xyz": [a.x, a.y, a.z],
+                                "is_npc": a.is_npc,
+                            })
+                        });
+                    serde_json::json!({
+                        "ok": intent.is_recognized(),
+                        "intent": intent,
+                        "execution_key": intent.execution_key(),
+                        "execution_needs": intent.execution_needs(),
+                        "arrival_only": intent.arrival_only(),
+                        "resolved_anchor": anchor,
+                    })
+                    .to_string()
+                }
+                #[cfg(not(feature = "w101-builtin"))]
+                {
+                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled; use mpck-invoke-wasm" }).to_string()
+                }
+            }
+            "w101-fetch-quest-plan-step" => {
+                #[cfg(feature = "w101-builtin")]
+                {
+                    use maelstrom_w101::fetch_quest_planner::{
+                        FetchQuestObservation, FetchQuestPlanner, FetchQuestPlannerConfig,
+                        FetchQuestStepDecision,
+                    };
+
+                    let cfg_res: Result<FetchQuestPlannerConfig, _> = parsed
+                        .get("config")
+                        .ok_or_else(|| "config required".to_string())
+                        .and_then(|v| {
+                            serde_json::from_value(v.clone()).map_err(|e| format!("config: {e}"))
+                        });
+                    let obs_res: Result<FetchQuestObservation, _> = parsed
+                        .get("observation")
+                        .ok_or_else(|| "observation required".to_string())
+                        .and_then(|v| {
+                            serde_json::from_value(v.clone())
+                                .map_err(|e| format!("observation: {e}"))
+                        });
+                    match (cfg_res, obs_res) {
+                        (Ok(cfg), Ok(obs)) => {
+                            let mut planner = FetchQuestPlanner::new(cfg);
+                            let decision = planner.step(&obs);
+                            let ok = !matches!(decision, FetchQuestStepDecision::Halted(_));
+                            serde_json::json!({
+                                "ok": ok,
+                                "phase": planner.phase(),
+                                "decision": decision,
+                                "physical_input_dispatched": false,
+                            })
+                            .to_string()
+                        }
+                        (Err(e), _) | (_, Err(e)) => {
+                            serde_json::json!({ "ok": false, "error": e }).to_string()
+                        }
+                    }
+                }
+                #[cfg(not(feature = "w101-builtin"))]
+                {
+                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled; use mpck-invoke-wasm" }).to_string()
+                }
+            }
+            "w101-detect-quest-arrow" => {
+                use maelstrom_reflex::quest_arrow_detector::{
+                    detect_quest_arrow_candidate, validate_arrow_freshness, ArrowFreshnessVerdict,
+                    QuestArrowDetection, DEFAULT_MAX_ARROW_STALENESS_MS,
+                };
+
+                const MAX_RAW_BGRA_BYTES: u64 = 64 * 1024 * 1024;
+                let width = parsed.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let height = parsed.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let observed_ms = parsed
+                    .get("observed_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(now_ms);
+                let bgra_res: Result<Vec<u8>, String> = if let Some(path_str) =
+                    parsed.get("bgra_path").and_then(|v| v.as_str())
+                {
+                    let p = Path::new(path_str);
+                    std::fs::metadata(p)
+                        .map_err(|e| format!("stat bgra_path '{}': {e}", p.display()))
+                        .and_then(|meta| {
+                            if meta.len() > MAX_RAW_BGRA_BYTES {
+                                Err(format!("bgra_path exceeds {} byte cap", MAX_RAW_BGRA_BYTES))
+                            } else {
+                                std::fs::read(p)
+                                    .map_err(|e| format!("read bgra_path '{}': {e}", p.display()))
+                            }
+                        })
+                } else if let Some(arr) = parsed.get("bgra").and_then(|v| v.as_array()) {
+                    Ok(arr
+                        .iter()
+                        .filter_map(|x| x.as_u64().map(|b| b as u8))
+                        .collect())
+                } else {
+                    Err("bgra or bgra_path required".to_string())
+                };
+
+                match bgra_res {
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    Ok(bgra) => {
+                        match detect_quest_arrow_candidate(&bgra, width, height, observed_ms) {
+                            QuestArrowDetection::Candidate(cand) => {
+                                let freshness = parsed
+                                    .get("states_observed_ms")
+                                    .and_then(|v| v.as_u64())
+                                    .map(|states_ms| {
+                                        let max_age = parsed
+                                            .get("max_staleness_ms")
+                                            .and_then(|v| v.as_u64())
+                                            .unwrap_or(DEFAULT_MAX_ARROW_STALENESS_MS);
+                                        validate_arrow_freshness(&cand, states_ms, max_age)
+                                    });
+                                let is_fresh = freshness
+                                    .as_ref()
+                                    .map(|f| matches!(f, ArrowFreshnessVerdict::Fresh { .. }))
+                                    .unwrap_or(true);
+                                let freshness_json = freshness.map(|f| match f {
+                                    ArrowFreshnessVerdict::Fresh {
+                                        screen_radians,
+                                        age_ms,
+                                    } => serde_json::json!({
+                                        "status": "fresh",
+                                        "screen_radians": screen_radians,
+                                        "age_ms": age_ms,
+                                    }),
+                                    ArrowFreshnessVerdict::UnknownStale { reason } => {
+                                        serde_json::json!({
+                                            "status": "unknown_stale",
+                                            "reason": reason,
+                                        })
+                                    }
+                                });
+                                serde_json::json!({
+                                    "ok": is_fresh,
+                                    "detected": true,
+                                    "is_world_bearing": cand.is_world_bearing,
+                                    "observed_ms": cand.observed_ms,
+                                    "screen_radians": cand.screen_radians,
+                                    "area_fraction": cand.area_fraction,
+                                    "bounding_box": {
+                                        "x": cand.bounding_box.x,
+                                        "y": cand.bounding_box.y,
+                                        "width": cand.bounding_box.width,
+                                        "height": cand.bounding_box.height,
+                                    },
+                                    "freshness": freshness_json,
+                                })
+                                .to_string()
+                            }
+                            QuestArrowDetection::Rejected {
+                                reason,
+                                contours_inspected,
+                            } => serde_json::json!({
+                                "ok": false,
+                                "detected": false,
+                                "reason": format!("{reason:?}"),
+                                "contours_inspected": contours_inspected,
+                            })
+                            .to_string(),
+                        }
+                    }
                 }
             }
             "w101-decode-registry-identity" => {
@@ -7112,5 +7296,132 @@ mod tests {
         ))
         .expect("sum restored");
         assert_eq!(sum_restored["tables_loaded"], 7, "{sum_restored}");
+    }
+
+    #[test]
+    fn w101_detect_quest_arrow_pipe_command_handles_file_input_and_fail_closed_negatives() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut host = RustJobDeckHost::open(tmp.path(), None, None, 6000).expect("host");
+
+        // Missing bgra / bgra_path fails closed.
+        let missing: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "w101-detect-quest-arrow", "width": 1280, "height": 720 }).to_string(),
+            6001,
+        ))
+        .expect("missing");
+        assert_eq!(missing["ok"], false);
+
+        // Blank non-yellow BGRA frame on disk -> detected: false, ok: false.
+        let raw_path = tmp.path().join("blank_1280x720.bgra");
+        std::fs::write(&raw_path, vec![20u8; 1280 * 720 * 4]).expect("write blank");
+        let blank: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "w101-detect-quest-arrow",
+                    "width": 1280,
+                    "height": 720,
+                    "bgra_path": raw_path.to_string_lossy(),
+                    "observed_ms": 6002,
+                })
+                .to_string(),
+                6002,
+            ),
+        )
+        .expect("blank");
+        assert_eq!(blank["ok"], false, "{blank}");
+        assert_eq!(blank["detected"], false, "{blank}");
+        assert_eq!(blank["reason"], "NoValidArrowContour");
+    }
+
+    #[cfg(feature = "w101-builtin")]
+    #[test]
+    fn w101_quest_intent_and_fetch_planner_pipe_commands_work_offline_without_dispatch() {
+        use maelstrom_w101::fetch_quest_planner::{
+            FetchQuestObservation, FetchQuestPermission, FetchQuestPlannerConfig,
+        };
+        use maelstrom_w101::quest_intent::VerifiedQuestAllowlist;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut host = RustJobDeckHost::open(tmp.path(), None, None, 7000).expect("host");
+
+        // 1. Parse valid objective -> resolves Merle Ambrose anchor.
+        let parsed_ok: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "w101-parse-quest-intent",
+                    "objective_text": "Talk To Merle Ambrose in The Commons",
+                })
+                .to_string(),
+                7001,
+            ),
+        )
+        .expect("parse ok");
+        assert_eq!(parsed_ok["ok"], true, "{parsed_ok}");
+        assert_eq!(parsed_ok["execution_key"], "interact");
+        assert!(parsed_ok["resolved_anchor"].is_object());
+
+        // 2. Parse unknown verb -> ok: false fail-closed.
+        let parsed_bad: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "w101-parse-quest-intent",
+                    "objective_text": "Teleport to Malistaire in Dragonspyre",
+                })
+                .to_string(),
+                7002,
+            ),
+        )
+        .expect("parse bad");
+        assert_eq!(parsed_bad["ok"], false, "{parsed_bad}");
+
+        // 3. Fetch planner step in Observe mode emits zero physical dispatch.
+        let cfg = FetchQuestPlannerConfig::observe_pinned(
+            "12fe6958",
+            59852,
+            1_888_684_710,
+            "pipe-fetch-01",
+            VerifiedQuestAllowlist::mainline_and_titles(["The Lore of Magic"]),
+        );
+        assert_eq!(cfg.permission, FetchQuestPermission::Observe);
+        let obs = FetchQuestObservation {
+            now_ms: 7_003,
+            build_hash: "12fe6958".to_string(),
+            target_pid: Some(59852),
+            target_hwnd: Some(1_888_684_710),
+            window_focused: true,
+            user_takeover_active: false,
+            loading: Some(false),
+            in_combat: Some(false),
+            health_ratio: Some(0.95),
+            mana_ratio: Some(0.90),
+            quest_title: Some("The Lore of Magic".to_string()),
+            is_mainline: Some(true),
+            objective_text: Some("Talk To Merle Ambrose in The Commons".to_string()),
+            objective_observed_ms: 6_950,
+            quest_completed: false,
+            fresh_arrow_screen_rad: None,
+            arrived_at_target: false,
+            interaction_prompt: None,
+            dialogue_open: false,
+            dialogue_text: None,
+            dialogue_is_final: false,
+            reward_screen_visible: false,
+            offered_initial_objective: None,
+        };
+        let planned: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "w101-fetch-quest-plan-step",
+                    "config": cfg,
+                    "observation": obs,
+                })
+                .to_string(),
+                7003,
+            ),
+        )
+        .expect("plan step");
+        assert_eq!(planned["ok"], true, "{planned}");
+        assert_eq!(planned["physical_input_dispatched"], false);
+        assert!(planned["decision"]["ObserveOnly"].is_object(), "{planned}");
     }
 }
