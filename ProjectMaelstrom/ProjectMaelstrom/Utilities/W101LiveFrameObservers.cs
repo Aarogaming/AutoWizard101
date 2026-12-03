@@ -808,7 +808,8 @@ internal static class W101LiveFrameObservers
         int backpackCapacity,
         bool bazaarAccessible,
         IReadOnlyList<W101InventoryUiItem> items,
-        W101HudCalibration? calib = null)
+        W101HudCalibration? calib = null,
+        bool goldObservedFromScreen = false)
     {
         var hud = calib ?? W101HudCalibration.Default;
         bool backpackOpen = MeasureColorFraction(
@@ -833,7 +834,8 @@ internal static class W101LiveFrameObservers
             MoveToBankButtonBounds: hud.BackpackMoveToBankButton,
             QuickSellButtonBounds: hud.BackpackQuickSellButton,
             BazaarSellButtonBounds: hud.BackpackBazaarSellButton,
-            GoldSinkBuyButtonBounds: hud.BackpackGoldSinkBuyButton);
+            GoldSinkBuyButtonBounds: hud.BackpackGoldSinkBuyButton,
+            GoldObservedFromScreen: goldObservedFromScreen);
 
         var corroborated = W101InventoryCleanupOperation.CorroborateLocksWithVision(rawSnapshot);
         return rawSnapshot with { Items = corroborated };

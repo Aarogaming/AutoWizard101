@@ -128,12 +128,14 @@ internal static class W101WholeGameHostAdapter
             {
                 return new W101InventoryUiSnapshot(
                     Guid.NewGuid().ToString("N"), activeTicks(), true, false,
-                    res?.GoldCurrent ?? 0, res?.GoldMax ?? 500000, res?.BackpackMax ?? 150, false, []);
+                    res?.GoldCurrent ?? 0, res?.GoldMax ?? 500000, res?.BackpackMax ?? 150, false, [],
+                    GoldObservedFromScreen: false);
             }
             var (bgra, w, h) = W101LiveFrameObservers.ExtractBgra(bmp);
             return W101LiveFrameObservers.InspectInventoryUiBgra(
                 bgra, w, h, Guid.NewGuid().ToString("N"), activeTicks(),
-                res?.GoldCurrent ?? 0, res?.GoldMax ?? 500000, res?.BackpackMax ?? 150, false, [], hudCalib);
+                res?.GoldCurrent ?? 0, res?.GoldMax ?? 500000, res?.BackpackMax ?? 150, false, [], hudCalib,
+                goldObservedFromScreen: false);
         }
 
         var slotSwitcher = switchWizardSlot ?? (async (ctx, slotIndex, ready, tok) =>

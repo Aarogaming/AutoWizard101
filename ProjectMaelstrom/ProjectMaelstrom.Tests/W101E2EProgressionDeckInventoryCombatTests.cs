@@ -575,6 +575,59 @@ public sealed class W101E2EProgressionDeckInventoryCombatTests : IDisposable
         Assert.Equal(4, sentPoints.Count); // 2 down+up pairs
     }
 
+    [Fact]
+    public async Task InventoryCleanupRefusesGoldSinkPurchaseWhenGoldCameFromStoredResourcesInsteadOfScreen()
+    {
+        bool backpackOpen = true;
+        int clicksDispatched = 0;
+        double clock = 100;
+        var buyBtn = new RectangleF(0.80f, 0.80f, 0.10f, 0.05f);
+
+        var runtime = new W101InventoryCleanupRuntime(
+            _ => true,
+            () => 1u,
+            (_, _) => true,
+            (_, _) =>
+            {
+                clock += 20;
+                return Task.FromResult(new W101InventoryUiSnapshot(
+                    "inv-stored-gold",
+                    DateTime.UtcNow.Ticks,
+                    CleanupConfirmed: true,
+                    BackpackOpen: backpackOpen,
+                    CurrentGold: 49_500,
+                    MaxGold: 50_000,
+                    BackpackCapacity: 80,
+                    BazaarAccessible: true,
+                    Items: [],
+                    GoldSinkBuyButtonBounds: buyBtn,
+                    GoldObservedFromScreen: false));
+            },
+            (_, key, ready, _) =>
+            {
+                Assert.True(ready());
+                if (key == "B") backpackOpen = !backpackOpen;
+                clock += 20;
+                return Task.FromResult(new RoutineReceipt("key-b", "inv.key", clock, true, true));
+            },
+            (_, _, _, _) =>
+            {
+                clicksDispatched++;
+                clock += 20;
+                return Task.FromResult(new RoutineReceipt("click-buy", "inv.click", clock, true, true));
+            },
+            () => clock,
+            (_, _) => Task.CompletedTask);
+
+        await using var scheduler = new OperationScheduler(_tempDir, Path.Combine(_tempDir, "locks-inv-goldsink"));
+        var job = W101InventoryCleanupOperation.Prepare(_target, enableActions: true, runtime, "Fire", 30);
+        var receipt = await scheduler.Submit(job.Request, job.Execute).Completion;
+
+        Assert.Equal(OperationState.Failed, receipt.State);
+        Assert.Equal("gold-sink-gold-not-observed-from-screen", receipt.Message);
+        Assert.Equal(0, clicksDispatched);
+    }
+
     public void Dispose()
     {
         try

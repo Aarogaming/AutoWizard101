@@ -48,7 +48,8 @@ internal sealed record W101InventoryUiSnapshot(
     RectangleF? MoveToBankButtonBounds = null,
     RectangleF? QuickSellButtonBounds = null,
     RectangleF? BazaarSellButtonBounds = null,
-    RectangleF? GoldSinkBuyButtonBounds = null);
+    RectangleF? GoldSinkBuyButtonBounds = null,
+    bool GoldObservedFromScreen = true);
 
 internal sealed record W101InventoryActionStep(
     string Kind, // "EquipUpgrade","LockItem","MoveToBank","SellAtBazaar","QuickSell","GoldSinkPurchase"
@@ -360,6 +361,12 @@ internal static class W101InventoryCleanupOperation
                 {
                     if (step.Kind == "GoldSinkPurchase")
                     {
+                        if (!ui.GoldObservedFromScreen)
+                        {
+                            state = OperationState.Failed;
+                            reason = "gold-sink-gold-not-observed-from-screen";
+                            break;
+                        }
                         if (ui.GoldSinkBuyButtonBounds is not { } buyRect)
                         {
                             state = OperationState.Failed;
@@ -375,7 +382,7 @@ internal static class W101InventoryCleanupOperation
                         }
                         await runtime.Delay(100, token).ConfigureAwait(false);
                         ui = await ReadVerifiedAsync().ConfigureAwait(false);
-                        if (ui.CurrentGold >= goldBefore)
+                        if (!ui.GoldObservedFromScreen || ui.CurrentGold >= goldBefore)
                         {
                             state = OperationState.Failed;
                             reason = "gold-sink-purchase-unverified";
