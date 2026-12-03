@@ -493,6 +493,10 @@ pub struct ResourcesDomainState {
     /// Tri-state observed vital ratios (`None` when unobserved or after HUD disappears).
     #[serde(default)]
     pub observed_vitals: ObservedResourceVitals,
+    /// Observation identity linking `observed_vitals` to the capture/adapter frame that produced
+    /// or cleared them (`None` when vitals were published without frame provenance).
+    #[serde(default)]
+    pub observation_identity: Option<ObservationIdentity>,
     pub energy_current: u32,
     pub energy_max: u32,
     pub potions: u32,
@@ -525,6 +529,7 @@ impl Default for ResourcesDomainState {
             health_ratio: 1.0,
             mana_ratio: 1.0,
             observed_vitals: ObservedResourceVitals::default(),
+            observation_identity: None,
             energy_current: 0,
             energy_max: 100,
             potions: 0,
@@ -710,10 +715,21 @@ pub struct CategorizedDataStore {
     resources: ResourcesDomainState,
     actions: ActionsDomainState,
     governance: GovernanceDomainState,
-    /// Last accepted `(captured_ms, observation_id)` per target. `ContextDomainState` is a single
-    /// slot shared by all providers, so ordering is enforced per target, across providers.
+    /// Last accepted `(captured_ms, observation_id)` per target across whole-context snapshots
+    /// and the newest accepted provider patch.
     #[serde(skip)]
     ingest_watermarks: BTreeMap<IngestTarget, (u64, String)>,
+    /// Last accepted full-context [`Self::ingest_adapter_snapshot`] timestamp per target.
+    /// Forms a monotonic barrier so partial patches captured before a full snapshot cannot
+    /// resurrect stale state after the full snapshot cleared provider slots.
+    #[serde(skip)]
+    full_snapshot_watermarks: BTreeMap<IngestTarget, u64>,
+    /// Last accepted `(captured_ms, observation_id)` per `(target, provider_id)` used by
+    /// [`Self::ingest_provider_patch`] so a slower sibling provider captured slightly earlier
+    /// than a faster provider on the same target is still accepted while per-provider ordering
+    /// remains strictly monotonic.
+    #[serde(skip)]
+    provider_watermarks: BTreeMap<(IngestTarget, String), (u64, String)>,
     /// Latest live snapshot per `(target, provider_id)` used by [`Self::ingest_provider_patch`]
     /// so a partial sensor publication (e.g. OCR prompt) never wipes fields contributed by a
     /// sibling provider (e.g. memory pose/zone) for the same target.
@@ -771,8 +787,10 @@ impl CategorizedDataStore {
                 ));
             }
         }
-        // A whole-context snapshot replaces what the target's providers had contributed.
+        // A whole-context snapshot replaces what the target's providers had contributed and sets
+        // a monotonic barrier so older partial provider patches cannot resurrect cleared state.
         self.provider_slots.retain(|(t, _), _| t != &target);
+        self.provider_watermarks.retain(|(t, _), _| t != &target);
         let mut next = self.context.clone();
         // A live observation must not keep an earlier recording's label or payload.
         next.replay_namespace = None;
@@ -823,24 +841,24 @@ impl CategorizedDataStore {
             if !self.resources.observed_vitals.all_unknown() {
                 let mut cleared_res = self.resources.clone();
                 cleared_res.observed_vitals = ObservedResourceVitals::default();
+                cleared_res.observation_identity = Some(identity.clone());
                 let _ = self.publish_resources(cleared_res);
             }
         }
 
-        self.ingest_watermarks.insert(
-            target,
-            (identity.captured_ms, identity.observation_id.clone()),
-        );
-        if self.ingest_watermarks.len() > MAX_INGEST_TARGETS {
+        self.full_snapshot_watermarks
+            .insert(target.clone(), identity.captured_ms);
+        if self.full_snapshot_watermarks.len() > MAX_INGEST_TARGETS {
             let oldest = self
-                .ingest_watermarks
+                .full_snapshot_watermarks
                 .iter()
-                .min_by_key(|(_, (ms, _))| *ms)
+                .min_by_key(|(_, ms)| **ms)
                 .map(|(key, _)| key.clone());
             if let Some(key) = oldest {
-                self.ingest_watermarks.remove(&key);
+                self.full_snapshot_watermarks.remove(&key);
             }
         }
+        self.remember_watermark(target, identity);
 
         Ok(self.publish_context(next))
     }
@@ -853,6 +871,19 @@ impl CategorizedDataStore {
         mana_ratio: Option<f64>,
         energy_ratio: Option<f64>,
     ) -> u64 {
+        self.publish_observed_vitals_with_identity(None, health_ratio, mana_ratio, energy_ratio)
+    }
+
+    /// Publishes tri-state observed HUD vitals paired with an optional [`ObservationIdentity`]
+    /// linking `ResourcesDomainState` back to the capture/adapter observation that measured or
+    /// cleared the vitals.
+    pub fn publish_observed_vitals_with_identity(
+        &mut self,
+        identity: Option<ObservationIdentity>,
+        health_ratio: Option<f64>,
+        mana_ratio: Option<f64>,
+        energy_ratio: Option<f64>,
+    ) -> u64 {
         let norm = |v: Option<f64>| v.filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 1.0));
         let observed = ObservedResourceVitals {
             health_ratio: norm(health_ratio),
@@ -861,6 +892,7 @@ impl CategorizedDataStore {
         };
         let mut next = self.resources.clone();
         next.observed_vitals = observed;
+        next.observation_identity = identity;
         if let Some(hr) = observed.health_ratio {
             next.health_ratio = hr;
         }
@@ -870,11 +902,12 @@ impl CategorizedDataStore {
         self.publish_resources(next)
     }
 
-    /// Non-clobbering per-provider ingestion into `ContextDomainState`: enforces the same
-    /// per-target duplicate/stale watermark and live/replay isolation as
-    /// [`Self::ingest_adapter_snapshot`], while keeping each `provider_id` in its own bounded
-    /// slot for `target` so a partial sensor publication (e.g. OCR prompt) never overwrites
-    /// fields supplied by a sibling provider (e.g. pose/zone/combat) on the same target.
+    /// Non-clobbering per-provider ingestion into `ContextDomainState`: enforces per-`(target,
+    /// provider_id)` monotonic ordering (allowing a slower sibling provider captured slightly
+    /// earlier within [`MAX_PROVIDER_SLOT_AGE_MS`] to merge cleanly without rejection), enforces
+    /// full-snapshot barriers, and keeps each `provider_id` in its own bounded slot for `target`
+    /// so a partial sensor publication (e.g. OCR prompt) never overwrites fields supplied by a
+    /// sibling provider (e.g. pose/zone/combat) on the same target.
     ///
     /// When `snapshot.identity.provider_present == false`, removes ONLY that provider's slot
     /// and recomputes the merged context from any remaining live providers for `target` (or
@@ -890,23 +923,46 @@ impl CategorizedDataStore {
             identity.target_pid,
             identity.target_hwnd,
         );
-        if let Some((last_ms, last_id)) = self.ingest_watermarks.get(&target) {
+        let slot_key = (target.clone(), identity.provider_id.clone());
+
+        if let Some((last_ms, last_id)) = self.provider_watermarks.get(&slot_key) {
             if *last_id == identity.observation_id {
                 return Err(alloc::format!(
-                    "duplicate observation_id {last_id} for this target"
+                    "duplicate observation_id {last_id} for this target and provider"
                 ));
             }
             if identity.captured_ms <= *last_ms {
                 return Err(alloc::format!(
-                    "stale observation: captured_ms {} is not newer than {last_ms}",
+                    "stale observation: captured_ms {} is not newer than provider watermark {last_ms}",
+                    identity.captured_ms
+                ));
+            }
+        }
+        if let Some(barrier_ms) = self.full_snapshot_watermarks.get(&target) {
+            if identity.captured_ms <= *barrier_ms {
+                return Err(alloc::format!(
+                    "stale observation: captured_ms {} is not newer than full-snapshot barrier {barrier_ms}",
+                    identity.captured_ms
+                ));
+            }
+        }
+        if let Some((target_ms, target_id)) = self.ingest_watermarks.get(&target) {
+            if *target_id == identity.observation_id {
+                return Err(alloc::format!(
+                    "duplicate observation_id {target_id} for this target"
+                ));
+            }
+            if target_ms.saturating_sub(identity.captured_ms) > MAX_PROVIDER_SLOT_AGE_MS {
+                return Err(alloc::format!(
+                    "stale observation: captured_ms {} lags target watermark {target_ms} beyond freshness window",
                     identity.captured_ms
                 ));
             }
         }
 
-        let slot_key = (target.clone(), identity.provider_id.clone());
         if identity.provider_present {
-            self.provider_slots.insert(slot_key, snapshot.clone());
+            self.provider_slots
+                .insert(slot_key.clone(), snapshot.clone());
             if self.provider_slots.len() > MAX_PROVIDER_SLOTS {
                 let oldest = self
                     .provider_slots
@@ -921,11 +977,14 @@ impl CategorizedDataStore {
             self.provider_slots.remove(&slot_key);
         }
 
+        let reference_ms = self
+            .ingest_watermarks
+            .get(&target)
+            .map(|(ms, _)| (*ms).max(identity.captured_ms))
+            .unwrap_or(identity.captured_ms);
         self.provider_slots.retain(|(t, _), slot| {
             t != &target
-                || identity
-                    .captured_ms
-                    .saturating_sub(slot.identity.captured_ms)
+                || reference_ms.saturating_sub(slot.identity.captured_ms)
                     <= MAX_PROVIDER_SLOT_AGE_MS
         });
 
@@ -946,7 +1005,7 @@ impl CategorizedDataStore {
         let mut next = ContextDomainState {
             revision: self.context.revision,
             transition_epoch: self.context.transition_epoch,
-            observed_ms: identity.captured_ms as f64,
+            observed_ms: reference_ms as f64,
             observation_identity: Some(identity.clone()),
             ..ContextDomainState::default()
         };
@@ -1005,10 +1064,18 @@ impl CategorizedDataStore {
         if active.is_empty() && !self.resources.observed_vitals.all_unknown() {
             let mut cleared_res = self.resources.clone();
             cleared_res.observed_vitals = ObservedResourceVitals::default();
+            cleared_res.observation_identity = Some(identity.clone());
             let _ = self.publish_resources(cleared_res);
         }
 
-        self.remember_watermark(target, identity);
+        self.remember_provider_watermark(slot_key, identity);
+        if self
+            .ingest_watermarks
+            .get(&target)
+            .is_none_or(|(ms, _)| identity.captured_ms >= *ms)
+        {
+            self.remember_watermark(target, identity);
+        }
         Ok(self.publish_context(next))
     }
 
@@ -1023,6 +1090,14 @@ impl CategorizedDataStore {
             identity.target_pid,
             identity.target_hwnd,
         );
+        let slot_key = (target.clone(), identity.provider_id.clone());
+        if self
+            .provider_watermarks
+            .get(&slot_key)
+            .is_none_or(|(ms, _)| *ms < identity.captured_ms)
+        {
+            self.remember_provider_watermark(slot_key, identity);
+        }
         if self
             .ingest_watermarks
             .get(&target)
@@ -1031,6 +1106,27 @@ impl CategorizedDataStore {
             self.remember_watermark(target, identity);
         }
         Ok(())
+    }
+
+    fn remember_provider_watermark(
+        &mut self,
+        slot_key: (IngestTarget, String),
+        identity: &ObservationIdentity,
+    ) {
+        self.provider_watermarks.insert(
+            slot_key,
+            (identity.captured_ms, identity.observation_id.clone()),
+        );
+        if self.provider_watermarks.len() > MAX_PROVIDER_SLOTS {
+            let oldest = self
+                .provider_watermarks
+                .iter()
+                .min_by_key(|(_, (ms, _))| *ms)
+                .map(|(key, _)| key.clone());
+            if let Some(key) = oldest {
+                self.provider_watermarks.remove(&key);
+            }
+        }
     }
 
     fn remember_watermark(&mut self, target: IngestTarget, identity: &ObservationIdentity) {
@@ -1533,5 +1629,110 @@ mod tests {
         assert_eq!(store.context().position, None);
         assert_eq!(store.context().observed_yaw_rad, None);
         assert!(store.context().observed_booleans.all_unknown());
+    }
+
+    #[test]
+    fn slower_sibling_provider_within_freshness_window_merges_and_respects_barriers() {
+        let mut store = CategorizedDataStore::new();
+
+        // Fast provider (memory) lands first at t = 5000.
+        let mut mem = AdapterInternalSnapshot::absent_provider(
+            "mem-1",
+            "wizard101",
+            "w101-memory",
+            Some(59852),
+            Some(42),
+            5_000,
+        );
+        mem.identity.provider_present = true;
+        mem.zone = Some("WizardCity/WC_Hub".to_string());
+        store.ingest_provider_patch(&mem).expect("mem patch");
+
+        // Slower sibling provider (OCR) finishes later with a frame captured 120 ms earlier.
+        let mut slow_ocr = AdapterInternalSnapshot::absent_provider(
+            "ocr-1",
+            "wizard101",
+            "rust-host-sensors:wgc-cached",
+            Some(59852),
+            Some(42),
+            4_880,
+        );
+        slow_ocr.identity.provider_present = true;
+        slow_ocr.active_ui_prompt = Some("Press X to Talk".to_string());
+        store
+            .ingest_provider_patch(&slow_ocr)
+            .expect("slower sibling within freshness window must be accepted");
+
+        assert_eq!(store.context().zone, "WizardCity/WC_Hub");
+        assert_eq!(
+            store.context().active_ui_prompt.as_deref(),
+            Some("Press X to Talk")
+        );
+
+        // Same provider going backwards against its own watermark is still rejected.
+        let mut ocr_older = slow_ocr.clone();
+        ocr_older.identity.observation_id = "ocr-old".to_string();
+        ocr_older.identity.captured_ms = 4_850;
+        assert!(store.ingest_provider_patch(&ocr_older).is_err());
+
+        // Another sibling older than MAX_PROVIDER_SLOT_AGE_MS behind target watermark is rejected.
+        let mut ancient = AdapterInternalSnapshot::absent_provider(
+            "ancient-1",
+            "wizard101",
+            "late-provider",
+            Some(59852),
+            Some(42),
+            5_000 - MAX_PROVIDER_SLOT_AGE_MS - 1,
+        );
+        ancient.identity.provider_present = true;
+        assert!(store.ingest_provider_patch(&ancient).is_err());
+
+        // Full snapshot at t = 5100 sets a barrier that older partial patches cannot cross.
+        let full = AdapterInternalSnapshot::absent_provider(
+            "full-barrier",
+            "wizard101",
+            "w101-memory",
+            Some(59852),
+            Some(42),
+            5_100,
+        );
+        store.ingest_adapter_snapshot(&full).expect("full barrier");
+
+        let mut pre_barrier = slow_ocr;
+        pre_barrier.identity.observation_id = "ocr-pre-barrier".to_string();
+        pre_barrier.identity.captured_ms = 5_050;
+        assert!(store.ingest_provider_patch(&pre_barrier).is_err());
+    }
+
+    #[test]
+    fn observed_vitals_carry_observation_identity_and_record_absent_clear() {
+        let mut store = CategorizedDataStore::new();
+        let id = ObservationIdentity {
+            observation_id: "vitals-obs-1".to_string(),
+            game_id: "wizard101".to_string(),
+            provider_id: "rust-host-sensors:wgc-cached".to_string(),
+            provider_present: true,
+            target_pid: Some(59852),
+            target_hwnd: Some(99),
+            captured_ms: 9_000,
+        };
+        store.publish_observed_vitals_with_identity(Some(id.clone()), Some(0.82), Some(0.64), None);
+        assert_eq!(store.resources().observation_identity.as_ref(), Some(&id));
+        assert_eq!(store.resources().observed_vitals.health_ratio, Some(0.82));
+
+        let absent = AdapterInternalSnapshot::absent_provider(
+            "vitals-clear-2",
+            "wizard101",
+            "rust-host-sensors:wgc-cached",
+            Some(59852),
+            Some(99),
+            9_500,
+        );
+        store.ingest_adapter_snapshot(&absent).expect("absent");
+        assert!(store.resources().observed_vitals.all_unknown());
+        assert_eq!(
+            store.resources().observation_identity.as_ref(),
+            Some(&absent.identity)
+        );
     }
 }

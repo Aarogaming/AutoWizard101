@@ -15,7 +15,7 @@ use std::thread;
 use maelstrom_core::data_service::{
     ActionsDomainState, AdapterInternalSnapshot, CategorizedDataSnapshot, CategorizedDataStore,
     ContextDomainState, DataIngestionReceipt, DataTopic, DataTopicMask, GovernanceDomainState,
-    IntentDomainState, KnowledgeDomainState, ResourcesDomainState,
+    IntentDomainState, KnowledgeDomainState, ObservationIdentity, ResourcesDomainState,
 };
 #[cfg(feature = "w101-builtin")]
 use maelstrom_core::maelstrom_vm::MemoryBlockDescriptor;
@@ -267,14 +267,14 @@ impl MaelstromDataServer {
             world_topology_json.is_some(),
             combat_knowledge_json.is_some(),
         );
-        if loaded.0
+        let any_table_loaded = loaded.0
             || loaded.1
             || quest_anchors_json.is_some()
             || activity_catalog_json.is_some()
             || fishing_catalog_json.is_some()
             || pet_and_chest_catalog_json.is_some()
-            || gardening_and_bazaar_catalog_json.is_some()
-        {
+            || gardening_and_bazaar_catalog_json.is_some();
+        if any_table_loaded {
             let _ = self.categorized.publish_knowledge(KnowledgeDomainState {
                 game_id: game_id.to_string(),
                 pack_version: 1,
@@ -288,6 +288,17 @@ impl MaelstromDataServer {
                 anchor_count,
                 ..Default::default()
             });
+            let _ = self.notify_topic_subscribers(DataTopicMask::from_topic(DataTopic::Knowledge));
+        } else if ws_dir.is_dir() && self.categorized.knowledge().game_id != game_id {
+            // Switching to a different valid workspace that has no knowledge tables (e.g.
+            // `dodge` or `minecraft`) must clear the previous game's knowledge rather than
+            // leaving another game's topology/combat pack active.
+            let _ = self.categorized.publish_knowledge(KnowledgeDomainState {
+                game_id: game_id.to_string(),
+                pack_version: 1,
+                ..Default::default()
+            });
+            let _ = self.notify_topic_subscribers(DataTopicMask::from_topic(DataTopic::Knowledge));
         }
         Ok((loaded.0, loaded.1, anchor_count))
     }
@@ -473,21 +484,43 @@ impl MaelstromDataServer {
     }
 
     /// Publishes tri-state observed HUD vitals (`Some(0.0..=1.0)` when measured, `None` when
-    /// unobserved or after HUD disappearance) into `DataTopic::Resources` and notifies active
-    /// `Resources` subscribers.
+    /// unobserved or after HUD disappearance) into `DataTopic::Resources`, notifies active
+    /// `Resources` subscribers, and broadcasts immediately to legacy [`BroadcastSnapshot`]
+    /// subscribers.
     pub fn publish_observed_vitals(
         &mut self,
         health_ratio: Option<f64>,
         mana_ratio: Option<f64>,
         energy_ratio: Option<f64>,
     ) -> u64 {
-        let rev = self
-            .categorized
-            .publish_observed_vitals(health_ratio, mana_ratio, energy_ratio);
+        self.publish_observed_vitals_with_identity(None, health_ratio, mana_ratio, energy_ratio)
+    }
+
+    /// Publishes tri-state observed HUD vitals paired with an optional [`ObservationIdentity`],
+    /// notifies `DataTopic::Resources` subscribers, and broadcasts immediately to legacy
+    /// [`BroadcastSnapshot`] subscribers.
+    pub fn publish_observed_vitals_with_identity(
+        &mut self,
+        identity: Option<ObservationIdentity>,
+        health_ratio: Option<f64>,
+        mana_ratio: Option<f64>,
+        energy_ratio: Option<f64>,
+    ) -> u64 {
+        let now_ms = identity
+            .as_ref()
+            .map(|id| id.captured_ms as f64)
+            .unwrap_or(self.latest.timestamp_ms);
+        let rev = self.categorized.publish_observed_vitals_with_identity(
+            identity,
+            health_ratio,
+            mana_ratio,
+            energy_ratio,
+        );
         let vitals = self.categorized.resources().observed_vitals;
         self.latest.health_ratio = vitals.health_ratio;
         self.latest.mana_ratio = vitals.mana_ratio;
         let _ = self.notify_topic_subscribers(DataTopicMask::from_topic(DataTopic::Resources));
+        self.broadcast_current(now_ms);
         rev
     }
 
@@ -1049,5 +1082,84 @@ mod adapter_snapshot_tests {
             .resources
             .expect("res");
         assert!(r2.observed_vitals.all_unknown());
+    }
+
+    #[test]
+    fn publish_observed_vitals_broadcasts_immediately_to_legacy_mirror_and_carries_identity() {
+        let mut srv = MaelstromDataServer::new("test-build-hash");
+        let legacy_rx = srv.subscribe();
+        let res_rx = srv.subscribe_topics(DataTopicMask::from_topic(DataTopic::Resources));
+        let _ = legacy_rx.try_recv().expect("initial legacy");
+        let _ = res_rx.try_recv().expect("initial resources");
+
+        let id = ObservationIdentity {
+            observation_id: "w101-vitals-42".to_string(),
+            game_id: "wizard101".to_string(),
+            provider_id: "rust-host-sensors:wgc-cached".to_string(),
+            provider_present: true,
+            target_pid: Some(59852),
+            target_hwnd: Some(1_888_684_710),
+            captured_ms: 12_345,
+        };
+        srv.publish_observed_vitals_with_identity(Some(id.clone()), Some(0.88), Some(0.71), None);
+
+        // Legacy BroadcastSnapshot subscriber receives vitals immediately without waiting for another broadcast.
+        let legacy = legacy_rx
+            .try_recv()
+            .expect("legacy mirror broadcast on vitals update");
+        assert_eq!(legacy.health_ratio, Some(0.88));
+        assert_eq!(legacy.mana_ratio, Some(0.71));
+        assert_eq!(legacy.timestamp_ms, 12_345.0);
+
+        let res = res_rx
+            .try_recv()
+            .expect("resources subscriber")
+            .resources
+            .expect("resources payload");
+        assert_eq!(res.observation_identity.as_ref(), Some(&id));
+        assert_eq!(res.observed_vitals.health_ratio, Some(0.88));
+    }
+
+    #[test]
+    fn loading_tableless_workspace_for_different_game_clears_prior_knowledge() {
+        let mut srv = MaelstromDataServer::new("test-build-hash");
+        let know_rx = srv.subscribe_topics(DataTopicMask::from_topic(DataTopic::Knowledge));
+        let _ = know_rx.try_recv().expect("initial knowledge");
+
+        // Seed wizard101 knowledge first.
+        srv.categorized.publish_knowledge(KnowledgeDomainState {
+            game_id: "wizard101".to_string(),
+            pack_version: 1,
+            world_topology_json: Some("{\"anchors\":[{\"id\":\"hub\"}]}".to_string()),
+            combat_knowledge_json: Some("{\"spells\":[]}".to_string()),
+            anchor_count: 1,
+            ..Default::default()
+        });
+        assert!(srv.categorized.knowledge().world_topology_json.is_some());
+
+        // Create a real directory with zero knowledge JSON tables for another game (`dodge`).
+        let tmp_dir =
+            std::env::temp_dir().join(format!("maelstrom_tableless_ws_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let (has_topo, has_combat, anchors) = srv
+            .load_workspace_knowledge_dir("dodge", &tmp_dir)
+            .expect("load tableless workspace");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+
+        assert!(!has_topo);
+        assert!(!has_combat);
+        assert_eq!(anchors, 0);
+        assert_eq!(srv.categorized.knowledge().game_id, "dodge");
+        assert!(srv.categorized.knowledge().world_topology_json.is_none());
+        assert!(srv.categorized.knowledge().combat_knowledge_json.is_none());
+        assert_eq!(srv.categorized.knowledge().anchor_count, 0);
+
+        let delivered = know_rx
+            .try_recv()
+            .expect("knowledge subscriber notified on clear")
+            .knowledge
+            .expect("knowledge payload");
+        assert_eq!(delivered.game_id, "dodge");
+        assert!(delivered.world_topology_json.is_none());
     }
 }
