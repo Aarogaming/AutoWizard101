@@ -8352,6 +8352,16 @@
         "docs/coordination/results/W101-PATCH-RUST-COVERAGE-AUDIT-01.md"
       ],
       "notes": "Read-only audit of remaining C#/Python in the W101 patch/build re-alignment slice against existing and proposed Rust replacements. No source edits, build, dependency, live session, capture, input, install or game action. Do not touch the other lane's staged hypothesis_ledger work."
+    },
+    {
+      "task_id": "CORE-RUST-UNQUALIFIED-INVENTORY-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "local-agent",
+      "state": "active",
+      "owned_paths": [
+        "docs/coordination/results/RUST-BUILT-UNQUALIFIED-INVENTORY-01.md"
+      ],
+      "notes": "Inventory of Rust components that are built and offline-gated but lack end-to-end live qualification, with a Codex deep-dive plan including the multiradix system. Read-only documentation work; no build, dependency, live session, capture, input, install or game action."
     }
   ]
 }
