@@ -806,6 +806,30 @@ pub struct CategorizedDataStore {
     /// cached journal inside a newer envelope can never regress the resident journal clock.
     #[serde(skip)]
     journal_observed_watermarks: BTreeMap<IngestTarget, u64>,
+    /// Prompt reported together with UI tree nodes by a provider other than the host's own screen
+    /// sensors. The merged `ContextDomainState::active_ui_prompt` does not say which provider
+    /// wrote it, so it cannot serve as a second view of what OCR read.
+    #[serde(skip)]
+    ui_tree_prompt: Option<(String, ObservationIdentity)>,
+}
+
+/// Provider ID prefix of the resident host's own screen sensors (OCR over captured frames).
+pub const HOST_SENSOR_PROVIDER_PREFIX: &str = "rust-host-sensors:";
+
+fn ui_tree_prompt_of(snapshot: &AdapterInternalSnapshot) -> Option<(String, ObservationIdentity)> {
+    let identity = &snapshot.identity;
+    if !identity.provider_present
+        || snapshot.ui_node_count == 0
+        || identity
+            .provider_id
+            .starts_with(HOST_SENSOR_PROVIDER_PREFIX)
+    {
+        return None;
+    }
+    snapshot
+        .active_ui_prompt
+        .clone()
+        .map(|prompt| (prompt, identity.clone()))
 }
 
 impl CategorizedDataStore {
@@ -815,6 +839,13 @@ impl CategorizedDataStore {
 
     pub fn sequence(&self) -> u64 {
         self.sequence
+    }
+
+    /// The newest UI-tree prompt and the observation that reported it, if any.
+    pub fn ui_tree_prompt(&self) -> Option<(&str, &ObservationIdentity)> {
+        self.ui_tree_prompt
+            .as_ref()
+            .map(|(prompt, identity)| (prompt.as_str(), identity))
     }
 
     pub fn publish_context(&mut self, mut next: ContextDomainState) -> u64 {
@@ -980,6 +1011,7 @@ impl CategorizedDataStore {
             }
         }
         self.remember_watermark(target, identity);
+        self.ui_tree_prompt = ui_tree_prompt_of(snapshot);
 
         Ok(self.publish_context(next))
     }
@@ -1221,8 +1253,10 @@ impl CategorizedDataStore {
             }
         }
         let active_is_empty = active.is_empty();
+        let ui_tree_prompt = active.iter().rev().find_map(|s| ui_tree_prompt_of(s));
         let winning_journal = best_journal.map(|(_, q)| q.clone());
         drop(active);
+        self.ui_tree_prompt = ui_tree_prompt;
         if let Some(winning_quest) = winning_journal {
             let winning_ms = winning_quest.observed_ms;
             next.tracked_quest = Some(winning_quest);
@@ -1390,6 +1424,7 @@ impl CategorizedDataStore {
             .map_err(|e| alloc::format!("serialize NeutralRecordedObservation: {e}"))?;
         // Start empty: live zone, pose, prompt and identity must not appear under a replay label.
         self.provider_slots.clear();
+        self.ui_tree_prompt = None;
         let mut next_ctx = ContextDomainState::default();
         next_ctx.observed_ms = obs.clock.virtual_time_ms as f64;
         next_ctx.in_combat = obs.in_combat.unwrap_or(false);
@@ -1676,6 +1711,50 @@ mod tests {
             .build_subscriber_readback("qual-sub-1")
             .expect_err("snapshot without observation_identity must fail closed");
         assert!(err.contains("observation_identity"));
+    }
+
+    #[test]
+    fn host_screen_sensors_never_stand_in_for_the_ui_tree_prompt() {
+        let snapshot = |provider: &str, id: &str, ms: u64, nodes: usize| AdapterInternalSnapshot {
+            identity: ObservationIdentity {
+                observation_id: id.to_string(),
+                game_id: "w101".to_string(),
+                provider_id: provider.to_string(),
+                provider_present: true,
+                target_pid: Some(1),
+                target_hwnd: Some(2),
+                captured_ms: ms,
+            },
+            zone: None,
+            position: None,
+            yaw_rad: None,
+            booleans: ObservedContextBooleans::default(),
+            active_ui_prompt: Some("Press X".to_string()),
+            ui_node_count: nodes,
+            ui_tree_nodes: Vec::new(),
+            tracked_quest: None,
+            observed_vitals: None,
+        };
+        let mut store = CategorizedDataStore::new();
+        store
+            .ingest_provider_patch(&snapshot("rust-host-sensors:wgc-cached", "a", 1_000, 3))
+            .expect("sensor");
+        assert!(store.context().active_ui_prompt.is_some());
+        assert!(store.ui_tree_prompt().is_none());
+        // A provider with no UI tree is not a UI-tree view either.
+        store
+            .ingest_provider_patch(&snapshot("recorded-journal", "b", 1_010, 0))
+            .expect("no tree");
+        assert!(store.ui_tree_prompt().is_none());
+        store
+            .ingest_provider_patch(&snapshot("w101.ui_tree", "c", 1_020, 3))
+            .expect("tree");
+        // A later screen reading keeps the tree's own attribution.
+        store
+            .ingest_provider_patch(&snapshot("rust-host-sensors:wgc-cached", "d", 1_030, 0))
+            .expect("sensor again");
+        let (_, identity) = store.ui_tree_prompt().expect("tree prompt");
+        assert_eq!(identity.observation_id, "c");
     }
 
     #[test]

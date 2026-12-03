@@ -297,3 +297,16 @@ Codex's `ONBOARD-AUDIT-RESTART` record (`9aa86038`, in its own worktree): with a
 is a hard block with the reason; start records before it switches target or opens capture; stop still
 releases and verifies cleanup. Tested offline with a corrupted log; platform tests passed.
 
+## E-019 — Screen OCR could confirm itself in the multi-view check
+
+Gemini's `69c6b874` compared the frame's `hud.prompt_text` with the resident `active_ui_prompt`, labelled
+as a UI-tree view. The host's screen sensors publish that same OCR text into the resident prompt, and the
+merged context does not record which provider wrote it. Fixed: the data store keeps a separate UI-tree
+prompt that only a provider reporting UI tree nodes can set, never `rust-host-sensors:*`, and the check
+reads that. Offline tests only; no shipped provider was shown to report such a prompt live, so expect
+Unknown until one does.
+
+The rest of the commit read as claimed: empty journals are marked interrupted, and a killed child process
+leaves its operation interrupted and its input lease refused. A torn journal is only listed as damaged and
+left unchanged, not reconciled; Studio does not display that list.
+

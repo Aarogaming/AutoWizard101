@@ -6375,14 +6375,14 @@ impl RustJobDeckHost {
         };
 
         // 4. Honest multi-view agreement check on a shared discrete fact (P-17 / E-015c):
-        //    compares manifest OCR `hud.prompt_text` from this frame against resident provider
-        //    `active_ui_prompt` (`UiTree`) with distinct source observation IDs and <= 250 ms
+        //    compares manifest OCR `hud.prompt_text` from this frame against the resident
+        //    UI-tree prompt (`UiTree`) with distinct source observation IDs and <= 250 ms
         //    capture skew. Fails closed as `Unknown` when either view is absent, stale,
         //    unattributed (`provider_present == false`), or conflicting.
         let multiview_verdict = evaluate_tick_prompt_multiview(
             readings,
             loaned_frame.as_ref().map(|f| f.frame_seq),
-            self.data_server.categorized.context(),
+            self.data_server.categorized.ui_tree_prompt(),
             self.step_counter,
             now_ms,
         );
@@ -6431,15 +6431,15 @@ impl RustJobDeckHost {
 
 /// Evaluates `UQ-DAAAM` multi-view agreement for one host tick on the shared discrete prompt fact:
 /// - `SensorViewKind::Ocr`: manifest `"hud.prompt_text"` text reading from the current pooled frame.
-/// - `SensorViewKind::UiTree`: resident `ContextDomainState::active_ui_prompt` published by a
-///   present, timestamped provider (`observation_identity.provider_present && captured_ms > 0`).
+/// - `SensorViewKind::UiTree`: `CategorizedDataStore::ui_tree_prompt`, which excludes the host's
+///   own screen sensors so OCR can never confirm itself.
 ///
 /// Fails closed (`MultiViewVerdict::Unknown`) unless both independent modalities report the exact
 /// same trimmed prompt text from distinct source observations within `max_capture_skew_ms` (250 ms).
 fn evaluate_tick_prompt_multiview(
     readings: Option<&std::collections::BTreeMap<String, crate::adapter_sensors::SensorFactValue>>,
     frame_seq: Option<u64>,
-    ctx: &maelstrom_core::data_service::ContextDomainState,
+    ui_tree: Option<(&str, &maelstrom_core::data_service::ObservationIdentity)>,
     step_counter: u64,
     now_ms: u64,
 ) -> maelstrom_core::multiview_agreement::MultiViewVerdict {
@@ -6466,10 +6466,7 @@ fn evaluate_tick_prompt_multiview(
             }
         }
     }
-    if let (Some(prompt), Some(id)) = (
-        ctx.active_ui_prompt.as_deref(),
-        ctx.observation_identity.as_ref(),
-    ) {
+    if let Some((prompt, id)) = ui_tree {
         let trimmed = prompt.trim();
         let obs_id = id.observation_id.trim();
         if !trimmed.is_empty() && id.provider_present && !obs_id.is_empty() && id.captured_ms > 0 {
@@ -11483,11 +11480,17 @@ mod tests {
             ..ContextDomainState::default()
         };
 
+        fn tree(ctx: &ContextDomainState) -> Option<(&str, &ObservationIdentity)> {
+            ctx.active_ui_prompt
+                .as_deref()
+                .zip(ctx.observation_identity.as_ref())
+        }
+
         // 1. Fresh matching OCR + present UiTree provider -> Confirmed.
         let confirmed = evaluate_tick_prompt_multiview(
             Some(&ocr_readings),
             Some(7),
-            &make_ctx(Some("Press X to Talk"), true, 1_100),
+            tree(&make_ctx(Some("Press X to Talk"), true, 1_100)),
             10,
             1_200,
         );
@@ -11503,7 +11506,7 @@ mod tests {
         let conflict = evaluate_tick_prompt_multiview(
             Some(&ocr_readings),
             Some(7),
-            &make_ctx(Some("Press X to Enter"), true, 1_100),
+            tree(&make_ctx(Some("Press X to Enter"), true, 1_100)),
             10,
             1_200,
         );
@@ -11520,7 +11523,7 @@ mod tests {
         let stale = evaluate_tick_prompt_multiview(
             Some(&ocr_readings),
             Some(7),
-            &make_ctx(Some("Press X to Talk"), true, 900),
+            tree(&make_ctx(Some("Press X to Talk"), true, 900)),
             10,
             1_200,
         );
@@ -11533,7 +11536,7 @@ mod tests {
         let absent_provider = evaluate_tick_prompt_multiview(
             Some(&ocr_readings),
             Some(7),
-            &make_ctx(Some("Press X to Talk"), false, 1_150),
+            tree(&make_ctx(Some("Press X to Talk"), false, 1_150)),
             10,
             1_200,
         );
@@ -11546,7 +11549,7 @@ mod tests {
         let single_view = evaluate_tick_prompt_multiview(
             None,
             None,
-            &make_ctx(Some("Press X to Talk"), true, 1_150),
+            tree(&make_ctx(Some("Press X to Talk"), true, 1_150)),
             10,
             1_200,
         );
