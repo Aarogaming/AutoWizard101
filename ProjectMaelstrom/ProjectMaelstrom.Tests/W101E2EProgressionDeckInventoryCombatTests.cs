@@ -359,6 +359,62 @@ public sealed class W101E2EProgressionDeckInventoryCombatTests : IDisposable
         Assert.Equal(0.10, session.GearDamageBonus, 4);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InventorySaleIsNotVerifiedWhenTheItemListIsMerelyLost(bool backpackStaysOpen)
+    {
+        bool backpackOpen = true;
+        bool sellClicked = false;
+        var sellBtn = new RectangleF(0.85f, 0.65f, 0.08f, 0.05f);
+        W101InventoryUiItem[] items =
+        [
+            new("worn-wand", "Novice Wand", "Wand", "Fire", 1, IsEquipped: true, IsLocked: true,
+                DamagePercent: 1, SlotBounds: new RectangleF(0.0f, 0.0f, 0.4f, 0.4f)),
+            new("junk-1", "Broken Goblet", "Trash", null, 1,
+                BazaarGoldValue: 150, QuickSellGoldValue: 50, SlotBounds: new RectangleF(0.5f, 0.5f, 0.4f, 0.4f)),
+        ];
+        double clock = 800;
+        int seq = 0;
+        var runtime = new W101InventoryCleanupRuntime(
+            _ => true,
+            () => 1u,
+            (_, _) => true,
+            (_, _) =>
+            {
+                clock += 20;
+                // After the sale click the reader reports nothing, as it would for a covered or closed list.
+                return Task.FromResult(new W101InventoryUiSnapshot(
+                    $"lost-{++seq}", DateTime.UtcNow.Ticks, CleanupConfirmed: true,
+                    BackpackOpen: backpackOpen && (!sellClicked || backpackStaysOpen),
+                    CurrentGold: 10_000, MaxGold: 50_000, BackpackCapacity: 80, BazaarAccessible: false,
+                    Items: sellClicked ? [] : items,
+                    QuickSellButtonBounds: sellBtn));
+            },
+            (_, key, _, _) =>
+            {
+                if (key == "B") backpackOpen = !backpackOpen;
+                clock += 20;
+                return Task.FromResult(new RoutineReceipt("key-b", "inv.key", clock, true, true));
+            },
+            (_, rect, _, _) =>
+            {
+                sellClicked |= rect == sellBtn;
+                clock += 20;
+                return Task.FromResult(new RoutineReceipt("inv-click", "inv.click", clock, true, true));
+            },
+            () => clock,
+            (_, _) => { clock += 10; return Task.CompletedTask; });
+
+        await using var scheduler = new OperationScheduler(_tempDir, Path.Combine(_tempDir, "locks-lost"));
+        var job = W101InventoryCleanupOperation.Prepare(_target, true, runtime, "Fire", 35);
+        var receipt = await scheduler.Submit(job.Request, job.Execute).Completion;
+
+        Assert.True(sellClicked);
+        Assert.Equal(OperationState.Failed, receipt.State);
+        Assert.Equal("inventory-postcondition-unverified:QuickSell:junk-1", receipt.Message);
+    }
+
     [Fact]
     public void LiveCombatFactAdapterPlansDeathPrismAndEnchantedAttacksFromGeneralUiContext()
     {

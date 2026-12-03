@@ -428,11 +428,15 @@ internal static class W101InventoryCleanupOperation
                     var afterItems = CorroborateLocksWithVision(ui);
                     var afterItem = afterItems.FirstOrDefault(i => i.ItemId == step.ItemId);
 
+                    // A missing target alone is not proof of removal: a closed backpack or a reader that
+                    // lost the list also hides it. Exactly one entry must have left an open backpack.
+                    bool removed = ui.BackpackOpen && afterItem is null && afterItems.Count == itemList.Count - 1;
+
                     bool verified = step.Kind switch
                     {
                         "EquipUpgrade" => afterItem is { IsEquipped: true },
                         "LockItem" => afterItem is { IsLocked: true },
-                        "MoveToBank" or "QuickSell" or "SellAtBazaar" => afterItem is null,
+                        "MoveToBank" or "QuickSell" or "SellAtBazaar" => removed,
                         _ => false,
                     };
                     if (!verified)
