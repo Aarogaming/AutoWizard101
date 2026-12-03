@@ -237,9 +237,10 @@ impl TeleportGatekeeper {
     }
 }
 
-/// Computes the topological gate hop distance from a known canonical zone to The Commons hub.
-/// Returns `None` for any unrecognised zone (E-012) so unknown zones never fabricate hop savings
-/// or trigger `RecallToCommons`.
+/// Hand-set lower bound on gate hops from a canonical zone to The Commons, following the starter
+/// GOAP repertoire and `games/w101/world_topology.json` (some pack routes are longer). Returns
+/// `None` for an unrecognised zone, or one neither source connects, so it never justifies
+/// `RecallToCommons` (E-012).
 fn hops_to_commons(zone: &str) -> Option<usize> {
     use crate::quest_domain::*;
 
@@ -253,14 +254,11 @@ fn hops_to_commons(zone: &str) -> Option<usize> {
         | ZONE_UNICORN_WAY
         | ZONE_OLDE_TOWN
         | ZONE_PET_PAVILION
-        | ZONE_NIGHTSIDE
-        | ZONE_DORM => 1,
+        | ZONE_NIGHTSIDE => 1,
         ZONE_TRITON_AVENUE
         | ZONE_FIRECAT_ALLEY
         | ZONE_CYCLOPS_LANE
         | ZONE_COLOSSUS_BOULEVARD
-        | ZONE_HAUNTED_CAVE
-        | ZONE_DARK_CAVE
         | ZONE_CRAB_ALLEY
         | ZONE_SUNKEN_CITY
         | ZONE_BAZAAR => 2,
@@ -523,6 +521,17 @@ mod tests {
         let pet_pavilion_decision =
             gatekeeper.evaluate_fast_travel(0.0, "PetPavilion", "WizardCity_Commons", 1, false);
         assert_eq!(pet_pavilion_decision, TeleportDecision::None);
+
+        // Zones with no sourced route to The Commons justify no recall.
+        for zone in ["Haunted Cave", "Dark Cave", "Dorm"] {
+            let decision =
+                gatekeeper.evaluate_fast_travel(0.0, zone, "WizardCity_Commons", 3, false);
+            assert_eq!(decision, TeleportDecision::None, "{zone}");
+        }
+        assert!(matches!(
+            gatekeeper.evaluate_fast_travel(0.0, "Triton Avenue", "WizardCity_Commons", 2, false),
+            TeleportDecision::ExecuteTeleport { .. }
+        ));
 
         // Unread mana fails closed on mark_location.
         let mut unread_gk = TeleportGatekeeper::default();

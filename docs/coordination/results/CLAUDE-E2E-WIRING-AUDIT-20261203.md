@@ -209,6 +209,12 @@ nothing for an unlisted name and callers keep the name as given. `maelstrom-w101
 Still open: the list covers few zones; names such as PetPavilion now pass through unchanged, and nothing
 checks that a passed-through name exists.
 
+Update: Gemini's `2a6925b3` lists more zones, returns no hop distance for an unlisted one and refuses to
+mark a location with unread mana. Claude's follow-up removes hop distances for Haunted Cave, Dark Cave
+and the dorm, which neither the starter repertoire nor the pack topology connects. The remaining
+distances are hand-set lower bounds, not read from the pack; the outer worlds' value is not sourced from
+it either. `maelstrom-w101` tests passed.
+
 ## E-013 — A running account schedule could not be stopped
 
 Found reviewing `dc7f434a`, which wired `account-schedule` into the C# deck (E-004). The command ran
