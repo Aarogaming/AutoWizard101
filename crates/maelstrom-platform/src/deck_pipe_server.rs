@@ -424,6 +424,17 @@ pub fn serve_resident_named_pipe_loop(
     Ok(())
 }
 
+/// Pipe-managed topic subscriber entry with a single-item lookahead slot so paginated
+/// `data-poll-subscriber` calls compute `truncated` accurately without discarding the
+/// next notification when a slow reader reaches `MAX_POLL_NOTIFICATIONS`.
+struct PipeSubscriberEntry {
+    mask: maelstrom_core::data_service::DataTopicMask,
+    receiver: std::sync::mpsc::Receiver<maelstrom_core::data_service::CategorizedDataSnapshot>,
+    /// Lookahead snapshot peeked at the page boundary; always drained first on the next poll
+    /// to preserve strict FIFO delivery with zero dropped sequence numbers.
+    peeked: Option<maelstrom_core::data_service::CategorizedDataSnapshot>,
+}
+
 /// Stateful native Rust `JobDeckHost` command router backed by `DurableOperationScheduler`,
 /// `OsGameInputLease`, `LlHookSharedState`, `WgcWindowCapturer`, and `MaelstromMcpServer`
 /// (Observe-by-default; explicit pause/stop latches never auto-clear).
@@ -466,13 +477,7 @@ pub struct RustJobDeckHost {
     data_server: crate::data_server::MaelstromDataServer,
     /// Bounded registry of pipe-managed topic subscribers (capped at 32) allowing external
     /// callers over `--serve-pipe` to verify actual pushed subscriber notification counts.
-    pipe_subscribers: std::collections::BTreeMap<
-        String,
-        (
-            maelstrom_core::data_service::DataTopicMask,
-            std::sync::mpsc::Receiver<maelstrom_core::data_service::CategorizedDataSnapshot>,
-        ),
-    >,
+    pipe_subscribers: std::collections::BTreeMap<String, PipeSubscriberEntry>,
     recording_provider: Option<maelstrom_core::recording_env::RecordedEncounterProvider>,
     paused: bool,
     stopped: bool,
@@ -4382,8 +4387,14 @@ impl RustJobDeckHost {
                     // Drain the synchronous subscribe baseline so subsequent `data-poll-subscriber`
                     // calls count only newly pushed deliveries.
                     let initial_seq = rx.try_recv().ok().map(|s| s.sequence).unwrap_or(0);
-                    self.pipe_subscribers
-                        .insert(subscriber_id.to_string(), (mask, rx));
+                    self.pipe_subscribers.insert(
+                        subscriber_id.to_string(),
+                        PipeSubscriberEntry {
+                            mask,
+                            receiver: rx,
+                            peeked: None,
+                        },
+                    );
                     serde_json::json!({
                         "ok": true,
                         "subscriber_id": subscriber_id,
@@ -4401,7 +4412,7 @@ impl RustJobDeckHost {
                     .and_then(|v| v.as_str())
                     .map(str::trim)
                     .unwrap_or("");
-                let Some((mask, rx)) = self.pipe_subscribers.get(subscriber_id) else {
+                let Some(entry) = self.pipe_subscribers.get_mut(subscriber_id) else {
                     return serde_json::json!({
                         "ok": false,
                         "error": format!("unknown subscriber_id '{subscriber_id}'"),
@@ -4409,12 +4420,14 @@ impl RustJobDeckHost {
                     .to_string();
                 };
                 let mut notifications = Vec::new();
-                let mut truncated = false;
-                while let Ok(snap) = rx.try_recv() {
-                    if notifications.len() >= MAX_POLL_NOTIFICATIONS {
-                        truncated = true;
-                        break;
-                    }
+                while notifications.len() < MAX_POLL_NOTIFICATIONS {
+                    let snap = match entry.peeked.take() {
+                        Some(snap) => snap,
+                        None => match entry.receiver.try_recv() {
+                            Ok(snap) => snap,
+                            Err(_) => break,
+                        },
+                    };
                     let knowledge_summary = snap.knowledge.as_ref().map(|kn| {
                         let tables = [
                             kn.world_topology_json.is_some(),
@@ -4457,10 +4470,21 @@ impl RustJobDeckHost {
                         "resources": resources_summary,
                     }));
                 }
+                // Check for additional queued notifications only after filling a full page,
+                // retaining the peeked snapshot so the next poll delivers it first without
+                // losing sequence numbers at the 64-item boundary.
+                let truncated = if notifications.len() >= MAX_POLL_NOTIFICATIONS {
+                    if entry.peeked.is_none() {
+                        entry.peeked = entry.receiver.try_recv().ok();
+                    }
+                    entry.peeked.is_some()
+                } else {
+                    false
+                };
                 serde_json::json!({
                     "ok": true,
                     "subscriber_id": subscriber_id,
-                    "topic_mask": mask.0,
+                    "topic_mask": entry.mask.0,
                     "delivered_count": notifications.len(),
                     "truncated": truncated,
                     "notifications": notifications,
@@ -7925,5 +7949,188 @@ mod tests {
         ))
         .expect("sel w101 after");
         assert_eq!(sel_w101_after["knowledge"]["subscribers_notified"], 0);
+    }
+
+    #[test]
+    fn pipe_data_poll_subscriber_retains_lookahead_across_backlogs_64_65_66_and_130() {
+        use maelstrom_core::data_service::DataTopic;
+        use std::path::Path;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo_games = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo")
+            .join("games");
+        let w101_dir = repo_games.join("w101");
+        let mut host = RustJobDeckHost::open(tmp.path(), Some(repo_games.clone()), None, 10_000)
+            .expect("host");
+
+        let mut ts = 10_001u64;
+        for (case_idx, &(backlog, expected_pages)) in [
+            (64usize, &[(64usize, false), (0, false)][..]),
+            (65usize, &[(64usize, true), (1, false), (0, false)][..]),
+            (66usize, &[(64usize, true), (2, false), (0, false)][..]),
+            (
+                130usize,
+                &[(64usize, true), (64, true), (2, false), (0, false)][..],
+            ),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let fast_id = format!("fast-{case_idx}-{backlog}");
+            let slow_id = format!("slow-{case_idx}-{backlog}");
+
+            for sid in [&fast_id, &slow_id] {
+                let sub: serde_json::Value = serde_json::from_str(
+                    &host.handle_command(
+                        &serde_json::json!({
+                            "command": "data-subscribe",
+                            "subscriber_id": sid,
+                            "topic_mask": DataTopic::Knowledge as u32,
+                        })
+                        .to_string(),
+                        ts,
+                    ),
+                )
+                .expect("subscribe");
+                ts += 1;
+                assert_eq!(sub["ok"], true, "{sub}");
+            }
+
+            // A rejected mismatched import must deliver 0 messages to both fast and slow readers.
+            let sel_dodge: serde_json::Value = serde_json::from_str(&host.handle_command(
+                &serde_json::json!({ "command": "adapter-select", "slug": "dodge" }).to_string(),
+                ts,
+            ))
+            .expect("sel dodge baseline");
+            ts += 1;
+            assert_eq!(sel_dodge["ok"], true, "{sel_dodge}");
+            // Drain the baseline switch from both readers so the backlog count starts cleanly at 0.
+            for sid in [&fast_id, &slow_id] {
+                let _: serde_json::Value = serde_json::from_str(
+                    &host.handle_command(
+                        &serde_json::json!({
+                            "command": "data-poll-subscriber",
+                            "subscriber_id": sid,
+                        })
+                        .to_string(),
+                        ts,
+                    ),
+                )
+                .expect("drain baseline");
+                ts += 1;
+            }
+
+            let rejected: serde_json::Value = serde_json::from_str(
+                &host.handle_command(
+                    &serde_json::json!({
+                        "command": "data-load-workspace-knowledge",
+                        "game_id": "dodge",
+                        "workspace_dir": w101_dir.to_string_lossy(),
+                    })
+                    .to_string(),
+                    ts,
+                ),
+            )
+            .expect("rejected import");
+            ts += 1;
+            assert_eq!(rejected["ok"], false, "{rejected}");
+
+            // Push exactly `backlog` valid knowledge commits while polling `fast` after every
+            // commit and leaving `slow` untouched until the entire batch completes.
+            let mut fast_seqs = Vec::with_capacity(backlog);
+            for i in 0..backlog {
+                let slug = if i % 2 == 0 { "minecraft" } else { "dodge" };
+                let resp: serde_json::Value = serde_json::from_str(&host.handle_command(
+                    &serde_json::json!({ "command": "adapter-select", "slug": slug }).to_string(),
+                    ts,
+                ))
+                .expect("valid switch");
+                ts += 1;
+                assert_eq!(resp["ok"], true, "{resp}");
+                assert_eq!(resp["knowledge"]["subscribers_notified"], 2, "{resp}");
+
+                let poll_fast: serde_json::Value = serde_json::from_str(
+                    &host.handle_command(
+                        &serde_json::json!({
+                            "command": "data-poll-subscriber",
+                            "subscriber_id": &fast_id,
+                        })
+                        .to_string(),
+                        ts,
+                    ),
+                )
+                .expect("poll fast");
+                ts += 1;
+                assert_eq!(poll_fast["ok"], true, "{poll_fast}");
+                assert_eq!(poll_fast["delivered_count"], 1, "{poll_fast}");
+                assert_eq!(poll_fast["truncated"], false, "{poll_fast}");
+                let seq = poll_fast["notifications"][0]["sequence"]
+                    .as_u64()
+                    .expect("fast sequence");
+                fast_seqs.push(seq);
+            }
+            assert_eq!(fast_seqs.len(), backlog);
+
+            // Now paginate `slow` and verify exact page sizes, `truncated` flags, and
+            // 1-for-1 sequence parity with zero dropped or duplicated sequence numbers.
+            let mut slow_seqs = Vec::with_capacity(backlog);
+            for (page_idx, &(expected_count, expected_truncated)) in
+                expected_pages.iter().enumerate()
+            {
+                let poll_slow: serde_json::Value = serde_json::from_str(
+                    &host.handle_command(
+                        &serde_json::json!({
+                            "command": "data-poll-subscriber",
+                            "subscriber_id": &slow_id,
+                        })
+                        .to_string(),
+                        ts,
+                    ),
+                )
+                .expect("poll slow");
+                ts += 1;
+                assert_eq!(poll_slow["ok"], true, "{poll_slow}");
+                assert_eq!(
+                    poll_slow["delivered_count"].as_u64(),
+                    Some(expected_count as u64),
+                    "backlog={backlog} page={page_idx} resp={poll_slow}"
+                );
+                assert_eq!(
+                    poll_slow["truncated"].as_bool(),
+                    Some(expected_truncated),
+                    "backlog={backlog} page={page_idx} resp={poll_slow}"
+                );
+                let items = poll_slow["notifications"]
+                    .as_array()
+                    .expect("notifications array");
+                for item in items {
+                    slow_seqs.push(item["sequence"].as_u64().expect("slow sequence"));
+                }
+            }
+            assert_eq!(
+                slow_seqs, fast_seqs,
+                "slow reader must observe exact same sequence list as fast reader for backlog={backlog}"
+            );
+
+            for sid in [&fast_id, &slow_id] {
+                let unsub: serde_json::Value = serde_json::from_str(
+                    &host.handle_command(
+                        &serde_json::json!({
+                            "command": "data-unsubscribe",
+                            "subscriber_id": sid,
+                        })
+                        .to_string(),
+                        ts,
+                    ),
+                )
+                .expect("unsubscribe");
+                ts += 1;
+                assert_eq!(unsub["ok"], true, "{unsub}");
+            }
+        }
     }
 }
