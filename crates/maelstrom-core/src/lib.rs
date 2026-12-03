@@ -40,6 +40,7 @@ pub mod durable_scheduler;
 pub mod folio;
 pub mod goap;
 pub mod hardware_profile;
+pub mod hypothesis_ledger;
 pub mod intelligence_ladder;
 #[cfg(feature = "std")]
 pub mod ipc_bus;
