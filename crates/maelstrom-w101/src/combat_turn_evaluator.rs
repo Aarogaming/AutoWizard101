@@ -27,7 +27,10 @@ use crate::combat_coach::profile::SchoolTotals;
 use alloc::vec::Vec;
 use alloc::{collections::BTreeMap, string::String};
 use maelstrom_core::recording_env::{
-    MitigationExpiry, OrderedInterruptSpec, OutcomeDistribution, PartyVitalEntry, RecordingEnvError,
+    MitigationExpiry, MultiWindowDispatchReceipt, MultiWindowDispatchRequest,
+    MultiWindowEncounterArbiter, OrderedInterruptSpec, OutcomeDistribution, PartyVitalEntry,
+    RecordingEnvError, ReplayDecisionScore, ReplayProviderMode, ScheduledWindowSlot,
+    WindowSwitchReceipt,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1573,6 +1576,161 @@ impl CombatTurnEvaluator {
         Ok(options)
     }
 
+    /// Executes one multi-window recorded combat turn through [`MultiWindowEncounterArbiter`]
+    /// and [`Self::evaluate_encounter_options`] without ever dispatching physical OS input.
+    ///
+    /// # Safety & Fail-Closed Invariants
+    /// 1. Concurrently observes all registered windows via [`MultiWindowEncounterArbiter::observe_all_windows`].
+    /// 2. Queries earliest-deadline-first scheduling via [`MultiWindowEncounterArbiter::next_urgent_window`];
+    ///    expired undispatched deadlines fail closed.
+    /// 3. Evaluates legal card/target options using the scheduled window's observed interrupts,
+    ///    mitigation expiries, and party vitals; fails closed if no ranked option maps to a legal
+    ///    candidate in `obs.legal_action_candidates`.
+    /// 4. Explicitly switches virtual focus when required (`physical_window_activated = false`)
+    ///    and lands an exactly-once virtual dispatch (`physical_input_dispatched = false`), leaving
+    ///    all passive windows strictly untouched.
+    pub fn execute_next_arbiter_combat_turn(
+        &self,
+        arbiter: &mut MultiWindowEncounterArbiter,
+        window_inputs: &BTreeMap<String, WindowCombatTurnInput<'_>>,
+        now_ms: u64,
+        mode: ReplayProviderMode,
+    ) -> Result<Option<MultiWindowCombatStepReceipt>, RecordingEnvError> {
+        let all_obs = arbiter.observe_all_windows(now_ms, mode)?;
+        let observed_window_count = all_obs.len();
+        let Some(selected_slot) = arbiter.next_urgent_window(now_ms, mode)? else {
+            return Ok(None);
+        };
+
+        let Some(obs) = all_obs.get(&selected_slot.window_id) else {
+            return Err(RecordingEnvError::UnknownWindow {
+                window_id: selected_slot.window_id,
+            });
+        };
+        let Some(input) = window_inputs.get(&selected_slot.window_id) else {
+            return Err(RecordingEnvError::UnknownWindow {
+                window_id: selected_slot.window_id,
+            });
+        };
+
+        let ctx = EncounterTriageContext {
+            ordered_interrupts: &obs.ordered_interrupts,
+            mitigation_expiries: &obs.mitigation_expiries,
+            party_vitals: &obs.party_vitals,
+            outcome_distributions: &input.outcome_distributions,
+        };
+        let ranked = self.evaluate_encounter_options(
+            input.pips,
+            input.hand,
+            input.player,
+            input.enemies,
+            input.allies,
+            input.friendly_slots,
+            &ctx,
+        )?;
+
+        // Pick the highest-ranked PlayCard option whose (slot, target) maps to a legal candidate
+        // in the freshly observed window. Fail closed if nothing legal is mapped.
+        let mut selected: Option<(
+            ScoredCombatOption,
+            String,
+            Option<String>,
+            Option<OutcomeDistribution>,
+        )> = None;
+        for opt in ranked {
+            if let CombatDecision::PlayCard {
+                slot_index,
+                target_index,
+                ..
+            } = opt.decision
+            {
+                if let Some((action_id, target_actor_id)) =
+                    input.action_binding.get(&(slot_index, target_index))
+                {
+                    let is_legal = obs.legal_action_candidates.iter().any(|c| {
+                        c.legal
+                            && c.action_id == *action_id
+                            && c.target_actor_id == *target_actor_id
+                    });
+                    if is_legal {
+                        let forecast = input
+                            .outcome_distributions
+                            .get(&(slot_index, target_index))
+                            .cloned();
+                        selected =
+                            Some((opt, action_id.clone(), target_actor_id.clone(), forecast));
+                        break;
+                    }
+                }
+            }
+        }
+        let Some((chosen_option, action_id, target_actor_id, forecast)) = selected else {
+            return Err(RecordingEnvError::IllegalAction {
+                action_id: String::from("no-mapped-legal-action"),
+            });
+        };
+
+        let switch_receipt = if selected_slot.requires_window_switch
+            || arbiter.active_window_id() != Some(selected_slot.window_id.as_str())
+        {
+            Some(arbiter.switch_active_window(&selected_slot.window_id, now_ms, mode)?)
+        } else {
+            None
+        };
+
+        let dispatch_req = MultiWindowDispatchRequest {
+            target_window_id: selected_slot.window_id.clone(),
+            expected_encounter_id: obs.binding.encounter_id.clone(),
+            expected_revision: obs.binding.revision,
+            decision_time_ms: now_ms,
+            mode,
+            action_id,
+            target_actor_id,
+        };
+        let dispatch_receipt = arbiter.dispatch_to_window(&dispatch_req)?;
+        let score = arbiter.score_dispatch(&dispatch_receipt, forecast)?;
+
+        Ok(Some(MultiWindowCombatStepReceipt {
+            selected_slot,
+            switch_receipt,
+            chosen_option,
+            dispatch_receipt,
+            score,
+            observed_window_count,
+        }))
+    }
+}
+
+/// Per-window combat snapshot tying a registered [`MultiWindowEncounterArbiter`] window to its
+/// W101 combatant state, legal card hand, and explicit `(slot_index, target_pedestal)` action mapping.
+#[derive(Debug, Clone)]
+pub struct WindowCombatTurnInput<'a> {
+    pub pips: Option<&'a CombatPips>,
+    pub hand: &'a [CombatCardCandidate],
+    pub player: &'a CombatantState,
+    pub enemies: &'a [CombatantState],
+    pub allies: &'a [CombatantState],
+    pub friendly_slots: &'a [usize],
+    /// Maps `(slot_index, target_pedestal)` to `(action_id, target_actor_id)` present in the
+    /// observed window's `legal_action_candidates`.
+    pub action_binding: BTreeMap<(usize, usize), (String, Option<String>)>,
+    /// Optional validated `OutcomeDistribution` forecasts keyed by `(slot_index, target_pedestal)`.
+    pub outcome_distributions: BTreeMap<(usize, usize), OutcomeDistribution>,
+}
+
+/// Auditable result of one multi-window combat turn routed through
+/// [`MultiWindowEncounterArbiter`] and [`CombatTurnEvaluator::evaluate_encounter_options`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct MultiWindowCombatStepReceipt {
+    pub selected_slot: ScheduledWindowSlot,
+    pub switch_receipt: Option<WindowSwitchReceipt>,
+    pub chosen_option: ScoredCombatOption,
+    pub dispatch_receipt: MultiWindowDispatchReceipt,
+    pub score: ReplayDecisionScore,
+    pub observed_window_count: usize,
+}
+
+impl CombatTurnEvaluator {
     /// Evaluates every legal option in the turn using full combat context and returns the top-ranked decision.
     pub fn evaluate_turn(
         &self,
@@ -3036,5 +3194,557 @@ mod encounter_triage_tests {
         let base = ward_score(&[]).expect("ward option present");
         let boosted = ward_score(&expiring).expect("ward option present");
         assert!(boosted > base, "base {base}, boosted {boosted}");
+    }
+
+    #[test]
+    fn multi_window_arbiter_combat_driver_routes_two_fights_with_zero_cross_window_bleed() {
+        use maelstrom_core::recording_env::{
+            ClockAlignment, ConsequenceSource, FieldProvenance, LegalActionCandidate,
+            NeutralRecordedObservation, ObservationBinding, RecordedAssetKind, RecordedAssetRef,
+            RecordedEncounterProvider, RecordedFrameRecord, RecordingManifest, ReplayModalityMask,
+            ReplayNamespace, ScorerTruthLabel, ViewportMetadata,
+        };
+
+        let digest_a: String = core::iter::repeat('a').take(64).collect();
+        let make_frame = |ns: &ReplayNamespace,
+                          session: &str,
+                          window: &str,
+                          encounter: &str,
+                          t: u64,
+                          rev: u64,
+                          ally_hp: u32,
+                          ally_pressure: f64,
+                          lethal_sweep: bool,
+                          candidates: Vec<(&str, &str)>,
+                          filmed_action: &str,
+                          filmed_target: &str|
+         -> RecordedFrameRecord {
+            let binding = ObservationBinding {
+                target_session_id: session.into(),
+                target_window_id: window.into(),
+                encounter_id: encounter.into(),
+                actor_id: "wizard-self".into(),
+                round: Some(rev as u32),
+                revision: rev,
+                card_instance_id: None,
+            };
+            let clock = ClockAlignment {
+                source_clock_ms: t,
+                virtual_time_ms: t,
+                uncertainty_ms: 4,
+                gap_ms: 0,
+            };
+            let interrupts = if lethal_sweep {
+                vec![OrderedInterruptSpec {
+                    order_index: 0,
+                    actor_id: "boss-sentinel".into(),
+                    trigger_kind: "pre-hit-sweep-aoe".into(),
+                    effect_summary: "lethal AoE counter".into(),
+                    lethal_if_triggered: true,
+                    provenance: FieldProvenance::observed("beacon-adapter", 0, 1.0),
+                }]
+            } else {
+                Vec::new()
+            };
+            let obs = NeutralRecordedObservation {
+                replay_namespace: ns.clone(),
+                binding: binding.clone(),
+                clock,
+                modalities: ReplayModalityMask::default(),
+                in_combat: Some(true),
+                entities: Vec::new(),
+                party_vitals: vec![PartyVitalEntry {
+                    actor_id: "ally-escort".into(),
+                    is_self: false,
+                    hp: ally_hp,
+                    max_hp: 1000,
+                    incoming_pressure: ally_pressure,
+                    provenance: FieldProvenance::observed("beacon-adapter", 0, 1.0),
+                }],
+                ordered_interrupts: interrupts,
+                mitigation_expiries: Vec::new(),
+                legal_action_candidates: candidates
+                    .into_iter()
+                    .map(|(aid, tid)| LegalActionCandidate {
+                        action_id: aid.into(),
+                        label: aid.into(),
+                        card_instance_id: None,
+                        target_actor_id: Some(tid.into()),
+                        legal: true,
+                        provenance: FieldProvenance::observed("beacon-adapter", 0, 1.0),
+                    })
+                    .collect(),
+                ui_tree_nodes: Vec::new(),
+                events: Vec::new(),
+                field_provenance: BTreeMap::new(),
+                raw_unknown_fields: BTreeMap::new(),
+            };
+            RecordedFrameRecord {
+                frame_id: format!("{window}-f-{t}"),
+                clock,
+                binding,
+                asset_ids: vec!["png-0".into()],
+                pixel_observation: Some(obs),
+                ui_tree_observation: None,
+                telemetry_observation: None,
+                raw_unknown_fields: BTreeMap::new(),
+                scorer_truth: Some(ScorerTruthLabel {
+                    decision_time_ms: t,
+                    filmed_action_id: filmed_action.into(),
+                    filmed_target_actor_id: Some(filmed_target.into()),
+                    observed_outcome: "win".into(),
+                    horizon_turns: 2,
+                }),
+            }
+        };
+
+        let make_provider = |session: &str,
+                             window: &str,
+                             frames: Vec<RecordedFrameRecord>|
+         -> RecordedEncounterProvider {
+            let mut hashes = BTreeMap::new();
+            hashes.insert("png-0".into(), digest_a.clone());
+            let manifest = RecordingManifest {
+                schema_version: 1,
+                session_id: session.into(),
+                target_window_id: window.into(),
+                game_id: "wizard101".into(),
+                viewport: ViewportMetadata {
+                    width: 1280,
+                    height: 720,
+                    dpi: 96,
+                    build_id: "beacon-two-window".into(),
+                    schema_version: 1,
+                },
+                assets: vec![RecordedAssetRef {
+                    asset_id: "png-0".into(),
+                    relative_path: "frames/0.png".into(),
+                    sha256: digest_a.clone(),
+                    kind: RecordedAssetKind::VideoChunk,
+                    byte_len: 256,
+                }],
+                frames,
+            };
+            RecordedEncounterProvider::import(manifest, &hashes).expect("import provider")
+        };
+
+        let ns_a = ReplayNamespace::new("sess-alpha").expect("ns a");
+        let ns_b = ReplayNamespace::new("sess-beta").expect("ns b");
+        let prov_a = make_provider(
+            "sess-alpha",
+            "win-alpha",
+            vec![
+                // Round 1: lethal AoE interrupt + critically wounded escort -> Mend ally-escort.
+                make_frame(
+                    &ns_a,
+                    "sess-alpha",
+                    "win-alpha",
+                    "enc-alpha",
+                    1000,
+                    1,
+                    180,
+                    0.75,
+                    true,
+                    vec![
+                        ("sweep:boss-sentinel", "boss-sentinel"),
+                        ("strike:boss-sentinel", "boss-sentinel"),
+                        ("mend:ally-escort", "ally-escort"),
+                    ],
+                    "mend:ally-escort",
+                    "ally-escort",
+                ),
+                // Round 2: escort healed (900/1000, low pressure) -> Strike boss-sentinel.
+                make_frame(
+                    &ns_a,
+                    "sess-alpha",
+                    "win-alpha",
+                    "enc-alpha",
+                    2000,
+                    2,
+                    900,
+                    0.10,
+                    true,
+                    vec![
+                        ("sweep:boss-sentinel", "boss-sentinel"),
+                        ("strike:boss-sentinel", "boss-sentinel"),
+                        ("mend:ally-escort", "ally-escort"),
+                    ],
+                    "strike:boss-sentinel",
+                    "boss-sentinel",
+                ),
+            ],
+        );
+        let prov_b = make_provider(
+            "sess-beta",
+            "win-beta",
+            vec![
+                make_frame(
+                    &ns_b,
+                    "sess-beta",
+                    "win-beta",
+                    "enc-beta",
+                    1000,
+                    1,
+                    950,
+                    0.05,
+                    false,
+                    vec![("strike:boss-warden", "boss-warden")],
+                    "strike:boss-warden",
+                    "boss-warden",
+                ),
+                make_frame(
+                    &ns_b,
+                    "sess-beta",
+                    "win-beta",
+                    "enc-beta",
+                    2000,
+                    2,
+                    920,
+                    0.05,
+                    false,
+                    vec![("strike:boss-warden", "boss-warden")],
+                    "strike:boss-warden",
+                    "boss-warden",
+                ),
+            ],
+        );
+
+        let mut arbiter = MultiWindowEncounterArbiter::new();
+        arbiter.register_window(prov_a).expect("reg a");
+        arbiter.register_window(prov_b).expect("reg b");
+
+        let eval = CombatTurnEvaluator::new(MagicSchool::Storm, 1.0);
+        let pips = CombatPips::new(4, 2, 0);
+        let (player, enemies_a, allies_a) = sample_combatants();
+        let mut boss_b = CombatantState::new(4, "boss-warden", MagicSchool::Ice, 900.0);
+        boss_b.max_health = 900.0;
+        let enemies_b = [boss_b];
+        let mut ally_b = CombatantState::new(1, "ally-escort", MagicSchool::Life, 950.0);
+        ally_b.max_health = 1000.0;
+        let allies_b = [ally_b];
+
+        let hand_a = sample_hand();
+        let mut strike_b = CombatCardCandidate::new(
+            0,
+            "Strike",
+            MagicSchool::Storm,
+            3,
+            SpellCardType::DamageSingle,
+        );
+        strike_b.base_damage = 550.0;
+        strike_b.accuracy = 0.95;
+        let hand_b = alloc::vec![strike_b];
+
+        let mut bind_a = BTreeMap::new();
+        bind_a.insert(
+            (0, 4),
+            ("sweep:boss-sentinel".into(), Some("boss-sentinel".into())),
+        );
+        bind_a.insert(
+            (1, 4),
+            ("strike:boss-sentinel".into(), Some("boss-sentinel".into())),
+        );
+        bind_a.insert(
+            (2, 1),
+            ("mend:ally-escort".into(), Some("ally-escort".into())),
+        );
+
+        let mut bind_b = BTreeMap::new();
+        bind_b.insert(
+            (0, 4),
+            ("strike:boss-warden".into(), Some("boss-warden".into())),
+        );
+
+        let mut inputs = BTreeMap::new();
+        inputs.insert(
+            "win-alpha".into(),
+            WindowCombatTurnInput {
+                pips: Some(&pips),
+                hand: &hand_a,
+                player: &player,
+                enemies: &enemies_a,
+                allies: &allies_a,
+                friendly_slots: &[2],
+                action_binding: bind_a,
+                outcome_distributions: BTreeMap::new(),
+            },
+        );
+        inputs.insert(
+            "win-beta".into(),
+            WindowCombatTurnInput {
+                pips: Some(&pips),
+                hand: &hand_b,
+                player: &player,
+                enemies: &enemies_b,
+                allies: &allies_b,
+                friendly_slots: &[],
+                action_binding: bind_b,
+                outcome_distributions: BTreeMap::new(),
+            },
+        );
+
+        // Round 1 staggered deadlines: win-beta (1400) before win-alpha (1700).
+        arbiter
+            .set_turn_deadline("win-alpha", 1000, ReplayProviderMode::PixelsOnly, 1700)
+            .expect("dl a1");
+        arbiter
+            .set_turn_deadline("win-beta", 1000, ReplayProviderMode::PixelsOnly, 1400)
+            .expect("dl b1");
+
+        // Turn 1: win-beta acts, win-alpha remains untouched (0 dispatches).
+        let s1 = eval
+            .execute_next_arbiter_combat_turn(
+                &mut arbiter,
+                &inputs,
+                1050,
+                ReplayProviderMode::PixelsOnly,
+            )
+            .expect("step 1")
+            .expect("slot 1");
+        assert_eq!(s1.observed_window_count, 2);
+        assert_eq!(s1.selected_slot.window_id, "win-beta");
+        assert!(
+            !s1.switch_receipt
+                .as_ref()
+                .expect("switch 1")
+                .physical_window_activated
+        );
+        assert_eq!(s1.dispatch_receipt.receipt.action_id, "strike:boss-warden");
+        assert!(!s1.dispatch_receipt.receipt.physical_input_dispatched);
+        assert!(matches!(
+            s1.score.consequence,
+            ConsequenceSource::ObservedFilmedCast { .. }
+        ));
+        assert_eq!(arbiter.snapshot().dispatches_per_window["win-beta"], 1);
+        assert_eq!(arbiter.snapshot().dispatches_per_window["win-alpha"], 0);
+
+        // Turn 2: win-alpha acts (AoE vetoed, Mend elevated on wounded escort), win-beta stays at 1.
+        let s2 = eval
+            .execute_next_arbiter_combat_turn(
+                &mut arbiter,
+                &inputs,
+                1100,
+                ReplayProviderMode::PixelsOnly,
+            )
+            .expect("step 2")
+            .expect("slot 2");
+        assert_eq!(s2.selected_slot.window_id, "win-alpha");
+        assert_eq!(s2.dispatch_receipt.receipt.action_id, "mend:ally-escort");
+        assert!(s2.score.matched_filmed_action && s2.score.matched_filmed_target);
+        assert_eq!(arbiter.snapshot().dispatches_per_window["win-alpha"], 1);
+        assert_eq!(arbiter.snapshot().dispatches_per_window["win-beta"], 1);
+
+        // Round 2 staggered deadlines: win-alpha (2400) before win-beta (2800).
+        // Notice win-alpha is ALREADY focused, so no extra window switch occurs!
+        arbiter
+            .set_turn_deadline("win-alpha", 2000, ReplayProviderMode::PixelsOnly, 2400)
+            .expect("dl a2");
+        arbiter
+            .set_turn_deadline("win-beta", 2000, ReplayProviderMode::PixelsOnly, 2800)
+            .expect("dl b2");
+
+        // Turn 3: win-alpha acts on Round 2 (escort now 900/1000 HP -> Strike boss-sentinel; AoE still vetoed).
+        let s3 = eval
+            .execute_next_arbiter_combat_turn(
+                &mut arbiter,
+                &inputs,
+                2050,
+                ReplayProviderMode::PixelsOnly,
+            )
+            .expect("step 3")
+            .expect("slot 3");
+        assert_eq!(s3.selected_slot.window_id, "win-alpha");
+        assert!(
+            s3.switch_receipt.is_none(),
+            "already focused window should not churn focus"
+        );
+        assert_eq!(
+            s3.dispatch_receipt.receipt.action_id,
+            "strike:boss-sentinel"
+        );
+        assert!(s3.score.matched_filmed_action && s3.score.matched_filmed_target);
+        assert_eq!(arbiter.snapshot().dispatches_per_window["win-alpha"], 2);
+        assert_eq!(arbiter.snapshot().dispatches_per_window["win-beta"], 1);
+
+        // Turn 4: win-beta acts on Round 2; win-alpha stays at 2.
+        let s4 = eval
+            .execute_next_arbiter_combat_turn(
+                &mut arbiter,
+                &inputs,
+                2100,
+                ReplayProviderMode::PixelsOnly,
+            )
+            .expect("step 4")
+            .expect("slot 4");
+        assert_eq!(s4.selected_slot.window_id, "win-beta");
+        assert!(s4.switch_receipt.is_some());
+        assert_eq!(s4.dispatch_receipt.receipt.action_id, "strike:boss-warden");
+        assert!(s4.score.matched_filmed_action && s4.score.matched_filmed_target);
+
+        // No pending turns left -> Ok(None), total 4 dispatches (2 per fight).
+        assert_eq!(
+            eval.execute_next_arbiter_combat_turn(
+                &mut arbiter,
+                &inputs,
+                2150,
+                ReplayProviderMode::PixelsOnly
+            )
+            .expect("done"),
+            None
+        );
+        let snap = arbiter.snapshot();
+        assert_eq!(snap.total_dispatches, 4);
+        assert_eq!(snap.dispatches_per_window["win-alpha"], 2);
+        assert_eq!(snap.dispatches_per_window["win-beta"], 2);
+    }
+
+    #[test]
+    fn multi_window_arbiter_combat_driver_fails_closed_on_missing_binding_or_expired_deadline() {
+        use maelstrom_core::recording_env::{
+            ClockAlignment, FieldProvenance, LegalActionCandidate, NeutralRecordedObservation,
+            ObservationBinding, RecordedAssetKind, RecordedAssetRef, RecordedEncounterProvider,
+            RecordedFrameRecord, RecordingManifest, ReplayModalityMask, ReplayNamespace,
+            ViewportMetadata,
+        };
+
+        let digest: String = core::iter::repeat('c').take(64).collect();
+        let ns = ReplayNamespace::new("sess-neg").expect("ns");
+        let binding = ObservationBinding {
+            target_session_id: "sess-neg".into(),
+            target_window_id: "win-neg".into(),
+            encounter_id: "enc-neg".into(),
+            actor_id: "wizard-self".into(),
+            round: Some(1),
+            revision: 1,
+            card_instance_id: None,
+        };
+        let clock = ClockAlignment {
+            source_clock_ms: 1000,
+            virtual_time_ms: 1000,
+            uncertainty_ms: 4,
+            gap_ms: 0,
+        };
+        let obs = NeutralRecordedObservation {
+            replay_namespace: ns,
+            binding: binding.clone(),
+            clock,
+            modalities: ReplayModalityMask::default(),
+            in_combat: Some(true),
+            entities: Vec::new(),
+            party_vitals: Vec::new(),
+            ordered_interrupts: Vec::new(),
+            mitigation_expiries: Vec::new(),
+            legal_action_candidates: vec![LegalActionCandidate {
+                action_id: "strike:boss".into(),
+                label: "Strike".into(),
+                card_instance_id: None,
+                target_actor_id: Some("boss".into()),
+                legal: true,
+                provenance: FieldProvenance::observed("adapter", 0, 1.0),
+            }],
+            ui_tree_nodes: Vec::new(),
+            events: Vec::new(),
+            field_provenance: BTreeMap::new(),
+            raw_unknown_fields: BTreeMap::new(),
+        };
+        let mut hashes = BTreeMap::new();
+        hashes.insert("png-0".into(), digest.clone());
+        let provider = RecordedEncounterProvider::import(
+            RecordingManifest {
+                schema_version: 1,
+                session_id: "sess-neg".into(),
+                target_window_id: "win-neg".into(),
+                game_id: "wizard101".into(),
+                viewport: ViewportMetadata {
+                    width: 1280,
+                    height: 720,
+                    dpi: 96,
+                    build_id: "neg".into(),
+                    schema_version: 1,
+                },
+                assets: vec![RecordedAssetRef {
+                    asset_id: "png-0".into(),
+                    relative_path: "frames/0.png".into(),
+                    sha256: digest,
+                    kind: RecordedAssetKind::VideoChunk,
+                    byte_len: 128,
+                }],
+                frames: vec![RecordedFrameRecord {
+                    frame_id: "f-0".into(),
+                    clock,
+                    binding,
+                    asset_ids: vec!["png-0".into()],
+                    pixel_observation: Some(obs),
+                    ui_tree_observation: None,
+                    telemetry_observation: None,
+                    raw_unknown_fields: BTreeMap::new(),
+                    scorer_truth: None,
+                }],
+            },
+            &hashes,
+        )
+        .expect("import");
+
+        let mut arbiter = MultiWindowEncounterArbiter::new();
+        arbiter.register_window(provider).expect("reg");
+        arbiter
+            .set_turn_deadline("win-neg", 1000, ReplayProviderMode::PixelsOnly, 1500)
+            .expect("deadline");
+
+        let eval = CombatTurnEvaluator::new(MagicSchool::Fire, 1.0);
+        let pips = CombatPips::new(2, 2, 0);
+        let mut player = CombatantState::new(0, "wizard-self", MagicSchool::Fire, 2000.0);
+        player.max_health = 2000.0;
+        let mut boss = CombatantState::new(4, "boss", MagicSchool::Ice, 800.0);
+        boss.max_health = 800.0;
+        let enemies = [boss];
+        let mut strike = CombatCardCandidate::new(
+            0,
+            "Strike",
+            MagicSchool::Fire,
+            3,
+            SpellCardType::DamageSingle,
+        );
+        strike.base_damage = 500.0;
+        strike.accuracy = 0.95;
+        let hand = [strike];
+
+        // 1. Empty action_binding -> fails closed with IllegalAction, zero dispatches.
+        let mut unmapped_inputs = BTreeMap::new();
+        unmapped_inputs.insert(
+            "win-neg".into(),
+            WindowCombatTurnInput {
+                pips: Some(&pips),
+                hand: &hand,
+                player: &player,
+                enemies: &enemies,
+                allies: &[],
+                friendly_slots: &[],
+                action_binding: BTreeMap::new(),
+                outcome_distributions: BTreeMap::new(),
+            },
+        );
+        assert!(matches!(
+            eval.execute_next_arbiter_combat_turn(
+                &mut arbiter,
+                &unmapped_inputs,
+                1100,
+                ReplayProviderMode::PixelsOnly
+            ),
+            Err(RecordingEnvError::IllegalAction { .. })
+        ));
+        assert_eq!(arbiter.snapshot().total_dispatches, 0);
+
+        // 2. Expired deadline -> fails closed with DecisionDeadlineExpired, zero dispatches.
+        assert!(matches!(
+            eval.execute_next_arbiter_combat_turn(
+                &mut arbiter,
+                &unmapped_inputs,
+                1501,
+                ReplayProviderMode::PixelsOnly
+            ),
+            Err(RecordingEnvError::DecisionDeadlineExpired { .. })
+        ));
+        assert_eq!(arbiter.snapshot().total_dispatches, 0);
     }
 }
