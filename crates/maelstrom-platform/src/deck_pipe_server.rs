@@ -193,9 +193,16 @@ pub fn sensor_rois_from_request(
 }
 
 /// `evaluate-sensors` request for qualify-pack. Without ROIs every manifest sensor reads
-/// `missing-roi`, so the workspace's `hud-calib.json` is sent when present.
+/// `missing-roi`, so the workspace's `hud-calib.json` is sent when present. Requests
+/// `use_cached_frame: true` so sensors measure the exact same frame verified by the preceding
+/// `capture-frame-meta` step (same-frame timestamp, client dimensions, ROI rects, and readings).
 fn sensor_qualification_request(slug: &str, ws_dir: &Path) -> serde_json::Value {
-    let mut req = serde_json::json!({ "command": "evaluate-sensors", "slug": slug });
+    let mut req = serde_json::json!({
+        "command": "evaluate-sensors",
+        "slug": slug,
+        "use_cached_frame": true,
+        "wait_ms": 0,
+    });
     if let Ok(calib) = std::fs::read_to_string(ws_dir.join("hud-calib.json")) {
         req["hud_calib"] = serde_json::json!(calib);
     }
@@ -623,10 +630,13 @@ impl RustJobDeckHost {
                     self,
                     &mut steps,
                     "capture-frame-meta",
-                    serde_json::json!({ "command": "capture-frame-meta" }),
+                    serde_json::json!({
+                        "command": "capture-frame-meta",
+                        "wait_ms": crate::wgc_capture::DEFAULT_WGC_FIRST_FRAME_WAIT_MS,
+                    }),
                 );
-                // `capture-frame-meta` answers ok with has_frame=false when no frame is ready yet;
-                // a qualification step must not pass without an actual frame (Codex P-1 live run).
+                // Defense-in-depth: fail the qualification step unless a usable frame arrived
+                // (Codex P-1 live run).
                 if let Some(step) = steps.last_mut() {
                     fail_step_without_frame(step);
                 }
@@ -1147,13 +1157,43 @@ impl RustJobDeckHost {
                     let readings = crate::adapter_sensors::evaluate_manifest_sensors(
                         &manifest, &rois, &bgra, width, height,
                     );
-                    return serde_json::json!({ "ok": true, "readings": readings }).to_string();
+                    return serde_json::json!({
+                        "ok": true,
+                        "frame_source": "inline",
+                        "width": width,
+                        "height": height,
+                        "roi_rects": rois,
+                        "readings": readings,
+                    })
+                    .to_string();
                 }
 
                 #[cfg(windows)]
                 if let Some(capturer) = self.wgc_capturer.as_ref() {
-                    match capturer.try_grab_frame() {
-                        Ok(Some(frame)) => {
+                    let use_cached = parsed
+                        .get("use_cached_frame")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let wait_ms = parsed
+                        .get("wait_ms")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0)
+                        .min(crate::wgc_capture::MAX_WGC_WAIT_MS);
+                    let grabbed = if use_cached {
+                        if let Some(cached) = capturer.latest_cached_frame() {
+                            Ok(Some((cached, "wgc-cached")))
+                        } else {
+                            capturer
+                                .grab_frame_with_timeout(wait_ms)
+                                .map(|(f, _)| f.map(|frame| (frame, "wgc-fresh")))
+                        }
+                    } else {
+                        capturer
+                            .grab_frame_with_timeout(wait_ms)
+                            .map(|(f, _)| f.map(|frame| (frame, "wgc-fresh")))
+                    };
+                    match grabbed {
+                        Ok(Some((frame, frame_source))) => {
                             let rois = match sensor_rois_from_request(
                                 &parsed,
                                 frame.width,
@@ -1174,17 +1214,27 @@ impl RustJobDeckHost {
                             );
                             return serde_json::json!({
                                 "ok": true,
+                                "frame_source": frame_source,
+                                "frame_seq": frame.frame_seq,
+                                "frame_timestamp_ms": frame.frame_timestamp_ms,
                                 "width": frame.width,
                                 "height": frame.height,
+                                "roi_rects": rois,
                                 "readings": readings,
                             })
                             .to_string();
                         }
                         Ok(None) => {
-                            return serde_json::json!({ "ok": false, "error": "no-wgc-frame-ready" })
-                                .to_string()
+                            return serde_json::json!({
+                                "ok": false,
+                                "pending": true,
+                                "error": "no-wgc-frame-ready",
+                            })
+                            .to_string()
                         }
-                        Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+                        Err(e) => {
+                            return serde_json::json!({ "ok": false, "error": e }).to_string()
+                        }
                     }
                 }
                 serde_json::json!({ "ok": false, "error": "no-frame-or-wgc-capturer" }).to_string()
@@ -1286,28 +1336,48 @@ impl RustJobDeckHost {
                 #[cfg(windows)]
                 {
                     if let Some(cap) = self.wgc_capturer.as_ref() {
-                        match cap.try_grab_frame() {
-                            Ok(Some(frame)) => {
+                        let wait_ms = parsed
+                            .get("wait_ms")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(0)
+                            .min(crate::wgc_capture::MAX_WGC_WAIT_MS);
+                        match cap.grab_frame_with_timeout(wait_ms) {
+                            Ok((Some(frame), waited_ms)) => {
                                 return serde_json::json!({
                                     "ok": true,
                                     "has_frame": true,
+                                    "frame_seq": frame.frame_seq,
+                                    "frame_timestamp_ms": frame.frame_timestamp_ms,
                                     "width": frame.width,
                                     "height": frame.height,
                                     "byte_len": frame.bgra.len(),
+                                    "waited_ms": waited_ms,
                                 })
                                 .to_string()
                             }
-                            Ok(None) => {
-                                return serde_json::json!({ "ok": true, "has_frame": false })
-                                    .to_string()
+                            Ok((None, waited_ms)) => {
+                                return serde_json::json!({
+                                    "ok": false,
+                                    "has_frame": false,
+                                    "pending": true,
+                                    "waited_ms": waited_ms,
+                                    "error": "no-wgc-frame-ready",
+                                })
+                                .to_string()
                             }
                             Err(e) => {
-                                return serde_json::json!({ "ok": false, "error": e }).to_string()
+                                return serde_json::json!({
+                                    "ok": false,
+                                    "has_frame": false,
+                                    "error": e,
+                                })
+                                .to_string()
                             }
                         }
                     }
                 }
-                serde_json::json!({ "ok": false, "error": "capture-not-open" }).to_string()
+                serde_json::json!({ "ok": false, "has_frame": false, "error": "capture-not-open" })
+                    .to_string()
             }
             "audio-loopback-config" => {
                 let pid = parsed
@@ -1794,12 +1864,15 @@ impl RustJobDeckHost {
                             .and_then(|v| v.as_str())
                             .or(m.game_build_fingerprint.as_deref())
                             .unwrap_or("");
+                        let is_sha256_pin = expected_fp.len() == 64
+                            && expected_fp.bytes().all(|b| b.is_ascii_hexdigit());
                         let rule = crate::client_probe::TargetIdentityRule {
                             expected_build_fingerprint: expected_fp.to_owned(),
                             expected_image_sha256: parsed
                                 .get("expected_image_sha256")
                                 .and_then(|v| v.as_str())
-                                .map(str::to_owned),
+                                .map(str::to_owned)
+                                .or_else(|| is_sha256_pin.then(|| expected_fp.to_owned())),
                         };
                         let probe = crate::client_probe::WindowsClientProcessProbe;
                         let expected_pid =
@@ -5375,6 +5448,26 @@ mod tests {
             sensor_qualification_request("w101", &games_dir.join("w101")),
         );
         assert_eq!(calibrated["ok"], true, "{calibrated}");
+        assert_eq!(calibrated["detail"]["width"], serde_json::json!(w));
+        assert_eq!(calibrated["detail"]["height"], serde_json::json!(h));
+        assert_eq!(
+            calibrated["detail"]["frame_source"],
+            serde_json::json!("inline")
+        );
+        assert!(
+            calibrated["detail"]["roi_rects"]["hud.health"]["width"]
+                .as_u64()
+                .unwrap_or(0)
+                > 0,
+            "missing pixel roi_rects in evaluate-sensors output: {calibrated}"
+        );
+        assert!(
+            calibrated["detail"]["roi_rects"]["hud.mana"]["width"]
+                .as_u64()
+                .unwrap_or(0)
+                > 0,
+            "missing hud.mana pixel roi_rect: {calibrated}"
+        );
         assert_eq!(
             calibrated["unresolved_sensors"]["vital.energy_ratio"],
             serde_json::json!("missing-roi:fishing.energyOrb"),
@@ -5417,6 +5510,28 @@ mod tests {
             serde_json::json!({ "command": "evaluate-sensors", "slug": "w101" }),
         );
         assert_eq!(uncalibrated["ok"], false, "{uncalibrated}");
+    }
+
+    #[test]
+    fn w101_shared_manifest_has_verified_build_pin_and_same_frame_sensor_request() {
+        let games_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games");
+        let w101_dir = games_dir.join("w101");
+        let raw = std::fs::read_to_string(w101_dir.join("manifest.json")).expect("read manifest");
+        let manifest =
+            maelstrom_core::adapter_manifest::AdapterManifest::from_json(&raw).expect("parse");
+        assert_eq!(
+            manifest.game_build_fingerprint.as_deref(),
+            Some("12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960")
+        );
+        assert!(
+            manifest.validate_live_qualification_ready().is_ok(),
+            "shared w101 manifest must carry verified build pin"
+        );
+
+        let req = sensor_qualification_request("w101", &w101_dir);
+        assert_eq!(req["use_cached_frame"], serde_json::json!(true));
+        assert_eq!(req["wait_ms"], serde_json::json!(0));
+        assert!(req["hud_calib"].as_str().is_some());
     }
 
     #[test]

@@ -2,6 +2,7 @@
   "schema_version": 1,
   "game_id": "w101",
   "pack_revision": "w101-v1.0.0",
+  "game_build_fingerprint": "12fe6958c6b4b993856bdadca1a631263666d57c561d373c748360e43c92b960",
   "inherits_skills": [
     "skill.locomotion.wasd3d",
     "skill.hud.ocr_prompts",

@@ -1,11 +1,64 @@
 //! `wgc_capture`: Native Windows.Graphics.Capture (WGC) + D3D11 staging readback
 //! (`PROP-CAPTURE-01`), replacing C#'s `WindowObserver.cs` / `WorkspaceCapture.cs`.
+//!
+//! # Invariants & Fail-Closed Guarantees
+//! - Double-buffered free-threaded frame pool (`WGC_FRAME_POOL_BUFFERS = 2`) per Microsoft WGC
+//!   guidance so DWM can write the next frame while the consumer reads back the current one.
+//! - Rejects `HWND == 0`, minimized (`IsIconic`) windows, and zero-area capture items on open.
+//! - Non-zero COM `HRESULT` failures from `TryGetNextFrame` propagate as `Err(...)` instead of
+//!   being silently masked as `Ok(None)`.
+//! - Every usable frame records its DWM `SystemRelativeTime` (`frame_timestamp_ms`) and monotonic
+//!   `frame_seq`, and is cached in `last_frame` so sequential `capture-frame-meta` and
+//!   `evaluate-sensors` calls can inspect and measure the exact same frame.
 
+/// Double-buffered WGC frame pool size recommended so DWM presentation does not stall on readback.
+pub const WGC_FRAME_POOL_BUFFERS: i32 = 2;
+
+/// Default bounded wait window (ms) for the first usable DWM frame after `StartCapture()`.
+/// Cold WGC + D3D11 session startup on 60 Hz / HDR displays commonly takes 1–3 compositor frames
+/// (16–150 ms); 1500 ms provides generous headroom while remaining strictly bounded.
+pub const DEFAULT_WGC_FIRST_FRAME_WAIT_MS: u64 = 1_500;
+
+/// Maximum caller-requested WGC wait window (ms) accepted over the local pipe.
+pub const MAX_WGC_WAIT_MS: u64 = 5_000;
+
+/// Poll interval (ms) used inside [`WgcWindowCapturer::grab_frame_with_timeout`] (approx. 1 frame
+/// at 60 Hz) so first-frame readiness returns promptly without busy-spinning.
+pub const WGC_FRAME_POLL_INTERVAL_MS: u64 = 15;
+
+/// Single CPU-staged BGRA8 frame captured from Windows.Graphics.Capture.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WgcFrame {
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
+    /// Monotonic per-capturer frame sequence number (`1, 2, ...`).
+    pub frame_seq: u64,
+    /// DWM `SystemRelativeTime` converted from 100-nanosecond ticks to milliseconds.
+    pub frame_timestamp_ms: u64,
+}
+
+impl WgcFrame {
+    /// Returns `true` iff dimensions are positive and `bgra` holds exactly `width * height * 4` bytes.
+    pub fn is_usable(&self) -> bool {
+        if self.width == 0 || self.height == 0 {
+            return false;
+        }
+        (self.width as usize)
+            .checked_mul(self.height as usize)
+            .and_then(|px| px.checked_mul(4))
+            .is_some_and(|expected| self.bgra.len() == expected)
+    }
+}
+
+/// Computes the bounded number of poll sleeps (`WGC_FRAME_POLL_INTERVAL_MS` each) for `timeout_ms`.
+pub fn bounded_wgc_poll_attempts(timeout_ms: u64) -> u64 {
+    let clamped = timeout_ms.min(MAX_WGC_WAIT_MS);
+    if clamped == 0 {
+        0
+    } else {
+        clamped.div_ceil(WGC_FRAME_POLL_INTERVAL_MS)
+    }
 }
 
 /// Returns `true` if Windows.Graphics.Capture (`GraphicsCaptureSession::IsSupported`) is available.
@@ -19,7 +72,8 @@ pub fn is_wgc_supported() -> bool {
     false
 }
 
-/// Bounded Windows.Graphics.Capture session for a single `HWND`, with D3D11 CPU staging readback.
+/// Bounded Windows.Graphics.Capture session for a single `HWND`, with D3D11 CPU staging readback
+/// and latest-frame caching for same-frame metadata + sensor evaluation.
 #[cfg(windows)]
 pub struct WgcWindowCapturer {
     d3d_device: windows::Win32::Graphics::Direct3D11::ID3D11Device,
@@ -27,6 +81,8 @@ pub struct WgcWindowCapturer {
     frame_pool: windows::Graphics::Capture::Direct3D11CaptureFramePool,
     session: windows::Graphics::Capture::GraphicsCaptureSession,
     _item: windows::Graphics::Capture::GraphicsCaptureItem,
+    frame_seq: std::sync::atomic::AtomicU64,
+    last_frame: std::sync::Mutex<Option<WgcFrame>>,
 }
 
 #[cfg(windows)]
@@ -45,12 +101,20 @@ impl WgcWindowCapturer {
         use windows::Win32::Graphics::Dxgi::IDXGIDevice;
         use windows::Win32::System::WinRT::Direct3D11::CreateDirect3D11DeviceFromDXGIDevice;
         use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
+        use windows::Win32::UI::WindowsAndMessaging::IsIconic;
 
         if hwnd == 0 {
             return Err("WGC requires a non-zero HWND".into());
         }
         if !is_wgc_supported() {
             return Err("Windows.Graphics.Capture is not supported on this OS".into());
+        }
+        let win_hwnd = HWND(hwnd as usize as *mut std::ffi::c_void);
+        // SAFETY: `IsIconic` safely validates `win_hwnd` and returns `FALSE` for non-minimized/invalid handles.
+        if unsafe { IsIconic(win_hwnd) }.as_bool() {
+            return Err(format!(
+                "WGC target HWND 0x{hwnd:X} is minimized (IsIconic=true)"
+            ));
         }
 
         let mut d3d_device: Option<ID3D11Device> = None;
@@ -88,15 +152,20 @@ impl WgcWindowCapturer {
         let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
             .map_err(|e| format!("IGraphicsCaptureItemInterop factory: {e}"))?;
         // SAFETY: `hwnd` is non-zero; `CreateForWindow` returns a WinRT `HRESULT` error if `hwnd` is not a capturable top-level window.
-        let item: GraphicsCaptureItem =
-            unsafe { interop.CreateForWindow(HWND(hwnd as usize as *mut std::ffi::c_void)) }
-                .map_err(|e| format!("CreateForWindow(0x{hwnd:X}): {e}"))?;
+        let item: GraphicsCaptureItem = unsafe { interop.CreateForWindow(win_hwnd) }
+            .map_err(|e| format!("CreateForWindow(0x{hwnd:X}): {e}"))?;
 
         let size = item.Size().map_err(|e| format!("item.Size: {e}"))?;
+        if size.Width <= 0 || size.Height <= 0 {
+            return Err(format!(
+                "WGC capture item for HWND 0x{hwnd:X} has non-positive size ({}x{})",
+                size.Width, size.Height
+            ));
+        }
         let frame_pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             &winrt_device,
             DirectXPixelFormat::B8G8R8A8UIntNormalized,
-            1,
+            WGC_FRAME_POOL_BUFFERS,
             size,
         )
         .map_err(|e| format!("CreateFreeThreaded: {e}"))?;
@@ -113,11 +182,20 @@ impl WgcWindowCapturer {
             frame_pool,
             session,
             _item: item,
+            frame_seq: std::sync::atomic::AtomicU64::new(0),
+            last_frame: std::sync::Mutex::new(None),
         })
     }
 
-    /// Attempts to grab the next available WGC frame and copy it to CPU BGRA8 memory.
+    /// Returns a clone of the most recently captured usable frame without polling WGC.
+    pub fn latest_cached_frame(&self) -> Option<WgcFrame> {
+        self.last_frame.lock().ok().and_then(|g| g.clone())
+    }
+
+    /// Non-blocking single attempt to grab the next available WGC frame and copy it to CPU BGRA8.
+    /// Propagates non-zero COM `HRESULT` failures; caches every usable frame in `last_frame`.
     pub fn try_grab_frame(&self) -> Result<Option<WgcFrame>, String> {
+        use std::sync::atomic::Ordering;
         use windows::core::Interface;
         use windows::Win32::Graphics::Direct3D11::{
             ID3D11Texture2D, D3D11_CPU_ACCESS_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
@@ -127,8 +205,16 @@ impl WgcWindowCapturer {
 
         let frame = match self.frame_pool.TryGetNextFrame() {
             Ok(f) => f,
-            Err(_) => return Ok(None),
+            // WinRT returns S_OK (HRESULT 0) with a null pointer when the pool has no frame yet;
+            // any non-zero HRESULT is a real capture/device error and must not be masked.
+            Err(e) if e.code().0 == 0 => return Ok(None),
+            Err(e) => return Err(format!("TryGetNextFrame: {e}")),
         };
+        let frame_timestamp_ms = frame
+            .SystemRelativeTime()
+            .ok()
+            .map(|ts| (ts.Duration.max(0) as u64) / 10_000)
+            .unwrap_or(0);
         let surface = frame.Surface().map_err(|e| format!("frame.Surface: {e}"))?;
         let access: IDirect3DDxgiInterfaceAccess = surface
             .cast()
@@ -142,6 +228,10 @@ impl WgcWindowCapturer {
         unsafe { texture.GetDesc(&mut desc) };
         let width = desc.Width;
         let height = desc.Height;
+        if width == 0 || height == 0 {
+            let _ = frame.Close();
+            return Ok(None);
+        }
 
         let mut staging_desc = desc;
         staging_desc.Usage = D3D11_USAGE_STAGING;
@@ -193,11 +283,43 @@ impl WgcWindowCapturer {
         }
         let _ = frame.Close();
 
-        Ok(Some(WgcFrame {
+        let seq = self.frame_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let captured = WgcFrame {
             width,
             height,
             bgra,
-        }))
+            frame_seq: seq,
+            frame_timestamp_ms,
+        };
+        if !captured.is_usable() {
+            return Ok(None);
+        }
+        if let Ok(mut guard) = self.last_frame.lock() {
+            *guard = Some(captured.clone());
+        }
+        Ok(Some(captured))
+    }
+
+    /// Waits boundedly (up to `timeout_ms`, capped at [`MAX_WGC_WAIT_MS`]) for the next usable
+    /// WGC frame, polling every [`WGC_FRAME_POLL_INTERVAL_MS`]. Returns `(Some(frame), waited_ms)`
+    /// as soon as a usable frame arrives, or `(None, waited_ms)` if the timeout expires.
+    pub fn grab_frame_with_timeout(
+        &self,
+        timeout_ms: u64,
+    ) -> Result<(Option<WgcFrame>, u64), String> {
+        let mut waited_ms = 0u64;
+        if let Some(frame) = self.try_grab_frame()? {
+            return Ok((Some(frame), waited_ms));
+        }
+        let max_polls = bounded_wgc_poll_attempts(timeout_ms);
+        for _ in 0..max_polls {
+            std::thread::sleep(std::time::Duration::from_millis(WGC_FRAME_POLL_INTERVAL_MS));
+            waited_ms = waited_ms.saturating_add(WGC_FRAME_POLL_INTERVAL_MS);
+            if let Some(frame) = self.try_grab_frame()? {
+                return Ok((Some(frame), waited_ms));
+            }
+        }
+        Ok((None, waited_ms))
     }
 }
 
@@ -279,5 +401,47 @@ mod tests {
             assert!(is_wgc_supported());
             assert!(WgcWindowCapturer::open_hwnd(0).is_err());
         }
+    }
+
+    #[test]
+    fn wgc_frame_usability_and_bounded_poll_attempts_fail_closed() {
+        let empty = WgcFrame {
+            width: 0,
+            height: 0,
+            bgra: Vec::new(),
+            frame_seq: 1,
+            frame_timestamp_ms: 100,
+        };
+        assert!(!empty.is_usable());
+
+        let short_buf = WgcFrame {
+            width: 4,
+            height: 4,
+            bgra: vec![0u8; 16],
+            frame_seq: 2,
+            frame_timestamp_ms: 100,
+        };
+        assert!(!short_buf.is_usable());
+
+        let good = WgcFrame {
+            width: 4,
+            height: 4,
+            bgra: vec![0u8; 4 * 4 * 4],
+            frame_seq: 3,
+            frame_timestamp_ms: 116,
+        };
+        assert!(good.is_usable());
+
+        assert_eq!(bounded_wgc_poll_attempts(0), 0);
+        assert_eq!(bounded_wgc_poll_attempts(1), 1);
+        assert_eq!(
+            bounded_wgc_poll_attempts(DEFAULT_WGC_FIRST_FRAME_WAIT_MS),
+            DEFAULT_WGC_FIRST_FRAME_WAIT_MS.div_ceil(WGC_FRAME_POLL_INTERVAL_MS)
+        );
+        // Oversized caller timeout clamps strictly to MAX_WGC_WAIT_MS.
+        assert_eq!(
+            bounded_wgc_poll_attempts(999_999),
+            MAX_WGC_WAIT_MS.div_ceil(WGC_FRAME_POLL_INTERVAL_MS)
+        );
     }
 }
