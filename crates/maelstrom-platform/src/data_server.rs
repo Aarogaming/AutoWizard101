@@ -420,6 +420,77 @@ impl MaelstromDataServer {
         })
     }
 
+    /// Non-clobbering per-provider ingestion into `Context`: merges observed fields from
+    /// sibling providers for the same target (via `CategorizedDataStore::ingest_provider_patch`),
+    /// notifies `DataTopic::Context` (and `DataTopic::Resources` if clearing the last live
+    /// provider also cleared `observed_vitals`), updates the broadcast mirror, and returns a
+    /// [`DataIngestionReceipt`].
+    pub fn ingest_provider_patch(
+        &mut self,
+        snapshot: AdapterInternalSnapshot,
+    ) -> Result<DataIngestionReceipt, String> {
+        let prev_res_rev = self.categorized.resources().revision;
+        let context_revision = self.categorized.ingest_provider_patch(&snapshot)?;
+        let observed_booleans = self.categorized.context().observed_booleans;
+        let ui_node_count = self.categorized.context().ui_node_count;
+
+        self.latest.zone = self.categorized.context().zone.clone();
+        self.latest.position = self.categorized.context().position;
+        self.latest.in_combat = self.categorized.context().in_combat;
+        self.latest.derived_facts.insert(
+            "observation_id".to_string(),
+            snapshot.identity.observation_id.clone(),
+        );
+        self.latest.derived_facts.insert(
+            "provider_id".to_string(),
+            snapshot.identity.provider_id.clone(),
+        );
+        self.latest.derived_facts.insert(
+            "provider_present".to_string(),
+            snapshot.identity.provider_present.to_string(),
+        );
+        self.latest
+            .derived_facts
+            .insert("ui_node_count".to_string(), ui_node_count.to_string());
+
+        let mut changed = DataTopicMask::from_topic(DataTopic::Context);
+        if self.categorized.resources().revision != prev_res_rev {
+            self.latest.health_ratio = self.categorized.resources().observed_vitals.health_ratio;
+            self.latest.mana_ratio = self.categorized.resources().observed_vitals.mana_ratio;
+            changed = changed.union(DataTopicMask::from_topic(DataTopic::Resources));
+        }
+        let subscribers_notified = self.notify_topic_subscribers(changed);
+        self.broadcast_current(snapshot.identity.captured_ms as f64);
+
+        Ok(DataIngestionReceipt {
+            identity: snapshot.identity,
+            context_revision,
+            server_sequence: self.sequence,
+            observed_booleans,
+            ui_node_count,
+            subscribers_notified,
+        })
+    }
+
+    /// Publishes tri-state observed HUD vitals (`Some(0.0..=1.0)` when measured, `None` when
+    /// unobserved or after HUD disappearance) into `DataTopic::Resources` and notifies active
+    /// `Resources` subscribers.
+    pub fn publish_observed_vitals(
+        &mut self,
+        health_ratio: Option<f64>,
+        mana_ratio: Option<f64>,
+        energy_ratio: Option<f64>,
+    ) -> u64 {
+        let rev = self
+            .categorized
+            .publish_observed_vitals(health_ratio, mana_ratio, energy_ratio);
+        let vitals = self.categorized.resources().observed_vitals;
+        self.latest.health_ratio = vitals.health_ratio;
+        self.latest.mana_ratio = vitals.mana_ratio;
+        let _ = self.notify_topic_subscribers(DataTopicMask::from_topic(DataTopic::Resources));
+        rev
+    }
+
     pub fn snapshot_domains_json(&self, topic_mask: u32) -> String {
         let snap = self
             .categorized
@@ -905,5 +976,78 @@ mod adapter_snapshot_tests {
         // Subscriber must not have received anything from rejected snapshots.
         assert!(ctx_rx.try_recv().is_err());
         assert_eq!(srv.categorized.sequence(), 0);
+    }
+
+    #[test]
+    fn provider_patch_preserves_sibling_context_and_observed_vitals_clear_to_unknown() {
+        let mut srv = MaelstromDataServer::new("test-build-hash");
+        let ctx_rx = srv.subscribe_topics(DataTopicMask::from_topic(DataTopic::Context));
+        let res_rx = srv.subscribe_topics(DataTopicMask::from_topic(DataTopic::Resources));
+        let _ = ctx_rx.try_recv().expect("initial ctx");
+        let _ = res_rx.try_recv().expect("initial res");
+
+        let pose = AdapterInternalSnapshot {
+            identity: ObservationIdentity {
+                observation_id: "pose-1".to_string(),
+                game_id: "wizard101".to_string(),
+                provider_id: "w101-memory".to_string(),
+                provider_present: true,
+                target_pid: Some(59852),
+                target_hwnd: Some(10),
+                captured_ms: 5_000,
+            },
+            zone: Some("WizardCity/WC_Hub".to_string()),
+            position: Some([4.0, 5.0, 0.0]),
+            yaw_rad: Some(0.5),
+            booleans: ObservedContextBooleans {
+                in_combat: Some(false),
+                ..ObservedContextBooleans::default()
+            },
+            active_ui_prompt: None,
+            ui_node_count: 0,
+            ui_tree_nodes: Vec::new(),
+        };
+        srv.ingest_provider_patch(pose).expect("pose");
+        let _ = ctx_rx.try_recv().expect("pose delivered");
+
+        // Sibling sensor patch arrives within 2s window with only prompt -> pose/zone preserved!
+        let prompt = AdapterInternalSnapshot {
+            identity: ObservationIdentity {
+                observation_id: "prompt-2".to_string(),
+                game_id: "wizard101".to_string(),
+                provider_id: "rust-host-sensors:wgc-cached".to_string(),
+                provider_present: true,
+                target_pid: Some(59852),
+                target_hwnd: Some(10),
+                captured_ms: 5_200,
+            },
+            zone: None,
+            position: None,
+            yaw_rad: None,
+            booleans: ObservedContextBooleans::default(),
+            active_ui_prompt: Some("Press X".to_string()),
+            ui_node_count: 0,
+            ui_tree_nodes: Vec::new(),
+        };
+        srv.ingest_provider_patch(prompt).expect("prompt");
+        let merged = ctx_rx.try_recv().expect("merged ctx").context.expect("ctx");
+        assert_eq!(merged.zone, "WizardCity/WC_Hub");
+        assert_eq!(merged.observed_yaw_rad, Some(0.5));
+        assert_eq!(merged.active_ui_prompt.as_deref(), Some("Press X"));
+
+        // Publish vitals then clear them when HUD disappears.
+        srv.publish_observed_vitals(Some(0.9), Some(0.8), None);
+        let r1 = res_rx.try_recv().expect("vitals 1").resources.expect("res");
+        assert_eq!(r1.observed_vitals.health_ratio, Some(0.9));
+        assert_eq!(r1.observed_vitals.mana_ratio, Some(0.8));
+        assert_eq!(r1.observed_vitals.energy_ratio, None);
+
+        srv.publish_observed_vitals(None, None, None);
+        let r2 = res_rx
+            .try_recv()
+            .expect("vitals cleared")
+            .resources
+            .expect("res");
+        assert!(r2.observed_vitals.all_unknown());
     }
 }

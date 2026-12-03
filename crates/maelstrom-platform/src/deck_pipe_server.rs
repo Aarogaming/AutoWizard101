@@ -550,12 +550,12 @@ impl RustJobDeckHost {
     }
 
     /// Publishes measured sensor readings from `evaluate-sensors` into the resident
-    /// `MaelstromDataServer` (`DataTopic::Context` and, when vitals are observed,
-    /// `DataTopic::Resources`) while preserving `None` for all unobserved booleans.
+    /// `MaelstromDataServer` (`DataTopic::Context` via non-clobbering `ingest_provider_patch`,
+    /// and `DataTopic::Resources` via tri-state `publish_observed_vitals`) while preserving
+    /// `None` for all unobserved booleans and vitals.
     ///
     /// Only a captured frame (`frame_seq` is `Some`) is attributed to the connected game window;
-    /// caller-supplied pixels carry no target. `ResourcesDomainState` has no unknown form, so it
-    /// is published only when health and mana were both measured in this evaluation.
+    /// caller-supplied pixels carry no target.
     fn publish_sensor_readings_to_data_server(
         &mut self,
         slug: &str,
@@ -566,15 +566,23 @@ impl RustJobDeckHost {
     ) -> Result<maelstrom_core::data_service::DataIngestionReceipt, String> {
         use crate::adapter_sensors::SensorFactValue;
         use maelstrom_core::data_service::{
-            AdapterInternalSnapshot, DataTopic, ObservationIdentity, ObservedContextBooleans,
+            AdapterInternalSnapshot, ObservationIdentity, ObservedContextBooleans,
         };
 
         let mut any_measured = false;
+        let mut any_vital_sensor = false;
         let mut active_prompt: Option<String> = None;
         let mut health_ratio: Option<f64> = None;
         let mut mana_ratio: Option<f64> = None;
+        let mut energy_ratio: Option<f64> = None;
 
         for (fact_id, value) in readings {
+            if fact_id == "vital.health_ratio"
+                || fact_id == "vital.mana_ratio"
+                || fact_id == "vital.energy_ratio"
+            {
+                any_vital_sensor = true;
+            }
             match value {
                 SensorFactValue::Ratio(r) => {
                     any_measured = true;
@@ -582,6 +590,8 @@ impl RustJobDeckHost {
                         health_ratio = Some(*r);
                     } else if fact_id == "vital.mana_ratio" {
                         mana_ratio = Some(*r);
+                    } else if fact_id == "vital.energy_ratio" {
+                        energy_ratio = Some(*r);
                     }
                 }
                 SensorFactValue::Text(t) if !t.trim().is_empty() => {
@@ -648,17 +658,12 @@ impl RustJobDeckHost {
             )
         };
 
-        let receipt = self.data_server.ingest_adapter_snapshot(snapshot)?;
+        let receipt = self.data_server.ingest_provider_patch(snapshot)?;
 
-        if let (Some(health), Some(mana)) = (health_ratio, mana_ratio) {
-            let mut next_res = self.data_server.categorized.resources().clone();
-            next_res.health_ratio = health;
-            next_res.mana_ratio = mana;
-            if let Ok(encoded) = serde_json::to_string(&next_res) {
-                let _ = self
-                    .data_server
-                    .publish_domain_json(DataTopic::Resources as u32, &encoded);
-            }
+        if any_vital_sensor {
+            let _ =
+                self.data_server
+                    .publish_observed_vitals(health_ratio, mana_ratio, energy_ratio);
         }
 
         Ok(receipt)
@@ -1103,6 +1108,7 @@ impl RustJobDeckHost {
                     "data-knowledge-summary",
                     "data-ingest-adapter-snapshot",
                     "data-subscriber-readback",
+                    "client-build-status",
                     "qualify-pack",
                     "recording-env-import",
                     "recording-env-publish",
@@ -3973,7 +3979,17 @@ impl RustJobDeckHost {
                     } else {
                         Err("snapshot or snapshot_json required".to_string())
                     };
-                match snap_res.and_then(|snap| self.data_server.ingest_adapter_snapshot(snap)) {
+                let merge_provider_slot = parsed
+                    .get("merge_provider_slot")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                match snap_res.and_then(|snap| {
+                    if merge_provider_slot {
+                        self.data_server.ingest_provider_patch(snap)
+                    } else {
+                        self.data_server.ingest_adapter_snapshot(snap)
+                    }
+                }) {
                     Ok(receipt) => serde_json::json!({
                         "ok": true,
                         "receipt": receipt,
@@ -3996,10 +4012,49 @@ impl RustJobDeckHost {
                 match snap.build_subscriber_readback(subscriber_id) {
                     Ok(readback) => serde_json::json!({
                         "ok": true,
+                        // Honest label: this command reads the current store snapshot on demand
+                        // and does not prove a remote subscriber received a pushed notification.
+                        "readback_mode": "on_demand_store_snapshot",
                         "readback": readback,
                     })
                     .to_string(),
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                }
+            }
+            "client-build-status" => {
+                let install_root = parsed
+                    .get("install_root")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let reviewed_sha = parsed
+                    .get("reviewed_exe_sha256")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let exe_rel = parsed
+                    .get("exe_relative_path")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty());
+                if install_root.trim().is_empty() || reviewed_sha.trim().is_empty() {
+                    serde_json::json!({
+                        "ok": false,
+                        "error": "install_root and reviewed_exe_sha256 required"
+                    })
+                    .to_string()
+                } else {
+                    match crate::client_build::inspect_install_directory(
+                        Path::new(install_root),
+                        exe_rel,
+                    )
+                    .and_then(|obs| {
+                        crate::client_build::classify_build_drift(obs, reviewed_sha, None)
+                    }) {
+                        Ok(classification) => serde_json::json!({
+                            "ok": true,
+                            "classification": classification,
+                        })
+                        .to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+                    }
                 }
             }
             "qualify-pack" => {
@@ -6467,8 +6522,10 @@ mod tests {
         // Caller-supplied pixels are not attributed to a game window.
         assert!(readback.identity.target_hwnd.is_none() && readback.identity.target_pid.is_none());
 
-        // A second pipe request (`now_ms == 0`) publishes too; only health measured leaves
-        // Resources untouched, and evaluating sensors executes no steps.
+        // A second pipe request (`now_ms == 0`) publishes too; with tri-state
+        // `ObservedResourceVitals`, a partial measurement publishes `health = Some(1.0)` and
+        // `mana = None` (unknown) rather than retaining stale mana, and evaluating sensors
+        // executes no steps.
         host.connected_hwnd = Some(42);
         let again: serde_json::Value = serde_json::from_str(
             &host.handle_command(
@@ -6488,8 +6545,44 @@ mod tests {
         .expect("eval json");
         assert!(again["ingestion_error"].is_null(), "{again}");
         assert!(again["ingestion_receipt"]["identity"]["target_hwnd"].is_null());
-        assert!(res_rx.try_recv().is_err(), "half-measured vitals published");
+        let partial_res = res_rx
+            .try_recv()
+            .expect("resources subscriber receives tri-state vitals")
+            .resources
+            .expect("resources domain");
+        assert!(partial_res
+            .observed_vitals
+            .health_ratio
+            .is_some_and(|v| (v - 1.0).abs() < 0.01));
+        assert_eq!(partial_res.observed_vitals.mana_ratio, None);
         assert_eq!(host.step_counter, 0);
+
+        // When the HUD disappears (no vital ROIs resolve), observed_vitals clears to all-None.
+        let hud_gone: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "evaluate-sensors",
+                    "slug": "sensor-pub-test",
+                    "manifest_json": manifest_json,
+                    "width": w,
+                    "height": h,
+                    "bgra": vec![255u8; (w * h * 4) as usize],
+                    "rois": { "hud.prompt": { "x": 0, "y": 0, "width": 32, "height": 8 } }
+                })
+                .to_string(),
+                0,
+            ),
+        )
+        .expect("hud gone json");
+        assert_eq!(hud_gone["ok"], true, "{hud_gone}");
+        let mut latest_res = None;
+        while let Ok(s) = res_rx.try_recv() {
+            latest_res = s.resources;
+        }
+        assert!(latest_res
+            .expect("cleared resources update")
+            .observed_vitals
+            .all_unknown());
 
         // A quest objective alone never becomes the active UI prompt.
         let mut readings = std::collections::BTreeMap::new();
@@ -6571,5 +6664,70 @@ mod tests {
             .expect("inproc readback");
         assert_eq!(sub_rb.identity.observation_id, "pipe-absent-001");
         assert!(sub_rb.observed_booleans.all_unknown());
+    }
+
+    #[test]
+    fn client_build_status_pipe_command_classifies_tiers_and_fails_closed() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut host = RustJobDeckHost::open(tmp.path(), None, None, 4000).expect("host");
+
+        // Missing required arguments fail closed.
+        let bad: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "client-build-status" }).to_string(),
+            4001,
+        ))
+        .expect("json");
+        assert_eq!(bad["ok"], false);
+
+        // Synthetic install with minimal valid PE executable -> Tier 0 when hash matches, Tier 2 when hash differs & sig missing.
+        let install = tmp.path().join("w101-install");
+        std::fs::create_dir_all(install.join("Bin")).expect("mkdir Bin");
+        let mut pe = vec![0u8; 0x58 + 40 + 64];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+        pe[0x40..0x44].copy_from_slice(b"PE\0\0");
+        pe[0x46..0x48].copy_from_slice(&1u16.to_le_bytes());
+        let tbl = 0x58;
+        pe[tbl..tbl + 5].copy_from_slice(b".text");
+        pe[tbl + 8..tbl + 12].copy_from_slice(&64u32.to_le_bytes());
+        pe[tbl + 12..tbl + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+        pe[tbl + 16..tbl + 20].copy_from_slice(&64u32.to_le_bytes());
+        pe[tbl + 20..tbl + 24].copy_from_slice(&((tbl + 40) as u32).to_le_bytes());
+        pe[tbl + 36..tbl + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+        std::fs::write(install.join("Bin").join("WizardGraphicalClient.exe"), &pe).expect("write");
+        let sha = maelstrom_core::virtual_patch::sha256_hex(&pe);
+
+        let t0: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "client-build-status",
+                    "install_root": install.to_string_lossy(),
+                    "reviewed_exe_sha256": sha,
+                })
+                .to_string(),
+                4002,
+            ),
+        )
+        .expect("t0 json");
+        assert_eq!(t0["ok"], true, "{t0}");
+        assert_eq!(t0["classification"]["tier"], "tier0_asset_or_unchanged");
+
+        let t2: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "client-build-status",
+                    "install_root": install.to_string_lossy(),
+                    "reviewed_exe_sha256": "0000000000000000",
+                })
+                .to_string(),
+                4003,
+            ),
+        )
+        .expect("t2 json");
+        assert_eq!(t2["ok"], true, "{t2}");
+        assert_eq!(
+            t2["classification"]["tier"],
+            "tier2_signature_or_layout_drift"
+        );
     }
 }
