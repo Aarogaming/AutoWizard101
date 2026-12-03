@@ -209,7 +209,9 @@ impl TeleportGatekeeper {
             return Err(TeleportRejectionReason::InsufficientMana);
         }
 
-        let canonical_zone = resolve_canonical_zone(zone).to_string();
+        let canonical_zone = resolve_canonical_zone(zone)
+            .unwrap_or_else(|| zone.trim())
+            .to_string();
         self.active_mark = Some(MarkedLocation {
             zone: canonical_zone,
             pose,
@@ -236,7 +238,7 @@ impl TeleportGatekeeper {
 
 /// Computes the topological gate hop distance from a zone to The Commons hub.
 fn hops_to_commons(zone: &str) -> usize {
-    let canonical = resolve_canonical_zone(zone);
+    let canonical = resolve_canonical_zone(zone).unwrap_or_else(|| zone.trim());
     if canonical.eq_ignore_ascii_case(ZONE_COMMONS) {
         0
     } else if canonical.eq_ignore_ascii_case(crate::quest_domain::ZONE_HEADMASTER_OFFICE)
@@ -266,8 +268,9 @@ impl TeleportGatekeeper {
             return TeleportDecision::None;
         }
 
-        let start = resolve_canonical_zone(current_zone);
-        let dest = resolve_canonical_zone(destination_zone);
+        let start = resolve_canonical_zone(current_zone).unwrap_or_else(|| current_zone.trim());
+        let dest =
+            resolve_canonical_zone(destination_zone).unwrap_or_else(|| destination_zone.trim());
 
         if start.eq_ignore_ascii_case(dest) {
             return TeleportDecision::None;

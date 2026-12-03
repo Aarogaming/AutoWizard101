@@ -93,11 +93,11 @@ Path: `maelstrom-runner` (feature `w101-builtin`, no `--dry-run`) → `run_legac
 | ID | Finding | Status |
 |---|---|---|
 | E-005a | No input lease was taken before native dispatch, so the runner could drive a client alongside the resident host. | fixed in `a9ca8e8e` (`--data-dir` plus byte-0 lease); Rust gate passed |
-| E-005b | `run_runner_session` passes `verified = true` as a literal on every tick. The focus supervisor's runaway watchdog counts unverified cycles, so it cannot trigger; the supervisor's verification gate always passes. | open |
+| E-005b | `run_runner_session` passes `verified = true` as a literal on every tick. The focus supervisor's runaway watchdog counts unverified cycles, so it cannot trigger; the supervisor's verification gate always passes. | fixed in `c871d007` (verified now needs a captured frame and no recovery hold) plus Claude's follow-up: mouse movement no longer counts toward the watchdog. `cli_session.rs` still passes `true`; `tick` still gates it |
 | E-005c | The loop supplies no pose, hazards, pips, hand, player or enemies, so pose-driven steering has no input there. | open |
 | E-005d | With a hand read from pixels, the runner invents 4 pips, a Fire wizard, one Storm enemy with 1000 health, and card school, cost and damage. Combat choices then rest on made-up inputs; only the health and mana gauges gate them. | fixed in `db848882`: no invented combat data, so no turn is planned until a host supplies it (E-006) |
 | E-005e | The actuator's default does not require the window to be foreground, no low-level hooks are installed on this path, and there is no countdown; Escape is polled and the focus supervisor runs. | open |
-| E-005f | Route hops record `arrival_error_units: 0.0` and `succeeded: true` as training samples without measuring arrival error. | open |
+| E-005f | Route hops record `arrival_error_units: 0.0` and `succeeded: true` as training samples without measuring arrival error. | fixed in `c871d007` plus follow-up (poses from other zones are not measured). Limits: the error is against the hand-authored hop vector in the game pack, not a surveyed arrival point, and the runner loop supplies no pose (E-005c), so it records no samples |
 
 ## E-006 — Owner decision on combat with missing data (2026-12-03)
 
@@ -194,6 +194,17 @@ explicit reset button. The defect is older than that commit.
 
 Still open: without `--with-ll-hooks` no hooks are installed, and no script or app path in the repository
 passes the flag. A takeover latch clears only through the explicit reset; there is no auto-resume here.
+
+## E-012 — Unrecognised zone names were read as The Commons
+
+Found while testing the route-arrival follow-up to `c871d007`: a pose in an invented zone was measured,
+because `resolve_canonical_zone` returned The Commons for any name it did not list. `set_current_zone`,
+the teleport gatekeeper and the quest route synthesizer all took that answer. Fixed: the resolver returns
+nothing for an unlisted name and callers keep the name as given. `maelstrom-w101` and
+`maelstrom-platform` tests passed offline.
+
+Still open: the list covers few zones; names such as PetPavilion now pass through unchanged, and nothing
+checks that a passed-through name exists.
 
 ## Pending sections
 

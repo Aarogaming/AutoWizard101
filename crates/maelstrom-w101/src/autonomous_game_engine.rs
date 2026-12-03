@@ -1627,7 +1627,9 @@ impl AutonomousGameEngine {
     #[inline]
     pub fn set_current_zone(&mut self, zone: impl Into<String>) {
         let z = zone.into();
-        self.current_zone = crate::quest_domain::resolve_canonical_zone(&z).to_string();
+        self.current_zone = crate::quest_domain::resolve_canonical_zone(&z)
+            .unwrap_or_else(|| z.trim())
+            .to_string();
     }
 
     #[inline]

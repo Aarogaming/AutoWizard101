@@ -2118,7 +2118,10 @@ impl PlatformRuntimeRunner {
                     .router
                     .resolve_node(self.engine.current_zone());
                 let zone_matched_destination = resolved_zone.eq_ignore_ascii_case(&hop.to);
-                if !zone_matched_destination {
+                // Only poses seen in the hop's own origin zone are on its coordinates.
+                let zone_matched_origin = resolved_zone
+                    .eq_ignore_ascii_case(&self.data_server.router.resolve_node(&hop.from));
+                if zone_matched_origin && !zone_matched_destination {
                     if let Some(pose) = gated_pose {
                         if self.route_hop_start_pose.is_none() {
                             self.route_hop_start_pose = Some(*pose);
@@ -2129,12 +2132,9 @@ impl PlatformRuntimeRunner {
                 let hop_arrived = zone_matched_destination
                     || (output.is_arrived && self.route_hop_cursor + 1 == plan.hops.len());
                 if hop_arrived {
-                    let end_pose = if zone_matched_destination {
-                        self.route_hop_last_pose
-                    } else {
-                        gated_pose.copied().or(self.route_hop_last_pose)
-                    };
-                    if let (Some(start), Some(end)) = (self.route_hop_start_pose, end_pose) {
+                    if let (Some(start), Some(end)) =
+                        (self.route_hop_start_pose, self.route_hop_last_pose)
+                    {
                         if hop.distance_units.is_finite()
                             && hop.heading_deg.is_finite()
                             && start.x.is_finite()
@@ -4003,5 +4003,15 @@ mod tests {
             hop.distance_units.abs(),
             miss_sample.arrival_error_units
         );
+
+        // D. Poses seen only in an unrelated zone are not on this hop's coordinates.
+        runner.set_current_zone("TheCommons");
+        runner.route_to("Ravenwood", 40_000.0).unwrap();
+        for (at, zone) in [(40_050.0, "SomewhereElse"), (40_150.0, "Ravenwood")] {
+            runner.set_current_zone(zone);
+            let _ = runner.tick(at, Some(&start), &[], None, None, None, None, false, true);
+        }
+        assert_eq!(runner.route_training_samples().len(), 2);
+        assert_eq!(runner.unmeasured_route_hop_arrivals(), 2);
     }
 }

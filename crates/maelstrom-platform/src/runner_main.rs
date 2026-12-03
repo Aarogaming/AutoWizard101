@@ -1395,9 +1395,11 @@ fn run_legacy_w101_cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
 /// (E-005b: never pass a hardcoded `true` literal). Inside `tick`, screen capture and
 /// recovery constraints further gate `effective_verified` for `FocusSupervisor` and
 /// `AutonomousGameEngine`, allowing the runaway watchdog to trigger on repeated failures.
+/// Mouse activity is deliberately not part of it: `tick` takes it separately to pause and
+/// detect takeover, and counting it here would let the watchdog end a session on mouse movement.
 #[cfg(feature = "w101-builtin")]
-fn derive_runner_tick_verified(runner: &PlatformRuntimeRunner, mouse_moved: bool) -> bool {
-    runner.is_attached() && !mouse_moved && runner.truth_constraints_clear()
+fn derive_runner_tick_verified(runner: &PlatformRuntimeRunner) -> bool {
+    runner.is_attached() && runner.truth_constraints_clear()
 }
 
 #[cfg(feature = "w101-builtin")]
@@ -1441,7 +1443,7 @@ fn run_runner_session(
             runner.pause(now_ms);
             break;
         }
-        let tick_verified = derive_runner_tick_verified(runner, mouse_moved);
+        let tick_verified = derive_runner_tick_verified(runner);
         let report = runner.tick(
             now_ms,
             None,
@@ -2351,10 +2353,9 @@ mod tests {
         .with_focus_supervisor(focus_sup, tracker);
 
         // Unattached runner fails closed on caller-side verification helper.
-        assert!(!super::derive_runner_tick_verified(&runner, false));
+        assert!(!super::derive_runner_tick_verified(&runner));
         runner.attach().expect("attach");
-        assert!(super::derive_runner_tick_verified(&runner, false));
-        assert!(!super::derive_runner_tick_verified(&runner, true));
+        assert!(super::derive_runner_tick_verified(&runner));
 
         runner.start(0.0);
         super::run_runner_session(&mut runner, false, false, 10, 10, true).expect("session");

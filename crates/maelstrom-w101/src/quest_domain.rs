@@ -681,14 +681,15 @@ pub fn find_zone_portal_anchor(transition_action: &str) -> Option<&'static Spati
 }
 
 /// Resolves user-facing or HUD zone aliases to the canonical GOAP zone identifier constant.
-pub fn resolve_canonical_zone(name: &str) -> &'static str {
-    match name.trim().to_ascii_lowercase().as_str() {
+/// `None` for a name not listed here: an unrecognised zone must never be read as The Commons.
+pub fn resolve_canonical_zone(name: &str) -> Option<&'static str> {
+    Some(match name.trim().to_ascii_lowercase().as_str() {
         "headmasteroffice"
         | "headmaster office"
         | "office"
         | "headmaster's office"
         | "wizardcity_headmastersoffice" => ZONE_HEADMASTER_OFFICE,
-        "wizardcity_commons" | "commons" | "the commons" => ZONE_COMMONS,
+        "wizardcity_commons" | "commons" | "the commons" | "thecommons" => ZONE_COMMONS,
         "wizardcity_ravenwood" | "ravenwood" => ZONE_RAVENWOOD,
         "wizardcity_golemcourt" | "golem court" | "golemcourt" => ZONE_GOLEM_COURT,
         "wizardcity_shoppingdistrict" | "shopping district" | "shoppingdistrict" => {
@@ -699,8 +700,8 @@ pub fn resolve_canonical_zone(name: &str) -> &'static str {
         "wizardcity_tritonavenue" | "triton avenue" | "triton" => ZONE_TRITON_AVENUE,
         "wizardcity_firecatalley" | "firecat alley" | "firecat" => ZONE_FIRECAT_ALLEY,
         "wizardcity_cyclopslane" | "cyclops lane" | "cyclops" => ZONE_CYCLOPS_LANE,
-        _ => ZONE_COMMONS,
-    }
+        _ => return None,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1175,4 +1176,17 @@ pub fn goal_replenish_vitals() -> WorldState {
     goal.set(KEY_VITALS_LOW, false);
     goal.set(KEY_HAS_POTIONS, true);
     goal
+}
+
+#[cfg(test)]
+mod zone_name_tests {
+    use super::*;
+
+    #[test]
+    fn an_unrecognised_zone_is_not_read_as_the_commons() {
+        assert_eq!(resolve_canonical_zone("TheCommons"), Some(ZONE_COMMONS));
+        assert_eq!(resolve_canonical_zone(ZONE_RAVENWOOD), Some(ZONE_RAVENWOOD));
+        assert_eq!(resolve_canonical_zone("SomewhereElse"), None);
+        assert_eq!(resolve_canonical_zone(""), None);
+    }
 }

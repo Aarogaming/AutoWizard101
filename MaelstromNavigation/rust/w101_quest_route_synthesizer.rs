@@ -80,7 +80,8 @@ impl QuestRouteSynthesizer {
         let anchor = find_spatial_anchor(target)
             .ok_or_else(|| format!("Unknown quest target anchor '{target}'"))?;
 
-        let start_zone = resolve_canonical_zone(current_zone);
+        let start_zone =
+            resolve_canonical_zone(current_zone).unwrap_or_else(|| current_zone.trim());
         let dest_zone = anchor.zone;
         let mut waypoints = Vec::new();
         let mut zone_hops = Vec::new();
