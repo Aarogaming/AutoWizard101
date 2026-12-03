@@ -122,11 +122,11 @@ pub struct AutopilotStateSnapshot {
     pub in_dungeon_instance: bool,
     pub is_safe_from_mobs: bool,
 
-    // Character & vitals
+    // Character & vitals (tri-state Option: None = unread/unknown, NEVER defaulted to full 1.0)
     pub wizard_level: u32,
     pub wizard_school: MagicSchool,
-    pub health_ratio: f64,
-    pub mana_ratio: f64,
+    pub health_ratio: Option<f64>,
+    pub mana_ratio: Option<f64>,
     pub potions_available: u32,
     pub current_energy: u32,
     #[serde(default = "default_max_energy")]
@@ -189,8 +189,8 @@ impl Default for AutopilotStateSnapshot {
             is_safe_from_mobs: true,
             wizard_level: 1,
             wizard_school: MagicSchool::Fire,
-            health_ratio: 1.0,
-            mana_ratio: 1.0,
+            health_ratio: None,
+            mana_ratio: None,
             potions_available: 0,
             current_energy: 0,
             max_energy: default_max_energy(),
@@ -326,9 +326,36 @@ pub enum AutopilotTickAction {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AutopilotDecision {
     pub crown_blocked: bool,
+    /// True when combat or encounter engagement was held because health or mana was unread
+    /// (owner 2026-12-03 rule: unread vitals may roam, never engage).
+    #[serde(default)]
+    pub engagement_held: bool,
     pub resolved_quest: Option<W101QuestFact>,
     pub action: AutopilotTickAction,
     pub rationale: String,
+}
+
+/// Returns `Some((health, mana))` only when BOTH gauges carry finite readings in `0.0..=1.0`.
+/// Any missing, `NaN`, or out-of-range vital returns `None` so engagement fails closed.
+fn readable_vitals(s: &AutopilotStateSnapshot) -> Option<(f64, f64)> {
+    let hp = s
+        .health_ratio
+        .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))?;
+    let mp = s
+        .mana_ratio
+        .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))?;
+    Some((hp, mp))
+}
+
+/// Returns `true` only when `prompt` explicitly identifies a safe non-combat interaction
+/// (NPC talk, reagent harvest, or wooden chest) permitted while vitals are unread.
+fn is_safe_unread_interact_prompt(prompt: &str) -> bool {
+    matches!(
+        parse_interact_prompt(prompt),
+        WorldInteractKind::NpcTalk { .. }
+            | WorldInteractKind::ReagentHarvest { .. }
+            | WorldInteractKind::WoodenChestLoot
+    )
 }
 
 fn is_crown_prompt(text: Option<&str>) -> Option<String> {
@@ -365,10 +392,13 @@ impl AutopilotOrchestrator {
         let s = &req.snapshot;
         let p = &req.policy;
 
+        let vitals = readable_vitals(s);
+
         // 1. Hard Crown Shop exclusion guard
         if let Some(prompt) = is_crown_prompt(s.active_ui_prompt_text.as_deref()) {
             return AutopilotDecision {
                 crown_blocked: true,
+                engagement_held: false,
                 resolved_quest: s.active_quest.clone(),
                 action: AutopilotTickAction::AbortCrownPrompt {
                     prompt_text: prompt,
@@ -383,6 +413,7 @@ impl AutopilotOrchestrator {
         if s.loading {
             return AutopilotDecision {
                 crown_blocked: false,
+                engagement_held: false,
                 resolved_quest: s.active_quest.clone(),
                 action: AutopilotTickAction::WaitForTransition {
                     reason: "client-loading".to_string(),
@@ -404,10 +435,25 @@ impl AutopilotOrchestrator {
             })
         });
 
-        // 3. Active Combat Battle always wins when already inside duel circle
+        // 3. Active Combat Battle: owner 2026-12-03 rule requires BOTH health and mana to be read
+        //    before executing a combat turn; unread vitals hold fail-closed instead of defaulting full.
         if s.in_combat {
+            if vitals.is_none() {
+                return AutopilotDecision {
+                    crown_blocked: false,
+                    engagement_held: true,
+                    resolved_quest,
+                    action: AutopilotTickAction::WaitForTransition {
+                        reason: "vitals-unreadable-combat-hold".to_string(),
+                    },
+                    rationale:
+                        "Health or mana gauge is unread; holding combat turn execution (owner unread-vitals rule)."
+                            .to_string(),
+                };
+            }
             return AutopilotDecision {
                 crown_blocked: false,
+                engagement_held: false,
                 resolved_quest,
                 action: AutopilotTickAction::ExecuteCombatBattleTurn {
                     prefer_pet_will_cast: s.pet_will_cast_ready,
@@ -423,6 +469,7 @@ impl AutopilotOrchestrator {
         if s.dialogue_open {
             return AutopilotDecision {
                 crown_blocked: false,
+                engagement_held: false,
                 resolved_quest,
                 action: AutopilotTickAction::AdvanceQuestDialogue {
                     key: "SPACE".to_string(),
@@ -447,6 +494,7 @@ impl AutopilotOrchestrator {
                         .iter()
                         .any(|bp| bp.boss_name.eq_ignore_ascii_case(name))
                 });
+            let (d_hp, d_mp) = vitals.unwrap_or((1.0, 1.0));
             let dctx = DungeonInstanceContext {
                 dungeon_name: s
                     .dungeon_name
@@ -459,8 +507,8 @@ impl AutopilotOrchestrator {
                 boss_school: s.target_enemy_school,
                 wizard_school: s.wizard_school,
                 active_deck_tag: s.active_deck_tag,
-                health_ratio: s.health_ratio,
-                mana_ratio: s.mana_ratio,
+                health_ratio: d_hp,
+                mana_ratio: d_mp,
                 potions_available: s.potions_available,
                 room_cleared: s.current_dungeon_floor_cleared,
                 red_wisp_nearby: s
@@ -473,9 +521,10 @@ impl AutopilotOrchestrator {
             };
             let decision = DungeonInstanceConductor::evaluate(&dctx);
             match decision.action {
-                DungeonInstanceAction::DrinkPotionBeforeRoom => {
+                DungeonInstanceAction::DrinkPotionBeforeRoom if vitals.is_some() => {
                     return AutopilotDecision {
                         crown_blocked: false,
+                        engagement_held: false,
                         resolved_quest,
                         action: AutopilotTickAction::ConsumePotion {
                             key: "CTRL+P".to_string(),
@@ -483,9 +532,11 @@ impl AutopilotOrchestrator {
                         rationale: decision.rationale,
                     };
                 }
+                DungeonInstanceAction::DrinkPotionBeforeRoom => {}
                 DungeonInstanceAction::SwapDungeonDeck { to, .. } => {
                     return AutopilotDecision {
                         crown_blocked: false,
+                        engagement_held: false,
                         resolved_quest,
                         action: AutopilotTickAction::SwapDeckProfile {
                             target_tag: to,
@@ -497,6 +548,7 @@ impl AutopilotOrchestrator {
                 DungeonInstanceAction::CollectDungeonWisp { .. } => {
                     return AutopilotDecision {
                         crown_blocked: false,
+                        engagement_held: false,
                         resolved_quest,
                         action: AutopilotTickAction::ExecuteDungeonAction {
                             action_label: "CollectDungeonWisp".to_string(),
@@ -508,6 +560,7 @@ impl AutopilotOrchestrator {
                 DungeonInstanceAction::SolveRoomPuzzle { .. } => {
                     return AutopilotDecision {
                         crown_blocked: false,
+                        engagement_held: false,
                         resolved_quest,
                         action: AutopilotTickAction::ExecuteDungeonAction {
                             action_label: "SolveRoomPuzzle".to_string(),
@@ -517,8 +570,22 @@ impl AutopilotOrchestrator {
                     };
                 }
                 DungeonInstanceAction::EngageFloorEncounter { is_boss_room, .. } => {
+                    if vitals.is_none() {
+                        return AutopilotDecision {
+                            crown_blocked: false,
+                            engagement_held: true,
+                            resolved_quest,
+                            action: AutopilotTickAction::WaitForTransition {
+                                reason: "vitals-unreadable-engagement-hold".to_string(),
+                            },
+                            rationale:
+                                "Health or mana gauge is unread; holding dungeon encounter pull."
+                                    .to_string(),
+                        };
+                    }
                     return AutopilotDecision {
                         crown_blocked: false,
+                        engagement_held: false,
                         resolved_quest,
                         action: AutopilotTickAction::ExecuteDungeonAction {
                             action_label: "EngageFloorEncounter".to_string(),
@@ -531,6 +598,7 @@ impl AutopilotOrchestrator {
                 | DungeonInstanceAction::EmergencyExitDungeon { .. } => {
                     return AutopilotDecision {
                         crown_blocked: false,
+                        engagement_held: false,
                         resolved_quest,
                         action: AutopilotTickAction::ExecuteDungeonAction {
                             action_label: "ExitCompletedDungeon".to_string(),
@@ -542,6 +610,7 @@ impl AutopilotOrchestrator {
                 DungeonInstanceAction::AdvanceToNextFloor { .. } => {
                     return AutopilotDecision {
                         crown_blocked: false,
+                        engagement_held: false,
                         resolved_quest,
                         action: AutopilotTickAction::ExecuteDungeonAction {
                             action_label: "AdvanceToNextFloor".to_string(),
@@ -559,6 +628,7 @@ impl AutopilotOrchestrator {
         if s.silver_chest_active {
             return AutopilotDecision {
                 crown_blocked: false,
+                engagement_held: false,
                 resolved_quest,
                 action: AutopilotTickAction::SolveSilverChestPuzzle,
                 rationale: "Active Silver Chest puzzle open; solve via SilverChestOrchestrator."
@@ -574,6 +644,7 @@ impl AutopilotOrchestrator {
         {
             return AutopilotDecision {
                 crown_blocked: false,
+                engagement_held: false,
                 resolved_quest,
                 action: AutopilotTickAction::PlayFairgroundsMiniGame {
                     game_id: fg_game.to_string(),
@@ -587,6 +658,7 @@ impl AutopilotOrchestrator {
         if s.fishing_pond_active && s.is_safe_from_mobs && s.current_energy >= 3 {
             return AutopilotDecision {
                 crown_blocked: false,
+                engagement_held: false,
                 resolved_quest,
                 action: AutopilotTickAction::RunFishingSession {
                     current_energy: s.current_energy,
@@ -595,29 +667,35 @@ impl AutopilotOrchestrator {
             };
         }
 
-        // 7. Out-of-combat Vitals Recovery check (Potions -> Commons Refill)
-        if s.health_ratio < p.low_health_ratio || s.mana_ratio < p.low_mana_ratio {
-            if s.potions_available > 0 {
+        // 7. Out-of-combat Vitals Recovery check (Potions -> Commons Refill) — only on read gauges.
+        if let Some((hp, mp)) = vitals {
+            if hp < p.low_health_ratio || mp < p.low_mana_ratio {
+                if s.potions_available > 0 {
+                    return AutopilotDecision {
+                        crown_blocked: false,
+                        engagement_held: false,
+                        resolved_quest,
+                        action: AutopilotTickAction::ConsumePotion {
+                            key: "CTRL+P".to_string(),
+                        },
+                        rationale:
+                            "Health/mana below recovery threshold; drink potion before pulling."
+                                .to_string(),
+                    };
+                }
                 return AutopilotDecision {
                     crown_blocked: false,
+                    engagement_held: false,
                     resolved_quest,
-                    action: AutopilotTickAction::ConsumePotion {
-                        key: "CTRL+P".to_string(),
+                    action: AutopilotTickAction::DivertToCommonsRefill {
+                        reason:
+                            "Potions empty and vitals low; PlaceMark and recall Commons for wisps."
+                                .to_string(),
                     },
-                    rationale: "Health/mana below recovery threshold; drink potion before pulling."
+                    rationale: "Out of potions with low HP/Mana; divert to Commons recovery loop."
                         .to_string(),
                 };
             }
-            return AutopilotDecision {
-                crown_blocked: false,
-                resolved_quest,
-                action: AutopilotTickAction::DivertToCommonsRefill {
-                    reason: "Potions empty and vitals low; PlaceMark and recall Commons for wisps."
-                        .to_string(),
-                },
-                rationale: "Out of potions with low HP/Mana; divert to Commons recovery loop."
-                    .to_string(),
-            };
         }
 
         // 7b. Live HUD Interact Prompt Classification (Crown block, Silver Chest open, Reagent harvest)
@@ -631,6 +709,7 @@ impl AutopilotOrchestrator {
                 WorldInteractKind::CrownShopPurchase { item_name, .. } => {
                     return AutopilotDecision {
                         crown_blocked: true,
+                        engagement_held: false,
                         resolved_quest,
                         action: AutopilotTickAction::AbortCrownPrompt {
                             prompt_text: item_name,
@@ -644,6 +723,7 @@ impl AutopilotOrchestrator {
                 WorldInteractKind::SilverChestPuzzle if p.enable_reagent_detours => {
                     return AutopilotDecision {
                         crown_blocked: false,
+                        engagement_held: false,
                         resolved_quest,
                         action: AutopilotTickAction::HarvestSafeReagentOrChest {
                             item_name: "Silver Chest".to_string(),
@@ -663,6 +743,7 @@ impl AutopilotOrchestrator {
                 } if p.enable_reagent_detours && s.is_safe_from_mobs => {
                     return AutopilotDecision {
                         crown_blocked: false,
+                        engagement_held: false,
                         resolved_quest,
                         action: AutopilotTickAction::HarvestSafeReagentOrChest {
                             item_name: name.clone(),
@@ -680,6 +761,7 @@ impl AutopilotOrchestrator {
                 {
                     return AutopilotDecision {
                         crown_blocked: false,
+                        engagement_held: false,
                         resolved_quest,
                         action: AutopilotTickAction::HarvestSafeReagentOrChest {
                             item_name: "Wooden Chest".to_string(),
@@ -704,6 +786,7 @@ impl AutopilotOrchestrator {
                     let (rarity, priority) = classify_reagent(&col.name);
                     return AutopilotDecision {
                         crown_blocked: false,
+                        engagement_held: false,
                         resolved_quest,
                         action: AutopilotTickAction::HarvestSafeReagentOrChest {
                             item_name: col.name.clone(),
@@ -731,6 +814,7 @@ impl AutopilotOrchestrator {
                 {
                     return AutopilotDecision {
                         crown_blocked: false,
+                        engagement_held: false,
                         resolved_quest,
                         action: AutopilotTickAction::OpenCantripChest {
                             chest_type: chest.chest_type,
@@ -757,6 +841,7 @@ impl AutopilotOrchestrator {
             {
                 return AutopilotDecision {
                     crown_blocked: false,
+                    engagement_held: false,
                     resolved_quest,
                     action: AutopilotTickAction::SwapDeckProfile {
                         target_tag: DeckProfileTag::BossFeint,
@@ -772,6 +857,7 @@ impl AutopilotOrchestrator {
         let _ = topology.zones.len();
 
         // 10. ProgressionSupervisor arbitration (Inventory/Gold overflow, Deck swap, Milestones, Quest Nav/Pull)
+        let (sup_hp, sup_mp) = vitals.unwrap_or((1.0, 1.0));
         let sup_ctx = ProgressionContext {
             level: s.wizard_level,
             school: s.wizard_school,
@@ -779,8 +865,8 @@ impl AutopilotOrchestrator {
             in_combat: s.in_combat,
             in_dungeon_instance: s.in_dungeon_instance,
             is_safe_from_mobs: s.is_safe_from_mobs,
-            health_ratio: s.health_ratio,
-            mana_ratio: s.mana_ratio,
+            health_ratio: sup_hp,
+            mana_ratio: sup_mp,
             potions_available: s.potions_available,
             backpack_used: s.backpack_used,
             backpack_max: s.backpack_max.max(1),
@@ -801,6 +887,7 @@ impl AutopilotOrchestrator {
         match sup_dec.action {
             ProgressionAction::DivertToInventoryCleanup { .. } => AutopilotDecision {
                 crown_blocked: false,
+                engagement_held: false,
                 resolved_quest,
                 action: AutopilotTickAction::DivertToInventoryCleanup {
                     reason: sup_dec.rationale.clone(),
@@ -809,6 +896,7 @@ impl AutopilotOrchestrator {
             },
             ProgressionAction::DivertToGoldSink { .. } => AutopilotDecision {
                 crown_blocked: false,
+                engagement_held: false,
                 resolved_quest,
                 action: AutopilotTickAction::DivertToGoldSink {
                     reason: sup_dec.rationale.clone(),
@@ -817,6 +905,7 @@ impl AutopilotOrchestrator {
             },
             ProgressionAction::SwapDeckProfile { to, .. } => AutopilotDecision {
                 crown_blocked: false,
+                engagement_held: false,
                 resolved_quest,
                 action: AutopilotTickAction::SwapDeckProfile {
                     target_tag: to,
@@ -826,38 +915,72 @@ impl AutopilotOrchestrator {
             },
             ProgressionAction::TakeMilestoneDetour { milestone, .. } => AutopilotDecision {
                 crown_blocked: false,
+                engagement_held: false,
                 resolved_quest,
                 action: AutopilotTickAction::TakeMilestoneDetour {
                     milestone: format!("{milestone:?}"),
                 },
                 rationale: sup_dec.rationale,
             },
-            ProgressionAction::EnterSigilInstance { target, .. } => AutopilotDecision {
-                crown_blocked: false,
-                resolved_quest,
-                action: AutopilotTickAction::EnterDungeonSigil {
-                    target_name: target,
-                    key: "X".to_string(),
-                },
-                rationale: sup_dec.rationale,
-            },
+            ProgressionAction::EnterSigilInstance { target, .. } => {
+                if vitals.is_none() {
+                    return AutopilotDecision {
+                        crown_blocked: false,
+                        engagement_held: true,
+                        resolved_quest,
+                        action: AutopilotTickAction::WaitForTransition {
+                            reason: "vitals-unreadable-engagement-hold".to_string(),
+                        },
+                        rationale: format!(
+                            "Health or mana gauge is unread; holding sigil entry for '{target}'."
+                        ),
+                    };
+                }
+                AutopilotDecision {
+                    crown_blocked: false,
+                    engagement_held: false,
+                    resolved_quest,
+                    action: AutopilotTickAction::EnterDungeonSigil {
+                        target_name: target,
+                        key: "X".to_string(),
+                    },
+                    rationale: sup_dec.rationale,
+                }
+            }
             ProgressionAction::EngageQuestMobs {
                 target_mob, zone, ..
-            } => AutopilotDecision {
-                crown_blocked: false,
-                resolved_quest,
-                action: AutopilotTickAction::EngageQuestMob {
-                    target_mob,
-                    goal_zone: zone,
-                },
-                rationale: sup_dec.rationale,
-            },
+            } => {
+                if vitals.is_none() {
+                    return AutopilotDecision {
+                        crown_blocked: false,
+                        engagement_held: true,
+                        resolved_quest,
+                        action: AutopilotTickAction::WaitForTransition {
+                            reason: "vitals-unreadable-engagement-hold".to_string(),
+                        },
+                        rationale: format!(
+                            "Health or mana gauge is unread; holding mob engagement for '{target_mob}'."
+                        ),
+                    };
+                }
+                AutopilotDecision {
+                    crown_blocked: false,
+                    engagement_held: false,
+                    resolved_quest,
+                    action: AutopilotTickAction::EngageQuestMob {
+                        target_mob,
+                        goal_zone: zone,
+                    },
+                    rationale: sup_dec.rationale,
+                }
+            }
             ProgressionAction::NavigateAndInteract {
                 target,
                 zone,
                 archetype,
             } => AutopilotDecision {
                 crown_blocked: false,
+                engagement_held: false,
                 resolved_quest,
                 action: AutopilotTickAction::MoveOrNavigateToQuest {
                     goal_zone: zone,
@@ -866,7 +989,11 @@ impl AutopilotOrchestrator {
                     interact_ready: s
                         .interact_prompt_text
                         .as_deref()
-                        .is_some_and(|t| !t.trim().is_empty()),
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty())
+                        .is_some_and(|prompt| {
+                            vitals.is_some() || is_safe_unread_interact_prompt(prompt)
+                        }),
                 },
                 rationale: sup_dec.rationale,
             },
@@ -879,6 +1006,7 @@ impl AutopilotOrchestrator {
                 {
                     return AutopilotDecision {
                         crown_blocked: false,
+                        engagement_held: false,
                         resolved_quest,
                         action: AutopilotTickAction::TriggerSideActivityOrDailyCircuit {
                             reason: "No active blocker and energy >= trigger threshold; run safe side activity / daily circuit.".to_string(),
@@ -890,6 +1018,7 @@ impl AutopilotOrchestrator {
 
                 AutopilotDecision {
                     crown_blocked: false,
+                    engagement_held: false,
                     resolved_quest,
                     action: AutopilotTickAction::IdleReady {
                         reason: "awaiting-quest-or-combat-event".to_string(),
@@ -916,6 +1045,8 @@ mod tests {
             snapshot: AutopilotStateSnapshot {
                 wizard_level: 32,
                 wizard_school: MagicSchool::Fire,
+                health_ratio: Some(0.95),
+                mana_ratio: Some(0.90),
                 current_zone: "WATERWORKS".to_string(),
                 quest_tracker_line: Some("Defeat Luska Charmbeak in Waterworks".to_string()),
                 active_boss_name: Some("Luska Charmbeak".to_string()),
@@ -947,12 +1078,13 @@ mod tests {
             }
         ));
 
-        // 3. Pulled into combat with Pet Will-Cast + TC draw flagged -> executes combat battle turn with aux signals
+        // 3. Pulled into combat with read vitals + Pet Will-Cast + TC draw -> executes combat battle turn
         req.snapshot.active_deck_tag = DeckProfileTag::BossFeint;
         req.snapshot.in_combat = true;
         req.snapshot.pet_will_cast_ready = true;
         req.snapshot.tc_draw_recommended = true;
         let dec3 = AutopilotOrchestrator::evaluate_tick(&req, &pack, &topo);
+        assert!(!dec3.engagement_held);
         assert!(matches!(
             dec3.action,
             AutopilotTickAction::ExecuteCombatBattleTurn {
@@ -967,10 +1099,11 @@ mod tests {
         let pack = CombatKnowledgePack::w101_default();
         let topo = WorldTopologyPack::w101_default();
 
-        // Low HP + 0 potions -> Commons refill detour
+        // Low HP + read mana + 0 potions -> Commons refill detour
         let req_low = AutopilotTickRequest {
             snapshot: AutopilotStateSnapshot {
-                health_ratio: 0.42,
+                health_ratio: Some(0.42),
+                mana_ratio: Some(0.85),
                 potions_available: 0,
                 ..Default::default()
             },
@@ -1002,7 +1135,7 @@ mod tests {
             }
         ));
 
-        // Crown Shop prompt overrides everything
+        // Crown Shop prompt overrides everything (even unread vitals + in_combat)
         let req_crown = AutopilotTickRequest {
             snapshot: AutopilotStateSnapshot {
                 active_ui_prompt_text: Some("Buy Henchman for 150 Crowns?".to_string()),
@@ -1016,6 +1149,133 @@ mod tests {
         assert!(matches!(
             dec_crown.action,
             AutopilotTickAction::AbortCrownPrompt { .. }
+        ));
+    }
+
+    #[test]
+    fn unread_vitals_hold_combat_and_engagement_while_allowing_safe_roaming() {
+        let pack = CombatKnowledgePack::w101_default();
+        let topo = WorldTopologyPack::w101_default();
+
+        // 1. Default JSON without health_ratio/mana_ratio deserializes as None (unread, never 1.0).
+        let parsed: AutopilotTickRequest =
+            serde_json::from_str(r#"{"snapshot":{"in_combat":true}}"#).expect("json");
+        assert_eq!(parsed.snapshot.health_ratio, None);
+        assert_eq!(parsed.snapshot.mana_ratio, None);
+        let dec_combat = AutopilotOrchestrator::evaluate_tick(&parsed, &pack, &topo);
+        assert!(dec_combat.engagement_held);
+        assert!(matches!(
+            dec_combat.action,
+            AutopilotTickAction::WaitForTransition { ref reason }
+                if reason == "vitals-unreadable-combat-hold"
+        ));
+
+        // 2. Partial vitals (only health read, mana missing) still holds combat & mob engagement.
+        let req_mob = AutopilotTickRequest {
+            snapshot: AutopilotStateSnapshot {
+                wizard_level: 10,
+                wizard_school: MagicSchool::Fire,
+                health_ratio: Some(0.95),
+                mana_ratio: None,
+                current_zone: "UNICORN_WAY".to_string(),
+                quest_tracker_line: Some("Defeat Lost Souls in Unicorn Way".to_string()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let dec_mob = AutopilotOrchestrator::evaluate_tick(&req_mob, &pack, &topo);
+        assert!(dec_mob.engagement_held);
+        assert!(matches!(
+            dec_mob.action,
+            AutopilotTickAction::WaitForTransition { ref reason }
+                if reason == "vitals-unreadable-engagement-hold"
+        ));
+
+        // 3. Boss sigil entry holds when vitals are unread.
+        let req_sigil = AutopilotTickRequest {
+            snapshot: AutopilotStateSnapshot {
+                wizard_level: 10,
+                wizard_school: MagicSchool::Fire,
+                active_deck_tag: DeckProfileTag::BossFeint,
+                current_zone: "TRITON_AVENUE".to_string(),
+                active_quest: Some(W101QuestFact {
+                    quest_title: "Haunted Tower".to_string(),
+                    is_mainline: true,
+                    archetype: QuestArchetype::BossSigilInstance,
+                    target_entity_or_landmark: "Harvest Lord".to_string(),
+                    target_zone: "TRITON_AVENUE".to_string(),
+                    current_count: 0,
+                    required_count: 1,
+                    fallback_bearing_deg: None,
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let dec_sigil = AutopilotOrchestrator::evaluate_tick(&req_sigil, &pack, &topo);
+        assert!(dec_sigil.engagement_held, "{dec_sigil:?}");
+        assert!(matches!(
+            dec_sigil.action,
+            AutopilotTickAction::WaitForTransition { ref reason }
+                if reason == "vitals-unreadable-engagement-hold"
+        ));
+
+        // 3b. Dungeon floor encounter pull also holds when vitals are unread.
+        let req_dungeon = AutopilotTickRequest {
+            snapshot: AutopilotStateSnapshot {
+                wizard_level: 10,
+                wizard_school: MagicSchool::Fire,
+                in_dungeon_instance: true,
+                dungeon_name: Some("Haunted Tower".to_string()),
+                current_dungeon_floor: 0,
+                total_dungeon_floors: 2,
+                current_dungeon_floor_cleared: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let dec_dungeon = AutopilotOrchestrator::evaluate_tick(&req_dungeon, &pack, &topo);
+        assert!(dec_dungeon.engagement_held, "{dec_dungeon:?}");
+        assert!(matches!(
+            dec_dungeon.action,
+            AutopilotTickAction::WaitForTransition { ref reason }
+                if reason == "vitals-unreadable-engagement-hold"
+        ));
+
+        // 4. Safe roaming (Talk to NPC) works while unread, allowing X on Talk prompts but NOT unclassified prompts.
+        let mut req_roam = AutopilotTickRequest {
+            snapshot: AutopilotStateSnapshot {
+                wizard_level: 10,
+                wizard_school: MagicSchool::Fire,
+                current_zone: "COMMONS".to_string(),
+                quest_tracker_line: Some("Talk to Merle Ambrose in The Commons".to_string()),
+                interact_prompt_text: Some("Press X to Enter Dungeon".to_string()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let dec_roam_unclassified = AutopilotOrchestrator::evaluate_tick(&req_roam, &pack, &topo);
+        assert!(!dec_roam_unclassified.engagement_held);
+        assert!(
+            matches!(
+                dec_roam_unclassified.action,
+                AutopilotTickAction::MoveOrNavigateToQuest {
+                    interact_ready: false,
+                    ..
+                }
+            ),
+            "{dec_roam_unclassified:?}"
+        );
+
+        req_roam.snapshot.interact_prompt_text =
+            Some("Press X to Talk to Merle Ambrose".to_string());
+        let dec_roam_talk = AutopilotOrchestrator::evaluate_tick(&req_roam, &pack, &topo);
+        assert!(matches!(
+            dec_roam_talk.action,
+            AutopilotTickAction::MoveOrNavigateToQuest {
+                interact_ready: true,
+                ..
+            }
         ));
     }
 }

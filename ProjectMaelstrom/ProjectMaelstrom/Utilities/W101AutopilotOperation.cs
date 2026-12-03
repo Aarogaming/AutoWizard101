@@ -93,12 +93,20 @@ internal static class W101AutopilotOperation
         var intent = borrow.IntentDomain;
         var res = borrow.ResourcesDomain;
 
-        double hpRatio = res is not null
-            ? Math.Clamp(res.HealthRatio, 0.0, 1.0)
-            : Math.Clamp((ReadDouble(facts, "health_ratio") ?? 1.0), 0.0, 1.0);
-        double manaRatio = res is not null
-            ? Math.Clamp(res.ManaRatio, 0.0, 1.0)
-            : Math.Clamp((ReadDouble(facts, "mana_ratio") ?? 1.0), 0.0, 1.0);
+        // Owner 2026-12-03 rule: never default unread health/mana to full (1.0).
+        // Emit null whenever a gauge was not observed or belongs to an unresolved owner switch.
+        bool healthMissingForOwner = borrow.MissingOwnerVitals?.HasFlag(MissingWizardVitals.Health) == true;
+        bool manaMissingForOwner = borrow.MissingOwnerVitals?.HasFlag(MissingWizardVitals.Mana) == true;
+
+        double? rawHp = healthMissingForOwner
+            ? null
+            : (res?.ObservedVitals?.HealthRatio ?? ReadDouble(facts, "health_ratio") ?? ReadDouble(facts, "vital.health_ratio"));
+        double? rawMana = manaMissingForOwner
+            ? null
+            : (res?.ObservedVitals?.ManaRatio ?? ReadDouble(facts, "mana_ratio") ?? ReadDouble(facts, "vital.mana_ratio"));
+
+        double? hpRatio = rawHp is { } h && double.IsFinite(h) ? Math.Clamp(h, 0.0, 1.0) : null;
+        double? manaRatio = rawMana is { } m && double.IsFinite(m) ? Math.Clamp(m, 0.0, 1.0) : null;
 
         var payload = new
         {
@@ -249,9 +257,14 @@ internal static class W101AutopilotOperation
                         goto Done;
 
                     case "WaitForTransition":
-                        receipts.Add(new { tick, actionKind });
-                        await runtime.Delay(options.PollDelayMs, token).ConfigureAwait(false);
-                        break;
+                        {
+                            string waitReason = actionBody.TryGetProperty("reason", out var wEl)
+                                ? (wEl.GetString() ?? "transition")
+                                : "transition";
+                            receipts.Add(new { tick, actionKind, waitReason });
+                            await runtime.Delay(options.PollDelayMs, token).ConfigureAwait(false);
+                            break;
+                        }
 
                     case "AdvanceQuestDialogue":
                         {

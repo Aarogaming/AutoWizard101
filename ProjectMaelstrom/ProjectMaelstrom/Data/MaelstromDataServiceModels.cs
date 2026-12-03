@@ -70,12 +70,18 @@ internal sealed record DataIntentSnapshot(
     [property: JsonPropertyName("blocked_navigation_edges")] IReadOnlyList<string[]>? BlockedNavigationEdges = null,
     [property: JsonPropertyName("consecutive_nav_stalls")] int ConsecutiveNavStalls = 0);
 
+internal sealed record DataObservedVitalsSnapshot(
+    [property: JsonPropertyName("health_ratio")] double? HealthRatio = null,
+    [property: JsonPropertyName("mana_ratio")] double? ManaRatio = null,
+    [property: JsonPropertyName("energy_ratio")] double? EnergyRatio = null);
+
 internal sealed record DataResourcesSnapshot(
     [property: JsonPropertyName("revision")] long Revision = 0,
     [property: JsonPropertyName("wizard_school")] string WizardSchool = "Fire",
     [property: JsonPropertyName("wizard_level")] int WizardLevel = 1,
     [property: JsonPropertyName("health_ratio")] double HealthRatio = 1.0,
     [property: JsonPropertyName("mana_ratio")] double ManaRatio = 1.0,
+    [property: JsonPropertyName("observed_vitals")] DataObservedVitalsSnapshot? ObservedVitals = null,
     [property: JsonPropertyName("energy_current")] int EnergyCurrent = 0,
     [property: JsonPropertyName("energy_max")] int EnergyMax = 100,
     [property: JsonPropertyName("potions")] int Potions = 0,

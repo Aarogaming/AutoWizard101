@@ -730,7 +730,24 @@ internal sealed class MaelstromDataHub : IDisposable
         DataResourcesSnapshot snapshot;
         lock (_ownerGate)
         {
-            var next = PreserveOwnerVitals(update(_resourcesDomain));
+            var previous = _resourcesDomain;
+            var updated = update(previous);
+            if (updated.ObservedVitals == previous.ObservedVitals &&
+                (!updated.HealthRatio.Equals(previous.HealthRatio) || !updated.ManaRatio.Equals(previous.ManaRatio)))
+            {
+                double? nextObsHealth = !updated.HealthRatio.Equals(previous.HealthRatio)
+                    ? updated.HealthRatio
+                    : previous.ObservedVitals?.HealthRatio;
+                double? nextObsMana = !updated.ManaRatio.Equals(previous.ManaRatio)
+                    ? updated.ManaRatio
+                    : previous.ObservedVitals?.ManaRatio;
+                updated = updated with
+                {
+                    ObservedVitals = new DataObservedVitalsSnapshot(nextObsHealth, nextObsMana, previous.ObservedVitals?.EnergyRatio),
+                };
+            }
+
+            var next = PreserveOwnerVitals(updated);
             if (next.Revision <= _resourcesDomain.Revision)
             {
                 next = next with { Revision = _resourcesDomain.Revision + 1 };
@@ -1079,6 +1096,7 @@ internal sealed class MaelstromDataHub : IDisposable
                     Revision = _resourcesDomain.Revision + 1,
                     HealthRatio = 1.0,
                     ManaRatio = 1.0,
+                    ObservedVitals = null,
                     Potions = 0
                 };
                 if (_latestVision?.ObservedUtcTicks < _ownerBoundaryUtcTicks)
@@ -1390,7 +1408,13 @@ internal sealed class MaelstromDataHub : IDisposable
     // A generic domain revision carries no character identity. Fresh JobFacts own these fields after a switch.
     private DataResourcesSnapshot PreserveOwnerVitals(DataResourcesSnapshot next) =>
         _missingOwnerVitals.HasValue
-            ? next with { HealthRatio = _resourcesDomain.HealthRatio, ManaRatio = _resourcesDomain.ManaRatio, Potions = _resourcesDomain.Potions }
+            ? next with
+            {
+                HealthRatio = _resourcesDomain.HealthRatio,
+                ManaRatio = _resourcesDomain.ManaRatio,
+                ObservedVitals = _resourcesDomain.ObservedVitals,
+                Potions = _resourcesDomain.Potions
+            }
             : next;
 
     private bool TryProjectResourcesFromFacts(
@@ -1429,17 +1453,21 @@ internal sealed class MaelstromDataHub : IDisposable
         }
 
         double healthRatio = current.HealthRatio;
+        double? observedHealth = current.ObservedVitals?.HealthRatio;
         if (acceptVitals && ReadVitalRatio(values, "health") is { } hpRatio)
         {
             healthRatio = hpRatio;
+            observedHealth = hpRatio;
             _missingOwnerVitals &= ~MissingWizardVitals.Health;
             touched = true;
         }
 
         double manaRatio = current.ManaRatio;
+        double? observedMana = current.ObservedVitals?.ManaRatio;
         if (acceptVitals && ReadVitalRatio(values, "mana") is { } mpRatio)
         {
             manaRatio = mpRatio;
+            observedMana = mpRatio;
             _missingOwnerVitals &= ~MissingWizardVitals.Mana;
             touched = true;
         }
@@ -1539,6 +1567,10 @@ internal sealed class MaelstromDataHub : IDisposable
             return false;
         }
 
+        DataObservedVitalsSnapshot? observedVitals = (observedHealth.HasValue || observedMana.HasValue || current.ObservedVitals?.EnergyRatio is not null)
+            ? new DataObservedVitalsSnapshot(observedHealth, observedMana, current.ObservedVitals?.EnergyRatio)
+            : null;
+
         nextResources = current with
         {
             Revision = current.Revision + 1,
@@ -1546,6 +1578,7 @@ internal sealed class MaelstromDataHub : IDisposable
             WizardLevel = level,
             HealthRatio = healthRatio,
             ManaRatio = manaRatio,
+            ObservedVitals = observedVitals,
             EnergyCurrent = energyCurrent,
             EnergyMax = energyMax,
             Potions = potions,

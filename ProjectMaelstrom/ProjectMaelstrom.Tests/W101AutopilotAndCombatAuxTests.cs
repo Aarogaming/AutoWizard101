@@ -193,6 +193,8 @@ public sealed class W101AutopilotAndCombatAuxTests : IDisposable
                     wizard_school = "Fire",
                     current_zone = "WATERWORKS",
                     in_combat = true,
+                    health_ratio = 0.92,
+                    mana_ratio = 0.84,
                     pet_will_cast_ready = true,
                     tc_draw_recommended = true,
                     active_deck_tag = "BossFeint",
@@ -381,7 +383,7 @@ public sealed class W101AutopilotAndCombatAuxTests : IDisposable
             0 => JsonSerializer.Serialize(new { snapshot = new { wizard_level = 26, wizard_school = "Fire", backpack_used = 75, backpack_max = 80, is_safe_from_mobs = true } }),
             1 => JsonSerializer.Serialize(new { snapshot = new { wizard_level = 26, wizard_school = "Fire", has_feint_trained = false, is_safe_from_mobs = true } }),
             2 => JsonSerializer.Serialize(new { snapshot = new { wizard_level = 26, wizard_school = "Fire", has_feint_trained = true, active_boss_name = "Luska Charmbeak", active_deck_tag = "MobAoE", is_safe_from_mobs = true } }),
-            3 => JsonSerializer.Serialize(new { snapshot = new { wizard_level = 26, wizard_school = "Fire", has_feint_trained = true, in_combat = true } }),
+            3 => JsonSerializer.Serialize(new { snapshot = new { wizard_level = 26, wizard_school = "Fire", has_feint_trained = true, in_combat = true, health_ratio = 0.90, mana_ratio = 0.80 } }),
             4 => JsonSerializer.Serialize(new { snapshot = new { wizard_level = 26, wizard_school = "Fire", has_feint_trained = true, current_zone = "UNICORN_WAY", quest_tracker_line = "Talk to Lady Oriel in Unicorn Way", is_safe_from_mobs = true } }),
             _ => JsonSerializer.Serialize(new { snapshot = new { wizard_level = 26, wizard_school = "Fire", has_feint_trained = true, is_safe_from_mobs = true } }),
         };
@@ -425,5 +427,90 @@ public sealed class W101AutopilotAndCombatAuxTests : IDisposable
         Assert.Equal("BossFeint", finalBorrow.IntentDomain?.TargetDeckTag);
         Assert.Contains("Mysterious Cheat Boss", finalBorrow.KnowledgeDomain?.DistilledEncounters ?? []);
         Assert.Contains("Lady Oriel", finalBorrow.KnowledgeDomain?.DistilledAnchors ?? []);
+    }
+
+    [Fact]
+    public async Task AutopilotNeverDefaultsUnreadVitalsToFullAndHoldsCombatUntilBothGaugesAreRead()
+    {
+        using var hub = new MaelstromDataHub();
+        var router = new MaelstromCapabilityRouter(hub);
+
+        // 1. Fresh hub without observed vitals MUST serialize null (never 1.0) in BuildSnapshotRequestFromBorrow.
+        string initialJson = W101AutopilotOperation.BuildSnapshotRequestFromBorrow(hub.Borrow());
+        using (var doc = JsonDocument.Parse(initialJson))
+        {
+            var snap = doc.RootElement.GetProperty("snapshot");
+            Assert.Equal(JsonValueKind.Null, snap.GetProperty("health_ratio").ValueKind);
+            Assert.Equal(JsonValueKind.Null, snap.GetProperty("mana_ratio").ValueKind);
+        }
+
+        // 2. Partial reading (only health observed) still leaves mana_ratio null.
+        hub.PublishResources(r => r with
+        {
+            ObservedVitals = new DataObservedVitalsSnapshot(HealthRatio: 0.91, ManaRatio: null),
+        });
+        string partialJson = W101AutopilotOperation.BuildSnapshotRequestFromBorrow(hub.Borrow());
+        using (var doc = JsonDocument.Parse(partialJson))
+        {
+            var snap = doc.RootElement.GetProperty("snapshot");
+            Assert.Equal(0.91, snap.GetProperty("health_ratio").GetDouble(), 3);
+            Assert.Equal(JsonValueKind.Null, snap.GetProperty("mana_ratio").ValueKind);
+        }
+
+        // 3. Running W101AutopilotOperation with in_combat=true and unread vitals executes ZERO combat turns.
+        int combatRuns = 0;
+        double clock = 50_000;
+        string BuildUnreadCombatTick(int tick) => tick switch
+        {
+            0 => JsonSerializer.Serialize(new
+            {
+                snapshot = new
+                {
+                    wizard_level = 60,
+                    wizard_school = "Fire",
+                    current_zone = "WATERWORKS",
+                    in_combat = true,
+                    health_ratio = 0.91,
+                    // mana_ratio omitted -> unread!
+                },
+            }),
+            _ => JsonSerializer.Serialize(new
+            {
+                snapshot = new
+                {
+                    wizard_level = 60,
+                    wizard_school = "Fire",
+                    current_zone = "COMMONS",
+                    is_safe_from_mobs = true,
+                    current_energy = 5,
+                    max_energy = 100,
+                },
+            }),
+        };
+
+        var runtime = new W101AutopilotRuntime(
+            _ => true,
+            () => 1u,
+            (_, _) => true,
+            () => hub.Borrow(),
+            (_, key, _, _) => Task.FromResult(new RoutineReceipt("k-" + key, key, clock += 10, true, true)),
+            (_, _, _, _) => Task.FromResult(new RoutineReceipt("c", "click", clock += 10, true, true)),
+            (_, wp, _, _, _) => Task.FromResult(new W101WaypointStepResult(true, false, false, true, new("COMMONS", wp.X, wp.Y, wp.Z, 0, 1, false))),
+            () => clock,
+            (_, _) => Task.CompletedTask,
+            Router: router,
+            ExecuteCombatBattle: (_, _, _, _, _) =>
+            {
+                combatRuns++;
+                return Task.FromResult(OperationOutcome.Completed("unexpected-combat"));
+            },
+            BuildTickRequestJson: BuildUnreadCombatTick);
+
+        await using var scheduler = new OperationScheduler(_tempDir, Path.Combine(_tempDir, "locks-unread-vitals"));
+        var job = W101AutopilotOperation.Prepare(_target, enableActions: true, runtime, new W101AutopilotOptions(MaxTicksPerRun: 4));
+        var outcome = await scheduler.Submit(job.Request, job.Execute).Completion;
+
+        Assert.Equal(OperationState.Completed, outcome.State);
+        Assert.Equal(0, combatRuns);
     }
 }
