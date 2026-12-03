@@ -13,6 +13,7 @@ pub mod onnx_detector;
 pub mod optical_flow;
 pub mod pane_signature;
 pub mod pane_subscription;
+pub mod quest_arrow_detector;
 pub mod reflex_coordinator;
 pub mod replay_ring;
 pub mod simd_hdc;
