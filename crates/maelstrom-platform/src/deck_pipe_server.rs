@@ -3997,6 +3997,28 @@ impl RustJobDeckHost {
                     kdb,
                     true,
                 );
+                let audit_log = self.data_root.join("onboard.audit.jsonl");
+                let ts_label = format!("tick_ms:{now_ms}");
+                match crate::audit_chain::append_chained_event(
+                    &audit_log,
+                    &ts_label,
+                    "onboard.start",
+                    serde_json::json!({
+                        "slug": report.slug,
+                        "mode": report.mode,
+                        "profile": report.profile,
+                        "disposition": report.disposition,
+                    }),
+                ) {
+                    Ok(rec) => report.audit_tip_hash = Some(rec.hash),
+                    Err(err) => {
+                        report.disposition = OnboardTerminalDisposition::HardBlock;
+                        report.live_ready = false;
+                        report
+                            .block_reason
+                            .get_or_insert_with(|| format!("audit append failed: {err:?}"));
+                    }
+                }
                 if report.disposition != OnboardTerminalDisposition::HardBlock {
                     self.selected_workspace = Some(pkt.slug.clone());
                     self.switch_target(report.resolved_hwnd);
@@ -4014,21 +4036,6 @@ impl RustJobDeckHost {
                             }
                         }
                     }
-                }
-                let audit_log = self.data_root.join("onboard.audit.jsonl");
-                let ts_label = format!("tick_ms:{now_ms}");
-                if let Ok(rec) = crate::audit_chain::append_chained_event(
-                    &audit_log,
-                    &ts_label,
-                    "onboard.start",
-                    serde_json::json!({
-                        "slug": report.slug,
-                        "mode": report.mode,
-                        "profile": report.profile,
-                        "disposition": report.disposition,
-                    }),
-                ) {
-                    report.audit_tip_hash = Some(rec.hash);
                 }
                 let ok = report.disposition != OnboardTerminalDisposition::HardBlock;
                 self.active_onboard = Some(report.clone());
@@ -4076,7 +4083,7 @@ impl RustJobDeckHost {
                 }
                 let audit_log = self.data_root.join("onboard.audit.jsonl");
                 let ts_label = format!("tick_ms:{now_ms}");
-                if let Ok(rec) = crate::audit_chain::append_chained_event(
+                match crate::audit_chain::append_chained_event(
                     &audit_log,
                     &ts_label,
                     "onboard.stop",
@@ -4086,7 +4093,13 @@ impl RustJobDeckHost {
                         "cleanup_verified": report.cleanup_verified,
                     }),
                 ) {
-                    report.audit_tip_hash = Some(rec.hash);
+                    Ok(rec) => report.audit_tip_hash = Some(rec.hash),
+                    Err(err) => {
+                        report.disposition = OnboardTerminalDisposition::HardBlock;
+                        report
+                            .block_reason
+                            .get_or_insert_with(|| format!("audit append failed: {err:?}"));
+                    }
                 }
                 let ok = cleanup_ok && report.disposition != OnboardTerminalDisposition::HardBlock;
                 serde_json::json!({ "ok": ok, "report": report }).to_string()
@@ -6360,6 +6373,8 @@ impl RustJobDeckHost {
 
         // 4. Honest multi-view agreement check across genuinely independent sources (E-015c).
         //    Never synthesize two views with identical `frame_live` labels from the same tick.
+        //    Sensor and audio labels name different things, so this cannot report Confirmed until
+        //    both sources observe a shared fact.
         let mut views = Vec::new();
         if tick_sensor_report
             .as_ref()
@@ -11023,6 +11038,35 @@ mod tests {
             let out = host.handle_command(request, 3);
             assert!(out.contains("ll-hook-takeover-or-hard-stop"), "{out}");
         }
+    }
+
+    #[test]
+    fn onboarding_reports_an_audit_chain_that_refuses_the_record() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let games = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games");
+        let mut host = RustJobDeckHost::open(tmp.path(), Some(games), None, 0).expect("host");
+        let call = |host: &mut RustJobDeckHost, request: &str| -> serde_json::Value {
+            serde_json::from_str(&host.handle_command(request, 1)).expect("json")
+        };
+        let start = r#"{"command":"onboard-start","slug":"minecraft"}"#;
+        let healthy = call(&mut host, start);
+        assert_eq!(healthy["ok"], true, "{healthy}");
+
+        std::fs::write(tmp.path().join("onboard.audit.jsonl"), "not-a-record").unwrap();
+        let stop = call(&mut host, r#"{"command":"onboard-stop"}"#);
+        assert_eq!(stop["ok"], false, "{stop}");
+        assert_eq!(stop["report"]["cleanup_verified"], true, "{stop}");
+        assert!(stop["report"]["block_reason"]
+            .to_string()
+            .contains("audit append failed"));
+
+        host.selected_workspace = None;
+        let blocked = call(&mut host, start);
+        assert_eq!(blocked["ok"], false, "{blocked}");
+        assert!(blocked["report"]["block_reason"]
+            .to_string()
+            .contains("audit append failed"));
+        assert_eq!(host.selected_workspace, None);
     }
 
     #[cfg(windows)]

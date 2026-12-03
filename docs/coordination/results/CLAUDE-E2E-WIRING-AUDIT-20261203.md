@@ -285,3 +285,15 @@ Read from source; no test was added for this trace.
 The three traces named earlier are done as source reviews of their command and dispatch paths. Not
 traced command by command: the other resident host and deck commands. Open items above are unfixed.
 
+## E-018 — Follow-ups to E-015c and E-015d, and unrecorded onboarding
+
+Gemini's `52d66c22`: restarted hosts resume operation numbering past earlier journals, a reused ID is
+refused, and tick timings come from an injected clock. E-015d is closed. E-015c is partly closed: timings
+are measured when the clock is injected and zero otherwise, and the multi-view check no longer agrees
+with itself, but its two labels name different things, so it can only report Unknown.
+
+Codex's `ONBOARD-AUDIT-RESTART` record (`9aa86038`, in its own worktree): with a damaged audit chain,
+`onboard-start` and `onboard-stop` reported success without recording anything. Fixed: an append failure
+is a hard block with the reason; start records before it switches target or opens capture; stop still
+releases and verifies cleanup. Tested offline with a corrupted log; platform tests passed.
+
