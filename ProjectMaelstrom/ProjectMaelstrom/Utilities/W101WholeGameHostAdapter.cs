@@ -505,9 +505,13 @@ internal static class W101WholeGameHostAdapter
                 {
                     dailyRequestJson = reqEl.GetString()!;
                 }
-                if (root.TryGetProperty("dailyCircuitIntervalMinutes", out var intEl) && intEl.TryGetInt32(out int parsedInt))
+                if (root.TryGetProperty("dailyCircuitIntervalMinutes", out var intEl) &&
+                    intEl.ValueKind == JsonValueKind.Number &&
+                    intEl.TryGetInt32(out int parsedInt))
                     intervalMinutes = Math.Clamp(parsedInt, 1, 1440);
-                if (root.TryGetProperty("maxScheduleCycles", out var cycEl) && cycEl.TryGetInt32(out int parsedCycles))
+                if (root.TryGetProperty("maxScheduleCycles", out var cycEl) &&
+                    cycEl.ValueKind == JsonValueKind.Number &&
+                    cycEl.TryGetInt32(out int parsedCycles))
                     maxCycles = Math.Clamp(parsedCycles, 1, 16);
                 if (root.TryGetProperty("enableDailyCircuit", out var edEl) && edEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
                     enableDaily = edEl.GetBoolean();

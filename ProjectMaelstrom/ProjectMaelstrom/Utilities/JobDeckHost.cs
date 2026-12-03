@@ -17,6 +17,9 @@ internal sealed class JobDeckHost : IAsyncDisposable
     internal string DataRoot => _dataRoot;
     private readonly OperationScheduler _scheduler;
     private readonly Func<(GameWindow? Window, bool Ready)> _deckbookWindow;
+    private readonly Func<IReadOnlyList<GameWindow>> _listWindows;
+    private readonly Func<GameWindow, WizwalkerTarget> _resolveTarget;
+    private readonly Func<WizwalkerTarget, W101WholeGameBindings>? _buildWholeGameBindings;
     private readonly object _gate = new();
     private readonly CancellationTokenSource _stop = new();
     private CancellationTokenSource? _scheduleStop;
@@ -64,10 +67,16 @@ internal sealed class JobDeckHost : IAsyncDisposable
         DesktopInputRuntime? liveInputRuntime = null,
         Func<ProjectMaelstrom.Data.MaelstromDataHub, ProjectMaelstrom.Data.CardFactRefresh>? adapterRefresh = null,
         FileWorkspaceAdapter? fileAdapter = null,
-        string? gamesDirectory = null)
+        string? gamesDirectory = null,
+        Func<IReadOnlyList<GameWindow>>? listWindows = null,
+        Func<GameWindow, WizwalkerTarget>? resolveTarget = null,
+        Func<WizwalkerTarget, W101WholeGameBindings>? buildWholeGameBindings = null)
     {
         _dataRoot = Path.GetFullPath(dataRoot); _scheduler = scheduler;
         _deckbookWindow = deckbookWindow ?? CurrentDeckbookWindow;
+        _listWindows = listWindows ?? GameWindows.List;
+        _resolveTarget = resolveTarget ?? WizwalkerTarget.FromWindow;
+        _buildWholeGameBindings = buildWholeGameBindings;
         _liveInputRuntime = liveInputRuntime;
         try
         {
@@ -215,7 +224,7 @@ internal sealed class JobDeckHost : IAsyncDisposable
                     "start" => Start(request.RequestId ?? "", true),
                     "pause" or "stop" => Stop(),
                     "reset" => Deck.Reset(args.GetProperty("revision").GetInt64()),
-                    "windows" => GameWindows.DescribeAll(GameWindows.List, WinAPI.GetForegroundWindow),
+                    "windows" => GameWindows.DescribeAll(_listWindows, WinAPI.GetForegroundWindow),
                     "connect" => Connect(args),
                     "disconnect" => Disconnect(),
                     "observe" => Observe(),
@@ -495,10 +504,10 @@ internal sealed class JobDeckHost : IAsyncDisposable
             throw new InvalidOperationException("The passive coach requires UI observation and a read-only connection.");
         if (!observation && (quest || resources || travel || dance || combat || fairgrounds || idleCheck))
             throw new InvalidOperationException("The selected actions require the optional reader. Clear them for a visual-only connection.");
-        var window = GameWindows.List().SingleOrDefault(w => w.Handle.ToInt64() == args.GetProperty("handle").GetInt64() &&
+        var window = _listWindows().SingleOrDefault(w => w.Handle.ToInt64() == args.GetProperty("handle").GetInt64() &&
             w.ProcessId == args.GetProperty("processId").GetInt32() && w.StartedUtcTicks == args.GetProperty("startedUtcTicks").GetInt64())
             ?? throw new InvalidOperationException("The selected window identity changed.");
-        var target = WizwalkerTarget.FromWindow(window);
+        var target = _resolveTarget(window);
         WizwalkerLaunch? launch = null;
         if (observation)
         {
@@ -780,6 +789,8 @@ internal sealed class JobDeckHost : IAsyncDisposable
     private W101WholeGameBindings BuildConnectedWholeGameBindings()
     {
         var session = _session ?? throw new InvalidOperationException("Connect Wizard101 before running whole-game routines.");
+        if (_buildWholeGameBindings is not null)
+            return _buildWholeGameBindings(session.Target);
         string? repoRoot = ToolIntegrationService.FindWorkspace(Environment.CurrentDirectory)
             ?? ToolIntegrationService.FindWorkspace(AppContext.BaseDirectory);
         return W101WholeGameHostAdapter.BuildLiveBindings(
@@ -833,6 +844,8 @@ internal sealed class JobDeckHost : IAsyncDisposable
                         enableActions: effectiveEnableActions,
                         payloadJson: payloadJson,
                         token: token).ConfigureAwait(false);
+                    if (token.IsCancellationRequested)
+                        _scheduleError = "cancelled";
                 }
                 catch (OperationCanceledException) { _scheduleError = "cancelled"; }
                 catch (Exception ex) { _scheduleError = ex.Message; }

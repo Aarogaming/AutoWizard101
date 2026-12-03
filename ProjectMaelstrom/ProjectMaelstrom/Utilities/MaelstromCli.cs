@@ -24,6 +24,12 @@ internal sealed record MaelstromCliOptions(string Command, string Output, string
     internal bool CloseFairgroundsGame { get; init; }
     internal int FairgroundsRounds { get; init; } = 1;
     internal bool InspectSorceryStones => InspectedFairgroundsGame == W101FairgroundsGame.SorceryStones;
+    internal string? CheckpointPath { get; init; }
+    internal int? MaxScheduleCycles { get; init; }
+    internal int? DailyCircuitIntervalMinutes { get; init; }
+    internal bool EnableDailyCircuit { get; init; } = true;
+    internal bool EnableQuestAutopilot { get; init; } = true;
+    internal bool ScheduleEnableActions { get; init; }
 }
 
 internal sealed record MaelstromCliRuntime(Func<IReadOnlyList<GameWindow>> Windows,
@@ -35,7 +41,24 @@ internal sealed record MaelstromCliRuntime(Func<IReadOnlyList<GameWindow>> Windo
 internal static class MaelstromCli
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-    private static readonly string[] Commands = ["help", "windows", "status", "patch-history", "recover-input", "wizwalker-check", "wizwalker-watch", "ui-tree-watch", "module-observe", "character-inspect", "character-roster", "character-enter", "character-verify", "character-frame", "character-home", "world-gate-inspect", "world-gate-close", "world-gate-travel-current", "travel-card", "idle-cycle", "navigation-probe", "navigation-visit", "quest-conversation", "quest-journal", "manual-capture", "facts-watch", "facts-subscribe", "interact-once", "fairgrounds-visit", "primitive", "mcp", "lifecycle", "record-start", "record-stop", "preflight"];
+    private static readonly string[] Commands = ["help", "windows", "status", "patch-history", "recover-input", "wizwalker-check", "wizwalker-watch", "ui-tree-watch", "module-observe", "character-inspect", "character-roster", "character-enter", "character-verify", "character-frame", "character-home", "world-gate-inspect", "world-gate-close", "world-gate-travel-current", "travel-card", "idle-cycle", "navigation-probe", "navigation-visit", "quest-conversation", "quest-journal", "manual-capture", "facts-watch", "facts-subscribe", "interact-once", "fairgrounds-visit", "primitive", "mcp", "lifecycle", "record-start", "record-stop", "preflight", "account-schedule-status", "account-schedule"];
+
+    private static Dictionary<string, object> BuildAccountScheduleArguments(MaelstromCliOptions options, bool includeRunOptions)
+    {
+        var payload = new Dictionary<string, object>(StringComparer.Ordinal);
+        if (!string.IsNullOrWhiteSpace(options.CheckpointPath))
+            payload["checkpointPath"] = options.CheckpointPath;
+        if (!includeRunOptions)
+            return payload;
+        if (options.MaxScheduleCycles is int maxCycles)
+            payload["maxScheduleCycles"] = maxCycles;
+        if (options.DailyCircuitIntervalMinutes is int intervalMinutes)
+            payload["dailyCircuitIntervalMinutes"] = intervalMinutes;
+        payload["enableDailyCircuit"] = options.EnableDailyCircuit;
+        payload["enableQuestAutopilot"] = options.EnableQuestAutopilot;
+        payload["enableActions"] = options.ScheduleEnableActions;
+        return payload;
+    }
 
     internal static string FormatQuickHelp() =>
         """
@@ -52,6 +75,8 @@ internal static class MaelstromCli
           --cli lifecycle [--data-root <dir>]     Query running deck host lifecycle & attached client status
           --cli record-start [--record-path <jsonl>] [--data-root <dir>]  Start sanitized live-analysis recording
           --cli record-stop [--data-root <dir>]   Stop live-analysis recording
+          --cli account-schedule-status [--checkpoint-path <json>] [--data-root <dir>]  Inspect account schedule status
+          --cli account-schedule [--max-cycles 1..16] [--interval-minutes 1..1440] [--checkpoint-path <json>] [--enable-actions] [--data-root <dir>]  Start bounded account schedule on running deck host
 
         Observation & Bounded Automation Commands (require --output <new-report.json>):
           --cli windows | status | patch-history | recover-input
@@ -91,6 +116,9 @@ internal static class MaelstromCli
         int sorcerySwapCount = 0;
         W101FairgroundsGame? inspectGame = null;
         bool autoAttach = false;
+        bool scheduleEnableActions = false;
+        bool disableDailyCircuit = false;
+        bool disableQuestAutopilot = false;
         bool desktopObserver = command is "wizwalker-check" or "wizwalker-watch" or "ui-tree-watch" or "facts-watch";
 
         for (int i = 2; i < args.Length; i++)
@@ -292,19 +320,40 @@ internal static class MaelstromCli
                 if (uiEnabled) throw new ArgumentException("Duplicate UI-tree opt-in.");
                 uiEnabled = true; continue;
             }
+            if (name == "--enable-actions")
+            {
+                if (scheduleEnableActions || command != "account-schedule")
+                    throw new ArgumentException("Only account-schedule accepts --enable-actions.");
+                scheduleEnableActions = true;
+                continue;
+            }
+            if (name == "--disable-daily-circuit")
+            {
+                if (disableDailyCircuit || command != "account-schedule")
+                    throw new ArgumentException("Only account-schedule accepts --disable-daily-circuit.");
+                disableDailyCircuit = true;
+                continue;
+            }
+            if (name == "--disable-quest-autopilot")
+            {
+                if (disableQuestAutopilot || command != "account-schedule")
+                    throw new ArgumentException("Only account-schedule accepts --disable-quest-autopilot.");
+                disableQuestAutopilot = true;
+                continue;
+            }
             if (name == "--enable-client-observation")
             {
                 if (enabled) throw new ArgumentException("Duplicate opt-in.");
                 enabled = true; continue;
             }
-            if (name is not ("--output" or "--record-path" or "--prompt" or "--action" or "--data-root" or "--workspace" or "--window" or "--process-id" or "--started-utc-ticks" or "--stop-file" or "--duration-seconds" or "--selection" or "--key" or "--pulse-ms" or "--cycle-mode" or "--idle-retries" or "--resume-after-quiet" or "--quiet-seconds" or "--waypoint-distance" or "--activate-when-quiet" or "--feedback-waypoint" or "--assisted-hold" or "--walk-until-loading" or "--until-interaction" or "--heading-radians" or "--moving-pose-seconds" or "--stream-dir" or "--log-jsonl") ||
+            if (name is not ("--output" or "--record-path" or "--checkpoint-path" or "--max-cycles" or "--interval-minutes" or "--prompt" or "--action" or "--data-root" or "--workspace" or "--window" or "--process-id" or "--started-utc-ticks" or "--stop-file" or "--duration-seconds" or "--selection" or "--key" or "--pulse-ms" or "--cycle-mode" or "--idle-retries" or "--resume-after-quiet" or "--quiet-seconds" or "--waypoint-distance" or "--activate-when-quiet" or "--feedback-waypoint" or "--assisted-hold" or "--walk-until-loading" or "--until-interaction" or "--heading-radians" or "--moving-pose-seconds" or "--stream-dir" or "--log-jsonl") ||
                 i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal) || !values.TryAdd(name, args[++i]))
                 throw new ArgumentException("Unknown, duplicate or incomplete command option.");
         }
 
         string Required(string name) => values.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value)
             ? value : throw new ArgumentException($"Missing {name}.");
-        bool optionalOutput = command is "help" or "lifecycle" or "record-start" or "record-stop" or "preflight";
+        bool optionalOutput = command is "help" or "lifecycle" or "record-start" or "record-stop" or "preflight" or "account-schedule-status" or "account-schedule";
         var output = values.TryGetValue("--output", out var outVal) && !string.IsNullOrWhiteSpace(outVal)
             ? Path.GetFullPath(outVal)
             : optionalOutput ? string.Empty : throw new ArgumentException("Missing --output.");
@@ -357,6 +406,38 @@ internal static class MaelstromCli
                 return new(command, output, root, Workspace: subWorkspace, StopFile: subStop, DurationSeconds: subDuration,
                     StreamDir: subStreamDir, LogJsonl: subLogJsonl);
             }
+            if (command is "account-schedule-status" or "account-schedule")
+            {
+                bool allowedScheduleOption(string k) =>
+                    k is "--output" or "--data-root" or "--checkpoint-path" ||
+                    (command == "account-schedule" && k is "--max-cycles" or "--interval-minutes");
+                if (enabled || uiEnabled || questContext || questActions || combatContext || moduleActions ||
+                    values.Keys.Any(k => !allowedScheduleOption(k)))
+                    throw new ArgumentException("account-schedule commands only accept --data-root, --output, --checkpoint-path, and (for account-schedule) --max-cycles, --interval-minutes, --enable-actions, --disable-daily-circuit, and --disable-quest-autopilot.");
+                int? maxCycles = null;
+                if (values.TryGetValue("--max-cycles", out var cyclesText))
+                {
+                    if (!int.TryParse(cyclesText, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedCycles) || parsedCycles is < 1 or > 16)
+                        throw new ArgumentException("--max-cycles accepts an integer from 1 through 16.");
+                    maxCycles = parsedCycles;
+                }
+                int? intervalMinutes = null;
+                if (values.TryGetValue("--interval-minutes", out var intervalText))
+                {
+                    if (!int.TryParse(intervalText, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedInterval) || parsedInterval is < 1 or > 1440)
+                        throw new ArgumentException("--interval-minutes accepts an integer from 1 through 1440.");
+                    intervalMinutes = parsedInterval;
+                }
+                return new(command, output, root)
+                {
+                    CheckpointPath = values.TryGetValue("--checkpoint-path", out var cp) && !string.IsNullOrWhiteSpace(cp) ? Path.GetFullPath(cp) : null,
+                    MaxScheduleCycles = maxCycles,
+                    DailyCircuitIntervalMinutes = intervalMinutes,
+                    EnableDailyCircuit = !disableDailyCircuit,
+                    EnableQuestAutopilot = !disableQuestAutopilot,
+                    ScheduleEnableActions = scheduleEnableActions,
+                };
+            }
             if (enabled || uiEnabled || questContext || questActions || combatContext || moduleActions ||
                 values.Keys.Any(k => k is not ("--output" or "--data-root") &&
                     !(command == "preflight" && k == "--workspace") &&
@@ -372,6 +453,8 @@ internal static class MaelstromCli
             };
         }
 
+        if (values.ContainsKey("--checkpoint-path") || values.ContainsKey("--max-cycles") || values.ContainsKey("--interval-minutes"))
+            throw new ArgumentException("Only account-schedule commands accept --checkpoint-path, --max-cycles, and --interval-minutes.");
         if (!enabled) throw new ArgumentException("This check requires --enable-client-observation each time.");
         if ((command is "ui-tree-watch" or "facts-watch" or "module-observe" or "world-gate-inspect" or "world-gate-close" or "world-gate-travel-current" or "travel-card" or "character-home" or "character-frame" or "character-verify" or "character-enter" or "character-roster" or "character-inspect" or "idle-cycle" or "navigation-probe" or "navigation-visit" or "quest-conversation" or "interact-once" or "fairgrounds-visit" or "primitive") != uiEnabled)
             throw new ArgumentException("UI-tree and selected conversation commands require --enable-ui-tree.");
@@ -553,9 +636,16 @@ internal static class MaelstromCli
                 result = new { schemaVersion = 1, command = options.Command, report };
                 exit = report.ReadyForLiveQualification ? 0 : 2;
             }
-            else if (options.Command is "lifecycle" or "record-start" or "record-stop")
+            else if (options.Command is "lifecycle" or "record-start" or "record-stop" or "account-schedule-status" or "account-schedule")
             {
-                string deckCommand = options.Command == "lifecycle" ? "lifecycle" : "record-session";
+                string deckCommand = options.Command switch
+                {
+                    "lifecycle" => "lifecycle",
+                    "record-start" or "record-stop" => "record-session",
+                    "account-schedule-status" => "account-schedule-status",
+                    "account-schedule" => "account-schedule",
+                    _ => options.Command,
+                };
                 object deckArgs = options.Command switch
                 {
                     "record-start" => new
@@ -564,6 +654,8 @@ internal static class MaelstromCli
                             options.DataRoot, "recordings", $"live-analysis-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.jsonl"),
                     },
                     "record-stop" => new { path = (string?)null },
+                    "account-schedule-status" => BuildAccountScheduleArguments(options, includeRunOptions: false),
+                    "account-schedule" => BuildAccountScheduleArguments(options, includeRunOptions: true),
                     _ => new { },
                 };
                 var reqBytes = JsonSerializer.SerializeToUtf8Bytes(new { command = deckCommand, arguments = deckArgs }, JobDeckRules.Json);
