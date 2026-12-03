@@ -146,6 +146,14 @@ pub struct FetchQuestObservation {
     pub mana_ratio: Option<f64>,
     /// Current tracked quest title (if visible).
     pub quest_title: Option<String>,
+    /// Optional stable quest identifier (from journal/memory/pack) used to distinguish
+    /// independent quests that share a display title or objective text.
+    #[serde(default)]
+    pub quest_id: Option<String>,
+    /// Optional stable quest stage/step identifier used to distinguish consecutive stages
+    /// within the same quest that share identical objective text.
+    #[serde(default)]
+    pub stage_id: Option<String>,
     /// Whether the active/offered quest is mainline (`None` if unknown).
     pub is_mainline: Option<bool>,
     /// Current tracked objective text (if visible).
@@ -269,6 +277,15 @@ pub enum ResolvedFetchGuidance {
 pub struct FetchQuestCompletionReceipt {
     /// Quest title at cycle start.
     pub quest_title: String,
+    /// Stable quest identifier at cycle start, when supplied.
+    #[serde(default)]
+    pub quest_id: Option<String>,
+    /// Stable quest stage identifier at cycle start, when supplied.
+    #[serde(default)]
+    pub previous_stage_id: Option<String>,
+    /// Independently observed quest stage identifier after cycle, when supplied.
+    #[serde(default)]
+    pub next_stage_id: Option<String>,
     /// Objective text at cycle start.
     pub previous_objective: String,
     /// Independently observed objective text after cycle (or `None` when `quest_completed`).
@@ -326,11 +343,13 @@ pub struct FetchQuestPlanner {
     dialogue_pages_advanced: u32,
     verify_attempts: u32,
     active_quest_title: Option<String>,
+    active_quest_id: Option<String>,
+    baseline_stage_id: Option<String>,
     baseline_objective: Option<String>,
     active_intent: Option<W101QuestIntent>,
     active_guidance: Option<ResolvedFetchGuidance>,
     last_dialogue_text: Option<String>,
-    loop_guard_counts: BTreeMap<(String, String, String), u32>,
+    loop_guard_counts: BTreeMap<(String, String, String, String), u32>,
 }
 
 impl FetchQuestPlanner {
@@ -345,6 +364,8 @@ impl FetchQuestPlanner {
             dialogue_pages_advanced: 0,
             verify_attempts: 0,
             active_quest_title: None,
+            active_quest_id: None,
+            baseline_stage_id: None,
             baseline_objective: None,
             active_intent: None,
             active_guidance: None,
@@ -391,6 +412,8 @@ impl FetchQuestPlanner {
         self.dialogue_pages_advanced = 0;
         self.verify_attempts = 0;
         self.active_quest_title = None;
+        self.active_quest_id = None;
+        self.baseline_stage_id = None;
         self.baseline_objective = None;
         self.active_intent = None;
         self.active_guidance = None;
@@ -438,7 +461,7 @@ impl FetchQuestPlanner {
             FetchQuestPhase::PageDialogue => self.step_page_dialogue(obs),
             FetchQuestPhase::VerifyJournalAdvance => self.step_verify_journal_advance(obs),
             FetchQuestPhase::Completed => FetchQuestStepDecision::Completed(
-                self.build_completion_receipt(obs.objective_text.clone()),
+                self.build_completion_receipt(obs.objective_text.clone(), obs.stage_id.clone()),
             ),
             FetchQuestPhase::Halted => {
                 FetchQuestStepDecision::Halted(FetchQuestStopReason::StepBudgetExhausted)
@@ -536,7 +559,21 @@ impl FetchQuestPlanner {
         };
 
         let title = obs.quest_title.as_deref().unwrap_or("").trim().to_string();
-        let loop_key = (title.clone(), obj_text.to_string(), target_name);
+        let quest_id = obs
+            .quest_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let stage_id = obs
+            .stage_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let identity_key = quest_id.clone().unwrap_or_else(|| title.clone());
+        let stage_key = stage_id.clone().unwrap_or_default();
+        let loop_key = (identity_key, stage_key, obj_text.to_string(), target_name);
         let count = self.loop_guard_counts.entry(loop_key).or_insert(0);
         *count = count.saturating_add(1);
         if *count > self.config.max_repeat_same_key {
@@ -545,6 +582,8 @@ impl FetchQuestPlanner {
         }
 
         self.active_quest_title = Some(title);
+        self.active_quest_id = quest_id;
+        self.baseline_stage_id = stage_id;
         self.baseline_objective = Some(obj_text.to_string());
         self.active_intent = Some(intent);
         self.active_guidance = Some(guidance);
@@ -563,7 +602,7 @@ impl FetchQuestPlanner {
         if arrival_only && obs.arrived_at_target {
             self.phase = FetchQuestPhase::Completed;
             return FetchQuestStepDecision::Completed(
-                self.build_completion_receipt(obs.objective_text.clone()),
+                self.build_completion_receipt(obs.objective_text.clone(), obs.stage_id.clone()),
             );
         }
 
@@ -815,16 +854,24 @@ impl FetchQuestPlanner {
         &self,
         obs: &FetchQuestObservation,
     ) -> Option<FetchQuestStopReason> {
-        let expected = self
+        let expected_id = self.active_quest_id.as_deref().map(str::trim).unwrap_or("");
+        let observed_id = obs.quest_id.as_deref().map(str::trim).unwrap_or("");
+        if !observed_id.is_empty() && !observed_id.eq_ignore_ascii_case(expected_id) {
+            return Some(FetchQuestStopReason::TrackedQuestMismatch {
+                expected: expected_id.to_string(),
+                observed: observed_id.to_string(),
+            });
+        }
+        let expected_title = self
             .active_quest_title
             .as_deref()
             .map(str::trim)
             .unwrap_or("");
-        let observed = obs.quest_title.as_deref().map(str::trim).unwrap_or("");
-        if !observed.is_empty() && !observed.eq_ignore_ascii_case(expected) {
+        let observed_title = obs.quest_title.as_deref().map(str::trim).unwrap_or("");
+        if !observed_title.is_empty() && !observed_title.eq_ignore_ascii_case(expected_title) {
             return Some(FetchQuestStopReason::TrackedQuestMismatch {
-                expected: expected.to_string(),
-                observed: observed.to_string(),
+                expected: expected_title.to_string(),
+                observed: observed_title.to_string(),
             });
         }
         None
@@ -834,13 +881,15 @@ impl FetchQuestPlanner {
         &mut self,
         obs: &FetchQuestObservation,
     ) -> FetchQuestStepDecision {
-        // An observation explicitly naming a different tracked quest must NEVER count as
-        // advancement or completion for the active cycle.
+        // An observation explicitly naming a different quest ID or title must NEVER count as
+        // advancement or completion for the active cycle — even when titles or objectives collide.
         if let Some(reason) = self.check_tracked_quest_mismatch(obs) {
             self.phase = FetchQuestPhase::Halted;
             return FetchQuestStepDecision::Halted(reason);
         }
 
+        let expected_id = self.active_quest_id.as_deref().map(str::trim).unwrap_or("");
+        let observed_id = obs.quest_id.as_deref().map(str::trim).unwrap_or("");
         let expected_title = self
             .active_quest_title
             .as_deref()
@@ -849,24 +898,44 @@ impl FetchQuestPlanner {
         let observed_title = obs.quest_title.as_deref().map(str::trim).unwrap_or("");
         let baseline = self.baseline_objective.as_deref().unwrap_or("");
         let current = obs.objective_text.as_deref().map(str::trim).unwrap_or("");
-        let title_matches_for_objective_change = expected_title.is_empty()
+        let baseline_stage = self
+            .baseline_stage_id
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("");
+        let current_stage = obs.stage_id.as_deref().map(str::trim).unwrap_or("");
+
+        let id_matches_for_advance = expected_id.is_empty()
+            || (!observed_id.is_empty() && observed_id.eq_ignore_ascii_case(expected_id));
+        let title_matches_for_advance = expected_title.is_empty()
             || (!observed_title.is_empty() && observed_title.eq_ignore_ascii_case(expected_title));
+        let identity_matches = id_matches_for_advance && title_matches_for_advance;
         let objective_fresh = obs.objective_observed_ms > 0
             && obs.now_ms >= obs.objective_observed_ms
             && obs.now_ms.saturating_sub(obs.objective_observed_ms)
                 <= self.config.max_objective_age_ms;
-        let objective_changed = title_matches_for_objective_change
+        let objective_changed =
+            identity_matches && objective_fresh && !current.is_empty() && current != baseline;
+        let stage_advanced = identity_matches
             && objective_fresh
-            && !current.is_empty()
-            && current != baseline;
+            && !baseline_stage.is_empty()
+            && !current_stage.is_empty()
+            && !current_stage.eq_ignore_ascii_case(baseline_stage);
 
-        if obs.quest_completed || objective_changed {
+        if obs.quest_completed || objective_changed || stage_advanced {
             self.phase = FetchQuestPhase::Completed;
             return FetchQuestStepDecision::Completed(self.build_completion_receipt(
                 if obs.quest_completed {
                     None
-                } else {
+                } else if !current.is_empty() {
                     Some(current.to_string())
+                } else {
+                    None
+                },
+                if obs.quest_completed || current_stage.is_empty() {
+                    None
+                } else {
+                    Some(current_stage.to_string())
                 },
             ));
         }
@@ -917,9 +986,13 @@ impl FetchQuestPlanner {
     fn build_completion_receipt(
         &self,
         next_objective: Option<String>,
+        next_stage_id: Option<String>,
     ) -> FetchQuestCompletionReceipt {
         FetchQuestCompletionReceipt {
             quest_title: self.active_quest_title.clone().unwrap_or_default(),
+            quest_id: self.active_quest_id.clone(),
+            previous_stage_id: self.baseline_stage_id.clone(),
+            next_stage_id,
             previous_objective: self.baseline_objective.clone().unwrap_or_default(),
             next_objective,
             verified_postcondition: true,
@@ -966,6 +1039,8 @@ mod tests {
             health_ratio: Some(0.95),
             mana_ratio: Some(0.90),
             quest_title: Some("The Lore of Magic".to_string()),
+            quest_id: None,
+            stage_id: None,
             is_mainline: Some(true),
             objective_text: Some("Talk To Merle Ambrose in The Commons".to_string()),
             objective_observed_ms: now_ms.saturating_sub(100),
@@ -1273,5 +1348,118 @@ mod tests {
             p_ok.step(&same_quest),
             FetchQuestStepDecision::Completed(_)
         ));
+    }
+
+    #[test]
+    fn quest_id_and_stage_id_disambiguate_identical_titles_and_repeated_objective_text() {
+        let advance_bound_to_verify = |quest_id: &str, stage_id: &str| {
+            let mut planner = FetchQuestPlanner::new(base_config(FetchQuestPermission::Play));
+            let mut o1 = base_obs(1_000);
+            o1.quest_id = Some(quest_id.to_string());
+            o1.stage_id = Some(stage_id.to_string());
+            let _ = planner.step(&o1);
+            let mut turn_in = base_obs(1_500);
+            turn_in.quest_id = Some(quest_id.to_string());
+            turn_in.stage_id = Some(stage_id.to_string());
+            turn_in.dialogue_open = true;
+            turn_in.dialogue_is_final = true;
+            turn_in.reward_screen_visible = true;
+            let _ = planner.step(&turn_in);
+            assert_eq!(planner.phase(), FetchQuestPhase::VerifyJournalAdvance);
+            planner
+        };
+
+        // 1. Identical display title ("The Lore of Magic") and changed objective text, but a
+        //    DIFFERENT quest_id -> must halt TrackedQuestMismatch (even if quest_completed=true).
+        let mut p_id_mismatch = advance_bound_to_verify("wc-quest-101", "stage-1");
+        let mut other_id = base_obs(2_000);
+        other_id.quest_id = Some("wc-quest-202".to_string());
+        other_id.stage_id = Some("stage-2".to_string());
+        other_id.objective_text = Some("Talk To Bartleby in Ravenwood".to_string());
+        other_id.quest_completed = true;
+        assert_eq!(
+            p_id_mismatch.step(&other_id),
+            FetchQuestStepDecision::Halted(FetchQuestStopReason::TrackedQuestMismatch {
+                expected: "wc-quest-101".to_string(),
+                observed: "wc-quest-202".to_string(),
+            })
+        );
+
+        // 2. Same quest_id + same title + IDENTICAL objective text, but advanced stage_id
+        //    ("stage-1" -> "stage-2") -> verified completion with both stage IDs recorded!
+        let mut p_stage = advance_bound_to_verify("wc-quest-101", "stage-1");
+        let mut next_stage = base_obs(2_000);
+        next_stage.quest_id = Some("wc-quest-101".to_string());
+        next_stage.stage_id = Some("stage-2".to_string());
+        match p_stage.step(&next_stage) {
+            FetchQuestStepDecision::Completed(receipt) => {
+                assert!(receipt.verified_postcondition);
+                assert_eq!(receipt.quest_id.as_deref(), Some("wc-quest-101"));
+                assert_eq!(receipt.previous_stage_id.as_deref(), Some("stage-1"));
+                assert_eq!(receipt.next_stage_id.as_deref(), Some("stage-2"));
+                assert_eq!(
+                    receipt.next_objective.as_deref(),
+                    Some("Talk To Merle Ambrose in The Commons")
+                );
+            }
+            other => panic!("expected Completed on stage advance, got {other:?}"),
+        }
+
+        // 3. Bound quest_id missing (`None`) on VerifyJournalAdvance with same title must NOT
+        //    complete on objective/stage change (stays AwaitVerification).
+        let mut p_missing_id = advance_bound_to_verify("wc-quest-101", "stage-1");
+        let mut missing_id = base_obs(2_000);
+        missing_id.quest_id = None;
+        missing_id.stage_id = Some("stage-2".to_string());
+        missing_id.objective_text = Some("Talk To Bartleby in Ravenwood".to_string());
+        assert!(matches!(
+            p_missing_id.step(&missing_id),
+            FetchQuestStepDecision::AwaitVerification {
+                phase: FetchQuestPhase::VerifyJournalAdvance,
+                ..
+            }
+        ));
+
+        // 4. Loop guard does NOT falsely trip across independent quest IDs or distinct stage IDs
+        //    sharing identical objective text, while repeating the SAME (quest_id, stage_id) trips.
+        let mut p_loop = FetchQuestPlanner::new(base_config(FetchQuestPermission::Play));
+        for (i, (qid, sid)) in [
+            ("wc-quest-1", "stage-1"),
+            ("wc-quest-1", "stage-2"),
+            ("wc-quest-2", "stage-1"),
+            ("wc-quest-3", "stage-1"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            if i > 0 {
+                p_loop.reset_for_next_objective();
+            }
+            let mut o = base_obs(1_000 + (i as u64) * 1_000);
+            o.quest_id = Some((*qid).to_string());
+            o.stage_id = Some((*sid).to_string());
+            let d = p_loop.step(&o);
+            assert!(
+                !matches!(d, FetchQuestStepDecision::Halted(_)),
+                "distinct ({qid}, {sid}) must not trip loop guard: {d:?}"
+            );
+        }
+        // Now repeat ("wc-quest-1", "stage-1") twice more to exceed max_repeat_same_key (=2).
+        p_loop.reset_for_next_objective();
+        let mut repeat1 = base_obs(6_000);
+        repeat1.quest_id = Some("wc-quest-1".to_string());
+        repeat1.stage_id = Some("stage-1".to_string());
+        assert!(!matches!(
+            p_loop.step(&repeat1),
+            FetchQuestStepDecision::Halted(_)
+        ));
+        p_loop.reset_for_next_objective();
+        let mut repeat2 = base_obs(7_000);
+        repeat2.quest_id = Some("wc-quest-1".to_string());
+        repeat2.stage_id = Some("stage-1".to_string());
+        assert_eq!(
+            p_loop.step(&repeat2),
+            FetchQuestStepDecision::Halted(FetchQuestStopReason::LoopGuardTripped)
+        );
     }
 }
