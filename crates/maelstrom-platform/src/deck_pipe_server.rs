@@ -285,29 +285,204 @@ pub fn serve_one_frame<S: Read + Write, F: FnMut(&str) -> String>(
     write_frame(stream, resp.as_bytes())
 }
 
-/// Creates a Windows named-pipe instance (`CreateNamedPipeW`) and serves one client request
-/// before disconnecting cleanly.
+/// Polling interval in milliseconds used while waiting on an overlapped `ConnectNamedPipe`
+/// or client request read so an idle `--serve-pipe` host observes `--stop-file` promptly
+/// (~25 ms) without busy-spinning or requiring a wake-up client request.
 #[cfg(windows)]
-pub fn serve_single_named_pipe_request<F: FnMut(&str) -> String>(
+const PIPE_STOP_POLL_INTERVAL_MS: u32 = 25;
+
+/// RAII wrapper ensuring Win32 `HANDLE` values (pipe and manual-reset event handles) are
+/// always closed on every normal and error exit path.
+#[cfg(windows)]
+struct OwnedWinHandle(windows::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Drop for OwnedWinHandle {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() && self.0 != windows::Win32::Foundation::INVALID_HANDLE_VALUE {
+            // SAFETY: `self.0` was created by `CreateNamedPipeW` or `CreateEventW`, is owned
+            // exclusively by this guard, and is closed exactly once on drop.
+            unsafe {
+                let _ = windows::Win32::Foundation::CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+/// Overlapped Win32 named-pipe byte stream implementing [`Read`] and [`Write`] via explicit
+/// `OVERLAPPED` + `GetOverlappedResult` calls (required because synchronous `std::fs::File`
+/// I/O is invalid on handles opened with `FILE_FLAG_OVERLAPPED`).
+#[cfg(windows)]
+struct OverlappedPipeStream<'a> {
+    pipe: windows::Win32::Foundation::HANDLE,
+    event: windows::Win32::Foundation::HANDLE,
+    stop_file: Option<&'a Path>,
+}
+
+#[cfg(windows)]
+impl<'a> OverlappedPipeStream<'a> {
+    fn wait_overlapped(
+        &self,
+        overlapped: &windows::Win32::System::IO::OVERLAPPED,
+        interruptible: bool,
+    ) -> std::io::Result<usize> {
+        use windows::Win32::Foundation::{ERROR_BROKEN_PIPE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows::Win32::System::Threading::WaitForSingleObject;
+        use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult};
+
+        if interruptible && self.stop_file.is_some() {
+            loop {
+                if self.stop_file.is_some_and(Path::exists) {
+                    // SAFETY: `self.pipe` is a valid live handle and `overlapped` remains pinned
+                    // on our stack until `GetOverlappedResult(..., true)` observes completion/cancel.
+                    unsafe {
+                        let _ = CancelIoEx(self.pipe, Some(overlapped as *const _));
+                        let mut ignored = 0u32;
+                        let _ = GetOverlappedResult(self.pipe, overlapped, &mut ignored, true);
+                    }
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::Interrupted,
+                        "stop-file observed while reading pipe request",
+                    ));
+                }
+                // SAFETY: `self.event` is a valid manual-reset event handle owned for the lifetime
+                // of `OverlappedPipeStream`.
+                let wait = unsafe { WaitForSingleObject(self.event, PIPE_STOP_POLL_INTERVAL_MS) };
+                if wait == WAIT_OBJECT_0 {
+                    break;
+                } else if wait == WAIT_TIMEOUT {
+                    continue;
+                } else {
+                    // SAFETY: Cancel pending I/O and await completion before unwinding `overlapped`.
+                    unsafe {
+                        let _ = CancelIoEx(self.pipe, Some(overlapped as *const _));
+                        let mut ignored = 0u32;
+                        let _ = GetOverlappedResult(self.pipe, overlapped, &mut ignored, true);
+                    }
+                    return Err(std::io::Error::other(format!(
+                        "WaitForSingleObject failed: {wait:?}"
+                    )));
+                }
+            }
+        }
+
+        let mut transferred = 0u32;
+        // SAFETY: `self.pipe` and `overlapped` are valid; `bWait = true` blocks until the
+        // overlapped operation has completed and populated `transferred`.
+        match unsafe { GetOverlappedResult(self.pipe, overlapped, &mut transferred, true) } {
+            Ok(()) => Ok(transferred as usize),
+            Err(e) if e.code() == ERROR_BROKEN_PIPE.to_hresult() => Ok(0),
+            Err(e) => Err(std::io::Error::other(e.to_string())),
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Read for OverlappedPipeStream<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use windows::Win32::Foundation::{ERROR_BROKEN_PIPE, ERROR_IO_PENDING};
+        use windows::Win32::Storage::FileSystem::ReadFile;
+        use windows::Win32::System::Threading::ResetEvent;
+        use windows::Win32::System::IO::OVERLAPPED;
+
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        // SAFETY: `self.event` is a valid manual-reset event handle.
+        let _ = unsafe { ResetEvent(self.event) };
+        let mut overlapped = OVERLAPPED {
+            hEvent: self.event,
+            ..Default::default()
+        };
+        // SAFETY: `self.pipe` is a live overlapped named-pipe handle, `buf` is valid writable
+        // memory, and `overlapped` remains alive on this stack frame until `wait_overlapped`
+        // completes or cancels the I/O.
+        match unsafe { ReadFile(self.pipe, Some(buf), None, Some(&mut overlapped)) } {
+            Ok(()) => self.wait_overlapped(&overlapped, false),
+            Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {
+                self.wait_overlapped(&overlapped, true)
+            }
+            Err(e) if e.code() == ERROR_BROKEN_PIPE.to_hresult() => Ok(0),
+            Err(e) => Err(std::io::Error::other(e.to_string())),
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Write for OverlappedPipeStream<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        use windows::Win32::Foundation::ERROR_IO_PENDING;
+        use windows::Win32::Storage::FileSystem::WriteFile;
+        use windows::Win32::System::Threading::ResetEvent;
+        use windows::Win32::System::IO::OVERLAPPED;
+
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        // SAFETY: `self.event` is a valid manual-reset event handle.
+        let _ = unsafe { ResetEvent(self.event) };
+        let mut overlapped = OVERLAPPED {
+            hEvent: self.event,
+            ..Default::default()
+        };
+        // SAFETY: `self.pipe` is a live overlapped named-pipe handle, `buf` is valid readable
+        // memory, and `overlapped` remains alive until `wait_overlapped` completes the write.
+        match unsafe { WriteFile(self.pipe, Some(buf), None, Some(&mut overlapped)) } {
+            Ok(()) => self.wait_overlapped(&overlapped, false),
+            Err(e) if e.code() == ERROR_IO_PENDING.to_hresult() => {
+                self.wait_overlapped(&overlapped, false)
+            }
+            Err(e) => Err(std::io::Error::other(e.to_string())),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Creates a Windows named-pipe instance (`CreateNamedPipeW` with `FILE_FLAG_OVERLAPPED`)
+/// and serves at most one client request, returning `Ok(true)` if a request was executed or
+/// `Ok(false)` if `stop_file` appeared before the request could execute.
+///
+/// Guarantees quiescent shutdown without a wake-up client and strictly prevents executing
+/// any command once `stop_file` exists.
+#[cfg(windows)]
+pub fn serve_single_named_pipe_request_until<F: FnMut(&str) -> String>(
     pipe_name: &str,
-    handler: F,
-) -> Result<(), String> {
-    use std::fs::File;
-    use std::os::windows::io::FromRawHandle;
+    stop_file: Option<&Path>,
+    mut handler: F,
+) -> Result<bool, String> {
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE};
-    use windows::Win32::Storage::FileSystem::{FlushFileBuffers, PIPE_ACCESS_DUPLEX};
+    use windows::Win32::Foundation::{
+        ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    };
+    use windows::Win32::Storage::FileSystem::{
+        FlushFileBuffers, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX,
+    };
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
         PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
     };
+    use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+    use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+
+    if stop_file.is_some_and(Path::exists) {
+        return Ok(false);
+    }
+
+    // SAFETY: Creating an unnamed manual-reset Win32 event with default security attributes.
+    let event = OwnedWinHandle(
+        unsafe { CreateEventW(None, true, false, None) }
+            .map_err(|e| format!("CreateEventW({pipe_name}): {e}"))?,
+    );
 
     let wide: Vec<u16> = pipe_name.encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: `wide` is a NUL-terminated UTF-16 buffer valid for the duration of `CreateNamedPipeW`.
     let handle = unsafe {
         CreateNamedPipeW(
             PCWSTR(wide.as_ptr()),
-            PIPE_ACCESS_DUPLEX,
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
             PIPE_UNLIMITED_INSTANCES,
             MAX_FRAME_BYTES as u32,
@@ -319,31 +494,122 @@ pub fn serve_single_named_pipe_request<F: FnMut(&str) -> String>(
     if handle == INVALID_HANDLE_VALUE || handle.is_invalid() {
         return Err(format!("CreateNamedPipeW({pipe_name}) failed"));
     }
+    let pipe_guard = OwnedWinHandle(handle);
 
-    // Bind `File` ownership immediately so `CloseHandle` always runs even if `ConnectNamedPipe` errors.
-    // SAFETY: `handle` is verified valid and non-null above; `File` assumes sole RAII ownership of `CloseHandle`
-    // while `ConnectNamedPipe` performs a synchronous accept on the live pipe handle.
-    let mut file = unsafe { File::from_raw_handle(handle.0) };
-
-    if let Err(e) = unsafe { ConnectNamedPipe(handle, None) } {
-        // Win32 contract: if the client connected in the window between `CreateNamedPipeW` and
-        // `ConnectNamedPipe`, Windows returns `ERROR_PIPE_CONNECTED` (535) on a valid connection.
-        if e.code() != ERROR_PIPE_CONNECTED.to_hresult() {
+    let mut overlapped = OVERLAPPED {
+        hEvent: event.0,
+        ..Default::default()
+    };
+    // SAFETY: `pipe_guard.0` is an overlapped named-pipe handle and `overlapped` remains alive
+    // on this stack frame until either synchronous completion or `GetOverlappedResult`.
+    if let Err(e) = unsafe { ConnectNamedPipe(pipe_guard.0, Some(&mut overlapped)) } {
+        if e.code() == ERROR_PIPE_CONNECTED.to_hresult() {
+            // Win32 contract: client connected between `CreateNamedPipeW` and `ConnectNamedPipe`.
+        } else if e.code() == ERROR_IO_PENDING.to_hresult() {
+            loop {
+                if stop_file.is_some_and(Path::exists) {
+                    // SAFETY: Cancel pending accept and wait for cancellation completion before
+                    // dropping stack-owned `overlapped`; disconnect in case a client raced in.
+                    unsafe {
+                        let _ = CancelIoEx(pipe_guard.0, Some(&overlapped as *const _));
+                        let mut ignored = 0u32;
+                        let _ = GetOverlappedResult(pipe_guard.0, &overlapped, &mut ignored, true);
+                        let _ = DisconnectNamedPipe(pipe_guard.0);
+                    }
+                    return Ok(false);
+                }
+                // SAFETY: `event.0` is a valid manual-reset event handle owned by `event`.
+                let wait = unsafe { WaitForSingleObject(event.0, PIPE_STOP_POLL_INTERVAL_MS) };
+                if wait == WAIT_OBJECT_0 {
+                    let mut transferred = 0u32;
+                    // SAFETY: `event.0` was signaled for `overlapped`; harvest final status.
+                    unsafe {
+                        GetOverlappedResult(pipe_guard.0, &overlapped, &mut transferred, false)
+                    }
+                    .map_err(|err| format!("ConnectNamedPipe({pipe_name}): {err}"))?;
+                    break;
+                } else if wait == WAIT_TIMEOUT {
+                    continue;
+                } else {
+                    // SAFETY: Cancel pending accept and await completion before unwinding `overlapped`.
+                    unsafe {
+                        let _ = CancelIoEx(pipe_guard.0, Some(&overlapped as *const _));
+                        let mut ignored = 0u32;
+                        let _ = GetOverlappedResult(pipe_guard.0, &overlapped, &mut ignored, true);
+                    }
+                    return Err(format!("WaitForSingleObject({pipe_name}) failed: {wait:?}"));
+                }
+            }
+        } else {
             return Err(format!("ConnectNamedPipe({pipe_name}): {e}"));
         }
     }
 
-    let res = serve_one_frame(&mut file, handler);
-    // SAFETY: `handle` is a live named-pipe handle owned by `file`; `FlushFileBuffers` (unlike
-    // `std::fs::File::flush`, which is a no-op on Windows) waits until the client drains the
-    // response before `DisconnectNamedPipe` tears down the pipe session.
+    // Fail-closed post-stop gate: never read or execute a command if `stop_file` appeared before
+    // or concurrently with client connection.
+    if stop_file.is_some_and(Path::exists) {
+        // SAFETY: `pipe_guard.0` is a connected pipe handle; disconnect immediately without replying.
+        unsafe {
+            let _ = DisconnectNamedPipe(pipe_guard.0);
+        }
+        return Ok(false);
+    }
+
+    let mut stream = OverlappedPipeStream {
+        pipe: pipe_guard.0,
+        event: event.0,
+        stop_file,
+    };
+    let req_bytes = match read_frame(&mut stream) {
+        Ok(bytes) => bytes,
+        Err(err) if stop_file.is_some_and(Path::exists) => {
+            // SAFETY: Disconnect cleanly when `stop_file` interrupted a pending client read.
+            unsafe {
+                let _ = DisconnectNamedPipe(pipe_guard.0);
+            }
+            let _ = err;
+            return Ok(false);
+        }
+        Err(err) => {
+            // SAFETY: Disconnect broken/malformed client session before returning the frame error.
+            unsafe {
+                let _ = DisconnectNamedPipe(pipe_guard.0);
+            }
+            return Err(err);
+        }
+    };
+
+    if stop_file.is_some_and(Path::exists) {
+        // SAFETY: `stop_file` appeared before handler execution; disconnect without mutating host.
+        unsafe {
+            let _ = DisconnectNamedPipe(pipe_guard.0);
+        }
+        return Ok(false);
+    }
+
+    let req_str =
+        std::str::from_utf8(&req_bytes).map_err(|e| format!("utf8 request frame: {e}"))?;
+    let resp = handler(req_str);
+    let res = write_frame(&mut stream, resp.as_bytes());
+    // SAFETY: `pipe_guard.0` is a live named-pipe handle; `FlushFileBuffers` waits until the
+    // client drains the response before `DisconnectNamedPipe` tears down the pipe session.
     unsafe {
         if res.is_ok() {
-            let _ = FlushFileBuffers(handle);
+            let _ = FlushFileBuffers(pipe_guard.0);
         }
-        let _ = DisconnectNamedPipe(handle);
+        let _ = DisconnectNamedPipe(pipe_guard.0);
     }
-    res
+    res.map(|()| true)
+}
+
+/// Creates a Windows named-pipe instance (`CreateNamedPipeW`) and serves one client request
+/// before disconnecting cleanly.
+#[cfg(windows)]
+pub fn serve_single_named_pipe_request<F: FnMut(&str) -> String>(
+    pipe_name: &str,
+    handler: F,
+) -> Result<(), String> {
+    serve_single_named_pipe_request_until(pipe_name, None, handler).map(|_| ())
 }
 
 #[cfg(windows)]
@@ -358,7 +624,12 @@ pub fn serve_named_pipe_loop(
     host: &mut RustJobDeckHost,
 ) -> Result<(), String> {
     while !host.is_stopped() && !stop_file.is_some_and(Path::exists) {
-        serve_single_named_pipe_request(pipe_name, |req| host.handle_command(req, 0))?;
+        let served = serve_single_named_pipe_request_until(pipe_name, stop_file, |req| {
+            host.handle_command(req, 0)
+        })?;
+        if !served {
+            break;
+        }
     }
     Ok(())
 }
@@ -378,14 +649,21 @@ pub fn serve_resident_named_pipe_loop(
         rusqlite::Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| e.to_string())?;
     let endpoint = format!("{pipe_name}-observations");
-    // The listener has the same process lifetime as --serve-pipe. No input lease is acquired here.
-    start_reader(Box::new(move || loop {
-        let _ = serve_single_named_pipe_request(&endpoint, |raw| {
-            let req = serde_json::from_str(raw).unwrap_or(serde_json::Value::Null);
-            resident_observations::read(&reader, &req)
-                .unwrap_or_else(|e| serde_json::json!({"ok":false,"error":e}))
-                .to_string()
-        });
+    let reader_stop = stop_file.map(Path::to_path_buf);
+    // The listener has the same process lifetime as --serve-pipe and also observes `stop_file`.
+    // No input lease is acquired here.
+    start_reader(Box::new(move || {
+        while !reader_stop.as_deref().is_some_and(Path::exists) {
+            match serve_single_named_pipe_request_until(&endpoint, reader_stop.as_deref(), |raw| {
+                let req = serde_json::from_str(raw).unwrap_or(serde_json::Value::Null);
+                resident_observations::read(&reader, &req)
+                    .unwrap_or_else(|e| serde_json::json!({"ok":false,"error":e}))
+                    .to_string()
+            }) {
+                Ok(false) => break,
+                Ok(true) | Err(_) => continue,
+            }
+        }
     }));
     let updates =
         host.subscribe_data_topics(maelstrom_core::data_service::DataTopicMask::from_topic(
@@ -397,7 +675,7 @@ pub fn serve_resident_named_pipe_loop(
             break;
         }
         let mut fatal = None;
-        serve_single_named_pipe_request(pipe_name, |raw| {
+        let served = serve_single_named_pipe_request_until(pipe_name, stop_file, |raw| {
             let req: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
             if req["command"] == "observe-label-once" {
                 return store
@@ -419,6 +697,9 @@ pub fn serve_resident_named_pipe_loop(
         })?;
         if let Some(e) = fatal {
             return Err(e);
+        }
+        if !served {
+            break;
         }
     }
     Ok(())
@@ -8294,5 +8575,72 @@ mod tests {
                 "sid={sid} {poll}"
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_named_pipe_accept_exits_quiescently_on_stop_file_without_client_and_blocks_post_stop_command(
+    ) {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        use std::time::{Duration, Instant};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let stop_file = tmp.path().join("host.stop");
+        let pipe = format!(
+            r"\\.\pipe\MaelstromStopFileQuiescent_{}",
+            std::process::id()
+        );
+        let pipe_server = pipe.clone();
+        let stop_for_server = stop_file.clone();
+        let handler_calls = Arc::new(AtomicUsize::new(0));
+        let handler_calls_srv = Arc::clone(&handler_calls);
+
+        let server_handle = std::thread::spawn(move || {
+            serve_single_named_pipe_request_until(
+                &pipe_server,
+                Some(stop_for_server.as_path()),
+                |_| {
+                    handler_calls_srv.fetch_add(1, Ordering::SeqCst);
+                    r#"{"ok":true}"#.to_string()
+                },
+            )
+        });
+
+        // Give the server thread time to enter pending `ConnectNamedPipe`.
+        std::thread::sleep(Duration::from_millis(80));
+        let started = Instant::now();
+        std::fs::write(&stop_file, b"stop").expect("write stop file");
+
+        let served = server_handle
+            .join()
+            .expect("server join")
+            .expect("quiescent shutdown must return Ok");
+        let elapsed = started.elapsed();
+        assert!(
+            !served,
+            "stop-file shutdown must report served=false when no client was handled"
+        );
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "quiescent stop-file shutdown took too long: {elapsed:?}"
+        );
+        assert_eq!(
+            handler_calls.load(Ordering::SeqCst),
+            0,
+            "handler must not execute during idle stop-file shutdown"
+        );
+
+        // If `stop_file` already exists before accept starts, return immediately without
+        // accepting or executing any command.
+        let pre_stopped = serve_single_named_pipe_request_until(&pipe, Some(&stop_file), |_| {
+            handler_calls.fetch_add(1, Ordering::SeqCst);
+            r#"{"ok":true}"#.to_string()
+        })
+        .expect("pre-stopped call returns Ok");
+        assert!(!pre_stopped);
+        assert_eq!(handler_calls.load(Ordering::SeqCst), 0);
     }
 }

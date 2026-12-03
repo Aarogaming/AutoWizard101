@@ -119,3 +119,126 @@ fn crash_restores_ordering_without_restoring_facts() {
 fn existing_recorder_upgrades_before_accepting_observations() {
     exercise(true)
 }
+
+#[test]
+fn idle_serve_pipe_exits_quiescently_on_stop_file_without_client_and_executes_no_post_stop_command()
+{
+    let root = tempfile::tempdir().unwrap();
+    let stop_file = root.path().join("resident.stop");
+    let pipe = pipe_name_for_root(root.path());
+
+    // 1. Completely idle --serve-pipe host with zero client traffic must exit promptly when
+    //    `--stop-file` appears, without requiring a wake-up pipe request.
+    let mut idle_child = Command::new(env!("CARGO_BIN_EXE_maelstrom-runner"))
+        .arg("--serve-pipe")
+        .arg(root.path())
+        .arg("--stop-file")
+        .arg(&stop_file)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    thread::sleep(Duration::from_millis(200));
+    assert!(
+        idle_child.try_wait().unwrap().is_none(),
+        "idle host should remain alive before stop-file is created"
+    );
+    let t0 = Instant::now();
+    std::fs::write(&stop_file, b"stop").unwrap();
+    let status = loop {
+        if let Some(st) = idle_child.try_wait().unwrap() {
+            break st;
+        }
+        if t0.elapsed() >= Duration::from_secs(2) {
+            let _ = idle_child.kill();
+            let _ = idle_child.wait();
+            panic!(
+                "idle --serve-pipe host did not exit within 2s of stop-file creation without a client"
+            );
+        }
+        thread::sleep(Duration::from_millis(15));
+    };
+    assert!(
+        status.success(),
+        "idle host exited with non-zero status: {status}"
+    );
+
+    // 2. Host that served a real request and then went idle must also exit quiescently on
+    //    `--stop-file` without a wake-up client, and must not execute any post-stop command.
+    std::fs::remove_file(&stop_file).unwrap();
+    let mut active_child = Command::new(env!("CARGO_BIN_EXE_maelstrom-runner"))
+        .arg("--serve-pipe")
+        .arg(root.path())
+        .arg("--stop-file")
+        .arg(&stop_file)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let first = call(
+        &pipe,
+        json!({
+            "command": "data-ingest-adapter-snapshot",
+            "snapshot": {
+                "identity": {
+                    "game_id": "fixture",
+                    "provider_id": "label",
+                    "target_pid": 1,
+                    "target_hwnd": 2,
+                    "observation_id": "pre-stop-100",
+                    "provider_present": true,
+                    "captured_ms": 100
+                },
+                "active_ui_prompt": "Ready"
+            }
+        }),
+    );
+    assert_eq!(first["ok"], true, "{first}");
+
+    thread::sleep(Duration::from_millis(150));
+    let t1 = Instant::now();
+    std::fs::write(&stop_file, b"stop").unwrap();
+    let status2 = loop {
+        if let Some(st) = active_child.try_wait().unwrap() {
+            break st;
+        }
+        if t1.elapsed() >= Duration::from_secs(2) {
+            let _ = active_child.kill();
+            let _ = active_child.wait();
+            panic!("active-then-idle --serve-pipe host did not exit within 2s of stop-file");
+        }
+        thread::sleep(Duration::from_millis(15));
+    };
+    assert!(
+        status2.success(),
+        "active-then-idle host exited with non-zero status: {status2}"
+    );
+
+    // 3. Starting with an existing stop-file must exit immediately and leave the observation
+    //    store untouched (1 frame total).
+    let mut pre_stopped = Command::new(env!("CARGO_BIN_EXE_maelstrom-runner"))
+        .arg("--serve-pipe")
+        .arg(root.path())
+        .arg("--stop-file")
+        .arg(&stop_file)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let t2 = Instant::now();
+    let status3 = loop {
+        if let Some(st) = pre_stopped.try_wait().unwrap() {
+            break st;
+        }
+        if t2.elapsed() >= Duration::from_secs(2) {
+            let _ = pre_stopped.kill();
+            let _ = pre_stopped.wait();
+            panic!("pre-stopped --serve-pipe host did not exit immediately");
+        }
+        thread::sleep(Duration::from_millis(15));
+    };
+    assert!(status3.success(), "pre-stopped host failed: {status3}");
+    let conn =
+        rusqlite::Connection::open(root.path().join("resident-observations.sqlite")).unwrap();
+    let frame_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM frames", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(frame_count, 1, "no post-stop command may execute or record");
+}
