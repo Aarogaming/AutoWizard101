@@ -406,6 +406,9 @@ pub struct RustJobDeckHost {
     paused: bool,
     stopped: bool,
     step_counter: u64,
+    /// Orders published sensor evaluations. Separate from `step_counter`, which `status`
+    /// reports as executed steps; reading sensors executes none.
+    sensor_publish_seq: u64,
 }
 
 impl RustJobDeckHost {
@@ -471,6 +474,7 @@ impl RustJobDeckHost {
             paused: false,
             stopped: false,
             step_counter: 0,
+            sensor_publish_seq: 0,
         })
     }
 
@@ -486,6 +490,10 @@ impl RustJobDeckHost {
     /// Publishes measured sensor readings from `evaluate-sensors` into the resident
     /// `MaelstromDataServer` (`DataTopic::Context` and, when vitals are observed,
     /// `DataTopic::Resources`) while preserving `None` for all unobserved booleans.
+    ///
+    /// Only a captured frame (`frame_seq` is `Some`) is attributed to the connected game window;
+    /// caller-supplied pixels carry no target. `ResourcesDomainState` has no unknown form, so it
+    /// is published only when health and mana were both measured in this evaluation.
     fn publish_sensor_readings_to_data_server(
         &mut self,
         slug: &str,
@@ -516,10 +524,9 @@ impl RustJobDeckHost {
                 }
                 SensorFactValue::Text(t) if !t.trim().is_empty() => {
                     any_measured = true;
+                    // A quest objective is not an on-screen interaction prompt.
                     if active_prompt.is_none()
-                        && (fact_id.contains("prompt")
-                            || fact_id.contains("dialogue")
-                            || fact_id.contains("quest"))
+                        && (fact_id.contains("prompt") || fact_id.contains("dialogue"))
                     {
                         active_prompt = Some(t.trim().to_string());
                     }
@@ -528,22 +535,26 @@ impl RustJobDeckHost {
             }
         }
 
-        self.step_counter = self.step_counter.saturating_add(1);
+        self.sensor_publish_seq = self.sensor_publish_seq.saturating_add(1);
         let game_id = if slug.trim().is_empty() {
             "unknown"
         } else {
             slug.trim()
         };
-        let ts_ms = captured_ms.max(1);
+        // Pipe requests arrive with `now_ms == 0`, so inline evaluations are ordered by sequence.
+        let ts_ms = match frame_seq {
+            Some(_) => captured_ms.max(1),
+            None => captured_ms.max(self.sensor_publish_seq),
+        };
         let obs_id = format!(
             "sensor:{}:{}:{}",
             game_id,
-            frame_seq.unwrap_or(self.step_counter),
+            frame_seq.unwrap_or(self.sensor_publish_seq),
             ts_ms
         );
         let provider_id = format!("rust-host-sensors:{frame_source}");
-        let target_pid = self.preflight_owner.map(|(_, pid)| pid);
-        let target_hwnd = self.connected_hwnd;
+        let target_pid = frame_seq.and(self.preflight_owner.map(|(_, pid)| pid));
+        let target_hwnd = frame_seq.and(self.connected_hwnd);
 
         let snapshot = if any_measured {
             AdapterInternalSnapshot {
@@ -577,14 +588,10 @@ impl RustJobDeckHost {
 
         let receipt = self.data_server.ingest_adapter_snapshot(snapshot)?;
 
-        if health_ratio.is_some() || mana_ratio.is_some() {
+        if let (Some(health), Some(mana)) = (health_ratio, mana_ratio) {
             let mut next_res = self.data_server.categorized.resources().clone();
-            if let Some(hr) = health_ratio {
-                next_res.health_ratio = hr;
-            }
-            if let Some(mr) = mana_ratio {
-                next_res.mana_ratio = mr;
-            }
+            next_res.health_ratio = health;
+            next_res.mana_ratio = mana;
             if let Ok(encoded) = serde_json::to_string(&next_res) {
                 let _ = self
                     .data_server
@@ -1303,15 +1310,9 @@ impl RustJobDeckHost {
                         crate::adapter_sensors::evaluate_manifest_sensors_detailed(
                             &manifest, &rois, &bgra, width, height,
                         );
-                    let ingestion_receipt = self
-                        .publish_sensor_readings_to_data_server(
-                            &slug,
-                            "inline",
-                            None,
-                            now_ms.max(1),
-                            &readings,
-                        )
-                        .ok();
+                    let ingestion = self.publish_sensor_readings_to_data_server(
+                        &slug, "inline", None, now_ms, &readings,
+                    );
                     let mut resp = serde_json::json!({
                         "ok": true,
                         "frame_source": "inline",
@@ -1320,7 +1321,8 @@ impl RustJobDeckHost {
                         "roi_rects": rois,
                         "detected_orbs": detected_orbs,
                         "readings": readings,
-                        "ingestion_receipt": ingestion_receipt,
+                        "ingestion_receipt": ingestion.as_ref().ok(),
+                    "ingestion_error": ingestion.as_ref().err(),
                     });
                     if let Some(crop_path) = parsed
                         .get("export_hud_crop_path")
@@ -1410,15 +1412,13 @@ impl RustJobDeckHost {
                                 } else {
                                     now_ms.max(1)
                                 };
-                                let ingestion_receipt = self
-                                    .publish_sensor_readings_to_data_server(
-                                        &slug,
-                                        frame_source,
-                                        Some(frame.frame_seq),
-                                        captured_ms,
-                                        &readings,
-                                    )
-                                    .ok();
+                                let ingestion = self.publish_sensor_readings_to_data_server(
+                                    &slug,
+                                    frame_source,
+                                    Some(frame.frame_seq),
+                                    captured_ms,
+                                    &readings,
+                                );
                                 let mut resp = serde_json::json!({
                                     "ok": true,
                                     "frame_source": frame_source,
@@ -1429,7 +1429,8 @@ impl RustJobDeckHost {
                                     "roi_rects": rois,
                                     "detected_orbs": detected_orbs,
                                     "readings": readings,
-                                    "ingestion_receipt": ingestion_receipt,
+                                    "ingestion_receipt": ingestion.as_ref().ok(),
+                                "ingestion_error": ingestion.as_ref().err(),
                                 });
                                 if let Some(crop_path) = parsed
                                     .get("export_hud_crop_path")
@@ -6333,7 +6334,8 @@ mod tests {
             "pack_revision": "0.1.0",
             "provides_data": {
                 "ui.prompt_text": { "kind": "ocr_region", "roi_key": "hud.prompt" },
-                "vital.health_ratio": { "kind": "bar_gauge", "roi_key": "hud.health", "orientation": "horizontal" }
+                "vital.health_ratio": { "kind": "bar_gauge", "roi_key": "hud.health", "orientation": "horizontal" },
+                "vital.mana_ratio": { "kind": "bar_gauge", "roi_key": "hud.mana", "orientation": "horizontal" }
             }
         }"#;
 
@@ -6360,11 +6362,12 @@ mod tests {
                     "bgra": bgra,
                     "rois": {
                         "hud.prompt": { "x": 0, "y": 0, "width": 32, "height": 8 },
-                        "hud.health": { "x": 0, "y": 8, "width": 32, "height": 8 }
+                        "hud.health": { "x": 0, "y": 8, "width": 32, "height": 8 },
+                        "hud.mana": { "x": 0, "y": 8, "width": 32, "height": 8 }
                     }
                 })
                 .to_string(),
-                2050,
+                0,
             ),
         )
         .expect("eval json");
@@ -6399,6 +6402,52 @@ mod tests {
             .expect("resources subscriber received vital ratio");
         let res = delivered_res.resources.expect("resources domain");
         assert!((res.health_ratio - 1.0).abs() < 0.01);
+        // Caller-supplied pixels are not attributed to a game window.
+        assert!(readback.identity.target_hwnd.is_none() && readback.identity.target_pid.is_none());
+
+        // A second pipe request (`now_ms == 0`) publishes too; only health measured leaves
+        // Resources untouched, and evaluating sensors executes no steps.
+        host.connected_hwnd = Some(42);
+        let again: serde_json::Value = serde_json::from_str(
+            &host.handle_command(
+                &serde_json::json!({
+                    "command": "evaluate-sensors",
+                    "slug": "sensor-pub-test",
+                    "manifest_json": manifest_json,
+                    "width": w,
+                    "height": h,
+                    "bgra": bgra,
+                    "rois": { "hud.health": { "x": 0, "y": 8, "width": 32, "height": 8 } }
+                })
+                .to_string(),
+                0,
+            ),
+        )
+        .expect("eval json");
+        assert!(again["ingestion_error"].is_null(), "{again}");
+        assert!(again["ingestion_receipt"]["identity"]["target_hwnd"].is_null());
+        assert!(res_rx.try_recv().is_err(), "half-measured vitals published");
+        assert_eq!(host.step_counter, 0);
+
+        // A quest objective alone never becomes the active UI prompt.
+        let mut readings = std::collections::BTreeMap::new();
+        readings.insert(
+            "quest.objective".to_string(),
+            crate::adapter_sensors::SensorFactValue::Text("Find Lantern".to_string()),
+        );
+        host.publish_sensor_readings_to_data_server("w101", "inline", None, 0, &readings)
+            .expect("publish");
+        assert_eq!(
+            host.data_server.categorized.context().active_ui_prompt,
+            None
+        );
+
+        // A refused publication is reported, not hidden.
+        host.publish_sensor_readings_to_data_server("w101", "wgc-cached", Some(1), 500, &readings)
+            .expect("first capture");
+        assert!(host
+            .publish_sensor_readings_to_data_server("w101", "wgc-cached", Some(1), 500, &readings)
+            .is_err());
     }
 
     #[test]
