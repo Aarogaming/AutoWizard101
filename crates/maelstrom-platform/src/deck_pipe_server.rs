@@ -10586,7 +10586,8 @@ mod tests {
             true
         );
 
-        // Candidate planner intent MUST NOT pass verified manifest actuation (even in dry_run).
+        // Manifest actuation reads `requires_functions` only, so no skeleton slot dispatches, even
+        // in dry_run. `AdvanceDialoguePage` carries a trigger; `NavigateToAnchor` has none.
         assert_eq!(
             call(serde_json::json!({
                 "command": "lease-acquire",
@@ -10594,21 +10595,23 @@ mod tests {
             }))["ok"],
             true
         );
-        let refuse_unverified = call(serde_json::json!({
-            "command": "actuate-manifest-action",
-            "slug": "w101",
-            "hwnd": 9999,
-            "action_id": "NavigateToAnchor",
-            "dry_run": true
-        }));
-        assert_eq!(refuse_unverified["ok"], false, "{refuse_unverified}");
-        assert!(
-            refuse_unverified["error"]
-                .as_str()
-                .unwrap_or("")
-                .contains("Missing binding"),
-            "{refuse_unverified}"
-        );
+        for action_id in ["NavigateToAnchor", "AdvanceDialoguePage"] {
+            let refused = call(serde_json::json!({
+                "command": "actuate-manifest-action",
+                "slug": "w101",
+                "hwnd": 9999,
+                "action_id": action_id,
+                "dry_run": true
+            }));
+            assert_eq!(refused["ok"], false, "{refused}");
+            assert!(
+                refused["error"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("Missing binding"),
+                "{refused}"
+            );
+        }
         assert_eq!(
             call(serde_json::json!({
                 "command": "lease-release"
