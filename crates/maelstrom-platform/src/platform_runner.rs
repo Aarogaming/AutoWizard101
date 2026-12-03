@@ -452,6 +452,11 @@ pub struct PlatformCycleReport {
     pub client_bounds: (i32, i32, u32, u32),
     pub is_focused: bool,
     pub focus_state: Option<FocusState>,
+    /// True only when this cycle captured a non-empty, size-valid client frame.
+    pub capture_ok: bool,
+    /// Effective verification state passed to `FocusSupervisor` and `AutonomousGameEngine`
+    /// (`caller_verified && capture_ok && truth_constraints_clear`; always `false` when unattached).
+    pub verified: bool,
     pub visual: VisualReflexInput,
     pub engine_state: EngineState,
     pub supervisor_state: DispatchState,
@@ -529,6 +534,12 @@ pub struct PlatformRuntimeRunner {
     active_speed_profile: Vec<SpeedProfileSample>,
     route_hop_cursor: usize,
     route_hop_started_ms: f64,
+    /// First innovation-gated pose observed in the active route hop's origin zone (E-005f).
+    route_hop_start_pose: Option<Pose2D>,
+    /// Most recent innovation-gated pose observed in the active route hop's origin zone (E-005f).
+    route_hop_last_pose: Option<Pose2D>,
+    /// Route hop arrivals where pose was unmeasured, so no synthetic training sample was recorded.
+    unmeasured_route_hop_arrivals: u64,
     profile_registry: MovementProfileRegistry,
     active_episode: Option<EpisodeRecorder>,
     completed_episodes: Vec<EpisodeRecord>,
@@ -632,6 +643,9 @@ impl PlatformRuntimeRunner {
             active_speed_profile: Vec::new(),
             route_hop_cursor: 0,
             route_hop_started_ms: 0.0,
+            route_hop_start_pose: None,
+            route_hop_last_pose: None,
+            unmeasured_route_hop_arrivals: 0,
             profile_registry: MovementProfileRegistry::default(),
             active_episode: None,
             completed_episodes: Vec::new(),
@@ -784,6 +798,10 @@ impl PlatformRuntimeRunner {
         self.attached_hwnd
     }
 
+    pub fn cycle_count(&self) -> u64 {
+        self.cycle_counter
+    }
+
     pub fn client_bounds(&self) -> (i32, i32, u32, u32) {
         self.client_bounds
     }
@@ -856,6 +874,8 @@ impl PlatformRuntimeRunner {
         self.active_route_plan = Some(plan.clone());
         self.route_hop_cursor = 0;
         self.route_hop_started_ms = now_ms;
+        self.route_hop_start_pose = None;
+        self.route_hop_last_pose = None;
         self.previous_resolved_heading = None;
         self.last_direction = None;
         self.last_adaptive_steering = None;
@@ -914,6 +934,26 @@ impl PlatformRuntimeRunner {
 
     pub fn active_route_plan(&self) -> Option<&RoutePlan> {
         self.active_route_plan.as_ref()
+    }
+
+    pub fn route_training_samples(&self) -> &[MotionTrainingSample] {
+        &self.data_server.router.training_samples
+    }
+
+    pub fn unmeasured_route_hop_arrivals(&self) -> u64 {
+        self.unmeasured_route_hop_arrivals
+    }
+
+    /// Returns `true` only when `MaelstromDataServer` is not in a draining/verification/quarantine
+    /// recovery hold.
+    pub fn truth_constraints_clear(&self) -> bool {
+        let truth = self.data_server.latest_snapshot();
+        !matches!(
+            truth.recovery_phase,
+            RecoveryPhase::DrainingNonIdle
+                | RecoveryPhase::QuietVerification
+                | RecoveryPhase::Quarantined
+        )
     }
 
     pub fn last_direction(&self) -> Option<&DirectionResolution> {
@@ -1587,7 +1627,9 @@ impl PlatformRuntimeRunner {
         let hwnd = match self.attached_hwnd {
             Some(h) => h,
             None => {
-                // Not attached: step engine with offline/idle state
+                // Not attached: cannot be verified without a bound client window (E-005b).
+                let _ = verified;
+                let effective_verified = false;
                 let visual = VisualReflexInput::default();
                 let output = self.engine.step(
                     now_ms,
@@ -1600,7 +1642,7 @@ impl PlatformRuntimeRunner {
                     enemies,
                     false, // is_focused
                     human_mouse_moved,
-                    verified,
+                    effective_verified,
                 );
 
                 let mut overlay_dock_visible = false;
@@ -1660,6 +1702,8 @@ impl PlatformRuntimeRunner {
                     client_bounds: self.client_bounds,
                     is_focused: false,
                     focus_state: None,
+                    capture_ok: false,
+                    verified: effective_verified,
                     visual,
                     engine_state: output.state,
                     supervisor_state: output.supervisor_state,
@@ -1722,11 +1766,67 @@ impl PlatformRuntimeRunner {
             }
         };
 
-        // 2. Validate client bounds and foreground focus
+        // 2. Refresh client bounds & run read-only screen capture BEFORE FocusSupervisor::step
+        // so capture failure / empty frames count as unverified cycles for the runaway watchdog (E-005b).
         if let Ok(bounds) = self.window_tracker.get_client_bounds(hwnd) {
             self.client_bounds = bounds;
         }
 
+        let capture_res = self.screen_capturer.capture_client_area(hwnd);
+        let (visual, capture_ok) = match capture_res {
+            Ok(ref buf) => {
+                let w = self.client_bounds.2.max(1);
+                let h = self.client_bounds.3.max(1);
+                let expected_bytes = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+                if buf.is_empty() || buf.len() < expected_bytes {
+                    self.last_appropriated = None;
+                    (VisualReflexInput::default(), false)
+                } else {
+                    let bundle = self.capture_service.appropriate(
+                        &self.capture_request,
+                        buf,
+                        w,
+                        h,
+                        PixelFormat::Bgra8,
+                        (now_ms.max(0.0) * 1000.0) as u64,
+                    );
+                    let any_dirty = bundle.as_ref().map_or(true, |b| {
+                        b.grid_panes.is_empty() || b.grid_panes.iter().any(|p| p.dirty)
+                    });
+                    let v = if !any_dirty {
+                        if let Some(cached) = self.last_visual_reflex {
+                            self.reflex_skips += 1;
+                            cached
+                        } else {
+                            let computed = self.extract_visual_observation_from_bundle(
+                                buf,
+                                w,
+                                h,
+                                bundle.as_ref(),
+                            );
+                            self.last_visual_reflex = Some(computed);
+                            computed
+                        }
+                    } else {
+                        let computed =
+                            self.extract_visual_observation_from_bundle(buf, w, h, bundle.as_ref());
+                        self.last_visual_reflex = Some(computed);
+                        computed
+                    };
+                    self.last_appropriated = bundle;
+                    (v, true)
+                }
+            }
+            Err(_) => {
+                self.last_appropriated = None;
+                (VisualReflexInput::default(), false)
+            }
+        };
+
+        let truth_constraints_clear = self.truth_constraints_clear();
+        let effective_verified = verified && capture_ok && truth_constraints_clear;
+
+        // 3. Validate foreground focus & runaway watchdog using effective_verified
         let mut focus_state = None;
         let mut evasive_action = None;
         let is_focused = if let (Some(ref mut focus_sup), Some(ref focus_ctrl)) =
@@ -1735,7 +1835,7 @@ impl PlatformRuntimeRunner {
             let focus_out = focus_sup.step(
                 now_ms,
                 human_mouse_moved,
-                verified,
+                effective_verified,
                 &**focus_ctrl,
                 self.engine.supervisor_mut(),
             );
@@ -1752,49 +1852,7 @@ impl PlatformRuntimeRunner {
             self.window_tracker.is_in_foreground(hwnd)
         };
 
-        // 3. Appropriate GridPane3x3 slices via CaptureService and run zero-copy visual reflex on those slices
-        let capture_res = self.screen_capturer.capture_client_area(hwnd);
-        let (visual, capture_ok) = match capture_res {
-            Ok(ref buf) => {
-                let w = self.client_bounds.2.max(1);
-                let h = self.client_bounds.3.max(1);
-                let bundle = self.capture_service.appropriate(
-                    &self.capture_request,
-                    buf,
-                    w,
-                    h,
-                    PixelFormat::Bgra8,
-                    (now_ms.max(0.0) * 1000.0) as u64,
-                );
-                let any_dirty = bundle.as_ref().map_or(true, |b| {
-                    b.grid_panes.is_empty() || b.grid_panes.iter().any(|p| p.dirty)
-                });
-                let v = if !any_dirty {
-                    if let Some(cached) = self.last_visual_reflex {
-                        self.reflex_skips += 1;
-                        cached
-                    } else {
-                        let computed =
-                            self.extract_visual_observation_from_bundle(buf, w, h, bundle.as_ref());
-                        self.last_visual_reflex = Some(computed);
-                        computed
-                    }
-                } else {
-                    let computed =
-                        self.extract_visual_observation_from_bundle(buf, w, h, bundle.as_ref());
-                    self.last_visual_reflex = Some(computed);
-                    computed
-                };
-                self.last_appropriated = bundle;
-                (v, true)
-            }
-            Err(_) => {
-                self.last_appropriated = None;
-                (VisualReflexInput::default(), false)
-            }
-        };
-
-        let pixel_hand = if hand.is_none() && visual.in_combat {
+        let pixel_hand = if hand.is_none() && visual.in_combat && capture_ok {
             if let Ok(ref buf) = capture_res {
                 let w = self.client_bounds.2.max(1);
                 let h = self.client_bounds.3.max(1);
@@ -1818,7 +1876,7 @@ impl PlatformRuntimeRunner {
         // 3b. Dual-channel aerospace voter (Memory vs Visual HUD) + Kinematic Innovation Gate
         let mem_channel = if hand.is_some() || player.is_some() {
             "Combat"
-        } else if verified {
+        } else if effective_verified {
             "Idle"
         } else {
             "Unknown"
@@ -1953,15 +2011,8 @@ impl PlatformRuntimeRunner {
 
         // 4. Executive Game Autonomy Step (Borrower): reads borrowed DataService truth first
         // to verify "requirements met, constraints not triggered" before emitting intentions.
-        let truth_constraints_clear = {
-            let truth = self.data_server.latest_snapshot();
-            !matches!(
-                truth.recovery_phase,
-                RecoveryPhase::DrainingNonIdle
-                    | RecoveryPhase::QuietVerification
-                    | RecoveryPhase::Quarantined
-            )
-        };
+        let truth_constraints_clear = self.truth_constraints_clear();
+        let effective_verified = effective_verified && truth_constraints_clear;
         let effective_focus = is_focused && capture_ok && truth_constraints_clear;
         let output: EngineCycleOutput = self.engine.step(
             now_ms,
@@ -1978,7 +2029,7 @@ impl PlatformRuntimeRunner {
             enemies,
             effective_focus,
             human_mouse_moved,
-            verified,
+            effective_verified,
         );
         // Keep the frames around the first held engagement; unread vitals mean a reader is broken.
         if output.engagement_held && !self.engagement_was_held && !self.flight_recorder.is_empty() {
@@ -2049,14 +2100,15 @@ impl PlatformRuntimeRunner {
                         min_clearance,
                         0.0,
                         !output.events.is_empty(),
-                        verified,
+                        effective_verified,
                     );
                 }
                 self.last_direction = Some(resolved);
             }
         }
 
-        // Advance active MapRouter hop & record training duration sample on arrival/zone transition
+        // Advance active MapRouter hop & record training sample ONLY when arrival error is
+        // actually measured from innovation-gated poses (E-005f: fail closed, never fabricate 0.0 / true).
         let mut completed_route = false;
         if let Some(ref plan) = self.active_route_plan {
             if self.route_hop_cursor < plan.hops.len() {
@@ -2065,21 +2117,61 @@ impl PlatformRuntimeRunner {
                     .data_server
                     .router
                     .resolve_node(self.engine.current_zone());
-                let hop_arrived = resolved_zone.eq_ignore_ascii_case(&hop.to)
+                let zone_matched_destination = resolved_zone.eq_ignore_ascii_case(&hop.to);
+                if !zone_matched_destination {
+                    if let Some(pose) = gated_pose {
+                        if self.route_hop_start_pose.is_none() {
+                            self.route_hop_start_pose = Some(*pose);
+                        }
+                        self.route_hop_last_pose = Some(*pose);
+                    }
+                }
+                let hop_arrived = zone_matched_destination
                     || (output.is_arrived && self.route_hop_cursor + 1 == plan.hops.len());
                 if hop_arrived {
-                    let dur = (now_ms - self.route_hop_started_ms).max(50.0);
-                    self.data_server
-                        .router
-                        .record_training_sample(MotionTrainingSample {
-                            from: hop.from.clone(),
-                            to: hop.to.clone(),
-                            observed_duration_ms: dur,
-                            arrival_error_units: 0.0,
-                            succeeded: true,
-                        });
+                    let end_pose = if zone_matched_destination {
+                        self.route_hop_last_pose
+                    } else {
+                        gated_pose.copied().or(self.route_hop_last_pose)
+                    };
+                    if let (Some(start), Some(end)) = (self.route_hop_start_pose, end_pose) {
+                        if hop.distance_units.is_finite()
+                            && hop.heading_deg.is_finite()
+                            && start.x.is_finite()
+                            && start.y.is_finite()
+                            && end.x.is_finite()
+                            && end.y.is_finite()
+                        {
+                            let rad = hop.heading_deg.to_radians();
+                            let expected_x = start.x + hop.distance_units * rad.cos();
+                            let expected_y = start.y + hop.distance_units * rad.sin();
+                            let arrival_error_units =
+                                (end.x - expected_x).hypot(end.y - expected_y);
+                            // Acceptable arrival tolerance: 15% of planned hop length, clamped to [5, 50] units.
+                            let tolerance_units =
+                                (hop.distance_units.abs() * 0.15).clamp(5.0, 50.0);
+                            let succeeded = arrival_error_units.is_finite()
+                                && arrival_error_units <= tolerance_units;
+                            let dur = (now_ms - self.route_hop_started_ms).max(50.0);
+                            self.data_server
+                                .router
+                                .record_training_sample(MotionTrainingSample {
+                                    from: hop.from.clone(),
+                                    to: hop.to.clone(),
+                                    observed_duration_ms: dur,
+                                    arrival_error_units,
+                                    succeeded,
+                                });
+                        } else {
+                            self.unmeasured_route_hop_arrivals += 1;
+                        }
+                    } else {
+                        self.unmeasured_route_hop_arrivals += 1;
+                    }
                     self.route_hop_cursor += 1;
                     self.route_hop_started_ms = now_ms;
+                    self.route_hop_start_pose = None;
+                    self.route_hop_last_pose = None;
                     if self.route_hop_cursor >= plan.hops.len() {
                         completed_route = true;
                     }
@@ -2094,7 +2186,7 @@ impl PlatformRuntimeRunner {
                     now_ms,
                     self.recovery_monitor.safe_stops_completed as u32,
                     true,
-                    verified && self.actuator.is_clean(),
+                    effective_verified && self.actuator.is_clean(),
                 );
                 self.completed_episodes.push(finished);
             }
@@ -2231,6 +2323,8 @@ impl PlatformRuntimeRunner {
             client_bounds: self.client_bounds,
             is_focused: effective_focus,
             focus_state,
+            capture_ok,
+            verified: effective_verified,
             visual,
             engine_state: output.state,
             supervisor_state: output.supervisor_state,
@@ -2939,6 +3033,7 @@ mod tests {
         window_tracker.register_window("WizardGraphicalClient", 0x8008, (0, 0, 1280, 720));
         window_tracker.set_foreground(Some(0x8008));
         let capturer = Arc::new(MockScreenCapturer::new());
+        capturer.set_scene_frame(1280, 720, false, false, 1.0, 1.0);
         let (mut runner, _actuator) = build_test_runner(window_tracker, capturer.clone());
         runner.start(0.0);
         runner.set_current_zone("Unicorn Way");
@@ -3745,5 +3840,168 @@ mod tests {
         assert!(runner.flight_recorder().len() >= 2);
         assert!(runner.shadow_report().sample_count >= 1);
         assert!(runner.reflex_skips() >= 1);
+    }
+
+    #[test]
+    fn test_capture_failure_feeds_unverified_cycles_into_focus_watchdog_safe_halt() {
+        use crate::focus_supervisor::{FocusSupervisorConfig, InvertedSafetyPolicy};
+
+        let window_tracker = Arc::new(MockWindowTracker::new());
+        let capturer = Arc::new(MockScreenCapturer::new());
+        window_tracker.register_window("WizardGraphicalClient", 0x9100, (0, 0, 1280, 720));
+        window_tracker.set_foreground(Some(0x9100));
+        capturer.set_fail_capture(true);
+
+        let focus_cfg = FocusSupervisorConfig {
+            focus_lock_enabled: true,
+            snap_grace_ms: 500.0,
+            user_takeover_threshold_ms: 2_000.0,
+            inverted_safety: InvertedSafetyPolicy::ImmediateSafeStop,
+            session_budget_ms: None,
+            runaway_cycle_threshold: 3,
+        };
+        let focus_sup = FocusSupervisor::new(0x9100, focus_cfg, 0.0);
+        let (mut runner, _actuator) = build_test_runner(window_tracker.clone(), capturer.clone());
+        runner = runner.with_focus_supervisor(focus_sup, window_tracker);
+        runner.attach().unwrap();
+        runner.start(0.0);
+
+        // Even if caller passes verified=true, failed captures must fail closed and trip the
+        // FocusSupervisor runaway watchdog on cycle 3.
+        let r1 = runner.tick(100.0, None, &[], None, None, None, None, false, true);
+        assert!(!r1.capture_ok);
+        assert!(!r1.verified);
+        assert_ne!(r1.focus_state, Some(FocusState::SafeHalt));
+
+        let r2 = runner.tick(200.0, None, &[], None, None, None, None, false, true);
+        assert!(!r2.capture_ok);
+        assert!(!r2.verified);
+        assert_ne!(r2.focus_state, Some(FocusState::SafeHalt));
+
+        let r3 = runner.tick(300.0, None, &[], None, None, None, None, false, true);
+        assert!(!r3.capture_ok);
+        assert!(!r3.verified);
+        assert_eq!(r3.focus_state, Some(FocusState::SafeHalt));
+        assert_eq!(r3.supervisor_state, DispatchState::Stopped);
+        assert!(r3.is_clean);
+    }
+
+    #[test]
+    fn test_route_hop_arrival_measures_pose_error_and_skips_unmeasured_training_samples() {
+        let window_tracker = Arc::new(MockWindowTracker::new());
+        let capturer = Arc::new(MockScreenCapturer::new());
+        window_tracker.register_window("WizardGraphicalClient", 0x9101, (0, 0, 1280, 720));
+        window_tracker.set_foreground(Some(0x9101));
+        capturer.set_solid_color(1280, 720, 90, 110, 130);
+
+        let (mut runner, _) = build_test_runner(window_tracker, capturer);
+        runner.attach().unwrap();
+        runner.start(0.0);
+
+        // A. Unmeasured arrival (current_pose=None): must NOT fabricate arrival_error_units=0.0 / succeeded=true.
+        runner.set_current_zone("TheCommons");
+        let plan = runner.route_to("Ravenwood", 10.0).unwrap();
+        assert_eq!(plan.hops.len(), 1);
+        let hop = plan.hops[0].clone();
+        let _ = runner.tick(50.0, None, &[], None, None, None, None, false, true);
+        runner.set_current_zone("Ravenwood");
+        let _ = runner.tick(120.0, None, &[], None, None, None, None, false, true);
+        assert!(runner.route_training_samples().is_empty());
+        assert_eq!(runner.unmeasured_route_hop_arrivals(), 1);
+
+        // B. Measured arrival close to planned hop endpoint -> records real small error & succeeded=true.
+        runner.set_current_zone("TheCommons");
+        runner.route_to("Ravenwood", 200.0).unwrap();
+        let start = Pose2D::new(0.0, 0.0, 0.0);
+        let rad = hop.heading_deg.to_radians();
+        let near_end = Pose2D::new(
+            hop.distance_units * rad.cos() + 1.5,
+            hop.distance_units * rad.sin() - 2.0,
+            rad,
+        );
+        let _ = runner.tick(
+            220.0,
+            Some(&start),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            false,
+            true,
+        );
+        // Advance in small steps within innovation gate max speed so gated_pose accepts near_end.
+        let steps = 20;
+        for step in 1..=steps {
+            let t = step as f64 / steps as f64;
+            let p = Pose2D::new(near_end.x * t, near_end.y * t, rad);
+            let _ = runner.tick(
+                220.0 + (step as f64) * 500.0,
+                Some(&p),
+                &[],
+                None,
+                None,
+                None,
+                None,
+                false,
+                true,
+            );
+        }
+        runner.set_current_zone("Ravenwood");
+        let _ = runner.tick(
+            12_500.0,
+            Some(&Pose2D::new(0.0, 0.0, 0.0)),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            false,
+            true,
+        );
+        assert_eq!(runner.route_training_samples().len(), 1);
+        let ok_sample = &runner.route_training_samples()[0];
+        assert!(ok_sample.succeeded, "{ok_sample:?}");
+        assert!(
+            (ok_sample.arrival_error_units - 2.5).abs() < 1e-6,
+            "expected Euclidean arrival error ~2.5, got {}",
+            ok_sample.arrival_error_units
+        );
+
+        // C. Measured arrival far from planned hop endpoint -> records real large error & succeeded=false.
+        runner.set_current_zone("TheCommons");
+        runner.route_to("Ravenwood", 20_000.0).unwrap();
+        let _ = runner.tick(
+            20_050.0,
+            Some(&start),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            false,
+            true,
+        );
+        runner.set_current_zone("Ravenwood");
+        let _ = runner.tick(
+            20_150.0,
+            Some(&start),
+            &[],
+            None,
+            None,
+            None,
+            None,
+            false,
+            true,
+        );
+        assert_eq!(runner.route_training_samples().len(), 2);
+        let miss_sample = &runner.route_training_samples()[1];
+        assert!(!miss_sample.succeeded, "{miss_sample:?}");
+        assert!(
+            (miss_sample.arrival_error_units - hop.distance_units.abs()).abs() < 1e-6,
+            "expected full hop miss error {}, got {}",
+            hop.distance_units.abs(),
+            miss_sample.arrival_error_units
+        );
     }
 }

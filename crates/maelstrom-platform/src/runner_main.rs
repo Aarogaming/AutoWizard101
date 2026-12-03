@@ -1391,6 +1391,15 @@ fn run_legacy_w101_cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
     }
 }
 
+/// Derives the caller-side verification precondition for `PlatformRuntimeRunner::tick`
+/// (E-005b: never pass a hardcoded `true` literal). Inside `tick`, screen capture and
+/// recovery constraints further gate `effective_verified` for `FocusSupervisor` and
+/// `AutonomousGameEngine`, allowing the runaway watchdog to trigger on repeated failures.
+#[cfg(feature = "w101-builtin")]
+fn derive_runner_tick_verified(runner: &PlatformRuntimeRunner, mouse_moved: bool) -> bool {
+    runner.is_attached() && !mouse_moved && runner.truth_constraints_clear()
+}
+
 #[cfg(feature = "w101-builtin")]
 fn run_runner_session(
     runner: &mut PlatformRuntimeRunner,
@@ -1432,7 +1441,25 @@ fn run_runner_session(
             runner.pause(now_ms);
             break;
         }
-        let report = runner.tick(now_ms, None, &[], None, None, None, None, mouse_moved, true);
+        let tick_verified = derive_runner_tick_verified(runner, mouse_moved);
+        let report = runner.tick(
+            now_ms,
+            None,
+            &[],
+            None,
+            None,
+            None,
+            None,
+            mouse_moved,
+            tick_verified,
+        );
+        if report.focus_state == Some(maelstrom_platform::focus_supervisor::FocusState::SafeHalt) {
+            println!(
+                "[MaelstromRunner] FocusSupervisor entered SafeHalt at cycle {} (capture_ok={}, verified={}); stopping session.",
+                report.cycle_number, report.capture_ok, report.verified
+            );
+            break;
+        }
 
         let should_log = tick == 1
             || tick == max_ticks
@@ -2265,5 +2292,76 @@ mod tests {
         assert!(!err.to_string().contains("Unknown option"), "{err}");
         held.release().expect("release");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "w101-builtin")]
+    #[test]
+    fn test_run_runner_session_does_not_hardcode_verified_and_halts_on_capture_watchdog() {
+        use maelstrom_core::dispatch_supervisor::OperatingMode;
+        use maelstrom_core::normalized_interaction::{
+            InteractionViewport, NormalizedInteractionScaler,
+        };
+        use maelstrom_platform::focus_supervisor::{
+            FocusState, FocusSupervisor, FocusSupervisorConfig, InvertedSafetyPolicy,
+        };
+        use maelstrom_platform::platform_runner::{
+            MockScreenCapturer, MockWindowTracker, PlatformRunnerConfig, PlatformRuntimeRunner,
+        };
+        use maelstrom_platform::safe_input_actuator::{
+            FailSafeInputActuator, MockRawBackend, SafeActuatorConfig,
+        };
+        use maelstrom_w101::autonomous_game_engine::AutonomousEngineConfig;
+        use maelstrom_w101::combat_turn_evaluator::{CombatTurnEvaluator, MagicSchool};
+        use std::sync::Arc;
+
+        let tracker = Arc::new(MockWindowTracker::new());
+        tracker.register_window("WizardGraphicalClient", 0x9200, (0, 0, 1280, 720));
+        tracker.set_foreground(Some(0x9200));
+
+        let capturer = Arc::new(MockScreenCapturer::new());
+        capturer.set_fail_capture(true);
+
+        let actuator = Arc::new(FailSafeInputActuator::new_with_backend(
+            Arc::new(MockRawBackend::new()),
+            SafeActuatorConfig::default(),
+        ));
+        let focus_sup = FocusSupervisor::new(
+            0x9200,
+            FocusSupervisorConfig {
+                focus_lock_enabled: true,
+                snap_grace_ms: 500.0,
+                user_takeover_threshold_ms: 2_000.0,
+                inverted_safety: InvertedSafetyPolicy::ImmediateSafeStop,
+                session_budget_ms: None,
+                runaway_cycle_threshold: 3,
+            },
+            0.0,
+        );
+        let mut runner = PlatformRuntimeRunner::new(
+            PlatformRunnerConfig::default(),
+            tracker.clone(),
+            capturer,
+            actuator,
+            AutonomousEngineConfig::default(),
+            CombatTurnEvaluator::new(MagicSchool::Fire, 1.0),
+            NormalizedInteractionScaler::new(InteractionViewport::new(1280, 720)),
+            OperatingMode::Normal,
+            42,
+        )
+        .with_focus_supervisor(focus_sup, tracker);
+
+        // Unattached runner fails closed on caller-side verification helper.
+        assert!(!super::derive_runner_tick_verified(&runner, false));
+        runner.attach().expect("attach");
+        assert!(super::derive_runner_tick_verified(&runner, false));
+        assert!(!super::derive_runner_tick_verified(&runner, true));
+
+        runner.start(0.0);
+        super::run_runner_session(&mut runner, false, false, 10, 10, true).expect("session");
+        assert_eq!(
+            runner.focus_supervisor().expect("focus sup").state(),
+            FocusState::SafeHalt
+        );
+        assert_eq!(runner.cycle_count(), 3);
     }
 }
