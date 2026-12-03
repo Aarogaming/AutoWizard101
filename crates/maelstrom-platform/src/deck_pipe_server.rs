@@ -346,6 +346,10 @@ pub fn serve_single_named_pipe_request<F: FnMut(&str) -> String>(
     res
 }
 
+#[cfg(windows)]
+#[path = "resident_observations.rs"]
+mod resident_observations;
+
 /// Runs a persistent named-pipe server loop until `host.is_stopped()` or `stop_file` appears.
 #[cfg(windows)]
 pub fn serve_named_pipe_loop(
@@ -353,11 +357,69 @@ pub fn serve_named_pipe_loop(
     stop_file: Option<&Path>,
     host: &mut RustJobDeckHost,
 ) -> Result<(), String> {
+    while !host.is_stopped() && !stop_file.is_some_and(Path::exists) {
+        serve_single_named_pipe_request(pipe_name, |req| host.handle_command(req, 0))?;
+    }
+    Ok(())
+}
+
+/// Resident executable entry point. Its bootstrap owns the process-lifetime read worker.
+#[cfg(windows)]
+pub fn serve_resident_named_pipe_loop(
+    pipe_name: &str,
+    stop_file: Option<&Path>,
+    host: &mut RustJobDeckHost,
+    start_reader: impl FnOnce(Box<dyn FnOnce() + Send>),
+) -> Result<(), String> {
+    let db_path = host.data_root.join("resident-observations.sqlite");
+    let mut store = resident_observations::Store::open(&db_path)?;
+    store.restore_marks(&mut host.data_server.categorized)?;
+    let reader =
+        rusqlite::Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| e.to_string())?;
+    let endpoint = format!("{pipe_name}-observations");
+    // The listener has the same process lifetime as --serve-pipe. No input lease is acquired here.
+    start_reader(Box::new(move || loop {
+        let _ = serve_single_named_pipe_request(&endpoint, |raw| {
+            let req = serde_json::from_str(raw).unwrap_or(serde_json::Value::Null);
+            resident_observations::read(&reader, &req)
+                .unwrap_or_else(|e| serde_json::json!({"ok":false,"error":e}))
+                .to_string()
+        });
+    }));
+    let updates =
+        host.subscribe_data_topics(maelstrom_core::data_service::DataTopicMask::from_topic(
+            maelstrom_core::data_service::DataTopic::Context,
+        ));
+    let _ = updates.try_recv();
     while !host.is_stopped() {
         if stop_file.is_some_and(|p| p.exists()) {
             break;
         }
-        serve_single_named_pipe_request(pipe_name, |req| host.handle_command(req, 0))?;
+        let mut fatal = None;
+        serve_single_named_pipe_request(pipe_name, |raw| {
+            let req: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+            if req["command"] == "observe-label-once" {
+                return store
+                    .arm(&req)
+                    .unwrap_or_else(|e| serde_json::json!({"ok":false,"error":e}))
+                    .to_string();
+            }
+            let result = host.handle_command(raw, 0);
+            for update in updates.try_iter() {
+                if let Err(e) = serde_json::to_value(update)
+                    .map_err(|e| e.to_string())
+                    .and_then(|v| store.publish(v))
+                {
+                    fatal = Some(e.clone());
+                    return serde_json::json!({"ok":false,"error":e}).to_string();
+                }
+            }
+            result
+        })?;
+        if let Some(e) = fatal {
+            return Err(e);
+        }
     }
     Ok(())
 }

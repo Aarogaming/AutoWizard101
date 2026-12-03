@@ -97,3 +97,7 @@ Two simultaneous borderless windows painted Continue and Back directly. One Mael
 The per-monitor-aware fixture used two displays, both reporting 120 DPI. Unequal display DPI remains untested. This exercises the native C# vision path on fixture-selected HWND captures. The Rust host connection lifecycle has its own WIN-SWITCH-01 receipt.
 
 Reproduce on Windows with `$env:MAELSTROM_PIXEL_WINDOW_TEST='1'` and `dotnet test ProjectMaelstrom/ProjectMaelstrom.Tests -c Release --filter FullyQualifiedName~PixelWindowSwitchTests --logger "console;verbosity=detailed"`. Working tree based on 60afc80d. Release warnings-as-errors run passed all three selected tests including two existing row-recognition cases. The opt-in window test took 638 ms.
+
+### RUST-PENDING-CRASH-02 — PASS, repaired ordering after restart
+
+Rust host SHA-256 DB8CCFDEFCB67AB87DBD2258C895E124CB80DDB3542E9B069C3B572112ED990A. Original reproducer receipt F:\Modlists\AutoWizard101\.local\rust-flow-20261202/repaired-crash-639318669850454306/run.json. Permanent all-Rust regressions: resident_watermark_restart, 2/2 passed, output .local/rust-flow-20261202/watermark-repair-test.txt. Order metadata committed atomically with recorder and observe-only completion. After 100 + restart, other HWND 110 left wait pending. Same-target 99 rejected with identical data-service readback, latest, history and card. Only 120 completed at sequence 3. Duplicate 120 before and after another restart left the recorder at three rows. Legacy recorder upgrade passed the same checks. No game attached.
