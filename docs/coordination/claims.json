@@ -8335,7 +8335,8 @@
       "task_id": "CORE-W101-BUILD-REALIGN-PROP-01",
       "workstream_id": "CORE-DELIVERY",
       "owner": "local-agent",
-      "state": "active",
+      "state": "released",
+      "release_note": "Proposal committed at 4b3bf79b with Local-Gate passed (board, claims, response, encoding). python tools/check_project_board.py --allow-missing-local --strict-claims exit 0; check_response_format.py --strict 2 marked/0 warnings; check_text_encoding.py --quiet 0 violations; all 34 backticked draft paths exist. Full text: docs/coordination/drafts/PROP-W101-BUILD-REALIGN-01.md; short register entry appended to docs/coordination/PROPOSED_CHANGES.md as a shared record. No build, dependency, live, capture, input, install or game action.",
       "owned_paths": [
         "docs/coordination/drafts/PROP-W101-BUILD-REALIGN-01.md"
       ],
