@@ -679,6 +679,110 @@ impl RustJobDeckHost {
         Ok(receipt)
     }
 
+    /// Transactionally stages and commits knowledge tables from `ws_path` into
+    /// `self.data_server` without mutating resident state or notifying subscribers on error.
+    ///
+    /// When `ws_path` is a valid workspace directory with zero knowledge tables (for example
+    /// `dodge` or `minecraft`) and `game_id` differs from the currently active knowledge
+    /// `game_id`, clears the previous game's stale knowledge tables and publishes an empty
+    /// [`maelstrom_core::data_service::KnowledgeDomainState`] for `game_id`.
+    fn sync_workspace_knowledge_transactional(
+        &mut self,
+        game_id: &str,
+        ws_path: &Path,
+    ) -> Result<serde_json::Value, String> {
+        use maelstrom_core::data_service::{DataTopic, KnowledgeDomainState};
+
+        if !ws_path.is_dir() {
+            return Err(format!(
+                "workspace_dir does not exist or is not a directory: {}",
+                ws_path.display()
+            ));
+        }
+
+        let mut staged = crate::data_server::MaelstromDataServer::new(game_id);
+        staged.load_workspace_knowledge_dir(game_id, ws_path)?;
+        let kn = staged.categorized.knowledge().clone();
+        let staged_tables = [
+            kn.world_topology_json.is_some(),
+            kn.combat_knowledge_json.is_some(),
+            kn.quest_anchors_json.is_some(),
+            kn.activity_catalog_json.is_some(),
+            kn.fishing_catalog_json.is_some(),
+            kn.pet_and_chest_catalog_json.is_some(),
+            kn.gardening_and_bazaar_catalog_json.is_some(),
+        ]
+        .iter()
+        .filter(|loaded| **loaded)
+        .count();
+
+        if staged_tables == 0 {
+            let prior = self.data_server.categorized.knowledge();
+            let switching_games = prior.game_id != game_id;
+            let prior_had_tables = prior.world_topology_json.is_some()
+                || prior.combat_knowledge_json.is_some()
+                || prior.quest_anchors_json.is_some()
+                || prior.activity_catalog_json.is_some()
+                || prior.fishing_catalog_json.is_some()
+                || prior.pet_and_chest_catalog_json.is_some()
+                || prior.gardening_and_bazaar_catalog_json.is_some();
+            if switching_games {
+                let empty = KnowledgeDomainState {
+                    game_id: game_id.to_string(),
+                    pack_version: 1,
+                    ..Default::default()
+                };
+                let encoded = serde_json::to_string(&empty)
+                    .map_err(|e| format!("serialize cleared knowledge: {e}"))?;
+                let rev = self
+                    .data_server
+                    .publish_domain_json(DataTopic::Knowledge as u32, &encoded)?;
+                return Ok(serde_json::json!({
+                    "ok": true,
+                    "game_id": game_id,
+                    "tables_loaded": 0,
+                    "revision": rev,
+                    "committed": true,
+                    "cleared_prior_game_knowledge": prior_had_tables,
+                    "preserved_prior_knowledge": false,
+                    "loaded_world_topology": false,
+                    "loaded_combat_knowledge": false,
+                    "loaded_quest_anchors": false,
+                    "loaded_activity_catalog": false,
+                    "loaded_fishing_catalog": false,
+                    "loaded_pet_and_chest_catalog": false,
+                    "loaded_gardening_and_bazaar_catalog": false,
+                    "anchor_count": 0,
+                }));
+            }
+            let prior_rev = prior.revision;
+            return Ok(serde_json::json!({
+                "ok": true,
+                "game_id": game_id,
+                "tables_loaded": 0,
+                "revision": prior_rev,
+                "committed": false,
+                "cleared_prior_game_knowledge": false,
+                "preserved_prior_knowledge": prior_rev > 0,
+                "loaded_world_topology": false,
+                "loaded_combat_knowledge": false,
+                "loaded_quest_anchors": false,
+                "loaded_activity_catalog": false,
+                "loaded_fishing_catalog": false,
+                "loaded_pet_and_chest_catalog": false,
+                "loaded_gardening_and_bazaar_catalog": false,
+                "anchor_count": 0,
+            }));
+        }
+
+        let encoded =
+            serde_json::to_string(&kn).map_err(|e| format!("serialize staged knowledge: {e}"))?;
+        let _ = self
+            .data_server
+            .publish_domain_json(DataTopic::Knowledge as u32, &encoded)?;
+        Ok(self.knowledge_summary_json())
+    }
+
     fn knowledge_summary_json(&self) -> serde_json::Value {
         let kn = self.data_server.categorized.knowledge();
         let tables_loaded = [
@@ -1304,6 +1408,29 @@ impl RustJobDeckHost {
                                     .to_string();
                             }
                         }
+                        let knowledge_sync = if let Some(games_dir) =
+                            self.mcp.games_dir().map(|p| p.to_path_buf())
+                        {
+                            let ws_path = games_dir.join(slug);
+                            if ws_path.is_dir() {
+                                match self.sync_workspace_knowledge_transactional(
+                                    &manifest.game_id,
+                                    &ws_path,
+                                ) {
+                                    Ok(summary) => Some(summary),
+                                    Err(err) => {
+                                        // Fail closed before mutating `selected_workspace` so a
+                                        // corrupt knowledge table cannot half-switch the host.
+                                        return serde_json::json!({ "ok": false, "error": err })
+                                            .to_string();
+                                    }
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
                         self.selected_workspace = Some(slug.to_string());
                         serde_json::json!({
                             "ok": true,
@@ -1311,6 +1438,7 @@ impl RustJobDeckHost {
                             "game_id": manifest.game_id,
                             "pack_revision": manifest.pack_revision,
                             "live_ready": manifest.validate_live_qualification_ready().is_ok(),
+                            "knowledge": knowledge_sync,
                         })
                         .to_string()
                     }
@@ -3890,8 +4018,6 @@ impl RustJobDeckHost {
                 }
             }
             "data-load-workspace-knowledge" => {
-                use maelstrom_core::data_service::DataTopic;
-
                 let game_id = parsed.get("game_id").and_then(|v| v.as_str()).unwrap_or("");
                 let ws_dir = parsed
                     .get("workspace_dir")
@@ -3901,79 +4027,9 @@ impl RustJobDeckHost {
                     serde_json::json!({ "ok": false, "error": "game_id and workspace_dir required" })
                         .to_string()
                 } else {
-                    let ws_path = Path::new(ws_dir);
-                    if !ws_path.is_dir() {
-                        // Fail closed before mutating `self.data_server`: preserve existing
-                        // knowledge tables, revision, target identity, and attached subscribers.
-                        serde_json::json!({
-                            "ok": false,
-                            "error": format!("workspace_dir does not exist or is not a directory: {ws_dir}"),
-                        })
-                        .to_string()
-                    } else {
-                        // Transactional staging: parse and validate every candidate knowledge file
-                        // on a scratch server before committing to the resident `self.data_server`.
-                        let mut staged = crate::data_server::MaelstromDataServer::new(game_id);
-                        match staged.load_workspace_knowledge_dir(game_id, ws_path) {
-                            Ok(_) => {
-                                let kn = staged.categorized.knowledge().clone();
-                                let staged_tables = [
-                                    kn.world_topology_json.is_some(),
-                                    kn.combat_knowledge_json.is_some(),
-                                    kn.quest_anchors_json.is_some(),
-                                    kn.activity_catalog_json.is_some(),
-                                    kn.fishing_catalog_json.is_some(),
-                                    kn.pet_and_chest_catalog_json.is_some(),
-                                    kn.gardening_and_bazaar_catalog_json.is_some(),
-                                ]
-                                .iter()
-                                .filter(|loaded| **loaded)
-                                .count();
-                                if staged_tables == 0 {
-                                    // Valid workspace directory without knowledge tables (e.g.
-                                    // dodge/minecraft): do not wipe prior committed knowledge or
-                                    // drop existing subscribers.
-                                    let prior_rev =
-                                        self.data_server.categorized.knowledge().revision;
-                                    serde_json::json!({
-                                        "ok": true,
-                                        "game_id": game_id,
-                                        "tables_loaded": 0,
-                                        "revision": prior_rev,
-                                        "committed": false,
-                                        "preserved_prior_knowledge": prior_rev > 0,
-                                        "loaded_world_topology": false,
-                                        "loaded_combat_knowledge": false,
-                                        "loaded_quest_anchors": false,
-                                        "loaded_activity_catalog": false,
-                                        "loaded_fishing_catalog": false,
-                                        "loaded_pet_and_chest_catalog": false,
-                                        "loaded_gardening_and_bazaar_catalog": false,
-                                        "anchor_count": 0,
-                                    })
-                                    .to_string()
-                                } else {
-                                    match serde_json::to_string(&kn) {
-                                        Ok(encoded) => match self.data_server.publish_domain_json(
-                                            DataTopic::Knowledge as u32,
-                                            &encoded,
-                                        ) {
-                                            Ok(_) => self.knowledge_summary_json().to_string(),
-                                            Err(e) => {
-                                                serde_json::json!({ "ok": false, "error": e })
-                                                    .to_string()
-                                            }
-                                        },
-                                        Err(e) => serde_json::json!({
-                                            "ok": false,
-                                            "error": format!("serialize staged knowledge: {e}"),
-                                        })
-                                        .to_string(),
-                                    }
-                                }
-                            }
-                            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
-                        }
+                    match self.sync_workspace_knowledge_transactional(game_id, Path::new(ws_dir)) {
+                        Ok(summary) => summary.to_string(),
+                        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                     }
                 }
             }
@@ -6946,5 +7002,115 @@ mod tests {
             }),
             "missing asset-drift entry in drift ledger"
         );
+    }
+
+    #[test]
+    fn adapter_select_syncs_and_clears_stale_knowledge_across_workspaces_transactionally() {
+        use maelstrom_core::data_service::{DataTopic, DataTopicMask};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo_games = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo")
+            .join("games");
+        let games_copy = tmp.path().join("games");
+        for slug in ["w101", "dodge"] {
+            let src = repo_games.join(slug);
+            let dst = games_copy.join(slug);
+            std::fs::create_dir_all(&dst).expect("mkdir slug");
+            for entry in std::fs::read_dir(&src).expect("readdir") {
+                let entry = entry.expect("entry");
+                if entry.path().is_file() {
+                    std::fs::copy(entry.path(), dst.join(entry.file_name())).expect("copy");
+                }
+            }
+        }
+        // Add a third workspace whose manifest is valid but whose knowledge table JSON is corrupt.
+        let corrupt_dir = games_copy.join("corruptpack");
+        std::fs::create_dir_all(&corrupt_dir).expect("mkdir corrupt");
+        std::fs::write(
+            corrupt_dir.join("manifest.json"),
+            r#"{"schema_version":1,"game_id":"corruptpack","pack_revision":"0.1.0"}"#,
+        )
+        .expect("write corrupt manifest");
+        std::fs::write(corrupt_dir.join("world_topology.json"), "{ invalid json")
+            .expect("write corrupt topo");
+
+        let mut host =
+            RustJobDeckHost::open(tmp.path(), Some(games_copy.clone()), None, 5000).expect("host");
+        let kn_rx = host.subscribe_data_topics(DataTopicMask::from_topic(DataTopic::Knowledge));
+        let _ = kn_rx.try_recv().expect("initial knowledge");
+
+        // 1. Selecting w101 loads all 7 knowledge tables and notifies subscriber once.
+        let sel_w101: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "adapter-select", "slug": "w101" }).to_string(),
+            5001,
+        ))
+        .expect("sel w101");
+        assert_eq!(sel_w101["ok"], true, "{sel_w101}");
+        let sum_w101: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "data-knowledge-summary" }).to_string(),
+            5002,
+        ))
+        .expect("sum w101");
+        assert_eq!(sum_w101["tables_loaded"], 7, "{sum_w101}");
+        let _ = kn_rx.try_recv().expect("w101 knowledge notification");
+        assert!(kn_rx.try_recv().is_err());
+
+        // 2. Selecting a pack with corrupt knowledge JSON fails closed without changing selection
+        //    or wiping W101's loaded knowledge tables.
+        let sel_corrupt: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "adapter-select", "slug": "corruptpack" }).to_string(),
+            5003,
+        ))
+        .expect("sel corrupt");
+        assert_eq!(sel_corrupt["ok"], false, "{sel_corrupt}");
+        assert_eq!(host.selected_workspace.as_deref(), Some("w101"));
+        assert!(kn_rx.try_recv().is_err(), "failed select must not notify");
+        let sum_after_fail: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "data-knowledge-summary" }).to_string(),
+            5004,
+        ))
+        .expect("sum after fail");
+        assert_eq!(sum_after_fail["tables_loaded"], 7, "{sum_after_fail}");
+
+        // 3. Selecting dodge (valid workspace with 0 tables) clears stale W101 knowledge tables.
+        let sel_dodge: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "adapter-select", "slug": "dodge" }).to_string(),
+            5005,
+        ))
+        .expect("sel dodge");
+        assert_eq!(sel_dodge["ok"], true, "{sel_dodge}");
+        let sum_dodge: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "data-knowledge-summary" }).to_string(),
+            5006,
+        ))
+        .expect("sum dodge");
+        assert_eq!(sum_dodge["tables_loaded"], 0, "{sum_dodge}");
+        assert_eq!(sum_dodge["anchor_count"], 0, "{sum_dodge}");
+        assert_eq!(sum_dodge["game_id"], "dodge", "{sum_dodge}");
+        let cleared_snap = kn_rx
+            .try_recv()
+            .expect("dodge knowledge clear notification")
+            .knowledge
+            .expect("knowledge");
+        assert_eq!(cleared_snap.game_id, "dodge");
+        assert!(cleared_snap.world_topology_json.is_none());
+
+        // 4. Re-selecting w101 restores its 7 knowledge tables cleanly.
+        let sel_w101_again: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "adapter-select", "slug": "w101" }).to_string(),
+            5007,
+        ))
+        .expect("sel w101 again");
+        assert_eq!(sel_w101_again["ok"], true, "{sel_w101_again}");
+        let sum_restored: serde_json::Value = serde_json::from_str(&host.handle_command(
+            &serde_json::json!({ "command": "data-knowledge-summary" }).to_string(),
+            5008,
+        ))
+        .expect("sum restored");
+        assert_eq!(sum_restored["tables_loaded"], 7, "{sum_restored}");
     }
 }
