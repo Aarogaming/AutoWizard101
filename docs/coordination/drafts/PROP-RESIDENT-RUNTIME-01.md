@@ -8,8 +8,10 @@ Status: proposed (2026-12-02). Author: Claude, at the owner's request. Not appro
 
 > "Multi-client and open data access… the Maelstrom data service collects and registers/broadcasts all of the data it has available via like a MCP, API, IPC, or other. Data-on-demand, with one source of truth."
 
+> "It should broadcast, whether it's to a local consumer, or maybe we want to have an external logging and monitoring set up in the future. Our system shouldn't care where the data is going, more so that it's making what it can gather."
+
 ## In one paragraph
-A running Maelstrom owns every collector. Collectors publish only into the data service. The service keeps a catalog of what it can provide, serves it on demand or by subscription to any number of clients over IPC, a local API, MCP or in-process calls, and every surface returns the same record. Acting in the game is one more request to the same running program, handled separately because it needs the single input owner.
+A running Maelstrom owns every collector. Collectors publish only into the data service. The service keeps a catalog of what it can provide, broadcasts it and serves it on demand to any number of consumers, without knowing or caring where they are: IPC, an API, MCP, in-process calls or a sink added later, and every surface returns the same record. Acting in the game is one more request to the same running program, handled separately because it needs the single input owner.
 
 ## Where the code stands (HEAD `4ec444bd`)
 
@@ -62,8 +64,8 @@ Every collector registers its facts: key, type, unit, domain, target, how it is 
 
 A `get` that cannot meet `max_age` triggers one sample or returns `unknown(stale)`. Collectors with no subscriber and no pending request stop.
 
-### 5. Surfaces are thin adapters
-Named pipe (primary IPC), a loopback API with a streaming endpoint, MCP resources and tools, and the in-process/FFI calls all call the same five verbs. A parity test asserts identical records across surfaces.
+### 5. Broadcast first; surfaces and sinks are thin adapters
+The service publishes every record to its subscribers and has no notion of destination. Named pipe (primary IPC), a streaming API, MCP resources and tools, and in-process/FFI calls use the same five verbs. A sink (file log, external logging or monitoring, a dashboard) is just another subscriber: adding one changes no collector and no core code. Each sink has a bounded queue, reports what it dropped, and can fail or disconnect without slowing collection or other consumers. A parity test asserts identical records across surfaces.
 
 ### 6. Multiple game clients and multiple consumers
 Every fact is keyed by a target session (process, start time, window, build). Several game windows can be observed at once; consumers pick targets explicitly and records never cross sessions. This extends `MultiWindowEncounterArbiter` identity rules to the data layer.
@@ -71,10 +73,12 @@ Every fact is keyed by a target session (process, start time, window, build). Se
 ### 7. Open to read, single owner to act
 Any local client may read without taking a lock. Clients cannot write observations: only registered collectors publish. Acting is an `act` request routed through the existing path (permission, target identity, countdown, input lease, verified postcondition, cleanup). One physical input owner regardless of how many game clients are observed. Pause and stop are handled ahead of queued work. The resting state is Observe, and collection continues while acting so verifiers and readers see the same records.
 
-### 8. What "open" excludes
-- Default reach: the current Windows user on this machine. The loopback API needs a per-run token and rejects browser-origin requests.
-- Chat, whisper, friend, login, account and guild data are never collected (the existing `PRIVATE_BRANCH` filter in `w101_ui_tree.py` applies at the collector).
-- Nothing is sent to a remote service.
+### 8. Where the limits sit
+The core does not filter by destination. The limits are applied where data is made, and where control comes in:
+- **At the collector:** chat, whisper, friend, login, account and guild data are never gathered (the `PRIVATE_BRANCH` filter in `w101_ui_tree.py`). What is never collected can never leak through a sink.
+- **Outbound is not inbound:** a sink or network surface receives data only. It accepts no `act` request unless that is separately designed and approved.
+- **Reach is a sink's setting:** local IPC is on by default. A surface or sink that listens on or sends to a network is switched on explicitly by the owner and authenticates its peer. None is built by this proposal.
+- **One existing rule constrains this:** the W101 exception in `AGENTS.md` allows passive decoding of live client traffic on the condition that it sends no data to any server. Records from such an adapter carry a `local-only` mark that external sinks must honor, until the owner changes that rule.
 
 ### 9. Hooks
 Pixels, OCR and audio can collect continuously. Hook-backed collectors (UI tree, memory telemetry) are enabled explicitly, have one installer, keep their per-build review gates, and are restored and verified on stop, loading, target change, exit and crash recovery. Pose and combat context stay off on `12fe6958`.
@@ -90,8 +94,10 @@ Pixels, OCR and audio can collect continuously. Hook-backed collectors (UI tree,
 | 5 | Codex live qualification, Observe first | several readers agree on one live record; zero inputs; hook restoration verified; idle CPU, memory and handles measured over a stated duration |
 
 ## Scope and overlap
-Consumers move to the service one at a time, after agreeing with the current C# and Python providers on facts and identity across live, missing-provider and reconnect cases (Codex's handoff). Extends `PROP-M2M-BUS-01` (transport) and the categorized data service; uses released `PROP-DURABLE-SCHED-01`; LAN exposure belongs to `PROP-SEC-01`. No new production dependency is assumed; a local HTTP crate, if wanted, needs the 4-vector verdict.
+Consumers move to the service one at a time, after agreeing with the current C# and Python providers on facts and identity across live, missing-provider and reconnect cases (Codex's handoff). Extends `PROP-M2M-BUS-01` (transport) and the categorized data service; uses released `PROP-DURABLE-SCHED-01`; network surfaces and external sinks follow `PROP-SEC-01`. No new production dependency is assumed; a local HTTP crate, if wanted, needs the 4-vector verdict.
 
 ## Owner decisions
-1. Reach beyond this machine (another PC or phone on the LAN)? Recommendation: not in this change.
+Settled 2026-12-02: the service is destination-agnostic, so local and future external consumers use the same broadcast.
+
+1. Should the `local-only` rule for decoded client traffic stay once an external sink exists? Recommendation: keep it.
 2. May a hook-backed collector stay installed continuously? Recommendation: not yet; open short shared windows on demand and revisit with phase 5 measurements.
