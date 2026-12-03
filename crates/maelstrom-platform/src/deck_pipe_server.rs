@@ -4078,11 +4078,56 @@ impl RustJobDeckHost {
                         )
                     };
                     match report {
-                        Ok(classification) => serde_json::json!({
-                            "ok": true,
-                            "classification": classification,
-                        })
-                        .to_string(),
+                        Ok(classification) => {
+                            let slug = parsed
+                                .get("slug")
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.trim().is_empty())
+                                .or(self.selected_workspace.as_deref())
+                                .unwrap_or("w101");
+                            let ledger_path = self
+                                .mcp
+                                .replay_db_path()
+                                .map(std::path::PathBuf::from)
+                                .unwrap_or_else(|| {
+                                    crate::client_build::drift_ledger_path(&self.data_root)
+                                });
+                            let ledger_res = (|| -> Result<_, String> {
+                                if let Some(parent) = ledger_path.parent() {
+                                    if !parent.as_os_str().is_empty() {
+                                        std::fs::create_dir_all(parent).map_err(|e| {
+                                            format!(
+                                                "create drift ledger dir '{}': {e}",
+                                                parent.display()
+                                            )
+                                        })?;
+                                    }
+                                }
+                                let store =
+                                    crate::replay_index::ReplayIndexStore::open(&ledger_path)?;
+                                crate::client_build::record_build_status_report_entry(
+                                    &store,
+                                    slug,
+                                    &classification,
+                                    now_ms,
+                                )
+                            })();
+                            match ledger_res {
+                                Ok(header) => serde_json::json!({
+                                    "ok": true,
+                                    "classification": classification,
+                                    "drift_ledger_episode_id": header.episode_id,
+                                    "drift_ledger_path": ledger_path.display().to_string(),
+                                })
+                                .to_string(),
+                                Err(ledger_err) => serde_json::json!({
+                                    "ok": true,
+                                    "classification": classification,
+                                    "drift_ledger_error": ledger_err,
+                                })
+                                .to_string(),
+                            }
+                        }
                         Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                     }
                 }
@@ -6869,6 +6914,37 @@ mod tests {
         assert_eq!(
             drifted["classification"]["wad_changes"][0],
             "changed:Root.wad"
+        );
+        // S1 drift ledger recorded all status checks under data_root without touching the install.
+        assert!(drifted["drift_ledger_episode_id"].is_string(), "{drifted}");
+        assert!(drifted["drift_ledger_error"].is_null(), "{drifted}");
+        let ledger_path = crate::client_build::drift_ledger_path(tmp.path());
+        assert!(ledger_path.is_file(), "drift ledger sqlite should exist");
+        let ledger =
+            crate::replay_index::ReplayIndexStore::open(&ledger_path).expect("open drift ledger");
+        let rows = ledger
+            .query_by_workspace_and_hypothesis("w101", None)
+            .expect("query drift ledger");
+        assert!(
+            rows.len() >= 3,
+            "expected Tier 0, Tier 2, and asset-drift ledger entries, got {}",
+            rows.len()
+        );
+        assert!(
+            rows.iter().any(|r| {
+                r.ach_hypothesis
+                    .as_deref()
+                    .is_some_and(|h| h.contains("tier=tier2_signature_or_layout_drift"))
+            }),
+            "missing tier2 entry in drift ledger"
+        );
+        assert!(
+            rows.iter().any(|r| {
+                r.ach_hypothesis
+                    .as_deref()
+                    .is_some_and(|h| h.contains("wad_changes=1"))
+            }),
+            "missing asset-drift entry in drift ledger"
         );
     }
 }

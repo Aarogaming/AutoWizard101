@@ -393,6 +393,12 @@ pub fn baseline_path(data_root: &Path, install_root: &Path) -> PathBuf {
     ))
 }
 
+/// Default SQLite drift-ledger path under a Maelstrom data root when no shared
+/// [`ReplayIndexStore`] path is already bound.
+pub fn drift_ledger_path(data_root: &Path) -> PathBuf {
+    data_root.join("client-build").join("drift-ledger.sqlite")
+}
+
 fn load_baseline(path: &Path) -> Result<Option<InstallBuildSnapshot>, String> {
     let meta = match fs::metadata(path) {
         Ok(meta) => meta,
@@ -559,6 +565,55 @@ pub fn record_build_drift_entry(
         classification.exe_changed,
         classification.observed.signature_scan_ok,
         classification.observed.signature_scan_reason,
+    );
+    index.upsert_episode(workspace_slug, &header, Some(&tag))?;
+    Ok(header)
+}
+
+/// Appends one source-tagged build-drift record from a bounded [`BuildStatusReport`] into
+/// [`ReplayIndexStore`] (`episodes` table), marking both executable drift (Tier 1–3) and
+/// baseline-detected WAD asset drift (`wad_change_count > 0`) as [`EpisodeOutcome::Snag`].
+pub fn record_build_status_report_entry(
+    index: &ReplayIndexStore,
+    workspace_slug: &str,
+    report: &BuildStatusReport,
+    now_ms: u64,
+) -> Result<EpisodeProvenanceHeader, String> {
+    if workspace_slug.trim().is_empty() {
+        return Err("workspace_slug must not be empty".to_string());
+    }
+    let short_sha: String = report.exe_sha256.chars().take(12).collect();
+    let episode_id = format!("build-drift-{short_sha}-{now_ms}");
+    let asset_drifted = report.wad_change_count.is_some_and(|n| n > 0);
+    let outcome = if report.tier != PatchTier::Tier0AssetOrUnchanged || asset_drifted {
+        EpisodeOutcome::Snag
+    } else {
+        EpisodeOutcome::Success
+    };
+    let header = EpisodeProvenanceHeader {
+        episode_id,
+        pack_version: report.source_tag.clone(),
+        game_build: report.exe_sha256.clone(),
+        lighting_regime: report.tier.as_str().to_string(),
+        p99_latency_ms: 0.0,
+        outcome,
+        bytes: report.exe_byte_len,
+        last_accessed_ms: now_ms,
+        pinned_golden: false,
+    };
+    let wad_delta_str = report
+        .wad_change_count
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| "unchecked".to_string());
+    let tag = format!(
+        "{}|tier={}|exe_changed={}|sig_ok={}|baseline_checked={}|wad_changes={}|reason={}",
+        report.source_tag,
+        report.tier.as_str(),
+        report.exe_changed,
+        report.signature_scan_ok,
+        report.baseline_checked,
+        wad_delta_str,
+        report.signature_scan_reason
     );
     index.upsert_episode(workspace_slug, &header, Some(&tag))?;
     Ok(header)
