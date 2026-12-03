@@ -760,6 +760,12 @@ pub struct RustJobDeckHost {
     /// Bounded registry of pipe-managed topic subscribers (capped at 32) allowing external
     /// callers over `--serve-pipe` to verify actual pushed subscriber notification counts.
     pipe_subscribers: std::collections::BTreeMap<String, PipeSubscriberEntry>,
+    /// Bounded registry of stateful multi-tick W101 fetch-quest planners keyed by
+    /// `correlation_id` (capped at 32) so sequential `w101-fetch-quest-plan-step` calls
+    /// preserve step budgets, loop-guard counts, and `VerifyJournalAdvance` state.
+    #[cfg(feature = "w101-builtin")]
+    fetch_quest_sessions:
+        std::collections::BTreeMap<String, maelstrom_w101::fetch_quest_planner::FetchQuestPlanner>,
     recording_provider: Option<maelstrom_core::recording_env::RecordedEncounterProvider>,
     paused: bool,
     stopped: bool,
@@ -829,6 +835,8 @@ impl RustJobDeckHost {
             egress_policy: maelstrom_core::privacy_gate::EgressPolicy::LocalOnly,
             data_server: crate::data_server::MaelstromDataServer::new("wizard101"),
             pipe_subscribers: std::collections::BTreeMap::new(),
+            #[cfg(feature = "w101-builtin")]
+            fetch_quest_sessions: std::collections::BTreeMap::new(),
             recording_provider: None,
             paused: false,
             stopped: false,
@@ -844,6 +852,48 @@ impl RustJobDeckHost {
         mask: maelstrom_core::data_service::DataTopicMask,
     ) -> std::sync::mpsc::Receiver<maelstrom_core::data_service::CategorizedDataSnapshot> {
         self.data_server.subscribe_topics(mask)
+    }
+
+    /// Deterministically discovers sandboxed `.wat`/`.wasm` sidecar modules under
+    /// `<ws_dir>/sidecars/` so `adapter-select` advertises pack capabilities and
+    /// `mpck-pack-workspace` pins their SHA-256 hashes into generated `.mpck` cartridges.
+    fn discover_workspace_sidecars(ws_dir: &Path) -> Vec<crate::mpck_tools::WorkspaceSidecarInput> {
+        let sidecars_dir = ws_dir.join("sidecars");
+        let Ok(entries) = std::fs::read_dir(&sidecars_dir) else {
+            return Vec::new();
+        };
+        let mut names = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let lower = file_name.to_ascii_lowercase();
+            if lower.ends_with(".wat") || lower.ends_with(".wasm") {
+                names.push(file_name.to_string());
+            }
+        }
+        names.sort();
+        names
+            .into_iter()
+            .filter_map(|file_name| {
+                let stem = Path::new(&file_name)
+                    .file_stem()
+                    .and_then(|s| s.to_str())?
+                    .to_string();
+                if stem.is_empty() {
+                    return None;
+                }
+                Some(crate::mpck_tools::WorkspaceSidecarInput {
+                    blob_id: stem,
+                    relative_path: format!("sidecars/{file_name}"),
+                    license_spdx: String::from("MIT"),
+                })
+            })
+            .collect()
     }
 
     /// Publishes measured sensor readings from `evaluate-sensors` into the resident
@@ -1524,6 +1574,7 @@ impl RustJobDeckHost {
                     "w101-gardening-status",
                     "w101-parse-quest-intent",
                     "w101-fetch-quest-plan-step",
+                    "w101-fetch-quest-reset",
                     "w101-detect-quest-arrow",
                     "leaf-execute-sequence",
                     "autofill-skeleton",
@@ -1761,11 +1812,13 @@ impl RustJobDeckHost {
                                     .to_string();
                             }
                         }
+                        let mut discovered_sidecars = Vec::new();
                         let knowledge_sync = if let Some(games_dir) =
                             self.mcp.games_dir().map(|p| p.to_path_buf())
                         {
                             let ws_path = games_dir.join(slug);
                             if ws_path.is_dir() {
+                                discovered_sidecars = Self::discover_workspace_sidecars(&ws_path);
                                 match self.sync_workspace_knowledge_transactional(
                                     &manifest.game_id,
                                     &ws_path,
@@ -1785,7 +1838,27 @@ impl RustJobDeckHost {
                         } else {
                             None
                         };
+                        let switched_workspace = self
+                            .selected_workspace
+                            .as_deref()
+                            .is_some_and(|prev| prev != slug);
+                        #[cfg(feature = "w101-builtin")]
+                        if switched_workspace {
+                            self.fetch_quest_sessions.clear();
+                        }
+                        #[cfg(not(feature = "w101-builtin"))]
+                        let _ = switched_workspace;
                         self.selected_workspace = Some(slug.to_string());
+                        let sidecars_json: Vec<serde_json::Value> = discovered_sidecars
+                            .iter()
+                            .map(|sc| {
+                                serde_json::json!({
+                                    "blob_id": sc.blob_id,
+                                    "relative_path": sc.relative_path,
+                                    "license_spdx": sc.license_spdx,
+                                })
+                            })
+                            .collect();
                         serde_json::json!({
                             "ok": true,
                             "selected_workspace": slug,
@@ -1793,6 +1866,7 @@ impl RustJobDeckHost {
                             "pack_revision": manifest.pack_revision,
                             "live_ready": manifest.validate_live_qualification_ready().is_ok(),
                             "knowledge": knowledge_sync,
+                            "sidecars": sidecars_json,
                         })
                         .to_string()
                     }
@@ -3063,6 +3137,15 @@ impl RustJobDeckHost {
                         FetchQuestStepDecision,
                     };
 
+                    const MAX_FETCH_QUEST_SESSIONS: usize = 32;
+                    let reset_session = parsed
+                        .get("reset_session")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let reset_for_next_objective = parsed
+                        .get("reset_for_next_objective")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
                     let cfg_res: Result<FetchQuestPlannerConfig, _> = parsed
                         .get("config")
                         .ok_or_else(|| "config required".to_string())
@@ -3078,12 +3161,68 @@ impl RustJobDeckHost {
                         });
                     match (cfg_res, obs_res) {
                         (Ok(cfg), Ok(obs)) => {
-                            let mut planner = FetchQuestPlanner::new(cfg);
+                            let corr_id = cfg.correlation_id.trim().to_string();
+                            if corr_id.is_empty() {
+                                return serde_json::json!({
+                                    "ok": false,
+                                    "error": "config.correlation_id must not be empty",
+                                    "physical_input_dispatched": false,
+                                })
+                                .to_string();
+                            }
+                            if reset_session {
+                                self.fetch_quest_sessions.remove(&corr_id);
+                            }
+                            if let Some(existing) = self.fetch_quest_sessions.get(&corr_id) {
+                                if existing.config() != &cfg {
+                                    return serde_json::json!({
+                                        "ok": false,
+                                        "error": format!(
+                                            "correlation_id '{corr_id}' is already bound to a different planner config; pass reset_session=true to rebind"
+                                        ),
+                                        "correlation_id": corr_id,
+                                        "physical_input_dispatched": false,
+                                    })
+                                    .to_string();
+                                }
+                            } else if self.fetch_quest_sessions.len() >= MAX_FETCH_QUEST_SESSIONS {
+                                return serde_json::json!({
+                                    "ok": false,
+                                    "error": "fetch quest planner session cap reached",
+                                    "active_sessions": self.fetch_quest_sessions.len(),
+                                    "physical_input_dispatched": false,
+                                })
+                                .to_string();
+                            } else {
+                                self.fetch_quest_sessions
+                                    .insert(corr_id.clone(), FetchQuestPlanner::new(cfg));
+                            }
+                            let Some(planner) = self.fetch_quest_sessions.get_mut(&corr_id) else {
+                                return serde_json::json!({
+                                    "ok": false,
+                                    "error": "fetch quest planner session unavailable",
+                                    "physical_input_dispatched": false,
+                                })
+                                .to_string();
+                            };
+                            if reset_for_next_objective {
+                                planner.reset_for_next_objective();
+                            }
                             let decision = planner.step(&obs);
                             let ok = !matches!(decision, FetchQuestStepDecision::Halted(_));
+                            let phase = planner.phase();
+                            let steps_used = planner.total_steps();
+                            let max_total_steps = planner.max_total_steps();
+                            let dialogue_pages_advanced = planner.dialogue_pages_advanced();
+                            let active_sessions = self.fetch_quest_sessions.len();
                             serde_json::json!({
                                 "ok": ok,
-                                "phase": planner.phase(),
+                                "correlation_id": corr_id,
+                                "phase": phase,
+                                "steps_used": steps_used,
+                                "max_total_steps": max_total_steps,
+                                "dialogue_pages_advanced": dialogue_pages_advanced,
+                                "active_sessions": active_sessions,
                                 "decision": decision,
                                 "physical_input_dispatched": false,
                             })
@@ -3096,7 +3235,48 @@ impl RustJobDeckHost {
                 }
                 #[cfg(not(feature = "w101-builtin"))]
                 {
-                    serde_json::json!({ "ok": false, "error": "w101-builtin feature disabled; use mpck-invoke-wasm" }).to_string()
+                    serde_json::json!({
+                        "ok": false,
+                        "error": "w101-builtin feature disabled; use mpck-invoke-wasm",
+                        "sidecar_blob_id": "w101_fetch_quest_planner",
+                        "sidecar_path": "sidecars/w101_fetch_quest_planner.wat",
+                    })
+                    .to_string()
+                }
+            }
+            "w101-fetch-quest-reset" => {
+                #[cfg(feature = "w101-builtin")]
+                {
+                    let corr_id = parsed
+                        .get("correlation_id")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .unwrap_or("");
+                    let cleared = if corr_id.is_empty() {
+                        let count = self.fetch_quest_sessions.len();
+                        self.fetch_quest_sessions.clear();
+                        count
+                    } else if self.fetch_quest_sessions.remove(corr_id).is_some() {
+                        1
+                    } else {
+                        0
+                    };
+                    serde_json::json!({
+                        "ok": true,
+                        "cleared": cleared,
+                        "active_sessions": self.fetch_quest_sessions.len(),
+                    })
+                    .to_string()
+                }
+                #[cfg(not(feature = "w101-builtin"))]
+                {
+                    serde_json::json!({
+                        "ok": false,
+                        "error": "w101-builtin feature disabled; use mpck-invoke-wasm",
+                        "sidecar_blob_id": "w101_fetch_quest_planner",
+                        "sidecar_path": "sidecars/w101_fetch_quest_planner.wat",
+                    })
+                    .to_string()
                 }
             }
             "w101-detect-quest-arrow" => {
@@ -5211,8 +5391,10 @@ impl RustJobDeckHost {
                     return serde_json::json!({ "ok": false, "error": "games_dir not bound" })
                         .to_string();
                 };
+                let ws_path = games_dir.join(slug);
                 let spec = crate::mpck_tools::WorkspaceMpckCompileSpec {
                     pack_id: format!("{slug}-cartridge"),
+                    external_sidecars: Self::discover_workspace_sidecars(&ws_path),
                     ..Default::default()
                 };
                 match crate::mpck_tools::compile_workspace_to_mpck_file(
@@ -8642,5 +8824,322 @@ mod tests {
         .expect("pre-stopped call returns Ok");
         assert!(!pre_stopped);
         assert_eq!(handler_calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn mpck_pack_workspace_auto_discovers_and_invokes_w101_fetch_quest_planner_wasm_sidecar() {
+        use std::path::Path;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo_games = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo")
+            .join("games");
+        let w101_dir = repo_games.join("w101");
+        let mpck_out = tmp.path().join("w101_quest_pack.mpck");
+        let mut host =
+            RustJobDeckHost::open(tmp.path(), Some(repo_games), None, 30_000).expect("host");
+        let mut ts = 30_001u64;
+        let mut call = |req: serde_json::Value| -> serde_json::Value {
+            let out = host.handle_command(&req.to_string(), ts);
+            ts += 1;
+            serde_json::from_str(&out).expect("json reply")
+        };
+
+        // 1. Selecting w101 advertises `w101_fetch_quest_planner` in discovered sidecars.
+        let sel = call(serde_json::json!({ "command": "adapter-select", "slug": "w101" }));
+        assert_eq!(sel["ok"], true, "{sel}");
+        let sidecars = sel["sidecars"].as_array().expect("sidecars array");
+        assert!(
+            sidecars
+                .iter()
+                .any(|s| s["blob_id"] == "w101_fetch_quest_planner"),
+            "w101 sidecars must advertise w101_fetch_quest_planner: {sel}"
+        );
+
+        // 2. Packing w101 auto-discovers and pins sidecars, then verifies + preflights them.
+        let packed = call(serde_json::json!({
+            "command": "mpck-pack-workspace",
+            "slug": "w101",
+            "output_path": mpck_out.to_string_lossy(),
+        }));
+        assert_eq!(packed["ok"], true, "{packed}");
+        let verify_sc = call(serde_json::json!({
+            "command": "mpck-verify-sidecars",
+            "path": mpck_out.to_string_lossy(),
+            "sidecar_root": w101_dir.to_string_lossy(),
+        }));
+        assert_eq!(verify_sc["ok"], true, "{verify_sc}");
+
+        let mut invoke = |payload: &str| -> serde_json::Value {
+            let resp = call(serde_json::json!({
+                "command": "mpck-invoke-wasm",
+                "mpck_path": mpck_out.to_string_lossy(),
+                "workspace_dir": w101_dir.to_string_lossy(),
+                "blob_id": "w101_fetch_quest_planner",
+                "payload": payload,
+            }));
+            assert_eq!(resp["ok"], true, "mpck-invoke-wasm failed: {resp}");
+            let inner = resp["output"].as_str().expect("output string");
+            serde_json::from_str(inner)
+                .unwrap_or_else(|e| panic!("invalid JSON from WAT sidecar '{inner}': {e}"))
+        };
+
+        // Positive progression: Navigate -> Interact -> Dialogue -> Completed (journal advance).
+        let nav = invoke(
+            r#"{"window_focused":true,"user_takeover_active":false,"loading":false,"in_combat":false,"health_ratio":0.9,"mana_ratio":0.8,"objective_text":"Talk To Merle Ambrose","steps_used":0,"max_total_steps":3}"#,
+        );
+        assert_eq!(nav["ok"], true, "{nav}");
+        assert_eq!(nav["phase"], "NavigateToTarget");
+        assert_eq!(nav["physical_input_dispatched"], false);
+
+        let interact = invoke(
+            r#"{"window_focused":true,"user_takeover_active":false,"loading":false,"in_combat":false,"health_ratio":0.9,"mana_ratio":0.8,"arrived_at_target":true,"steps_used":1,"max_total_steps":3}"#,
+        );
+        assert_eq!(interact["ok"], true, "{interact}");
+        assert_eq!(interact["phase"], "InteractPrompt");
+
+        let dlg = invoke(
+            r#"{"window_focused":true,"user_takeover_active":false,"loading":false,"in_combat":false,"health_ratio":0.9,"mana_ratio":0.8,"dialogue_open":true,"steps_used":2,"max_total_steps":3}"#,
+        );
+        assert_eq!(dlg["ok"], true, "{dlg}");
+        assert_eq!(dlg["phase"], "PageDialogue");
+
+        let done = invoke(
+            r#"{"window_focused":true,"user_takeover_active":false,"loading":false,"in_combat":false,"health_ratio":0.9,"mana_ratio":0.8,"journal_advanced":true,"steps_used":2,"max_total_steps":3}"#,
+        );
+        assert_eq!(done["ok"], true, "{done}");
+        assert_eq!(done["phase"], "Completed");
+        assert_eq!(done["verified_postcondition"], true);
+
+        // Negatives: combat interruption (compact, spaced colon, pretty-printed, and nested-field
+        // spoofing must all produce identical CombatOrUnknownCombat), exhausted step budget,
+        // missing required safety fields, malformed JSON, and empty payload.
+        let combat_compact = invoke(
+            r#"{"window_focused":true,"user_takeover_active":false,"loading":false,"in_combat":true,"health_ratio":0.9,"mana_ratio":0.8,"objective_text":"Talk To Merle Ambrose","steps_used":1,"max_total_steps":3}"#,
+        );
+        let combat_spaced = invoke(
+            r#"{"window_focused": true, "user_takeover_active": false, "loading": false, "in_combat": true, "health_ratio": 0.9, "mana_ratio": 0.8, "objective_text": "Talk To Merle Ambrose", "steps_used": 1, "max_total_steps": 3}"#,
+        );
+        let combat_pretty = invoke(
+            "{\n  \"window_focused\" : true,\n  \"user_takeover_active\" : false,\n  \"loading\" : false,\n  \"meta\" : { \"in_combat\" : false, \"arr\" : [1, 2] },\n  \"objective_text\" : \"Talk To \\\"in_combat\\\":false\",\n  \"in_combat\" : true,\n  \"health_ratio\" : 0.9,\n  \"mana_ratio\" : 0.8\n}",
+        );
+        for (label, resp) in [
+            ("compact", combat_compact),
+            ("spaced", combat_spaced),
+            ("pretty+nested+escaped", combat_pretty),
+        ] {
+            assert_eq!(resp["ok"], false, "{label}: {resp}");
+            assert_eq!(resp["reason"], "CombatOrUnknownCombat", "{label}: {resp}");
+        }
+
+        // Missing required safety fields must fail closed identically to native FetchQuestPlanner.
+        let missing_combat = invoke(
+            r#"{"window_focused": true, "user_takeover_active": false, "loading": false, "health_ratio": 0.9, "mana_ratio": 0.8, "objective_text": "Talk To Merle Ambrose"}"#,
+        );
+        assert_eq!(missing_combat["ok"], false, "{missing_combat}");
+        assert_eq!(missing_combat["reason"], "CombatOrUnknownCombat");
+
+        let missing_loading = invoke(
+            r#"{"window_focused": true, "user_takeover_active": false, "in_combat": false, "health_ratio": 0.9, "mana_ratio": 0.8, "objective_text": "Talk To Merle Ambrose"}"#,
+        );
+        assert_eq!(missing_loading["ok"], false, "{missing_loading}");
+        assert_eq!(missing_loading["reason"], "LoadingOrUnknownLoading");
+
+        let missing_vitals = invoke(
+            r#"{"window_focused": true, "user_takeover_active": false, "loading": false, "in_combat": false, "objective_text": "Talk To Merle Ambrose"}"#,
+        );
+        assert_eq!(missing_vitals["ok"], false, "{missing_vitals}");
+        assert_eq!(missing_vitals["reason"], "UnreadVitals");
+
+        let missing_focus = invoke(
+            r#"{"user_takeover_active": false, "loading": false, "in_combat": false, "health_ratio": 0.9, "mana_ratio": 0.8, "objective_text": "Talk To Merle Ambrose"}"#,
+        );
+        assert_eq!(missing_focus["ok"], false, "{missing_focus}");
+        assert_eq!(missing_focus["reason"], "FocusLost");
+
+        let budget = invoke(
+            r#"{"window_focused": true, "user_takeover_active": false, "loading": false, "in_combat": false, "health_ratio": 0.9, "mana_ratio": 0.8, "objective_text": "Talk To Merle Ambrose", "steps_used": 3, "max_total_steps": 3}"#,
+        );
+        assert_eq!(budget["ok"], false, "{budget}");
+        assert_eq!(budget["reason"], "StepBudgetExhausted");
+
+        let bad_json = invoke(r#"{"in_combat": false"#);
+        assert_eq!(bad_json["ok"], false, "{bad_json}");
+        assert_eq!(bad_json["reason"], "InvalidJsonPayload");
+
+        let empty = invoke("");
+        assert_eq!(empty["ok"], false, "{empty}");
+        assert_eq!(empty["reason"], "UnsupportedOrMissingObjective");
+    }
+
+    #[cfg(feature = "w101-builtin")]
+    #[test]
+    fn w101_fetch_quest_plan_step_persists_multi_tick_budget_combat_interruption_and_journal_advance(
+    ) {
+        use maelstrom_w101::fetch_quest_planner::{
+            FetchQuestObservation, FetchQuestPermission, FetchQuestPlannerConfig,
+        };
+        use maelstrom_w101::quest_intent::VerifiedQuestAllowlist;
+        use std::path::Path;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo_games = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo")
+            .join("games");
+        let mut host =
+            RustJobDeckHost::open(tmp.path(), Some(repo_games), None, 31_000).expect("host");
+        let mut ts = 31_001u64;
+        let mut call = |req: serde_json::Value| -> serde_json::Value {
+            let out = host.handle_command(&req.to_string(), ts);
+            ts += 1;
+            serde_json::from_str(&out).expect("json reply")
+        };
+
+        let mut cfg = FetchQuestPlannerConfig::observe_pinned(
+            "build-sha-pinned",
+            4242,
+            9999,
+            "corr-budget-1",
+            VerifiedQuestAllowlist {
+                allow_mainline: true,
+                ..VerifiedQuestAllowlist::default()
+            },
+        );
+        cfg.permission = FetchQuestPermission::Play;
+        cfg.max_total_steps = 3;
+
+        let base_obs = |now_ms: u64| FetchQuestObservation {
+            now_ms,
+            build_hash: "build-sha-pinned".to_string(),
+            target_pid: Some(4242),
+            target_hwnd: Some(9999),
+            window_focused: true,
+            user_takeover_active: false,
+            loading: Some(false),
+            in_combat: Some(false),
+            health_ratio: Some(0.95),
+            mana_ratio: Some(0.85),
+            quest_title: Some("The Great Search".to_string()),
+            is_mainline: Some(true),
+            objective_text: Some("Talk To Merle Ambrose in The Commons".to_string()),
+            objective_observed_ms: now_ms.saturating_sub(100),
+            quest_completed: false,
+            fresh_arrow_screen_rad: None,
+            arrived_at_target: false,
+            interaction_prompt: None,
+            dialogue_open: false,
+            dialogue_text: None,
+            dialogue_is_final: false,
+            reward_screen_visible: false,
+            offered_initial_objective: None,
+        };
+
+        // 1. Multi-tick budget accumulates across 3 calls in the same correlation_id, then halts on 4th.
+        for expected_step in 1..=3u64 {
+            let resp = call(serde_json::json!({
+                "command": "w101-fetch-quest-plan-step",
+                "config": cfg,
+                "observation": base_obs(1_000 + expected_step * 500),
+            }));
+            assert_eq!(resp["ok"], true, "step {expected_step}: {resp}");
+            assert_eq!(resp["steps_used"], expected_step, "{resp}");
+            assert_eq!(resp["max_total_steps"], 3, "{resp}");
+        }
+        let exhausted = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg,
+            "observation": base_obs(3_000),
+        }));
+        assert_eq!(exhausted["ok"], false, "{exhausted}");
+        assert_eq!(exhausted["decision"]["Halted"], "StepBudgetExhausted");
+
+        // 2. Mutating config mid-correlation without reset_session=true must fail closed.
+        let mut mutated_cfg = cfg.clone();
+        mutated_cfg.max_total_steps = 10;
+        let mismatch = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": mutated_cfg,
+            "observation": base_obs(3_500),
+        }));
+        assert_eq!(mismatch["ok"], false, "{mismatch}");
+
+        // 3. Fresh correlation verifies combat interruption halts cleanly.
+        let mut combat_cfg = cfg.clone();
+        combat_cfg.correlation_id = "corr-combat-1".to_string();
+        let mut combat_obs = base_obs(4_000);
+        combat_obs.in_combat = Some(true);
+        let combat_resp = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": combat_cfg,
+            "observation": combat_obs,
+        }));
+        assert_eq!(combat_resp["ok"], false, "{combat_resp}");
+        assert_eq!(combat_resp["decision"]["Halted"], "CombatOrUnknownCombat");
+
+        // 4. Full verified journal-advance cycle across multiple ticks in one correlation.
+        let mut cycle_cfg = cfg.clone();
+        cycle_cfg.correlation_id = "corr-journal-1".to_string();
+        cycle_cfg.max_total_steps = 8;
+
+        let t1 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cycle_cfg,
+            "observation": base_obs(5_000),
+        }));
+        assert_eq!(t1["ok"], true, "{t1}");
+        assert_eq!(t1["phase"], "NavigateToTarget");
+
+        let mut obs2 = base_obs(5_500);
+        obs2.arrived_at_target = true;
+        obs2.interaction_prompt = Some("Press X to Talk".to_string());
+        let t2 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cycle_cfg,
+            "observation": obs2,
+        }));
+        assert_eq!(t2["ok"], true, "{t2}");
+        assert_eq!(t2["phase"], "InteractPrompt");
+
+        let mut obs3 = base_obs(6_000);
+        obs3.arrived_at_target = true;
+        obs3.dialogue_open = true;
+        obs3.dialogue_text = Some("Well done, young wizard!".to_string());
+        obs3.dialogue_is_final = true;
+        let t3 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cycle_cfg,
+            "observation": obs3,
+        }));
+        assert_eq!(t3["ok"], true, "{t3}");
+        assert_eq!(t3["phase"], "VerifyJournalAdvance");
+
+        let mut obs4 = base_obs(6_500);
+        obs4.objective_text = Some("Go To Unicorn Way".to_string());
+        let t4 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cycle_cfg,
+            "observation": obs4,
+        }));
+        assert_eq!(t4["ok"], true, "{t4}");
+        assert_eq!(t4["phase"], "Completed");
+        assert_eq!(t4["decision"]["Completed"]["verified_postcondition"], true);
+
+        // 5. Cross-game adapter-select clears all W101 quest planner sessions.
+        assert_eq!(
+            call(serde_json::json!({ "command": "adapter-select", "slug": "w101" }))["ok"],
+            true
+        );
+        assert_eq!(
+            call(serde_json::json!({ "command": "adapter-select", "slug": "dodge" }))["ok"],
+            true
+        );
+        let reset = call(serde_json::json!({ "command": "w101-fetch-quest-reset" }));
+        assert_eq!(reset["active_sessions"], 0, "{reset}");
     }
 }

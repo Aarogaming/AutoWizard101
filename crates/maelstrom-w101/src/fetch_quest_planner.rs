@@ -351,6 +351,30 @@ impl FetchQuestPlanner {
         self.phase
     }
 
+    /// Returns the total planner ticks consumed in the current cycle.
+    #[must_use]
+    pub const fn total_steps(&self) -> u32 {
+        self.total_steps
+    }
+
+    /// Returns the configured maximum total ticks allowed for one cycle.
+    #[must_use]
+    pub const fn max_total_steps(&self) -> u32 {
+        self.config.max_total_steps
+    }
+
+    /// Returns the number of dialogue pages advanced in the current cycle.
+    #[must_use]
+    pub const fn dialogue_pages_advanced(&self) -> u32 {
+        self.dialogue_pages_advanced
+    }
+
+    /// Returns the immutable configuration bound to this planner session.
+    #[must_use]
+    pub const fn config(&self) -> &FetchQuestPlannerConfig {
+        &self.config
+    }
+
     /// Resets per-cycle state for the next objective while preserving `loop_guard_counts` so
     /// repeated stuck objectives still trip the loop guard across cycles.
     pub fn reset_for_next_objective(&mut self) {
