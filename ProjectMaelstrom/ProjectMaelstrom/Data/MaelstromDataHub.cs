@@ -808,6 +808,43 @@ internal sealed class MaelstromDataHub : IDisposable
         return borrow;
     }
 
+    /// <summary>
+    /// Publishes a synchronized PROP-RECORDING-ENV-01 recorded encounter frame through normal
+    /// <see cref="DataTopic.Context"/> subscriptions while locking <see cref="DataTopic.Governance"/>
+    /// to <c>ReplayReadOnly</c> (<c>MayDispatch = false</c>) so recorded facts can never trigger physical input.
+    /// </summary>
+    internal DataBorrow PublishRecordedObservation(
+        string replayNamespace,
+        double virtualTimeMs,
+        bool inCombat,
+        string recordedObservationJson)
+    {
+        if (string.IsNullOrWhiteSpace(replayNamespace) || !replayNamespace.StartsWith("replay::", StringComparison.Ordinal))
+        {
+            throw new ArgumentException("Replay namespace must start with 'replay::'.", nameof(replayNamespace));
+        }
+
+        if (string.IsNullOrWhiteSpace(recordedObservationJson))
+        {
+            throw new ArgumentException("Recorded observation JSON must be non-empty.", nameof(recordedObservationJson));
+        }
+
+        PublishGovernance(gov => gov with
+        {
+            OperatingMode = "ReplayReadOnly",
+            DispatchState = "ReplayBlocked",
+            MayDispatch = false,
+        });
+
+        return PublishContext(ctx => ctx with
+        {
+            ObservedMs = virtualTimeMs,
+            InCombat = inCombat,
+            ReplayNamespace = replayNamespace,
+            RecordedObservationJson = recordedObservationJson,
+        });
+    }
+
     internal DataBorrow PullFromRustDataServer()
     {
         if (Bridge is not { IsCreated: true })

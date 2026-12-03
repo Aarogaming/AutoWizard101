@@ -33,7 +33,9 @@ internal sealed record DataContextSnapshot(
     [property: JsonPropertyName("silver_chest_open")] bool SilverChestOpen = false,
     [property: JsonPropertyName("fishing_pond_active")] bool FishingPondActive = false,
     [property: JsonPropertyName("meta_tags")] IReadOnlyList<string>? MetaTags = null,
-    [property: JsonPropertyName("sensor_vote_state")] string? SensorVoteState = null);
+    [property: JsonPropertyName("sensor_vote_state")] string? SensorVoteState = null,
+    [property: JsonPropertyName("replay_namespace")] string? ReplayNamespace = null,
+    [property: JsonPropertyName("recorded_observation_json")] string? RecordedObservationJson = null);
 
 internal sealed record DataKnowledgeSnapshot(
     [property: JsonPropertyName("revision")] long Revision = 0,

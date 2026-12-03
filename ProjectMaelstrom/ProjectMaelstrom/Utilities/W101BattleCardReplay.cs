@@ -1,7 +1,18 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ProjectMaelstrom.Data;
 
 namespace ProjectMaelstrom.Utilities;
+
+/// <summary>Summary returned after publishing a verified PROP-RECORDING-ENV-01 manifest to <see cref="MaelstromDataHub"/>.</summary>
+internal sealed record RecordedReplaySummary(
+    string ReplayNamespace,
+    string SessionId,
+    int PublishedFrames,
+    int TotalFrames,
+    long LastVirtualTimeMs,
+    bool PhysicalDispatchAllowed);
 
 /// <summary>Replay the Battle card through the bundled Rust hand predictor without acquiring an input lease.</summary>
 internal static class W101BattleCardReplay
@@ -11,6 +22,7 @@ internal static class W101BattleCardReplay
     internal static string? Block(JobCardSpec card) =>
         !Directory.Exists(card.Settings?.GetValueOrDefault("recording")) ? "Choose a saved recording folder." :
         !File.Exists(Path.Combine(card.Settings!["recording"], "combat-turn.json")) &&
+        !File.Exists(Path.Combine(card.Settings!["recording"], "recording-manifest.json")) &&
         !File.Exists(W101CombatLogReplay.LocalReviewer) ? "The bundled Rust combat reviewer is missing." : null;
 
     internal static PreparedDeckJob Prepare(JobCardSpec card)
@@ -18,6 +30,31 @@ internal static class W101BattleCardReplay
         if (Block(card) is { } reason) throw new InvalidOperationException(reason);
         var root = Path.GetFullPath(card.Settings!["recording"]);
         if (File.Exists(Path.Combine(root, "combat-turn.json"))) return W101RecordedBattleTurn.Prepare(root);
+        var manifestFile = Path.Combine(root, "recording-manifest.json");
+        if (File.Exists(manifestFile))
+        {
+            var manifestPins = new Dictionary<string, string> { [manifestFile] = GameExperiments.Digest(manifestFile) };
+            return new(
+                new(Guid.NewGuid().ToString("N"), "w101.battle-replay", "1", 600, false, "saved-combat-manifest", manifestPins),
+                (owner, _) =>
+                {
+                    using var replayHub = new MaelstromDataHub();
+                    var summary = PublishRecordingManifestToDataHub(manifestFile, root, replayHub);
+                    var outPath = Path.Combine(owner.Directory, "battle-coach-replay.json");
+                    GameExperiments.WriteAtomic(outPath, new
+                    {
+                        summary.ReplayNamespace,
+                        summary.SessionId,
+                        summary.PublishedFrames,
+                        summary.TotalFrames,
+                        summary.LastVirtualTimeMs,
+                        dispatches = 0,
+                        liveQualified = false,
+                        physicalDispatchAllowed = false,
+                    });
+                    return Task.FromResult(OperationOutcome.Completed("Finished publishing hash-pinned recording manifest.", outPath));
+                });
+        }
         var reviewer = W101CombatLogReplay.LocalReviewer;
         var pins = new Dictionary<string, string> { [reviewer] = GameExperiments.Digest(reviewer) };
         var windows = new List<string>();
@@ -231,4 +268,190 @@ internal static class W101BattleCardReplay
         JsonValueKind.Array => new JsonArray(element.EnumerateArray().Select(NativeKeys).ToArray()),
         _ => JsonNode.Parse(element.GetRawText())
     };
+
+    /// <summary>
+    /// Verifies a hash-pinned <c>PROP-RECORDING-ENV-01</c> manifest on disk and publishes synchronized
+    /// observations up to <paramref name="decisionTimeMs"/> through <paramref name="hub"/> under an
+    /// explicit <c>replay::*</c> namespace with <c>MayDispatch = false</c> and <c>scorer_truth</c> stripped.
+    /// Fails closed on empty timelines, path traversal, corrupt SHA-256 digests, stale session IDs,
+    /// cross-window leakage, or non-monotonic virtual times.
+    /// </summary>
+    internal static RecordedReplaySummary PublishRecordingManifestToDataHub(
+        string manifestPath,
+        string recordingDir,
+        MaelstromDataHub hub,
+        long? decisionTimeMs = null)
+    {
+        ArgumentNullException.ThrowIfNull(hub);
+        if (string.IsNullOrWhiteSpace(manifestPath) || !File.Exists(manifestPath))
+        {
+            throw new FileNotFoundException("Recording manifest not found.", manifestPath);
+        }
+
+        if (string.IsNullOrWhiteSpace(recordingDir) || !Directory.Exists(recordingDir))
+        {
+            throw new DirectoryNotFoundException($"Recording directory not found: '{recordingDir}'.");
+        }
+
+        byte[] manifestBytes = GameExperiments.BoundedBytes(manifestPath, 16_000_000);
+        using var doc = JsonDocument.Parse(manifestBytes);
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            throw new InvalidDataException("Recording manifest root must be a JSON object.");
+        }
+
+        string sessionId = root.TryGetProperty("session_id", out var sessEl) && sessEl.ValueKind == JsonValueKind.String
+            ? sessEl.GetString() ?? string.Empty
+            : string.Empty;
+        string targetWindowId = root.TryGetProperty("target_window_id", out var winEl) && winEl.ValueKind == JsonValueKind.String
+            ? winEl.GetString() ?? string.Empty
+            : string.Empty;
+        if (string.IsNullOrWhiteSpace(sessionId) || sessionId.Contains('/') || sessionId.Contains('\\'))
+        {
+            throw new InvalidDataException("Recording manifest session_id must be non-empty and free of path separators.");
+        }
+
+        if (string.IsNullOrWhiteSpace(targetWindowId))
+        {
+            throw new InvalidDataException("Recording manifest target_window_id must be non-empty.");
+        }
+
+        string canonicalRoot = Path.GetFullPath(recordingDir);
+        string rootWithSep = canonicalRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? canonicalRoot
+            : canonicalRoot + Path.DirectorySeparatorChar;
+
+        var declaredAssets = new HashSet<string>(StringComparer.Ordinal);
+        if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var asset in assetsEl.EnumerateArray())
+            {
+                string assetId = asset.GetProperty("asset_id").GetString() ?? string.Empty;
+                string relPath = asset.GetProperty("relative_path").GetString() ?? string.Empty;
+                string expectedSha = asset.GetProperty("sha256").GetString() ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(assetId) || string.IsNullOrWhiteSpace(relPath) ||
+                    expectedSha.Length != 64 || !expectedSha.All(Uri.IsHexDigit))
+                {
+                    throw new InvalidDataException($"Asset '{assetId}' has invalid metadata or SHA-256 digest.");
+                }
+
+                if (Path.IsPathRooted(relPath))
+                {
+                    throw new InvalidDataException($"Asset '{assetId}' path '{relPath}' must be relative.");
+                }
+
+                string fullAssetPath = Path.GetFullPath(Path.Combine(canonicalRoot, relPath));
+                if (!fullAssetPath.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException($"Asset '{assetId}' path '{relPath}' escapes recording directory.");
+                }
+
+                if (!File.Exists(fullAssetPath))
+                {
+                    throw new FileNotFoundException($"Referenced asset '{assetId}' is missing.", fullAssetPath);
+                }
+
+                byte[] assetBytes = File.ReadAllBytes(fullAssetPath);
+                string actualSha = Convert.ToHexString(SHA256.HashData(assetBytes));
+                if (!string.Equals(actualSha, expectedSha, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException($"Corrupt SHA-256 for asset '{assetId}': expected {expectedSha}, actual {actualSha}.");
+                }
+
+                declaredAssets.Add(assetId);
+            }
+        }
+
+        if (!root.TryGetProperty("frames", out var framesEl) || framesEl.ValueKind != JsonValueKind.Array || framesEl.GetArrayLength() == 0)
+        {
+            throw new InvalidDataException("Recording manifest contains zero frames.");
+        }
+
+        string replayNamespace = $"replay::{sessionId}";
+        long? previousTime = null;
+        int totalFrames = framesEl.GetArrayLength();
+        int publishedFrames = 0;
+        long lastVirtualTime = 0;
+
+        foreach (var frame in framesEl.EnumerateArray())
+        {
+            long vt = frame.GetProperty("clock").GetProperty("virtual_time_ms").GetInt64();
+            if (previousTime.HasValue && vt < previousTime.Value)
+            {
+                throw new InvalidDataException($"Non-monotonic virtual_time_ms: {vt} < {previousTime.Value}.");
+            }
+
+            previousTime = vt;
+
+            var binding = frame.GetProperty("binding");
+            string frameSession = binding.GetProperty("target_session_id").GetString() ?? string.Empty;
+            string frameWindow = binding.GetProperty("target_window_id").GetString() ?? string.Empty;
+            if (!string.Equals(frameSession, sessionId, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException($"Stale session identity in frame: expected '{sessionId}', got '{frameSession}'.");
+            }
+
+            if (!string.Equals(frameWindow, targetWindowId, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException($"Cross-window leakage in frame: expected '{targetWindowId}', got '{frameWindow}'.");
+            }
+
+            if (frame.TryGetProperty("asset_ids", out var frameAssets) && frameAssets.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var aidEl in frameAssets.EnumerateArray())
+                {
+                    string aid = aidEl.GetString() ?? string.Empty;
+                    if (!declaredAssets.Contains(aid))
+                    {
+                        throw new InvalidDataException($"Frame references undeclared asset '{aid}'.");
+                    }
+                }
+            }
+
+            // Causal barrier: do not reveal frames after decisionTimeMs.
+            if (decisionTimeMs.HasValue && vt > decisionTimeMs.Value)
+            {
+                continue;
+            }
+
+            // Strip out-of-band scorer_truth before publishing into DataHub.
+            var sanitized = new JsonObject
+            {
+                ["replay_namespace"] = replayNamespace,
+                ["frame_id"] = frame.GetProperty("frame_id").GetString(),
+                ["virtual_time_ms"] = vt,
+                ["binding"] = JsonNode.Parse(binding.GetRawText()),
+                ["pixel_observation"] = frame.TryGetProperty("pixel_observation", out var pix) && pix.ValueKind != JsonValueKind.Null
+                    ? JsonNode.Parse(pix.GetRawText()) : null,
+                ["ui_tree_observation"] = frame.TryGetProperty("ui_tree_observation", out var tree) && tree.ValueKind != JsonValueKind.Null
+                    ? JsonNode.Parse(tree.GetRawText()) : null,
+                ["telemetry_observation"] = frame.TryGetProperty("telemetry_observation", out var tel) && tel.ValueKind != JsonValueKind.Null
+                    ? JsonNode.Parse(tel.GetRawText()) : null,
+            };
+
+            bool inCombat =
+                (frame.TryGetProperty("telemetry_observation", out var tObs) && tObs.ValueKind == JsonValueKind.Object &&
+                 tObs.TryGetProperty("in_combat", out var tc) && tc.ValueKind == JsonValueKind.True) ||
+                (frame.TryGetProperty("pixel_observation", out var pObs) && pObs.ValueKind == JsonValueKind.Object &&
+                 pObs.TryGetProperty("in_combat", out var pc) && pc.ValueKind == JsonValueKind.True);
+
+            hub.PublishRecordedObservation(replayNamespace, vt, inCombat, sanitized.ToJsonString());
+            publishedFrames++;
+            lastVirtualTime = vt;
+        }
+
+        if (publishedFrames == 0)
+        {
+            throw new InvalidDataException($"No frames eligible at or before decisionTimeMs={decisionTimeMs}.");
+        }
+
+        return new RecordedReplaySummary(
+            replayNamespace,
+            sessionId,
+            publishedFrames,
+            totalFrames,
+            lastVirtualTime,
+            PhysicalDispatchAllowed: false);
+    }
 }
