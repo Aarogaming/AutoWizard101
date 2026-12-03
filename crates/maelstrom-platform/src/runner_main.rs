@@ -557,6 +557,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, None, None, 0)?
                 .with_monotonic_clock(move || {
                     started.elapsed().as_millis().min(u64::MAX as u128) as u64
+                })
+                .with_monotonic_clock_us(move || {
+                    started.elapsed().as_micros().min(u64::MAX as u128) as u64
                 });
         println!("deck_pipe_server: listening on {pipe}");
         maelstrom_platform::deck_pipe_server::serve_single_named_pipe_request(&pipe, |req| {
@@ -592,6 +595,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, games_dir, None, 0)?
                 .with_monotonic_clock(move || {
                     started.elapsed().as_millis().min(u64::MAX as u128) as u64
+                })
+                .with_monotonic_clock_us(move || {
+                    started.elapsed().as_micros().min(u64::MAX as u128) as u64
                 });
         let _ll_guard = if with_ll_hooks {
             Some(host.attach_ll_hooks()?)
@@ -659,6 +665,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             maelstrom_platform::deck_pipe_server::RustJobDeckHost::open(dir, games_dir, None, 0)?
                 .with_monotonic_clock(move || {
                     started.elapsed().as_millis().min(u64::MAX as u128) as u64
+                })
+                .with_monotonic_clock_us(move || {
+                    started.elapsed().as_micros().min(u64::MAX as u128) as u64
                 });
         if let Some(ws) = slug.as_deref() {
             let sel = host.handle_command(

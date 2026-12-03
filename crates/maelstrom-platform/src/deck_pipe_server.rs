@@ -825,6 +825,9 @@ pub struct RustJobDeckHost {
     /// entrypoints (`--serve-pipe`, `--run-host`) so resident vitals expire after 5 s of wall time
     /// even when no newer frame arrives and callers omit `now_ms` (audit E-010).
     host_clock_ms: Option<Box<dyn Fn() -> u64 + Send + Sync>>,
+    /// Optional constructor-injected monotonic host clock (microseconds) for measuring actual
+    /// stage durations in `run_bounded_tick` instead of hardcoded constants (audit E-015c).
+    host_clock_us: Option<Box<dyn Fn() -> u64 + Send + Sync>>,
     /// Host monotonic timestamp recorded when the current resident `observed_vitals` arrived.
     vitals_recorded_host_ms: Option<u64>,
 }
@@ -838,6 +841,7 @@ impl RustJobDeckHost {
     ) -> Result<Self, String> {
         let scheduler =
             crate::operation_scheduler::DurableOperationScheduler::open(data_root, now_ms)?;
+        let initial_step_counter = scheduler.highest_prefixed_operation_seq();
         let mcp =
             crate::mcp_host::MaelstromMcpServer::with_paths(vec![], games_dir, replay_db_path);
         let (hardware_profile, autoscale_plan) = crate::hardware_probe::probe_host_autoscale_plan();
@@ -894,9 +898,10 @@ impl RustJobDeckHost {
             recording_provider: None,
             paused: false,
             stopped: false,
-            step_counter: 0,
+            step_counter: initial_step_counter,
             sensor_publish_seq: 0,
             host_clock_ms: None,
+            host_clock_us: None,
             vitals_recorded_host_ms: None,
         })
     }
@@ -909,6 +914,20 @@ impl RustJobDeckHost {
     {
         self.host_clock_ms = Some(Box::new(clock));
         self
+    }
+
+    /// Injects a monotonic host microsecond clock (e.g. `Instant::now()` from binary bootstrap)
+    /// used to measure actual stage durations in `run_bounded_tick` (audit E-015c).
+    pub fn with_monotonic_clock_us<F>(mut self, clock: F) -> Self
+    where
+        F: Fn() -> u64 + Send + Sync + 'static,
+    {
+        self.host_clock_us = Some(Box::new(clock));
+        self
+    }
+
+    fn read_host_clock_us(&self) -> Option<u64> {
+        self.host_clock_us.as_ref().map(|clock| clock())
     }
 
     fn effective_host_ms(&self, cmd_now_ms: u64) -> Option<u64> {
@@ -6276,11 +6295,13 @@ impl RustJobDeckHost {
             }
         };
 
-        // 1. Commit mandatory safe reflex baseline first (Anytime Computation + PGS, auto-scaled).
+        // 1. Measure actual baseline latency (frame pool + foveated sensors) using the injected
+        //    monotonic microsecond clock when available (never fabricating a constant 500 us; E-015c).
+        let timings_measured = self.host_clock_us.is_some();
+        let baseline_start_us = self.read_host_clock_us();
         let mut tick_budget = maelstrom_core::anytime_budget::AnytimeTickBudget::new(
             self.autoscale_plan.tick_budget_us,
         );
-        tick_budget.commit_safe_baseline(500);
 
         // 2. Publish active frame through the bounded zero-clone LoanedFramePool.
         let loaned_frame =
@@ -6302,27 +6323,51 @@ impl RustJobDeckHost {
             None
         };
         let readings = tick_sensor_report.as_ref().map(|r| &r.readings);
+        let baseline_us = match (baseline_start_us, self.read_host_clock_us()) {
+            (Some(s), Some(e)) => e.saturating_sub(s).min(u32::MAX as u64) as u32,
+            _ => 0,
+        };
+        tick_budget.commit_safe_baseline(baseline_us);
 
         self.step_counter += 1;
         let op_id = format!("tick-{}", self.step_counter);
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let audio_ring_len = self.audio_ring.lock().map(|g| g.len()).unwrap_or(0);
 
-        // 3. Gate optional closed-loop organ refinement strictly through PGS slack.
-        let est_p99 = self.pgs_closed_loop.p99_us().max(500);
-        let closed_loop = if tick_budget.evaluate_stage("closed_loop_organs", est_p99, 500) {
-            self.pgs_closed_loop.record_us(500);
-            Some(self.step_closed_loop_organs(pooled_frame_ref, audio_ring_len, now_ms))
+        // 3. Gate optional closed-loop organ refinement strictly through PGS slack using real
+        //    measured microsecond timings, discarding late refinements on budget overrun (E-015c).
+        let est_p99 = self.pgs_closed_loop.p99_us();
+        let closed_loop = if tick_budget.can_admit_stage(est_p99) {
+            let cl_start_us = self.read_host_clock_us();
+            let cl_out = self.step_closed_loop_organs(pooled_frame_ref, audio_ring_len, now_ms);
+            let actual_us = match (cl_start_us, self.read_host_clock_us()) {
+                (Some(s), Some(e)) => {
+                    let measured = e.saturating_sub(s).min(u32::MAX as u64) as u32;
+                    self.pgs_closed_loop.record_us(measured);
+                    measured
+                }
+                _ => 0,
+            };
+            if tick_budget.evaluate_stage("closed_loop_organs", est_p99, actual_us) {
+                Some(cl_out)
+            } else {
+                None
+            }
         } else {
+            let _ = tick_budget.evaluate_stage("closed_loop_organs", est_p99, 0);
             None
         };
 
-        // 4. Multi-view agreement check across frame + sensor/audio modalities (UQ-DAAAM).
+        // 4. Honest multi-view agreement check across genuinely independent sources (E-015c).
+        //    Never synthesize two views with identical `frame_live` labels from the same tick.
         let mut views = Vec::new();
-        if pooled_frame_ref.is_some() {
+        if tick_sensor_report
+            .as_ref()
+            .is_some_and(|r| !r.readings.is_empty())
+        {
             views.push(maelstrom_core::multiview_agreement::SensorViewObservation {
-                view: maelstrom_core::multiview_agreement::SensorViewKind::TemporalFrame,
-                value_label: String::from("frame_live"),
+                view: maelstrom_core::multiview_agreement::SensorViewKind::Template,
+                value_label: String::from("sensors_measured"),
                 revision: self.step_counter,
                 session_id: Some(String::from("host-session")),
                 capture_ms: Some(now_ms),
@@ -6331,18 +6376,29 @@ impl RustJobDeckHost {
                     .map(|f| format!("frame-{}", f.frame_seq)),
             });
         }
-        if tick_sensor_report.is_some() || audio_ring_len > 0 {
+        if audio_ring_len > 0 {
             views.push(maelstrom_core::multiview_agreement::SensorViewObservation {
-                view: maelstrom_core::multiview_agreement::SensorViewKind::Template,
-                value_label: String::from("frame_live"),
+                view: maelstrom_core::multiview_agreement::SensorViewKind::AudioCue,
+                value_label: String::from("audio_active"),
                 revision: self.step_counter,
                 session_id: Some(String::from("host-session")),
                 capture_ms: Some(now_ms),
-                source_observation_id: Some(format!("sensor-{}", self.step_counter)),
+                source_observation_id: Some(format!(
+                    "audio-ring-{audio_ring_len}-{}",
+                    self.step_counter
+                )),
             });
         }
+        let multiview_policy = maelstrom_core::multiview_agreement::MultiViewAgreementPolicy {
+            min_distinct_views: 2,
+            require_distinct_source_observations: true,
+            ..maelstrom_core::multiview_agreement::MultiViewAgreementPolicy::default()
+        };
         let multiview_verdict =
-            maelstrom_core::multiview_agreement::evaluate_multiview_agreement(&views, 2);
+            maelstrom_core::multiview_agreement::evaluate_multiview_agreement_with_policy(
+                &views,
+                &multiview_policy,
+            );
 
         // Reclaim loaned frame slot cleanly at tick end (zero allocation on next tick).
         if let Some(frame) = loaned_frame {
@@ -6375,6 +6431,7 @@ impl RustJobDeckHost {
                     "hysteresis_gates": r.hysteresis_gates,
                 })),
                 "closed_loop": closed_loop,
+                "timings_measured": timings_measured,
                 "anytime_budget": tick_budget,
                 "multiview_verdict": multiview_verdict,
                 "frame_pool": frame_pool_stats,
@@ -11230,5 +11287,94 @@ mod tests {
             still_stale_exec["receipt"]["outcome"]["kind"], "rejected_precondition",
             "{still_stale_exec}"
         );
+    }
+
+    #[test]
+    fn host_restart_advances_operation_ids_and_bounded_tick_measures_real_timings_and_honest_multiview(
+    ) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let games_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games");
+
+        // 1. First host process runs step-1 and tick-2 (with measured microsecond clock).
+        {
+            let us_clock = Arc::new(AtomicU64::new(1_000));
+            let clock_steps = Arc::clone(&us_clock);
+            let mut host = RustJobDeckHost::open(dir.path(), Some(games_dir.clone()), None, 10)
+                .expect("open 1")
+                .with_monotonic_clock_us(move || {
+                    // Advance monotonically on each read: baseline=120 us, closed_loop=240 us.
+                    clock_steps.fetch_add(120, Ordering::AcqRel)
+                });
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(
+                    &host.handle_command(r#"{"command":"adapter-select","slug":"w101"}"#, 11)
+                )
+                .unwrap()["ok"],
+                true
+            );
+            let step1: serde_json::Value =
+                serde_json::from_str(&host.handle_command(r#"{"command":"step"}"#, 12))
+                    .expect("step1");
+            assert_eq!(step1["ok"], true, "{step1}");
+            assert_eq!(step1["operation_id"], "step-1");
+
+            // Frame tick must NOT fabricate constant 500 us or self-agreeing `Confirmed` from 1 tick.
+            let frame = vec![42u8; 64 * 64 * 4];
+            let mut rois = std::collections::BTreeMap::new();
+            rois.insert(
+                "hud.hp_globe".to_string(),
+                crate::adapter_sensors::SensorRoiRect {
+                    x: 0,
+                    y: 0,
+                    width: 16,
+                    height: 16,
+                },
+            );
+            let tick2: serde_json::Value =
+                serde_json::from_str(&host.run_bounded_tick(&rois, Some((&frame, 64, 64)), 13))
+                    .expect("tick2");
+            assert_eq!(tick2["ok"], true, "{tick2}");
+            assert_eq!(tick2["operation_id"], "tick-2");
+            assert_eq!(tick2["timings_measured"], true);
+            assert_eq!(tick2["anytime_budget"]["elapsed_us"], 240);
+            assert_ne!(tick2["anytime_budget"]["elapsed_us"], 1_000);
+            assert!(
+                tick2["multiview_verdict"].get("Unknown").is_some(),
+                "single-tick frame must not falsely report Confirmed: {tick2}"
+            );
+        }
+
+        // 2. Restarted host on the same data_root resumes strictly past tick-2 (step-3, tick-4)
+        //    and leaves step-1's journal intact (3 entries: Queued, Running, Succeeded).
+        {
+            let mut host2 =
+                RustJobDeckHost::open(dir.path(), Some(games_dir), None, 20).expect("reopen");
+            let step3: serde_json::Value =
+                serde_json::from_str(&host2.handle_command(r#"{"command":"step"}"#, 21))
+                    .expect("step3");
+            assert_eq!(step3["ok"], true, "{step3}");
+            assert_eq!(step3["operation_id"], "step-3");
+
+            let tick4: serde_json::Value = serde_json::from_str(&host2.run_bounded_tick(
+                &std::collections::BTreeMap::new(),
+                None,
+                22,
+            ))
+            .expect("tick4");
+            assert_eq!(tick4["ok"], true, "{tick4}");
+            assert_eq!(tick4["operation_id"], "tick-4");
+            assert_eq!(tick4["timings_measured"], false);
+            assert_eq!(tick4["anytime_budget"]["elapsed_us"], 0);
+
+            let j1 = host2.scheduler.read_journal("step-1").expect("journal 1");
+            assert_eq!(
+                j1.len(),
+                3,
+                "step-1 journal must not be appended on restart"
+            );
+        }
     }
 }

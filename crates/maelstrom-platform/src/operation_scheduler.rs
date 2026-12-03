@@ -97,6 +97,34 @@ impl DurableOperationScheduler {
         &self.reconciled_interrupted
     }
 
+    /// Scans `<data_root>/operations/` for previously persisted host operation journals
+    /// (`step-<N>`, `tick-<N>`, `scan-<N>`) and returns the highest sequence number `N` (`0` if
+    /// none exist). Used on host startup so restarts never reuse or append to an earlier process's
+    /// operation journal (`E-015d`).
+    pub fn highest_prefixed_operation_seq(&self) -> u64 {
+        let ops_dir = self.data_root.join("operations");
+        let Ok(entries) = fs::read_dir(&ops_dir) else {
+            return 0;
+        };
+        let mut max_seq: u64 = 0;
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(s) = name.to_str() else {
+                continue;
+            };
+            let suffix = s
+                .strip_prefix("step-")
+                .or_else(|| s.strip_prefix("tick-"))
+                .or_else(|| s.strip_prefix("scan-"));
+            if let Some(num_str) = suffix {
+                if let Ok(n) = num_str.parse::<u64>() {
+                    max_seq = max_seq.max(n);
+                }
+            }
+        }
+        max_seq
+    }
+
     pub fn append_journal(
         &self,
         operation_id: &str,
@@ -140,6 +168,17 @@ impl DurableOperationScheduler {
     {
         if self.pending_count >= MAX_QUEUE_CAPACITY {
             return Err("scheduler queue capacity (32) exceeded".into());
+        }
+        // E-015d: refuse to append a fresh sequential run onto an existing operation journal.
+        let journal_path = self
+            .data_root
+            .join("operations")
+            .join(operation_id)
+            .join("journal.jsonl");
+        if journal_path.exists() {
+            return Err(format!(
+                "operation_id '{operation_id}' already has an existing journal; allocate a fresh ID"
+            ));
         }
         if let Some(env) = self.pacing_envelope {
             if env.must_cooldown(self.active_elapsed_ms) {
@@ -639,5 +678,36 @@ mod tests {
                 .expect("load resume"),
             2
         );
+    }
+
+    #[test]
+    fn scheduler_recovers_max_prefixed_seq_and_refuses_reusing_operation_id() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut sched = DurableOperationScheduler::open(dir.path(), 10).expect("open 1");
+            assert_eq!(sched.highest_prefixed_operation_seq(), 0);
+            assert_eq!(
+                sched
+                    .run_sequential("step-1", "deck.step", &cancel, 11, |_| Ok("ok".into()))
+                    .expect("step-1"),
+                OperationState::Succeeded
+            );
+            assert_eq!(
+                sched
+                    .run_sequential("tick-4", "host.tick", &cancel, 12, |_| Ok("ok".into()))
+                    .expect("tick-4"),
+                OperationState::Succeeded
+            );
+            // Reusing an existing operation ID must fail closed instead of appending onto it.
+            let dup = sched
+                .run_sequential("step-1", "deck.step", &cancel, 13, |_| Ok("dup".into()))
+                .expect_err("duplicate operation_id must be rejected");
+            assert!(dup.contains("already has an existing journal"), "{dup}");
+            assert_eq!(sched.read_journal("step-1").expect("read").len(), 3);
+        }
+
+        let reopened = DurableOperationScheduler::open(dir.path(), 20).expect("reopen");
+        assert_eq!(reopened.highest_prefixed_operation_seq(), 4);
     }
 }
