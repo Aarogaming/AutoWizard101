@@ -8341,6 +8341,16 @@
         "docs/coordination/drafts/PROP-W101-BUILD-REALIGN-01.md"
       ],
       "notes": "Proposal-only lane: prepare PROP-W101-BUILD-REALIGN-01 as a full-text draft and append the short entry to docs/coordination/PROPOSED_CHANGES.md as a shared coordination record. No implementation, dependency, build, live, capture, input, install or allowlist work."
+    },
+    {
+      "task_id": "CORE-W101-PATCH-RUST-COVERAGE-01",
+      "workstream_id": "CORE-DELIVERY",
+      "owner": "local-agent",
+      "state": "active",
+      "owned_paths": [
+        "docs/coordination/results/W101-PATCH-RUST-COVERAGE-AUDIT-01.md"
+      ],
+      "notes": "Read-only audit of remaining C#/Python in the W101 patch/build re-alignment slice against existing and proposed Rust replacements. No source edits, build, dependency, live session, capture, input, install or game action. Do not touch the other lane's staged hypothesis_ledger work."
     }
   ]
 }
