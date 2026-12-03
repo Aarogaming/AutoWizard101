@@ -4087,6 +4087,11 @@ impl RustJobDeckHost {
                 }
                 if let Some(rmap) = parsed.get("ratios").and_then(|v| v.as_object()) {
                     for (k, v) in rmap {
+                        // Under resident context the vitals come from the observed window only; a
+                        // caller value must not stand in for a reading that was lost.
+                        if use_resident_context && k.starts_with("vital.") {
+                            continue;
+                        }
                         if let Some(f) = v.as_f64() {
                             ctx.ratios.insert(k.clone(), f);
                         }
@@ -10373,6 +10378,21 @@ mod tests {
                 .unwrap_or("")
                 .contains("vital.mana_ratio"),
             "{eval_lost}"
+        );
+
+        // A caller-supplied ratio cannot replace the lost reading.
+        let mut claimed = queued_envelope.clone();
+        claimed["idempotency_key"] = serde_json::json!("corr-exec-mana-1:claimed");
+        let eval_claimed = call(serde_json::json!({
+            "command": "fn-request-eval",
+            "slug": "w101",
+            "use_resident_context": true,
+            "ratios": { "vital.mana_ratio": 0.80 },
+            "envelope": claimed,
+        }));
+        assert_eq!(
+            eval_claimed["receipt"]["outcome"]["kind"], "rejected_precondition",
+            "{eval_claimed}"
         );
 
         // 4. Restoring mana observation lets a freshly keyed proposal clear preconditions.
