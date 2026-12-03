@@ -18,12 +18,47 @@ impl Store {
             CREATE TABLE IF NOT EXISTS epochs(id INTEGER PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS waits(id TEXT PRIMARY KEY,scope TEXT NOT NULL,label TEXT NOT NULL,done_seq INTEGER REFERENCES frames(seq));").map_err(|e|e.to_string())?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let initialized:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='ingest_marks')",[],|r|r.get(0)).map_err(|e|e.to_string())?;
+        if !initialized {
+            tx.execute_batch("CREATE TABLE ingest_marks(target TEXT PRIMARY KEY, stamp BLOB NOT NULL, identity TEXT NOT NULL);").map_err(|e|e.to_string())?;
+            // Upgrade pre-checkpoint recorders once. Use the highest accepted timestamp,
+            // including when historical buggy hosts appended an older record after a restart.
+            let mut q=tx.prepare("SELECT json_extract(body,'$.context.observation_identity') FROM frames ORDER BY seq").map_err(|e|e.to_string())?;
+            let rows = q
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                let id = serde_json::from_str(&row.map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+                save_mark(&tx, &id)?;
+            }
+        }
         tx.execute("INSERT INTO epochs DEFAULT VALUES", [])
             .map_err(|e| e.to_string())?;
         let epoch = tx.last_insert_rowid();
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Self { conn, epoch })
     }
+    pub fn restore_marks(
+        &self,
+        store: &mut maelstrom_core::data_service::CategorizedDataStore,
+    ) -> Result<(), String> {
+        let mut q = self
+            .conn
+            .prepare("SELECT identity FROM ingest_marks ORDER BY stamp DESC, target")
+            .map_err(|e| e.to_string())?;
+        let rows = q
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            store.restore_ingest_watermark(
+                &serde_json::from_str(&row.map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?,
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn arm(&self, req: &Value) -> Result<Value, String> {
         let id = req["id"]
             .as_str()
@@ -79,9 +114,20 @@ impl Store {
                 .map_err(|e| e.to_string())?;
             }
         }
+        save_mark(&tx, i)?;
         tx.commit().map_err(|e| e.to_string())
     }
 }
+fn save_mark(tx: &rusqlite::Transaction<'_>, id: &Value) -> Result<(), String> {
+    let stamp = id["captured_ms"]
+        .as_u64()
+        .ok_or("missing capture timestamp")?
+        .to_be_bytes();
+    let target = json!([id["game_id"], id["target_pid"], id["target_hwnd"]]).to_string();
+    tx.execute("INSERT INTO ingest_marks VALUES(?1,?2,?3) ON CONFLICT(target) DO UPDATE SET stamp=excluded.stamp,identity=excluded.identity WHERE excluded.stamp>ingest_marks.stamp",params![target,stamp.as_slice(),id.to_string()]).map_err(|e|e.to_string())?;
+    Ok(())
+}
+
 fn scope(i: &Value) -> Result<String, String> {
     for key in ["game_id", "provider_id"] {
         if i[key].as_str().is_none_or(str::is_empty) {

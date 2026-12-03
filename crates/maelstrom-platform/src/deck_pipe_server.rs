@@ -373,6 +373,7 @@ pub fn serve_resident_named_pipe_loop(
 ) -> Result<(), String> {
     let db_path = host.data_root.join("resident-observations.sqlite");
     let mut store = resident_observations::Store::open(&db_path)?;
+    store.restore_marks(&mut host.data_server.categorized)?;
     let reader =
         rusqlite::Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| e.to_string())?;

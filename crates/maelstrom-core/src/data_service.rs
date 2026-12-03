@@ -777,6 +777,32 @@ impl CategorizedDataStore {
             next.fishing_pond_active = false;
         }
 
+        self.remember_watermark(target, identity);
+        Ok(self.publish_context(next))
+    }
+
+    /// Restore ordering metadata on resident startup without publishing old facts or revisions.
+    pub fn restore_ingest_watermark(
+        &mut self,
+        identity: &ObservationIdentity,
+    ) -> Result<(), String> {
+        identity.validate()?;
+        let target = (
+            identity.game_id.clone(),
+            identity.target_pid,
+            identity.target_hwnd,
+        );
+        if self
+            .ingest_watermarks
+            .get(&target)
+            .is_none_or(|(ms, _)| *ms < identity.captured_ms)
+        {
+            self.remember_watermark(target, identity);
+        }
+        Ok(())
+    }
+
+    fn remember_watermark(&mut self, target: IngestTarget, identity: &ObservationIdentity) {
         self.ingest_watermarks.insert(
             target,
             (identity.captured_ms, identity.observation_id.clone()),
@@ -791,8 +817,6 @@ impl CategorizedDataStore {
                 self.ingest_watermarks.remove(&key);
             }
         }
-
-        Ok(self.publish_context(next))
     }
 
     /// Publishes a synchronized [`crate::recording_env::NeutralRecordedObservation`] through
