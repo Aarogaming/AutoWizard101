@@ -586,8 +586,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             None
         };
         println!("deck_pipe_server: persistent host listening on {pipe}");
-        let serve_res = maelstrom_platform::deck_pipe_server::serve_named_pipe_loop(
-            &pipe, stop_file, &mut host,
+        let serve_res = maelstrom_platform::deck_pipe_server::serve_resident_named_pipe_loop(
+            &pipe, stop_file, &mut host, |worker| { std::thread::spawn(worker); },
         );
         let cleanup_act =
             maelstrom_platform::safe_input_actuator::FailSafeInputActuator::new_native(
