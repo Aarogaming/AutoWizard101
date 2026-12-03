@@ -88,6 +88,10 @@ OPTIONS:
                                Report-first Maelstrom Pack Cartridge (.mpck) inspector, verifier, compiler & .si v3 converter.
     --scorecard <REPORT_JSON> [--baseline <BASELINE_JSON>]
                                Evaluate a replay-scorecard-v1 JSON report in pure Rust (exit 0=Pass, 2=Hold/Regressed).
+    --build-diff --old <OLD_C> --new <NEW_C> --new-hash <HASH> --reviewed-hash <HASH> [--ledger-out <LEDGER_JSON>] [--out <REPORT_JSON>]
+                               Offline decompile structural diff and hypothesis ledger generator (exit 0=safe_to_review, 2=blocked).
+    --layout-candidate --layout <REVIEWED_JSON> --dump <WIZTYPE_JSON> --candidate-hash <HASH> [--apply-selection <SELECTION_JSON> --out-layout <OUT_JSON>] [--out <PROPOSAL_JSON>]
+                               Offline candidate layout patch generator & digest-bound ReviewSelection applier (exit 0=stable/applied, 2=needs_recheck).
     --help                     Print this help message.
 
 EXAMPLES:
@@ -587,7 +591,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         };
         println!("deck_pipe_server: persistent host listening on {pipe}");
         let serve_res = maelstrom_platform::deck_pipe_server::serve_resident_named_pipe_loop(
-            &pipe, stop_file, &mut host, |worker| { std::thread::spawn(worker); },
+            &pipe,
+            stop_file,
+            &mut host,
+            |worker| {
+                std::thread::spawn(worker);
+            },
         );
         let cleanup_act =
             maelstrom_platform::safe_input_actuator::FailSafeInputActuator::new_native(
@@ -1015,6 +1024,75 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         return Ok(());
+    }
+
+    if args.iter().any(|a| a == "--build-diff") {
+        let get_arg = |flag: &str| -> Option<String> {
+            args.iter()
+                .position(|a| a == flag)
+                .and_then(|i| args.get(i + 1))
+                .cloned()
+        };
+        let old_path = get_arg("--old").ok_or("Missing --old <OLD_C> for --build-diff")?;
+        let new_path = get_arg("--new").ok_or("Missing --new <NEW_C> for --build-diff")?;
+        let new_hash = get_arg("--new-hash").ok_or("Missing --new-hash <HASH> for --build-diff")?;
+        let reviewed_hash =
+            get_arg("--reviewed-hash").ok_or("Missing --reviewed-hash <HASH> for --build-diff")?;
+        let ledger_out = get_arg("--ledger-out");
+        let report_out = get_arg("--out");
+        let receipt = run_build_diff_command(
+            Path::new(&old_path),
+            Path::new(&new_path),
+            &new_hash,
+            &reviewed_hash,
+            ledger_out.as_deref().map(Path::new),
+            report_out.as_deref().map(Path::new),
+        )
+        .map_err(std::io::Error::other)?;
+        println!("{}", serde_json::to_string_pretty(&receipt)?);
+        if !receipt["ok"].as_bool().unwrap_or(false) {
+            std::process::exit(2);
+        }
+        return Ok(());
+    }
+
+    if args.iter().any(|a| a == "--layout-candidate") {
+        #[cfg(feature = "w101-builtin")]
+        {
+            let get_arg = |flag: &str| -> Option<String> {
+                args.iter()
+                    .position(|a| a == flag)
+                    .and_then(|i| args.get(i + 1))
+                    .cloned()
+            };
+            let layout_path = get_arg("--layout")
+                .ok_or("Missing --layout <REVIEWED_JSON> for --layout-candidate")?;
+            let dump_path =
+                get_arg("--dump").ok_or("Missing --dump <WIZTYPE_JSON> for --layout-candidate")?;
+            let candidate_hash = get_arg("--candidate-hash")
+                .ok_or("Missing --candidate-hash <HASH> for --layout-candidate")?;
+            let selection_path = get_arg("--apply-selection");
+            let out_layout_path = get_arg("--out-layout");
+            let proposal_out = get_arg("--out");
+            let (receipt, exit_code) = run_layout_candidate_command(
+                Path::new(&layout_path),
+                Path::new(&dump_path),
+                &candidate_hash,
+                selection_path.as_deref().map(Path::new),
+                out_layout_path.as_deref().map(Path::new),
+                proposal_out.as_deref().map(Path::new),
+            )
+            .map_err(std::io::Error::other)?;
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
+            if exit_code != 0 {
+                std::process::exit(exit_code);
+            }
+            return Ok(());
+        }
+        #[cfg(not(feature = "w101-builtin"))]
+        {
+            return Err("layout-candidate requires the w101-builtin feature".into());
+        }
     }
 
     if let Some(position) = args.iter().position(|a| a == "--snapshot-file") {
@@ -1605,6 +1683,195 @@ fn run_replay_recording_harness(
     Ok(receipt)
 }
 
+/// Offline CLI handler for `--build-diff`: loads old/new decompile exports with CRLF→LF
+/// normalization, generates an [`maelstrom_platform::build_diff::UpdateHashReport`], and
+/// optionally appends findings into a [`maelstrom_core::hypothesis_ledger::HypothesisLedger`]
+/// without ever writing any build allowlist or reading live process memory.
+fn run_build_diff_command(
+    old_path: &Path,
+    new_path: &Path,
+    new_hash: &str,
+    reviewed_hash: &str,
+    ledger_out: Option<&Path>,
+    report_out: Option<&Path>,
+) -> Result<serde_json::Value, String> {
+    use maelstrom_core::hypothesis_ledger::{DiffFindingInput, HypothesisLedger};
+    use maelstrom_platform::build_diff::{build_update_hash_report_from_files, diff_build_files};
+
+    if new_hash.trim().is_empty() || reviewed_hash.trim().is_empty() {
+        return Err("new_hash and reviewed_hash must not be empty".to_string());
+    }
+
+    let report = build_update_hash_report_from_files(
+        new_hash.trim(),
+        reviewed_hash.trim(),
+        old_path,
+        new_path,
+    )?;
+
+    let mut ledger_entries: Option<usize> = None;
+    let mut ledger_blockers: Option<usize> = None;
+    if let Some(ledger_path) = ledger_out {
+        let mut ledger = if ledger_path.is_file() {
+            let raw = std::fs::read_to_string(ledger_path)
+                .map_err(|e| format!("read ledger '{}': {e}", ledger_path.display()))?;
+            HypothesisLedger::from_json(&raw)
+                .map_err(|e| format!("parse ledger '{}': {e}", ledger_path.display()))?
+        } else {
+            HypothesisLedger::new()
+        };
+        let findings = diff_build_files(old_path, new_path)?;
+        let inputs: Vec<DiffFindingInput> =
+            findings.iter().map(|f| f.to_hypothesis_input()).collect();
+        let _ = ledger
+            .add_findings(new_hash.trim(), &inputs)
+            .map_err(|e| format!("update hypothesis ledger: {e}"))?;
+        if let Some(parent) = ledger_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("create dir '{}': {e}", parent.display()))?;
+            }
+        }
+        let encoded = ledger
+            .to_json()
+            .map_err(|e| format!("serialize hypothesis ledger: {e}"))?;
+        std::fs::write(ledger_path, encoded)
+            .map_err(|e| format!("write ledger '{}': {e}", ledger_path.display()))?;
+        ledger_entries = Some(ledger.len());
+        ledger_blockers = Some(ledger.promotion_blockers(new_hash.trim()).len());
+    }
+
+    let receipt = serde_json::json!({
+        "ok": report.safe_to_review,
+        "report": report,
+        "ledger_entries": ledger_entries,
+        "ledger_promotion_blockers": ledger_blockers,
+        "ledger_path": ledger_out.map(|p| p.display().to_string()),
+    });
+
+    if let Some(out_path) = report_out {
+        if let Some(parent) = out_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("create dir '{}': {e}", parent.display()))?;
+            }
+        }
+        std::fs::write(
+            out_path,
+            serde_json::to_string_pretty(&receipt).unwrap_or_else(|_| receipt.to_string()),
+        )
+        .map_err(|e| format!("write report '{}': {e}", out_path.display()))?;
+    }
+
+    Ok(receipt)
+}
+
+/// Offline CLI handler for `--layout-candidate`: generates a digest-bound candidate layout
+/// proposal from a reviewed layout JSON and an offline `wiztype` dump, explicitly consumes
+/// [`maelstrom_core::conformal_drift::CardRecheckVerdict`] into a structured card-trust action,
+/// and optionally applies a human-signed [`maelstrom_core::virtual_patch::ReviewSelection`] to
+/// a separate `--out-layout` path (never mutating the reviewed input file in place).
+#[cfg(feature = "w101-builtin")]
+fn run_layout_candidate_command(
+    layout_path: &Path,
+    dump_path: &Path,
+    candidate_hash: &str,
+    selection_path: Option<&Path>,
+    out_layout_path: Option<&Path>,
+    proposal_out: Option<&Path>,
+) -> Result<(serde_json::Value, i32), String> {
+    use maelstrom_core::conformal_drift::CardRecheckVerdict;
+    use maelstrom_core::virtual_patch::ReviewSelection;
+    use maelstrom_w101::layout_candidate::{apply_approved_layout_patch, propose_layout_candidate};
+
+    let reviewed_raw = std::fs::read_to_string(layout_path)
+        .map_err(|e| format!("read layout '{}': {e}", layout_path.display()))?;
+    let dump_raw = std::fs::read_to_string(dump_path)
+        .map_err(|e| format!("read wiztype dump '{}': {e}", dump_path.display()))?;
+    // `CandidatePatchSet` enforces a relative workspace path (rejecting rooted OS paths).
+    let file_name = layout_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| {
+            !s.is_empty() && !s.contains('/') && !s.contains('\\') && *s != "." && *s != ".."
+        })
+        .ok_or_else(|| format!("invalid layout file name '{}'", layout_path.display()))?;
+    let layout_path_str = format!("games/w101/{file_name}");
+
+    let proposal =
+        propose_layout_candidate(&layout_path_str, candidate_hash, &reviewed_raw, &dump_raw)?;
+
+    // Explicitly consume CardRecheckVerdict so callers and pipelines cannot ignore drift.
+    let (card_trust_action, requires_card_recheck) = match proposal.recheck_verdict {
+        CardRecheckVerdict::Stable => ("keep_verified", false),
+        CardRecheckVerdict::WarnDrift => ("warn_drift_require_review", true),
+        CardRecheckVerdict::DowngradeToNeedsRecheck => ("downgrade_cards_to_needs_recheck", true),
+    };
+
+    let mut applied = false;
+    let mut written_layout_path: Option<String> = None;
+    if let Some(sel_path) = selection_path {
+        let out_path = out_layout_path.ok_or_else(|| {
+            "--out-layout <OUT_JSON> is required when --apply-selection is provided".to_string()
+        })?;
+        if out_path == layout_path {
+            return Err(
+                "--out-layout must differ from --layout; never overwrite the reviewed layout in place"
+                    .to_string(),
+            );
+        }
+        let sel_raw = std::fs::read_to_string(sel_path)
+            .map_err(|e| format!("read selection '{}': {e}", sel_path.display()))?;
+        let selection: ReviewSelection = serde_json::from_str(&sel_raw)
+            .map_err(|e| format!("parse ReviewSelection '{}': {e}", sel_path.display()))?;
+        let updated_opt = apply_approved_layout_patch(&proposal, &reviewed_raw, &selection)
+            .map_err(|e| format!("apply_approved_layout_patch refused: {e:?}"))?;
+        if let Some(updated) = updated_opt {
+            if let Some(parent) = out_path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| format!("create dir '{}': {e}", parent.display()))?;
+                }
+            }
+            std::fs::write(out_path, updated)
+                .map_err(|e| format!("write updated layout '{}': {e}", out_path.display()))?;
+            applied = true;
+            written_layout_path = Some(out_path.display().to_string());
+        }
+    }
+
+    let exit_code = if !requires_card_recheck || applied {
+        0
+    } else {
+        2
+    };
+    let receipt = serde_json::json!({
+        "ok": exit_code == 0,
+        "recheck_verdict": proposal.recheck_verdict,
+        "card_trust_action": card_trust_action,
+        "requires_card_recheck": requires_card_recheck,
+        "applied": applied,
+        "written_layout_path": written_layout_path,
+        "proposal": proposal,
+    });
+
+    if let Some(p_path) = proposal_out {
+        if let Some(parent) = p_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("create dir '{}': {e}", parent.display()))?;
+            }
+        }
+        std::fs::write(
+            p_path,
+            serde_json::to_string_pretty(&receipt).unwrap_or_else(|_| receipt.to_string()),
+        )
+        .map_err(|e| format!("write proposal '{}': {e}", p_path.display()))?;
+    }
+
+    Ok((receipt, exit_code))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1793,6 +2060,168 @@ mod tests {
         assert!(escaped["error"]
             .as_str()
             .is_some_and(|e| e.contains("unsafe asset relative_path")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_build_diff_command_generates_report_and_hypothesis_ledger() {
+        let dir = std::env::temp_dir().join(format!(
+            "maelstrom_runner_build_diff_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+
+        let old_c = dir.join("old.c");
+        let new_c = dir.join("new.c");
+        let ledger_path = dir.join("ledger.json");
+        let report_path = dir.join("report.json");
+        std::fs::write(
+            &old_c,
+            "// --- Duel::Tick @ 140010000\r\nint x = *(int*)(a + 0x48);\r\n// --- Combat::Cast @ 140020000\r\nreturn 1;\r\n",
+        )
+        .expect("old");
+        std::fs::write(
+            &new_c,
+            "// --- Duel::Tick @ 140090000\r\nint x = *(int*)(a + 0x50);\r\n// --- Combat::Cast @ 140095000\r\nreturn 1;\r\n",
+        )
+        .expect("new");
+
+        let receipt = run_build_diff_command(
+            &old_c,
+            &new_c,
+            "newbuild1234",
+            "oldbuild5678",
+            Some(&ledger_path),
+            Some(&report_path),
+        )
+        .expect("build diff command");
+        assert_eq!(receipt["ok"], true, "{receipt}");
+        assert_eq!(receipt["ledger_entries"], 1);
+        assert_eq!(receipt["ledger_promotion_blockers"], 1);
+        assert!(ledger_path.is_file());
+        assert!(report_path.is_file());
+
+        // Fail-closed on empty decompile files.
+        let empty_c = dir.join("empty.c");
+        std::fs::write(&empty_c, "").expect("empty");
+        let empty_receipt = run_build_diff_command(
+            &empty_c,
+            &empty_c,
+            "newbuild1234",
+            "oldbuild5678",
+            None,
+            None,
+        )
+        .expect("empty diff");
+        assert_eq!(empty_receipt["ok"], false, "{empty_receipt}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "w101-builtin")]
+    #[test]
+    fn test_layout_candidate_command_consumes_recheck_verdict_and_gates_apply() {
+        use maelstrom_core::virtual_patch::{ReviewDecision, ReviewDisposition, ReviewSelection};
+        use maelstrom_w101::layout_candidate::{
+            render_canonical_layout_json, ReviewedFieldOffset, ReviewedLayoutDocument,
+        };
+        use std::collections::BTreeMap;
+
+        let dir = std::env::temp_dir().join(format!(
+            "maelstrom_runner_layout_cand_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+
+        let mut fields = BTreeMap::new();
+        fields.insert(
+            "Duel::round_number".to_string(),
+            ReviewedFieldOffset {
+                offset: 0x48,
+                size: Some(4),
+                type_name: Some("int".to_string()),
+            },
+        );
+        let reviewed_doc = ReviewedLayoutDocument {
+            build_hash: "12fe6958".to_string(),
+            fields,
+        };
+        let layout_path = dir.join("reviewed_layout.json");
+        std::fs::write(&layout_path, render_canonical_layout_json(&reviewed_doc))
+            .expect("write layout");
+
+        let dump_path = dir.join("wiztype_dump.json");
+        std::fs::write(
+            &dump_path,
+            r#"{"classes":{"Duel":{"properties":{"round_number":{"offset":80,"type":"int"}}}}}"#,
+        )
+        .expect("write dump");
+
+        // 1. Without selection: emits DowngradeToNeedsRecheck and non-zero exit code 2.
+        let (receipt, code) =
+            run_layout_candidate_command(&layout_path, &dump_path, "aabbccdd", None, None, None)
+                .expect("proposal");
+        assert_eq!(code, 2);
+        assert_eq!(
+            receipt["card_trust_action"],
+            "downgrade_cards_to_needs_recheck"
+        );
+        assert_eq!(receipt["requires_card_recheck"], true);
+        assert_eq!(receipt["applied"], false);
+
+        // 2. With full approval selection (both field hunk and build_hash hunk): applies to separate output.
+        let patch_set_val = &receipt["proposal"]["patch_set"];
+        let hunks = patch_set_val["hunks"].as_array().expect("hunks");
+        assert_eq!(hunks.len(), 2);
+        let mut selection = ReviewSelection::new();
+        for (idx, h) in hunks.iter().enumerate() {
+            selection.record(ReviewDecision {
+                patch_index: idx,
+                expected_hunk_digest: h["hunk_digest"].as_str().expect("digest").to_string(),
+                disposition: ReviewDisposition::Approved,
+                reviewer_note: Some("offline test approval".to_string()),
+            });
+        }
+        let sel_path = dir.join("selection.json");
+        std::fs::write(
+            &sel_path,
+            serde_json::to_string_pretty(&selection).expect("sel json"),
+        )
+        .expect("write selection");
+
+        // Refuses in-place overwrite of reviewed layout.
+        assert!(run_layout_candidate_command(
+            &layout_path,
+            &dump_path,
+            "aabbccdd",
+            Some(&sel_path),
+            Some(&layout_path),
+            None,
+        )
+        .is_err());
+
+        // Succeeds writing to a distinct output file.
+        let out_layout = dir.join("candidate_layout.json");
+        let (applied_receipt, applied_code) = run_layout_candidate_command(
+            &layout_path,
+            &dump_path,
+            "aabbccdd",
+            Some(&sel_path),
+            Some(&out_layout),
+            None,
+        )
+        .expect("applied");
+        assert_eq!(applied_code, 0);
+        assert_eq!(applied_receipt["applied"], true);
+        let updated_raw = std::fs::read_to_string(&out_layout).expect("read updated");
+        let parsed_updated =
+            maelstrom_w101::layout_candidate::parse_reviewed_layout_json(&updated_raw)
+                .expect("parse updated layout");
+        assert_eq!(parsed_updated.build_hash, "aabbccdd");
+        assert_eq!(parsed_updated.fields["Duel::round_number"].offset, 80);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
