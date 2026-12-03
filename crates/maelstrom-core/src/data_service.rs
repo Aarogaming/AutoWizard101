@@ -691,6 +691,11 @@ const MAX_INGEST_TARGETS: usize = 64;
 /// Upper bound on per-`(target, provider_id)` context slots kept for non-clobbering merges.
 const MAX_PROVIDER_SLOTS: usize = 64;
 
+/// A provider slot older than the incoming observation by more than this no longer contributes,
+/// so a provider that stops publishing cannot keep its last zone or pose looking current.
+/// Two seconds matches the job deck's fact freshness window (`freshnessSeconds`).
+const MAX_PROVIDER_SLOT_AGE_MS: u64 = 2_000;
+
 /// A target session is one game client: `(game_id, target_pid, target_hwnd)`. A restarted client
 /// has a new process or window, so it starts a fresh ordering.
 type IngestTarget = (String, Option<u32>, Option<u64>);
@@ -766,6 +771,8 @@ impl CategorizedDataStore {
                 ));
             }
         }
+        // A whole-context snapshot replaces what the target's providers had contributed.
+        self.provider_slots.retain(|(t, _), _| t != &target);
         let mut next = self.context.clone();
         // A live observation must not keep an earlier recording's label or payload.
         next.replay_namespace = None;
@@ -913,6 +920,14 @@ impl CategorizedDataStore {
         } else {
             self.provider_slots.remove(&slot_key);
         }
+
+        self.provider_slots.retain(|(t, _), slot| {
+            t != &target
+                || identity
+                    .captured_ms
+                    .saturating_sub(slot.identity.captured_ms)
+                    <= MAX_PROVIDER_SLOT_AGE_MS
+        });
 
         // Merge all active providers for `target` in chronological order (newest wins per field).
         let mut active: Vec<&AdapterInternalSnapshot> = self
@@ -1338,6 +1353,48 @@ mod tests {
             .build_subscriber_readback("qual-sub-1")
             .expect_err("snapshot without observation_identity must fail closed");
         assert!(err.contains("observation_identity"));
+    }
+
+    #[test]
+    fn provider_slots_neither_outlive_a_full_snapshot_nor_stay_current_forever() {
+        let observed = |id: &str, provider: &str, present: bool, ms: u64| {
+            let mut snap = AdapterInternalSnapshot::absent_provider(
+                id,
+                "wizard101",
+                provider,
+                Some(1),
+                Some(2),
+                ms,
+            );
+            snap.identity.provider_present = present;
+            snap
+        };
+        let pose = |id: &str, ms: u64| {
+            let mut snap = observed(id, "memory", true, ms);
+            snap.zone = Some("WizardCity/WC_Hub".to_string());
+            snap
+        };
+
+        let mut store = CategorizedDataStore::new();
+        store.ingest_provider_patch(&pose("a", 1000)).expect("pose");
+        store
+            .ingest_adapter_snapshot(&observed("b", "memory", false, 1100))
+            .expect("full absent snapshot");
+        store
+            .ingest_provider_patch(&observed("c", "ocr", true, 1200))
+            .expect("ocr");
+        assert_eq!(store.context().zone, "Unknown");
+
+        store.ingest_provider_patch(&pose("d", 2000)).expect("pose");
+        let edge = 2000 + MAX_PROVIDER_SLOT_AGE_MS;
+        store
+            .ingest_provider_patch(&observed("e", "ocr", true, edge))
+            .expect("ocr at the age limit");
+        assert_eq!(store.context().zone, "WizardCity/WC_Hub");
+        store
+            .ingest_provider_patch(&observed("f", "ocr", true, edge + 1))
+            .expect("ocr past the age limit");
+        assert_eq!(store.context().zone, "Unknown");
     }
 
     #[test]
