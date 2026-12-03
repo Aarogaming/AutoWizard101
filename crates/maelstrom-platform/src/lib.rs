@@ -9,6 +9,7 @@
 
 pub mod adapter_sensors;
 pub mod audit_chain;
+pub mod build_diff;
 pub mod calibration;
 pub mod cli_dispatcher;
 #[cfg(feature = "w101-builtin")]
