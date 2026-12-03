@@ -132,6 +132,7 @@ pub struct IdeState {
     pub discovered_workspaces: Vec<String>,
     pub target_exe_query: String,
     pub host_live_status: Option<maelstrom_platform::deck_pipe_server::HostStatusSummary>,
+    pub host_ll_hook_status: Option<maelstrom_platform::deck_pipe_server::LlHookStatusSummary>,
     pub multi_radix_preview: Box<maelstrom_core::multi_radix_frame::MultiRadixStateFrame>,
 }
 
@@ -235,6 +236,7 @@ impl Default for IdeState {
             ),
             target_exe_query: "WizardGraphicalClient.exe".to_string(),
             host_live_status: None,
+            host_ll_hook_status: None,
             multi_radix_preview: Box::new(
                 maelstrom_core::multi_radix_frame::MultiRadixStateFrame::new(),
             ),
@@ -329,7 +331,69 @@ impl IdeState {
             self.studio_shell.active_workspace = Some(ws.clone());
         }
         self.host_live_status = Some(summary.clone());
+        if let Err(err) = self.refresh_ll_hook_status_from_pipe() {
+            self.host_ll_hook_status = None;
+            self.client_state_log
+                .push(format!("[HostPipe] ll-hook-status unavailable: {err}"));
+        }
         Ok(summary)
+    }
+
+    /// Queries `RustJobDeckHost` `"ll-hook-status"` over `studio_shell.pipe_name` and updates
+    /// `host_ll_hook_status` fail-closed (clearing to `None` on transport or schema error).
+    pub fn refresh_ll_hook_status_from_pipe(
+        &mut self,
+    ) -> Result<maelstrom_platform::deck_pipe_server::LlHookStatusSummary, String> {
+        if self.studio_shell.pipe_name.trim().is_empty() {
+            self.host_ll_hook_status = None;
+            return Err("host pipe unbound".to_string());
+        }
+        let raw = studio_shell::StudioShellState::send_pipe_command(
+            &self.studio_shell.pipe_name,
+            r#"{"command":"ll-hook-status"}"#,
+        )?;
+        match maelstrom_platform::deck_pipe_server::parse_ll_hook_status_response(&raw) {
+            Ok(status) => {
+                self.host_ll_hook_status = Some(status);
+                Ok(status)
+            }
+            Err(err) => {
+                self.host_ll_hook_status = None;
+                Err(err)
+            }
+        }
+    }
+
+    /// Explicit operator action (owner decision 2026-12-02) sending `"ll-hook-reset"` to clear
+    /// the Escape hard-stop and human-takeover latches on `RustJobDeckHost`, then verifying the
+    /// post-condition via `"ll-hook-status"`. Fails closed when unbound or while `stopped` is set.
+    pub fn reset_ll_hook_latches_from_pipe(
+        &mut self,
+    ) -> Result<maelstrom_platform::deck_pipe_server::LlHookStatusSummary, String> {
+        if self.studio_shell.pipe_name.trim().is_empty() {
+            return Err("host pipe unbound".to_string());
+        }
+        let raw = studio_shell::StudioShellState::send_pipe_command(
+            &self.studio_shell.pipe_name,
+            r#"{"command":"ll-hook-reset"}"#,
+        )?;
+        self.studio_shell.last_pipe_response = Some(raw.clone());
+        if let Err(err) = maelstrom_platform::deck_pipe_server::parse_ll_hook_reset_response(&raw) {
+            self.client_state_log
+                .push(format!("[Safety] ll-hook-reset refused: {err}"));
+            return Err(err);
+        }
+        let verified = self.refresh_ll_hook_status_from_pipe()?;
+        if verified.hard_stop || verified.human_takeover {
+            let err = "ll-hook-reset post-condition failed: latch still set".to_string();
+            self.client_state_log.push(format!("[Safety] {err}"));
+            return Err(err);
+        }
+        self.client_state_log.push(
+            "[Safety] Operator cleared Escape hard-stop / human-takeover latches on RustJobDeckHost"
+                .to_string(),
+        );
+        Ok(verified)
     }
 
     /// Selects a workspace locally and, when `studio_shell.pipe_name` is bound, synchronizes
@@ -386,8 +450,9 @@ impl IdeState {
     pub fn trigger_panic_stop_f12(&mut self) {
         self.is_running = false;
         if self.studio_shell.pipe_name.trim().is_empty() {
-            self.client_state_log
-                .push("[Safety] F12 Boss-Key latched locally (no host pipe configured)".to_string());
+            self.client_state_log.push(
+                "[Safety] F12 Boss-Key latched locally (no host pipe configured)".to_string(),
+            );
             return;
         }
         match studio_shell::StudioShellState::send_pipe_command(
@@ -840,7 +905,40 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                     if ui.button("PANIC STOP / RELEASE LEASE (F12)").clicked() {
                         self.state.trigger_panic_stop_f12();
                     }
+                    let can_reset_ll = !self.state.studio_shell.pipe_name.trim().is_empty()
+                        && !self
+                            .state
+                            .host_live_status
+                            .as_ref()
+                            .is_some_and(|st| st.stopped);
+                    if ui
+                        .add_enabled(
+                            can_reset_ll,
+                            egui::Button::new("Clear Hard-Stop / Takeover Latch"),
+                        )
+                        .clicked()
+                    {
+                        let _ = self.state.reset_ll_hook_latches_from_pipe();
+                    }
                 });
+                if let Some(ll) = self.state.host_ll_hook_status {
+                    let ll_color = if ll.hard_stop {
+                        Color32::RED
+                    } else if ll.human_takeover {
+                        Color32::YELLOW
+                    } else {
+                        Color32::GREEN
+                    };
+                    ui.colored_label(
+                        ll_color,
+                        format!(
+                            "LL-Hook Latches: hard_stop={} | human_takeover={}",
+                            ll.hard_stop, ll.human_takeover
+                        ),
+                    );
+                } else {
+                    ui.colored_label(Color32::GRAY, "LL-Hook Latches: unknown / not synced");
+                }
                 if let Some(ref live) = self.state.host_live_status {
                     let badge_color = if live.stopped {
                         Color32::RED
@@ -885,11 +983,10 @@ impl<'a> Behavior<IdePane> for IdeBehavior<'a> {
                         writer.begin_tick(next_tick);
                         writer.write_ro_cell(0, 0, lease_bit);
                     }
-                    let haar =
-                        maelstrom_core::multi_radix_frame::compute_haar_wavelet_energy_64x64(
-                            self.state.multi_radix_preview.ro_cells(),
-                            64,
-                        );
+                    let haar = maelstrom_core::multi_radix_frame::compute_haar_wavelet_energy_64x64(
+                        self.state.multi_radix_preview.ro_cells(),
+                        64,
+                    );
                     ui.label(format!(
                         "Tick={} | DirtyRO={} | RwMask=0x{:X} | HaarPeakTile={}",
                         self.state.multi_radix_preview.tick_seq(),
@@ -1277,11 +1374,13 @@ mod tests {
 
         // Run the persistent named-pipe server loop on an 8 MiB stack thread until F12 stops it.
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let (hook_tx, hook_rx) = std::sync::mpsc::sync_channel(1);
         let handle = thread::Builder::new()
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
                 let mut host =
                     RustJobDeckHost::open(&server_dir, Some(server_games), None, 50).expect("open");
+                let _ = hook_tx.send(host.ll_hook_state());
                 let _ = ready_tx.send(());
                 maelstrom_platform::deck_pipe_server::serve_named_pipe_loop(
                     &server_pipe,
@@ -1293,6 +1392,9 @@ mod tests {
             })
             .expect("spawn server");
         let _ = ready_rx.recv_timeout(std::time::Duration::from_secs(5));
+        let ll_state = hook_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("ll_hook_state");
 
         let mut app = MaelstromIdeApp::new();
         app.state.refresh_workspaces(&games_dir);
@@ -1317,10 +1419,41 @@ mod tests {
         assert_eq!(st.selected_workspace.as_deref(), Some("minecraft"));
         assert!(!st.stopped);
 
+        // Simulate Escape hard-stop + human takeover on host -> Studio observes both latches,
+        // then explicit operator ll-hook-reset clears and verifies them.
+        use std::sync::atomic::Ordering;
+        ll_state.hard_stop.store(true, Ordering::Release);
+        ll_state.human_takeover.store(true, Ordering::Release);
+        let latched = app
+            .state
+            .refresh_ll_hook_status_from_pipe()
+            .expect("ll-hook-status");
+        assert!(latched.hard_stop);
+        assert!(latched.human_takeover);
+
+        let cleared = app
+            .state
+            .reset_ll_hook_latches_from_pipe()
+            .expect("explicit ll-hook-reset clears latches");
+        assert!(!cleared.hard_stop);
+        assert!(!cleared.human_takeover);
+        assert!(!ll_state.hard_stop.load(Ordering::Acquire));
+        assert!(!ll_state.human_takeover.load(Ordering::Acquire));
+
         app.state.trigger_panic_stop_f12();
         assert!(app.state.host_live_status.as_ref().unwrap().stopped);
 
         handle.join().unwrap();
+
+        // Fail-closed parser checks for stopped-latch-active and malformed responses.
+        let refused = maelstrom_platform::deck_pipe_server::parse_ll_hook_reset_response(
+            r#"{"ok":false,"error":"stopped-latch-active"}"#,
+        );
+        assert_eq!(refused, Err("stopped-latch-active".to_string()));
+        assert!(
+            maelstrom_platform::deck_pipe_server::parse_ll_hook_status_response(r#"{"ok":true}"#)
+                .is_err()
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

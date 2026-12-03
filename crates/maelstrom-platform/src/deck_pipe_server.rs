@@ -6445,6 +6445,57 @@ pub fn parse_host_status_response(raw_json: &str) -> Option<HostStatusSummary> {
     })
 }
 
+/// Parsed typed summary of a `RustJobDeckHost` `"ll-hook-status"` JSON response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LlHookStatusSummary {
+    pub human_takeover: bool,
+    pub hard_stop: bool,
+    pub exempt_tag: u64,
+}
+
+/// Parses a `RustJobDeckHost` `"ll-hook-status"` JSON response fail-closed: requires `ok == true`
+/// and explicit boolean `human_takeover` and `hard_stop` fields (never defaulting missing latches
+/// to `false`).
+pub fn parse_ll_hook_status_response(raw_json: &str) -> Result<LlHookStatusSummary, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(raw_json).map_err(|e| format!("invalid ll-hook-status json: {e}"))?;
+    let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
+    if !ok {
+        let err = v.get("error").and_then(|s| s.as_str()).unwrap_or(raw_json);
+        return Err(err.to_string());
+    }
+    let human_takeover = v
+        .get("human_takeover")
+        .and_then(|b| b.as_bool())
+        .ok_or_else(|| "ll-hook-status missing boolean human_takeover".to_string())?;
+    let hard_stop = v
+        .get("hard_stop")
+        .and_then(|b| b.as_bool())
+        .ok_or_else(|| "ll-hook-status missing boolean hard_stop".to_string())?;
+    let exempt_tag = v.get("exempt_tag").and_then(|n| n.as_u64()).unwrap_or(0);
+    Ok(LlHookStatusSummary {
+        human_takeover,
+        hard_stop,
+        exempt_tag,
+    })
+}
+
+/// Parses a `RustJobDeckHost` `"ll-hook-reset"` JSON response fail-closed: requires `ok == true`
+/// and `reset == true`, surfacing host errors (such as `"stopped-latch-active"`) verbatim.
+pub fn parse_ll_hook_reset_response(raw_json: &str) -> Result<(), String> {
+    let v: serde_json::Value =
+        serde_json::from_str(raw_json).map_err(|e| format!("invalid ll-hook-reset json: {e}"))?;
+    let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
+    if !ok {
+        let err = v.get("error").and_then(|s| s.as_str()).unwrap_or(raw_json);
+        return Err(err.to_string());
+    }
+    if v.get("reset").and_then(|b| b.as_bool()) != Some(true) {
+        return Err("ll-hook-reset response missing reset=true confirmation".to_string());
+    }
+    Ok(())
+}
+
 /// Extracts workspace slugs from a `RustJobDeckHost` `"workspaces"` JSON response.
 pub fn parse_host_workspaces_response(raw_json: &str) -> Vec<String> {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(raw_json) else {
