@@ -48,6 +48,7 @@ pub fn tool_privilege(tool_name: &str) -> McpToolPrivilege {
         | "mpck_convert_si"
         | "mpck_invoke_wasm"
         | "replay_purge_expired"
+        | "index_recorded_encounter"
         | "plan_garden_circle"
         | "plan_daily_circuit"
         | "evaluate_combat_turn"
@@ -400,6 +401,34 @@ pub struct MpckInvokeWasmArgs {
 pub struct EvaluateTargetTrackingArgs {
     pub samples_json: String,
     pub target_class_id: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InspectRecordedEncounterArgs {
+    pub manifest_path: String,
+    pub recording_dir: String,
+    #[serde(default)]
+    pub decision_time_ms: Option<u64>,
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct IndexRecordedEncounterArgs {
+    pub manifest_path: String,
+    pub recording_dir: String,
+    #[serde(default)]
+    pub pinned_golden: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct QueryRecordedEncountersArgs {
+    #[serde(default)]
+    pub game_id: Option<String>,
+    #[serde(default)]
+    pub build_id: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -764,7 +793,8 @@ impl MaelstromMcpServer {
             } else {
                 maelstrom_w101::minigame_domain::PetGameGoal::PromenadeWinOnly
             };
-            let dec = maelstrom_w101::minigame_domain::evaluate_dance_game_exit(args.rounds_won, goal);
+            let dec =
+                maelstrom_w101::minigame_domain::evaluate_dance_game_exit(args.rounds_won, goal);
             serde_json::json!({ "ok": true, "decision": format!("{dec:?}") }).to_string()
         }
         #[cfg(not(feature = "w101-builtin"))]
@@ -906,7 +936,9 @@ impl MaelstromMcpServer {
                 let mut mock = maelstrom_w101::memory_decoders::SparseMockMemory::default();
                 mock.write_bytes(args.base_addr.unwrap_or(args.addr), bytes);
                 match maelstrom_w101::memory_decoders::decode_client_zone(&mut mock, args.addr) {
-                    Ok(z) => serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string(),
+                    Ok(z) => {
+                        serde_json::json!({ "ok": true, "zone_name": z.zone_name }).to_string()
+                    }
                     Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
                 }
             } else {
@@ -1292,6 +1324,49 @@ impl MaelstromMcpServer {
         )
     }
 
+    #[tool(
+        description = "Verify disk SHA-256 hashes of a PROP-RECORDING-ENV-01 manifest and inspect one causal virtual-time observation under a single-provider or fused ablation mode (Observe)"
+    )]
+    async fn inspect_recorded_encounter(
+        &self,
+        Parameters(args): Parameters<InspectRecordedEncounterArgs>,
+    ) -> String {
+        self.inspect_recorded_encounter_sync(
+            &args.manifest_path,
+            &args.recording_dir,
+            args.decision_time_ms,
+            args.mode.as_deref().unwrap_or("fused_all"),
+        )
+    }
+
+    #[tool(
+        description = "Verify and index a hash-pinned PROP-RECORDING-ENV-01 manifest into the SQLite WAL replay index (Propose)"
+    )]
+    async fn index_recorded_encounter(
+        &self,
+        Parameters(args): Parameters<IndexRecordedEncounterArgs>,
+    ) -> String {
+        self.index_recorded_encounter_sync(
+            &args.manifest_path,
+            &args.recording_dir,
+            args.pinned_golden.unwrap_or(false),
+        )
+    }
+
+    #[tool(
+        description = "Query indexed PROP-RECORDING-ENV-01 recorded encounters from the SQLite WAL replay index (Observe)"
+    )]
+    async fn query_recorded_encounters(
+        &self,
+        Parameters(args): Parameters<QueryRecordedEncountersArgs>,
+    ) -> String {
+        self.query_recorded_encounters_sync(
+            args.game_id.as_deref(),
+            args.build_id.as_deref(),
+            args.limit.unwrap_or(50),
+        )
+    }
+
     #[tool(description = "Return Maelstrom native MCP host status and lane capabilities")]
     async fn system_introspect(&self) -> String {
         let catalog = self.tool_privilege_catalog();
@@ -1514,6 +1589,162 @@ impl MaelstromMcpServer {
             })
             .to_string(),
             Err(e) => serde_json::json!({ "error": e }).to_string(),
+        }
+    }
+
+    fn load_verified_recording_provider(
+        manifest_path: &str,
+        recording_dir: &str,
+    ) -> Result<
+        (
+            maelstrom_core::recording_env::RecordedEncounterProvider,
+            String,
+        ),
+        String,
+    > {
+        use maelstrom_core::recording_env::{RecordedEncounterProvider, RecordingManifest};
+        use std::collections::BTreeMap;
+        use std::path::{Component, Path};
+
+        let raw_bytes =
+            std::fs::read(manifest_path).map_err(|e| format!("read '{manifest_path}': {e}"))?;
+        let manifest_sha256 = maelstrom_core::virtual_patch::sha256_hex(&raw_bytes);
+        let manifest: RecordingManifest = serde_json::from_slice(&raw_bytes)
+            .map_err(|e| format!("parse '{manifest_path}': {e}"))?;
+        let dir = Path::new(recording_dir);
+        let mut verified_hashes = BTreeMap::new();
+        for asset in &manifest.assets {
+            let rel = Path::new(&asset.relative_path);
+            if rel.is_absolute()
+                || rel
+                    .components()
+                    .any(|c| matches!(c, Component::ParentDir | Component::Prefix(_)))
+            {
+                return Err(format!(
+                    "asset '{}' has unsafe relative_path '{}'",
+                    asset.asset_id, asset.relative_path
+                ));
+            }
+            let full = dir.join(rel);
+            let bytes = std::fs::read(&full)
+                .map_err(|e| format!("read asset '{}': {e}", asset.asset_id))?;
+            verified_hashes.insert(
+                asset.asset_id.clone(),
+                maelstrom_core::virtual_patch::sha256_hex(&bytes),
+            );
+        }
+        let provider = RecordedEncounterProvider::import(manifest, &verified_hashes)
+            .map_err(|e| format!("import recording manifest: {e:?}"))?;
+        Ok((provider, manifest_sha256))
+    }
+
+    pub fn inspect_recorded_encounter_sync(
+        &self,
+        manifest_path: &str,
+        recording_dir: &str,
+        decision_time_ms: Option<u64>,
+        mode_str: &str,
+    ) -> String {
+        use maelstrom_core::recording_env::ReplayProviderMode;
+
+        let mode = match mode_str {
+            "pixels_only" => ReplayProviderMode::PixelsOnly,
+            "ui_tree_only" => ReplayProviderMode::UiTreeOnly,
+            "telemetry_only" => ReplayProviderMode::TelemetryOnly,
+            "fused_all" => ReplayProviderMode::FusedAll,
+            other => {
+                return serde_json::json!({
+                    "ok": false,
+                    "error": format!("unsupported replay mode '{other}'")
+                })
+                .to_string();
+            }
+        };
+        match Self::load_verified_recording_provider(manifest_path, recording_dir) {
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            Ok((provider, manifest_sha256)) => {
+                let t = decision_time_ms.unwrap_or_else(|| provider.virtual_time_ms());
+                match provider.observe_up_to(t, mode) {
+                    Ok(obs) => serde_json::json!({
+                        "ok": true,
+                        "replay_namespace": provider.namespace().as_str(),
+                        "physical_dispatch_allowed": false,
+                        "manifest_sha256": manifest_sha256,
+                        "frame_count": provider.manifest().frames.len(),
+                        "decision_time_ms": t,
+                        "observation": obs,
+                    })
+                    .to_string(),
+                    Err(e) => {
+                        serde_json::json!({ "ok": false, "error": format!("{e:?}") }).to_string()
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn index_recorded_encounter_sync(
+        &self,
+        manifest_path: &str,
+        recording_dir: &str,
+        pinned_golden: bool,
+    ) -> String {
+        if let Err(denied) = self.authorize_tool("index_recorded_encounter") {
+            return denied;
+        }
+        let Some(db_path) = &self.replay_db_path else {
+            return serde_json::json!({ "ok": false, "error": "replay_db_path not configured" })
+                .to_string();
+        };
+        let (provider, manifest_sha256) =
+            match Self::load_verified_recording_provider(manifest_path, recording_dir) {
+                Ok(pair) => pair,
+                Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+            };
+        let store = match ReplayIndexStore::open(db_path) {
+            Ok(s) => s,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+        match store.upsert_recorded_encounter(
+            &provider,
+            manifest_path,
+            &manifest_sha256,
+            pinned_golden,
+        ) {
+            Ok(()) => serde_json::json!({
+                "ok": true,
+                "session_id": provider.manifest().session_id,
+                "replay_namespace": provider.namespace().as_str(),
+                "manifest_sha256": manifest_sha256,
+                "pinned_golden": pinned_golden,
+            })
+            .to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+        }
+    }
+
+    pub fn query_recorded_encounters_sync(
+        &self,
+        game_id: Option<&str>,
+        build_id: Option<&str>,
+        limit: usize,
+    ) -> String {
+        let Some(db_path) = &self.replay_db_path else {
+            return serde_json::json!({ "ok": false, "error": "replay_db_path not configured" })
+                .to_string();
+        };
+        let store = match ReplayIndexStore::open(db_path) {
+            Ok(s) => s,
+            Err(e) => return serde_json::json!({ "ok": false, "error": e }).to_string(),
+        };
+        match store.query_recorded_encounters(game_id, build_id, limit) {
+            Ok(rows) => serde_json::json!({
+                "ok": true,
+                "count": rows.len(),
+                "encounters": rows,
+            })
+            .to_string(),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
         }
     }
 
@@ -2059,8 +2290,7 @@ impl MaelstromMcpServer {
         if let Err(denied) = self.authorize_tool("repro_redact_text") {
             return denied;
         }
-        let (redacted_text, redactions) =
-            maelstrom_core::repro_bundle::redact_sensitive_text(text);
+        let (redacted_text, redactions) = maelstrom_core::repro_bundle::redact_sensitive_text(text);
         serde_json::json!({
             "ok": true,
             "redacted_text": redacted_text,
@@ -2197,7 +2427,10 @@ impl MaelstromMcpServer {
         budget.commit_safe_baseline(baseline_us);
         if let Ok(serde_json::Value::Array(stages)) = serde_json::from_str(stages_json) {
             for st in stages {
-                let id = st.get("stage_id").and_then(|v| v.as_str()).unwrap_or("stage");
+                let id = st
+                    .get("stage_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("stage");
                 let est = st
                     .get("estimated_p99_us")
                     .and_then(|v| v.as_u64())
@@ -2283,13 +2516,14 @@ impl MaelstromMcpServer {
         if let Err(denied) = self.authorize_tool("validate_build_spec") {
             return denied;
         }
-        let spec: maelstrom_core::universal_goal::BuildSpec =
-            match serde_json::from_str(build_spec_json) {
-                Ok(s) => s,
-                Err(e) => {
-                    return serde_json::json!({ "ok": false, "error": format!("invalid build_spec_json: {e}") }).to_string();
-                }
-            };
+        let spec: maelstrom_core::universal_goal::BuildSpec = match serde_json::from_str(
+            build_spec_json,
+        ) {
+            Ok(s) => s,
+            Err(e) => {
+                return serde_json::json!({ "ok": false, "error": format!("invalid build_spec_json: {e}") }).to_string();
+            }
+        };
         let bound: Vec<String> = match bound_capabilities_json {
             Some(raw) if !raw.trim().is_empty() => match serde_json::from_str(raw) {
                 Ok(v) => v,
@@ -2318,13 +2552,14 @@ impl MaelstromMcpServer {
                     return serde_json::json!({ "ok": false, "error": format!("invalid candidates_json: {e}") }).to_string();
                 }
             };
-        let ctx: maelstrom_core::universal_goal::PortfolioEvalContext =
-            match serde_json::from_str(context_json) {
-                Ok(c) => c,
-                Err(e) => {
-                    return serde_json::json!({ "ok": false, "error": format!("invalid context_json: {e}") }).to_string();
-                }
-            };
+        let ctx: maelstrom_core::universal_goal::PortfolioEvalContext = match serde_json::from_str(
+            context_json,
+        ) {
+            Ok(c) => c,
+            Err(e) => {
+                return serde_json::json!({ "ok": false, "error": format!("invalid context_json: {e}") }).to_string();
+            }
+        };
         let eval = maelstrom_core::universal_goal::WorkspacePortfolioScheduler::evaluate(
             &candidates,
             &ctx,
@@ -2485,7 +2720,7 @@ mod tests {
 
         let server = MaelstromMcpServer::with_paths(vec![], Some(games_dir), Some(db_path));
         assert!(server.get_info().capabilities.tools.is_some());
-        assert_eq!(server.tool_router.list_all().len(), 57);
+        assert_eq!(server.tool_router.list_all().len(), 60);
 
         let trk_resp = server.evaluate_target_tracking_replay_sync(
             r#"[{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.22,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.20,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.24,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.22,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.90}]},{"dt_s":0.0166,"capture_to_input_latency_s":0.033,"truth_x":0.26,"truth_y":0.50,"detections":[{"class_id":1,"cx":0.24,"cy":0.50,"width":0.08,"height":0.08,"confidence":0.25}]}]"#,
@@ -2612,20 +2847,20 @@ mod tests {
         assert_eq!(observe.discover_workspaces(), vec!["w101"]);
 
         let catalog = observe.tool_privilege_catalog();
-        assert_eq!(catalog.len(), 57);
+        assert_eq!(catalog.len(), 60);
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Observe && *allowed)
                 .count(),
-            34
+            36
         );
         assert_eq!(
             catalog
                 .iter()
                 .filter(|(_, p, allowed)| *p == McpToolPrivilege::Propose && !*allowed)
                 .count(),
-            22
+            23
         );
         assert_eq!(
             catalog
@@ -2653,5 +2888,149 @@ mod tests {
         assert!(observe
             .replay_purge_expired_sync(10_000, 5_000)
             .contains("privilege_denied"));
+    }
+
+    #[test]
+    fn mcp_recorded_encounter_inspect_index_query_and_fail_closed() {
+        use maelstrom_core::recording_env::{
+            ClockAlignment, NeutralRecordedObservation, ObservationBinding, RecordedAssetKind,
+            RecordedAssetRef, RecordedFrameRecord, RecordingManifest, ReplayModalityMask,
+            ReplayNamespace, ViewportMetadata,
+        };
+        use std::collections::BTreeMap;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("replay.sqlite");
+        let asset_bytes = br#"{"duel":"night-orb","round":1}"#;
+        std::fs::write(dir.path().join("frame0.json"), asset_bytes).expect("write asset");
+        let digest = maelstrom_core::virtual_patch::sha256_hex(asset_bytes);
+
+        let ns = ReplayNamespace::new("mcp-rec-01").expect("ns");
+        let binding = ObservationBinding {
+            target_session_id: "mcp-rec-01".to_string(),
+            target_window_id: "hwnd-5".to_string(),
+            encounter_id: "night-orb-mcp".to_string(),
+            actor_id: "wiz-1".to_string(),
+            round: Some(1),
+            revision: 1,
+            card_instance_id: None,
+        };
+        let clock = ClockAlignment {
+            source_clock_ms: 1000,
+            virtual_time_ms: 1000,
+            uncertainty_ms: 1,
+            gap_ms: 0,
+        };
+        let obs = NeutralRecordedObservation {
+            replay_namespace: ns,
+            binding: binding.clone(),
+            clock,
+            modalities: ReplayModalityMask {
+                pixels: false,
+                ui_tree: false,
+                telemetry: true,
+            },
+            in_combat: Some(true),
+            entities: Vec::new(),
+            party_vitals: Vec::new(),
+            ordered_interrupts: Vec::new(),
+            mitigation_expiries: Vec::new(),
+            legal_action_candidates: Vec::new(),
+            ui_tree_nodes: Vec::new(),
+            events: Vec::new(),
+            field_provenance: BTreeMap::new(),
+            raw_unknown_fields: BTreeMap::new(),
+        };
+        let manifest = RecordingManifest {
+            schema_version: 1,
+            session_id: "mcp-rec-01".to_string(),
+            target_window_id: "hwnd-5".to_string(),
+            game_id: "wizard101".to_string(),
+            viewport: ViewportMetadata {
+                width: 1280,
+                height: 720,
+                dpi: 96,
+                build_id: "w101-mcp".to_string(),
+                schema_version: 1,
+            },
+            assets: vec![RecordedAssetRef {
+                asset_id: "a0".to_string(),
+                relative_path: "frame0.json".to_string(),
+                sha256: digest,
+                kind: RecordedAssetKind::TelemetrySnapshot,
+                byte_len: asset_bytes.len() as u64,
+            }],
+            frames: vec![RecordedFrameRecord {
+                frame_id: "f0".to_string(),
+                clock,
+                binding,
+                asset_ids: vec!["a0".to_string()],
+                pixel_observation: None,
+                ui_tree_observation: None,
+                telemetry_observation: Some(obs),
+                raw_unknown_fields: BTreeMap::new(),
+                scorer_truth: None,
+            }],
+        };
+        let manifest_path = dir.path().join("manifest.json");
+        std::fs::write(
+            &manifest_path,
+            serde_json::to_string_pretty(&manifest).expect("json"),
+        )
+        .expect("write manifest");
+
+        let observe = MaelstromMcpServer::with_privilege_ceiling(
+            vec!["w101".into()],
+            None,
+            Some(db_path.clone()),
+            McpToolPrivilege::Observe,
+        );
+        // Observe allows read-only inspect, denies Propose index write.
+        let insp: serde_json::Value =
+            serde_json::from_str(&observe.inspect_recorded_encounter_sync(
+                &manifest_path.to_string_lossy(),
+                &dir.path().to_string_lossy(),
+                Some(1000),
+                "telemetry_only",
+            ))
+            .expect("inspect json");
+        assert_eq!(insp["ok"], true, "{insp}");
+        assert_eq!(insp["physical_dispatch_allowed"], false);
+        assert!(observe
+            .index_recorded_encounter_sync(
+                &manifest_path.to_string_lossy(),
+                &dir.path().to_string_lossy(),
+                true,
+            )
+            .contains("privilege_denied"));
+
+        // Propose indexes cleanly, and Observe queries it back.
+        let propose = MaelstromMcpServer::with_paths(vec!["w101".into()], None, Some(db_path));
+        let idx: serde_json::Value = serde_json::from_str(&propose.index_recorded_encounter_sync(
+            &manifest_path.to_string_lossy(),
+            &dir.path().to_string_lossy(),
+            true,
+        ))
+        .expect("index json");
+        assert_eq!(idx["ok"], true, "{idx}");
+
+        let queried: serde_json::Value = serde_json::from_str(
+            &observe.query_recorded_encounters_sync(Some("wizard101"), Some("w101-mcp"), 10),
+        )
+        .expect("query json");
+        assert_eq!(queried["ok"], true, "{queried}");
+        assert_eq!(queried["count"], 1);
+
+        // Corrupt asset on disk -> inspect fails closed!
+        std::fs::write(dir.path().join("frame0.json"), b"tampered").expect("tamper");
+        let corrupt: serde_json::Value =
+            serde_json::from_str(&observe.inspect_recorded_encounter_sync(
+                &manifest_path.to_string_lossy(),
+                &dir.path().to_string_lossy(),
+                Some(1000),
+                "telemetry_only",
+            ))
+            .expect("corrupt json");
+        assert_eq!(corrupt["ok"], false, "{corrupt}");
     }
 }
