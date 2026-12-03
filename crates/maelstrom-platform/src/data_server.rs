@@ -438,6 +438,7 @@ impl MaelstromDataServer {
         &mut self,
         snapshot: AdapterInternalSnapshot,
     ) -> Result<DataIngestionReceipt, String> {
+        let prev_res_rev = self.categorized.resources().revision;
         let context_revision = self.categorized.ingest_adapter_snapshot(&snapshot)?;
         let observed_booleans = self.categorized.context().observed_booleans;
         let ui_node_count = self.categorized.context().ui_node_count;
@@ -461,8 +462,13 @@ impl MaelstromDataServer {
             .derived_facts
             .insert("ui_node_count".to_string(), ui_node_count.to_string());
 
-        let subscribers_notified =
-            self.notify_topic_subscribers(DataTopicMask::from_topic(DataTopic::Context));
+        let mut changed = DataTopicMask::from_topic(DataTopic::Context);
+        if self.categorized.resources().revision != prev_res_rev {
+            self.latest.health_ratio = self.categorized.resources().observed_vitals.health_ratio;
+            self.latest.mana_ratio = self.categorized.resources().observed_vitals.mana_ratio;
+            changed = changed.union(DataTopicMask::from_topic(DataTopic::Resources));
+        }
+        let subscribers_notified = self.notify_topic_subscribers(changed);
         self.broadcast_current(snapshot.identity.captured_ms as f64);
 
         Ok(DataIngestionReceipt {
@@ -907,6 +913,7 @@ mod adapter_snapshot_tests {
                 },
             ],
             tracked_quest: None,
+            observed_vitals: None,
         };
 
         let receipt = srv
@@ -967,6 +974,7 @@ mod adapter_snapshot_tests {
                 visible: Some(true),
             }],
             tracked_quest: None,
+            observed_vitals: None,
         };
         let _ = srv.ingest_adapter_snapshot(present).expect("present");
         let _ = ctx_rx.try_recv().expect("present delivery");
@@ -1086,6 +1094,7 @@ mod adapter_snapshot_tests {
             ui_node_count: 0,
             ui_tree_nodes: Vec::new(),
             tracked_quest: None,
+            observed_vitals: None,
         };
         srv.ingest_provider_patch(pose).expect("pose");
         let _ = ctx_rx.try_recv().expect("pose delivered");
@@ -1109,6 +1118,7 @@ mod adapter_snapshot_tests {
             ui_node_count: 0,
             ui_tree_nodes: Vec::new(),
             tracked_quest: None,
+            observed_vitals: None,
         };
         srv.ingest_provider_patch(prompt).expect("prompt");
         let merged = ctx_rx.try_recv().expect("merged ctx").context.expect("ctx");

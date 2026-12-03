@@ -204,6 +204,10 @@ pub struct AdapterInternalSnapshot {
     /// Optional provenance-tagged tracked quest/journal observation (`None` when unobserved).
     #[serde(default)]
     pub tracked_quest: Option<ObservedQuestJournal>,
+    /// Optional tri-state observed HUD vitals bound to `self.identity` (`None` when this
+    /// provider does not observe vitals).
+    #[serde(default)]
+    pub observed_vitals: Option<ObservedResourceVitals>,
 }
 
 impl AdapterInternalSnapshot {
@@ -235,6 +239,7 @@ impl AdapterInternalSnapshot {
             ui_node_count: 0,
             ui_tree_nodes: Vec::new(),
             tracked_quest: None,
+            observed_vitals: None,
         }
     }
 
@@ -268,6 +273,19 @@ impl AdapterInternalSnapshot {
                 ));
             }
         }
+        if let Some(vitals) = self.observed_vitals {
+            for ratio in [vitals.health_ratio, vitals.mana_ratio, vitals.energy_ratio]
+                .into_iter()
+                .flatten()
+            {
+                if !ratio.is_finite() || !(0.0..=1.0).contains(&ratio) {
+                    return Err(
+                        "adapter_snapshot.observed_vitals ratios must be finite within 0.0..=1.0"
+                            .to_string(),
+                    );
+                }
+            }
+        }
         if !self.identity.provider_present {
             if !self.booleans.all_unknown() {
                 return Err(
@@ -285,9 +303,10 @@ impl AdapterInternalSnapshot {
                 || self.yaw_rad.is_some()
                 || self.active_ui_prompt.is_some()
                 || self.tracked_quest.is_some()
+                || self.observed_vitals.is_some()
             {
                 return Err(
-                    "absent provider snapshot must not claim zone, pose, UI prompt, or tracked quest values"
+                    "absent provider snapshot must not claim zone, pose, UI prompt, tracked quest, or vitals values"
                         .to_string(),
                 );
             }
@@ -877,14 +896,16 @@ impl CategorizedDataStore {
                                 && id.target_pid == target.1
                                 && id.target_hwnd == target.2
                         });
-                    if prev_wm > 0
-                        && q.observed_ms < prev_wm
-                        && same_target_existing
-                        && self.context.tracked_quest.is_some()
-                    {
-                        // Do not regress an already-fresher same-target journal when a newer
-                        // envelope carries a stale cached `tracked_quest.observed_ms`.
-                        next.tracked_quest = self.context.tracked_quest.clone();
+                    if prev_wm > 0 && q.observed_ms < prev_wm {
+                        // Stale cached journal below this target's monotonic journal clock floor:
+                        // preserve an already-fresher same-target journal when still active, or
+                        // fail closed (`None`) after a target switch / cleared journal rather than
+                        // resurrecting stale stage state.
+                        next.tracked_quest = if same_target_existing {
+                            self.context.tracked_quest.clone()
+                        } else {
+                            None
+                        };
                     } else {
                         next.tracked_quest = Some(q.clone());
                         if q.observed_ms > 0 {
@@ -895,6 +916,14 @@ impl CategorizedDataStore {
                 None => {
                     next.tracked_quest = None;
                 }
+            }
+            if let Some(vitals) = snapshot.observed_vitals {
+                let _ = self.publish_observed_vitals_with_identity(
+                    Some(identity.clone()),
+                    vitals.health_ratio,
+                    vitals.mana_ratio,
+                    vitals.energy_ratio,
+                );
             }
             // Legacy non-optional booleans reflect observed values when present and default
             // to false when unknown; callers requiring unknown-vs-false distinction MUST read
@@ -1108,6 +1137,9 @@ impl CategorizedDataStore {
             .copied()
             .unwrap_or(0);
         let mut best_journal: Option<((u64, u64, &str, &str), &ObservedQuestJournal)> = None;
+        let mut any_vitals_provider = false;
+        let mut merged_vitals = ObservedResourceVitals::default();
+        let mut vitals_identity: Option<ObservationIdentity> = None;
 
         for src in &active {
             if let Some(z) = &src.zone {
@@ -1137,6 +1169,19 @@ impl CategorizedDataStore {
                     if best_journal.is_none_or(|(best_rank, _)| rank > best_rank) {
                         best_journal = Some((rank, quest));
                     }
+                }
+            }
+            if let Some(v) = src.observed_vitals {
+                any_vitals_provider = true;
+                vitals_identity = Some(src.identity.clone());
+                if let Some(hr) = v.health_ratio {
+                    merged_vitals.health_ratio = Some(hr);
+                }
+                if let Some(mr) = v.mana_ratio {
+                    merged_vitals.mana_ratio = Some(mr);
+                }
+                if let Some(er) = v.energy_ratio {
+                    merged_vitals.energy_ratio = Some(er);
                 }
             }
             if src.ui_node_count > 0 {
@@ -1186,7 +1231,28 @@ impl CategorizedDataStore {
             }
         }
 
-        if active_is_empty
+        if any_vitals_provider {
+            let _ = self.publish_observed_vitals_with_identity(
+                vitals_identity,
+                merged_vitals.health_ratio,
+                merged_vitals.mana_ratio,
+                merged_vitals.energy_ratio,
+            );
+        }
+
+        let removed_vitals_owner = !identity.provider_present
+            && !any_vitals_provider
+            && self
+                .resources
+                .observation_identity
+                .as_ref()
+                .is_some_and(|res_id| {
+                    res_id.game_id == target.0
+                        && res_id.target_pid == target.1
+                        && res_id.target_hwnd == target.2
+                        && res_id.provider_id == identity.provider_id
+                });
+        if (active_is_empty || removed_vitals_owner)
             && !self.resources.observed_vitals.all_unknown()
             && self.resources_vitals_owned_by_target(&target)
         {
@@ -1472,6 +1538,7 @@ mod tests {
                 visible: Some(true),
             }],
             tracked_quest: None,
+            observed_vitals: None,
         };
         let rev1 = store.ingest_adapter_snapshot(&live).expect("live snapshot");
         assert_eq!(rev1, 1);
@@ -1729,6 +1796,7 @@ mod tests {
             ui_node_count: 0,
             ui_tree_nodes: Vec::new(),
             tracked_quest: None,
+            observed_vitals: None,
         };
         store.ingest_provider_patch(&pose).expect("pose patch");
 
@@ -1751,6 +1819,7 @@ mod tests {
             ui_node_count: 0,
             ui_tree_nodes: Vec::new(),
             tracked_quest: None,
+            observed_vitals: None,
         };
         store.ingest_provider_patch(&ocr).expect("ocr patch");
 
@@ -2160,5 +2229,179 @@ mod tests {
                 .and_then(|q| q.source.as_deref()),
             Some("beta")
         );
+    }
+
+    #[test]
+    fn journal_clock_floor_is_scoped_per_target_across_target_switches_and_full_snapshots() {
+        let make_snap = |obs_id: &str,
+                         pid: u32,
+                         hwnd: u64,
+                         provider: &str,
+                         captured_ms: u64,
+                         observed_ms: u64,
+                         stage: &str,
+                         vitals: Option<ObservedResourceVitals>| {
+            AdapterInternalSnapshot {
+                identity: ObservationIdentity {
+                    observation_id: obs_id.to_string(),
+                    game_id: "w101".to_string(),
+                    provider_id: provider.to_string(),
+                    provider_present: true,
+                    target_pid: Some(pid),
+                    target_hwnd: Some(hwnd),
+                    captured_ms,
+                },
+                tracked_quest: Some(ObservedQuestJournal {
+                    quest_id: Some("quest-A".to_string()),
+                    stage_id: Some(stage.to_string()),
+                    quest_title: Some("Red Rosa".to_string()),
+                    objective_text: Some("Talk To Red Rosa in Walruskberg Harbor".to_string()),
+                    observed_ms,
+                    quest_completed: Some(false),
+                    source: Some(provider.to_string()),
+                }),
+                observed_vitals: vitals,
+                ..AdapterInternalSnapshot::default()
+            }
+        };
+
+        let mut store = CategorizedDataStore::new();
+
+        // 1. Target A establishes journal clock floor = 5_000 and vitals (0.95, 0.85).
+        store
+            .ingest_provider_patch(&make_snap(
+                "a-1",
+                100,
+                1000,
+                "prov-a",
+                5_000,
+                5_000,
+                "stage-a1",
+                Some(ObservedResourceVitals {
+                    health_ratio: Some(0.95),
+                    mana_ratio: Some(0.85),
+                    energy_ratio: None,
+                }),
+            ))
+            .expect("target A initial");
+        assert_eq!(
+            store
+                .context()
+                .tracked_quest
+                .as_ref()
+                .and_then(|q| q.stage_id.as_deref()),
+            Some("stage-a1")
+        );
+        assert_eq!(store.resources().observed_vitals.health_ratio, Some(0.95));
+
+        // 2. Target switch to Target B (different pid/hwnd) with an EARLIER clock (1_000):
+        //    Target A's floor (5_000) MUST NOT block Target B's fresh timeline.
+        store
+            .ingest_provider_patch(&make_snap(
+                "b-1", 200, 2000, "prov-b", 1_000, 1_000, "stage-b1", None,
+            ))
+            .expect("target B initial");
+        let b_q = store
+            .context()
+            .tracked_quest
+            .as_ref()
+            .expect("target B quest");
+        assert_eq!(b_q.stage_id.as_deref(), Some("stage-b1"));
+        assert_eq!(b_q.observed_ms, 1_000);
+
+        // 3. Target A receives a STALE cached journal (4_000 < 5_000) via full snapshot AFTER
+        //    Target B became active: must NOT resurrect stage-a0-stale (fails closed to None).
+        store
+            .ingest_adapter_snapshot(&make_snap(
+                "a-2-stale-full",
+                100,
+                1000,
+                "prov-a-cache",
+                6_000,
+                4_000,
+                "stage-a0-stale",
+                None,
+            ))
+            .expect("target A full snapshot accepted envelope");
+        assert_eq!(
+            store.context().tracked_quest,
+            None,
+            "stale Target A journal below floor 5_000 must fail closed after target switch"
+        );
+
+        // 4. Target A receives a FRESH journal (5_010 >= 5_000) and advances cleanly.
+        store
+            .ingest_provider_patch(&make_snap(
+                "a-3-fresh",
+                100,
+                1000,
+                "prov-a",
+                6_100,
+                5_010,
+                "stage-a2",
+                None,
+            ))
+            .expect("target A fresh");
+        let a_q = store
+            .context()
+            .tracked_quest
+            .as_ref()
+            .expect("target A fresh quest");
+        assert_eq!(a_q.stage_id.as_deref(), Some("stage-a2"));
+        assert_eq!(a_q.observed_ms, 5_010);
+
+        // 5. Target B rejects stale cached journal below Target B's own floor (900 < 1_000),
+        //    retaining Target B's active stage-b1 (1_000).
+        store
+            .ingest_provider_patch(&make_snap(
+                "b-2-stale",
+                200,
+                2000,
+                "prov-b-cache",
+                1_200,
+                900,
+                "stage-b0-stale",
+                None,
+            ))
+            .expect("target B stale patch envelope");
+        let b_after_stale = store
+            .context()
+            .tracked_quest
+            .as_ref()
+            .expect("target B retains stage-b1");
+        assert_eq!(b_after_stale.stage_id.as_deref(), Some("stage-b1"));
+        assert_eq!(b_after_stale.observed_ms, 1_000);
+
+        // 6. Invalid observed_vitals (absent provider or out-of-range) fail closed.
+        let mut bad_absent = AdapterInternalSnapshot::absent_provider(
+            "bad-abs-v",
+            "w101",
+            "prov-a",
+            Some(100),
+            Some(1000),
+            6_200,
+        );
+        bad_absent.observed_vitals = Some(ObservedResourceVitals {
+            health_ratio: Some(0.5),
+            mana_ratio: None,
+            energy_ratio: None,
+        });
+        assert!(store.ingest_adapter_snapshot(&bad_absent).is_err());
+
+        let bad_range = make_snap(
+            "bad-range-v",
+            100,
+            1000,
+            "prov-a",
+            6_300,
+            5_020,
+            "stage-a3",
+            Some(ObservedResourceVitals {
+                health_ratio: Some(1.5),
+                mana_ratio: Some(0.5),
+                energy_ratio: None,
+            }),
+        );
+        assert!(store.ingest_provider_patch(&bad_range).is_err());
     }
 }

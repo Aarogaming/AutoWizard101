@@ -1009,6 +1009,7 @@ impl RustJobDeckHost {
                 ui_node_count: 0,
                 ui_tree_nodes: Vec::new(),
                 tracked_quest,
+                observed_vitals: None,
             }
         } else {
             AdapterInternalSnapshot::absent_provider(
@@ -3172,13 +3173,40 @@ impl RustJobDeckHost {
                         .get("use_resident_context")
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false);
+                    let mut resident_audit: Option<serde_json::Value> = None;
                     let obs_res: Result<FetchQuestObservation, _> = if use_resident_context {
                         // Build observation directly from resident MaelstromDataServer Context +
                         // Resources without fabricating missing IDs, timestamps, or vitals.
+                        // Enforce target-identity ownership on observed_vitals so switching
+                        // targets never leaks a previous target's health/mana into the new target.
                         let ctx = self.data_server.categorized.context();
                         let res = self.data_server.categorized.resources();
                         let id = ctx.observation_identity.as_ref();
                         let quest = ctx.tracked_quest.as_ref();
+                        let vitals_match_target = match (id, res.observation_identity.as_ref()) {
+                            (Some(ctx_id), Some(res_id)) => {
+                                ctx_id.game_id == res_id.game_id
+                                    && ctx_id.target_pid == res_id.target_pid
+                                    && ctx_id.target_hwnd == res_id.target_hwnd
+                            }
+                            (_, None) => true,
+                            (None, Some(_)) => false,
+                        };
+                        let (health_ratio, mana_ratio) = if vitals_match_target {
+                            (
+                                res.observed_vitals.health_ratio,
+                                res.observed_vitals.mana_ratio,
+                            )
+                        } else {
+                            (None, None)
+                        };
+                        resident_audit = Some(serde_json::json!({
+                            "observation_id": id.map(|i| i.observation_id.as_str()),
+                            "target_pid": id.and_then(|i| i.target_pid),
+                            "target_hwnd": id.and_then(|i| i.target_hwnd),
+                            "vitals_match_target": vitals_match_target,
+                            "tracked_quest": quest,
+                        }));
                         let req_now_ms = parsed
                             .get("now_ms")
                             .and_then(|v| v.as_u64())
@@ -3203,8 +3231,8 @@ impl RustJobDeckHost {
                                 .unwrap_or(true),
                             loading: ctx.observed_booleans.loading,
                             in_combat: ctx.observed_booleans.in_combat,
-                            health_ratio: res.observed_vitals.health_ratio,
-                            mana_ratio: res.observed_vitals.mana_ratio,
+                            health_ratio,
+                            mana_ratio,
                             quest_title: quest.and_then(|q| q.quest_title.clone()),
                             quest_id: quest.and_then(|q| q.quest_id.clone()),
                             stage_id: quest.and_then(|q| q.stage_id.clone()),
@@ -3303,7 +3331,7 @@ impl RustJobDeckHost {
                             let max_total_steps = planner.max_total_steps();
                             let dialogue_pages_advanced = planner.dialogue_pages_advanced();
                             let active_sessions = self.fetch_quest_sessions.len();
-                            serde_json::json!({
+                            let mut reply = serde_json::json!({
                                 "ok": ok,
                                 "correlation_id": corr_id,
                                 "phase": phase,
@@ -3313,8 +3341,13 @@ impl RustJobDeckHost {
                                 "active_sessions": active_sessions,
                                 "decision": decision,
                                 "physical_input_dispatched": false,
-                            })
-                            .to_string()
+                            });
+                            if let (Some(audit), Some(obj)) =
+                                (resident_audit, reply.as_object_mut())
+                            {
+                                obj.insert("resident_context".to_string(), audit);
+                            }
+                            reply.to_string()
                         }
                         (Err(e), _) | (_, Err(e)) => {
                             serde_json::json!({ "ok": false, "error": e }).to_string()
@@ -9698,5 +9731,447 @@ mod tests {
         assert_eq!(s3["phase"], "Completed", "{s3}");
         assert_eq!(s3["decision"]["Completed"]["previous_stage_id"], "stage-x");
         assert_eq!(s3["decision"]["Completed"]["next_stage_id"], "stage-y");
+    }
+
+    #[cfg(feature = "w101-builtin")]
+    #[test]
+    fn resident_planner_scopes_clock_floor_and_vitals_across_target_switch_and_reads_fresh_stage() {
+        use maelstrom_w101::fetch_quest_planner::{FetchQuestPermission, FetchQuestPlannerConfig};
+        use maelstrom_w101::quest_intent::VerifiedQuestAllowlist;
+        use std::path::Path;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo_games = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .parent()
+            .expect("repo")
+            .join("games");
+        let mut host =
+            RustJobDeckHost::open(tmp.path(), Some(repo_games), None, 42_000).expect("host");
+        let mut ts = 42_001u64;
+        let mut call = |req: serde_json::Value| -> serde_json::Value {
+            let out = host.handle_command(&req.to_string(), ts);
+            ts += 1;
+            serde_json::from_str(&out).expect("json reply")
+        };
+
+        let make_cfg = |pid: u32, hwnd: u64, corr: &str| {
+            let mut cfg = FetchQuestPlannerConfig::observe_pinned(
+                "build-sha-pinned",
+                pid,
+                hwnd,
+                corr,
+                VerifiedQuestAllowlist {
+                    allow_mainline: true,
+                    ..VerifiedQuestAllowlist::default()
+                },
+            );
+            cfg.permission = FetchQuestPermission::Play;
+            cfg
+        };
+        let cfg_a = make_cfg(4242, 9999, "corr-target-a");
+        let cfg_b = make_cfg(5555, 8888, "corr-target-b");
+
+        // 1. Target A ingests vitals + stage-a1 purely over the pipe JSON protocol (no internal hooks).
+        let ing_a1 = call(serde_json::json!({
+            "command": "data-ingest-adapter-snapshot",
+            "merge_provider_slot": true,
+            "snapshot": {
+                "identity": {
+                    "observation_id": "a-1",
+                    "game_id": "w101",
+                    "provider_id": "recorded-journal",
+                    "provider_present": true,
+                    "target_pid": 4242,
+                    "target_hwnd": 9999,
+                    "captured_ms": 5_000
+                },
+                "booleans": { "loading": false, "in_combat": false, "dialogue_open": false },
+                "observed_vitals": { "health_ratio": 0.95, "mana_ratio": 0.90 },
+                "tracked_quest": {
+                    "quest_id": "quest-A",
+                    "stage_id": "stage-a1",
+                    "quest_title": "Red Rosa",
+                    "objective_text": "Talk To Merle Ambrose in The Commons",
+                    "observed_ms": 5_000,
+                    "quest_completed": false,
+                    "source": "recorded-journal"
+                }
+            }
+        }));
+        assert_eq!(ing_a1["ok"], true, "{ing_a1}");
+
+        let step_a1 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg_a,
+            "use_resident_context": true,
+            "now_ms": 5_050,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+        }));
+        assert_eq!(step_a1["ok"], true, "{step_a1}");
+        assert_eq!(step_a1["phase"], "NavigateToTarget", "{step_a1}");
+        assert_eq!(step_a1["resident_context"]["vitals_match_target"], true);
+
+        // Advance Target A to VerifyJournalAdvance.
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": true,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "a-2",
+                        "game_id": "w101",
+                        "provider_id": "recorded-journal",
+                        "provider_present": true,
+                        "target_pid": 4242,
+                        "target_hwnd": 9999,
+                        "captured_ms": 5_100
+                    },
+                    "booleans": { "loading": false, "in_combat": false, "dialogue_open": true },
+                    "tracked_quest": {
+                        "quest_id": "quest-A",
+                        "stage_id": "stage-a1",
+                        "quest_title": "Red Rosa",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": 5_100,
+                        "quest_completed": false,
+                        "source": "recorded-journal"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+        let step_a2 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg_a,
+            "use_resident_context": true,
+            "now_ms": 5_150,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+            "arrived_at_target": true,
+            "dialogue_text": "Well done!",
+            "dialogue_is_final": true,
+            "reward_screen_visible": true,
+        }));
+        assert_eq!(step_a2["phase"], "VerifyJournalAdvance", "{step_a2}");
+
+        // 2. Target switch to Target B (different pid/hwnd) at an EARLIER clock (1_000 < 5_100)
+        //    WITHOUT vitals: Target B's journal is accepted, AND Target A's vitals MUST NOT leak!
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": true,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "b-1",
+                        "game_id": "w101",
+                        "provider_id": "recorded-journal",
+                        "provider_present": true,
+                        "target_pid": 5555,
+                        "target_hwnd": 8888,
+                        "captured_ms": 1_000
+                    },
+                    "booleans": { "loading": false, "in_combat": false, "dialogue_open": false },
+                    "tracked_quest": {
+                        "quest_id": "quest-B",
+                        "stage_id": "stage-b1",
+                        "quest_title": "Unicorn Way",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": 1_000,
+                        "quest_completed": false,
+                        "source": "recorded-journal"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+        let step_b_no_vitals = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg_b,
+            "use_resident_context": true,
+            "now_ms": 1_020,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+        }));
+        assert_eq!(step_b_no_vitals["ok"], false, "{step_b_no_vitals}");
+        assert_eq!(step_b_no_vitals["decision"]["Halted"], "UnreadVitals");
+        assert_eq!(
+            step_b_no_vitals["resident_context"]["vitals_match_target"],
+            false
+        );
+
+        // 3. Target B supplies its own vitals and runs a complete stage-b1 -> stage-b2 cycle
+        //    even while a peer sends a stale stage-b0 (observed_ms=900) in a newer envelope (1_080).
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": true,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "b-2",
+                        "game_id": "w101",
+                        "provider_id": "recorded-journal",
+                        "provider_present": true,
+                        "target_pid": 5555,
+                        "target_hwnd": 8888,
+                        "captured_ms": 1_030
+                    },
+                    "booleans": { "loading": false, "in_combat": false, "dialogue_open": false },
+                    "observed_vitals": { "health_ratio": 0.88, "mana_ratio": 0.77 },
+                    "tracked_quest": {
+                        "quest_id": "quest-B",
+                        "stage_id": "stage-b1",
+                        "quest_title": "Unicorn Way",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": 1_030,
+                        "quest_completed": false,
+                        "source": "recorded-journal"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+        let step_b1 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg_b,
+            "reset_session": true,
+            "use_resident_context": true,
+            "now_ms": 1_040,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+        }));
+        assert_eq!(step_b1["phase"], "NavigateToTarget", "{step_b1}");
+
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": true,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "b-3",
+                        "game_id": "w101",
+                        "provider_id": "recorded-journal",
+                        "provider_present": true,
+                        "target_pid": 5555,
+                        "target_hwnd": 8888,
+                        "captured_ms": 1_050
+                    },
+                    "booleans": { "loading": false, "in_combat": false, "dialogue_open": true },
+                    "tracked_quest": {
+                        "quest_id": "quest-B",
+                        "stage_id": "stage-b1",
+                        "quest_title": "Unicorn Way",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": 1_050,
+                        "quest_completed": false,
+                        "source": "recorded-journal"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+        let step_b2 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg_b,
+            "use_resident_context": true,
+            "now_ms": 1_060,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+            "arrived_at_target": true,
+            "dialogue_text": "Done B!",
+            "dialogue_is_final": true,
+            "reward_screen_visible": true,
+        }));
+        assert_eq!(step_b2["phase"], "VerifyJournalAdvance", "{step_b2}");
+
+        // Stale cached peer for Target B (observed_ms=900) wrapped in newer envelope (1_080).
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": true,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "b-stale-peer",
+                        "game_id": "w101",
+                        "provider_id": "peer-cache",
+                        "provider_present": true,
+                        "target_pid": 5555,
+                        "target_hwnd": 8888,
+                        "captured_ms": 1_080
+                    },
+                    "tracked_quest": {
+                        "quest_id": "quest-B",
+                        "stage_id": "stage-b0-stale",
+                        "quest_title": "Unicorn Way",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": 900,
+                        "quest_completed": false,
+                        "source": "peer-cache"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+        // Fresh stage-b2 for Target B (observed_ms=1_070 < peer envelope 1_080, yet fact clock 1_070 wins).
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": true,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "b-4-fresh",
+                        "game_id": "w101",
+                        "provider_id": "recorded-journal",
+                        "provider_present": true,
+                        "target_pid": 5555,
+                        "target_hwnd": 8888,
+                        "captured_ms": 1_070
+                    },
+                    "booleans": { "loading": false, "in_combat": false, "dialogue_open": false },
+                    "tracked_quest": {
+                        "quest_id": "quest-B",
+                        "stage_id": "stage-b2",
+                        "quest_title": "Unicorn Way",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": 1_070,
+                        "quest_completed": false,
+                        "source": "recorded-journal"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+        let step_b3 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg_b,
+            "use_resident_context": true,
+            "now_ms": 1_090,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+        }));
+        assert_eq!(step_b3["ok"], true, "{step_b3}");
+        assert_eq!(step_b3["phase"], "Completed", "{step_b3}");
+        assert_eq!(
+            step_b3["decision"]["Completed"]["previous_stage_id"],
+            "stage-b1"
+        );
+        assert_eq!(
+            step_b3["decision"]["Completed"]["next_stage_id"],
+            "stage-b2"
+        );
+
+        // 4. Return to Target A: stale full snapshot (observed_ms=4_000 < floor 5_100) fails closed,
+        //    then fresh stage-a2 (observed_ms=5_200) + Target A vitals completes Target A's planner!
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": false,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "a-3-stale-full",
+                        "game_id": "w101",
+                        "provider_id": "stale-full-cache",
+                        "provider_present": true,
+                        "target_pid": 4242,
+                        "target_hwnd": 9999,
+                        "captured_ms": 5_180
+                    },
+                    "booleans": { "loading": false, "in_combat": false, "dialogue_open": false },
+                    "observed_vitals": { "health_ratio": 0.94, "mana_ratio": 0.89 },
+                    "tracked_quest": {
+                        "quest_id": "quest-A",
+                        "stage_id": "stage-a0-stale",
+                        "quest_title": "Red Rosa",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": 4_000,
+                        "quest_completed": false,
+                        "source": "stale-full-cache"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+        let step_a_stale = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg_a,
+            "use_resident_context": true,
+            "now_ms": 5_190,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+        }));
+        assert_eq!(
+            step_a_stale["phase"], "VerifyJournalAdvance",
+            "{step_a_stale}"
+        );
+        assert!(
+            step_a_stale["resident_context"]["tracked_quest"].is_null(),
+            "{step_a_stale}"
+        );
+
+        // Fresh Target A stage-a2 arrives and completes Target A's paused session!
+        assert_eq!(
+            call(serde_json::json!({
+                "command": "data-ingest-adapter-snapshot",
+                "merge_provider_slot": true,
+                "snapshot": {
+                    "identity": {
+                        "observation_id": "a-4-fresh",
+                        "game_id": "w101",
+                        "provider_id": "recorded-journal",
+                        "provider_present": true,
+                        "target_pid": 4242,
+                        "target_hwnd": 9999,
+                        "captured_ms": 5_200
+                    },
+                    "booleans": { "loading": false, "in_combat": false, "dialogue_open": false },
+                    "tracked_quest": {
+                        "quest_id": "quest-A",
+                        "stage_id": "stage-a2",
+                        "quest_title": "Red Rosa",
+                        "objective_text": "Talk To Merle Ambrose in The Commons",
+                        "observed_ms": 5_200,
+                        "quest_completed": false,
+                        "source": "recorded-journal"
+                    }
+                }
+            }))["ok"],
+            true
+        );
+        let step_a3 = call(serde_json::json!({
+            "command": "w101-fetch-quest-plan-step",
+            "config": cfg_a,
+            "use_resident_context": true,
+            "now_ms": 5_210,
+            "build_hash": "build-sha-pinned",
+            "window_focused": true,
+            "user_takeover_active": false,
+            "is_mainline": true,
+        }));
+        assert_eq!(step_a3["ok"], true, "{step_a3}");
+        assert_eq!(step_a3["phase"], "Completed", "{step_a3}");
+        assert_eq!(
+            step_a3["decision"]["Completed"]["previous_stage_id"],
+            "stage-a1"
+        );
+        assert_eq!(
+            step_a3["decision"]["Completed"]["next_stage_id"],
+            "stage-a2"
+        );
     }
 }
